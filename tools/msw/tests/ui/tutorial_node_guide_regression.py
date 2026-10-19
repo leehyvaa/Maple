@@ -525,28 +525,24 @@ class MapGuidanceRuntimeTargetRegression(unittest.TestCase):
                     kind = sequence ~= nil and 'REST' or 'NONE', restArrivalSequence = sequence or 0,
                     readyTick = 0, remainingTicks = 0 } })
             end
-            assert(not at('S') and at('R',1),'completed arrival opens without a cooldown')
-            assert(at('R',1))
+            -- The manual player has just answered the supply question (2026-10-19), so no notice follows it.
+            assert(not at('S') and not at('R',1),'manual arrival raises no rest notice')
             assert(not presenter:AcknowledgeRestNotice(),'only the open notice acknowledges')
-            presenter.RestNoticeOpen=true
-            presenter:OnUpdate(10)
-            assert(presenter.RestNoticeOpen,'manual notice still requires confirmation')
-            assert(presenter:AcknowledgeRestNotice() and not root.Enable and not open)
-            assert(not at('R',1) and not at('A') and not at('R',1),'old snapshot must not reopen')
-            assert(at('R',2),'same node reentry works even if no intervening render was observed')
-            presenter.RestNoticeOpen=true;presenter:AcknowledgeRestNotice()
-            assert(not at('R2',0) and at('R2',3),'wait for server recovery acknowledgement')
-            presenter.RestNoticeOpen=true;presenter:AcknowledgeRestNotice()
             liveJob,replay=true,true
+            assert(not at('R',1),'a sequence seen while manual does not reopen once a live job starts')
             assert(at('R3',4),'live auto must show rest')
             presenter.RestNoticeOpen=true;root.Enable=true;open=true
             presenter:OnUpdate(2.9);assert(root.Enable and open)
             assert(at('R3',4),'repeated render does not restart the auto-close clock')
             presenter:OnUpdate(0.2)
             assert(not root.Enable and not open and not at('R3',4))
+            assert(at('R3',5),'same node reentry works even if no intervening render was observed')
+            presenter.RestNoticeOpen=true;presenter:AcknowledgeRestNotice()
+            assert(not at('R2',0) and at('R2',6),'wait for server recovery acknowledgement')
+            presenter.RestNoticeOpen=true;presenter:AcknowledgeRestNotice()
             liveJob=false
-            assert(not at('R4',5),'archived replay must not show a live arrival prompt')
-            presenter:OnEndPlay();runId='run-2';replay=false
+            assert(not at('R4',7),'archived replay must not show a live arrival prompt')
+            presenter:OnEndPlay();runId='run-2';replay=false;liveJob=true
             assert(at('R',1),'a new run has its own arrival sequence')
         """)
 
@@ -560,11 +556,12 @@ class MapGuidanceRuntimeTargetRegression(unittest.TestCase):
             assert(notice.body == "ui.manual.node_function_choice_rest")
             assert(notice.kicker == "ui.manual.node_function_choice_kicker_rest")
             assert(notice.illustrationKey == "EVENT.evt_forgotten_camp.ILLUSTRATION")
-            -- A rest choice saved by an older build shows the same single confirm.
-            local legacy = policy:BuildNodeFunctionChoice({ nodeId = "R", deferredNodeFunction = true,
+            -- The rest supply question (2026-10-19) uses the same camp scene with 예/아니오 and the supply copy.
+            local ask = policy:BuildNodeFunctionChoice({ nodeId = "R", deferredNodeFunction = true,
                 deferredNodeReason = "NODE_FUNCTION_CHOICE", deferredNodeId = "R",
                 currentNodeFunction = { applicable = true, kind = "REST" } })
-            assert(legacy.visible and legacy.singleConfirm and legacy.illustrationKey == notice.illustrationKey)
+            assert(ask.visible and not ask.singleConfirm and ask.variant == "REST" and ask.illustrationKey == notice.illustrationKey)
+            assert(ask.body == "ui.manual.node_function_choice_rest_supply")
             local monster = policy:BuildNodeFunctionChoice({ nodeId = "M", deferredNodeFunction = true,
                 deferredNodeReason = "NODE_FUNCTION_CHOICE", deferredNodeId = "M",
                 currentNodeFunction = { applicable = true, kind = "MONSTER" } })

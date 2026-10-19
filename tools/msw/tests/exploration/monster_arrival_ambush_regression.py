@@ -37,9 +37,15 @@ def server_harness():
             GetEncounterForRun=function() return encounter end,
             GetResourceSiteKind=function() return 'NONE' end,
             GetBossNodeId=function() return 'BOSS' end,
-            AreAdjacentForRun=function() return true end, IsAvailableMove=function() return true end
+            AreAdjacentForRun=function() return true end, IsAvailableMove=function() return true end,
+            GetBestSense=function(_,p) return p.testSense or 0 end
         }
-        _ManualExplorationActivityDomainLogic = {ResolveObstacleGate=function() return {ok=true,stop=''} end}
+        -- 2026-10-19 evasion against a fixed average squad (stat 10, mobility 10): sense 18 or mobility 15 may evade.
+        _DungeonCatalogLogic = {GetDungeon=function() return {recommendedPower=1900} end}
+        _ExplorationMobilityPolicyLogic = {GetReferenceStat=function() return 10 end,
+            GetReferenceMobility=function() return 10 end, GetPartyMobility=function() return 10 end}
+        _ManualExplorationActivityDomainLogic = {ResolveObstacleGate=function() return {ok=true,stop=''} end,
+            CreateFarmingActivity=function(_,r,p,node) return {kind='FARMING',nodeId=node.nodeId} end}
         _ManualExplorationRunDomainLogic = {EnsureGraphSchema=function() return true end,
             PrepareActionGauge=function() error('acknowledgement must not consume another action') end}
         _ManualExplorationPartyDomainLogic = {EnsureDiscoveredNodeTypes=function() end}
@@ -66,29 +72,32 @@ def server_harness():
 
 
 class MonsterArrivalAmbushTests(unittest.TestCase):
-    def test_twenty_percent_boundary_and_repeat_observation_does_not_reroll(self):
+    def test_default_ambush_evasion_thresholds_and_repeat_observation_keep_the_outcome(self):
+        # 2026-10-19: no chance roll. Ambush unless the best sense reaches 180% of the average stat (SENSE, checked
+        # first) or the squad mobility reaches 150% of the average squad's (MOBILITY).
         h = server_harness()
         h.lua.execute('''
-            for _,roll in ipairs({0,1999,2000,9999}) do
-                hashRoll=roll
-                local r=newRun();assert(arrive(r)=='USER_CHOICE')
-                local p=r.parties.P
-                assert((p.nodeFunctionAmbush==true)==(roll<2000))
+            local cases={{0,nil,''},{17,nil,''},{18,nil,'SENSE'},{0,14,''},{0,15,'MOBILITY'},{18,15,'SENSE'}}
+            for _,case in ipairs(cases) do
+                local r=newRun();local p=r.parties.P;p.testSense=case[1];p.mobility=case[2]
+                assert(arrive(r)=='USER_CHOICE')
+                local evade=case[3]
+                assert((p.nodeFunctionAmbush==true)==(evade=='') and (p.nodeFunctionEvade or '')==evade, evade)
                 assert(p.pendingNodeBattle==nil and r.nodeStates.N1.activeClaimPartyId=='')
                 assert(p.supply==50 and p.actionGauge==7 and r.turn==5)
-                local calls=hashCalls
-                hashRoll=9999-roll
-                assert(arrive(r)=='USER_CHOICE' and hashCalls==calls)
-                assert((p.nodeFunctionAmbush==true)==(roll<2000))
+                -- A repeated observation keeps the decided outcome even when the stats change meanwhile.
+                p.testSense=99;p.mobility=99
+                assert(arrive(r)=='USER_CHOICE' and (p.nodeFunctionAmbush==true)==(evade=='')
+                    and (p.nodeFunctionEvade or '')==evade)
             end
-            assert(lastHashKey=='MONSTER_ARRIVAL_AMBUSH:N1:P:5:4')
+            assert(hashCalls==0,'the retired chance roll ran')
         ''')
 
     def test_acknowledgement_matches_normal_hunt_and_cannot_skip_or_bypass(self):
         h = server_harness()
         h.lua.execute('''
             local forced,normal=newRun(),newRun()
-            hashRoll=0;arrive(forced)
+            arrive(forced)
             local p=forced.parties.P
             for _,input in ipairs({'SKIP','invalid'}) do
                 local rejected=choose(forced,input)
@@ -100,7 +109,7 @@ class MonsterArrivalAmbushTests(unittest.TestCase):
                 assert(not rejected.ok and rejected.code=='NODE_FUNCTION_CHOICE_REQUIRED')
                 assert(forced.parties.P==p and p.nodeFunctionAmbush)
             end
-            hashRoll=2000;arrive(normal)
+            normal.parties.P.testSense=18;arrive(normal)
             local a,b=choose(forced,'USE'),choose(normal,'USE')
             assert(a.ok and b.ok and a.stopReason=='REPLAY' and b.stopReason=='REPLAY')
             local fp,np=forced.parties.P,normal.parties.P
@@ -124,16 +133,18 @@ class MonsterArrivalAmbushTests(unittest.TestCase):
             assert(arrive(r)=='NODE_FUNCTION_BUSY' and hashCalls==0 and not r.parties.P.nodeFunctionAmbush)
             r=newRun();r.nodeStates.N1={cooldownReadyTick=31}
             assert(arrive(r)=='NODE_FUNCTION_COOLDOWN' and hashCalls==0)
-            -- REST maintains itself on arrival since 2026-10-11 (no popup), still without an ambush roll.
+            -- REST asks the manual player before supplying since 2026-10-19, still without an ambush roll.
             local rested=0
             _ManualExplorationPartyDomainLogic.ApplyRest=function() rested=rested+1;return {ok=true} end
             _ManualExplorationNodeFunctionLedgerSupportLogic.SupportStartRestCooldown=function() end
-            for _,kind in ipairs({'FARMING','REST'}) do
-                r=newRun();encounter.handlerKind=kind
-                assert(arrive(r)=='USER_CHOICE' and hashCalls==0 and not r.parties.P.nodeFunctionAmbush)
-                assert((r.parties.P.deferredNodeReason=='NODE_FUNCTION_CHOICE')==(kind=='FARMING'), kind)
-            end
-            assert(rested==1)
+            r=newRun();encounter.handlerKind='REST'
+            assert(arrive(r)=='USER_CHOICE' and hashCalls==0 and not r.parties.P.nodeFunctionAmbush)
+            assert(r.parties.P.deferredNodeReason=='NODE_FUNCTION_CHOICE')
+            -- Ore is mined at once (2026-10-19): no choice, no ambush marker.
+            r=newRun();encounter.handlerKind='FARMING'
+            assert(arrive(r)=='MINIGAME' and not r.parties.P.nodeFunctionAmbush and r.parties.P.nodeFunctionEvade==nil)
+            assert(r.parties.P.deferredNodeReason~='NODE_FUNCTION_CHOICE' and r.parties.P.pendingActivity.kind=='FARMING')
+            assert(rested==0)
             encounter.handlerKind='MONSTER'
             for _,isAuto in ipairs({true,false}) do
                 r=newRun();r.autoMode=isAuto;r.playerPartyId=isAuto and 'P' or 'OTHER'
@@ -152,11 +163,17 @@ class MonsterArrivalAmbushTests(unittest.TestCase):
             assert(hashCalls==calls and legacy.parties.P.nodeFunctionAmbush==nil)
             assert(choose(legacy,'SKIP').ok and legacy.parties.P.pendingNodeBattle==nil)
             assert(legacy.parties.P.snapshots[1].hp==38 and legacy.parties.P.cargo.retainedGold==123)
-            local forced=newRun();hashRoll=0;arrive(forced)
+            local forced=newRun();arrive(forced)
             forced=_HttpService:JSONDecode(_HttpService:JSONEncode(forced))
-            calls=hashCalls;hashRoll=9999;arrive(forced)
-            assert(hashCalls==calls and forced.parties.P.nodeFunctionAmbush)
+            forced.parties.P.testSense=99;arrive(forced)
+            assert(forced.parties.P.nodeFunctionAmbush and forced.parties.P.nodeFunctionEvade==nil)
             assert(not choose(forced,'SKIP').ok and choose(forced,'USE').ok)
+            -- A saved evasion choice survives a reload and answers 회피한다 without a fight.
+            local evading=newRun();evading.parties.P.mobility=15;arrive(evading)
+            evading=_HttpService:JSONDecode(_HttpService:JSONEncode(evading))
+            assert(evading.parties.P.nodeFunctionEvade=='MOBILITY' and choose(evading,'SKIP').ok)
+            assert(evading.parties.P.nodeFunctionEvade==nil and evading.parties.P.pendingNodeBattle==nil)
+            assert(not evading.parties.P.deferredNodeFunction and evading.parties.P.supply==50)
         ''')
 
 
@@ -183,7 +200,8 @@ class MonsterAmbushProjectionTests(unittest.TestCase):
             local dto=support:ProjectClientPlayerParty(r,r.parties.P)
             assert(dto.nodeFunctionAmbush==false and dto.currentNodeFunction.kind=='MONSTER')
             assert(_HttpService:JSONEncode(r)==before and r.parties.P.nodeFunctionAmbush==nil)
-            r=newRun();hashRoll=0;arrive(r)
+            assert(dto.nodeFunctionEvade=='')
+            r=newRun();arrive(r)
             r=_HttpService:JSONDecode(_HttpService:JSONEncode(r))
             before=_HttpService:JSONEncode(r)
             dto=support:ProjectClientPlayerParty(r,r.parties.P)
@@ -193,6 +211,10 @@ class MonsterAmbushProjectionTests(unittest.TestCase):
             assert(not support:ProjectClientPlayerParty(r,r.parties.P).nodeFunctionAmbush)
             r.parties.P.deferredNodeId='N1';r.parties.P.deferredNodeReason='NODE_FUNCTION_WAIT'
             assert(not support:ProjectClientPlayerParty(r,r.parties.P).nodeFunctionAmbush)
+            r=newRun();r.parties.P.testSense=18;arrive(r)
+            assert(support:ProjectClientPlayerParty(r,r.parties.P).nodeFunctionEvade=='SENSE')
+            r.parties.P.deferredNodeId='OLD_NODE'
+            assert(support:ProjectClientPlayerParty(r,r.parties.P).nodeFunctionEvade=='')
         ''')
 
 
@@ -231,7 +253,7 @@ class MonsterAmbushPopupTests(unittest.TestCase):
             view.RequestPhase='IDLE';view.InventoryOpen=false;view.AbandonConfirmOpen=false
             view.Action1Button=nil;view.Action2Button=nil;view.AbandonButton=nil
             view.AbandonConfirmYesButton=nil;view.AbandonConfirmNoButton=nil;view.EscapeButton=nil;view.InventoryButton=nil
-            _LiveAutoExplorationUILogic={JobId=''}
+            _LiveAutoExplorationUILogic={JobId='',WatchInput=function()end}
             sent=0;view.SendCommand=function(_,command,choice)sent=sent+1;lastCommand=command;lastChoice=choice end
             _ManualExplorationViewRegistryLogic={GetContext=function()return {
                 GetNodeFunctionChoiceRoot=function()return root end,
@@ -249,7 +271,7 @@ class MonsterAmbushPopupTests(unittest.TestCase):
         self.h.lua.execute('''
             party.nodeFunctionAmbush=true
             _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
-            assert(root.Enable and body.Text=='몬스터의 기습이다!' and yes.Entity.TextGUIRendererComponent.Text=='확인')
+            assert(root.Enable and body.Text=='몬스터의 기습입니다!' and yes.Entity.TextGUIRendererComponent.Text=='확인')
             assert(yes.Entity.UITransformComponent.anchoredPosition.x==0 and not no.Entity.Enable and not no.Enable)
             assert(kicker.Enable and kicker.TextGUIRendererComponent.Text=='몬스터의 기습')
             assert(stage.Enable and art.SpriteGUIRendererComponent.ImageRUID.DataId=='ruid:EVENT.evt_predator_tracks.ILLUSTRATION')
@@ -271,6 +293,20 @@ class MonsterAmbushPopupTests(unittest.TestCase):
             party.nodeFunctionAmbush=true
             _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
             assert(yes.Entity.UITransformComponent.anchoredPosition.x==100)
+            -- 2026-10-19 evasion: the same window names its answers 전투한다/회피한다 and raises no film.
+            party.nodeFunctionAmbush=nil;party.nodeFunctionEvade='SENSE';intro={}
+            _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
+            assert(body.Text=='몬스터의 흔적입니다. 어떻게 할까요?' and kicker.TextGUIRendererComponent.Text=='몬스터의 기척')
+            assert(yes.Entity.TextGUIRendererComponent.Text=='전투한다' and no.Entity.TextGUIRendererComponent.Text=='회피한다')
+            assert(no.Entity.Enable and #intro==0)
+            party.nodeFunctionEvade='MOBILITY'
+            _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
+            assert(body.Text=='몬스터의 기습입니다! 우리의 속도가 더 빠르니 전투를 회피할 수 있습니다.')
+            assert(kicker.TextGUIRendererComponent.Text=='몬스터의 기습' and no.Entity.TextGUIRendererComponent.Text=='회피한다')
+            view:ChooseNodeFunctionChoice('SKIP');assert(lastChoice=='SKIP','evasion must send SKIP')
+            party.nodeFunctionEvade=nil
+            _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
+            assert(yes.Entity.TextGUIRendererComponent.Text=='예' and no.Entity.TextGUIRendererComponent.Text=='아니오')
         ''')
 
     def test_ambush_popup_is_localized_in_all_six_languages(self):
@@ -283,6 +319,15 @@ class MonsterAmbushPopupTests(unittest.TestCase):
                 assert(yes.Entity.TextGUIRendererComponent.Text~='ui.manual.node_function_choice_confirm')
                 assert(kicker.TextGUIRendererComponent.Text~='' and kicker.TextGUIRendererComponent.Text~='ui.manual.node_function_choice_kicker_ambush')
                 assert(not no.Entity.Enable)
+                party.nodeFunctionAmbush=nil
+                for _,evade in ipairs({'SENSE','MOBILITY'}) do
+                    party.nodeFunctionEvade=evade
+                    _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
+                    assert(body.Text~='' and not body.Text:find('ui.manual',1,true), evade)
+                    assert(not yes.Entity.TextGUIRendererComponent.Text:find('ui.manual',1,true))
+                    assert(not no.Entity.TextGUIRendererComponent.Text:find('ui.manual',1,true))
+                end
+                party.nodeFunctionEvade=nil
             ''')
 
 

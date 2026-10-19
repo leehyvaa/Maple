@@ -3,7 +3,7 @@
 //   BrawlLayer/BrawlPrefab  hidden template that ManualExplorationBrawlPresenterLogic clones per brawl site
 //                           (a node where other squads fight or someone fights a disclosed boss). Four sandy
 //                           dust puffs scuffle over the node; Flash is the white sword-clash X popping above.
-// Sibling order = render order: Fog, Light, Edge, Node, Rival, Brawl, PartyMarker, Footprint.
+// Sibling order = render order: Fog, Light, Edge, Node, (Landmark,) Rival, Brawl, PartyMarker, Footprint.
 // Idempotent: creators upsert. Usage: node tools/msw/builders/patch_manual_exploration_brawl.cjs
 const path = require("node:path");
 const root = path.resolve(__dirname, "../../..");
@@ -33,8 +33,10 @@ const PUFFS = [
 
 const b = UIBuilder.read(FILE);
 const transformOf = (p) => JSON.stringify(b.getComponent(p, "MOD.Core.UITransformComponent"));
-const ORDER = ["FogLayer", "LightLayer", "EdgeLayer", "NodeLayer", "RivalLayer", "BrawlLayer", "PartyMarker",
-  "FootprintLayer"];
+// LandmarkLayer (patch_manual_map_landmarks_ui.cjs) sits between the nodes and the rivals when it exists.
+const hasLandmarks = b.listEntities().some((e) => e.path.endsWith("/GraphHost/LandmarkLayer"));
+const ORDER = ["FogLayer", "LightLayer", "EdgeLayer", "NodeLayer", ...(hasLandmarks ? ["LandmarkLayer"] : []), "RivalLayer",
+  "BrawlLayer", "PartyMarker", "FootprintLayer"];
 const before = Object.fromEntries(ORDER.filter((n) => n !== "BrawlLayer")
   .map((n) => [n, transformOf(`${HOST}/${n}`)]));
 

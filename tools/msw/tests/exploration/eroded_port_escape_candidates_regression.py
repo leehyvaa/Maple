@@ -84,6 +84,22 @@ class ErodedPortEscapeCandidatesRegression(unittest.TestCase):
             assert(opened.P2 == nil)
         """)
 
+    def test_spent_rest_stop_and_spent_gate_leave_the_shelter_list(self):
+        # 2026-10-19: a used port this squad already supplied at gives neither exit nor supply, so the retreat
+        # walks to the next rest; an unused port stays (it opens later) even after the squad supplied there.
+        self.lua.execute("""
+            player.restSupplyClaimed = { schemaVersion = 1, P1 = true, P2 = true }
+            local spent = byId(_AutoExplorationPathfindingLogic:GetKnownEscapeNodes(run, player, true))
+            assert(spent.P1 and spent.P1.restOnly, 'an unused port is a future exit')
+            assert(spent.P2 == nil, 'a used port already supplied at is not a shelter')
+            player.restSupplyClaimed = { schemaVersion = 1, P1 = true }
+            assert(byId(_AutoExplorationPathfindingLogic:GetKnownEscapeNodes(run, player, true)).P2 ~= nil,
+                'a used port still supplies a squad that has not rested there')
+            -- The single-use central gate leaves the list once a squad went through.
+            run.environment.centralGateUsed = true
+            assert(byId(_AutoExplorationPathfindingLogic:GetKnownEscapeNodes(run, player, true)).B0 == nil)
+        """)
+
     def test_actual_erosion_excludes_stale_port_without_erasing_intel_or_gate(self):
         self.lua.execute("""
             assert(_DimensionalInvasionDomainLogic:ErodeNode(run, 'P1', 100))

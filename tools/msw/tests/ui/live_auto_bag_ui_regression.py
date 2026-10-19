@@ -226,7 +226,8 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             _RivalEncounterPolicyLogic = { GetKnownRivalNodeId = function() return '' end }
             _ExplorationRunQueryLogic = {
                 BuildAvailableMoves = function() return {} end,
-                GetNodeForRun = function() return { nodeId='N01', nodeType='MONSTER', x=0, y=0 } end
+                GetNodeForRun = function() return { nodeId='N01', nodeType='MONSTER', x=0, y=0 } end,
+                GetBossNodeId = function() return '' end
             }
 
             -- Keep the actual player-party/cargo projection while porting unrelated graph/HUD branches.
@@ -363,6 +364,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             _ExplorationResourceDeltaPresenterLogic = { Observe=function() end }
             _ManualExplorationFogPresenterLogic = { IsShowing=function() return true end, Sync=function() end }
             _ManualExplorationBrawlPresenterLogic = { Sync=function() end, Hide=function() end, Release=function() end, ApplyCamera=function() end }
+            _ManualExplorationLandmarkPresenterLogic = { Sync=function() end, Hide=function() end, Release=function() end, ApplyCamera=function() end }
             _ManualExplorationMapPresenterLogic = { ApplyHeader=function() end }
             _PartyStatusHudSinkLogic = { PresentManual=function() end }
             _ClientDisplaySettingsLogic = { ShouldLogHotPath=function() return false end }

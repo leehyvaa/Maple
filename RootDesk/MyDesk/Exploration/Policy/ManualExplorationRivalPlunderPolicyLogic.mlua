@@ -4,10 +4,14 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table CreateRivalPlunderPolicy()
 		-- Freezes the catalog values that define manual rival cargo transfer for one persisted run.
+		-- 2026-10-20: supply is no longer taken from the loser; the winner gains and the loser loses fixed
+		-- amounts. Runs frozen before carry no such fields and keep their supply transfer.
 		return { schemaVersion = 2, algorithm = "manual-rival-plunder-v2",
 			bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"),
 			supplyBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PLUNDER_SUPPLY_BP"),
-			itemBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PLUNDER_ITEM_BP") }
+			itemBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PLUNDER_ITEM_BP"),
+			winnerSupplyGain = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_WIN_SUPPLY_GAIN"),
+			loserSupplyLoss = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_LOSS_SUPPLY_LOSS") }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -30,6 +34,14 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 		for _, value in ipairs({ policy.supplyBp, policy.itemBp }) do
 			if type(value) ~= "number" or value < 0 or value > bpFull or value ~= math.floor(value) then
 				return { ok = false, code = "RIVAL_PLUNDER_POLICY_INVALID" }
+			end
+		end
+		-- The fixed win/loss supply pair is optional (older runs lack it) but must be whole when present.
+		if policy.winnerSupplyGain ~= nil or policy.loserSupplyLoss ~= nil then
+			for _, value in ipairs({ policy.winnerSupplyGain, policy.loserSupplyLoss }) do
+				if type(value) ~= "number" or value < 0 or value ~= math.floor(value) then
+					return { ok = false, code = "RIVAL_PLUNDER_POLICY_INVALID" }
+				end
 			end
 		end
 		return { ok = true, code = "OK", policy = policy }
@@ -102,7 +114,8 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 		local summary = { schemaVersion = 2, applied = true,
 			supplyAmount = plan.supplyAmount or 0, itemUnits = plan.itemUnits or 0,
 			progressionItemUnits = plan.progressionItemUnits or 0,
-			treasureKey = plan.treasureKey == true }
+			treasureKey = plan.treasureKey == true,
+			winnerSupplyGain = plan.winnerSupplyGain, loserSupplyLoss = plan.loserSupplyLoss }
 		run.rivalPlunderAppliedKeys[battleKey] = { schemaVersion = 2, battleKey = battleKey,
 			plan = _AsyncSnapshotLogic:CopyValue(plan), summary = summary }
 	end
@@ -126,6 +139,7 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 			or priorPlan.winnerPartyId ~= plan.winnerPartyId or priorPlan.loserPartyId ~= plan.loserPartyId
 			or priorPlan.supplyAmount ~= plan.supplyAmount or priorPlan.itemUnits ~= plan.itemUnits
 			or (priorPlan.progressionItemUnits or 0) ~= (plan.progressionItemUnits or 0)
+			or priorPlan.winnerSupplyGain ~= plan.winnerSupplyGain or priorPlan.loserSupplyLoss ~= plan.loserSupplyLoss
 			or (priorPlan.treasureKey == true) ~= (plan.treasureKey == true) then
 			return { ok = false, code = "RIVAL_PLUNDER_RETRY_MISMATCH" }
 		end
@@ -163,6 +177,13 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 			or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE")))
 		local supplyAmount = math.min(loserSupply, winnerMaxSupply - winnerSupply,
 			math.floor(loserSupply * policy.supplyBp / policy.bpFull))
+		local winnerSupplyGain, loserSupplyLoss = nil, nil
+		if policy.winnerSupplyGain ~= nil then
+			-- Fixed amounts replace the transfer, clamped now so the plan replays exactly.
+			supplyAmount = 0
+			winnerSupplyGain = math.min(policy.winnerSupplyGain, winnerMaxSupply - winnerSupply)
+			loserSupplyLoss = math.min(policy.loserSupplyLoss, loserSupply)
+		end
 		local orderedIds = _ManualRewardSummaryDomainLogic:GetOrderedResourceIds()
 		local remaining = {}
 		local resources = _ManualRewardSummaryDomainLogic:CreateRecoveredResources()
@@ -230,7 +251,7 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 			algorithm = policy.algorithm, battleKey = battleKey,
 			winnerPartyId = winner.partyId, loserPartyId = loser.partyId,
 			supplyAmount = supplyAmount, itemUnits = itemUnits, resources = resources,
-			treasureKey = treasureKey }
+			treasureKey = treasureKey, winnerSupplyGain = winnerSupplyGain, loserSupplyLoss = loserSupplyLoss }
 		if policy.schemaVersion == 2 then
 			plan.progressionItemUnits = progressionItemUnits
 			if #progressionItems > 0 then

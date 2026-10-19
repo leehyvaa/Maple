@@ -1,0 +1,467 @@
+@Logic
+script ManualExplorationLandmarkPresenterLogic extends Logic
+
+	-- Map landmarks on the map-node screen (2026-10-19). The small top-right panel switches the boss, treasure chest
+	-- and altar markers on and off; a switched-on landmark is drawn at its node even before the node is found, and
+	-- one outside the visible map sits on the viewport border with an arrow toward it. Opened escape ports always
+	-- show an open/closed dimensional gate over their rest node, wherever the squad is. The landmark list comes from
+	-- the server (manual.mapLandmarks); ManualExplorationMapViewPolicyLogic.BuildLandmarkDTOs filters it by toggle.
+	-- UI: patch_manual_map_landmarks_ui.cjs (LandmarkLayer/MarkerPrefab, LandmarkEdgeLayer/IndicatorPrefab,
+	-- MapPanel/LandmarkToggles).
+	property Entity Layer = nil
+	property Entity Template = nil
+	property Entity EdgeLayer = nil
+	property Entity IndicatorTemplate = nil
+	property Entity Toggles = nil
+	property Entity PartyRail = nil
+	property Entity PartyHudRoot = nil
+	property Entity EscapeCard = nil
+	property table BottomControls = nil
+	property table Markers = nil
+	property table Indicators = nil
+	property table Rows = nil
+	property table Shown = nil
+	property table ToggleBindings = nil
+	property table Manual = nil
+	property Vector2 Focus = Vector2(0, 0)
+	property Vector2 TogglesHome = Vector2(0, 0)
+	property boolean HasFocus = false
+	property string LoggedRows = "-"
+	-- Border inset for an edge indicator (its icon plus the arrow beside it stay inside the clip).
+	property number EdgeInset = 44
+	-- The map window's own overlay along the top: 탐험 포기/clock/toggles (ManualExplorationUI layout units).
+	-- Indicators stay inside, and a landmark under it counts as hidden.
+	property number TopOverlayInset = 110
+	-- Gap from a control that covers the map (portrait rail, escape card, bottom buttons, supply gauge) to an
+	-- indicator's centre: the icon's half (36) plus the arrow's reach beyond it, so neither touches the control.
+	property number ObstacleInset = 60
+	property number ArrowDistance = 34
+	-- GraphHost's scale (ManualExplorationMapZoomPresenterLogic): graph offsets reach the screen multiplied by it.
+	property number Zoom = 1
+	-- Minimum spacing between two edge indicators on the border (icon 40 + arrow overhang).
+	property number IndicatorGap = 64
+
+	@ExecSpace("ClientOnly")
+	method number ToggleAutoDrop()
+		-- Gap between the toggle panel and the live-auto controls (AUTO badge / 직접 조작) that share its corner:
+		-- UIPresentationRuleData MAP_LANDMARK_TOGGLE_AUTO_DROP (0 when the rule is missing).
+		return _UIPresentationRuleCatalogLogic:GetNumber("MAP_LANDMARK_TOGGLE_AUTO_DROP")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Bind()
+		-- Resolves the authored layers once per open session and wires the three toggles.
+		if isvalid(self.Layer) and isvalid(self.Template) and isvalid(self.EdgeLayer) and isvalid(self.IndicatorTemplate)
+			and isvalid(self.Toggles) then
+			return true
+		end
+		local window = "/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel"
+		self.Layer = _EntityService:GetEntityByPath(window .. "/GraphClip/GraphHost/LandmarkLayer")
+		self.Template = isvalid(self.Layer) and self.Layer:GetChildByName("MarkerPrefab") or nil
+		self.EdgeLayer = _EntityService:GetEntityByPath(window .. "/GraphClip/LandmarkEdgeLayer")
+		self.IndicatorTemplate = isvalid(self.EdgeLayer) and self.EdgeLayer:GetChildByName("IndicatorPrefab") or nil
+		self.Toggles = _EntityService:GetEntityByPath(window .. "/LandmarkToggles")
+		if not isvalid(self.Template) or not isvalid(self.IndicatorTemplate) or not isvalid(self.Toggles) then
+			log_error("DE-MANUAL LANDMARK_LAYER_MISSING")
+			return false
+		end
+		self.Template.Enable = false
+		self.IndicatorTemplate.Enable = false
+		self.TogglesHome = self.Toggles.UITransformComponent.anchoredPosition
+		self.Markers = self.Markers or {}
+		self.Indicators = self.Indicators or {}
+		-- Toggles live for the whole world session (default off); a reopened screen keeps the player's choice.
+		self.Shown = self.Shown or { BOSS = false, TREASURE = false, ALTAR = false }
+		self:WireToggles()
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WireToggles()
+		-- One click handler per authored toggle; rebinding a live toggle would stack handlers.
+		self:UnwireToggles()
+		self.ToggleBindings = {}
+		for _, pair in ipairs({ { "Boss", "BOSS" }, { "Treasure", "TREASURE" }, { "Altar", "ALTAR" } }) do
+			local button = self.Toggles:GetChildByName(pair[1])
+			if isvalid(button) and isvalid(button.ButtonComponent) then
+				local kind = pair[2]
+				local connection = button:ConnectEvent(ButtonClickEvent, function() self:Toggle(kind) end)
+				table.insert(self.ToggleBindings, { entity = button, connection = connection })
+			else
+				log_warning("DE-MANUAL LANDMARK_TOGGLE_MISSING name=" .. pair[1])
+			end
+		end
+		self:PaintToggles()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UnwireToggles()
+		-- Releases the toggle handlers before a rebind or the end of the Logic lifetime.
+		for _, binding in ipairs(self.ToggleBindings or {}) do
+			if isvalid(binding.entity) and binding.connection ~= nil then
+				binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
+			end
+		end
+		self.ToggleBindings = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Toggle(string kind)
+		-- Flips one landmark kind and redraws at once from the last snapshot.
+		self.Shown[kind] = not (self.Shown[kind] == true)
+		self:PaintToggles()
+		log("[VRF] DE-MANUAL LANDMARK_TOGGLE kind=" .. kind .. " on=" .. tostring(self.Shown[kind]))
+		if self.Manual ~= nil then self:Sync(self.Manual) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PaintToggles()
+		-- The check mark follows each kind's switch.
+		for _, pair in ipairs({ { "Boss", "BOSS" }, { "Treasure", "TREASURE" }, { "Altar", "ALTAR" } }) do
+			local button = self.Toggles:GetChildByName(pair[1])
+			local box = isvalid(button) and button:GetChildByName("Box") or nil
+			local check = isvalid(box) and box:GetChildByName("Check") or nil
+			if isvalid(check) then check.Enable = self.Shown[pair[2]] == true end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaceToggles()
+		-- The corner is shared with the live-auto AUTO badge and 직접 조작 button; the panel steps below them.
+		local autoProgress = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/AutoProgress")
+		local takeover = _EntityService:GetEntityByPath(
+			"/ui/ManualExplorationUI/ScreenRoot/Window/CommandPanel/TakeoverButton")
+		local crowded = (isvalid(autoProgress) and autoProgress.Enable) or (isvalid(takeover) and takeover.Enable)
+		local target = crowded and Vector2(self.TogglesHome.x, self.TogglesHome.y - self:ToggleAutoDrop()) or self.TogglesHome
+		local transform = self.Toggles.UITransformComponent
+		if transform.anchoredPosition.x ~= target.x or transform.anchoredPosition.y ~= target.y then
+			transform.anchoredPosition = target
+		end
+		if not self.Toggles.Enable then self.Toggles.Enable = true end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Sync(table manual)
+		-- Draws one marker per shown landmark and hides the rest; edge indicators follow from the camera.
+		if not self:Bind() then return end
+		self.Manual = manual
+		self:PlaceToggles()
+		local rows = _ManualExplorationMapViewPolicyLogic:BuildLandmarkDTOs(manual, self.Shown)
+		local live, names = {}, {}
+		for _, row in ipairs(rows) do
+			local marker = self:Acquire(self.Markers, self.Template, "Landmark_", row.key)
+			if isvalid(marker) then
+				live[row.key] = true
+				marker.UITransformComponent.anchoredPosition = row.position
+				self:ShowVisual(marker, row.visual)
+				if not marker.Enable then marker.Enable = true end
+				table.insert(names, row.visual .. ":" .. row.nodeId)
+			end
+		end
+		for key, marker in pairs(self.Markers) do
+			if not live[key] and isvalid(marker) and marker.Enable then marker.Enable = false end
+		end
+		self.Rows = rows
+		self.Layer.Enable = true
+		self.EdgeLayer.Enable = true
+		if self.HasFocus then self.Layer.UITransformComponent.anchoredPosition = Vector2(-self.Focus.x, -self.Focus.y) end
+		self:UpdateEdges()
+		-- Every render pass syncs; only a changed set is logged.
+		local signature = table.concat(names, ",")
+		if signature ~= self.LoggedRows then
+			self.LoggedRows = signature
+			log("[VRF] DE-MANUAL LANDMARK_SYNC count=" .. tostring(#rows) .. " at=" .. signature)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity Acquire(table pool, Entity template, string prefix, string key)
+		-- One pooled clone per landmark key for the whole open session.
+		local entity = pool[key]
+		if isvalid(entity) then return entity end
+		-- Entity names reject ':' (LEA-3021), so the "KIND:nodeId" key is flattened for the clone name only.
+		entity = template:Clone(prefix .. string.gsub(key, "[^%w_]", "_"))
+		if not isvalid(entity) then return nil end
+		-- Clone enables every descendant; the visual children are switched one at a time below.
+		entity.Enable = false
+		pool[key] = entity
+		return entity
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowVisual(Entity holder, string visual)
+		-- Exactly one kind child is on; the edge arrow (when present) is not a kind child.
+		for _, name in ipairs({ "BOSS", "TREASURE", "ALTAR", "PORT_OPEN", "PORT_CLOSED" }) do
+			local child = holder:GetChildByName(name)
+			if isvalid(child) and child.Enable ~= (name == visual) then child.Enable = name == visual end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table WindowRect(Entity entity)
+		-- Rect of a fixed-anchor control on a window-sized layer centred in the map window (CommandPanel,
+		-- HeaderStatus), in window units; nil for a missing or stretched one.
+		if not isvalid(entity) or entity.Parent == nil then return nil end
+		local t = entity.UITransformComponent
+		local parent = entity.Parent.UITransformComponent
+		if t == nil or parent == nil or t.AnchorsMin.x ~= t.AnchorsMax.x or t.AnchorsMin.y ~= t.AnchorsMax.y then return nil end
+		local size = t.RectSize
+		local left = parent.anchoredPosition.x + (0.5 - parent.Pivot.x) * parent.RectSize.x
+			+ (t.AnchorsMin.x - 0.5) * parent.RectSize.x + t.anchoredPosition.x - t.Pivot.x * size.x
+		local bottom = parent.anchoredPosition.y + (0.5 - parent.Pivot.y) * parent.RectSize.y
+			+ (t.AnchorsMin.y - 0.5) * parent.RectSize.y + t.anchoredPosition.y - t.Pivot.y * size.y
+		return { left = left, right = left + size.x, bottom = bottom, top = bottom + size.y }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ClearArea()
+		-- Where edge indicators sit: the uncovered map kept clear of the border, the top overlays and the controls.
+		return self:MeasureArea(self.EdgeInset, self.ObstacleInset, self.TopOverlayInset)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table VisibleArea()
+		-- Where a landmark's own map icon can be seen: the whole viewport minus what the controls cover. An icon in
+		-- here needs no edge indicator, even in the band the indicators keep clear of (2026-10-19 feedback: the icon
+		-- and its indicator showed together near the border).
+		return self:MeasureArea(0, 0, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table MeasureArea(number edgeInset, number obstacleInset, number topInset)
+		-- The part of the viewport no control covers, in LandmarkEdgeLayer units around the view centre (2026-10-19),
+		-- kept edgeInset from the border, obstacleInset from each control and topInset below the top edge:
+		-- the left edge sits right of the portrait rail (PartyStatusHudUI, pinned to the screen's top-left on the map)
+		-- and the escape card under it; the bottom band is cut out above the camp/tactical buttons and the supply
+		-- gauge up to their right end (notchRight/notchTop), and right of that it reaches the viewport corner.
+		-- The rail's reach depends on the screen size, so every control is measured each time.
+		local size = self.EdgeLayer.UITransformComponent.RectSize
+		local area = { left = -size.x / 2 + edgeInset, right = size.x / 2 - edgeInset,
+			top = size.y / 2 - topInset, bottom = -size.y / 2 + edgeInset }
+		-- During live auto the toggle panel steps down under the AUTO controls; the top band grows with it.
+		if topInset > 0 and isvalid(self.Toggles)
+			and self.Toggles.UITransformComponent.anchoredPosition.y < self.TogglesHome.y then
+			area.top -= self:ToggleAutoDrop()
+		end
+		area.notchRight = area.left
+		area.notchTop = area.bottom
+		local mapPanel = self.EdgeLayer.Parent ~= nil and self.EdgeLayer.Parent.Parent or nil
+		if not isvalid(mapPanel) then return area end
+		local panelAt = mapPanel.UITransformComponent.anchoredPosition
+		-- Read straight from the HUD's entities so the presenter does not depend on the HUD's UI logic.
+		if not isvalid(self.PartyHudRoot) then
+			self.PartyHudRoot = _EntityService:GetEntityByPath("/ui/PartyStatusHudUI/ScreenRoot")
+		end
+		if not isvalid(self.PartyRail) then
+			self.PartyRail = _EntityService:GetEntityByPath("/ui/PartyStatusHudUI/ScreenRoot/PlayerPartyRoot")
+		end
+		local rail = self.PartyRail
+		local hudRoot = self.PartyHudRoot
+		if isvalid(rail) and rail.EnabledInHierarchy and isvalid(hudRoot) then
+			local t = rail.UITransformComponent
+			if t.AnchorsMin.x == 0 and t.AnchorsMax.x == 0 and t.AnchorsMin.y == 1 and t.AnchorsMax.y == 1 then
+				-- Screen-centre units: the rail's right edge, then shifted into the map panel's centre.
+				local screen = hudRoot.UITransformComponent.RectSize
+				local railRight = -screen.x / 2 + t.anchoredPosition.x + (1 - t.Pivot.x) * t.RectSize.x
+				local railTop = screen.y / 2 + t.anchoredPosition.y + (1 - t.Pivot.y) * t.RectSize.y
+				local railBottom = railTop - t.RectSize.y
+				-- Only a rail that reaches into the clear band narrows it.
+				if railBottom - panelAt.y < area.top and railTop - panelAt.y > area.bottom then
+					area.left = math.max(area.left, railRight - panelAt.x + obstacleInset)
+				end
+			end
+		end
+		local controls = "/ui/ManualExplorationUI/ScreenRoot/Window/"
+		if not isvalid(self.EscapeCard) then
+			self.EscapeCard = _EntityService:GetEntityByPath(controls .. "CommandPanel/EscapeButton")
+		end
+		local escape = isvalid(self.EscapeCard) and self.EscapeCard.EnabledInHierarchy and self:WindowRect(self.EscapeCard) or nil
+		if escape ~= nil and escape.bottom - panelAt.y < area.top and escape.top - panelAt.y > area.bottom then
+			area.left = math.max(area.left, escape.right - panelAt.x + obstacleInset)
+		end
+		if self.BottomControls == nil then
+			self.BottomControls = {}
+			for _, name in ipairs({ "CommandPanel/Action1Button", "CommandPanel/Action2Button", "CommandPanel/Action1CooldownText",
+				"CommandPanel/Action2CooldownText", "HeaderStatus/SupplyChip" }) do
+				local entity = _EntityService:GetEntityByPath(controls .. name)
+				if isvalid(entity) then table.insert(self.BottomControls, entity) end
+			end
+		end
+		for _, entity in ipairs(self.BottomControls) do
+			local text = isvalid(entity) and entity.TextGUIRendererComponent or nil
+			-- A cooldown caption only takes room while it shows a number.
+			local shown = isvalid(entity) and entity.EnabledInHierarchy
+				and (entity.ButtonComponent ~= nil or entity.Name == "SupplyChip" or (text ~= nil and text.Text ~= ""))
+			local rect = shown and self:WindowRect(entity) or nil
+			if rect ~= nil and rect.bottom - panelAt.y < area.top then
+				area.notchTop = math.max(area.notchTop, rect.top - panelAt.y + obstacleInset)
+				area.notchRight = math.max(area.notchRight, rect.right - panelAt.x + obstacleInset)
+			end
+		end
+		-- The view centre must stay inside; a notch across the whole width is just a higher bottom edge.
+		area.notchTop = math.min(area.notchTop, 0)
+		if area.notchRight >= area.right then
+			area.bottom = area.notchTop
+			area.notchRight = area.left
+		end
+		return area
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean InClearArea(table area, number x, number y)
+		-- The clear area is its box minus the bottom-left notch over the buttons.
+		if x < area.left or x > area.right or y < area.bottom or y > area.top then return false end
+		return y >= area.notchTop or x >= area.notchRight
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BorderHit(table area, number dx, number dy)
+		-- The border spot toward (dx, dy) and the edge it lies on: horizontal (slides along x) or vertical (slides
+		-- along y), with that edge's span. The line from the view centre meets the outer border first; a spot that
+		-- falls on the buttons is lifted along the same line onto the edge above them (or the left edge), while one
+		-- beside them stays on the open bottom-right of the border.
+		local notched = area.notchTop > area.bottom
+		local sx = dx > 0 and area.right / dx or (dx < 0 and area.left / dx or math.huge)
+		local sy = dy > 0 and area.top / dy or (dy < 0 and area.bottom / dy or math.huge)
+		local scale = math.min(sx, sy)
+		local x, y = dx * scale, dy * scale
+		if notched and x < area.notchRight and y < area.notchTop then
+			local lift = area.notchTop / dy
+			if dx < 0 and dx * lift < area.left then
+				return { x = area.left, y = dy * (area.left / dx), horizontal = false, low = area.notchTop, high = area.top }
+			end
+			return { x = dx * lift, y = area.notchTop, horizontal = true, low = area.left, high = area.notchRight }
+		end
+		if sy <= sx then
+			if dy > 0 or not notched then return { x = x, y = y, horizontal = true, low = area.left, high = area.right } end
+			return { x = x, y = y, horizontal = true, low = area.notchRight, high = area.right }
+		end
+		if dx > 0 then return { x = x, y = y, horizontal = false, low = area.bottom, high = area.top } end
+		return { x = x, y = y, horizontal = false, low = notched and area.notchTop or area.bottom, high = area.top }
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 SpreadOnBorder(table hit, table placed)
+		-- Landmarks in nearly the same direction (the boss straight behind an altar) would stack on one border spot;
+		-- each later one slides along its border edge, alternating sides, until it clears the ones already placed.
+		local step = self.IndicatorGap
+		local attempt = 0
+		while attempt <= 8 do
+			local offset = attempt == 0 and 0 or ((attempt + 1) // 2) * step * (attempt % 2 == 1 and 1 or -1)
+			local px = hit.horizontal and math.max(hit.low, math.min(hit.high, hit.x + offset)) or hit.x
+			local py = hit.horizontal and hit.y or math.max(hit.low, math.min(hit.high, hit.y + offset))
+			local clear = true
+			for _, other in ipairs(placed) do
+				if math.abs(other.x - px) < step and math.abs(other.y - py) < step then clear = false end
+			end
+			if clear then return Vector2(px, py) end
+			attempt += 1
+		end
+		return Vector2(hit.x, hit.y)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateEdges()
+		-- Each toggled landmark whose own map icon cannot be seen gets an indicator on the clear area's border, along
+		-- the line from the view centre; one whose icon is on screen gets none, so the icon never shows twice.
+		if not isvalid(self.EdgeLayer) or not self.HasFocus then return end
+		local area = self:ClearArea()
+		local visible = self:VisibleArea()
+		local live, placed = {}, {}
+		for _, row in ipairs(self.Rows or {}) do
+			if row.edge == true then
+				-- Graph offsets are scaled by the map zoom on screen; the border layer itself never scales.
+				local dx = (row.position.x - self.Focus.x) * self.Zoom
+				local dy = (row.position.y - self.Focus.y) * self.Zoom
+				-- The marker's icon sits off the node centre (patch_manual_map_landmarks_ui.cjs VISUALS); judge that spot.
+				local marker = self.Markers ~= nil and self.Markers[row.key] or nil
+				local icon = isvalid(marker) and marker:GetChildByName(row.visual) or nil
+				local offset = isvalid(icon) and icon.UITransformComponent.anchoredPosition or Vector2(0, 0)
+				if not self:InClearArea(visible, dx + offset.x * self.Zoom, dy + offset.y * self.Zoom) then
+					local indicator = self:Acquire(self.Indicators, self.IndicatorTemplate, "LandmarkEdge_", row.key)
+					if isvalid(indicator) then
+						live[row.key] = true
+						local spot = self:SpreadOnBorder(self:BorderHit(area, dx, dy), placed)
+						table.insert(placed, spot)
+						indicator.UITransformComponent.anchoredPosition = spot
+						self:ShowVisual(indicator, row.visual)
+						local arrow = indicator:GetChildByName("Arrow")
+						if isvalid(arrow) then
+							local length = math.sqrt(dx * dx + dy * dy)
+							arrow.UITransformComponent.anchoredPosition = Vector2(dx / length * self.ArrowDistance,
+								dy / length * self.ArrowDistance)
+							arrow.UITransformComponent.UIRotation = Vector3(0, 0, math.deg(math.atan(dy, dx)))
+						end
+						if not indicator.Enable then indicator.Enable = true end
+					end
+				end
+			end
+		end
+		for key, indicator in pairs(self.Indicators or {}) do
+			if not live[key] and isvalid(indicator) and indicator.Enable then indicator.Enable = false end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyCamera(Vector2 focusPosition)
+		-- Scrolls the markers with the node layers and re-aims the border indicators. The camera can move before
+		-- the first sync binds the layer, so the focus is kept for Sync.
+		self.Focus = focusPosition
+		self.HasFocus = true
+		if isvalid(self.Layer) then self.Layer.UITransformComponent.anchoredPosition = Vector2(-focusPosition.x, -focusPosition.y) end
+		self:UpdateEdges()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Hide()
+		-- Screens without a run show no landmark; the toggles keep their state.
+		for _, marker in pairs(self.Markers or {}) do
+			if isvalid(marker) then marker.Enable = false end
+		end
+		for _, indicator in pairs(self.Indicators or {}) do
+			if isvalid(indicator) then indicator.Enable = false end
+		end
+		self.Rows = nil
+		self.Manual = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Release()
+		-- The map pool is being rebuilt; clones go with it and bindings resolve again on open.
+		for _, marker in pairs(self.Markers or {}) do
+			if isvalid(marker) then marker:Destroy() end
+		end
+		for _, indicator in pairs(self.Indicators or {}) do
+			if isvalid(indicator) then indicator:Destroy() end
+		end
+		self:UnwireToggles()
+		self.Markers = {}
+		self.Indicators = {}
+		self.Rows = nil
+		self.Manual = nil
+		self.LoggedRows = "-"
+		self.Layer = nil
+		self.Template = nil
+		self.EdgeLayer = nil
+		self.IndicatorTemplate = nil
+		self.Toggles = nil
+		self.EscapeCard = nil
+		self.BottomControls = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Pooled clones belong to the UI tree; only handlers and bindings are dropped here.
+		self:UnwireToggles()
+		self.Layer = nil
+		self.Template = nil
+		self.EdgeLayer = nil
+		self.IndicatorTemplate = nil
+		self.Toggles = nil
+		self.EscapeCard = nil
+		self.BottomControls = nil
+		self.Markers = nil
+		self.Indicators = nil
+	end
+
+end

@@ -266,6 +266,9 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			deferredNodeReason = party.deferredNodeReason or "",
 			nodeFunctionAmbush = party.nodeFunctionAmbush == true and party.deferredNodeFunction == true
 				and party.deferredNodeReason == "NODE_FUNCTION_CHOICE" and party.deferredNodeId == party.nodeId,
+			-- "SENSE" / "MOBILITY" while a monster choice may be evaded (2026-10-19); "" otherwise.
+			nodeFunctionEvade = party.deferredNodeFunction == true and party.deferredNodeReason == "NODE_FUNCTION_CHOICE"
+				and party.deferredNodeId == party.nodeId and tostring(party.nodeFunctionEvade or "") or "",
 			currentNodeFunction = nodeFunction ~= nil and {
 				schemaVersion = 2, applicable = nodeFunction.applicable == true,
 				kind = nodeFunction.kind or "NONE", scope = nodeFunction.scope or "NONE",
@@ -289,6 +292,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			eventRevealedNodes = _MasterDataValueLogic:CopyJsonSafe(party.eventRevealedNodes),
 			eventRevealedTraps = _MasterDataValueLogic:CopyJsonSafe(party.eventRevealedTraps),
 			discoveredNodeTypes = self:ProjectClientDiscoveredNodeTypes(party, visitedNodes),
+			restSuppliedNodes = self:ProjectClientRestSuppliedNodes(party),
 			traceIntel = self:ProjectClientTraceIntel(party.lastTraceIntel),
 			knownFootprints = #knownFootprints > 0 and knownFootprints or nil,
 			explorationJournal = #explorationJournal > 0 and _AsyncSnapshotLogic:CopyValue(explorationJournal) or nil,
@@ -426,6 +430,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 				hpPercent = math.floor(math.max(0, source.dimensionalBoss.hp or 0) * 100
 					/ math.max(1, source.dimensionalBoss.maxHp or 100)) } or nil,
 			centralGateOpen = source.centralGateOpen == true,
+			centralGateUsed = source.centralGateUsed == true,
 			portsUsed = source.portsUsed or { schemaVersion = 1 },
 			closedEdges = source.closedEdges or { schemaVersion = 1 },
 			bossSession = bossSessionDto,
@@ -490,7 +495,75 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			result[party.nodeId] = party.discoveredNodeTypes ~= nil
 				and (party.discoveredNodeTypes[party.nodeId] or "UNKNOWN") or "UNKNOWN"
 		end
+		-- A rest node seen from the next node (or sensed) is known before the squad stands on it (2026-10-19).
+		for nodeId, nodeType in pairs(party.discoveredNodeTypes or {}) do
+			if result[nodeId] == nil and (nodeType == "REST" or nodeType == "PORT") then result[nodeId] = nodeType end
+		end
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientRestSuppliedNodes(table party)
+		-- Rest nodes this squad already supplied at, so the map drops their oasis mark. Nil when none (an empty
+		-- nested table fails JSONEncode).
+		local result = nil
+		for nodeId, spent in pairs(party ~= nil and party.restSupplyClaimed or {}) do
+			if nodeId ~= "schemaVersion" and spent == true then
+				result = result or {}
+				result[nodeId] = true
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectMapLandmarks(table manual)
+		-- Map toggles (2026-10-19) show where the boss, the treasure chest and the altar are before they are found,
+		-- and every escape port once the port clock opens. Only those positions and states cross the boundary;
+		-- spent landmarks are left out. Nil when none. The awakened hidden boss rides the boss toggle at its current
+		-- node, and once the central gate opens (kill or invasion withdrawal) it is a port on the boss node: OPEN,
+		-- then CLOSED after its single squad went through.
+		if manual == nil or manual.graph == nil then return nil end
+		local rows = {}
+		local function add(nodeId, kind, state)
+			local node = _ExplorationRunQueryLogic:GetNodeForRun(manual, nodeId)
+			if node ~= nil then
+				table.insert(rows, { nodeId = nodeId, kind = kind, state = state, x = node.x or 0, y = node.y or 0 })
+			end
+		end
+		local environment = manual.environment or {}
+		local bossNodeId = _ExplorationRunQueryLogic:GetBossNodeId(manual)
+		local bossHealth = environment.bossHealth
+		-- The server run records the kill as bossDefeated (bossHealth exists only on the client projection).
+		if bossNodeId ~= "" and environment.invasionActive ~= true and environment.bossDefeated ~= true
+			and not (type(bossHealth) == "table" and bossHealth.defeated == true) then
+			add(bossNodeId, "BOSS", "")
+		end
+		if bossNodeId ~= "" and environment.centralGateOpen == true then
+			add(bossNodeId, "PORT", environment.centralGateUsed == true and "CLOSED" or "OPEN")
+		end
+		local hidden = environment.hiddenBoss
+		if type(hidden) == "table" and hidden.active == true and hidden.defeated ~= true and (hidden.nodeId or "") ~= "" then
+			add(hidden.nodeId, "HIDDEN_BOSS", "")
+		end
+		-- Same clock reading as the escape slot (tick clock, or turns for legacy runs); a read never backfills.
+		local tickClock = environment.portClockVersion == 2 or (environment.portOpenTick ~= nil and environment.portOpenTick > 0)
+		local portOpen = environment.portOpenTick ~= nil and tickClock and (manual.elapsedTicks or 0) >= environment.portOpenTick
+			or (not tickClock and environment.portOpenTurn ~= nil and (manual.turn or 0) >= environment.portOpenTurn)
+		for _, nodeId in ipairs(manual.graph.nodeOrder or {}) do
+			local node = _ExplorationRunQueryLogic:GetNodeForRun(manual, nodeId)
+			local nodeType = node ~= nil and node.eroded ~= true and (node.nodeType or "") or ""
+			if nodeType == "TREASURE" then
+				local state = manual.nodeStates ~= nil and manual.nodeStates[nodeId] or nil
+				if state == nil or state.consumed ~= true then add(nodeId, "TREASURE", "") end
+			elseif nodeType == "ALTAR" then
+				if not _ManualExplorationNodeFunctionLedgerSupportLogic:IsHiddenAltarSpent(manual) then add(nodeId, "ALTAR", "") end
+			elseif nodeType == "PORT" and portOpen then
+				add(nodeId, "PORT", (environment.portsUsed or {})[nodeId] == true and "CLOSED" or "OPEN")
+			end
+		end
+		if #rows == 0 then return nil end
+		return rows
 	end
 
 	@ExecSpace("ServerOnly")
@@ -725,6 +798,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			environment = environment,
 			combatDefeat = combatDefeat,
 			routedRivalNotices = self:ProjectRoutedRivalNotices(manual),
+			mapLandmarks = self:ProjectMapLandmarks(manual),
 			moveTargets = moveTargets,
 			currentNodeType = manual.currentNodeType or "START", stopReason = manual.stopReason or "NONE"
 		}

@@ -193,7 +193,7 @@ class SupplyExhaustionResetRegression(unittest.TestCase):
                     == 'HEAVY_INJURY_ESCAPE')
                 local snapshots = copy(p.snapshots)
                 recoverThroughProducer(run, p, producer)
-                assert(p.supply == p.maxSupply and p.exhaustionCount == 0)
+                assert(p.supply == (producer == 'REST' and p.maxSupply or 50) and p.exhaustionCount == 0)
                 assert(p.exhaustionInjuryPending == false)
                 assertSame(p.snapshots, snapshots)
                 assert(not _AutoExplorationPathfindingLogic:HasHeavyInjury(p))
@@ -207,7 +207,7 @@ class SupplyExhaustionResetRegression(unittest.TestCase):
                 local p, run = makeArmedRun('HEAVY')
                 local snapshots = copy(p.snapshots)
                 recoverThroughProducer(run, p, producer)
-                assert(p.supply == p.maxSupply and p.exhaustionCount == 0)
+                assert(p.supply == (producer == 'REST' and p.maxSupply or 50) and p.exhaustionCount == 0)
                 assert(p.exhaustionInjuryPending == false)
                 assertSame(p.snapshots, snapshots)
                 assert(_AutoExplorationPathfindingLogic:HasHeavyInjury(p))
@@ -305,7 +305,9 @@ function recoverThroughProducer(run, p, producer)
     run.rivalPlunderPolicy=_ManualExplorationRivalPlunderPolicyLogic:CreateRivalPlunderPolicy()
     local result = _AutoExplorationEncounterLogic:SupportApplyAutoRivalPlunder(run, p, other,
         {battleKey='supply-recovery-fixture:1'}, {winner='PARTY'})
-    assert(result.ok and result.summary.supplyAmount == 150 and other.supply == 0)
+    -- 2026-10-20: rival wins add a fixed +50 and losses take 20 instead of moving the loser's supply.
+    assert(result.ok and result.summary.supplyAmount == 0 and result.summary.winnerSupplyGain == 50)
+    assert(p.supply == 50 and other.supply == 130)
 end
 local actualResourceOp = _DungeonEventLogic.SupportApplyCanonicalResourceOp
 _DungeonEventLogic.SupportApplyCanonicalResourceOp = function(self, run, party, activity, op, result, salt, bp, kind)

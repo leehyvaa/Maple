@@ -88,6 +88,7 @@ class ManualCommandResponseRegression(unittest.TestCase):
                 IsPlayerTerminalForSettlement = terminalSettlementPredicate,
                 BuildAvailableMoves = function() return { { nodeId = "N02" } } end,
                 GetNodeForRun = function(self, manual, nodeId) return manual.graph.nodeLayout[nodeId] end,
+                GetBossNodeId = function() return "" end,
                 -- Fixed-seat fixture: no RANDOM seats in this layout.
                 IsRandomNode = function() return false end
             }

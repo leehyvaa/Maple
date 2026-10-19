@@ -85,6 +85,11 @@ script ManualExplorationCommandDomainLogic extends Logic
 			if party.nodeId ~= bossNodeId or run.environment.centralGateOpen ~= true then
 				return { ok = false, failure = self:Failure("CENTRAL_GATE_CLOSED", run) }
 			end
+			-- Single-use like a rest port (2026-10-19): centralGateOpen keeps meaning "was opened" (kill or
+			-- invasion withdrawal) and centralGateUsed records that its one squad already went through.
+			if run.environment.centralGateUsed == true then
+				return { ok = false, failure = self:Failure("CENTRAL_GATE_USED", run) }
+			end
 		end
 		if command == "RESOLVE_BOSS_TICK" then
 			local validSession = party.nodeId == bossNodeId and party.bossEngaged == true
@@ -203,12 +208,14 @@ script ManualExplorationCommandDomainLogic extends Logic
 			stop = self:ApplyMovePartyCommand(run, party, argument, percentCap, bossNodeId)
 		elseif command == "USE_NODE" then
 			party.nodeFunctionAmbush = nil
+			party.nodeFunctionEvade = nil
 			party.deferredNodeFunction = false
 			party.deferredNodeId = ""
 			party.deferredNodeReason = ""
 			stop = _ManualExplorationNodeDomainLogic:HandleNode(run, party)
 		elseif command == "SKIP_NODE" then
 			party.nodeFunctionAmbush = nil
+			party.nodeFunctionEvade = nil
 			party.deferredNodeFunction = false
 			party.deferredNodeId = ""
 			party.deferredNodeReason = ""
@@ -216,6 +223,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		elseif command == "NODE_FUNCTION_CHOICE" then
 			if argument == "USE" then
 				party.nodeFunctionAmbush = nil
+				party.nodeFunctionEvade = nil
 				-- A rolled RANDOM seat keeps its drawn role across the hand-off below; clearing the
 				-- choice defer alone would otherwise end the roll before the handler reads it.
 				_ManualExplorationRandomNodeSupportLogic:HoldRandomNodeRoll(run, party, party.nodeId)
@@ -235,6 +243,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 				-- it, starting the drawn role's cooldown (DeclineRandomNode).
 				_ManualExplorationRandomNodeSupportLogic:DeclineRandomNode(run, party, party.nodeId)
 				party.nodeFunctionAmbush = nil
+				party.nodeFunctionEvade = nil
 				party.deferredNodeFunction = false
 				party.deferredNodeId = ""
 				party.deferredNodeReason = ""
@@ -249,6 +258,9 @@ script ManualExplorationCommandDomainLogic extends Logic
 		elseif command == "AMBUSH" or command == "AMBUSH_DEFEND" then
 			local ambushResult = _ManualExplorationPartyDomainLogic:ApplyAmbush(run, party)
 			if not ambushResult.ok then return ambushResult end
+			-- Camping, ambush and erasing traces each spend a little supply (2026-10-20).
+			_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, (party.supply or 0)
+				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TACTICAL_ACTION_SUPPLY_COST")))
 		elseif command == "FULL_REST" then
 			local restResult = _ManualExplorationPartyDomainLogic:ApplyRest(run, party, "FULL")
 			if not restResult.ok then return restResult end
@@ -257,10 +269,16 @@ script ManualExplorationCommandDomainLogic extends Logic
 				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WAIT_TRACE_REDUCTION"))
 			local waitRecovery = _ManualExplorationPartyDomainLogic:ApplyWaitRecovery(run, party)
 			if not waitRecovery.ok then return { ok = false, code = waitRecovery.code } end
+			-- Camping, ambush and erasing traces each spend a little supply (2026-10-20).
+			_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, (party.supply or 0)
+				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TACTICAL_ACTION_SUPPLY_COST")))
 		elseif command == "REMOVE_TRACE" then
 			_ManualExplorationPartyDomainLogic:EraseOwnTraces(run, party)
 			party.trace = math.max(0, party.trace
 				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_REMOVE_TRACE_IMMEDIATE_REDUCTION"))
+			-- Camping, ambush and erasing traces each spend a little supply (2026-10-20).
+			_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, (party.supply or 0)
+				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TACTICAL_ACTION_SUPPLY_COST")))
 		elseif command == "ENCOUNTER_CHOICE" then
 			return self:SupportExecuteEncounterChoice(run, party, argument)
 		elseif command == "EVENT_CHOICE" then
@@ -297,6 +315,8 @@ script ManualExplorationCommandDomainLogic extends Logic
 		elseif command == "USE_CENTRAL_GATE" then
 			-- A kill or invasion can open the central gate; preserve earned rewards through the existing exit policy.
 			_BossContributionDomainLogic:ForfeitBossContributionOnExit(run, party, "CENTRAL_GATE")
+			-- Single-use like a rest port (2026-10-19): the first squad through closes it for everyone else.
+			run.environment.centralGateUsed = true
 			party.state = "FINISHED_CENTRAL_GATE"
 			party.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_SUCCESS_RETAINED_REWARD_BP")
 			stop = "SETTLEMENT"
@@ -509,6 +529,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		-- Relocates the party and clears the previous node's optional arrival presentation marker.
 		local party = partyIn
 		party.nodeFunctionAmbush = nil
+		party.nodeFunctionEvade = nil
 		party.deferredNodeFunction = false
 		party.deferredNodeId = ""
 		party.deferredNodeReason = ""

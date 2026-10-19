@@ -285,6 +285,7 @@ def resume_harness():
             SetNodeButtonsEnabled=function(self,manual,moves,enabled) observed.nodeInput=enabled end}
         _ManualExplorationFogPresenterLogic={IsShowing=function() return true end,Sync=function() end}
         _ManualExplorationBrawlPresenterLogic={Sync=function() end,Hide=function() end,Release=function() end,ApplyCamera=function() end}
+        _ManualExplorationLandmarkPresenterLogic={Sync=function() end,Hide=function() end,Release=function() end,ApplyCamera=function() end}
         _ExplorationResourceDeltaPresenterLogic={Observe=function(self,id,party)
             assert(id=='resume-run' and party.partyId=='P01') end,ObserveClock=function() end}
         _ManualExplorationProjectionPolicyLogic={SupportRefreshInventory=function(self,view)

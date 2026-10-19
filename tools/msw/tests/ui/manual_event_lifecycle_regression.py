@@ -82,7 +82,7 @@ class ManualEventLifecycleRegression(unittest.TestCase):
             end})
             S.GetContext=function(_,key) if key=='default' then return context end end
 
-            tacticalButtons={TacticalAmbushBtn=eventEntity(),TacticalTraceBtn=eventEntity()}
+            tacticalButtons={TacticalSupplyBtn=eventEntity(),TacticalAmbushBtn=eventEntity(),TacticalTraceBtn=eventEntity()}
             local parent={GetChildByName=function(_,name) return tacticalButtons[name] end}
             local V=_ManualExplorationUILogic
             V.Action2Button={Entity={Parent=parent}}
@@ -149,9 +149,9 @@ class ManualEventLifecycleRegression(unittest.TestCase):
                 V:EnsureTacticalMenu(); V.TacticalMenuOpen=true; V:CloseTacticalMenu()
             end
             for _,e in pairs(tacticalButtons) do assert(count(e)==1 and e.connectCount==1) end
-            click(tacticalButtons.TacticalAmbushBtn); click(tacticalButtons.TacticalTraceBtn)
-            assert(#commands==2 and commands[1][1]=='AMBUSH' and commands[2][1]=='REMOVE_TRACE')
-            assert(commands[1][2]=='' and commands[2][2]=='')
+            click(tacticalButtons.TacticalAmbushBtn); click(tacticalButtons.TacticalTraceBtn); click(tacticalButtons.TacticalSupplyBtn)
+            assert(#commands==3 and commands[1][1]=='AMBUSH' and commands[2][1]=='REMOVE_TRACE' and commands[3][1]=='REST')
+            assert(commands[1][2]=='' and commands[2][2]=='' and commands[3][2]=='')
         ''')
 
     def test_partial_menu_recreation_preserves_other_listeners_and_dispatches_once(self):
@@ -175,10 +175,10 @@ class ManualEventLifecycleRegression(unittest.TestCase):
             local V=_ManualExplorationUILogic
             tacticalButtons.TacticalTraceBtn=nil
             V:EnsureTacticalMenu()
-            assert(#V.TacticalEntities==1 and #V.TacticalBindings==1)
+            assert(#V.TacticalEntities==2 and #V.TacticalBindings==2)
             tacticalButtons.TacticalTraceBtn=eventEntity()
             V:EnsureTacticalMenu()
-            assert(#V.TacticalBindings==2)
+            assert(#V.TacticalBindings==3)
             for _,e in pairs(tacticalButtons) do assert(count(e)==1) end
         ''')
 
@@ -192,7 +192,7 @@ class ManualEventLifecycleRegression(unittest.TestCase):
             assert(#commands==0)
             V:EnsureTacticalMenu()
             for _,e in pairs(tacticalButtons) do assert(count(e)==1); click(e) end
-            assert(#commands==2)
+            assert(#commands==3)
         ''')
 
     def test_ui_shutdown_releases_both_binding_sets_before_clearing_context(self):

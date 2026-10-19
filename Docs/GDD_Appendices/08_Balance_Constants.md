@@ -364,6 +364,9 @@
 | `SUPPLY_DEPLETION_1_COMBAT_MOD` | -10% |
 | `SUPPLY_DEPLETION_2_COMBAT_MOD` | -20% |
 | `SUPPLY_DEPLETION_3_COMBAT_MOD` | -30% |
+| `MANUAL_TACTICAL_ACTION_SUPPLY_COST` | 4 (야영하기·매복하기·흔적 지우기 1회, 2026-10-20) |
+| `MANUAL_RIVAL_WIN_SUPPLY_GAIN` | 50 (다른 탐험대에 승리, 최대 보급에서 멈춤, 2026-10-20부터 시작한 탐험) |
+| `MANUAL_RIVAL_LOSS_SUPPLY_LOSS` | 20 (다른 탐험대에 패배, 0에서 멈춤, 2026-10-20부터 시작한 탐험) |
 
 ## 지형 보급품 소모
 

@@ -154,6 +154,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 		self:ResetTerrainBackdrop()
 		_ManualExplorationFogPresenterLogic:Release()
 		_ManualExplorationBrawlPresenterLogic:Release()
+		_ManualExplorationLandmarkPresenterLogic:Release()
 		for _, entity in ipairs(self.NodePoolList or {}) do
 			if isvalid(entity) then
 				entity:Destroy()
@@ -802,6 +803,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 		self:DisableAllPooledRivals()
 		_ManualExplorationFogPresenterLogic:Hide()
 		_ManualExplorationBrawlPresenterLogic:Hide()
+		_ManualExplorationLandmarkPresenterLogic:Hide()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -824,7 +826,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 			canMove = dto.canMove, isCurrent = dto.isCurrent, wasVisited = dto.wasVisited, fogTier = dto.fogTier,
 			x = dto.position ~= nil and dto.position.x or 0, y = dto.position ~= nil and dto.position.y or 0,
 			discoveredType = dto.discoveredType, typeLabel = dto.typeLabel, eroded = dto.eroded,
-			randomReady = dto.randomReady == true,
+			randomReady = dto.randomReady == true, restMark = dto.restMark == true,
 			altarFlashTick = dto.altarFlashTick, bossVisible = dto.bossVisible, bossTier = dto.bossTier,
 			bossDefeated = dto.bossDefeated, bossEngaged = dto.bossEngaged,
 			bossMonsterId = dto.bossMonsterId, bossHpPercent = dto.bossHpPercent, bossHpText = dto.bossHpText }
@@ -898,6 +900,11 @@ script ManualExplorationMapPresenterLogic extends Logic
 				local readyMark = node:GetChildByName("RandomReadyMark")
 				if isvalid(readyMark) then
 					readyMark.Enable = dto.randomReady == true
+				end
+				-- Oasis palm: this squad can still supply here (patch_manual_map_landmarks_ui.cjs authors RestMark).
+				local restMark = node:GetChildByName("RestMark")
+				if isvalid(restMark) then
+					restMark.Enable = dto.restMark == true
 				end
 				_DungeonUISkinLogic:ApplyNodeStates(node, dto.bossVisible == true and dto.bossTier ~= "DIMENSIONAL" and dto.bossDefeated ~= true)
 				-- Tint every state sprite so selection and movement readiness preserve erosion.

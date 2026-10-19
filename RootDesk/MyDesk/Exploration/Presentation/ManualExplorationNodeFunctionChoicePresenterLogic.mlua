@@ -78,11 +78,12 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 		end
 		facadeView.GetNodeFunctionChoiceBody().Text = dto.body
 		self:ApplyLook(facadeView.GetNodeFunctionChoiceRoot(), dto)
-		facadeView.GetNodeFunctionChoiceYesButton().Entity.TextGUIRendererComponent.Text =
-			_PresentationCopyCatalogLogic:Text(dto.singleConfirm == true and "ui.manual.node_function_choice_confirm"
+		-- A choice may name its answers (monster evasion: 전투한다/회피한다); otherwise 예/아니오 or 확인.
+		facadeView.GetNodeFunctionChoiceYesButton().Entity.TextGUIRendererComponent.Text = dto.yesLabel
+			or _PresentationCopyCatalogLogic:Text(dto.singleConfirm == true and "ui.manual.node_function_choice_confirm"
 				or "ui.manual.node_function_choice_yes")
-		facadeView.GetNodeFunctionChoiceNoButton().Entity.TextGUIRendererComponent.Text =
-			_PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_no")
+		facadeView.GetNodeFunctionChoiceNoButton().Entity.TextGUIRendererComponent.Text = dto.noLabel
+			or _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_no")
 		facadeView.GetNodeFunctionChoiceNoButton().Entity.Enable = dto.singleConfirm ~= true
 		-- The unmodified NO position supplies the responsive horizontal spacing for normal choices; the pair
 		-- mirrors around the question's column (the window center before the 2026-10-09 picture layout).
@@ -116,8 +117,9 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 		if runId ~= "" and sequence > (self._T.restSequence or 0) then
 			self._T.restSequence = sequence
 			local live = _LiveAutoExplorationHandoffLogic:HasLiveJob()
-			-- Live automatic exploration shows the same notice and closes it itself; archived replays do not.
-			if live or facadeView.GetAutoReplayActive() ~= true then
+			-- Only live automatic exploration shows the notice and closes it itself (2026-10-19): the manual player
+			-- has just answered the supply question, and archived replays do not show it.
+			if live then
 				self.RestNoticeKey = key
 				self.RestNoticeAutoCloseRemaining = live and 3 or 0
 				log("DE-MANUAL REST_ARRIVAL_NOTICE node=" .. nodeId .. " sequence=" .. tostring(sequence))
@@ -215,6 +217,7 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 		if _LiveAutoExplorationHandoffLogic:HasLiveJob() or autoReplayActive then return "" end
 		if dto.variant == "FARMING" then return "MANUAL_DUNGEON:CHOICE_FARMING" end
 		if dto.variant == "REST" then return "MANUAL_DUNGEON:CHOICE_REST" end
+		-- The monster film teaches [예] on the old hunt question; evasion (전투한다/회피한다) needs no film.
 		if dto.variant == "MONSTER" then return "MANUAL_DUNGEON:CHOICE_MONSTER" end
 		return ""
 	end

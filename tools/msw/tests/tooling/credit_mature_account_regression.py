@@ -145,7 +145,7 @@ class MaturePhysicalAccountRegression(unittest.TestCase):
             local plan=built.plan
             local result=_ManualExplorationActivityDomainLogic:ApplyRivalPlunderPlan(run,winner,loser,plan)
             assert(result.ok and not result.duplicate)
-            assert(winner.supply==plan.supplyAmount and loser.supply==80-plan.supplyAmount)
+            assert(plan.supplyAmount==0 and winner.supply==plan.winnerSupplyGain and loser.supply==80-plan.loserSupplyLoss)
             assert(winner.recoveredResources.low_mana_stone+loser.recoveredResources.low_mana_stone==40)
             assert(policy:IsRivalPlunderApplied(run,battleKey))
             local saved=_HttpService:JSONEncode(run)
@@ -153,7 +153,7 @@ class MaturePhysicalAccountRegression(unittest.TestCase):
             assert(repeated.ok and repeated.duplicate)
             assert(_HttpService:JSONEncode(run)==saved)
             local altered=_AsyncSnapshotLogic:CopyValue(plan)
-            altered.supplyAmount=altered.supplyAmount+1
+            altered.winnerSupplyGain=altered.winnerSupplyGain+1
             assert(not policy:ValidateRivalPlunderRetry(run,altered).ok)
         ''')
 

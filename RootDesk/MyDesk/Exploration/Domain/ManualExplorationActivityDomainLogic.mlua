@@ -569,6 +569,17 @@ script ManualExplorationActivityDomainLogic extends Logic
 		if supplyAmount > loserSupply or winnerSupply + supplyAmount > winnerMaxSupply then
 			return { ok = false, code = "RIVAL_PLUNDER_SUPPLY_INVALID" }
 		end
+		-- Plans frozen from 2026-10-20 add fixed win/loss amounts instead of moving the loser's supply.
+		local supplyGain, supplyLoss = plan.winnerSupplyGain, plan.loserSupplyLoss
+		if supplyGain ~= nil or supplyLoss ~= nil then
+			if type(supplyGain) ~= "number" or supplyGain < 0 or supplyGain ~= math.floor(supplyGain)
+				or type(supplyLoss) ~= "number" or supplyLoss < 0 or supplyLoss ~= math.floor(supplyLoss)
+				or supplyAmount ~= 0 or supplyLoss > loserSupply or winnerSupply + supplyGain > winnerMaxSupply then
+				return { ok = false, code = "RIVAL_PLUNDER_SUPPLY_INVALID" }
+			end
+		else
+			supplyGain, supplyLoss = supplyAmount, supplyAmount
+		end
 		local validated = _ManualExplorationActivitySupportLogic:ValidateRivalPlunderTransfer(winner, loser, plan)
 		if not validated.ok then return validated end
 		if plan.schemaVersion == 2 then
@@ -592,8 +603,8 @@ script ManualExplorationActivityDomainLogic extends Logic
 			end
 		end
 		local orderedIds, treasureKey = validated.orderedIds, validated.treasureKey == true
-		_ExplorationResourceDeltaDomainLogic:SetSupply(winner, winnerSupply + supplyAmount)
-		_ExplorationResourceDeltaDomainLogic:SetSupply(loser, loserSupply - supplyAmount)
+		_ExplorationResourceDeltaDomainLogic:SetSupply(winner, winnerSupply + supplyGain)
+		_ExplorationResourceDeltaDomainLogic:SetSupply(loser, loserSupply - supplyLoss)
 		for _, resourceId in ipairs(orderedIds) do
 			local quantity = plan.resources[resourceId]
 			winner.recoveredResources[resourceId] += quantity
@@ -622,7 +633,7 @@ script ManualExplorationActivityDomainLogic extends Logic
 			summary = { schemaVersion = plan.schemaVersion or 1, applied = true,
 				supplyAmount = plan.supplyAmount, itemUnits = plan.itemUnits,
 				progressionItemUnits = plan.progressionItemUnits or 0,
-				treasureKey = treasureKey } }
+				treasureKey = treasureKey, winnerSupplyGain = plan.winnerSupplyGain, loserSupplyLoss = plan.loserSupplyLoss } }
 	end
 
 	@ExecSpace("ServerOnly")
