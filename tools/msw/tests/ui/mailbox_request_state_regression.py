@@ -16,6 +16,7 @@ class MailboxRequestStateRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('UIRequestWaitLogic')
+        self.h.load_class('UIScreenCoordinatorLogic', {'InstallResilienceWaitPorts'})
         self.h.load_class("MailboxUILogic")
         self.h.load_class("PresentationCopyCatalogLogic")
         self.lua = self.h.lua
@@ -57,6 +58,7 @@ class MailboxRequestStateRegression(unittest.TestCase):
             _UtcSchedulePolicyLogic={NowUtcMs=function() return 1000 end}
             _UIScreenRequestSessionLogic={GetOperationsPolicy=function()return {UI_REQUEST_TIMEOUT_SECONDS=10}end}
             _ResiliencePolicyLogic={IsClientWaitRecoveryEnabled=function()return true end}
+            _UIScreenCoordinatorLogic:InstallResilienceWaitPorts()
             _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,raw)
                 return _HttpService:JSONDecode(raw)
             end,DecodeObject=function(_,raw)

@@ -15,6 +15,9 @@ class ClientWaitTests(unittest.TestCase):
         cls.lua = cls.h.lua
         for name in ('UIRequestWaitLogic', 'UIScreenRequestSessionLogic', 'AccountMaintenanceOverlayLogic'):
             cls.h.load_class(name)
+        cls.h.load_class('ResilienceClientMetricBridgeLogic')
+        cls.h.load_class('UIScreenCoordinatorLogic', {'InstallResilienceWaitPorts'})
+        cls.h.load_class('ServerApplicationCompositionLogic', {'InstallResilienceClientMetricPorts'})
         cls.h.load_class('LiveOpsEventBoardUILogic', {'TrackBoardRead', 'Refresh'})
         cls.h.load_class('ShopUILogic', {'TrackShopRead', 'TrackShopOrder', 'AcceptShopWriteConfirmation', 'QueryPurchaseRecovery', 'Refresh'})
         cls.h.load_class('IllustratedLoadingLogic', {'OnUpdate', 'CancelSafely', 'ReleaseWaitVisual'})
@@ -32,6 +35,8 @@ class ClientWaitTests(unittest.TestCase):
           _ToastPresenterLogic={ShowLocalized=function()toasts=toasts+1 end}
           _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
           waiters=_UIRequestWaitLogic; waiters:OnEndPlay()
+          _UIScreenCoordinatorLogic:InstallResilienceWaitPorts()
+          _ResilienceClientMetricBridgeLogic:OnEndPlay()
           sessions=_UIScreenRequestSessionLogic
           sessions.OperationsPolicy={UI_REQUEST_TIMEOUT_SECONDS=12}
           _UIScreenStateLogic={AccountMaintenanceBlocked=false}
@@ -286,12 +291,13 @@ class ClientWaitTests(unittest.TestCase):
           _UtilLogic={ElapsedSeconds=100}
           _UserService={GetUserEntityByUserId=function()return {PlayerComponent={UserId='u'},GetComponent=function()return bridge end}end}
           _ResilienceReportLogic={RecordCounter=function(_,metric,operation,n)table.insert(recorded,{metric,operation,n})end}
-          waiters:ReportWindow(1,{{operation='GetShop',deadline='HARD',eligible=4,timedOut=2}})
+          _ServerApplicationCompositionLogic:InstallResilienceClientMetricPorts()
+          _ResilienceClientMetricBridgeLogic:ReportWindow(1,{{operation='GetShop',deadline='HARD',eligible=4,timedOut=2}})
           assert(#recorded==2 and recorded[1][2]=='CLIENT:GetShop:HARD')
-          waiters:ReportWindow(1,{{operation='GetShop',deadline='HARD',eligible=4,timedOut=2}})
+          _ResilienceClientMetricBridgeLogic:ReportWindow(1,{{operation='GetShop',deadline='HARD',eligible=4,timedOut=2}})
           assert(#recorded==2)
           _UtilLogic.ElapsedSeconds=200
-          waiters:ReportWindow(2,{{operation='GetShop',deadline='HARD',eligible=4,timedOut=5}})
+          _ResilienceClientMetricBridgeLogic:ReportWindow(2,{{operation='GetShop',deadline='HARD',eligible=4,timedOut=5}})
           assert(#recorded==2)
         ''')
 
@@ -304,6 +310,55 @@ class ClientWaitTests(unittest.TestCase):
           overlay:OnUpdate(8)
           assert(overlay.Claims.PERSISTENCE==nil)
           overlay.Render=render
+        ''')
+
+    def test_composed_window_preserves_denominators_and_has_no_storage_capability(self):
+        self.check('''
+          senderUserId='u';local bridge={_T={}};local totals={}
+          _UtilLogic={ElapsedSeconds=100}
+          _DataStorageService=setmetatable({},{__index=function()error('NO_STORAGE')end})
+          _UserService={GetUserEntityByUserId=function()return {PlayerComponent={UserId='u'},GetComponent=function()return bridge end}end}
+          _ResilienceReportLogic={RecordCounter=function(_,metric,operation,n)totals[metric..operation]=n end}
+          _ServerApplicationCompositionLogic:InstallResilienceClientMetricPorts()
+          local fast={active=true};local slow={active=true};local censored={active=true}
+          waiters:Track(fast,'GetShop','fast',{});waiters:Resolve(fast,'fast');waiters:Close(fast)
+          waiters:Track(slow,'GetShop','slow',{});waiters:Track(censored,'GetShop','closed',{});waiters:Close(censored)
+          waiters:OnUpdate(60)
+          assert(totals['client_wait_eligibleCLIENT:GetShop:VISUAL']==2)
+          assert(totals['client_wait_timeoutCLIENT:GetShop:VISUAL']==1)
+          assert(totals['client_wait_eligibleCLIENT:GetShop:HARD']==2)
+          assert(totals['client_wait_timeoutCLIENT:GetShop:HARD']==1)
+          assert(next(waiters.Counters)==nil and bridge._T.clientWaitSequence==1)
+        ''')
+
+    def test_metric_bridge_rejects_spoofed_nonarray_private_and_duplicate_rows(self):
+        self.check('''
+          senderUserId='u';local bridge={_T={}};local identity='other';local calls=0
+          _UtilLogic={ElapsedSeconds=100}
+          _UserService={GetUserEntityByUserId=function()return {PlayerComponent={UserId=identity},GetComponent=function()return bridge end}end}
+          _ResilienceReportLogic={RecordCounter=function()calls=calls+1 end}
+          _ServerApplicationCompositionLogic:InstallResilienceClientMetricPorts()
+          local rpc=_ResilienceClientMetricBridgeLogic
+          local row={operation='GetShop',deadline='HARD',eligible=1,timedOut=0}
+          rpc:ReportWindow(1,{row});assert(calls==0)
+          identity='u';rpc:ReportWindow(1,{secret=row});assert(calls==0)
+          row.rawAccount='private';rpc:ReportWindow(1,{row});assert(calls==0)
+          row.rawAccount=nil;rpc:ReportWindow(1,{row,row});assert(calls==0)
+          rpc:ReportWindow(1,{row});assert(calls==2)
+        ''')
+
+    def test_missing_or_broken_ports_keep_mandatory_ui_expiry(self):
+        self.check('''
+          waiters:RegisterPolicyPort(nil);waiters:RegisterReportPort(nil)
+          assert(not waiters:Enabled());local expired=0;local owner={active=true}
+          waiters:Track(owner,'GetShop','unwired',{expired=function()expired=expired+1 end})
+          waiters:OnUpdate(60);assert(expired==1 and owner.nonblocking)
+          waiters:RegisterPolicyPort({enabled=function()error('POLICY_FAULT')end})
+          waiters:RegisterReportPort({send=function()error('TRANSPORT_FAULT')end})
+          assert(not waiters:Enabled());owner={active=true}
+          waiters:Track(owner,'GetShop','broken',{expired=function()expired=expired+1 end})
+          waiters:OnUpdate(60);assert(expired==2 and owner.nonblocking)
+          waiters:OnEndPlay();assert(waiters.PolicyPort==nil and waiters.ReportPort==nil)
         ''')
 
     def test_protected_profile_never_blocks_or_offers_retry_and_keeps_other_owner(self):

@@ -17,6 +17,7 @@ class MarketRequestStateRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('UIRequestWaitLogic')
+        self.h.load_class('UIScreenCoordinatorLogic', {'InstallResilienceWaitPorts'})
         self.h.load_class('UIScreenRequestSessionLogic')
         self.h.load_class('TransferMarketUILogic')
         load_authored_handler(self.h, 'TransferMarketUILogic', 'OnTransferMarketRequestResult')
@@ -27,6 +28,7 @@ class MarketRequestStateRegression(unittest.TestCase):
             _UtilLogic.ElapsedSeconds = 100
             _UIScreenRequestSessionLogic.OperationsPolicy = {UI_REQUEST_TIMEOUT_SECONDS=12}
             _ResiliencePolicyLogic={IsClientWaitRecoveryEnabled=function()return true end}
+            _UIScreenCoordinatorLogic:InstallResilienceWaitPorts()
             _PresentationCopyCatalogLogic = {Text=function(_,key)return 'translated:'..key end,
                 FormatLegacy=function(_,text)return text end}
             _ClientDisplaySettingsLogic = {StatLabel=function(_,key)return key end,

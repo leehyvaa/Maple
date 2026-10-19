@@ -1,0 +1,53 @@
+@Logic
+script ResilienceClientMetricBridgeLogic extends Logic
+	property table CounterPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterCounterPort(table port)
+		-- Server composition injects only the memory counter sink, never player/storage authority.
+		self.CounterPort = port
+	end
+
+	@ExecSpace("Server")
+	method void ReportWindow(integer sequence, table rows)
+		-- Authenticate the native sender and validate a small scalar-only timing window before aggregation.
+		local player = _UserService:GetUserEntityByUserId(senderUserId)
+		if not isvalid(player) or player.PlayerComponent == nil or player.PlayerComponent.UserId ~= senderUserId then return end
+		local bridge = player:GetComponent("script.GameRequestBridgeComponent")
+		local port = self.CounterPort
+		if bridge == nil or port == nil or port.record == nil or type(rows) ~= "table" or #rows > 64 or sequence < 1 then return end
+		if _UtilLogic.ElapsedSeconds < (bridge._T.nextClientWaitReport or 0) or sequence <= (bridge._T.clientWaitSequence or 0) then return end
+		local count, labels = 0, {}
+		for key, row in pairs(rows) do
+			count += 1
+			if count > 64 or type(key) ~= "number" or key ~= math.floor(key) or key < 1 or key > #rows then return end
+			if type(row) ~= "table" or type(row.operation) ~= "string" or #row.operation > 96
+				or string.match(row.operation, "^[%w_]+$") == nil or (row.deadline ~= "VISUAL" and row.deadline ~= "HARD")
+				or type(row.eligible) ~= "number" or row.eligible ~= math.floor(row.eligible) or row.eligible < 0 or row.eligible > 10000
+				or type(row.timedOut) ~= "number" or row.timedOut ~= math.floor(row.timedOut) or row.timedOut < 0 or row.timedOut > row.eligible then return end
+			for field, unused in pairs(row) do
+				if field ~= "operation" and field ~= "deadline" and field ~= "eligible" and field ~= "timedOut" then return end
+			end
+			local label = row.operation .. ":" .. row.deadline
+			if labels[label] then return end
+			labels[label] = true
+		end
+		if count ~= #rows then return end
+		bridge._T.nextClientWaitReport = _UtilLogic.ElapsedSeconds + 30
+		bridge._T.clientWaitSequence = sequence
+		for _, row in ipairs(rows) do
+			local operation = "CLIENT:" .. row.operation .. ":" .. row.deadline
+			local ok = pcall(function()
+				port.record("client_wait_eligible", operation, row.eligible)
+				port.record("client_wait_timeout", operation, row.timedOut)
+			end)
+			if not ok then log_warning("DE-RESILIENCE CLIENT_METRIC_SINK_FAILED") return end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Release the callback only; diagnostic lifecycle performs no account or persistence cleanup.
+		self.CounterPort = nil
+	end
+end

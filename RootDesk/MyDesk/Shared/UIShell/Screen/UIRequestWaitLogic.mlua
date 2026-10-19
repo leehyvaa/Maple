@@ -8,11 +8,26 @@ script UIRequestWaitLogic extends Logic
 	property table PendingReads = {}
 	property number ReportElapsed = 0
 	property integer ReportSequence = 0
+	property table PolicyPort = nil
+	property table ReportPort = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterPolicyPort(table port)
+		-- Only the client composition root supplies the verified memory policy capability.
+		self.PolicyPort = port
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterReportPort(table port)
+		-- Reporting is optional; the presentation deadline service has no server/storage dependency.
+		self.ReportPort = port
+	end
 
 	@ExecSpace("ClientOnly")
 	method boolean Enabled()
 		-- The server publishes a verified memory-only policy; an unknown client snapshot is OFF.
-		local ok, value = pcall(function() return _ResiliencePolicyLogic:IsClientWaitRecoveryEnabled() end)
+		if self.PolicyPort == nil or self.PolicyPort.enabled == nil then return false end
+		local ok, value = pcall(self.PolicyPort.enabled)
 		return ok and value == true
 	end
 
@@ -170,29 +185,10 @@ script UIRequestWaitLogic extends Logic
 		for _, row in pairs(self.Counters) do table.insert(rows, row) end
 		self.Counters = {}
 		self.ReportSequence += 1
-		self:ReportWindow(self.ReportSequence, rows)
-	end
-
-	@ExecSpace("Server")
-	method void ReportWindow(integer sequence, table rows)
-		-- Client-observed timing is authenticated, bounded telemetry, never proof of a server/data failure.
-		local player = _UserService:GetUserEntityByUserId(senderUserId)
-		if not isvalid(player) or player.PlayerComponent == nil or player.PlayerComponent.UserId ~= senderUserId then return end
-		local bridge = player:GetComponent("script.GameRequestBridgeComponent")
-		if bridge == nil or type(rows) ~= "table" or #rows > 64 or sequence < 1 then return end
-		if _UtilLogic.ElapsedSeconds < (bridge._T.nextClientWaitReport or 0) or sequence <= (bridge._T.clientWaitSequence or 0) then return end
-		for _, row in ipairs(rows) do
-			if type(row) ~= "table" or type(row.operation) ~= "string" or #row.operation > 96
-				or string.match(row.operation, "^[%w_]+$") == nil or (row.deadline ~= "VISUAL" and row.deadline ~= "HARD")
-				or type(row.eligible) ~= "number" or row.eligible ~= math.floor(row.eligible) or row.eligible < 0 or row.eligible > 10000
-				or type(row.timedOut) ~= "number" or row.timedOut ~= math.floor(row.timedOut) or row.timedOut < 0 or row.timedOut > row.eligible then return end
-		end
-		bridge._T.nextClientWaitReport = _UtilLogic.ElapsedSeconds + 30
-		bridge._T.clientWaitSequence = sequence
-		for _, row in ipairs(rows) do
-			local operation = "CLIENT:" .. row.operation .. ":" .. row.deadline
-			_ResilienceReportLogic:RecordCounter("client_wait_eligible", operation, row.eligible)
-			_ResilienceReportLogic:RecordCounter("client_wait_timeout", operation, row.timedOut)
+		local port = self.ReportPort
+		if port ~= nil and port.send ~= nil then
+			local ok = pcall(function() port.send(self.ReportSequence, rows) end)
+			if not ok then log_warning("DE-UI WAIT_REPORT_FAILED") end
 		end
 	end
 
@@ -201,5 +197,6 @@ script UIRequestWaitLogic extends Logic
 		-- Discard diagnostics and callback references; never perform a session/DB cleanup here.
 		self.Entries, self.Retired, self.RetiredOrder, self.Counters, self.PendingReads = {}, {}, {}, {}, {}
 		self.ReportElapsed, self.ReportSequence = 0, 0
+		self.PolicyPort, self.ReportPort = nil, nil
 	end
 end

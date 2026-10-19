@@ -85,6 +85,7 @@ class LeagueChestCloseTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('UIRequestWaitLogic')
+        self.h.load_class('UIScreenCoordinatorLogic', {'InstallResilienceWaitPorts'})
         self.h.load_class('LeagueMatchSettlementUILogic')
         source = (ROOT / 'RootDesk/MyDesk/League/UI/LeagueMatchSettlementUILogic.mlua').read_text(encoding='utf-8-sig')
         source = source.replace('handler OnRewardChestResult(', 'method void OnRewardChestResult(')
@@ -119,6 +120,7 @@ class LeagueChestCloseTests(unittest.TestCase):
             advanced=0
             _UIScreenStateLogic={CurrentScreen='LEAGUE_MATCH_SETTLEMENT'}
             _ResiliencePolicyLogic={IsClientWaitRecoveryEnabled=function()return true end}
+            _UIScreenCoordinatorLogic:InstallResilienceWaitPorts()
             _LeagueSettlementFlowLogic={ReplaceSettlement=function(_,s)latest=s end,
                 DeferUnconfirmedSettlement=function(_,id)deferred=id end,
                 OnStage1NextClicked=function()advanced=advanced+1 end}
