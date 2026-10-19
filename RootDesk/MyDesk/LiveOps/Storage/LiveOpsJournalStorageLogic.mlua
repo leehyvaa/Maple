@@ -24,7 +24,7 @@ script LiveOpsJournalStorageLogic extends Logic
 		for _,key in ipairs({"Resources","Inventory"}) do
 			local descriptor=_PersistenceDomainRegistryLogic:GetDescriptor(key)
 			local target=descriptor~=nil and owner:GetComponent(descriptor.componentType) or nil
-			if target~=nil and (target.PayloadJson or "")~="" then
+			if target~=nil and (target.PayloadJson or "")~="" and not _PersistenceDomainRegistryLogic:IsLoadIsolated(owner,key) then
 				local data=_HttpService:JSONDecode(target.PayloadJson)
 				if key=="Resources" then
 					result["Resources.gold"]=data.gold or 0
@@ -40,9 +40,12 @@ script LiveOpsJournalStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Prepare(Entity owner, table previous, table keys, string reason)
 		-- The record shares the account transaction; it cannot claim success without the game write.
-		local current=self:Balances(owner)
 		local included={}
-		for _,key in ipairs(keys) do included[key]=true end
+		for _,key in ipairs(keys) do
+			if _PersistenceDomainRegistryLogic:IsLoadIsolated(owner,key) then return {ok=false,code="JOURNAL_DOMAIN_ISOLATED"} end
+			included[key]=true
+		end
+		local current=self:Balances(owner)
 		for key,value in pairs(previous) do
 			local domain=string.match(key,"^([^.]+)")
 			if not included[domain] then current[key]=value end
@@ -109,6 +112,16 @@ script LiveOpsJournalStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Write(Entity owner, table values, table journal, string reason)
 		-- Preserve native atomicity and expose normalized ACK keys to the existing save coordinator.
+		if journal == nil then
+			local count = 0
+			for _, _ in pairs(values) do count += 1 end
+			if count < 1 or count > 20 then return {code=-1,keys={}} end
+			local observation = nil
+			pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("PLAYER_ATOMIC","TransactSetAndWait",values,0,reason,1) end)
+			local code,keys=_DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode):TransactSetAndWait(values)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+			return {code=code,keys=keys}
+		end
 		local tagged={}
 		local count=1
 		for key, value in pairs(values) do
@@ -144,6 +157,7 @@ script LiveOpsJournalStorageLogic extends Logic
 		if not pages.IsLastPage then return { code = -1 } end
 		local rows = pages:GetCurrentPageDatas()
 		if rows == nil then return { code = -1 } end
+		pcall(function() _DiagnosticLogLogic:ObserveStorageReadPage(observation, rows, true) end)
 		for index = 1, #rows do
 			local item = rows[index]
 			if item == nil or item.KeyInfo == nil or not expected[item.KeyInfo.Key]

@@ -519,6 +519,15 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyResourceHud(any gold, any energy, any wallet)
 		-- Always-on product-home strip: gold, energy, and premium cash.
+		if not _AccountAvailabilityPresentationLogic:IsReadable("Resources") then
+			for _, label in ipairs({ self.ResourceHudText, self.EnergyHudText, self.DimensionCrystalHudText }) do
+				if isvalid(label) then
+					_UIMotionLogic:CancelCountUp(label)
+					label.Text = "—"
+				end
+			end
+			return
+		end
 		local fields = _ResourceHudPresentationLogic:ParseWalletFields(energy, wallet)
 		if isvalid(self.ResourceHudText) then
 			_UIMotionLogic:RollNumber(self.ResourceHudText, math.floor(tonumber(gold) or 0), nil)
@@ -558,6 +567,7 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open(string screenId)
+		if self._T.allianceRequests ~= nil and self._T.allianceRequests.waitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.allianceRequests.waitOwner) end
 		-- Opens the owning client UI surface.
 		-- A top-level open starts a new response-correlation epoch. Dynamic _T state keeps this
 		-- visit-only concern out of the public serialized UI contract.
@@ -594,6 +604,7 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Navigate(string screenId, string state, boolean pushHistory)
+		if screenId ~= self.CurrentScreen and self._T.allianceRequests ~= nil and self._T.allianceRequests.waitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.allianceRequests.waitOwner) end
 		-- Delegates internal screen ownership while preserving the public UI binding surface.
 		_HeadquartersNavigationSupportLogic:Navigate("default", screenId, state, pushHistory)
 	end
@@ -1101,6 +1112,7 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		if self._T.allianceRequests ~= nil and self._T.allianceRequests.waitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.allianceRequests.waitOwner) end
 		-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
 		_HeadquartersLifecycleSupportLogic:SupportOnEndPlay("default")
 		local input = self._T.allianceIdInput
@@ -1183,6 +1195,13 @@ script HeadquartersUILogic extends Logic
 		-- Delegates championship copy assembly to its dedicated presentation owner.
 		return _HeadquartersChampionsPresenterLogic:BuildSeasonLines(self.SelectedLeague,
 			season, registration, offSeason)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnAllianceBusinessConfirmed(PersistenceBusinessConfirmedEvent event)
+		_HeadquartersAlliancePresenterLogic:ObserveAllianceBusinessConfirmation(self:GetPresenterContext(),
+			event.RequestId, event.RequestOperation, event.Family)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1338,6 +1357,7 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		if self._T.allianceRequests ~= nil and self._T.allianceRequests.waitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.allianceRequests.waitOwner) end
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that disconnects every ButtonClickEvent handler and this
 		-- Logic never re-runs OnBeginPlay, which left the whole screen unclickable.

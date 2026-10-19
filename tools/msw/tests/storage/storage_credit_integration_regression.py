@@ -380,6 +380,7 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
         self.h.load_class("OperatorOperationReceiptLogic")
         self.h.load_class("LiveOpsJournalStorageLogic")
         self.h.load_class("PlayerSaveCoordinatorComponent")
+        self.h.load_class("PlayerDBManagerComponent", {"HoldUnconfirmedWrite", "ResumeConfirmedWriteRecovery"})
         self.h.load_class("PersistenceBootstrapWriteBatchLogic")
         self.lua.execute("""
             coordinator=_PlayerSaveCoordinatorComponent
@@ -387,6 +388,8 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                 BlockUnsafeSaves=function(self,reason)
                     self.blocked=reason; self.LoadComplete=false; self.LoadSucceeded=false; self.RequestReady=false
                 end}
+            setmetatable(manager,{__index=_PlayerDBManagerComponent})
+            manager.EnsureAutosaveTimer=function()end
             resources={PrepareForPersistence=function() end}
             owner={PlayerComponent={ProfileCode='private-owner'},GetComponent=function(self,name)
                 if name=='script.PlayerDBManagerComponent' then return manager end
@@ -636,7 +639,8 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
             resources.PayloadJson='{"gold":20}'
             nativeCode=1000004
             local result=_PersistenceUnitOfWorkLogic:Commit(work,{reason='AUDIO_SETTINGS'})
-            assert(not result.ok and resources.PayloadJson=='{"gold":10}' and not manager.RequestReady)
+            assert(not result.ok and resources.PayloadJson=='{"gold":10}' and manager.RequestReady)
+            assert(not coordinator:CanWriteDomains({'Resources'}) and coordinator._T.pendingWriteRecovery~=nil)
             assert(stored.Resources=='{"gold":20}', 'memory rollback must not pretend to undo uncertain durable write')
         """)
 
@@ -677,8 +681,9 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                     state.PayloadJson=after
                     local result=_PersistenceUnitOfWorkLogic:Commit(work,{reason='MANUAL_COMMAND'})
                     assert(not result.ok and state.PayloadJson==before and stored.ActiveRun==after,'memory/durable split')
-                    assert(not manager.RequestReady and coordinator:IsDirty(),'uncertain commit lost its save gate or dirty generation')
-                    assert(not coordinator:SaveDirtyAndWait('USER_LEAVE'))
+                    assert(manager.RequestReady and coordinator:IsDirty(),'uncertain commit lost readiness or dirty generation')
+                    assert(not coordinator:CanWriteDomains({'ActiveRun'}))
+                    assert(coordinator:SaveDirtyAndWait('PERIODIC_EMPTY')) -- blocked keys never enter this batch
                     assert(not coordinator:SaveAtomicKeysAndWait({'ActiveRun'},'MANUAL_COMMAND'))
                     assert(batchWrites==1 and transactWrites==0)
                     local cold=_HttpService:JSONDecode(stored.ActiveRun)
@@ -702,7 +707,7 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                 self.assertEqual(row["completions"], 0 if throw_native else 1)
                 self.assertEqual(row["attemptedModelCredits"], 8)
                 self.assertEqual(self.lua.globals().manager.blocked,
-                                 "SAVE_EXCEPTION" if throw_native else "ATOMIC_COMMIT_UNCERTAIN")
+                                 "ATOMIC_COMMIT_UNCERTAIN")
 
     def test_telemetry_fault_does_not_change_paid_save_or_generation_ack(self):
         self.install_coordinator()

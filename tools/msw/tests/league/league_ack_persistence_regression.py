@@ -15,6 +15,9 @@ class LeagueAckPersistenceRegression(unittest.TestCase):
     def setUp(self):
         storage_ports.StorageCreditIntegrationRegression.setUp(self)
         storage_ports.StorageCreditIntegrationRegression.install_coordinator(self)
+        self.h.load_class('PersistenceWriteRecoveryLogic')
+        self.h.load_class('PersistenceRecoveryStepLogic')
+        self.h.load_class('PlayerDBManagerComponent', {'HoldUnconfirmedWrite', 'ResumeConfirmedWriteRecovery', 'CapturePersistenceFailure'})
         self.h.load_class('LeagueTicketPolicyLogic')
         self.h.load_class('PlayerLeagueComponent')
         self.h.load_class('LeagueRewardChestDomainLogic', {'HasUnopenedChest'})
@@ -23,6 +26,10 @@ class LeagueAckPersistenceRegression(unittest.TestCase):
         self.lua.execute('''
             -- Native components always have their per-instance transient table.
             manager._T={}
+            setmetatable(manager,{__index=_PlayerDBManagerComponent})
+            manager.EnsureAutosaveTimer=function()end
+            -- Operational state is a memory-only port; the actual recovery algorithm is loaded above.
+            _ResiliencePolicyLogic={IsEnabled=function()return true end}
             _PersistenceDomainRegistryLogic.LeagueKey='League'
             _PersistenceDomainRegistryLogic.InventoryKey='Inventory'
             _PersistenceDomainRegistryLogic.QuestProgressKey='QuestProgress'
@@ -132,7 +139,7 @@ class LeagueAckPersistenceRegression(unittest.TestCase):
             assert(manager.RequestReady and manager.blocked==nil)
         ''')
 
-    def test_ambiguous_or_contradictory_ack_still_blocks_unsafe_saves(self):
+    def test_ambiguous_or_contradictory_ack_blocks_only_pending_domains(self):
         for code, keys in ((1000004, '{}'), (0, '{}'), (1000005, "{'League'}"), (1000006, "{'League'}")):
             with self.subTest(code=code, keys=keys):
                 self.setUp()
@@ -140,7 +147,8 @@ class LeagueAckPersistenceRegression(unittest.TestCase):
                     storage.BatchSetAndWait=function()return {code},{keys} end
                     storage.TransactSetByInfoAndWait=function()return {code},{keys} end
                     assert(ack().code=='SAVE_FAILED')
-                    assert(not manager.RequestReady and manager.blocked=='ATOMIC_COMMIT_UNCERTAIN')
+                    assert(manager.RequestReady and manager.blocked==nil)
+                    assert(coordinator._T.pendingWriteRecovery~=nil and not coordinator:CanWriteDomains({{'League'}}))
                 ''')
 
     def test_chest_and_multi_domain_saves_remain_transactional(self):
@@ -159,7 +167,7 @@ class LeagueAckPersistenceRegression(unittest.TestCase):
         self.h.load_class('PersistenceWriteRecoveryLogic')
         self.h.load_class('PlayerDBManagerComponent', {
             'HoldUnconfirmedWrite', 'ResumeConfirmedWriteRecovery',
-            'BlockUnsafeSaves', 'HandleTerminalLoadFailure'})
+            'BlockUnsafeSaves', 'HandleTerminalLoadFailure', 'CapturePersistenceFailure'})
         self.lua.globals().incident_branch = branch
         self.lua.globals().incident_id = spec['incidentId']
         self.lua.globals().incident_write_code = spec['writeCode']
@@ -254,16 +262,31 @@ class LeagueAckPersistenceRegression(unittest.TestCase):
             local result=pick()
             incident_first_response_seconds=_UtilLogic.ElapsedSeconds-started
             assert(not result.ok and result.code=='LEAGUE_REWARD_PENDING')
-            assert(incident_reads==incident_failed_reads and incident_pending_notices==1)
+            assert(incident_reads==0 and incident_pending_notices==1,
+                'foreground response must not perform confirmation reads')
             assert(manager.RequestReady and manager.LoadComplete and manager.LoadSucceeded)
             assert(not manager.UnsafeSession and not manager._T.persistenceTerminal and incident_kicks==0)
             assert(resources.PayloadJson==beforeResources and league.PayloadJson==beforeLeague)
             assert(not coordinator:CanWriteDomains({'Resources','League'}))
-            local timer=timers[coordinator.RecoveryTimerId]
-            assert(timer~=nil,'automatic recovery missing')
-            timers[coordinator.RecoveryTimerId]=nil
-            _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+timer.delay
-            timer.callback()
+            local pendingWrites, pendingGrants, pendingReads = incident_submissions, incident_grants, incident_reads
+            for replay=1,2 do
+                local duplicatePending=pick()
+                assert(not duplicatePending.ok and duplicatePending.code=='LEAGUE_REWARD_PENDING')
+                assert(incident_submissions==pendingWrites and incident_grants==pendingGrants and incident_reads==pendingReads,
+                    'same frozen chest intent must not start another grant, write or confirm read while outcome is unknown')
+            end
+            local delays={10,30,60,300}
+            for round=1,incident_failed_reads+1 do
+                local timer=timers[coordinator.RecoveryTimerId]
+                assert(timer~=nil,'automatic recovery missing')
+                assert(timer.delay==delays[round],'unexpected recovery backoff')
+                timers[coordinator.RecoveryTimerId]=nil
+                _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+timer.delay
+                local readsBefore=incident_reads
+                timer.callback()
+                assert(incident_reads==readsBefore+1,'a round must perform exactly one confirmation')
+                assert(manager.RequestReady and not coordinator.WriteInProgress and not coordinator.OperationInProgress)
+            end
             assert(coordinator._T.pendingWriteRecovery==nil and manager.RequestReady)
             assert(not manager._T.persistenceTerminal and incident_kicks==0)
             local data=_HttpService:JSONDecode(stored.Resources)
@@ -310,8 +333,7 @@ class LeagueAckPersistenceRegression(unittest.TestCase):
         for branch in spec['branches']:
             with self.subTest(branch=branch):
                 _, result = self.exercise_live_incident_6916(branch)
-                # Intentionally red until the synchronous authored confirmation loop is removed.
-                # No expectedFailure, skip or no-op wait may hide the user-facing contract violation.
+                # Authored wait time is measured; native transport duration is separately verified in Maker.
                 self.assertLessEqual(result['firstResponseSeconds'],
                                      spec['expectations']['maximumFirstResponseSeconds'])
 
@@ -414,8 +436,8 @@ class LeagueAckPersistenceRegression(unittest.TestCase):
                         end)
                     end
                     local result=pick()
-                    if fault=='long_partial_read' or string.sub(fault,1,8)=='pending_' then
-                        assert(not result.ok and result.code=='LEAGUE_REWARD_PENDING' and reads==3 and pendingNotices==1)
+                    do
+                        assert(not result.ok and result.code=='LEAGUE_REWARD_PENDING' and reads==0 and pendingNotices==1)
                         assert(manager.RequestReady and not manager.UnsafeSession and manager.blocked==nil)
                         assert(not coordinator:CanWriteDomains({'Resources','League'}))
                         assert(resources.PayloadJson==beforeResources and league.PayloadJson==beforeLeague)
@@ -423,49 +445,59 @@ class LeagueAckPersistenceRegression(unittest.TestCase):
                         assert(held~=nil and not coordinator.WriteInProgress and not coordinator.OperationInProgress)
                         coordinator:ResumeWriteRecovery('wrong-id')
                         coordinator:ResumeWriteRecovery('fixture-incident')
-                        assert(reads==3,'wrong identity or cooldown must not read storage')
-                        _UtilLogic.ElapsedSeconds=11
+                        assert(reads==0,'wrong identity or cooldown must not read storage')
                         if fault=='pending_leave' then
                             wait=function()error('pending leave must not wait on a held account')end
                             assert(not coordinator:FlushOnLeave({}))
                             assert(coordinator.Closing and coordinator._T.pendingWriteRecovery==held)
                             assert(submissions==1 and stored.Resources==beforeResources)
                             coordinator:ResumeWriteRecovery('fixture-incident')
-                            assert(reads==3 and not manager.RequestReady)
+                            assert(reads==0 and not manager.RequestReady)
                             return
                         elseif fault=='pending_terminal' then
                             manager._T.writeRecoveryHeld=nil
                             manager.RequestReady=false;manager.UnsafeSession=true
                             coordinator:ResumeWriteRecovery('fixture-incident')
-                            assert(reads==3 and not manager.RequestReady and coordinator._T.pendingWriteRecovery==held)
+                            assert(reads==0 and not manager.RequestReady and coordinator._T.pendingWriteRecovery==held)
                             return
                         elseif fault=='pending_generation' then
                             coordinator.DomainGenerations.League=coordinator.DomainGenerations.League+1
                         end
-                        fireRecovery()
+                        local rounds=(fault=='long_partial_read' or fault=='pending_committed') and 4
+                            or (fault=='partial_read' and 2 or 1)
+                        if fault=='pending_forever' then rounds=5 end
+                        if fault=='repeated_internal' then rounds=3 end
+                        for round=1,rounds do fireRecovery() end
                         if fault=='pending_forever' or fault=='pending_generation' then
                             assert(coordinator._T.pendingWriteRecovery==held and manager.RequestReady)
                             assert(manager.blocked==nil and not manager.UnsafeSession)
                             assert(not coordinator.OperationInProgress and not coordinator.WriteInProgress)
                             assert(resources.PayloadJson==beforeResources and league.PayloadJson==beforeLeague)
-                            assert(reads==(fault=='pending_forever' and 6 or 3))
+                            assert(reads==(fault=='pending_forever' and 5 or 0))
+                            if fault=='pending_forever' then
+                                assert(coordinator.RecoveryTimerId>0,'long outage must retain automatic recovery')
+                            else
+                                assert(held.requiresRepair and coordinator.RecoveryTimerId==0,
+                                    'deterministic state mismatch must not poll storage forever')
+                            end
                             local after=reads
                             _UtilLogic.ElapsedSeconds=10000
                             assert(reads==after,'time passing must not enqueue storage work')
                             return
                         end
+                        if fault=='repeated_internal' then
+                            assert(reads==3 and submissions==4 and grants==1)
+                            assert(resources.PayloadJson==beforeResources and league.PayloadJson==beforeLeague)
+                            assert(manager.RequestReady and coordinator._T.pendingWriteRecovery==held)
+                            fault='healthy'
+                            fireRecovery()
+                            assert(grants==1,'background completion must not rerun the business grant')
+                        end
                         assert(coordinator._T.pendingWriteRecovery==nil)
-                    elseif fault=='repeated_internal' then
-                        assert(not result.ok and reads==3 and submissions==3 and grants==1)
-                        assert(resources.PayloadJson==beforeResources and league.PayloadJson==beforeLeague)
-                        assert(manager.RequestReady and manager.blocked==nil and coordinator._T.pendingWriteRecovery==nil)
-                        fault='healthy'
-                        storage.TransactSetByInfoAndWait=native
-                        assert(pick().ok and grants==2,'uncommitted selection may be deliberately retried')
-                    else assert(result.ok) end
+                    end
                     assert(manager.RequestReady and manager.blocked==nil and not manager.UnsafeSession)
                     assert(not coordinator.OperationInProgress and not coordinator.WriteInProgress)
-                    assert(grants==(fault=='healthy' and 2 or 1))
+                    assert(grants==1)
                     if fault~='healthy' then assert(submissions==((fault=='lost_ack' or fault=='pending_committed') and 1 or 2))end
                     assert(notices[1]=='CHECKING' and notices[#notices]=='DONE')
                     local data=_HttpService:JSONDecode(stored.Resources)

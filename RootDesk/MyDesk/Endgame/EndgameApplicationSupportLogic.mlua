@@ -10,7 +10,7 @@ script EndgameApplicationSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SupportDonateAlliance(Entity owner, string allianceId, integer amount, string clientActionId)
 		-- Debits and saves the real user wallet before the shared treasury can increase.
-		if amount < 1 or amount > _AllianceCatalogLogic:GetRuleInteger("DONATION_AMOUNT_MAX") then
+		if amount < 1 then
 			return { ok = false, code = "DONATION_AMOUNT_INVALID" }
 		end
 		local profileCode = owner.PlayerComponent.ProfileCode
@@ -26,6 +26,9 @@ script EndgameApplicationSupportLogic extends Logic
 			return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT", retryable = false }
 		end
 		local recoveringDebit = existing ~= nil and existing.status == "DEBITED"
+		if not recoveringDebit and amount > _AllianceCatalogLogic:GetRuleInteger("DONATION_AMOUNT_MAX") then
+			return {ok=false,code="DONATION_AMOUNT_INVALID"}
+		end
 		-- A departed member may finish only an exact debit already saved for this alliance.
 		local current = recoveringDebit and _EndgameAllianceCommandLogic:LoadAllianceAggregateRaw(allianceId)
 			or _EndgameAllianceCommandLogic:ReadAllianceAggregate(allianceId, profileCode)
@@ -75,12 +78,17 @@ script EndgameApplicationSupportLogic extends Logic
 			rawResult = { ok = true, code = "OK", duplicate = true, alliance = current.alliance,
 				durable = current.durable == true }
 		else
-			rawResult = _EndgameAllianceCommandLogic:ExecuteAllianceCommand(allianceId, profileCode,
-				"DONATE_COMMIT", "", amount, clientActionId)
+			local executed, reply = pcall(function() return _EndgameAllianceCommandLogic:ExecuteAllianceCommand(allianceId, profileCode,
+				"DONATE_COMMIT", "", amount, clientActionId) end)
+			rawResult = executed and type(reply)=="table" and reply or {ok=false,code="ALLIANCE_SHARED_UNCERTAIN",retryable=true}
 		end
 		if not rawResult.ok then
 			-- A failed shared read cannot prove that the debit should be refunded.
-			if type(rawResult.code) == "string" and string.sub(rawResult.code, 1, 14) == "ALLIANCE_LOAD_" then
+			if rawResult.nativeCode ~= nil or rawResult.retryable == true or rawResult.resourceExhausted == true
+				or (type(rawResult.code) == "string" and (string.sub(rawResult.code, 1, 14) == "ALLIANCE_LOAD_"
+					or string.sub(rawResult.code,1,#"ALLIANCE_UPDATE_")=="ALLIANCE_UPDATE_"
+					or string.sub(rawResult.code, 1, 8) == "STORAGE_")) then
+				self:SupportQueueAllianceRecovery(owner,"ALLIANCE_DONATION_COMMIT")
 				local pending = _EndgameAllianceCommandLogic:ToAllianceClientResult(rawResult, profileCode)
 				pending.personalSaveOk = false
 				return pending
@@ -424,10 +432,12 @@ script EndgameApplicationSupportLogic extends Logic
 		local safe = _EndgameAllianceCommandLogic:ToAllianceClientResult(acknowledgement, profileCode)
 		safe.personalSaveOk = true
 		if not acknowledgement.ok then
+			self:SupportQueueAllianceRecovery(owner,"ALLIANCE_SHOP_ACK")
 			safe.ok, safe.retryable = false, true
 			return safe
 		end
 		if acknowledgement.deliveryStatus ~= "DELIVERED" then
+			self:SupportQueueAllianceRecovery(owner,"ALLIANCE_SHOP_ACK")
 			safe.ok, safe.code, safe.retryable = false, "ALLIANCE_SHOP_ACK_PENDING", true
 			return safe
 		end
@@ -505,13 +515,76 @@ script EndgameApplicationSupportLogic extends Logic
 					"ALLIANCE_SHOP_GRANT_SAVE_FAILED", noSubmission)
 			end
 		end
-		local acknowledgement = _EndgameAllianceCommandLogic:ExecuteAllianceCommand(allianceId, profileCode,
-			"SHOP_ACK", itemId, 0, clientActionId)
+		local executed, reply = pcall(function() return _EndgameAllianceCommandLogic:ExecuteAllianceCommand(allianceId, profileCode,
+			"SHOP_ACK", itemId, 0, clientActionId) end)
+		local acknowledgement = executed and type(reply)=="table" and reply or {ok=false,code="ALLIANCE_SHARED_UNCERTAIN",retryable=true}
 		local safe = self:SupportAcknowledgeAllianceShopGrant(owner, acknowledgement, financialOperationId, fingerprint)
 		log("DE-ALLIANCE SHOP item=" .. itemId .. " reservedDuplicate=" .. tostring(reservation.duplicate == true)
 			.. " grantDuplicate=" .. tostring(grant.duplicate == true) .. " walletSaved=" .. tostring(grantSaved)
 			.. " delivery=" .. tostring(acknowledgement.deliveryStatus or "PENDING"))
 		return safe
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportQueueAllianceRecovery(Entity owner, string reason)
+		-- This path is reached only after an acknowledged personal save; no compensating grant follows unknown shared IO.
+		local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save==nil or save.QueueBusinessContinuation==nil or save._T.continuationExecuting then return end
+		local bridge=owner:GetComponent("script.GameRequestBridgeComponent")
+		save:QueueBusinessContinuation({confirmed={ok=true},reason=reason,incidentId=_UtilLogic:NewGuid(),
+			requestId=bridge~=nil and bridge._T.authorizedRequestId or "",
+			requestOperation=bridge~=nil and bridge._T.activeOperation or ""})
+		save:ScheduleWriteRecovery()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReconcileConfirmedAccountWrite(Entity owner)
+		-- Derive the exact continuation from durable financial receipts, never from guessed wallet amounts or current prices.
+		local resources=owner:GetComponent("script.PlayerResourceComponent")
+		local data=resources~=nil and resources:GetData() or nil
+		if data==nil then return {ok=false,code="PERSISTENCE_DOMAIN_UNAVAILABLE"} end
+		local pending={}
+		for id,entry in pairs(data.financialOps or {}) do
+			if type(id)=="string" and type(entry)=="table" then
+				if string.sub(id,1,#"alliance-donate:")=="alliance-donate:" and entry.status=="DEBITED" then
+					table.insert(pending,{id=id,receipt=entry,kind="DONATE"})
+				elseif string.sub(id,1,14)=="alliance-shop:" and entry.status=="GRANTED" and entry.marketAckPending~=false then
+					table.insert(pending,{id=id,receipt=entry,kind="SHOP"})
+				end
+			end
+		end
+		table.sort(pending,function(a,b)return a.id<b.id end)
+		-- One business receipt per round keeps catch-up work bounded; the caller reschedules the remainder.
+		local entry=pending[1]
+		if entry==nil then return {ok=true,code="OK"} end
+		local profile=owner.PlayerComponent.ProfileCode
+		local fingerprint=entry.receipt.fingerprint
+		if type(fingerprint)~="string" then return {ok=false,code="OPERATION_FINGERPRINT_CONFLICT"} end
+		local result=nil
+		if entry.kind=="DONATE" then
+			local allianceId,storedProfile,rawAmount=string.match(fingerprint,"^DONATE|([^|]+)|([^|]+)|(%d+)$")
+			local amount=tonumber(rawAmount)
+			if storedProfile~=profile or amount==nil or amount<1 or amount~=math.floor(amount) then
+				return {ok=false,code="OPERATION_FINGERPRINT_CONFLICT"}
+			end
+			result=self:SupportDonateAlliance(owner,allianceId,amount,string.sub(entry.id,#"alliance-donate:"+1))
+		else
+			local allianceId,storedProfile=string.match(fingerprint,"^SHOP|([^|]+)|([^|]+)|")
+			if storedProfile~=profile then return {ok=false,code="OPERATION_FINGERPRINT_CONFLICT"} end
+			local loaded=_EndgameAllianceCommandLogic:LoadAllianceAggregateRaw(allianceId)
+			if not loaded.ok then return loaded end
+			local operationId=string.sub(entry.id,15)
+			local claim=(loaded.alliance.shopClaims or {})[operationId]
+			if type(claim)~="table" or claim.memberId~=profile or type(claim.itemId)~="string"
+				or fingerprint~="SHOP|" .. allianceId .. "|" .. profile .. "|" .. (claim.grantFingerprint or "") then
+				return {ok=false,code="OPERATION_FINGERPRINT_CONFLICT"}
+			end
+			local acknowledged=_EndgameAllianceCommandLogic:ExecuteAllianceCommand(allianceId,profile,"SHOP_ACK",claim.itemId,0,operationId)
+			result=self:SupportAcknowledgeAllianceShopGrant(owner,acknowledged,entry.id,fingerprint)
+		end
+		if not result.ok then return result end
+		if #pending>1 then return {ok=false,code="CONTINUATION_REMAINS",retryable=true} end
+		return result
 	end
 
 end

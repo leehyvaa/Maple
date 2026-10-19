@@ -1,0 +1,77 @@
+@Logic
+script PersistenceRecoveryStepLogic extends Logic
+
+	method string Compare(table request, table actual)
+		-- Compare full frozen values, never infer non-commit from a missing journal alone.
+		local same = true
+		for key, raw in pairs(request.values) do
+			if actual[key] ~= raw then same = false end
+		end
+		if same then return "COMMITTED" end
+		local journalKey = request.journalKey or ""
+		if journalKey ~= "" and actual[journalKey] ~= nil then return "CONFLICT" end
+		for key, _ in pairs(request.values) do
+			if key ~= journalKey then
+				local before = (request.before or {})[key]
+				if type(before) == "string" then
+					if actual[key] ~= before then return "UNKNOWN" end
+				elseif (request.absentBefore or {})[key] == true then
+					if actual[key] ~= nil then return "CONFLICT" end
+				else return "UNKNOWN" end
+			end
+		end
+		return "UNCHANGED"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Resolve(table request, table ports)
+		-- One background read and at most one proven replay. No sleep, cancellation, or total-attempt expiry.
+		local result = { ok = false, resolution = "UNRESOLVED", reads = 0, retries = 0,
+			writeCode = request.code, nextCheckDelay = 10 }
+		local keys = {}
+		for key, raw in pairs(request.values or {}) do
+			if type(key) ~= "string" or key == "" or type(raw) ~= "string" then
+				result.resolution = "DESCRIPTOR_INVALID"; return result
+			end
+			table.insert(keys, key)
+		end
+		if #keys < 1 or #keys > 20 then result.resolution = "DESCRIPTOR_INVALID"; return result end
+		local journalKey = request.journalKey or ""
+		if type(journalKey) ~= "string" or (journalKey ~= "" and request.values[journalKey] == nil) then
+			result.resolution = "DESCRIPTOR_INVALID"; return result
+		end
+		if not ports.alive() then result.resolution = "CLOSING"; return result end
+		table.sort(keys)
+		local readOk, snapshot = pcall(function() return ports.read(keys) end)
+		result.reads = 1
+		if not ports.alive() then result.resolution = "CLOSING"; return result end
+		if not readOk or type(snapshot) ~= "table" then result.resolution = "READ_EXCEPTION"; return result end
+		result.readCode = snapshot.code
+		if snapshot.code ~= 0 then
+			result.resolution = "READ_FAILED"
+			if snapshot.code == 1000005 then result.nextCheckDelay = 60 end
+			return result
+		end
+		if type(snapshot.values) ~= "table" then result.resolution = "READ_INVALID"; return result end
+		local state = self:Compare(request, snapshot.values)
+		result.resolution = state
+		if state == "COMMITTED" then result.ok = true; result.keys = keys; result.code = 0; return result end
+		-- A timeout/exception may complete late. A successful read of old values does not cancel it.
+		if state ~= "UNCHANGED" or request.allowReplay ~= true or request.nativeCompleted ~= true
+			or (request.code ~= 1000001 and not (request.code == 1000005 and request.writeRejected == true)) then return result end
+		if not ports.alive() then result.resolution = "CLOSING"; return result end
+		local wrote, ack = pcall(function() return ports.write(request.values) end)
+		result.retries = 1
+		if not ports.alive() then result.resolution = "CLOSING"; return result end
+		if not wrote or type(ack) ~= "table" then
+			result.resolution = "WRITE_EXCEPTION"; result.writeCode = -1; return result
+		end
+		result.writeCode = ack.code
+		result.writeRejected = ack.code == 1000005 and ack.keys ~= nil and #ack.keys == 0
+		if ack.code == 0 and _PersistenceWriteRecoveryLogic:CompleteAck(keys, ack.keys) then
+			result.ok = true; result.code = 0; result.keys = keys; result.resolution = "RETRIED"
+		elseif ack.code == 1000005 then result.nextCheckDelay = 60 end
+		return result
+	end
+
+end

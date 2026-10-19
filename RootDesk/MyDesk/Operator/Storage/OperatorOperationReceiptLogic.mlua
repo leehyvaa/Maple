@@ -50,11 +50,12 @@ script OperatorOperationReceiptLogic extends Logic
 		local loaded = _OperatorOperationReceiptStorageLogic:ReadRaw(profileCode, key)
 		local code = loaded.nativeCode
 		local value = loaded.value
-		if code == _SharedStorageLogic:MissingCode() or (code == 0 and (value == nil or value == "")) then
+		if code == _SharedStorageLogic:MissingCode() or (code == 0 and value == nil) then
 			return { ok = true, code = "MISSING", missing = true, value = "" }
 		end
 		if code ~= 0 then return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", nativeCode = code, uncertain = true,
 			resourceExhausted = code == 1000005 } end
+		if value == "" then return { ok=false, code="RECEIPT_CORRUPT", uncertain=true, value=value } end
 		return { ok = true, code = "OK", missing = false, value = value or "" }
 	end
 end

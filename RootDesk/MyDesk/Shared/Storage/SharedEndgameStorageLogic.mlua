@@ -476,7 +476,9 @@ script SharedEndgameStorageLogic extends Logic
 		if updateCode == 2000000 then
 			return { ok = false, code = "ALLIANCE_STORAGE_CONFLICT", conflict = true, retryable = true, durable = true }
 		end
-		return { ok = false, code = "ALLIANCE_UPDATE_" .. tostring(updateCode), durable = true }
+		return { ok = false, code = "ALLIANCE_UPDATE_" .. tostring(updateCode), nativeCode=updateCode,
+			retryable=updateCode==1000001 or updateCode==1000004 or updateCode==1000006,
+			resourceExhausted=updateCode==1000005, durable = true }
 	end
 
 	@ExecSpace("ServerOnly")

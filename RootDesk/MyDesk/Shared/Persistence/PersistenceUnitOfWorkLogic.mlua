@@ -20,6 +20,7 @@ script PersistenceUnitOfWorkLogic extends Logic
 			return { ok = false, code = "PERSISTENCE_NOT_READY", entries = {} }
 		end
 		local entries = {}
+		local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		for _, participant in ipairs(participants or {}) do
 			local target = participant.target
 			local domainKey = participant.domainKey or ""
@@ -40,15 +41,20 @@ script PersistenceUnitOfWorkLogic extends Logic
 			table.insert(entries, {
 				target = target,
 				domainKey = domainKey,
-				payloadJson = target.PayloadJson or ""
+				payloadJson = target.PayloadJson or "",
+				savedGeneration = coordinator ~= nil and (coordinator.SavedDomainGenerations or {})[domainKey] or nil,
+				generation = coordinator ~= nil and (coordinator.DomainGenerations or {})[domainKey] or nil
 			})
 		end
-		return { ok = true, code = "OK", owner = owner, manager = manager, entries = entries, observationId = _UtilLogic:NewGuid() }
+		local unit = { ok = true, code = "OK", owner = owner, manager = manager, entries = entries, observationId = _UtilLogic:NewGuid() }
+		if coordinator ~= nil and coordinator._T ~= nil and coordinator._T.requestUnits ~= nil then table.insert(coordinator._T.requestUnits, unit) end
+		return unit
 	end
 
 	@ExecSpace("ServerOnly")
 	method void Rollback(table unitOfWork)
 		-- Performs rollback within the script's declared authority.
+		if unitOfWork ~= nil and unitOfWork.committed == true then return end
 		for _, entry in ipairs(unitOfWork ~= nil and unitOfWork.entries or {}) do
 			if entry.target ~= nil then
 				-- Rollback is lossless; load-time migrations belong only to Hydrate.
@@ -93,6 +99,8 @@ script PersistenceUnitOfWorkLogic extends Logic
 		if unitOfWork == nil or not unitOfWork.ok or unitOfWork.manager == nil then
 			return { ok = false, code = "PERSISTENCE_UNIT_OF_WORK_INVALID", mutated = false }
 		end
+		-- Trusted application evidence from its existing receipt lookup; never supplied by a client payload.
+		unitOfWork.readWitnesses = commitOptions.readWitnesses
 		local changed = self:ChangedEntries(unitOfWork)
 		if commitOptions.paidReceipt ~= nil and commitOptions.operatorReceipt ~= nil then
 			-- Reject before dirty marking or a no-op acknowledgement and restore the captured account state.
@@ -117,6 +125,7 @@ script PersistenceUnitOfWorkLogic extends Logic
 				self:Rollback(unitOfWork)
 				return { ok = false, code = "SAVE_FAILED", mutated = false, changedEntries = changed }
 			end
+			unitOfWork.committed = true
 			return { ok = true, code = "OK", mutated = true, changedEntries = changed }
 		end
 		local source = (#changed > 0 or not forceSave) and changed or unitOfWork.entries
@@ -129,12 +138,14 @@ script PersistenceUnitOfWorkLogic extends Logic
 			end
 		end
 		if #keys == 0 then
+			unitOfWork.committed = true
 			return { ok = true, code = "OK", mutated = false, changedEntries = changed }
 		end
 		unitOfWork.manager:MarkDomainsDirty(keys)
 		if commitOptions.deferExploration == true and not forceSave
 			and commitOptions.paidReceipt == nil and commitOptions.operatorReceipt == nil
 			and self:CanBufferExploration(unitOfWork, reason) then
+			unitOfWork.committed = true
 			return { ok = true, code = "OK", mutated = #changed > 0,
 				deferred = true, changedEntries = changed }
 		end
@@ -150,6 +161,7 @@ script PersistenceUnitOfWorkLogic extends Logic
 			if deferSet[key] ~= true then table.insert(atomicKeys, key) end
 		end
 		if #atomicKeys == 0 then
+			unitOfWork.committed = true
 			pcall(function() _LiveOpsObservationLogic:ObserveCommit(unitOfWork,reason,true) end)
 			pcall(function() _LiveOpsAnalyticsLogic:ObserveCommit(unitOfWork,reason,true) end)
 			log("DE-PERSIST COMMIT_DEFERRED reason=" .. tostring(reason) .. " keys=" .. table.concat(keys, ","))
@@ -172,6 +184,7 @@ script PersistenceUnitOfWorkLogic extends Logic
 			self:Rollback(unitOfWork)
 			return { ok = false, code = "SAVE_FAILED", mutated = false, changedEntries = changed }
 		end
+		unitOfWork.committed = true
 		return { ok = true, code = "OK", mutated = #changed > 0, changedEntries = changed }
 	end
 

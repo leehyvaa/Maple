@@ -274,6 +274,15 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("Client")
+	method void ReceiveBusinessReconciliation(string requestId, string requestOperation, string storageOperation, string family)
+		-- This proof follows the shared continuation, which is stronger than a personal account write ACK.
+		if requestId=="" or not isvalid(self.Entity) then return end
+		local event=PersistenceBusinessConfirmedEvent()
+		event.RequestId,event.RequestOperation,event.StorageOperation,event.Family=requestId,requestOperation,storageOperation,family
+		self.Entity:SendEvent(event)
+	end
+
+	@ExecSpace("Client")
 	method void ReceiveVersionedResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId, string domainStamp)
 		-- Consume metadata before publishing the ordinary screen result.
 		local waiters = self:ObserveDispatchResult(operation, ok,
