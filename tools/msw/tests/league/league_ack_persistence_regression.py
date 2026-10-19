@@ -1,4 +1,5 @@
 """Production league ACK -> UoW -> save coordinator, with native storage ports."""
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -9,6 +10,8 @@ import storage_credit_integration_regression as storage_ports
 
 
 class LeagueAckPersistenceRegression(unittest.TestCase):
+    INCIDENT_FIXTURE = ROOT / 'tools/msw/fixtures/storage/live_incident_6916_write_uncertain.json'
+
     def setUp(self):
         storage_ports.StorageCreditIntegrationRegression.setUp(self)
         storage_ports.StorageCreditIntegrationRegression.install_coordinator(self)
@@ -146,6 +149,171 @@ class LeagueAckPersistenceRegression(unittest.TestCase):
             assert(not coordinator:CanUseSingleKeyBatch({'League','Resources'},'LEAGUE_SETTLEMENT_ACK',nil))
             assert(not coordinator:CanUseSingleKeyBatch({'League'},'LEAGUE_SETTLEMENT_ACK',receipt))
         ''')
+
+    def exercise_live_incident_6916(self, branch):
+        """Run actual chest/UoW/coordinator/recovery; only IO, time and reporting are ports."""
+        spec = json.loads(self.INCIDENT_FIXTURE.read_text(encoding='utf-8'))
+        self.assertIn(branch, spec['branches'])
+        self.setUp()
+        self.h.load_class('LeagueApplicationLogic', {'PickRewardChest'})
+        self.h.load_class('PersistenceWriteRecoveryLogic')
+        self.h.load_class('PlayerDBManagerComponent', {
+            'HoldUnconfirmedWrite', 'ResumeConfirmedWriteRecovery',
+            'BlockUnsafeSaves', 'HandleTerminalLoadFailure'})
+        self.lua.globals().incident_branch = branch
+        self.lua.globals().incident_id = spec['incidentId']
+        self.lua.globals().incident_write_code = spec['writeCode']
+        self.lua.globals().incident_read_code = spec['confirmationReadCode']
+        self.lua.globals().incident_failed_reads = spec['syntheticConsecutiveFailedConfirmationReads']
+        self.lua.execute('''
+            manager._T={};manager.Entity=owner;manager.UnsafeSession=false
+            manager.AutosaveTimerId=0;manager.TerminalNoticeTimerId=0
+            manager.BlockUnsafeSaves=nil
+            setmetatable(manager,{__index=_PlayerDBManagerComponent})
+            manager.EnsureAutosaveTimer=function()end
+            owner.PlayerComponent.UserId='synthetic-incident-user'
+            _UtilLogic.ElapsedSeconds=0
+            Environment.IsPublishedPlay=function()return true end
+            incident_kicks=0;incident_grants=0;incident_submissions=0;incident_reads=0
+            incident_wait_seconds=0;incident_trace={};incident_pending_notices=0
+            _UserService.KickUser=function()incident_kicks=incident_kicks+1 end
+            local initial=league:GetData()
+            initial.pendingSettlement.rewardChest.pickedSlot=0
+            league:Store(initial)
+            resources.PayloadJson='{"gold":1000,"wallet":{},"appliedOps":{"released-receipt":true},"unknown":"synthetic-keep"}'
+            resources.AddGoldOnce=function(self,operationId,amount)
+                incident_grants=incident_grants+1
+                local data=_HttpService:JSONDecode(self.PayloadJson)
+                assert(not data.appliedOps[operationId],'business grant replayed')
+                data.gold=data.gold+amount;data.appliedOps[operationId]=true
+                self.PayloadJson=_HttpService:JSONEncode(data)
+                return {ok=true}
+            end
+            _ResourceLedgerCatalogLogic={GetStore=function()return 'GOLD'end}
+            _LeagueRewardChestDomainLogic.MaxSlotCount=3
+            local beforeLeague,beforeResources=league.PayloadJson,resources.PayloadJson
+            local beforeData=_HttpService:JSONDecode(beforeResources)
+            local selectedGrant=initial.pendingSettlement.rewardChest.slots[2].amount
+            assert(selectedGrant>0)
+            coordinator:Initialize()
+            coordinator._T.accountLayout.physicalConfirmed={League=beforeLeague,Resources=beforeResources}
+            stored.League,stored.Resources=beforeLeague,beforeResources
+            local frozen,firstTagged=nil,nil
+            local native=storage.TransactSetByInfoAndWait
+            storage.TransactSetByInfoAndWait=function(self,tagged)
+                incident_submissions=incident_submissions+1
+                local plain={};for info,raw in pairs(tagged)do plain[info.Key]=raw end
+                if incident_submissions==1 then
+                    frozen=copy(plain);firstTagged=tagged
+                    if incident_branch=='committed_ack_lost' then native(self,tagged)end
+                    table.insert(incident_trace,{stage='write',code=incident_write_code})
+                    return incident_write_code,{}
+                end
+                for key,raw in pairs(frozen)do assert(plain[key]==raw,'frozen transaction changed')end
+                for key in pairs(plain)do assert(frozen[key]~=nil,'replay added a key')end
+                table.insert(incident_trace,{stage='write',code=0})
+                return native(self,tagged)
+            end
+            storage.BatchGetAndWait=function(_,keys)
+                incident_reads=incident_reads+1
+                assert(incident_reads<=incident_failed_reads+2,'unbounded immediate confirmations')
+                if incident_reads<=incident_failed_reads then
+                    table.insert(incident_trace,{stage='confirm',code=incident_read_code})
+                    return incident_read_code,nil
+                end
+                if incident_branch=='late_commit' and incident_reads==incident_failed_reads+1 then
+                    -- The original native request completes late, without another business submission.
+                    native(storage,firstTagged)
+                end
+                local rows={}
+                for _,key in ipairs(keys)do table.insert(rows,{KeyInfo={Key=key,
+                    Version=stored[key]==nil and '*0' or 'stored'},Value=stored[key]})end
+                table.insert(incident_trace,{stage='confirm',code=0})
+                return 0,{IsLastPage=true,GetCurrentPageDatas=function()return rows end}
+            end
+            local timers,nextTimer={},0
+            _TimerService={SetTimerOnce=function(_,callback,delay)
+                nextTimer=nextTimer+1;timers[nextTimer]={callback=callback,delay=delay};return nextTimer end,
+                ClearTimer=function(_,id)timers[id]=nil end}
+            _AccountMaintenanceOverlayLogic={ReceiveBackgroundRecovery=function(_,id)
+                assert(id==incident_id);incident_pending_notices=incident_pending_notices+1 end}
+            _PersistenceIncidentLogic={Begin=function()return incident_id end,
+                Finish=function()end,Notify=function()end,Record=function()end}
+            wait=function(seconds)
+                -- Advance the authored wait duration. A no-op clock would hide the response defect.
+                assert(type(seconds)=='number' and seconds>=0)
+                incident_wait_seconds=incident_wait_seconds+seconds
+                _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+seconds
+            end
+            local function pick()
+                return coordinator:RunAccountOperation('RequestPickLeagueRewardChest',false,function()
+                    return _LeagueApplicationLogic:PickRewardChest(owner,'after-chest',2,'synthetic-same-action')
+                end)
+            end
+            local started=_UtilLogic.ElapsedSeconds
+            local result=pick()
+            incident_first_response_seconds=_UtilLogic.ElapsedSeconds-started
+            assert(not result.ok and result.code=='LEAGUE_REWARD_PENDING')
+            assert(incident_reads==incident_failed_reads and incident_pending_notices==1)
+            assert(manager.RequestReady and manager.LoadComplete and manager.LoadSucceeded)
+            assert(not manager.UnsafeSession and not manager._T.persistenceTerminal and incident_kicks==0)
+            assert(resources.PayloadJson==beforeResources and league.PayloadJson==beforeLeague)
+            assert(not coordinator:CanWriteDomains({'Resources','League'}))
+            local timer=timers[coordinator.RecoveryTimerId]
+            assert(timer~=nil,'automatic recovery missing')
+            timers[coordinator.RecoveryTimerId]=nil
+            _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+timer.delay
+            timer.callback()
+            assert(coordinator._T.pendingWriteRecovery==nil and manager.RequestReady)
+            assert(not manager._T.persistenceTerminal and incident_kicks==0)
+            local data=_HttpService:JSONDecode(stored.Resources)
+            assert(data.gold==2000 and data.appliedOps['chest-original'])
+            assert(data.appliedOps['released-receipt'] and data.unknown=='synthetic-keep')
+            assert(league:GetData().unknown.keep=='legacy-value')
+            assert(league:GetData().pendingSettlement.rewardChest.pickedSlot==2)
+            assert(incident_grants==1)
+            local beforeReplay=incident_submissions
+            assert(pick().duplicate and incident_grants==1)
+            resources.PayloadJson=stored.Resources;league:Hydrate(stored.League)
+            assert(pick().duplicate and incident_grants==1 and incident_submissions==beforeReplay)
+            assert(incident_submissions==(incident_branch=='uncommitted' and 2 or 1))
+            local afterReplay=_HttpService:JSONDecode(stored.Resources)
+            local newReceipts=0
+            for key,value in pairs(afterReplay.appliedOps)do
+                if key~='schemaVersion' and beforeData.appliedOps[key]==nil and value~=nil then
+                    newReceipts=newReceipts+1
+                end
+            end
+            incident_result={branch=incident_branch,firstResponseSeconds=incident_first_response_seconds,
+                authoredWaitSeconds=incident_wait_seconds,reads=incident_reads,writeSubmissions=incident_submissions,
+                kickCount=incident_kicks,businessGrantCalls=incident_grants,newReceiptCount=newReceipts,
+                durableGrantCount=(afterReplay.gold-beforeData.gold)/selectedGrant,
+                duplicateGrantCount=math.max(0,incident_grants-newReceipts),
+                trace=incident_trace,finalReady=manager.RequestReady}
+        ''')
+        result = json.loads(self.lua.eval('_HttpService:JSONEncode(incident_result)'))
+        print('LIVE_INCIDENT_6916_HOST ' + json.dumps(result, sort_keys=True), flush=True)
+        return spec, result
+
+    def test_live_incident_6916_outcomes_preserve_single_grant_without_kick(self):
+        spec = json.loads(self.INCIDENT_FIXTURE.read_text(encoding='utf-8'))
+        for branch in spec['branches']:
+            with self.subTest(branch=branch):
+                _, result = self.exercise_live_incident_6916(branch)
+                self.assertEqual(result['kickCount'], spec['expectations']['kickCount'])
+                self.assertEqual(result['durableGrantCount'], spec['expectations']['durableGrantCount'])
+                self.assertEqual(result['duplicateGrantCount'], spec['expectations']['duplicateGrantCount'])
+                self.assertTrue(result['finalReady'])
+
+    def test_live_incident_6916_first_response_within_two_seconds(self):
+        spec = json.loads(self.INCIDENT_FIXTURE.read_text(encoding='utf-8'))
+        for branch in spec['branches']:
+            with self.subTest(branch=branch):
+                _, result = self.exercise_live_incident_6916(branch)
+                # Intentionally red until the synchronous authored confirmation loop is removed.
+                # No expectedFailure, skip or no-op wait may hide the user-facing contract violation.
+                self.assertLessEqual(result['firstResponseSeconds'],
+                                     spec['expectations']['maximumFirstResponseSeconds'])
 
     def test_chest_storage_fault_recovers_in_session_and_next_action_succeeds(self):
         for fault in ('lost_ack', 'partial_read', 'long_partial_read', 'pending_committed', 'repeated_internal',
