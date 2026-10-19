@@ -5,10 +5,12 @@ script StarterAppearanceCatalogLogic extends Logic
 
 	property table Order = nil
 
+	property table CostumeRows = nil
+
 	property boolean IsReady = false
 
 	method void OnBeginPlay()
-		-- Loads the fixed starter looks (2026-10-16) on both sides: the server builds starters, the Maker showcase previews them.
+		-- Loads starter looks on both sides; starter creation and the explicit login revision persist a costume id.
 		if self:EnsureLoaded() then
 			log("[VRF] DE-DATA STARTER_APPEARANCE_CATALOG_OK rows=" .. tostring(#self.Order)
 				.. " side=" .. (self:IsServer() and "SERVER" or "CLIENT"))
@@ -22,9 +24,9 @@ script StarterAppearanceCatalogLogic extends Logic
 		if self.IsReady then return true end
 		local data = _DataService:GetTable("StarterAppearanceData")
 		if data == nil then return false end
-		local rows, order = {}, {}
+		local rows, order, costumes = {}, {}, {}
 		local fields = { "bodyRuid", "hairRuid", "faceRuid", "capRuid", "capeRuid", "coatRuid", "pantsRuid",
-			"longcoatRuid", "gloveRuid", "shoesRuid" }
+			"longcoatRuid", "gloveRuid", "shoesRuid", "oneHandRuid" }
 		for row = 1, data:GetRowCount() do
 			local enabled = data:GetCell(row, "enabled")
 			if enabled ~= "true" and enabled ~= "false" then return false end
@@ -34,16 +36,23 @@ script StarterAppearanceCatalogLogic extends Logic
 					displayName = data:GetCell(row, "displayName") or characterId }
 				for _, field in ipairs(fields) do
 					local value = data:GetCell(row, field) or ""
-					if value ~= "" and string.len(value) ~= 32 then return false end
+					if value ~= "" and (#value ~= 32 or string.match(value, "^[0-9a-f]+$") == nil) then return false end
 					entry[field] = value
 				end
 				-- Required slots, and coat/pants never mix with a longcoat (Asset_Management_Guide rule).
 				local longcoat = entry.longcoatRuid ~= ""
 				if characterId == "" or rows[characterId] ~= nil or entry.bodyRuid == "" or entry.hairRuid == ""
-					or entry.faceRuid == "" or entry.gloveRuid == "" or entry.shoesRuid == ""
+					or entry.faceRuid == "" or entry.shoesRuid == ""
 					or (entry.appearanceStyle ~= "MASCULINE" and entry.appearanceStyle ~= "FEMININE")
 					or (longcoat and (entry.coatRuid ~= "" or entry.pantsRuid ~= ""))
 					or (not longcoat and (entry.coatRuid == "" or entry.pantsRuid == "")) then
+					return false
+				end
+				entry.starterCostumeId = data:GetCell(row, "starterCostumeId") or ""
+				if entry.starterCostumeId ~= "" then
+					if costumes[entry.starterCostumeId] ~= nil or entry.oneHandRuid == "" then return false end
+					costumes[entry.starterCostumeId] = entry
+				elseif entry.oneHandRuid ~= "" then
 					return false
 				end
 				rows[characterId] = entry
@@ -51,6 +60,7 @@ script StarterAppearanceCatalogLogic extends Logic
 			end
 		end
 		self.Rows, self.Order, self.IsReady = rows, order, true
+		self.CostumeRows = costumes
 		return true
 	end
 
@@ -64,5 +74,11 @@ script StarterAppearanceCatalogLogic extends Logic
 		-- Lists the authored starters in data order for the showcase cycle.
 		if not self:EnsureLoaded() then return {} end
 		return self.Order
+	end
+
+	method table GetByCostumeId(string costumeId)
+		-- Resolves an explicitly saved costume marker; never infers it from an existing character's id.
+		if costumeId == nil or costumeId == "" or not self:EnsureLoaded() then return nil end
+		return self.CostumeRows[costumeId]
 	end
 end

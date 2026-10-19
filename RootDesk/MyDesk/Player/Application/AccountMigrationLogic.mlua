@@ -55,6 +55,16 @@ script AccountMigrationLogic extends Logic
 		local inventoryResult = inventoryMigration.result
 		local characterData = characters:CreateWorkingCopy()
 		local inventoryData = inventory:CreateWorkingCopy()
+		local starterMigration = _CharacterDataSupportLogic:ApplyStarterRosterRevision(characterData,
+			owner.PlayerComponent.ProfileCode)
+		if not starterMigration.ok then
+			return { ok = false, code = starterMigration.code, changedCount = 0 }
+		end
+		if starterMigration.changed then
+			characterData.dataVersion = (characterData.dataVersion or 1) + 1
+			characters:ReplaceData(characterData)
+			charResult.changed = true
+		end
 		-- A comparison belongs to the connection that claimed the promotion. A crashed client cannot
 		-- send a close RPC, so finish its unchosen candidates before the next login becomes writable.
 		if self:CloseUnresolvedPromotionChoices(characterData) > 0 then

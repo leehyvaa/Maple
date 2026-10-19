@@ -810,10 +810,15 @@ script CharacterGenerationCatalogLogic extends Logic
 			end
 		end
 		if selection.hairIndex < 1 or selection.faceIndex < 1 or selection.bodyIndex < 1
-			or selection.gloveIndex < 1 or selection.shoesIndex < 1 then return nil end
+			or selection.shoesIndex < 1 then return nil end
 		local appearance = self:BuildAppearanceFromSelection(seed, selection, fixed.appearanceStyle)
 		if appearance == nil then return nil end
 		appearance.appearanceStyle = fixed.appearanceStyle
+		if (fixed.starterCostumeId or "") ~= "" then
+			appearance.starterCostumeId = fixed.starterCostumeId
+			log("[VRF] DE-AVATAR STARTER_COSTUME_CREATED id=" .. tostring(fixed.characterId)
+				.. " costume=" .. fixed.starterCostumeId .. " glove=" .. tostring(appearance.gloveIndex))
+		end
 		return appearance
 	end
 

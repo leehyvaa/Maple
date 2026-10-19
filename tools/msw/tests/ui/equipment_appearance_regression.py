@@ -1,4 +1,4 @@
-"""Only the weapon changes a member's avatar; armor and accessories keep the base costume (2026-10-10)."""
+"""Saved starter costumes override weapon visuals; unmarked members retain equipped-weapon behavior."""
 import sys
 import unittest
 from pathlib import Path
@@ -22,6 +22,8 @@ class EquipmentAppearanceTests(unittest.TestCase):
                 ac_ring={rendererContract='EQUIP_AND_ICON',avatarSlot='EYE_ACCESSORY',avatarItemRuid='glasses'}}
             _PresentationAssetCatalogLogic={GetAvatarVisual=function() return nil end,
                 GetEquipmentVisual=function(_,id) return visuals[id] end}
+            _StarterAppearanceCatalogLogic={GetByCostumeId=function(_,id)
+                if id=='starter-bowmaster-202610' then return {oneHandRuid='cosmetic-bow'} end end}
             base={bodyRuid='body',coatRuid='own-coat',pantsRuid='own-pants',longcoatRuid='',capRuid='own-cap',
                 eyeAccessoryRuid='',oneHandRuid='stale',twoHandRuid='',subWeaponRuid=''}
             function inventory(weapon,armor,accessory)
@@ -56,6 +58,30 @@ class EquipmentAppearanceTests(unittest.TestCase):
                 local c={} for k,x in pairs(v) do c[k]=x end return c end}
             logic:Build(base,'hero',inventory('wp_sword',nil,nil),'')
             assert(base.oneHandRuid=='stale' and base.coatRuid=='own-coat')
+        ''')
+
+    def test_new_starter_weapon_survives_equipment_changes_and_snapshot_projection(self):
+        self.lua.execute('''
+            base.starterCostumeId='starter-bowmaster-202610'
+            for _,w in ipairs({'wp_sword','wp_bow',''}) do
+                local inv=inventory(w,'ar_mail','ac_ring')
+                local a=logic:Build(base,'hero',inv,'')
+                assert(a.oneHandRuid=='cosmetic-bow' and a.twoHandRuid=='' and a.subWeaponRuid=='')
+                assert(a.coatRuid=='own-coat' and inv.items.w.templateId==w, 'rendering never changes gear')
+                local b=logic:ResolveAppearance({appearance=base,weaponTemplateId=w})
+                assert(b.oneHandRuid=='cosmetic-bow' and b.twoHandRuid=='')
+            end
+        ''')
+
+    def test_missing_or_unknown_marker_keeps_legacy_equipped_weapon(self):
+        self.lua.execute('''
+            for _,id in ipairs({'','removed-costume'}) do
+                base.starterCostumeId=id
+                local a=logic:Build(base,'char-scout',nil,'')
+                assert(a.oneHandRuid=='' and a.twoHandRuid=='')
+                local b=logic:BuildWithWeaponTemplate(base,'','wp_bow')
+                assert(b.twoHandRuid=='bow' and b.oneHandRuid=='')
+            end
         ''')
 
 
