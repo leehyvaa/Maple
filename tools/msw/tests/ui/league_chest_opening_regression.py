@@ -27,6 +27,7 @@ RULES = {
 class LeagueChestOpeningTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('UIRequestWaitLogic')
         self.h.load_class('LeagueChestOpeningPresenterLogic')
         self.h.load_class('LeagueMatchSettlementUILogic')
         source = (ROOT / 'RootDesk/MyDesk/League/UI/LeagueMatchSettlementUILogic.mlua').read_text(encoding='utf-8-sig')
