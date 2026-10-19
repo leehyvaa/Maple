@@ -46,6 +46,18 @@ script AccountMaintenanceOverlayLogic extends Logic
 	end
 
 	@ExecSpace("Client")
+	method void ReceiveBackgroundRecovery(string incidentId, string settlementId)
+		-- A bounded server task protects the affected economy without owning the global input layer.
+		local first = not self.Retired["PERSISTENCE:" .. incidentId]
+		self:Release("PERSISTENCE", incidentId)
+		if first then
+			_ToastPresenterLogic:ShowLocalized("ui.support.persistence_background", {}, "WARNING", "persistence:" .. incidentId)
+		end
+		_LeagueSettlementFlowLogic:DeferUnconfirmedSettlement(settlementId)
+		log("[VRF] PERSIST_BACKGROUND_NOTICE blocked=" .. tostring(_UIScreenStateLogic.AccountMaintenanceBlocked))
+	end
+
+	@ExecSpace("Client")
 	method void ReceiveRecoveryPending(string incidentId, number retryAfterSeconds)
 		-- A bounded round ended without proof; stop the spinner and provide a deliberate retry.
 		if incidentId == "" or self.Retired["PERSISTENCE:" .. incidentId] then return end

@@ -656,7 +656,7 @@ RewardSummaryUILogic의 FINAL_SETTLEMENT는 전환 idle 후(최대 4초 대기) 
 
 ### 진단 상세·경제 증거 연결 (2026-09-20)
 
-저장 복구 안내(2026-10-19)의 `ui.support.persistence_checking`·`persistence_reconnect`·`persistence_incident`·`persistence_pending`·`persistence_retry`·`persistence_retry_checking`(모두 `ui.support.` 접두사)은 `LocaleCoreExperienceData.csv`에서 6개 언어를 함께 관리하고 `ContentLocaleKeys.csv`에도 등록한다. 기존 AccountResetOverlayUI의 공용 안내와 수동 다시 확인 버튼에 사용하며 초기화 문구를 덮어쓰지 않는다. 확인 횟수·간격·RPC 동작은 CSV 문구로 변경하지 않는다. 계정 저장 필드/스키마와 무관하다.
+저장 복구 안내(2026-10-20): ui.support.persistence_background를 LocaleCoreExperienceData와 ContentLocaleKeys에서 6개 언어로 관리한다. 미확정 보상의 자동 확인·경제 기능 제한을 비차단 토스트로 알린다. 기존 persistence_pending/retry/retry_checking은 호환용으로 유지하며 새 복구는 수동 확인 RPC를 보내지 않는다. 자동 확인 횟수/간격은 서버 코드가 소유한다.
 
 튜토리얼 대기 정책(2026-10-19): `UIPresentationRuleData.TUTORIAL_TARGET_TIMEOUT_SECONDS`는 대상 탐색을 끝내는 상한(현재 10초)이다. 시작 확인과 응답 복구 조회는 코드에서 초기화 세대별 각각 3회로 제한한다. 안내 중지 때 진행·보상 플래그를 저장하지 않는다. 음량/화면 설정의 손상 보정은 CSV 기본값 변경이 아니며, 원본 물리 값을 같은 계정 원자 저장의 quarantine:presentation 키에 보관한다.
 

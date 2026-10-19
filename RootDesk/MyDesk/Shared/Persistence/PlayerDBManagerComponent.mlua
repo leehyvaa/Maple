@@ -726,11 +726,8 @@ script PlayerDBManagerComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void HoldUnconfirmedWrite()
-		-- Keep this connection, but never let rolled-back memory overwrite an uncertain stored result.
+		-- The coordinator protects affected domains; unrelated play and reads stay available.
 		self._T.writeRecoveryHeld = true
-		self.UnsafeSession = true
-		self.RequestReady, self.LoadComplete, self.LoadSucceeded = false, false, false
-		self.IsLoading = false
 	end
 
 	@ExecSpace("ServerOnly")
@@ -745,10 +742,8 @@ script PlayerDBManagerComponent extends Component
 
 	@ExecSpace("Server")
 	method void RequestWriteRecovery(string incidentId)
-		-- Recovery bypasses gameplay readiness but never bypasses owner authentication or the write gate.
-		if self.Entity.PlayerComponent == nil or senderUserId ~= self.Entity.PlayerComponent.UserId
-			or self._T.writeRecoveryHeld ~= true or type(incidentId) ~= "string" or #incidentId > 100 then return end
-		_PersistenceHooksLogic:ResumeWriteRecovery(self.Entity, incidentId)
+		-- Compatibility endpoint for older clients. Automatic recovery owns its bounded IO budget.
+		return
 	end
 
 	@ExecSpace("ServerOnly")

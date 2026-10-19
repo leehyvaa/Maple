@@ -61,10 +61,22 @@ script LiveOpsJournalStorageLogic extends Logic
 		end
 		table.sort(changes,function(a,b) return a.path<b.path end)
 		local id=_UtilLogic:NewGuid()
+		local chestRecovery = nil
+		if reason == "LEAGUE_REWARD_CHEST" then
+			local league = owner:GetComponent("script.PlayerLeagueComponent")
+			local data = league ~= nil and league:GetData() or nil
+			local settlement = data ~= nil and data.pendingSettlement or nil
+			local chest = settlement ~= nil and settlement.rewardChest or nil
+			if chest == nil or type(chest.grantOperationId) ~= "string" or chest.grantOperationId == ""
+				or #chest.grantOperationId > 80 then return { ok = false, code = "CHEST_JOURNAL_ID_INVALID" } end
+			id = chest.grantOperationId
+			chestRecovery = { operationId = id, settlementId = settlement.settlementId, pickedSlot = chest.pickedSlot }
+		end
 		local document={kind="DE_ACCOUNT_JOURNAL",schemaVersion=1,eventId=id,profileCode=owner.PlayerComponent.ProfileCode,
 			worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
 			atUtcMs=_UtcSchedulePolicyLogic:NowUtcMs(),reason=reason,domains=keys,changes=changes,
 			status="PERSISTED_ACCOUNT_TRANSACTION",coverage="COMMITTED_BALANCE_DELTAS_NOT_PLATFORM_PAYMENT_AUTHORIZATION"}
+		if chestRecovery ~= nil then document.chestRecovery = chestRecovery end
 		local raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(document))
 		if #raw>280000 then return {ok=false,code="JOURNAL_SIZE_LIMIT"} end
 		return {ok=true,key="opsjournal:"..id,raw=raw,balances=current,changeCount=#changes}
@@ -162,7 +174,7 @@ script LiveOpsJournalStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean HasPendingAccountWrite(string profile)
 		-- Keep confirmation markers available while this instance's existing account write gate is held.
-		for _, owner in ipairs(_UserService.UserEntities.Values) do
+		for _, owner in pairs(_UserService.UserEntities) do
 			if isvalid(owner) and owner.PlayerComponent ~= nil and owner.PlayerComponent.ProfileCode == profile then
 				local state = _PersistenceHooksLogic:SaveCoordinatorState(owner)
 				return state.writeInProgress == true or state.recoveryPending == true

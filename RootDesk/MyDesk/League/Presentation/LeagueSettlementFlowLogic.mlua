@@ -20,6 +20,7 @@ script LeagueSettlementFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms league settlement flow coordinator ready on client.
+		self._T.deferredSettlements = {}
 		log("DE-LEAGUE SETTLEMENT_FLOW_READY")
 	end
 
@@ -35,6 +36,10 @@ script LeagueSettlementFlowLogic extends Logic
 			return false
 		end
 		local settlement = leagueData.settlement
+		if (self._T.deferredSettlements or {})[settlement.settlementId or ""] then
+			if settlement.rewardChest == nil or settlement.rewardChest.picked ~= true then return false end
+			self._T.deferredSettlements[settlement.settlementId] = nil
+		end
 		if self.ActiveFlow ~= nil and self.ActiveFlow.settlementId == (settlement.settlementId or "") then
 			self.ActiveFlow.onFinished = onFinished or self.ActiveFlow.onFinished
 			self.ActiveFlow.returnAction = returnAction ~= "" and returnAction or self.ActiveFlow.returnAction
@@ -60,6 +65,21 @@ script LeagueSettlementFlowLogic extends Logic
 			settlement = settlement
 		})))
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DeferUnconfirmedSettlement(string settlementId)
+		-- Leave the reward presentation without sending an ACK or pretending a grant succeeded.
+		if settlementId == "" then return end
+		self._T.deferredSettlements = self._T.deferredSettlements or {}
+		self._T.deferredSettlements[settlementId] = true
+		if self.ActiveFlow == nil or self.ActiveFlow.settlementId ~= settlementId then return end
+		local action = self.ActiveFlow.returnAction or ""
+		self:ClearAckTracking()
+		self.ActiveFlow, self.PresentingReward = nil, false
+		self._T.ackCompletion, self._T.returnRemaining = nil, nil
+		_UIScreenStateLogic:Navigate(action ~= "" and action or "OPEN_PRODUCT_HOME", "")
+		log("[VRF] LEAGUE_CHEST_FLOW_DEFERRED ackSent=false")
 	end
 
 	@ExecSpace("ClientOnly")

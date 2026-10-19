@@ -23,6 +23,9 @@ script PersistenceUnitOfWorkLogic extends Logic
 		for _, participant in ipairs(participants or {}) do
 			local target = participant.target
 			local domainKey = participant.domainKey or ""
+			if (save.blockedDomains or {})[domainKey] ~= nil then
+				return { ok = false, code = "PERSISTENCE_DOMAIN_UNAVAILABLE", domainKey = domainKey, entries = {} }
+			end
 			if target == nil or domainKey == "" or target.RestorePayload == nil then
 				return { ok = false, code = "PERSISTENCE_PARTICIPANT_INVALID", entries = entries }
 			end

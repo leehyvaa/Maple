@@ -613,6 +613,12 @@ script LeagueMatchSettlementUILogic extends Logic
 		end
 		local expected = self.PendingChestActionId == envelope.clientActionId
 		if envelope.ok ~= true then
+			if envelope.code == "LEAGUE_REWARD_PENDING" and expected then
+				local settlementId = self.CachedSettlement ~= nil and self.CachedSettlement.settlementId or ""
+				self:ClearChestRequest()
+				_LeagueSettlementFlowLogic:DeferUnconfirmedSettlement(settlementId)
+				return
+			end
 			if expected then
 				self:ClearChestRequest()
 				log_warning("DE-LEAGUE REWARD_CHEST_PICK_FAILED code=" .. tostring(envelope.code))

@@ -18,6 +18,8 @@ class LeagueAckPersistenceRegression(unittest.TestCase):
         self.h.load_class('LeagueSeasonRewardDomainLogic', {'HasOutbox'})
         self.h.load_class('LeagueApplicationLogic', {'AcknowledgeSettlement', 'Failure'})
         self.lua.execute('''
+            -- Native components always have their per-instance transient table.
+            manager._T={}
             _PersistenceDomainRegistryLogic.LeagueKey='League'
             _PersistenceDomainRegistryLogic.InventoryKey='Inventory'
             _PersistenceDomainRegistryLogic.QuestProgressKey='QuestProgress'
@@ -120,11 +122,11 @@ class LeagueAckPersistenceRegression(unittest.TestCase):
             assert(replay.duplicate and #replay.league.seasonRewards==0 and delivered==1 and writes==1)
         ''')
 
-    def test_credit_rejection_for_other_business_save_keeps_existing_protection(self):
+    def test_explicit_empty_chest_credit_rejection_does_not_disconnect(self):
         self.lua.execute('''
             rejectCredit()
             assert(not coordinator:SaveAtomicKeysAndWait({'League'},'LEAGUE_REWARD_CHEST'))
-            assert(not manager.RequestReady and manager.blocked=='ATOMIC_COMMIT_UNCERTAIN')
+            assert(manager.RequestReady and manager.blocked==nil)
         ''')
 
     def test_ambiguous_or_contradictory_ack_still_blocks_unsafe_saves(self):
@@ -144,6 +146,171 @@ class LeagueAckPersistenceRegression(unittest.TestCase):
             assert(not coordinator:CanUseSingleKeyBatch({'League','Resources'},'LEAGUE_SETTLEMENT_ACK',nil))
             assert(not coordinator:CanUseSingleKeyBatch({'League'},'LEAGUE_SETTLEMENT_ACK',receipt))
         ''')
+
+    def test_chest_storage_fault_recovers_in_session_and_next_action_succeeds(self):
+        for fault in ('lost_ack', 'partial_read', 'long_partial_read', 'pending_committed', 'repeated_internal',
+                      'pending_forever', 'pending_generation', 'pending_leave', 'pending_terminal'):
+            with self.subTest(fault=fault):
+                self.setUp()
+                self.h.load_class('LeagueApplicationLogic', {'PickRewardChest'})
+                self.h.load_class('PersistenceWriteRecoveryLogic')
+                self.h.load_class('PlayerDBManagerComponent', {'HoldUnconfirmedWrite', 'ResumeConfirmedWriteRecovery'})
+                self.lua.globals().fault = fault
+                self.lua.execute('''
+                    manager._T={};manager.UnsafeSession=false
+                    setmetatable(manager,{__index=_PlayerDBManagerComponent})
+                    manager.EnsureAutosaveTimer=function()end
+                    owner.PlayerComponent.UserId='fixture-user'
+                    _UtilLogic.ElapsedSeconds=0
+                    local original=league:GetData()
+                    original.pendingSettlement.rewardChest.pickedSlot=0
+                    league:Store(original)
+                    resources.PayloadJson='{"gold":1000,"wallet":{},"appliedOps":{"released-receipt":true},"unknown":"keep"}'
+                    grants=0
+                    resources.AddGoldOnce=function(self,operationId,amount)
+                        grants=grants+1
+                        local data=_HttpService:JSONDecode(self.PayloadJson)
+                        assert(not data.appliedOps[operationId],'business grant was replayed')
+                        data.gold=data.gold+amount;data.appliedOps[operationId]=true
+                        self.PayloadJson=_HttpService:JSONEncode(data)
+                        return {ok=true}
+                    end
+                    _ResourceLedgerCatalogLogic={GetStore=function()return 'GOLD'end}
+                    _LeagueRewardChestDomainLogic.MaxSlotCount=3
+                    local beforeLeague,beforeResources=league.PayloadJson,resources.PayloadJson
+                    coordinator:Initialize()
+                    coordinator._T.accountLayout.physicalConfirmed={League=beforeLeague,Resources=beforeResources}
+                    stored.League,stored.Resources=beforeLeague,beforeResources
+                    local firstValues=nil
+                    local native=storage.TransactSetByInfoAndWait
+                    local submissions=0
+                    storage.TransactSetByInfoAndWait=function(self,tagged)
+                        submissions=submissions+1
+                        local plain={};for info,raw in pairs(tagged)do plain[info.Key]=raw end
+                        if submissions==1 then
+                            firstValues=plain
+                            if fault=='lost_ack' or fault=='pending_committed' then native(self,tagged)end
+                            return 1000001,{}
+                        end
+                        for key,raw in pairs(firstValues)do assert(plain[key]==raw,'retry changed serialized transaction')end
+                        for key,_ in pairs(plain)do assert(firstValues[key]~=nil)end
+                        if fault=='repeated_internal' then return 1000001,{}end
+                        return native(self,tagged)
+                    end
+                    local reads=0
+                    storage.BatchGetAndWait=function(_,keys)
+                        reads=reads+1;assert(reads<=10,'in-session recovery stalled')
+                        assert(manager.blocked==nil)
+                        assert(manager.RequestReady or manager._T.writeRecoveryHeld)
+                        assert(coordinator.WriteInProgress and (coordinator.OperationInProgress or manager._T.writeRecoveryHeld))
+                        if (fault=='partial_read' and reads==1)
+                            or (string.sub(fault,1,8)=='pending_' and reads<=3)
+                            or fault=='pending_forever' or (fault=='long_partial_read' and reads<=3)then
+                            return 1000006,nil
+                        end
+                        local rows={}
+                        for _,key in ipairs(keys)do
+                            table.insert(rows,{KeyInfo={Key=key,Version=stored[key]==nil and '*0' or 'stored'},Value=stored[key]})
+                        end
+                        return 0,{IsLastPage=true,GetCurrentPageDatas=function()return rows end}
+                    end
+                    local notices={}
+                    local pendingNotices=0
+                    local timers={};local nextTimer=0
+                    _TimerService={SetTimerOnce=function(_,callback,delay)
+                        nextTimer=nextTimer+1;timers[nextTimer]={callback=callback,delay=delay};return nextTimer end,
+                        ClearTimer=function(_,id)timers[id]=nil end}
+                    local function fireRecovery()
+                        local timer=timers[coordinator.RecoveryTimerId]
+                        assert(timer~=nil,'automatic recovery was not scheduled')
+                        timers[coordinator.RecoveryTimerId]=nil
+                        _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+timer.delay
+                        timer.callback()
+                    end
+                    _AccountMaintenanceOverlayLogic={ReceiveBackgroundRecovery=function(_,id,settlementId,user)
+                        assert(id=='fixture-incident' and settlementId=='after-chest' and user=='fixture-user')
+                        pendingNotices=pendingNotices+1
+                    end}
+                    _PersistenceIncidentLogic={Begin=function()table.insert(notices,'CHECKING');return 'fixture-incident'end,
+                        Finish=function(_,entity,id,reason,code,result)
+                            table.insert(notices,result.ok and 'DONE' or 'UNRESOLVED')
+                        end,Notify=function(_,entity,id,state)table.insert(notices,state)end,Record=function()end}
+                    wait=function()
+                        assert(coordinator.WriteInProgress and (coordinator.OperationInProgress or manager._T.writeRecoveryHeld))
+                        local concurrent=coordinator:RunAccountOperation('SECOND_INPUT',false,function()error('overlapping mutation')end)
+                        assert(not concurrent.ok and concurrent.code=='ACCOUNT_BUSY')
+                    end
+                    local function pick()
+                        return coordinator:RunAccountOperation('RequestPickLeagueRewardChest',false,function()
+                            return _LeagueApplicationLogic:PickRewardChest(owner,'after-chest',2,'same-action')
+                        end)
+                    end
+                    local result=pick()
+                    if fault=='long_partial_read' or string.sub(fault,1,8)=='pending_' then
+                        assert(not result.ok and result.code=='LEAGUE_REWARD_PENDING' and reads==3 and pendingNotices==1)
+                        assert(manager.RequestReady and not manager.UnsafeSession and manager.blocked==nil)
+                        assert(not coordinator:CanWriteDomains({'Resources','League'}))
+                        assert(resources.PayloadJson==beforeResources and league.PayloadJson==beforeLeague)
+                        local held=coordinator._T.pendingWriteRecovery
+                        assert(held~=nil and not coordinator.WriteInProgress and not coordinator.OperationInProgress)
+                        coordinator:ResumeWriteRecovery('wrong-id')
+                        coordinator:ResumeWriteRecovery('fixture-incident')
+                        assert(reads==3,'wrong identity or cooldown must not read storage')
+                        _UtilLogic.ElapsedSeconds=11
+                        if fault=='pending_leave' then
+                            wait=function()error('pending leave must not wait on a held account')end
+                            assert(not coordinator:FlushOnLeave({}))
+                            assert(coordinator.Closing and coordinator._T.pendingWriteRecovery==held)
+                            assert(submissions==1 and stored.Resources==beforeResources)
+                            coordinator:ResumeWriteRecovery('fixture-incident')
+                            assert(reads==3 and not manager.RequestReady)
+                            return
+                        elseif fault=='pending_terminal' then
+                            manager._T.writeRecoveryHeld=nil
+                            manager.RequestReady=false;manager.UnsafeSession=true
+                            coordinator:ResumeWriteRecovery('fixture-incident')
+                            assert(reads==3 and not manager.RequestReady and coordinator._T.pendingWriteRecovery==held)
+                            return
+                        elseif fault=='pending_generation' then
+                            coordinator.DomainGenerations.League=coordinator.DomainGenerations.League+1
+                        end
+                        fireRecovery()
+                        if fault=='pending_forever' or fault=='pending_generation' then
+                            assert(coordinator._T.pendingWriteRecovery==held and manager.RequestReady)
+                            assert(manager.blocked==nil and not manager.UnsafeSession)
+                            assert(not coordinator.OperationInProgress and not coordinator.WriteInProgress)
+                            assert(resources.PayloadJson==beforeResources and league.PayloadJson==beforeLeague)
+                            assert(reads==(fault=='pending_forever' and 6 or 3))
+                            local after=reads
+                            _UtilLogic.ElapsedSeconds=10000
+                            assert(reads==after,'time passing must not enqueue storage work')
+                            return
+                        end
+                        assert(coordinator._T.pendingWriteRecovery==nil)
+                    elseif fault=='repeated_internal' then
+                        assert(not result.ok and reads==3 and submissions==3 and grants==1)
+                        assert(resources.PayloadJson==beforeResources and league.PayloadJson==beforeLeague)
+                        assert(manager.RequestReady and manager.blocked==nil and coordinator._T.pendingWriteRecovery==nil)
+                        fault='healthy'
+                        storage.TransactSetByInfoAndWait=native
+                        assert(pick().ok and grants==2,'uncommitted selection may be deliberately retried')
+                    else assert(result.ok) end
+                    assert(manager.RequestReady and manager.blocked==nil and not manager.UnsafeSession)
+                    assert(not coordinator.OperationInProgress and not coordinator.WriteInProgress)
+                    assert(grants==(fault=='healthy' and 2 or 1))
+                    if fault~='healthy' then assert(submissions==((fault=='lost_ack' or fault=='pending_committed') and 1 or 2))end
+                    assert(notices[1]=='CHECKING' and notices[#notices]=='DONE')
+                    local data=_HttpService:JSONDecode(stored.Resources)
+                    assert(data.gold==2000 and data.appliedOps['chest-original'] and data.appliedOps['released-receipt'])
+                    assert(data.unknown=='keep' and league:GetData().unknown.keep=='legacy-value')
+                    assert(stored.League==league.PayloadJson and league:GetData().pendingSettlement.rewardChest.pickedSlot==2)
+                    local grantCount=grants
+                    assert(pick().duplicate and grants==grantCount,'duplicate UI request must not grant again')
+                    resources.PayloadJson=stored.Resources;league:Hydrate(stored.League)
+                    assert(pick().duplicate and grants==grantCount,'reload must retain the chest receipt')
+                    assert(coordinator:RunAccountOperation('NEXT_ACK',false,function()return ack()end).ok)
+                    assert(league:GetPendingSettlement()==nil and manager.RequestReady)
+                ''')
 
 
 if __name__ == '__main__':

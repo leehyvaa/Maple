@@ -259,6 +259,62 @@ class PresentationRepairRollbackRegression(unittest.TestCase):
             end
         ''')
 
+    def test_released_reload_and_duplicate_pick_keep_stable_chest_journal_and_single_grant(self):
+        case = self.make_case(self.copied_domains())
+        lua = case.lua
+        lua.execute('''
+            rewrite_manager:LoadAndBootstrap();assert(rewrite_manager.RequestReady)
+            local resource=setmetatable({Entity=rewrite_owner,PayloadJson=
+                rewrite_components['script.PlayerResourceComponent'].PayloadJson,CachedJson=''},
+                {__index=_PlayerResourceComponent})
+            rewrite_components['script.PlayerResourceComponent']=resource
+            local league=rewrite_components['script.PlayerLeagueComponent']
+            local data=league:GetData()
+            data.pendingSettlement={active=true,settlementId='rollback-chest-settlement',rewardChest={
+                schemaVersion=1,grantOperationId='league-chest:rollback-one',pickedSlot=1,pickedAtUtcMs=1000,
+                slots={{slot=1,itemId='gold',amount=25},{slot=2,itemId='gold',amount=50}}}}
+            league.PayloadJson=_HttpService:JSONEncode(data)
+            rollback_gold_before=resource:GetData().gold
+            local granted=resource:AddGoldOnce('league-chest:rollback-one',25)
+            assert(granted.ok and resource:GetData().gold==rollback_gold_before+25)
+            DataStorageKeyInfo=function(key,version,tag)return {Key=key,Version=version,Tag=tag}end
+            rewrite_storages['rewrite-profile'].TransactSetByInfoAndWait=function(_,tagged)
+                local keys={}
+                for info,raw in pairs(tagged)do
+                    rewrite_durable[info.Key]=raw;table.insert(keys,info)
+                end
+                return 0,keys
+            end
+            rewrite_manager:MarkDomainsDirty({'Resources','League'})
+            assert(rewrite_manager:SaveDomainsAtomicAndWait({'Resources','League'},'LEAGUE_REWARD_CHEST'))
+            local raw=rewrite_durable['opsjournal:league-chest:rollback-one'];assert(type(raw)=='string')
+            local journal=_HttpService:JSONDecode(raw)
+            assert(journal.eventId=='league-chest:rollback-one' and journal.chestRecovery.pickedSlot==1)
+        ''')
+        committed = dict(lua.globals().rewrite_durable.items())
+        old = self.make_case(committed, old=True)
+        old.h.load_class('LeagueApplicationLogic', {'PickRewardChest', 'Failure'})
+        old.h.load_class('PlayerLeagueComponent', {'ValidateStoredRecord'})
+        old.lua.globals().rollback_expected_gold = lua.globals().rollback_gold_before + 25
+        old.lua.execute('''
+            rewrite_manager:LoadAndBootstrap();assert(rewrite_manager.RequestReady and rewrite_writes==0)
+            local league=rewrite_components['script.PlayerLeagueComponent']
+            local resource=rewrite_components['script.PlayerResourceComponent']
+            assert(_PlayerLeagueComponent:ValidateStoredRecord(league:GetData()))
+            league.RestorePayload=function(self,raw)self.PayloadJson=raw end
+            resource.RestorePayload=function(self,raw)self.PayloadJson=raw end
+            resource.AddGoldOnce=function()error('old duplicate pick attempted a second grant')end
+            _LeagueRewardChestDomainLogic={MaxSlotCount=3}
+            _LeagueApplicationLogic.ResolveDomains=function()return {league=league,resources=resource}end
+            _LeagueApplicationLogic.ResolveProfile=function()return {}end
+            _LeagueProjectionSupportLogic={BuildLeagueView=function()return {}end}
+            local result=_LeagueApplicationLogic:PickRewardChest(rewrite_owner,'rollback-chest-settlement',2,'old-client')
+            assert(result.ok and result.duplicate and resource:GetData().gold==rollback_expected_gold)
+            assert(rewrite_writes==0,'duplicate pick rewrote the old account')
+        ''')
+        self.assertTrue(dict(old.lua.globals().rewrite_durable.items()) == committed,
+                        'old client changed committed chest or stable journal bytes')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -40,6 +40,48 @@ script PlayerSaveCoordinatorComponent extends Component
 	property boolean WriteInProgress = false
 	property boolean OperationInProgress = false
 	property boolean Closing = false
+	property integer RecoveryTimerId = 0
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Runtime cleanup only; UserLeave remains the sole departure-save boundary.
+		if self.RecoveryTimerId > 0 then _TimerService:ClearTimer(self.RecoveryTimerId) end
+		self.RecoveryTimerId = 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetBlockedDomains()
+		-- A game-data write barrier is scoped to physical values, never to MSW session ownership.
+		local result = {}
+		for key, reason in pairs(self._T.isolatedDomains or {}) do result[key] = reason end
+		local pending = self._T.pendingWriteRecovery
+		for key, _ in pairs(pending ~= nil and pending.blockedDomains or {}) do result[key] = "WRITE_UNCONFIRMED" end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CanWriteDomains(table keys)
+		-- Reject before serialization or storage; a rejected domain must never leak through its bundle sibling.
+		local blocked = self:GetBlockedDomains()
+		for _, key in ipairs(keys or {}) do if blocked[key] ~= nil then return false end end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PhysicalDomainClosure(table keys)
+		-- Include every logical member of a submitted physical key, including an unchanged PlayerCore sibling.
+		local layout = self._T.accountLayout or { bundles = {} }
+		local physical, result = {}, {}
+		for _, key in ipairs(keys or {}) do
+			local anchor = _PersistenceAccountLayoutLogic:Anchor(key)
+			physical[(layout.bundles or {})[anchor] and anchor or key] = true
+		end
+		for _, key in ipairs(self:GetStorageKeys()) do
+			local anchor = _PersistenceAccountLayoutLogic:Anchor(key)
+			if physical[(layout.bundles or {})[anchor] and anchor or key] then result[key] = true end
+		end
+		return result
+	end
 
 	@ExecSpace("ServerOnly")
 	method table RunAccountOperation(string reason, boolean waitForTurn, any invoke)
@@ -207,11 +249,7 @@ script PlayerSaveCoordinatorComponent extends Component
 			elapsed += 0.05
 		end
 		if not isvalid(playerEntity) or not isvalid(self) then return false end
-		if self._T.pendingWriteRecovery ~= nil then
-			-- An explicit departure must not flush rolled-back memory over an unconfirmed transaction.
-			log_warning("DE-PERSIST LEAVE_UNCONFIRMED_WRITE_PRESERVED")
-			return false
-		end
+		if self.RecoveryTimerId > 0 then _TimerService:ClearTimer(self.RecoveryTimerId); self.RecoveryTimerId = 0 end
 		local fenced = self:FenceEphemeralTerminalsOnLeave()
 		if not fenced.ok then
 			if manager ~= nil then manager:BlockUnsafeSaves("EPHEMERAL_TERMINAL_FENCE_FAILED") end
@@ -232,6 +270,10 @@ script PlayerSaveCoordinatorComponent extends Component
 		if manager ~= nil then
 			manager.RequestReady, manager.LoadComplete, manager.LoadSucceeded = false, false, false
 		end
+		if self._T.pendingWriteRecovery ~= nil then
+			log_warning("DE-PERSIST LEAVE_UNCONFIRMED_DOMAINS_PRESERVED")
+			return false
+		end
 		return saved
 	end
 
@@ -245,6 +287,7 @@ script PlayerSaveCoordinatorComponent extends Component
 	method void Initialize()
 		-- Starts every persisted aggregate at generation zero after bootstrap hydration completes.
 		self._T.pendingWriteRecovery = nil
+		self._T.isolatedDomains = self._T.isolatedDomains or {}
 		self.DomainGenerations = {}
 		self.SavedDomainGenerations = {}
 		for _, key in ipairs(self:GetStorageKeys()) do
@@ -439,7 +482,13 @@ script PlayerSaveCoordinatorComponent extends Component
 		end
 		self.WriteInProgress = true
 		local executed, saved = pcall(function()
-			if atomic then return self:WriteAtomicKeysAndWait(self:IncludeBufferedExploration(keys), reason, receipt, operatorReceipt, archiveWrites) end
+			if atomic then
+				-- The chest entitlement was frozen and committed by settlement already; unrelated later
+				-- exploration must not join this claim or become blocked by its uncertain response.
+				local participants = reason == "LEAGUE_REWARD_CHEST" and keys or self:IncludeBufferedExploration(keys)
+				if not self:CanWriteDomains(participants) then return false end
+				return self:WriteAtomicKeysAndWait(participants, reason, receipt, operatorReceipt, archiveWrites)
+			end
 			return self:WriteDirtyAndWait(reason)
 		end)
 		self.WriteInProgress = false
@@ -627,30 +676,55 @@ script PlayerSaveCoordinatorComponent extends Component
 		end
 		confirmation.physical, confirmation.generations = physical, generations
 		confirmation.payloads, confirmation.inlinePreparation = payloads, inlinePreparation
+		confirmation.blockedDomains = self:PhysicalDomainClosure(keys)
+		confirmation.rounds = 0
 		confirmation.nextCheckAt = _UtilLogic.ElapsedSeconds + (result.nextCheckDelay or 10)
 		self._T.pendingWriteRecovery = confirmation
 		manager:HoldUnconfirmedWrite()
 		self:NotifyWriteRecoveryPending()
-		log("[VRF] PERSIST_RECOVERY_PENDING manual=true reads=" .. tostring(result.reads or 0))
+		self:ScheduleWriteRecovery()
+		log("[VRF] PERSIST_RECOVERY_PENDING automatic=true reads=" .. tostring(result.reads or 0))
 		return true
 	end
 
 	@ExecSpace("ServerOnly")
 	method void NotifyWriteRecoveryPending()
-		-- The existing targeted overlay provides an explicit, rate-limited confirmation action.
+		-- Display one non-blocking notice; the server owns reconciliation without a retry button.
 		local pending = self._T.pendingWriteRecovery
 		if pending == nil or not isvalid(self.Entity) or self.Entity.PlayerComponent == nil then return end
-		local remaining = math.max(0, math.ceil(pending.nextCheckAt - _UtilLogic.ElapsedSeconds))
-		pcall(function() _AccountMaintenanceOverlayLogic:ReceiveRecoveryPending(pending.incidentId, remaining, self.Entity.PlayerComponent.UserId) end)
+		local settlementId = ""
+		pcall(function()
+			local league = _HttpService:JSONDecode(pending.payloads.League or "")
+			settlementId = league.pendingSettlement.settlementId or ""
+		end)
+		pcall(function() _AccountMaintenanceOverlayLogic:ReceiveBackgroundRecovery(
+			pending.incidentId, settlementId, self.Entity.PlayerComponent.UserId) end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ScheduleWriteRecovery()
+		-- At most three delayed rounds; exhaustion retains only the affected domains until a fresh load.
+		local pending = self._T.pendingWriteRecovery
+		if pending == nil or self.Closing or self.RecoveryTimerId > 0 or (pending.rounds or 0) >= 3 then return end
+		local delay = math.max(10, pending.nextCheckAt - _UtilLogic.ElapsedSeconds)
+		local scheduled, timerId = pcall(function() return _TimerService:SetTimerOnce(function()
+			if not isvalid(self) or self._T.pendingWriteRecovery ~= pending or self.Closing then return end
+			self.RecoveryTimerId = 0
+			pending.rounds = (pending.rounds or 0) + 1
+			self:ResumeWriteRecovery(pending.incidentId)
+			self:ScheduleWriteRecovery()
+		end, delay) end)
+		self.RecoveryTimerId = scheduled and type(timerId) == "number" and timerId or 0
+		if self.RecoveryTimerId == 0 then log_warning("DE-PERSIST RECOVERY_TIMER_UNAVAILABLE") end
 	end
 
 	@ExecSpace("ServerOnly")
 	method void ResumeWriteRecovery(string incidentId)
-		-- One user-requested round; never enqueue or automatically repeat unresolved work.
+		-- One bounded server-owned round. Unrelated domains remain playable between rounds.
 		local pending = self._T.pendingWriteRecovery
 		if pending == nil or pending.incidentId ~= incidentId or self.Closing then return end
 		if self.OperationInProgress or self.WriteInProgress or _UtilLogic.ElapsedSeconds < pending.nextCheckAt then
-			self:NotifyWriteRecoveryPending(); return
+			pending.nextCheckAt = _UtilLogic.ElapsedSeconds + 10; return
 		end
 		local owner = self.Entity
 		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
@@ -684,6 +758,8 @@ script PlayerSaveCoordinatorComponent extends Component
 		if not completed then result = { ok = false, resolution = "RECOVERY_EXCEPTION", nextCheckDelay = 10 } end
 		pending.code = result.writeCode or pending.code
 		if result.writeRejected ~= nil then pending.writeRejected = result.writeRejected == true end
+		log("[VRF] PERSIST_RECOVERY_AUTO_ROUND round=" .. tostring(pending.rounds or 0)
+			.. " resolution=" .. tostring(result.resolution) .. " reads=" .. tostring(result.reads or 0))
 		local finalized = false
 		if result.ok or result.safeToRollback then
 			finalized = pcall(function()
@@ -701,13 +777,17 @@ script PlayerSaveCoordinatorComponent extends Component
 					local logical = _PersistenceAccountLayoutLogic:Acknowledge(self._T.accountLayout, pending.physical, result.keys)
 					self:AcknowledgeSaved(logical, pending.generations)
 					self:ConfirmExplorationPreparation(pending.inlinePreparation, logical, pending.generations)
-					self._T.liveOpsBalances = pending.journal.balances
+					-- Preserve independent domains whose saves completed while this claim was pending.
+					for path, amount in pairs(pending.journal.balances or {}) do
+						if pending.payloads[string.match(path, "^([^.]+)")] ~= nil then self._T.liveOpsBalances[path] = amount end
+					end
 				end
 				manager:ResumeConfirmedWriteRecovery()
 			end)
 		end
 		self.WriteInProgress = false
 		if finalized then
+			if self.RecoveryTimerId > 0 then _TimerService:ClearTimer(self.RecoveryTimerId); self.RecoveryTimerId = 0 end
 			self._T.pendingWriteRecovery = nil
 			manager._T.persistenceIncidentId = nil
 			if result.ok then pcall(function() _PersistenceHooksLogic:NoteAccountChanged(owner) end) end
@@ -716,8 +796,8 @@ script PlayerSaveCoordinatorComponent extends Component
 				"WRITE", "RECOVERED", result) end)
 			log("[VRF] PERSIST_RECOVERY_RESUMED committed=" .. tostring(result.ok) .. " ready=" .. tostring(manager.RequestReady))
 		else
-			pending.nextCheckAt = _UtilLogic.ElapsedSeconds + (result.nextCheckDelay or 10)
-			self:NotifyWriteRecoveryPending()
+			if result.resolution == "CONFLICT" or result.resolution == "READ_INVALID" then pending.rounds = 3 end
+			pending.nextCheckAt = _UtilLogic.ElapsedSeconds + math.max(result.nextCheckDelay or 10, 10 * (pending.rounds or 1))
 		end
 	end
 
@@ -728,6 +808,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		if keys == nil or #keys == 0 then
 			return true
 		end
+		if not self:CanWriteDomains(keys) then return false end
 		local inlinePreparation = self:PrepareInlineCheckpoints(keys, reason == "AUTO_SETTLEMENT")
 		if not inlinePreparation.ok then return false end
 		local ownerAttempted = false
@@ -885,7 +966,10 @@ script PlayerSaveCoordinatorComponent extends Component
 	@ExecSpace("ServerOnly")
 	method boolean WriteDirtyAndWait(string reason)
 		-- Writes the current dirty set in one batch and enforces the one-call autosave budget.
-		local keys = self:GetDirtyKeys()
+		local keys = {}
+		for _, key in ipairs(self:GetDirtyKeys()) do
+			if self:CanWriteDomains({ key }) then table.insert(keys, key) end
+		end
 		-- A balance-bearing dirty save needs the same atomic history guarantee as an explicit business commit.
 		if #keys>0 then
 			for _,key in ipairs(keys) do

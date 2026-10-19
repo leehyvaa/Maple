@@ -107,6 +107,13 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void ApplySupportPayload(table result)
+		-- Background recovery protects this aggregate even from non-UoW maintenance helpers.
+		local state = _PersistenceHooksLogic:SaveCoordinatorState(self.Entity)
+		if result ~= nil and (state.blockedDomains or {}).Resources ~= nil then
+			result.ok, result.changed, result.payloadJson = false, false, nil
+			result.code = "PERSISTENCE_DOMAIN_UNAVAILABLE"
+			return
+		end
 		if result ~= nil and result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)
 		end

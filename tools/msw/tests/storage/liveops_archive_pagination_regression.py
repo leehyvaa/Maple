@@ -161,6 +161,30 @@ class ArchivePaginationTests(unittest.TestCase):
             assert(not result.ok and result.code=='ARCHIVE_EXPIRED' and sends==0 and db['opsjournal:a'])
         ''')
 
+    def test_recovery_keeps_journal_until_confirmation_finishes(self):
+        self.lua.execute(r'''
+            local save={WriteInProgress=true,recoveryPending=false}
+            local owner={PlayerComponent={ProfileCode='profile'},GetComponent=function()return save end}
+            _UserService.UserEntities={user=owner}
+            _PersistenceHooksLogic:RegisterSaveCoordinatorStatePort(function(entity)
+                assert(entity==owner);return {writeInProgress=save.WriteInProgress,recoveryPending=save.recoveryPending}
+            end)
+            pagesInput={{item('opsjournal:a',journal('a'))}}
+            local held=j:ArchivePage('profile','opsjournal')
+            assert(not held.ok and held.code=='ACCOUNT_WRITE_PENDING' and sends==0)
+            assert(db['opsjournal:a'] and not deleted['opsjournal:a'])
+            save.WriteInProgress=false
+            save.recoveryPending=true
+            assert(j:ArchivePage('profile','opsjournal').code=='ACCOUNT_WRITE_PENDING' and sends==0)
+            save.recoveryPending=false
+            duringSend=function()save.WriteInProgress=true end
+            held=j:ArchivePage('profile','opsjournal')
+            assert(not held.ok and held.code=='ACCOUNT_WRITE_PENDING' and sends==1)
+            assert(db['opsjournal:a'] and not deleted['opsjournal:a'])
+            save.WriteInProgress=false;duringSend=nil
+            assert(j:ArchivePage('profile','opsjournal').complete and deleted['opsjournal:a'] and sends==1)
+        ''')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

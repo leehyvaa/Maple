@@ -4,6 +4,8 @@ script LeagueApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that the expedition league use cases are registered on the server.
+		_AccountLoginHookRegistryLogic:RegisterOrdered("LEAGUE_CHEST_RECOVERY", 5,
+			function(owner) _LeagueApplicationSupportLogic:ReconcileLoadedChest(owner) end)
 		log("DE-LEAGUE APPLICATION_READY")
 	end
 
@@ -538,6 +540,9 @@ script LeagueApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table PickRewardChest(Entity owner, string settlementId, integer slotIndex, string clientActionId)
 		-- Opens one pre-rolled chest of the pending settlement; the grant and the pick commit atomically.
+		if _PersistenceHooksLogic:SaveCoordinatorState(owner).recoveryPending == true then
+			return self:Failure("LEAGUE_REWARD_PENDING")
+		end
 		local domains = self:ResolveDomains(owner)
 		if domains == nil then
 			return self:Failure("LEAGUE_DOMAIN_MISSING")
@@ -613,6 +618,9 @@ script LeagueApplicationLogic extends Logic
 		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
 			{ reason = "LEAGUE_REWARD_CHEST", forceSave = false })
 		if not committed.ok then
+			if _PersistenceHooksLogic:SaveCoordinatorState(owner).recoveryPending == true then
+				return self:Failure("LEAGUE_REWARD_PENDING")
+			end
 			return self:Failure(committed.code)
 		end
 		local refreshed = domains.league:GetData()

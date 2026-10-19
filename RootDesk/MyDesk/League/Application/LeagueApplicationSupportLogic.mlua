@@ -2,6 +2,53 @@
 script LeagueApplicationSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method table ReconcileLoadedChest(Entity owner)
+		-- Fresh account bytes and the stable transaction journal settle the old request; never reroll or regrant.
+		local league = owner:GetComponent("script.PlayerLeagueComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if league == nil or resources == nil or coordinator == nil then return { ok = false, code = "LEAGUE_DOMAIN_MISSING" } end
+		local data, resource = league:GetData(), resources:GetData()
+		local pending = data ~= nil and data.pendingSettlement or nil
+		local chest = pending ~= nil and pending.active == true and pending.rewardChest or nil
+		if type(chest) ~= "table" then return { ok = true, code = "NO_PENDING_CHEST" } end
+		local id = chest.grantOperationId
+		if type(id) ~= "string" or id == "" or #id > 80 then return { ok = false, code = "CHEST_JOURNAL_ID_INVALID" } end
+		local picked = (tonumber(chest.pickedSlot) or 0) > 0
+		local receipt = resource ~= nil and type(resource.appliedOps) == "table" and resource.appliedOps[id] == true
+		local conflict = not picked and receipt
+		local resolution = picked and "PICKED_IN_FRESH_ACCOUNT" or "UNOPENED_IN_FRESH_ACCOUNT"
+		local readOk, read = pcall(function() return _LiveOpsJournalStorageLogic:ReadRecoveryValues(owner, { "opsjournal:" .. id }) end)
+		if readOk and type(read) == "table" and read.code == 0 and type(read.values) == "table" then
+			local raw = read.values["opsjournal:" .. id]
+			if raw ~= nil then
+				local decoded, document = pcall(function() return _HttpService:JSONDecode(raw) end)
+				local proof = decoded and type(document) == "table" and document.kind == "DE_ACCOUNT_JOURNAL"
+					and document.schemaVersion == 1 and document.eventId == id
+					and document.profileCode == owner.PlayerComponent.ProfileCode
+					and document.reason == "LEAGUE_REWARD_CHEST" and type(document.chestRecovery) == "table"
+					and document.chestRecovery.operationId == id and document.chestRecovery.settlementId == pending.settlementId
+					and document.chestRecovery.pickedSlot == chest.pickedSlot
+				if not proof or not picked then conflict = true else resolution = "JOURNAL_CONFIRMED" end
+			end
+		else
+			-- Missing/unavailable journal is not noncommit proof. The fresh account stays authoritative;
+			-- an archived marker and a retained picked flag must never cause a second payout.
+			resolution = resolution .. "_JOURNAL_UNAVAILABLE"
+		end
+		if conflict then
+			coordinator._T.isolatedDomains = coordinator._T.isolatedDomains or {}
+			for key, _ in pairs(coordinator:PhysicalDomainClosure({ "League", "Resources" })) do
+				coordinator._T.isolatedDomains[key] = "CHEST_RECEIPT_CONFLICT"
+			end
+			log_warning("DE-LEAGUE CHEST_RECONCILE_CONFLICT isolated=true")
+			return { ok = false, code = "CHEST_RECEIPT_CONFLICT" }
+		end
+		log("[VRF] LEAGUE_CHEST_RECONCILED resolution=" .. resolution .. " grantReplayed=false")
+		return { ok = true, code = resolution }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Failure(string code)
 		return { ok = false, code = code, payloadJson = "", version = 0 }
 	end

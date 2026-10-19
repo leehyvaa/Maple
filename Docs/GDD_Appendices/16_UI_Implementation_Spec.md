@@ -1671,4 +1671,4 @@ UIBuilder로 UI 41개를 열어 채움·슬라이더·진행률 컴포넌트와 
 
 2026-10-14 사운드 시연: `patch_sound_volume_editor.cjs`는 기존 블루스카이 상세 패널 안에 음원별 정수 슬라이더·±1·50% 복원·저장·저장 연결을 배치한다. `SoundVolumeData.csv`는 RUID별 `volumePercent`를 저장하며 누락값은 50이다. 50%는 기존 음량 그대로, 51%는 1.02배, 0%는 음소거이며 같은 RUID는 조절값을 공유한다. 기존 cue/track 기준 음량과 개인 master/bgm/sfx는 유지하고 `volumePercent / 50`을 추가로 곱한 뒤 최종 출력을 0~1로 제한한다. 선택 변경 시 해당 음원의 저장값/초안을 표시하고 하단에서 연결·진행·성공·실패를 안내한다.
 
-리그 상자 저장 복구 안내(2026-10-19): AccountMaintenanceOverlayLogic은 기존 공용 안내의 Retry 버튼으로 같은 사건을 한 회차만 재확인한다. 회차 소진 뒤 자동 RPC는 없고 서버가 본인·사건 ID·쿨다운을 검사한다. 확인 중 20초 응답 대기 상한은 클라이언트 표시를 복원할 뿐 저장 실패를 확정하지 않는다.
+리그 상자 자동 복구 안내(2026-10-20): ReceiveBackgroundRecovery는 자기 사건의 전역 차단만 해제하고 ui.support.persistence_background 토스트를 한 번 표시한다. 관련 정산은 ACK 없이 보류하고 기존 화면 경로로 복귀한다. 같은 미수령 정산을 자동으로 다시 열지 않으며 후속 정상 snapshot에서 선택 완료가 확인되면 다시 표시할 수 있다. 다른 초기화 안내의 입력 차단은 해제하지 않는다. 기존 Retry UI/메서드는 호환용으로 남지만 자동 복구의 호출 대상이 아니며 RequestWriteRecovery는 추가 IO를 실행하지 않는다.
