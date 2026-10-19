@@ -386,9 +386,15 @@ class ResilienceEngine:
                     top = db.execute('SELECT fingerprint,COUNT(*) n FROM resilience_events WHERE scope=? AND build=? AND observed>? AND observed<=? GROUP BY fingerprint ORDER BY n DESC LIMIT 3',
                                      (scope, build, now-7200, now)).fetchall()
                     cumulative = self.totals(db, scope, build, first-60, now)
+                    compact_totals = {metric: sum(value for (_, name), value in cumulative.items() if name == metric)
+                                      for metric in sorted({name for _, name in cumulative}) if metric != 'request_max_ms'}
+                    sample_rows = sorted(summaries, key=lambda row: (row['rate'] or 0, row['numerator']), reverse=True)[:5]
+                    sample_rows = [dict(metric=row['metric'], op=row['operation'], n=row['numerator'],
+                                        d=row['denominator'], sample=row['sampleStatus']) for row in sample_rows]
                     self.notice(db, scope, 'WATCH_REPORT', [build, bucket],
-                                f'SEV3 PB3 15m report build={build} coverage=OBSERVED_ONLY metrics={canonical(summaries)} '
-                                f'top3={canonical(top)} cumulative2h={canonical([[*key, value] for key, value in cumulative.items()])}', now)
+                                f'SEV3 PB3 15m report build={build} coverage=OBSERVED_ONLY '
+                                f'top3={canonical(top)} cumulative2h={canonical(compact_totals)} '
+                                f'rates15m={canonical(sample_rows)} otherRateGroups={max(0, len(summaries)-len(sample_rows))}', now)
             latest = db.execute('SELECT scope,producer,generation,MAX(ended),MAX(sequence) FROM resilience_windows GROUP BY scope,producer,generation').fetchall()
             for scope, producer, generation, ended, sequence in latest:
                 if now-ended >= cfg['heartbeat_seconds']:
