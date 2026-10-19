@@ -107,6 +107,19 @@ script GameRequestBridgeComponent extends Component
 	method void RequestLoadThroughPort(string requestId)
 		-- Sends one Load RPC through the installed session port.
 		self:RunWhenWired(function()
+			self._T.loadRetries = self._T.loadRetries or {}
+			local pending = self._T.loadRetries[requestId]
+			if pending == nil then
+				local count, oldestId, oldestAge = 0, "", -1
+				for id, entry in pairs(self._T.loadRetries) do
+					count += 1
+					if (entry.elapsed or 0) > oldestAge then oldestId, oldestAge = id, entry.elapsed or 0 end
+				end
+				if count >= 128 then self:CancelLoadRetry(oldestId) end
+				pending = { attempts = 0, elapsed = 0, nextDue = 12, inFlight = true, timerId = 0 }
+				self._T.loadRetries[requestId] = pending
+			end
+			pending.inFlight = true
 			self._T.latestSnapshotLoad = { requestId = requestId, epoch = self._T.snapshotLoadEpoch or 0 }
 			local loadPort = self.LoadPort
 			loadPort(requestId)
@@ -126,6 +139,7 @@ script GameRequestBridgeComponent extends Component
 	method void OnUpdate(number delta)
 		-- Bound freshness even if a timer changes the server while no response is in flight.
 		self.SnapshotCacheAge += math.max(0, delta)
+		self:AdvanceLoadRecovery(delta)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -146,7 +160,8 @@ script GameRequestBridgeComponent extends Component
 			return
 		end
 		log("DE-PH1 LOCALE_OK")
-		self:RequestLoadThroughPort("load-" .. _UtilLogic:NewGuid())
+		self._T.bootstrapReadId = "load-" .. _UtilLogic:NewGuid()
+		self:RequestLoadThroughPort(self._T.bootstrapReadId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -207,7 +222,30 @@ script GameRequestBridgeComponent extends Component
 			local measured=self._T.operationTimings or {}
 			local started=measured[clientActionId]
 			measured[clientActionId]=nil
-			_OperatorAccountInspectionLogic:ObserveOperations(self.Entity,operation,ok,code,started~=nil and math.max(0,(_UtilLogic.ElapsedSeconds-started)*1000) or -1)
+			pcall(function() _OperatorAccountInspectionLogic:ObserveOperations(self.Entity,operation,ok,code,started~=nil and math.max(0,(_UtilLogic.ElapsedSeconds-started)*1000) or -1) end)
+			local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+			local context = manager ~= nil and manager._T.resilienceRequestContext or nil
+			if context ~= nil and not context.responseRecorded then
+				context.responseRecorded, context.responseOperation = true, operation
+				-- Count a client action once across transport retries; keep bounded identifiers only in memory.
+				self._T.resilienceReplyObservations = self._T.resilienceReplyObservations or {}
+				self._T.resilienceReplyOrder = self._T.resilienceReplyOrder or {}
+				local identity = operation .. ":" .. (clientActionId or "")
+				if clientActionId ~= "" and self._T.resilienceReplyObservations[identity] then return end
+				if clientActionId ~= "" then
+					self._T.resilienceReplyObservations[identity] = true
+					table.insert(self._T.resilienceReplyOrder, identity)
+					if #self._T.resilienceReplyOrder > 128 then
+						local oldest = table.remove(self._T.resilienceReplyOrder, 1)
+						self._T.resilienceReplyObservations[oldest] = nil
+					end
+				end
+				context.responseElapsedMs = math.max(0, _UtilLogic.ElapsedSeconds - (started or context.startedAt or _UtilLogic.ElapsedSeconds)) * 1000
+				if context.pendingCommit then
+					context.pendingReported = true
+					_ResilienceReportLogic:RecordCounter("request_unknown", operation, 1)
+				else _ResilienceReportLogic:ObserveResponse(operation, context.responseElapsedMs, not ok) end
+			end
 		end)
 		-- Carry the domain version with the same response, avoiding a separate out-of-order RPC.
 		pcall(function() self._T.supportResponses = _OperatorAccountInspectionLogic:CaseObserveResponse(self._T.supportResponses or {},operation,ok,code,currentVersion,clientActionId) end)
@@ -224,6 +262,15 @@ script GameRequestBridgeComponent extends Component
 		-- Legacy feature payloads also participate in the versioned cache contract.
 		self:SendTrackedResult(operation, ok, code, messageKey, payloadJson, currentVersion,
 			self._T.authorizedRequestId or "", forUserId)
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveWriteReconciliation(string requestId, string requestOperation, string storageOperation)
+		-- A confirmed account write is evidence, not a fabricated business result or shared-market completion.
+		if requestId == "" or not isvalid(self.Entity) then return end
+		local event = PersistenceWriteConfirmedEvent()
+		event.RequestId, event.RequestOperation, event.StorageOperation = requestId, requestOperation, storageOperation
+		self.Entity:SendEvent(event)
 	end
 
 	@ExecSpace("Client")
@@ -297,7 +344,8 @@ script GameRequestBridgeComponent extends Component
 
 	@ExecSpace("ClientOnly")
 	method boolean ScheduleLoadRetry(string requestId, table retryPolicy)
-		-- Each read keeps its own timer and budget: bootstrap and screen loads can overlap.
+		-- Readiness is essential during cold boot: the optional screen-requery flag does not disable it.
+		-- A readiness push normally completes it promptly; 12/24 second reads only cover lost delivery.
 		if retryPolicy == nil or (retryPolicy.maxAttempts or 0) <= 0
 			or (retryPolicy.delayMs or 0) <= 0 or (retryPolicy.millisecondsPerSecond or 0) <= 0
 			or requestId == nil or requestId == "" then
@@ -306,20 +354,51 @@ script GameRequestBridgeComponent extends Component
 		self._T.loadRetries = self._T.loadRetries or {}
 		local retry = self._T.loadRetries[requestId]
 		if retry == nil then
-			retry = { attempts = 0, timerId = 0 }
+			retry = { attempts = 0, elapsed = 0, nextDue = 12, timerId = 0 }
 			self._T.loadRetries[requestId] = retry
 		end
-		-- Duplicate failure deliveries while waiting do not consume another attempt.
-		if retry.timerId > 0 then return true end
-		if retry.attempts >= retryPolicy.maxAttempts then return false end
+		retry.inFlight, retry.awaitingReady = false, true
+		if retry.elapsed >= 25 or retry.attempts >= 2 then return false end
+		if retry.readyHint == true then self:SendLoadRecovery(requestId, retry) end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendLoadRecovery(string requestId, table retry)
+		if (self._T.loadRetries or {})[requestId] ~= retry or retry.elapsed >= 25 or retry.attempts >= 2 then return end
 		retry.attempts += 1
-		retry.timerId = _TimerService:SetTimerOnce(function()
-			if not isvalid(self) then return end
-			if (self._T.loadRetries or {})[requestId] ~= retry then return end
-			retry.timerId = 0
-			self:RequestLoadThroughPort(requestId)
-		end, retryPolicy.delayMs / retryPolicy.millisecondsPerSecond)
-		return retry.timerId > 0
+		retry.inFlight, retry.readyHint = true, false
+		retry.nextDue = math.max(24, retry.elapsed + 12)
+		local sent = pcall(function() self:RequestLoadThroughPort(requestId) end)
+		if not sent then log_warning("DE-RESILIENCE LOAD_RECOVERY_DISPATCH_FAILED") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AdvanceLoadRecovery(number delta)
+		-- Frame-owned deadlines still run when native timer registration/callback delivery fails.
+		local pending = {}
+		for id, retry in pairs(self._T.loadRetries or {}) do table.insert(pending, {id=id,retry=retry}) end
+		for _, entry in ipairs(pending) do
+			local retry = entry.retry
+			retry.elapsed = (retry.elapsed or 0) + math.max(0, delta)
+			if retry.elapsed >= 25 then self:CancelLoadRetry(entry.id)
+			elseif (retry.awaitingReady or entry.id == self._T.bootstrapReadId)
+				and retry.elapsed >= (retry.nextDue or 12) and retry.attempts < 2 then
+				self:SendLoadRecovery(entry.id, retry)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ResumeBootstrapRead()
+		local resumed = false
+		for id, retry in pairs(self._T.loadRetries or {}) do
+			-- A push before NOT_READY delivery is retained; successful loads remove this owner first.
+			retry.readyHint = true
+			if retry.awaitingReady and not retry.inFlight then self:SendLoadRecovery(id, retry) end
+			resumed = true
+		end
+		return resumed
 	end
 
 	@ExecSpace("ClientOnly")
@@ -328,6 +407,7 @@ script GameRequestBridgeComponent extends Component
 		local retry = retries[requestId]
 		if retry == nil then return end
 		retries[requestId] = nil
+		if self._T.bootstrapReadId == requestId then self._T.bootstrapReadId = nil end
 		if retry.timerId > 0 then _TimerService:ClearTimer(retry.timerId) end
 	end
 

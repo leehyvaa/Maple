@@ -22,7 +22,7 @@ class RequestLifecycleRegression(unittest.TestCase):
         cls.lua = cls.h.lua
         cls.h.load_class("PlayerSaveCoordinatorComponent", {"RunAccountOperation", "RunSerializedSave", "IncludeBufferedExploration"})
         cls.h.load_class("GameRequestBridgeSessionLogic", {"RequestLoad"})
-        cls.h.load_class("GameRequestBridgeComponent", {"ScheduleLoadRetry"})
+        cls.h.load_class("GameRequestBridgeComponent", {"ScheduleLoadRetry", "SendLoadRecovery", "AdvanceLoadRecovery", "CancelLoadRetry"})
 
     def setUp(self):
         self.lua.execute("""
@@ -45,12 +45,12 @@ class RequestLifecycleRegression(unittest.TestCase):
                 if value == bridge then return not destroyed end
                 return value ~= nil
             end
-            manager = {RequestReady=true,
+            manager = {_T={},RequestReady=true,
                 BlockUnsafeSaves=function(self, reason)
                     blocked = blocked + 1
                     self.RequestReady = false
                 end}
-            coordinator = setmetatable({OperationInProgress=false, WriteInProgress=false, Closing=false},
+            coordinator = setmetatable({_T={},OperationInProgress=false, WriteInProgress=false, Closing=false},
                 {__index=_PlayerSaveCoordinatorComponent})
             coordinator.GetDirtyKeys=function() return {} end -- No exploration domain in this request/exception fixture.
             owner = {Id='review-account', PlayerComponent={UserId='review-user'},
@@ -216,18 +216,13 @@ class RequestLifecycleRegression(unittest.TestCase):
             assert(policy.maxAttempts == 20 and policy.delayMs == 500)
             assert(not coordinator.WriteInProgress and next(support._T.requestQueues) == nil)
 
-            local timer
-            _TimerService = {SetTimerOnce=function(self, callback, seconds)
-                assert(seconds == 0.5)
-                timer = callback
-                return 1
-            end}
+            _TimerService = {SetTimerOnce=function() error('NATIVE_TIMER_NOT_REQUIRED') end}
             local client = setmetatable({_T={}, RequestLoadThroughPort=function(self, id)
                 _GameRequestBridgeSessionLogic:RequestLoad(bridge, id, false)
             end}, {__index=_GameRequestBridgeComponent})
-            assert(client:ScheduleLoadRetry(requestId, policy) and timer ~= nil)
+            assert(client:ScheduleLoadRetry(requestId, policy))
             coordinator.OperationInProgress = false
-            timer()
+            client:AdvanceLoadRecovery(12)
             assert(#loadResponses == 2 and loadResponses[2].ok and loadResponses[2].code == 'OK')
             assert(loadResponses[2].id == requestId)
             assert(not coordinator.OperationInProgress and next(support._T.requestQueues) == nil)

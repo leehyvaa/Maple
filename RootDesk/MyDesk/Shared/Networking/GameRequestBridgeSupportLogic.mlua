@@ -78,6 +78,8 @@ script GameRequestBridgeSupportLogic extends Logic
 		self:StartTiming(bridge,clientActionId)
 		local code = bridge:ValidateCaller(userId, clientActionId, true)
 		if code ~= "OK" then return code end
+		local save = bridge.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save ~= nil and save.IsRequestSuppressed ~= nil and save:IsRequestSuppressed(bridge._T.activeOperation or "") then return "REQUEST_TEMPORARILY_UNAVAILABLE" end
 		if _PersistenceDomainRegistryLogic:IsOperationUnavailable(bridge.Entity, bridge._T.activeOperation or "") then return "PERSISTENCE_DOMAIN_UNAVAILABLE" end
 		if not _OperationalRequestApplicationLogic:IsRequestAllowed(bridge._T.activeOperation or "") then return "FEATURE_DISABLED" end
 		local restriction=_OperatorRestrictionLogic:Check(bridge.Entity.PlayerComponent.ProfileCode,bridge._T.activeOperation or "")
@@ -91,6 +93,8 @@ script GameRequestBridgeSupportLogic extends Logic
 		bridge._T.authorizedRequestId = requestId
 		self:StartTiming(bridge,requestId)
 		local code = bridge:ValidateCaller(userId, requestId, true)
+		local save = bridge.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if code == "OK" and save ~= nil and save.IsRequestSuppressed ~= nil and save:IsRequestSuppressed(bridge._T.activeOperation or "") then return "REQUEST_TEMPORARILY_UNAVAILABLE" end
 		if code == "OK" and _PersistenceDomainRegistryLogic:IsOperationUnavailable(bridge.Entity, bridge._T.activeOperation or "") then return "PERSISTENCE_DOMAIN_UNAVAILABLE" end
 		return code
 	end
@@ -274,7 +278,8 @@ script GameRequestBridgeSupportLogic extends Logic
 		end
 		-- A terminal result (including retry exhaustion) must reach its exact UI owner.
 		if operation == "Load" then bridge:CancelLoadRetry(clientActionId) end
-		if operation == "Load" and ok and bridge:AcceptSnapshotLoadCache(clientActionId) then
+		local acceptedLoad = operation == "Load" and ok and bridge:AcceptSnapshotLoadCache(clientActionId)
+		if acceptedLoad then
 			bridge.SnapshotCacheValid = true
 			bridge.CachedSnapshotJson = payloadJson or ""
 			bridge.CachedSnapshotVersion = currentVersion
@@ -291,6 +296,7 @@ script GameRequestBridgeSupportLogic extends Logic
 		bridge.LastResultCode = code
 		bridge.LastResultOk = ok
 		bridge.ResultSequence += 1
+		if ok and (operation ~= "Load" or acceptedLoad) then _AccountAvailabilityPresentationLogic:ObserveResult(operation, payloadJson or "") end
 			_UIPresentationBridgeSupportLogic:Publish("REQUEST_RESULT", operation, _HttpService:JSONEncode({
 			ok = ok, code = code, messageKey = messageKey or "", payloadJson = payloadJson or "",
 			currentVersion = currentVersion, clientActionId = clientActionId or "",
@@ -302,7 +308,9 @@ script GameRequestBridgeSupportLogic extends Logic
 		
 		if operation == "Load" then
 				local snapshot = _UIPresentationBridgeSupportLogic:DecodeObject(payloadJson, "Load")
-			log("DE-PH1 HOME_READY gold=" .. tostring(snapshot.gold) .. " productFlow=true")
+			if snapshot.availability ~= nil and snapshot.availability.protectedShell == true then
+				log("DE-PH1 HOME_PROTECTED productFlow=true")
+			else log("DE-PH1 HOME_READY gold=" .. tostring(snapshot.gold) .. " productFlow=true") end
 			-- The Maker startup smoke that follows a successful Load is issued by the bridge composition
 			-- root right after this call returns, so this support never names the session bridge.
 		end
