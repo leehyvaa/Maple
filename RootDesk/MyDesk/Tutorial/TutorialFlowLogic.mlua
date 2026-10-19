@@ -1349,6 +1349,12 @@ script TutorialFlowLogic extends Logic
 		end
 		if event.Action ~= "Load" then return end
 		if envelope == nil or envelope.ok ~= true then return end
+		if not _AccountAvailabilityPresentationLogic:IsReadable("Resources")
+			or not _AccountAvailabilityPresentationLogic:IsReadable("PlayerCore") then
+			self:SuspendGuidance("PROFILE_PROTECTED")
+			_DungeonDialogUILogic:QueueFirstLoginIntro(false)
+			return
+		end
 		local snapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "TUTORIAL_LOAD")
 		if snapshot ~= nil then _DungeonDialogUILogic:QueueFirstLoginIntro(snapshot.introPending == true) end
 		if snapshot ~= nil and self:ShouldApplyLoadedSnapshot(snapshot.tutorialState) then

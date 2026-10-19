@@ -9,8 +9,12 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
 		-- Loads validated persisted data into the owning component cache.
-		self:RestorePayload(payloadJson or "")
+		self.PayloadJson = payloadJson or ""
+		self.CachedJson, self.CachedData = "", nil
+		if self._T ~= nil then self._T.loadIsolationView = nil end
 		self:EnsureEphemeralRuntimeState()
+		-- An isolated payload is opaque; compatibility normalization must not decode or rewrite it.
+		if self._T ~= nil and self._T.loadIsolation then return end
 		if self.PayloadJson == "" then
 			return
 		end
@@ -53,6 +57,7 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table GetData()
 		-- Returns data for the current caller, decoding only when the payload actually changed.
+		if self._T ~= nil and self._T.loadIsolation then return nil end
 		local payloadJson = self.PayloadJson
 		local resolved = _PersistencePayloadCacheLogic:Resolve("ActiveRun", payloadJson,
 			self.CachedJson, self.CachedData)
@@ -319,10 +324,16 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table PrepareEphemeralDisconnectAbandon()
+		-- Only unfinished ACTIVE progress is abandoned. Terminal rights and unknown states remain authoritative.
 		local persisted = self:CreateWorkingCopy()
 		if type(persisted) == "table" and type(persisted.run) == "table" and (persisted.run.runId or "") ~= ""
 			and persisted.state ~= "NONE" and not self:IsEphemeralHeader(persisted) then
-			-- A pre-ephemeral full ActiveRun body is no longer playable or resumable: discard it.
+			if (persisted.state ~= "ACTIVE" and persisted.state ~= "ACTIVE_WAITING_INPUT")
+				or (persisted.run.settlementDraftStorageKey or "") ~= ""
+				or type(persisted.run.settlement) == "table" then
+				return { ok = true, changed = false, preserved = true, runId = persisted.run.runId, legacy = true }
+			end
+			-- A pre-ephemeral ACTIVE body is not resumed after disconnect; it carries no terminal reward right.
 			local legacyRunId = persisted.run.runId
 			local legacyVersion = (persisted.version or 0) + 1
 			self:RestorePayload(_HttpService:JSONEncode({ schemaVersion = 1,
@@ -1614,6 +1625,7 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void RestorePayload(string payloadJson)
 		-- Restores exact persisted bytes and invalidates every decoded reference, even for identical bytes.
+		if self._T ~= nil and self._T.loadIsolation then error("PERSISTENCE_DOMAIN_UNAVAILABLE") end
 		self.PayloadJson = payloadJson or ""
 		self.CachedJson = ""
 		self.CachedData = nil
@@ -1629,6 +1641,7 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table CreateWorkingCopy()
 		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
+		if self._T ~= nil and self._T.loadIsolation then return nil end
 		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
 		return _HttpService:JSONDecode(self.PayloadJson)
 	end
@@ -1642,4 +1655,14 @@ script PlayerRunStateComponent extends Component
 		if self._T ~= nil then self._T.clientGraphProjection = nil end
 		_ExplorationEquipmentReservationDomainLogic:Detach(self.Entity.Id, "MANUAL")
 	end
+	@ExecSpace("ServerOnly")
+	method table GetIsolatedReadView()
+		-- Display only. A command cannot obtain this table through CreateWorkingCopy or save it.
+		if _ResiliencePolicyLogic == nil or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_ITEM_ISOLATION_ENABLED") then return nil end
+		if self._T.loadIsolationView == nil then
+			self._T.loadIsolationView = _PersistenceIsolatedReadViewLogic:Build(self.Entity, "ActiveRun", self.PayloadJson, nil)
+		end
+		return self._T.loadIsolationView
+	end
+
 end

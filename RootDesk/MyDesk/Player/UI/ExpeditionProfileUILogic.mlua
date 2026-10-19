@@ -267,6 +267,10 @@ script ExpeditionProfileUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyProfile(table profile)
 		-- Renders the identity and the mark catalog returned by the server.
+		if profile == nil or not _AccountAvailabilityPresentationLogic:IsReadable("PlayerCore") then
+			self:ShowStatusKey("ui.support.domain_unavailable")
+			return
+		end
 		self.Options = {}
 		self.Configured = profile.configured == true
 		self.ProfileLoaded = true

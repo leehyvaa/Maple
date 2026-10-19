@@ -1,0 +1,110 @@
+@Logic
+script PersistenceIsolatedReadViewLogic extends Logic
+
+	method boolean IsCount(any value)
+		-- Only finite nonnegative integral values may appear in the detached read view.
+		return type(value) == "number" and value >= 0 and value <= 9007199254740991 and value == math.floor(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountEntries(table value)
+		-- Count only collection entries; IDs and economic values never enter the diagnostic envelope.
+		local count = 0
+		for key,_ in pairs(value or {}) do if key ~= "schemaVersion" then count += 1 end end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Build(Entity owner, string domain, string raw, any validateCharacter)
+		-- This detached display projection is NEVER a save payload or a command working copy.
+		local parsed, data = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not parsed or type(data) ~= "table" then return nil end
+		local schemas = { Characters=2, Inventory=2, Squads=1, PendingJobs=1 }
+		if schemas[domain] == nil or data.schemaVersion ~= schemas[domain] then return nil end
+		local view = { schemaVersion=data.schemaVersion, unavailable=true, partial=true }
+		if self:IsCount(data.dataVersion) and data.dataVersion > 0 then view.dataVersion = data.dataVersion end
+		if domain == "Characters" then
+			if type(data.characters) ~= "table" or validateCharacter == nil then return nil end
+			local ids, assets, rows = {}, {}, {}
+			for index, row in pairs(data.characters) do
+				if type(row) == "table" then
+					if type(row.characterId) == "string" then ids[row.characterId] = (ids[row.characterId] or 0) + 1 end
+					if type(row.marketAssetId) == "string" and row.marketAssetId ~= "" then
+						assets[row.marketAssetId] = (assets[row.marketAssetId] or 0) + 1
+					end
+				end
+				if type(index) == "number" and index >= 1 and index == math.floor(index) then table.insert(rows, index) end
+			end
+			table.sort(rows)
+			view.characters = {}
+			for _, index in ipairs(rows) do
+				local row = data.characters[index]
+				local ok, valid = pcall(function() return type(row) == "table" and validateCharacter(row) end)
+				if ok and valid and ids[row.characterId] == 1 and (assets[row.marketAssetId or ""] or 0) <= 1 then
+					table.insert(view.characters, _MasterDataValueLogic:CopyValue(row))
+				end
+			end
+		elseif domain == "Inventory" then
+			view.items, view.stackables = { schemaVersion=1 }, { schemaVersion=1 }
+			for id, row in pairs(type(data.items) == "table" and data.items or {}) do
+				if id ~= "schemaVersion" and type(id) == "string" and id ~= "" and type(row) == "table"
+					and type(row.templateId) == "string" and row.templateId ~= "" and type(row.kind) == "string" then
+					view.items[id] = _MasterDataValueLogic:CopyValue(row)
+				end
+			end
+			for id, count in pairs(type(data.stackables) == "table" and data.stackables or {}) do
+				if id ~= "schemaVersion" and type(id) == "string" and self:IsCount(count) then view.stackables[id] = count end
+			end
+			-- No fabricated empty equipped map: unknown bindings stay unavailable and cannot feed combat.
+		elseif domain == "Squads" then
+			local ids = {}
+			for _, row in pairs(type(data.squads) == "table" and data.squads or {}) do
+				if type(row) == "table" and type(row.squadId) == "string" then ids[row.squadId] = (ids[row.squadId] or 0) + 1 end
+			end
+			view.squads = {}
+			for _, row in pairs(type(data.squads) == "table" and data.squads or {}) do
+				if type(row) == "table" and type(row.squadId) == "string" and ids[row.squadId] == 1
+					and self:IsCount(row.version) and row.version > 0 and type(row.memberIds) == "table" then
+					local valid, seen = true, {}
+					for _, id in pairs(row.memberIds) do
+						if type(id) ~= "string" or id == "" or seen[id] then valid = false break end
+						seen[id] = true
+					end
+					if valid then table.insert(view.squads, _MasterDataValueLogic:CopyValue(row)) end
+				end
+			end
+		elseif domain == "PendingJobs" then
+			view.jobs = { schemaVersion=1 }
+			local ids = {}
+			for _, row in pairs(type(data.jobs) == "table" and data.jobs or {}) do
+				if type(row) == "table" and type(row.jobId) == "string" then ids[row.jobId] = (ids[row.jobId] or 0) + 1 end
+			end
+			for id, row in pairs(type(data.jobs) == "table" and data.jobs or {}) do
+				if type(id) == "string" and id ~= "schemaVersion" and type(row) == "table"
+					and type(row.jobId) == "string" and ids[row.jobId] == 1 and type(row.jobType) == "string"
+					and type(row.state) == "string" then view.jobs[id] = _MasterDataValueLogic:CopyValue(row) end
+			end
+		end
+		local evaluated,retained,path = 0,0,""
+		if domain == "Characters" then
+			evaluated,retained,path = self:CountEntries(data.characters),#view.characters,"characters[*]"
+		elseif domain == "Inventory" then
+			evaluated = self:CountEntries(type(data.items)=="table" and data.items or {})
+				+ self:CountEntries(type(data.stackables)=="table" and data.stackables or {})
+			retained,path = self:CountEntries(view.items)+self:CountEntries(view.stackables),"inventory.entries[*]"
+		elseif domain == "Squads" then
+			evaluated,retained,path = self:CountEntries(type(data.squads)=="table" and data.squads or {}),#view.squads,"squads[*]"
+		elseif domain == "PendingJobs" then
+			evaluated,retained,path = self:CountEntries(type(data.jobs)=="table" and data.jobs or {}),self:CountEntries(view.jobs),"jobs[*]"
+		end
+		pcall(function()
+			_ResilienceReportLogic:RecordRuleEvaluation("PERSIST.ITEM.READ_VIEW",evaluated)
+			if evaluated > retained then
+				_ResilienceReportLogic:Record(owner,{eventType="ITEM_ISOLATED",ruleId="PERSIST.ITEM.READ_VIEW",
+					domain=domain,code="INVALID_ITEM_HIDDEN",action="HIDE_READ_VIEW",itemPath=path,
+					evaluatedCount=evaluated,isolatedCount=evaluated-retained})
+			end
+		end)
+		return view
+	end
+end

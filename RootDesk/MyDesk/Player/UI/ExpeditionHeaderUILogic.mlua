@@ -42,7 +42,17 @@ script ExpeditionHeaderUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Apply(table expedition)
+		-- Unknown persisted identity must not be rendered as level one or the first-account profile.
+		if not _AccountAvailabilityPresentationLogic:IsReadable("PlayerCore") then
+			if isvalid(self.LevelText) then self.LevelText.Text = "—" end
+			if isvalid(self.NameText) then self.NameText.Text = "—" end
+			if isvalid(self.ExperienceFill) then self.ExperienceFill.Entity.Enable = false end
+			if isvalid(self.ProfileButton) then self.ProfileButton.Enable = false end
+			return
+		end
 		if expedition == nil then return end
+		if isvalid(self.ExperienceFill) then self.ExperienceFill.Entity.Enable = true end
+		if isvalid(self.ProfileButton) then self.ProfileButton.Enable = true end
 		local progress = expedition.progression or {}
 		self.LevelText.Text = tostring(progress.level or 1)
 		self.ExperienceFill.FillAmount = math.max(0, math.min(1, progress.fill or 0))

@@ -31,9 +31,18 @@ script AccountMigrationLogic extends Logic
 				return { ok = false, code = "MIGRATION_COMPONENT_MISSING", changedCount = 0 }
 			end
 		end
-		for _, entry in ipairs(migrations) do entry.target:Hydrate(payloads[entry.key]) end
 		for _, entry in ipairs(migrations) do
+			entry.original = payloads[entry.key]
+			entry.target:Hydrate(type(entry.original) == "string" and entry.original or "")
+		end
+		for _, entry in ipairs(migrations) do
+			if #_PersistenceDomainRegistryLogic:FilterLoadWritable(owner, { entry.key }) == 0 then
+				entry.result = { ok=true, changed=false, isolated=true }
+				continue
+			end
+			pcall(function() _ResilienceReportLogic:RecordRuleEvaluation("PERSIST.LOAD.DOMAIN",1) end)
 			local executed, result = pcall(function() return entry.migrate() end)
+			if executed and type(result) ~= "table" then executed, result = false, "MIGRATION_RESULT_INVALID" end
 			if not executed then
 				log_error("DE-PERSIST DOMAIN_MIGRATION_EXCEPTION key=" .. entry.key .. " errorType=" .. type(result))
 				if type(result) == "string" and not Environment:IsPublishedPlay() and Environment:IsMakerPlay() then
@@ -41,21 +50,29 @@ script AccountMigrationLogic extends Logic
 					log_error("DE-PERSIST DOMAIN_MIGRATION_EXCEPTION_DETAIL key=" .. entry.key
 						.. " error=" .. string.sub(cleaned, 1, 512))
 				end
-				error(result)
+				if not _PersistenceDomainRegistryLogic:IsolateForLoad(owner, entry.key, "MIGRATION_EXCEPTION") then error(result) end
+				entry.target:Hydrate(type(entry.original) == "string" and entry.original or "")
+				result = { ok=true, changed=false, isolated=true }
 			end
 			entry.result = result
 			if not result.ok then
 				local code = entry.key == _PersistenceDomainRegistryLogic.CharactersKey
 					and result.code == "CONTENT_REFERENCE_UNRESOLVED" and result.code or "DOMAIN_MIGRATION_FAILED"
 				log_warning("DE-PERSIST MIGRATION_REJECTED key=" .. entry.key .. " code=" .. tostring(result.code))
-				return { ok = false, code = code, changedCount = 0, skillId = characterMigration.result.skillId,
-					failureDomain = entry.key, detailCode = result.code }
+				if not _PersistenceDomainRegistryLogic:IsolateForLoad(owner, entry.key, "MIGRATION_" .. tostring(result.code)) then
+					return { ok = false, code = code, changedCount = 0, skillId = characterMigration.result.skillId,
+						failureDomain = entry.key, detailCode = result.code }
+				end
+				entry.target:Hydrate(type(entry.original) == "string" and entry.original or "")
+				entry.result = { ok=true, changed=false, isolated=true }
 			end
 		end
 		local charResult = characterMigration.result
 		local inventoryResult = inventoryMigration.result
-		local characterData = characters:CreateWorkingCopy()
-		local inventoryData = inventory:CreateWorkingCopy()
+		local crossWritable = #_PersistenceDomainRegistryLogic:FilterLoadWritable(owner,
+			{ _PersistenceDomainRegistryLogic.CharactersKey, _PersistenceDomainRegistryLogic.InventoryKey }) == 2
+		local characterData = crossWritable and characters:CreateWorkingCopy() or nil
+		local inventoryData = crossWritable and inventory:CreateWorkingCopy() or nil
 		-- Starter appearance/template changes apply only in first-account creation. Returning accounts
 		-- keep their saved members, including custom costumes, growth, and retired/transferred absences.
 		-- A comparison belongs to the connection that claimed the promotion. A crashed client cannot
@@ -65,7 +82,8 @@ script AccountMigrationLogic extends Logic
 			characters:ReplaceData(characterData)
 			charResult.changed = true
 		end
-		if _SkillProjectionDomainLogic:FoldLegacyCharacterFragmentBalances(characterData, inventoryData) then
+		if crossWritable and characterData ~= nil and inventoryData ~= nil
+			and _SkillProjectionDomainLogic:FoldLegacyCharacterFragmentBalances(characterData, inventoryData) then
 			characterData.dataVersion = (characterData.dataVersion or 1) + 1
 			inventoryData.dataVersion = (inventoryData.dataVersion or 1) + 1
 			characters:ReplaceData(characterData)
@@ -77,6 +95,11 @@ script AccountMigrationLogic extends Logic
 		local keys = {}
 		local quarantineKeys = {}
 		for _, entry in ipairs(migrations) do
+			if #_PersistenceDomainRegistryLogic:FilterLoadWritable(owner, { entry.key }) == 0 then
+				-- A later rejected peer can close an earlier migration's dependency group.
+				entry.target:Hydrate(type(entry.original) == "string" and entry.original or "")
+				entry.result = { ok=true, changed=false, isolated=true }
+			end
 			if #(entry.result.presentationRepairs or {}) > 0 then
 				table.insert(quarantineKeys, entry.key)
 				log("[VRF] PRESENTATION_DATA_REPAIR domain=" .. entry.key

@@ -2,6 +2,136 @@
 script PlayerClientSnapshotProjectorLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method table BuildAvailability(Entity owner)
+		-- Availability is response metadata only; it never supplies persisted defaults or an economic value.
+		local state = _PersistenceDomainRegistryLogic:ReadIsolationState(owner)
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		local shell = manager ~= nil and manager._T ~= nil and manager._T.protectedShell == true
+		local result = { domains={}, protectedShell=shell }
+		for _, key in ipairs(_PersistenceDomainRegistryLogic:GetStorageKeys()) do
+			result.domains[key] = { readable=not shell and (state.loadIsolatedDomains or {})[key] == nil,
+				writable=not shell and (state.blockedDomains or {})[key] == nil }
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RequiresSafeProjection(Entity owner)
+		-- A missing core input needs the protected shape; readable peers keep the ordinary full projection.
+		local availability = self:BuildAvailability(owner)
+		for _, key in ipairs({ "PlayerCore", "Resources", "Characters", "Inventory", "Squads", "ActiveRun", "PendingJobs" }) do
+			if availability.domains[key] == nil or not availability.domains[key].readable then return true end
+		end
+		return availability.protectedShell
+	end
+
+	@ExecSpace("ServerOnly")
+	method void MarkProjectionUnavailable(Entity owner, table availability, string key)
+		-- A projection exception cannot invent a zero balance; report only the unavailable schema section.
+		if availability.domains[key] ~= nil then
+			availability.domains[key].readable,availability.domains[key].writable = false,false
+		end
+		pcall(function() _ResilienceReportLogic:Record(owner,{eventType="DOMAIN_ISOLATED",
+			ruleId="PERSIST.PROJECTION.SECTION",domain=key,code="PROJECTION_UNAVAILABLE",action="HIDE_READ_VIEW"}) end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildSafeJson(Entity owner, boolean includeStaticContent)
+		-- Publish only verified sections. Missing economic fields mean unavailable, never zero or a new account.
+		local availability = self:BuildAvailability(owner)
+		local result = { snapshotMode="PROTECTED", replaceSnapshot=true, availability=availability,
+			isolatedViews={} }
+		local data, components = {}, {}
+		for _, key in ipairs({ "PlayerCore", "Resources", "Characters", "Inventory", "Squads", "ActiveRun", "PendingJobs" }) do
+			local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
+			local component = descriptor ~= nil and owner:GetComponent(descriptor.componentType) or nil
+			components[key] = component
+			local status = availability.domains[key]
+			if status ~= nil and status.readable and component ~= nil then
+				pcall(function() _ResilienceReportLogic:RecordRuleEvaluation("PERSIST.PROJECTION.SECTION",1) end)
+				local ok, value = pcall(function() return component:GetData() end)
+				if ok and type(value) == "table" then data[key] = value
+				else self:MarkProjectionUnavailable(owner,availability,key) end
+			elseif status ~= nil then status.readable, status.writable = false, false end
+		end
+		if data.Resources ~= nil then
+			local resource = data.Resources
+			result.gold, result.wallet, result.energy = resource.gold, self:CopyValue(resource.wallet), self:CopyValue(resource.energy)
+			result.audioSettings, result.displaySettings = self:CopyValue(resource.audioSettings), self:CopyValue(resource.displaySettings)
+			local ok, crystal = pcall(function() return _DimensionCrystalSplitLogic:BuildView(resource) end)
+			if ok then result.crystal = crystal end
+		end
+		if data.PlayerCore ~= nil then
+			local ok, profile = pcall(function() return self:BuildExpeditionHeader(owner) end)
+			if ok and profile ~= nil then result.expedition = profile
+			else self:MarkProjectionUnavailable(owner,availability,"PlayerCore") end
+		end
+		if data.Characters ~= nil and data.Inventory ~= nil then
+			local ok, projected = pcall(function()
+				local details = { schemaVersion=1 }
+				local rows = self:SupportProjectCharacterRoster({ characterComponent=components.Characters,
+					inventoryComponent=components.Inventory }, data.Characters, data.Inventory, details,
+					_CombatDefinitionRepositoryLogic:GetCombatInteger("DAMAGE_REDUCTION_CAP_BP"))
+				return { characters=rows, inventory=self:ProjectInventory(data.Inventory), combatDetails=details }
+			end)
+			if ok then
+				result.characters, result.inventory, result.combatDetails = projected.characters, projected.inventory, projected.combatDetails
+				result.characterDataVersion = data.Characters.dataVersion
+			else
+				self:MarkProjectionUnavailable(owner,availability,"Characters")
+				self:MarkProjectionUnavailable(owner,availability,"Inventory")
+			end
+		end
+		if data.Squads ~= nil then
+			result.squads, result.activeSquadId = self:CopyValue(data.Squads.squads), data.Squads.activeSquadId
+			result.squadDataVersion = data.Squads.dataVersion
+			result.specialFormations, result.dispatchPresets = self:CopyValue(data.Squads.specialFormations), self:CopyValue(data.Squads.dispatchPresets)
+		end
+		if data.ActiveRun ~= nil then
+			local ok, summary = pcall(function() return components.ActiveRun:BuildClientSummaryData() end)
+			if ok and summary ~= nil then result.activeRun = summary
+			else self:MarkProjectionUnavailable(owner,availability,"ActiveRun") end
+		end
+		if data.PendingJobs ~= nil then
+			result.pendingJobs = self:ProjectPendingJobs(data.PendingJobs.jobs)
+			result.lifecycle = self:CopyValue(data.PendingJobs.lifecycle)
+			if result.lifecycle ~= nil then result.lifecycle.appliedOps = nil end
+		end
+		-- Partial rows have their own read-only shape; normal equipment/combat consumers never receive them.
+		for _, key in ipairs({ "Characters", "Inventory", "Squads", "PendingJobs" }) do
+			local component = components[key]
+			if not availability.protectedShell and component ~= nil and not availability.domains[key].readable then
+				local ok, view = pcall(function() return component:GetIsolatedReadView() end)
+				if ok and type(view) == "table" then
+					local public = { partial=true, readOnly=true }
+					if key == "Characters" then
+						public.characters = {}
+						for _, row in ipairs(view.characters or {}) do
+							table.insert(public.characters, { characterId=row.characterId, displayName=row.displayName,
+								templateId=row.templateId, level=row.level })
+						end
+					elseif key == "Inventory" then
+						public.items = {}
+						for id, row in pairs(view.items or {}) do
+							if type(row) == "table" then public.items[id] = { templateId=row.templateId, kind=row.kind } end
+						end
+						public.stackables = self:CopyValue(view.stackables)
+					elseif key == "Squads" then public.squads = self:CopyValue(view.squads)
+					elseif key == "PendingJobs" then
+						public.jobs = {}
+						for id, row in pairs(view.jobs or {}) do
+							if type(row) == "table" then public.jobs[id] = { jobId=row.jobId, jobType=row.jobType, state=row.state } end
+						end
+					end
+					result.isolatedViews[key] = public
+				end
+			end
+		end
+		if includeStaticContent then pcall(function() self:SupportAttachStaticClientContent(result) end) end
+		return _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(result))
+	end
+
+	@ExecSpace("ServerOnly")
 	method any CopyValue(any value)
 		-- Returns caller-owned copies through the shared master-data value helper.
 		return _MasterDataValueLogic:CopyValue(value)
@@ -66,6 +196,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildExpeditionHeader(Entity owner)
 		-- Reads account-owned expedition state for the public DTO.
+		if _PersistenceDomainRegistryLogic:IsLoadIsolated(owner, "PlayerCore") then return nil end
 		---@type PlayerCoreDataComponent
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		if core == nil then return nil end
@@ -88,6 +219,8 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string BuildScreenDataJson(Entity owner, string scope)
+		-- Protected responses carry explicit unavailable sections rather than materializing zero-valued DTOs.
+		if self:RequiresSafeProjection(owner) then return self:BuildSafeJson(owner, false) end
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		if resources == nil then return "" end
 		local result = nil
@@ -134,6 +267,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string BuildFacilityJson(Entity owner)
 		-- Projects appearances for occupied beds and injured picker cards only.
+		if self:RequiresSafeProjection(owner) then return self:BuildSafeJson(owner, false) end
 		local result = _HttpService:JSONDecode(self:BuildScoutJson(owner))
 		result.scoutOnly = false
 		result.gold = owner:GetComponent("script.PlayerResourceComponent"):GetData().gold
@@ -163,6 +297,8 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string BuildDispatchDataJson(Entity owner, boolean members)
+		-- A dependency barrier owns its presentation contract before dispatch-specific fields are accessed.
+		if self:RequiresSafeProjection(owner) then return self:BuildSafeJson(owner, true) end
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local squadData = owner:GetComponent("script.SquadDataComponent"):GetData()
@@ -288,6 +424,8 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string BuildScoutJson(Entity owner)
+		-- Do not mistake an unreadable job collection for an empty scout facility.
+		if self:RequiresSafeProjection(owner) then return self:BuildSafeJson(owner, false) end
 		-- Scout reads avoid combat details and static-content expansion; roster and inventory are read only
 		-- while a claimed SCOUT job still carries a reveal appearance (ProjectScoutRevealAppearances).
 		local pending = owner:GetComponent("script.PendingJobComponent")
@@ -326,6 +464,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string BuildJson(Entity owner, boolean includeStaticContent)
 		-- Read-model projection is deliberately separate from persistence schema registration.
+		if self:RequiresSafeProjection(owner) then return self:BuildSafeJson(owner, includeStaticContent) end
 		-- It may know aggregate components; none of those storage components know this projector.
 		local characterComponent = owner:GetComponent("script.CharacterDataComponent")
 		local squadComponent = owner:GetComponent("script.SquadDataComponent")
@@ -408,6 +547,15 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		if jsonSafeResult == nil then
 			log_error("DE-PROJECTION JSON_SAFE_RESULT_EMPTY")
 			return ""
+		end
+		local availability = self:BuildAvailability(owner)
+		for _, state in pairs(availability.domains) do
+			if not state.readable or not state.writable then
+				jsonSafeResult.availability = availability
+				jsonSafeResult.snapshotMode = "PROTECTED"
+				jsonSafeResult.replaceSnapshot = true
+				break
+			end
 		end
 		return _HttpService:JSONEncode(jsonSafeResult)
 	end
@@ -568,6 +716,9 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string BuildClientProjectionSignature(Entity owner)
 		-- Combines public aggregate versions into the cache key for the full client projection.
+		if self:RequiresSafeProjection(owner) then return "" end
+		local state = _PersistenceDomainRegistryLogic:ReadIsolationState(owner)
+		if next(state.blockedDomains or {}) ~= nil then return "" end
 		local componentNames = { "script.CharacterDataComponent", "script.SquadDataComponent",
 			"script.PlayerRunStateComponent", "script.PlayerResourceComponent",
 			"script.PlayerInventoryComponent", "script.PendingJobComponent", "script.PlayerCoreDataComponent" }

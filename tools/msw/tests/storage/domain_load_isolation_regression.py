@@ -192,12 +192,14 @@ class DomainLoadIsolationRegression(unittest.TestCase):
             assert(rewrite_writes==0 and rewrite_kicks==0 and rewrite_manager.LoadRetryTimerId>0)
         ''')
 
-    def test_primary_holdings_still_fail_closed_without_fabricating_currency(self):
+    def test_primary_holdings_are_readonly_without_fabricating_currency(self):
         self.lua.execute('''rewrite_durable.Resources='{"schemaVersion":999,"gold":123456}'
             local before=copy(rewrite_durable)
             rewrite_manager:LoadAndBootstrap()
-            assert(not rewrite_manager.RequestReady and not rewrite_manager.LoadSucceeded)
-            assert(rewrite_manager._T.loadIsolatedDomains==nil and rewrite_writes==0)
+            assert(rewrite_manager.RequestReady and rewrite_manager.LoadSucceeded and rewrite_kicks==0)
+            assert(rewrite_manager._T.loadIsolatedDomains.Resources~=nil and rewrite_writes==0)
+            assert(not rewrite_coordinator:CanWriteDomains({'Resources'}))
+            assert(not rewrite_coordinator:CanWriteDomains({'PlayerCore'}))
             for key,raw in pairs(before)do assert(rewrite_durable[key]==raw)end
         ''')
 

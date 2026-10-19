@@ -137,6 +137,9 @@ script DimensionCrystalTooltipPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string BuildTicketText(string itemId)
 		-- Reuse the crystal layout with item-neutral labels and retain each ticket's saved balances.
+		if not _AccountAvailabilityPresentationLogic:IsReadable("Resources") then
+			return _PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable")
+		end
 		local counts = _PaidRandomConsumablePolicyLogic:Counts(self.ScoutWallet, itemId)
 		local paid, _ = string.gsub(_PresentationCopyCatalogLogic:Text("ui.random.tooltip_paid"), "{n}", tostring(counts.paid))
 		local free, _ = string.gsub(_PresentationCopyCatalogLogic:Text("ui.random.tooltip_free"), "{n}", tostring(counts.free))
@@ -146,6 +149,9 @@ script DimensionCrystalTooltipPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string BuildText()
 		-- "Paid N / Free M" lines plus the spending-order hint.
+		if not _AccountAvailabilityPresentationLogic:IsReadable("Resources") then
+			return _PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable")
+		end
 		local paid = math.min(self.PaidAmount, self.TotalAmount)
 		local free = self.TotalAmount - paid
 		local paidLine, _ = string.gsub(_PresentationCopyCatalogLogic:Text("ui.crystal.tooltip_paid"), "{n}", tostring(paid))

@@ -171,7 +171,16 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 		-- Selects an authoritative account; copying an old owner is separate from the shared read boundary.
 		local loaded = self:ReadStoredAccount(storageContext, keys, false)
 		if not loaded.ok then return loaded end
-		if loaded.foundCount == 0 and storageContext.legacyStorage ~= nil then
+		-- Preserve the completed canonical read before selecting a legacy source. Recovery compares
+		-- the actual destination preimage, never legacy bytes that have not been written there yet.
+		local canonicalBefore, canonicalAbsent = {}, {}
+		for _, key in ipairs(keys) do
+			local raw = loaded.physicalValues[key]
+			if raw == nil then canonicalAbsent[key] = true else canonicalBefore[key] = raw end
+		end
+		storageContext.canonicalBefore = canonicalBefore
+		storageContext.canonicalAbsent = canonicalAbsent
+		if loaded.foundCount == 0 and #(loaded.physicalRoots or {}) == 0 and storageContext.legacyStorage ~= nil then
 			local legacy = self:ReadStoredAccount(storageContext, keys, true)
 			if not legacy.ok then return legacy end
 			if legacy.foundCount > 0 then
@@ -194,7 +203,8 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 		end
 		storageContext.layout = loaded.layout
 		return { ok = true, payloads = loaded.payloads, foundCount = loaded.foundCount,
-			physicalValues = loaded.physicalValues, physicalRoots = loaded.physicalRoots }
+			physicalValues = loaded.physicalValues, physicalRoots = loaded.physicalRoots,
+			canonicalBefore = canonicalBefore, canonicalAbsent = canonicalAbsent }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -320,6 +320,10 @@ script UIScreenCoordinatorLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RouteImmediate(string action, string payloadJson)
 		-- Owns the synchronous route mutation. UITransitionLogic calls this only while input is blocked.
+		if not _AccountAvailabilityPresentationLogic:CanNavigate(action) then
+			_ToastPresenterLogic:ShowLocalized("ui.support.domain_unavailable", nil, "WARNING", "persistence-domain-unavailable")
+			return
+		end
 		local routeFn = self.ActionHandlers ~= nil and self.ActionHandlers[action] or nil
 		if routeFn == nil then
 			log_warning("DE-UI ROUTE_UNKNOWN action=" .. tostring(action))

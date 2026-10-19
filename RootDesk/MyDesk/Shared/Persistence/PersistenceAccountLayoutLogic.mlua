@@ -205,20 +205,30 @@ script PersistenceAccountLayoutLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ExpandForBootstrap(Entity owner, table physical, table keys)
-		-- Quarantine a broken objective bundle as a whole, never fall back to abandoned legacy shadow keys.
+		-- Opaque anchors isolate every possible member; abandoned shadow keys never regain authority.
 		local expanded = self:Expand(physical, keys)
 		if expanded.ok then return expanded end
-		local anchor = "QuestProgress"
-		local bad = self:DecodeBundle(physical[anchor], anchor)
-		if bad.ok or not _PersistenceDomainRegistryLogic:IsolateForLoad(owner, anchor, bad.code) then return expanded end
 		local readable = {}
 		for key, raw in pairs(physical) do readable[key] = raw end
-		for _, key in ipairs(self:Groups()[anchor]) do readable[key] = nil end
+		local opaque = {}
+		for anchor, members in pairs(self:Groups()) do
+			local bad = self:DecodeBundle(physical[anchor], anchor)
+			if not bad.ok then
+				for _, key in ipairs(members) do
+					if not _PersistenceDomainRegistryLogic:IsolateForLoad(owner, key, bad.code) then return expanded end
+					readable[key] = nil
+				end
+				table.insert(opaque, anchor)
+			end
+		end
+		if #opaque == 0 then return expanded end
 		local isolated = self:Expand(readable, keys)
 		if not isolated.ok then return isolated end
-		isolated.state.bundles[anchor] = true
+		for _, anchor in ipairs(opaque) do
+			isolated.state.bundles[anchor] = true
+			if physical[anchor] ~= nil then table.insert(isolated.roots, anchor) end
+		end
 		isolated.state.physicalConfirmed = physical
-		if physical[anchor] ~= nil then table.insert(isolated.roots, anchor) end
 		return isolated
 	end
 

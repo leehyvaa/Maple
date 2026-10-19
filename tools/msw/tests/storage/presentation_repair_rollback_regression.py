@@ -144,6 +144,8 @@ class PresentationRepairRollbackRegression(unittest.TestCase):
         before = self.logical(case, original)
         lua.globals().rollback_bundle = bundled
         lua.execute('''
+            _ResiliencePolicyLogic={IsEnabled=function(_,flag)
+                return flag=='RESILIENCE_REPAIR_AUDIO_V1_ENABLED' or flag=='RESILIENCE_REPAIR_DISPLAY_V1_ENABLED' end}
             local r=_PersistenceDomainRegistryLogic
             local expanded=_PersistenceAccountLayoutLogic:Expand(rewrite_durable,r:GetStorageKeys())
             local logical=r:DecodePayloads(expanded.values).values
