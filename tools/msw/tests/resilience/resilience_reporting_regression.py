@@ -171,6 +171,19 @@ class ResilienceProducerTests(unittest.TestCase):
         self.report.Flush(self.report)
         self.assertFalse(json.loads(self.lua.globals().sent[2])['resilienceWindow']['counters'])
 
+    def test_inflight_signed_delta_is_a_persistent_current_gauge(self):
+        self.warm()
+        self.report.RecordCounter(self.report, 'request_inflight', 'TEST', 1)
+        self.lua.execute('now=1060000')
+        self.report.CaptureWindow(self.report)
+        self.report.Flush(self.report)
+        self.assertEqual(json.loads(self.lua.globals().sent[1])['resilienceWindow']['counters'][0]['value'], 1)
+        self.report.RecordCounter(self.report, 'request_inflight', 'TEST', -1)
+        self.lua.execute('now=1120000')
+        self.report.CaptureWindow(self.report)
+        self.report.Flush(self.report)
+        self.assertEqual(json.loads(self.lua.globals().sent[2])['resilienceWindow']['counters'][0]['value'], 0)
+
 
 if __name__ == '__main__':
     unittest.main()

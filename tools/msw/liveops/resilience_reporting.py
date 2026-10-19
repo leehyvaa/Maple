@@ -330,15 +330,20 @@ class ResilienceEngine:
 
     @staticmethod
     def totals(db, scope, build, since, until):
-        values = {}
-        for (raw,) in db.execute('SELECT body FROM resilience_windows WHERE scope=? AND build=? AND ended>? AND ended<=?', (scope, build, since, until)):
+        values, gauges = {}, {}
+        for producer, generation, raw in db.execute('SELECT producer,generation,body FROM resilience_windows WHERE scope=? AND build=? AND ended>? AND ended<=? ORDER BY ended', (scope, build, since, until)):
             window = json.loads(raw)
             if not window['countersEnabled']:
                 continue
             for item in window['counters']:
                 key = (item['operation'], item['metric'])
+                if item['metric'] == 'request_inflight':
+                    gauges[(producer, generation, key)] = item['value']
+                    continue
                 values[key] = (max(values.get(key, 0), item['value']) if item['metric'].endswith('_max_ms')
                                else values.get(key, 0) + item['value'])
+        for (_, _, key), value in gauges.items():
+            values[key] = values.get(key, 0) + value
         return values
 
     def tick(self, archive, now=None):

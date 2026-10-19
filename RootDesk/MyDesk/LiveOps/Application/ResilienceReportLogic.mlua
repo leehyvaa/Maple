@@ -7,6 +7,7 @@ script ResilienceReportLogic extends Logic
 		if self._T.events ~= nil then return end
 		self._T.events, self._T.windows, self._T.counters = {}, {}, {}
 		self._T.seenEvents, self._T.seenOrder = {}, {}
+		self._T.gauges, self._T.gaugeCount = {}, 0
 		self._T.eventBytes, self._T.counterCount = 0, 0
 		self._T.droppedEvents, self._T.droppedWindows, self._T.droppedCounters = 0, 0, 0
 		self._T.producerId = _UtilLogic:NewGuid()
@@ -122,19 +123,34 @@ script ResilienceReportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void RecordCounter(string metric, string operation, number amount)
 		-- Counters are bounded deltas, not profile sets; no DataStorage or transport calls occur here.
-		if not self:Enabled("RESILIENCE_COUNTERS_ENABLED") then return end
+		if not self:Enabled("RESILIENCE_COUNTERS_ENABLED") then
+			self._T.counters, self._T.counterCount, self._T.gauges, self._T.gaugeCount = {}, 0, {}, 0
+			return
+		end
 		self:InitializeMemory()
 		local allowed = {login_attempted=true, login_succeeded=true, login_failed=true, login_degraded=true,
 			request_completed=true, request_failed=true, request_slow=true, request_max_ms=true,
 			request_inflight=true, request_unknown=true, client_wait_eligible=true, client_wait_timeout=true,
 			commit_success=true, commit_failed=true, commit_unknown=true, commit_exhausted=true,
 			rule_evaluated=true, auto_action=true}
-		if allowed[metric] ~= true or type(amount) ~= "number" or amount ~= amount or amount < 0 or amount > 1000000000 then return end
+		if allowed[metric] ~= true or type(amount) ~= "number" or amount ~= amount or math.abs(amount) > 1000000000
+			or (amount < 0 and metric ~= "request_inflight") then return end
 		local label = self:Token(operation)
 		local key = metric .. ":" .. label
+		if metric == "request_inflight" then
+			local gauge = self._T.gauges[key]
+			if gauge == nil then
+				if self._T.gaugeCount >= 64 then self._T.droppedCounters += 1 return end
+				gauge = {metric=metric, operation=label, value=0}
+				self._T.gauges[key] = gauge
+				self._T.gaugeCount += 1
+			end
+			gauge.value = math.max(0, math.min(1000000000, gauge.value + math.floor(amount)))
+			return
+		end
 		local counter = self._T.counters[key]
 		if counter == nil then
-			if self._T.counterCount >= 256 then self._T.droppedCounters += 1 return end
+			if self._T.counterCount >= 192 then self._T.droppedCounters += 1 return end
 			counter = {metric=metric, operation=label, value=0}
 			self._T.counters[key] = counter
 			self._T.counterCount += 1
@@ -223,6 +239,7 @@ script ResilienceReportLogic extends Logic
 		self:CaptureStorageCounters()
 		local counters = {}
 		for _, value in pairs(self._T.counters) do table.insert(counters, value) end
+		for _, value in pairs(self._T.gauges) do table.insert(counters, {metric=value.metric, operation=value.operation, value=value.value}) end
 		self._T.sequence += 1
 		local active = 0
 		for _, player in pairs(_UserService.UserEntities) do if isvalid(player) then active += 1 end end
