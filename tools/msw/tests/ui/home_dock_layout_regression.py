@@ -248,7 +248,7 @@ class HomeDockLayoutRegression(unittest.TestCase):
           local forced={}
           _UILargeScreenLayoutLogic={FreezeSessionLayout=function(_,force)table.insert(forced,force)return true end}
           _UIViewportLayoutLogic.StopLoadingLayout=function()end
-          _UITransitionStatusLogic={SetBusy=function()end}
+          _UITransitionStatusLogic={SetBusy=function() end,SetCoverSettling=function() end}
           _BGMStateLogic={SetLoadingMode=function()end}
           _UIScreenStateLogic.Navigate=function()end
           local loading=_IllustratedLoadingLogic

@@ -66,7 +66,8 @@ class CalibrationHost(DungeonBenchHost):
         self.skills = [r for r in self.rows("MonsterSkillData") if r.get("acquisitionEnabled") == "true"]
         self.slot_rules = sorted((r for r in self.rows("SkillSlotUnlockData") if r["enabled"] == "true"),
                                  key=lambda r: int(r["minPromotion"]))
-        self.potential_gain = [(int(r["minPotential"]), int(r["maxPotentialExclusive"]), int(r["gain"]))
+        self.potential_gain = [(int(r["minPotential"]), int(r["maxPotentialExclusive"]),
+                                (int(r.get("minGain") or r["gain"]) + int(r["gain"])) // 2)
                                for r in self.rows("PotentialGrowthData")]
         lifecycle = self.rows("CharacterLifecycleRuleData")[0]
         self.potential_cap = int(lifecycle["promotionPotentialCap"])

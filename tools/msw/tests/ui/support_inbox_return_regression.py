@@ -16,7 +16,7 @@ class InboxReturnTests(unittest.TestCase):
         self.h.load_class('UIScreenHistoryHubAdaptersLogic')
         self.lua = self.h.lua
         self.lua.execute('''
-            _UITransitionStatusLogic={IsIdle=function() return true end}
+            _UITransitionStatusLogic={IsIdle=function() return true end,IsSwapSettled=function() return true end}
             _UIScreenStateLogic={CurrentScreen='SUPPORT_INBOX',Navigate=function(_,action)
                 lastAction=action
                 if action=='RESTORE_L_HISTORY' then

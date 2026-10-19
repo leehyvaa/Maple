@@ -28,6 +28,10 @@ class GameAudio(unittest.TestCase):
             tables[name]=lua.table_from({'GetRowCount':lambda _,r=data:len(r),
                 'GetCell':lambda _,i,c,r=data:r[int(i)-1][c]})
         lua.globals()._DataService=lua.table_from({'GetTable':lambda _,n:tables.get(n)})
+        lua.globals().audioRuidRules=lua.table_from({
+            row['ruleId']:float(row['value']) for row in rows('UIPresentationRuleData')
+            if row['ruleId'].startswith('AUDIO_RUID_') and row['enabled']=='true'
+        })
         for name in ['SoundVolumeCatalogLogic','AutoBattlerAdoptionCatalogLogic','AudioCueLogic','GameAudioPresentationLogic','BGMStateLogic','UIAudioFeedbackLogic']:
             self.h.load_class(name)
         self.h.load_class('UIPresentationFeatureCatalogLogic',{'BuildBGMTracks'})
@@ -38,6 +42,7 @@ class GameAudio(unittest.TestCase):
             _UtilLogic.ElapsedSeconds=10
             _SoundService={LoadSound=function() end,
                 PlaySound=function(_,id,v) table.insert(played,{id=id,volume=v}) end,
+                PlayLoopSound=function(_,id,v) table.insert(played,{id=id,volume=v,loop=true}) end,
                 StopSound=function(_,id) table.insert(stopped,id) end,
                 PlayBGM=function(_,id,v) table.insert(music,id);table.insert(serviceMusic,id);serviceBgm=true;volume=v end,
                 SetBGMVolume=function(_,v) volume=v end,
@@ -45,7 +50,7 @@ class GameAudio(unittest.TestCase):
                 StopBGM=function() serviceBgm=false;volume=0 end}
             _TimerService={SetTimerRepeat=function(_,fn) table.insert(timers,fn);return #timers end,
                 ClearTimer=function(_,id) timers[id]=false end}
-            _UIPresentationRuleCatalogLogic={GetNumber=function() return .5 end}
+            _UIPresentationRuleCatalogLogic={GetNumber=function(_,key) return audioRuidRules[key] or .5 end}
             _UIScreenStateLogic={CurrentScreen='HOME'}
             _IllustratedLoadingLogic={Mode=''}
             _CombatReplayDirectorLogic={IsPaused=false}
@@ -81,6 +86,196 @@ class GameAudio(unittest.TestCase):
             end
             function lastId() return played[#played].id end
             function ruid(key) return _AutoBattlerAdoptionCatalogLogic:GetAudioCue(key).ruid end
+        ''')
+
+    def test_same_resource_alias_burst_across_hit_and_proc_plays_once(self):
+        self.h.lua.execute('''
+            local skills={'skill_monster_boss_normal_king_clang','skill_monster_boss_normal_riche',
+                'skill_monster_boss_normal_red_wyvern'}
+            for _,id in ipairs(skills) do
+                g:OnCue({type='DAMAGE',amount=10,skillId=id},{})
+                g:ProcSound('alias-'..id,id,true)
+            end
+            assert(#played==1, 'cue aliases must not multiply the same sound in one frame')
+            assert(a:ActiveRuidCount(played[1].id,10000)==1)
+            assert(#stopped==0, 'coalescing must not cut the first sound')
+        ''')
+
+    def test_resource_interval_is_shared_and_rejections_do_not_extend_it(self):
+        self.h.lua.execute('''
+            local first='SKILL_HIT:unique_v2_ignition_s1'
+            local alias='SKILL_PROC:unique_v2_ignition_s2'
+            assert(ruid(first)==ruid(alias))
+            assert(a:Play(first))
+            local admittedAt=a.LastPlayedAtMsByRuid[ruid(first)]
+            advance((audioRuidRules.AUDIO_RUID_COOLDOWN_MS-1)/1000)
+            assert(not a:Play(alias))
+            assert(a.LastPlayedAtMsByRuid[ruid(first)]==admittedAt)
+            assert(a.LastPlayedAtMsByCue[alias]==nil)
+            advance(.002)
+            assert(a:Play(alias) and #played==2)
+        ''')
+
+    def test_resource_voice_cap_spans_groups_and_expires_without_stopping_other_sounds(self):
+        self.h.lua.execute('''
+            local keys={'SKILL_HIT:skill_monster_boss_normal_king_clang',
+                'SKILL_HIT:skill_monster_boss_normal_riche',
+                'SKILL_PROC:skill_monster_boss_normal_red_wyvern'}
+            local step=(audioRuidRules.AUDIO_RUID_COOLDOWN_MS+1)/1000
+            assert(a:Play(keys[1])); advance(step)
+            assert(a:Play(keys[2])); advance(step)
+            assert(a:Play(keys[3])); advance(step)
+            local alias='SKILL_PROC:skill_monster_boss_normal_king_clang'
+            local sound=ruid(alias)
+            local last=a.LastPlayedAtMsByRuid[sound]
+            assert(not a:Play(alias) and #played==3 and #stopped==0)
+            assert(a:ActiveRuidCount(sound,math.floor(_UtilLogic.ElapsedSeconds*1000))==3)
+            assert(a.LastPlayedAtMsByRuid[sound]==last)
+            local first=_AutoBattlerAdoptionCatalogLogic:GetAudioCue(keys[1])
+            advance((first.occupancyMs+1)/1000-3*step)
+            assert(a:Play(alias) and #played==4 and #stopped==0)
+            assert(a:ActiveRuidCount(sound,math.floor(_UtilLogic.ElapsedSeconds*1000))==3)
+        ''')
+
+    def test_dynamic_override_shares_the_static_resource_budget(self):
+        self.h.lua.execute('''
+            local key='SKILL_HIT:unique_v2_ignition_s1'
+            local sound=ruid(key)
+            assert(a:Play(key))
+            assert(not a:PlayDynamic('COMBAT_MONSTER_HIT',sound))
+            advance((audioRuidRules.AUDIO_RUID_COOLDOWN_MS+1)/1000)
+            assert(a:PlayDynamic('COMBAT_MONSTER_HIT',sound))
+            assert(#played==2 and played[1].id==played[2].id)
+        ''')
+
+    def test_partial_group_cleanup_keeps_surviving_native_voices_in_shared_budget(self):
+        self.h.lua.execute('''
+            local first='SKILL_HIT:skill_monster_boss_normal_king_clang'
+            local second='SKILL_HIT:skill_monster_boss_normal_riche'
+            local third='SKILL_PROC:skill_monster_boss_normal_red_wyvern'
+            local step=(audioRuidRules.AUDIO_RUID_COOLDOWN_MS+1)/1000
+            local sound=ruid(first)
+            assert(a:Play(first));advance(step)
+            assert(a:Play(second));advance(step)
+            assert(a:Play(third));advance(step)
+            a:StopGroups({SKILL=true})
+            assert(#a.ActiveWindowsByGroup.SKILL==0 and #stopped==0)
+            assert(a:OwnedRuidCount(sound,math.floor(_UtilLogic.ElapsedSeconds*1000))==1)
+            assert(a:ActiveRuidCount(sound,math.floor(_UtilLogic.ElapsedSeconds*1000))==3)
+            assert(not a:Play(first), 'cleared group ownership does not stop native shared voices')
+            assert(#played==3 and #stopped==0)
+            a:StopGroups({COMBAT_MAJOR=true})
+            assert(#stopped==1 and stopped[1]==sound)
+            assert(a:ActiveRuidCount(sound,math.floor(_UtilLogic.ElapsedSeconds*1000))==0)
+            assert(a:Play(first) and #played==4)
+        ''')
+
+    def test_detached_voices_block_loops_until_expiry_and_are_stopped_on_mute_or_end(self):
+        self.h.lua.execute('''
+            local sound=ruid('RECRUIT_HEARTBEAT')
+            local step=(audioRuidRules.AUDIO_RUID_COOLDOWN_MS+1)/1000
+            -- The longer dynamic cue stays audible after its group is released.
+            assert(a:PlayDynamic('COMBAT_MONSTER_HIT',sound));advance(step)
+            assert(a:PlayDynamic('UI_CLICK_DYNAMIC',sound));a:OnUpdate(.01)
+            assert(#played==2)
+            a:StopGroups({COMBAT_HIT=true});assert(#stopped==0)
+            advance(1)
+            assert(a:OwnedRuidCount(sound,math.floor(_UtilLogic.ElapsedSeconds*1000))==0)
+            assert(not a:StartLoop('RECRUIT_HEARTBEAT','probe',''))
+            advance(3)
+            assert(a:StartLoop('RECRUIT_HEARTBEAT','probe',''))
+            a:StopLoop('probe');advance(1)
+            for _,cleanup in ipairs({'mute','end'}) do
+                assert(a:PlayDynamic('COMBAT_MONSTER_HIT',sound));advance(step)
+                assert(a:PlayDynamic('UI_CLICK_DYNAMIC',sound));a:OnUpdate(.01)
+                a:StopGroups({COMBAT_HIT=true});advance(1)
+                local before=#stopped
+                if cleanup=='mute' then
+                    a.MasterVolume=0;a:OnSFXVolumeChanged()
+                    a.MasterVolume=1;a:OnSFXVolumeChanged()
+                else
+                    a:OnEndPlay()
+                end
+                assert(#stopped>before and stopped[#stopped]==sound)
+                assert(a:ActiveRuidCount(sound,math.floor(_UtilLogic.ElapsedSeconds*1000))==0)
+                advance(3)
+            end
+        ''')
+
+    def test_distinct_resources_and_existing_cue_cooldown_keep_their_own_rules(self):
+        self.h.lua.execute('''
+            assert(a:Play('SKILL_HIT:unique_v2_ignition_s1'))
+            assert(a:Play('SKILL_HIT:unique_v2_frost_s1'))
+            assert(#played==2 and played[1].id~=played[2].id)
+            advance((audioRuidRules.AUDIO_RUID_COOLDOWN_MS+1)/1000)
+            assert(not a:Play('SKILL_HIT:unique_v2_ignition_s1'), '150ms cue cooldown still applies')
+            advance(.08)
+            assert(a:Play('SKILL_HIT:unique_v2_ignition_s1'))
+        ''')
+
+    def test_muted_or_resource_rejected_requests_do_not_steal_group_voices(self):
+        self.h.lua.execute('''
+            for _,family in ipairs({'frost','venom','bulwark'}) do
+                assert(a:Play('SKILL_CAST:unique_v2_'..family..'_s1'))
+            end
+            local hit='SKILL_HIT:skill_monster_boss_normal_king_clang'
+            assert(not a:PlayDynamicScaled(hit,'',0))
+            assert(#stopped==0 and #played==3 and a.LastPlayedAtMsByRuid[ruid(hit)]==nil)
+            assert(a:Play(hit) and #stopped==1, 'audible higher priority still replaces one voice')
+            g:StopCombatSounds()
+            advance(10)
+            for i,id in ipairs({'king_clang','riche','red_wyvern'}) do
+                assert(a:Play('SKILL_HIT:skill_monster_boss_normal_'..id))
+                advance((audioRuidRules.AUDIO_RUID_COOLDOWN_MS+1)/1000)
+            end
+            assert(a:Play('COMBAT_KILL_IMPACT'))
+            assert(a:PlayDynamic('COMBAT_MONSTER_DEATH',string.rep('a',32)))
+            local stoppedBefore=#stopped
+            assert(not a:Play('SKILL_PROC:skill_monster_boss_normal_king_clang'))
+            assert(#stopped==stoppedBefore and #a.ActiveWindowsByGroup.COMBAT_MAJOR==2)
+        ''')
+
+    def test_loop_and_one_shot_transitions_share_the_resource_interval(self):
+        self.h.lua.execute('''
+            local sound=ruid('RECRUIT_HEARTBEAT')
+            assert(a:PlayDynamic('COMBAT_MONSTER_HIT',sound))
+            a:StopGroups({COMBAT_HIT=true})
+            assert(not a:StartLoop('RECRUIT_HEARTBEAT','recruit-reveal',''))
+            advance((audioRuidRules.AUDIO_RUID_COOLDOWN_MS+1)/1000)
+            assert(a:StartLoop('RECRUIT_HEARTBEAT','recruit-reveal',''))
+            assert(not a:PlayDynamic('COMBAT_MONSTER_ATTACK',sound), 'playing loop stays exclusive')
+            a:StopLoop('recruit-reveal')
+            assert(not a:PlayDynamic('COMBAT_MONSTER_ATTACK',sound))
+            advance((audioRuidRules.AUDIO_RUID_COOLDOWN_MS+1)/1000)
+            assert(a:PlayDynamic('COMBAT_MONSTER_ATTACK',sound))
+        ''')
+
+    def test_muted_loop_intent_resumes_and_session_end_releases_resource_history(self):
+        self.h.lua.execute('''
+            local sound=ruid('RECRUIT_HEARTBEAT')
+            a.MasterVolume=0
+            assert(a:StartLoop('RECRUIT_HEARTBEAT','recruit-reveal',''))
+            assert(#played==0 and a.LastPlayedAtMsByRuid[sound]==nil)
+            a.MasterVolume=1; a:OnSFXVolumeChanged()
+            assert(#played==1 and a.LoopByOwner['recruit-reveal'].playing)
+            assert(a.LastPlayedAtMsByRuid[sound]==10000)
+            a:OnEndPlay()
+            assert(a.LastPlayedAtMsByRuid==nil)
+            a:OnBeginPlay()
+            assert(a:PlayDynamic('COMBAT_MONSTER_HIT',sound), 'previous session cannot suppress this one')
+        ''')
+
+    def test_resource_guard_preserves_authored_personal_and_shared_sound_volume(self):
+        self.h.lua.execute('''
+            local hit='SKILL_HIT:unique_v2_ignition_s1'
+            local sound=ruid(hit)
+            a.MasterVolume=.5; a.SFXVolume=.4
+            assert(a:Play(hit))
+            assert(math.abs(played[1].volume-.36*.5*.4)<1e-9)
+            _SoundVolumeCatalogLogic.PercentByKey[sound]=51
+            advance(1)
+            assert(a:Play(hit))
+            assert(math.abs(played[2].volume-.36*1.02*.5*.4)<1e-9)
         ''')
 
     def test_all_authored_skills_have_three_verified_audio_phases(self):
@@ -151,6 +346,7 @@ class GameAudio(unittest.TestCase):
             assert(cue.ruid=='18316ad4461f4f4ea3c85f92ac69e2b0' and cue.occupancyMs>=4000)
             local f=_BattleTransitionOverlayLogic
             f.Root={};f.ResultLabel=nil
+            f.CancelPreparation=function()end
             f.ResetParts=function()end;f.Show=function()end;f.TickResult=function()end
             f:ShowResult(true)
             assert(lastId()==cue.ruid)
@@ -171,7 +367,7 @@ class GameAudio(unittest.TestCase):
             advance(5)
             f.Mode='';f.TickIntro=function()end
             _IllustratedLoadingLogic.IsCoveredRouteActive=function()return false end
-            _UITransitionStatusLogic={SetBusy=function()end}
+            _UITransitionStatusLogic={SetBusy=function() end,SetCoverSettling=function() end}
             assert(a.BattleIntroSoundEnabled)
             assert(f:BeginIntro('MONSTER',{}))
             assert(lastId()=='b1c44a5a98194b809e33ee7e55bf4135' and #played==3,
@@ -470,7 +666,7 @@ class GameAudio(unittest.TestCase):
             local loading=_IllustratedLoadingLogic
             loading.Root={};loading.StartupBlackout={};loading.StartupBlackoutCanvas={};loading.Canvas={}
             _UIViewportLayoutLogic={StopLoadingLayout=function() end}
-            _UITransitionStatusLogic={SetBusy=function() end}
+            _UITransitionStatusLogic={SetBusy=function() end,SetCoverSettling=function() end}
             _ManualExplorationPresentationCatalogLogic.GetThemeForDungeon=function(_,id) return {themeId=id} end
             for _,theme in ipairs({'FOREST','SNOW','LAVA','RUINS','CANYON'}) do
                 _UIScreenStateLogic.CurrentScreen='DUNGEON_EXPEDITION'
@@ -506,14 +702,60 @@ class GameAudio(unittest.TestCase):
             b:ApplyNavigation('RESUME_MANUAL', 'MANUAL_DUNGEON');advance(.3);advance(.3)
             assert(b.CurrentState=='THEME_FOREST')
             local ruid=b.CurrentRuid
-            _UIScreenStateLogic.ManualRewardUnderlay=true
+            b:SetRewardUnderlay(true)
             b:ApplyNavigation('OPEN_REWARD_SUMMARY', 'REWARD_SUMMARY');advance(.3);advance(.3)
             assert(b.CurrentState=='THEME_FOREST' and b.CurrentRuid==ruid)
             b:SetSceneMusic('', 'THEME_FOREST')
             assert(b.CurrentState=='THEME_FOREST','scene refresh under the popup keeps the dungeon track')
-            _UIScreenStateLogic.ManualRewardUnderlay=false
+            b:SetRewardUnderlay(false)
             assert(b:ResolveState('OPEN_REWARD_SUMMARY','REWARD_SUMMARY')=='RESULT')
             assert(b:ResolveState('SHOW_MANUAL_SETTLEMENT','REWARD_SUMMARY')=='RESULT')
+        ''')
+
+    def test_screen_owner_publishes_reward_underlay_before_music_observers_run(self):
+        self.h.load_class('UIScreenStateLogic', {
+            'OpenExclusive', 'HideModalRoots', 'HideModalRootsExcept', 'ReleaseModalUnderlay'})
+        self.h.lua.execute('''
+            local screen=_UIScreenStateLogic
+            local manual={Enable=true,CanvasGroupComponent={Interactable=true}}
+            local roots={MANUAL_DUNGEON=manual,REWARD_SUMMARY={Enable=false},RULE_CODEX={Enable=false}}
+            _UIScreenRegistryLogic={ResolveModalRootPath=function(_,name) return name end}
+            screen.Find=function(_,path) return roots[path] end
+            screen.GetModalRootPaths=function() return {'MANUAL_DUNGEON','REWARD_SUMMARY','RULE_CODEX'} end
+            screen.SetEnabled=function(_,path,value) if roots[path] then roots[path].Enable=value end end
+            screen.IsMediumScreen=function() return false end
+            screen.ResolveModalUnderlayPath=function() return '' end
+            screen.HideLegacyControls=function() end
+            screen.LogOwnershipInvariant=function() end
+            _UIScreenFocusPresenterLogic={ApplyOwner=function() end}
+            _UIPresentationMotionLogic={PrepareScreenEnter=function() end}
+            local observed={}
+            screen.PublishStateChanged=function(self)
+                assert(b.NavigationManualRewardUnderlay==self.ManualRewardUnderlay,
+                    'music observers saw the previous underlay state')
+                table.insert(observed,b:ResolveState('',self.CurrentScreen))
+            end
+            screen.CurrentLayer='MODAL';screen.CurrentScreen='MANUAL_DUNGEON'
+            screen.ImmediatePresentation=true
+            b:SetSceneMusic('', 'THEME_FOREST')
+            b:ApplyNavigation('RESUME_MANUAL','MANUAL_DUNGEON');advance(.3);advance(.3)
+            local before=#music
+            for _,nextScreen in ipairs({'REWARD_SUMMARY','RULE_CODEX','REWARD_SUMMARY'}) do
+                screen:OpenExclusive(nextScreen)
+                assert(manual.Enable and not manual.CanvasGroupComponent.Interactable)
+                assert(screen.ManualRewardUnderlay and b.NavigationManualRewardUnderlay)
+                assert(#music==before,'underlay state publication started playback')
+                b:ApplyNavigation('',nextScreen);advance(.3);advance(.3)
+                assert(b.CurrentState=='THEME_FOREST' and #music==before)
+                assert(observed[#observed]=='THEME_FOREST')
+            end
+            screen.ImmediatePresentation=false
+            screen:OpenExclusive('REWARD_SUMMARY')
+            assert(not manual.Enable and manual.CanvasGroupComponent.Interactable)
+            assert(not screen.ManualRewardUnderlay and not b.NavigationManualRewardUnderlay)
+            assert(observed[#observed]=='RESULT' and #music==before)
+            b:ApplyNavigation('SHOW_MANUAL_SETTLEMENT','REWARD_SUMMARY');advance(.3);advance(.3)
+            assert(b.CurrentState=='RESULT' and #music==before+1)
         ''')
 
     def test_mute_during_fade_and_restore_use_live_music_bus(self):

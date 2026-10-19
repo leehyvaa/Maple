@@ -162,6 +162,17 @@ local allAssets = scope:ApplyResources(claimed, freshResources, {'PROGRESS', 'CU
 assert(allAssets.rewardClaims.FIRST_NORMAL_ESCAPE == nil and allAssets.rewardClaims.firstNormalEscapeSkillId == nil)
 assert(allAssets.rewardClaims.OTHER == true and allAssets.objectiveEligibility.FIRST_NORMAL_ESCAPE == nil)
 assert(claimed.rewardClaims.FIRST_NORMAL_ESCAPE == true, 'source must not be mutated')
+-- 2026-10-18: PROGRESS also clears dungeon boss clears (unlock chain + auto gate); other scopes keep them.
+local cleared = {gold=900, dataVersion=3, dungeonProgress={schemaVersion=1, bossClears={schemaVersion=1, DUN_LOW_FOREST={atUtcMs=1}}}}
+local progressReset = scope:ApplyResources(cleared, freshResources, {'PROGRESS'})
+assert(progressReset.dungeonProgress.bossClears.DUN_LOW_FOREST == nil and progressReset.gold == 900, 'PROGRESS must clear boss clears only')
+assert(cleared.dungeonProgress.bossClears.DUN_LOW_FOREST ~= nil, 'source must not be mutated')
+local tutorialKeeps = scope:ApplyResources(cleared, freshResources, {'TUTORIAL', 'CURRENCY'})
+assert(tutorialKeeps.dungeonProgress.bossClears.DUN_LOW_FOREST ~= nil, 'non-progress scopes keep boss clears')
+local progressKeys = scope:DomainKeys({'PROGRESS'})
+local hasResources = false
+for _, key in ipairs(progressKeys) do if key == 'Resources' then hasResources = true end end
+assert(hasResources, 'PROGRESS reset must stage Resources')
 
 -- 4. Inventory: roster-only keeps items, adds starter gear, clears equips -------------
 local oldInventory = {items={old1={itemId='sword'}}, equippedByCharacter={c9={weapon='old1'}}, appliedOps={g1=true}, dataVersion=4}

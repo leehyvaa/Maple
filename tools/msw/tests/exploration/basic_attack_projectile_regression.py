@@ -276,6 +276,18 @@ class BasicMotionReleaseRegression(unittest.TestCase):
             launch('bow'); assert(job.started and job.effect.UITransformComponent.UIRotation~=nil)
         ''')
 
+    def test_bow_basic_shoots_the_plain_arrow_item_unsquashed(self):
+        # 81c583... is a purple skill arrow effect; bow basics show MSW's plain "bow arrow" item clip.
+        self.lua.execute('''
+            local bow=p:BasicAttackVisual(true,'ARROW')
+            assert(bow.projectileRuid=='2ddccada5b02442897c557596d0cfdc6', bow.projectileRuid)
+            p:BeginBasicImpact({type='WINDUP',basicAttackId='plain',basicProjectile=true,
+                projectileKind='ARROW',sourceId='s',targetId='a'})
+            launch('plain')
+            local scale=p.ImpactJobs.plain.effect.SpriteGUIRendererComponent.LocalScale
+            assert(scale.x==scale.y, tostring(scale.x)..','..tostring(scale.y))
+        ''')
+
     def test_melee_physical_basic_does_not_forward_arrow_kind(self):
         # The server gives every non-magical basic skill projectileKind=ARROW, including melee
         # swords. Only authoritative projectile shots may forward it, or swords play the bow shot.
@@ -481,7 +493,6 @@ class BasicServerMetadataRegression(unittest.TestCase):
             _CombatRuntimeCatalogLogic={GetInteger=function(s,k) return 64 end}
             _CombatSpatialCatalogLogic={GetInteger=function(s,k) return 1000 end, GetDeploymentRules=function() return authoredCombatDeployment end}
             _PlacementCombatGridLogic={Distance=function(s,a,b) return 3 end}
-            _MonsterSkillCombatLogic={AfterAction=function() end}
             _CombatColliderLogic={
                 AttackInterval=function() return {minX=0,maxX=3} end,
                 ResolveHitType=function() return 'SINGLE' end,

@@ -1,4 +1,6 @@
-"""Promotion claims at a tier level cap keep the level and never bank discarded EXP.
+"""Promotion claims at a tier level cap grant exactly one level (a regular PENDING offer) and never bank
+discarded EXP. Until 2026-10-17 the claim kept the level; the user asked for Lv10 -> Lv11 with the normal
+level-up popups.
 
 Reuses the promotion-start fixture ports; adds actual XP/mastery, claim, fact
 routing and six-domain UoW methods. CSV hydration, JSON/Entity/clock, personality
@@ -6,6 +8,10 @@ selection, fact storage/Drain and atomic storage are explicit local ports.
 Jobs are produced by the real domain start (cost debit was tested separately).
 No Maker, native persistence, real-time wait or full growth-choice flow runs.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lifecycle_retention_test_support import LIFECYCLE_RETENTION_METHODS
 import unittest
 import promotion_auto_occupancy_regression as base
 
@@ -31,7 +37,7 @@ selections = {
     "GameplayFactOutboxLogic": {"StageLifecycle"},
     "FacilityLogic": {"ClaimJob"},
     "FacilityJobDomainLogic": {"RefreshJob", "ClaimJob", "ClaimJob_HandlePromote"},
-    "FacilityTrainingPolicyLogic": {"GetPotentialGain"},
+    "FacilityTrainingPolicyLogic": {"GetPotentialGain", "RollPotentialGain"},
     "CharacterDomainLogic": {"ResolveDefaultUniqueSkillId", "MigrateRetiredSlotSkills"},
     "SkillSelectionPolicyLogic": {"ResolveLevelUpSkillId", "ResolveInheritedSkillId", "MigratePendingLevelUpSkills"},
     "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection", 'GetSkillIds', 'GetGenerationIdsForStage', 'RollGeneralUniqueSkill', 'GetUnlockedSkills', 'ValidateOwnership', 'GrantPromotionSkill'},
@@ -48,12 +54,12 @@ selections = {
     "CombatSkillCatalogLogic": {"EnsureLoaded", "SelectUniqueSkillId"},
     "SkillDefinitionCatalogLogic": {"EnsureLoaded_StageUniqueSkillRow", "EnsureLoaded_ParseSkillRows",
         "EnsureLoaded_ParseAliasRows", "EnsureLoaded", "ValidateState", "CanonicalSkillId", "ResolveRetiredSlotSkill"},
-    "CharacterProgressionRepositoryLogic": {"GetLevelGrowth", "ResolvePotentialGain"},
+    "CharacterProgressionRepositoryLogic": {"GetLevelGrowth", "ResolvePotentialGain", "RollPotentialGain"},
     "CharacterLifecycleCatalogLogic": {"GetLifecycleRule", "GetPromotionRule", "GetLevelCap", "CopyValue"},
     "SkillGrowthRuleCatalogLogic": {"GetMaximumPowerScoreLevel", "GetSystemNumber", "GetMasteryLevel"},
     "SkillCatalogCodecLogic": {"DecodeOptionalJsonCell", "CopyValue"},
     "DeterministicRandomLogic": {"LegacyFacilityPersonalitySeedV1", "GetLegacyCharacterGenerationVersion",
-        "GetLegacyCharacterGenerationPolicyFingerprintV1", "Djb2HashFromSeedV1", "Djb2HashV1", "LegacyCharacterHashV1"},
+        "GetLegacyCharacterGenerationPolicyFingerprintV1", "Djb2HashFromSeedV1", "Djb2HashV1", "LegacyCharacterHashV1", "LegacyCharacterRollV1"},
     "FacilityScoutPolicyLogic": {"RollPersonalityTag"},
     "SettlementRewardPolicyLogic": {"ApplyExperienceToCharacter", "RequiredExpForLevel"},
     "FixedPointMathLogic": {"BasisPointsFull"},
@@ -61,6 +67,8 @@ selections = {
         "ApplySlotMastery", "AdvanceMastery"},
 }
 for name, methods in selections.items():
+    extend(name, methods)
+for name, methods in LIFECYCLE_RETENTION_METHODS.items():
     extend(name, methods)
 
 def numbers(row):
@@ -132,6 +140,8 @@ function _GameplayFactOutboxLogic:Stage(owner, factId, factType, amount, payload
     return true
 end
 function _GameplayFactOutboxLogic:Drain(owner) drainCalls = drainCalls + 1 end
+-- Settlement attempt counting has its own regression (daily_attempt_objectives); this fixture only needs success.
+function _GameplayFactOutboxLogic:StageExplorationAttempt() return not stageFails end
 function _GameplayFactOutboxLogic:PrepareDrain(unit)
     local captured = {}
     for _, entry in ipairs(unit.entries or {}) do captured[entry.domainKey] = entry.target end
@@ -221,13 +231,21 @@ function assertPromoted()
 	    assert(character.uniqueSkillsByStage[key] == id, "promotion rewrote an earned general unique skill")
 	end
     assert(character.overflowExp == 0)
-    -- The continuous level is kept; the next tier starts earning EXP from zero.
-    assert(character.level == beforeCharacter.level and character.exp == 0,
-        "promotion changed level: " .. tostring(character.level))
-    assert(character.pendingLevelUps.count == 0)
-    for _, offer in pairs(character.pendingLevelUps.offersById or {}) do
-        assert(type(offer) ~= "table" or offer.state ~= "PENDING", "promotion created a level-up offer")
+    -- 2026-10-17: the promotion crosses into the new tier (Lv10 -> Lv11) with one regular PENDING offer keyed
+    -- by the job; stats roll later through ResolveLevelUp, so they are unchanged here. EXP restarts from zero.
+    assert(character.level == beforeCharacter.level + 1 and character.exp == 0,
+        "promotion did not grant exactly one level: " .. tostring(character.level))
+    assert(character.pendingLevelUps.count == 1)
+    local pendingOffers = 0
+    for id, offer in pairs(character.pendingLevelUps.offersById or {}) do
+        if type(offer) == "table" and offer.state == "PENDING" then
+            pendingOffers = pendingOffers + 1
+            assert(id == "promotion:" .. claimJobId .. ":" .. character.characterId .. ":" .. tostring(character.level), id)
+            assert(offer.level == character.level and offer.offerId == id)
+        end
     end
+    assert(pendingOffers == 1, "promotion level-up offer count: " .. tostring(pendingOffers))
+    assert(pending:GetData().lifecycle.jobs[claimJobId].result.level == character.level)
     local beforeMastery, afterMastery = beforeCharacter.skillSlotMetadata.slot1, character.skillSlotMetadata.slot1
     assert(afterMastery.masteryLevel == beforeMastery.masteryLevel
         and afterMastery.masteryExp == beforeMastery.masteryExp, "overflow granted mastery twice")
@@ -235,8 +253,12 @@ function assertPromoted()
     for stat, value in pairs(beforeCharacter.stats) do
         assert(character.stats[stat] == value, "promotion changed stat: " .. stat)
     end
-    assert(character.potential == math.min(lifeCap, beforeCharacter.potential
-        + _FacilityTrainingPolicyLogic:GetPotentialGain(beforeCharacter.potential)))
+    local claimedJob = pending:GetData().lifecycle.jobs[claimJobId]
+    local potentialSeed = _CharacterGenerationCatalogLogic:StableHash("promotion-potential:" .. claimJobId
+        .. ":" .. tostring(claimedJob.seed or 0) .. ":" .. character.characterId)
+    local potentialGain = _FacilityTrainingPolicyLogic:RollPotentialGain(beforeCharacter.potential, potentialSeed)
+    assert(potentialGain <= _FacilityTrainingPolicyLogic:GetPotentialGain(beforeCharacter.potential))
+    assert(character.potential == math.min(lifeCap, beforeCharacter.potential + potentialGain))
     assert(character.uniqueSkillLevel == beforeCharacter.uniqueSkillLevel + 1)
     assert(character.pendingPersonalityChoice.state == "PENDING")
     assert(pending:GetData().lifecycle.jobs[claimJobId].state == "CLAIMED")
@@ -254,7 +276,23 @@ class PromotionOverflowClaimRegression(unittest.TestCase):
         self.assertTrue(all(e == "DE-PERSIST MUTATION_ACK_FAILED domain=PendingJobs" for e in errors), errors)
         g.security_error_logs = lua.table()
 
-    def test_capped_exp_is_discarded_and_claim_keeps_level_at_each_promotion(self):
+    def test_promotion_potential_gain_rolls_inside_each_band(self):
+        # 2026-10-18: <=79 rolls 1~3, 80~89 rolls 0~1, 90+ never grows from promotion.
+        seen = lua.eval("""function(potential)
+            local values = {}
+            for seed = 1, 400 do
+                local gain = _FacilityTrainingPolicyLogic:RollPotentialGain(potential, seed * 7919)
+                values[gain] = (values[gain] or 0) + 1
+            end
+            return values
+        end""")
+        for potential, expected in ((60, {1, 2, 3}), (79, {1, 2, 3}), (80, {0, 1}), (89, {0, 1}),
+                                    (90, {0}), (95, {0}), (100, {0})):
+            self.assertEqual(set(dict(seen(potential)).keys()), expected, potential)
+        same = lua.eval("function() return _FacilityTrainingPolicyLogic:RollPotentialGain(72, 123456) end")
+        self.assertEqual(same(), same())
+
+    def test_capped_exp_is_discarded_and_claim_grants_one_level_at_each_promotion(self):
         for rank in range(int(life.GetMaxPromotion(life))):
             for amount in ("ZERO", "PARTIAL", "EXACT", "EXCESS"):
                 with self.subTest(rank=rank, amount=amount):

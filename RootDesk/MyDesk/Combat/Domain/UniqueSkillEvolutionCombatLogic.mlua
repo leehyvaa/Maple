@@ -40,12 +40,6 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer FindStateNextRelevantTick(table unit, integer currentTick, integer maxTicks)
-		-- Legacy single-instance callers capture the native slot at this boundary.
-		return self:FindInstanceNextRelevantTick(unit,unit.evolution,currentTick,maxTicks)
-	end
-
-	@ExecSpace("ServerOnly")
 	method boolean Initialize(table unit)
 		-- One mutable state per exact skill; the native slot and inherited slots share one MP pool.
 		unit.evolutions = {}
@@ -436,12 +430,6 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			end
 		end
 		self:RefreshAllDebuffs(units,tick)
-	end
-
-	@ExecSpace("ServerOnly")
-	method void StateOverheal(table source, table target, number overheal, table cues, integer tick)
-		-- Compatibility native-slot phase delegates to explicit per-instance dispatch.
-		self:InstanceOverheal(source,source.evolution,target,overheal,cues,tick)
 	end
 
 	@ExecSpace("ServerOnly")

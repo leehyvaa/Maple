@@ -55,20 +55,8 @@ script AccountMigrationLogic extends Logic
 		local inventoryResult = inventoryMigration.result
 		local characterData = characters:CreateWorkingCopy()
 		local inventoryData = inventory:CreateWorkingCopy()
-		local starterMigration = _CharacterDataSupportLogic:ApplyStarterRosterRevision(characterData,
-			owner.PlayerComponent.ProfileCode)
-		if not starterMigration.ok then
-			return { ok = false, code = starterMigration.code, changedCount = 0 }
-		end
-		local starterStatsMigration = _CharacterDataSupportLogic:ApplyStarterStatsRevision(characterData)
-		if not starterStatsMigration.ok then
-			return { ok = false, code = starterStatsMigration.code, changedCount = 0 }
-		end
-		if starterMigration.changed or starterStatsMigration.changed then
-			characterData.dataVersion = (characterData.dataVersion or 1) + 1
-			characters:ReplaceData(characterData)
-			charResult.changed = true
-		end
+		-- Starter appearance/template changes apply only in first-account creation. Returning accounts
+		-- keep their saved members, including custom costumes, growth, and retired/transferred absences.
 		-- A comparison belongs to the connection that claimed the promotion. A crashed client cannot
 		-- send a close RPC, so finish its unchosen candidates before the next login becomes writable.
 		if self:CloseUnresolvedPromotionChoices(characterData) > 0 then

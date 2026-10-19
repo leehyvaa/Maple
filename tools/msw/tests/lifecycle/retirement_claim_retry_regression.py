@@ -3,6 +3,10 @@ Actual start/claim/cancel, job reward, wallet ledger, regular squad/inventory cl
 Native services, career metadata reconciliation, empty special formations, fact storage and Drain are explicit ports.
 No native DataStorage, full career archive, special formation or objective progression integration is claimed.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lifecycle_retention_test_support import install_lifecycle_retention
 from pathlib import Path
 import csv
 import hashlib
@@ -60,6 +64,7 @@ selections = {
 }
 for name, methods in selections.items():
     h.load_class(name, methods)
+install_lifecycle_retention(h)
 lua, g = h.lua, h.lua.globals()
 csv_inputs = []
 
@@ -158,9 +163,19 @@ function _CharacterMetaDomainLogic:NormalizeMeta(data)
     data.characterMeta = data.characterMeta or {retirementSnapshots = {}, retiredCareers = {}}
     return {meta = data.characterMeta, changed = changed}
 end
-function _CharacterMetaDomainLogic:ReconcileRetiredCareers(data, pendingData)
+function _CharacterMetaDomainLogic:ReconcileRetiredCareers(data, pendingData, archiveStore)
     return false -- Full archive normalization is outside this money/claim boundary.
 end
+-- The retired-career page archive is read before the claim's UoW; a read failure refuses the claim.
+archiveOpens, archiveReadFails = 0, false
+_RetiredCareerArchiveStorageLogic = {
+    OpenStage = function(self, owner)
+        archiveOpens = archiveOpens + 1
+        if archiveReadFails then return {ok = false, code = "RETIRED_ARCHIVE_READ_1000004"} end
+        return {ok = true, code = "OK", stage = {store = {entries = {}, order = {"__ORDER_SENTINEL__"}}}}
+    end,
+    PrepareCommit = function() error("unexpected archive page commit") end,
+    ApplyCommitted = function() error("unexpected archive cache publish") end}
 _SpecialFormationRulesLogic = {RemoveCharacter = function(self, data, characterId)
     assert(data.specialFormations == nil, "fixture intentionally has no special formations")
     return {ok = true, changed = false, clearedCount = 0}
@@ -351,6 +366,25 @@ class RetirementClaimRetryRegression(unittest.TestCase):
             assert(items.weapon == nil, 'ordinary exclusive gear is sold')
             assert(items.locked ~= nil and items["starter-package-weapon"] ~= nil, 'locked or paid gear was sold')
             assert(#mailed == 1, 'one sale mail for the sold gear')
+        """)
+
+    def test_unreadable_career_archive_refuses_the_claim_before_any_mutation(self):
+        # 2026-10-15: retired careers live in separate archive pages. A claim that cannot read them must
+        # not retire the member (and must not later write pages it never saw); a retry after recovery works.
+        lua.execute("""
+            fixture()
+            local before, count = payloads(), attempts
+            archiveReadFails = true
+            local refused = claim()
+            assert(not refused.ok and refused.code == "RETIRED_ARCHIVE_UNAVAILABLE", tostring(refused.code))
+            assertUnchanged(before)
+            assert(attempts == count, 'no save attempt')
+            assert(pending:GetData().lifecycle.jobs.JOB_1.state == "READY")
+            assert(characters:FindCharacter(starter.characterId) ~= nil)
+            archiveReadFails = false
+            local retried = claim()
+            assert(retried.ok, tostring(retried.code))
+            assertClaimedOnce()
         """)
 
     def test_legacy_unassigned_instructor_survives_assignment_save_reload_and_retry(self):

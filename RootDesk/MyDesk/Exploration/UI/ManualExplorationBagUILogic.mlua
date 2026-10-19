@@ -117,6 +117,8 @@ script ManualExplorationBagUILogic extends Logic
 			c.GetTemp().InventoryCellRows = c.GetTemp().InventoryCellRows or {}
 			c.GetTemp().InventoryCellRows[entity] = row
 			_ManualExplorationInventoryPresentationLogic:ApplyInventoryCell(sessionKey, entity, row)
+			-- The top-left cell is the one a failed exit keeps; recycled cells drop the ring elsewhere.
+			_ManualExplorationInventoryPresentationLogic:ApplyKeepSlotRing(entity, index == 0)
 			self:WireCell(sessionKey, entity, row)
 			local cellHandlers = c.GetInventoryCellHandlers()
 			local previous = cellHandlers[entity]
@@ -134,6 +136,7 @@ script ManualExplorationBagUILogic extends Logic
 			cellHandlers[entity] = nil
 			if c.GetTemp().InventoryCellRows ~= nil then c.GetTemp().InventoryCellRows[entity] = nil end
 			_ManualExplorationInventoryPresentationLogic:ApplyInventoryCell(sessionKey, entity, nil)
+			_ManualExplorationInventoryPresentationLogic:ApplyKeepSlotRing(entity, false)
 		end
 	end
 
@@ -232,6 +235,9 @@ script ManualExplorationBagUILogic extends Logic
 		local c = self:GetContext(sessionKey)
 		if c == nil then return end
 		self:ClearInventoryGrid(sessionKey)
+		if isvalid(c.InventoryItemTemplate) then
+			_ManualExplorationInventoryPresentationLogic:HideKeepSlotTip(c.InventoryItemTemplate.Parent)
+		end
 		c.GetTemp().BagDiscard = nil
 		c.SetInventoryOpen(false)
 		c.SetInventoryRows({})

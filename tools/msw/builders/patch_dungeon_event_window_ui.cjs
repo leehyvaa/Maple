@@ -82,8 +82,9 @@ function patchDungeonEventWindowUi() {
     b.patchComponent(`${W}/${name}`, TEXT, { FontSize: 30, MaxSize: 32, MinSize: 20, BestFit: true,
       FontColor: hex(color), Overflow: 1 });
     // Success-chance chip beside the choice; a child so it follows the presenter's button layout.
+    // Simple, not Sliced: the 20px-border inset sliced down to 120x88 smeared its side edges brown (2026-10-18).
     b.sprite(`${W}/${name}/Chance`, { anchor: "middle-right", pivot: [0, 0.5], pos: [12, 0], rect_size: [120, 88],
-      image_ruid: R["panel-inset"], sprite_type: 1, color: "#FFFFFF", alpha: 1, raycast: false, enable: false });
+      image_ruid: R["panel-inset"], sprite_type: 0, color: "#FFFFFF", alpha: 1, raycast: false, enable: false });
     b.text(`${W}/${name}/Chance/Text`, "", { rect_size: [112, 80], size: 38, color: "#E8C46A", bold: true,
       alignment: 4, bestfit: true, min_size: 24, max_size: 38 });
   }

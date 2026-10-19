@@ -361,6 +361,9 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		state.pendingRivalOrigins = _ManualExplorationMapViewPolicyLogic:CaptureRivalNodes(state.manual)
 		state.run = result.run
 		state.manual = result.run.manual
+		if pendingCommand == "ENCOUNTER_CHOICE" and state.retreatChoicePending == true then
+			plan.retreatOutcome = self:ClassifyRetreatOutcome(result, state.manual)
+		end
 		if self:PlanCommandMarkerAnimation(state, plan, result, payloadJson, pendingCommand, previousManual) then
 			return plan
 		end
@@ -368,6 +371,17 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		plan.result = result
 		plan.payloadJson = payloadJson
 		return plan
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ClassifyRetreatOutcome(table result, table manual)
+		-- A retreat press ends in a battle when the rival was faster (FAILED) or with the squad free of the
+		-- encounter (SUCCESS); a still-pending chooser (no legal way back) reports nothing (2026-10-18).
+		local run = result.run or {}
+		if result.replay ~= nil or run.pendingBattleReplay ~= nil or run.combatPreparation ~= nil then return "FAILED" end
+		local party = _ManualExplorationMapViewPolicyLogic:GetPlayerParty(manual)
+		if party == nil or (party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD") then return "" end
+		return "SUCCESS"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -431,8 +445,21 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 	method table PlanCommandPresentation(table result, string payloadJson, string pendingCommand, table activeActivity, table playerParty)
 		-- Separates completed request ownership from the presentation that follows its response.
 		if result.replay == nil and result.run ~= nil and result.run.combatPreparation ~= nil then
-			return { action = "REPLAY", payloadJson = _HttpService:JSONEncode({replay = result.run.combatPreparation}),
-				clearPendingCommand = true }
+			-- Every regular battle opens with the same encounter intro (2026-10-15). Monster nodes and rival
+			-- attacks start it at the press; a battle the server starts from the response (an event choice that
+			-- turns into an ambush) starts it here. Boss preparations keep their own presentation.
+			local kind = result.run.combatPreparation.presentationKind
+			local startsBattle = pendingCommand == "EVENT_CHOICE" or pendingCommand == "NODE_FUNCTION_CHOICE"
+				or pendingCommand == "ENCOUNTER_CHOICE" or pendingCommand == "MOVE_PARTY"
+			local plan = { action = "REPLAY", payloadJson = _HttpService:JSONEncode({replay = result.run.combatPreparation}),
+				clearPendingCommand = true,
+				battleIntroSource = startsBattle and (kind == "MONSTER" or kind == "RIVAL") and pendingCommand or nil }
+			if plan.battleIntroSource == "EVENT_CHOICE" then
+				-- The event's own failure story heads the ambush popup that precedes the intro.
+				plan.eventAmbush = result.lastEventResult or { eventId = activeActivity ~= nil and activeActivity.eventId or "",
+					resolution = { success = false } }
+			end
+			return plan
 		end
 		if result.replay ~= nil then
 			return { action = "REPLAY", payloadJson = payloadJson, clearPendingCommand = true,
@@ -486,6 +513,8 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			-- the same turn is not mis-labeled as a closure.
 			plan.timeoutNotice = result.run ~= nil
 				and result.run.injuryCause == "DUNGEON_TIMEOUT"
+			-- A starvation rout sinks the map into black before the receipt (2026-10-15).
+			plan.supplyRout = result.run ~= nil and result.run.injuryCause == "SUPPLY_EXHAUSTION"
 			plan.payloadJson = _HttpService:JSONEncode({ runId = result.run.runId, version = result.version,
 				report = result.run.resultReport or {} })
 		end
@@ -507,6 +536,37 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		plan.rewardSummary = result.rewardSummary
 		plan.ownedClientActionId = result.presentationOwnedClientActionId or ""
 		plan.showMap = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatAutoRequestError(string code)
+		-- Converts server validation codes into player-facing Korean guidance.
+		if code == "CHARACTER_RUN_LOCKED" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.051")
+		elseif code == "CHARACTER_JOB_LOCKED" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.052")
+		elseif code == "CHARACTER_HEAVY_INJURY" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.053")
+		elseif code == "CHARACTER_LEVELUP_PENDING" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.054")
+		elseif code == "SQUAD_INVALID" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.055")
+		elseif code == "AUTO_SLOT_FULL" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.056")
+		elseif code == "VERSION_CONFLICT" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.057")
+		elseif code == "AUTO_JOB_ACTIVE" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.071")
+		elseif code == "AUTO_ENCOUNTER_RESOLVE_FAILED" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.072")
+		elseif code == "ENERGY_EMPTY" or code == "REWARD_CHARGE_EMPTY" then
+			return _PresentationCopyCatalogLogic:Text("ui.manual.152")
+		elseif code == "DUNGEON_LOCKED" then
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.locked_error")
+		elseif code == "AUTO_CLEAR_REQUIRED" then
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.auto_clear_required")
+		end
+		return _PresentationCopyCatalogLogic:Text("ui.auto.058") .. tostring(code) .. ")"
 	end
 
 end

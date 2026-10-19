@@ -28,6 +28,56 @@ script AutoExplorationPathfindingLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table FindVisitedFrontierRoute(table run, table party)
+		-- Return to the nearest visited junction with an unexplored exit, without reading hidden corridors.
+		-- A sighted live boss is not an unexplored exit: entering it is a strategy decision, not exploration.
+		local origin = party.nodeId
+		local visited = party.visited or {}
+		local firstHop = { [origin] = origin }
+		local queue = { origin }
+		local head = 1
+		while head <= #queue do
+			local nodeId = queue[head]
+			head += 1
+			local neighbors = self:GetAvailableNeighbors(run, nodeId)
+			table.sort(neighbors)
+			for _, neighborId in ipairs(neighbors) do
+				if visited[neighborId] ~= true then
+					if not self:IsKnownLiveBossNode(run, party, neighborId) then
+						return { ok = true, nextNodeId = firstHop[nodeId], targetNodeId = nodeId }
+					end
+				elseif firstHop[neighborId] == nil then
+					firstHop[neighborId] = nodeId == origin and neighborId or firstHop[nodeId]
+					table.insert(queue, neighborId)
+				end
+			end
+		end
+		return { ok = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsKnownLiveBossNode(table run, table party, string nodeId)
+		-- True for a node this party knows as the boss while the boss still stands (no open central gate).
+		if party == nil or party.discoveredNodeTypes == nil or party.discoveredNodeTypes[nodeId] ~= "BOSS" then
+			return false
+		end
+		local environment = run ~= nil and run.environment or nil
+		return environment == nil or (environment.bossDefeated ~= true and environment.centralGateOpen ~= true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasUnexploredFrontier(table run, table party)
+		-- Whether any unvisited node is still reachable by the same rule the frontier explorer walks.
+		for _, neighborId in ipairs(self:GetAvailableNeighbors(run, party.nodeId)) do
+			if (party.visited == nil or party.visited[neighborId] ~= true)
+				and not self:IsKnownLiveBossNode(run, party, neighborId) then
+				return true
+			end
+		end
+		return self:FindVisitedFrontierRoute(run, party).ok == true
+	end
+
+	@ExecSpace("ServerOnly")
 	method string ChooseRetreatNeighbor(table run, string nodeId, string preferredNodeId)
 		-- Picks where a party is pushed back to: the node it came from when that edge is still open,
 		-- otherwise the first open neighbor in stable order, otherwise the node it is standing on.
@@ -333,7 +383,8 @@ script AutoExplorationPathfindingLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean HasHeavyInjury(table party)
-		-- Treats dispatched heavy injuries and severe in-run injury markers as mandatory survival pressure.
+		-- Mandatory survival pressure: any carried in-run injury (light or heavy) retires the squad on its
+		-- next loss, as do dispatched heavy injuries and pending exhaustion injuries.
 		if party == nil then
 			return false
 		end
@@ -341,7 +392,7 @@ script AutoExplorationPathfindingLogic extends Logic
 			return true
 		end
 		for _, snapshot in ipairs(party.snapshots or {}) do
-			if snapshot.injurySeverity == "HEAVY" then
+			if snapshot.injurySeverity == "HEAVY" or snapshot.injurySeverity == "LIGHT" then
 				return true
 			end
 		end
@@ -424,11 +475,11 @@ script AutoExplorationPathfindingLogic extends Logic
 		for nodeId, value in pairs(seen) do
 			local node = nodeId ~= "schemaVersion" and _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId) or nil
 			if value == true and node ~= nil and node.nodeType == "PORT" then
+				-- A used port is spent for everyone; it can still be rested at but never exited through.
 				local used = run.environment.portsUsed ~= nil and run.environment.portsUsed[nodeId] == true
-				local opened = portOpened
-				local usable = opened or used
+				local usable = portOpened and not used
 				if usable or includeRestPorts then
-					table.insert(result, { nodeId = nodeId, exitKind = used and "EMERGENCY_ESCAPE" or "FORMAL_PORT",
+					table.insert(result, { nodeId = nodeId, exitKind = "FORMAL_PORT",
 						usable = usable, restOnly = not usable })
 				end
 			end
@@ -931,7 +982,7 @@ script AutoExplorationPathfindingLogic extends Logic
 		local discovered = bossNodeId ~= nil and bossNodeId ~= ""
 		if discovered ~= true then
 			local pathInfinity = _AutoExplorationPolicyCatalogLogic:GetInteger("PATH_COST_INFINITY")
-			return { veryClose = false, atDoor = false, discovered = false,
+			return { veryClose = false, safeToChallenge = false, atDoor = false, discovered = false,
 				path = { ok = false, nextNodeId = "", cost = pathInfinity, cost10 = pathInfinity,
 					etaTicks = pathInfinity, supplyCost = pathInfinity, edgeCount = pathInfinity },
 				slotAvailable = false, safeWindow = false, projectedSupply = party.supply or 0,
@@ -968,16 +1019,17 @@ script AutoExplorationPathfindingLogic extends Logic
 		end
 		local safeWindow = path.ok and self:GetRemainingClosureTicks(run) >= (path.etaTicks or 0) + bossTicks
 			+ _AutoExplorationPolicyCatalogLogic:GetInteger("BOSS_SAFETY_BUFFER_TICKS")
-		local close = discovered and path.ok
-			and path.edgeCount <= _AutoExplorationPolicyCatalogLogic:GetInteger("BOSS_CLOSE_MAX_EDGES")
-			and slotAvailable and safeWindow
+		-- The safety gates without distance or strength: a reachable free slot, time, supply and squad health.
+		local safeToChallenge = discovered and path.ok and slotAvailable and safeWindow
 			and projectedSupply >= _AutoExplorationPolicyCatalogLogic:GetInteger("BOSS_MIN_PROJECTED_SUPPLY")
 			and not self:HasHeavyInjury(party)
 			and (party.hpPercent or _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_HP_PERCENT"))
 				>= _AutoExplorationPolicyCatalogLogic:GetInteger("BOSS_MIN_HP_PERCENT")
+		local close = safeToChallenge
+			and path.edgeCount <= _AutoExplorationPolicyCatalogLogic:GetInteger("BOSS_CLOSE_MAX_EDGES")
 			and (powerRatioBp >= _AutoExplorationPolicyCatalogLogic:GetInteger("BOSS_MIN_POWER_BP")
 				or bossHpBp <= _AutoExplorationPolicyCatalogLogic:GetInteger("BOSS_LOW_HP_BP") or helpfulParticipant)
-		return { veryClose = close,
+		return { veryClose = close, safeToChallenge = safeToChallenge,
 			atDoor = close and path.edgeCount <= _AutoExplorationPolicyCatalogLogic:GetInteger("BOSS_AT_DOOR_MAX_EDGES"),
 			discovered = discovered,
 			path = path, slotAvailable = slotAvailable, safeWindow = safeWindow, projectedSupply = projectedSupply,

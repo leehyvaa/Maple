@@ -95,6 +95,7 @@ class NativeStorage:
 
 def world(db, index):
     h = create_harness()
+    h.load_class('HeadlessCombatLogic', {'YieldSimulationFrame', 'IsAtomicSimulation', 'CanContinueSimulationFrame', 'HasSimulationFrameBudget'})
     lua = h.lua
     for name in ('AsyncSnapshotLogic', 'SharedStoragePolicyCatalogLogic', 'SharedEndgameStorageLogic',
                  'SharedEndgameStorageSupportLogic', 'ChampionsSeasonPartStorageLogic',

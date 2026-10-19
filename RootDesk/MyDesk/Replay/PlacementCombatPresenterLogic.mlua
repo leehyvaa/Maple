@@ -29,11 +29,15 @@ script PlacementCombatPresenterLogic extends Logic
 	property table PendingEnd = nil
 	property boolean ApplyingImpact = false
 	property number CellMoveSeconds = 0.25
+	property number MaxCellMoveSeconds = 0.6
+	property number IsolatedCellMoveSeconds = 0.4
+	property number MoveIdleGraceSeconds = 0.15
 	property number BasicProjectileMinSeconds = 0.25
 	property number CasterEffectHeightRatio = 0
 	property string BoardPath = "/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame"
 	property table InstalledContexts = nil
 	property table BoardEntities = nil
+	property table IntroAppearancePreparation = nil
 
 	@ExecSpace("ClientOnly")
 	method void Install(string sessionKey, table context)
@@ -71,6 +75,12 @@ script PlacementCombatPresenterLogic extends Logic
 		_PlacementCombatEffectsPresenterLogic:Install("default", presenterContext)
 		_CombatInspectionPresenterLogic:Install(presenterContext)
 		_DungeonThemePresentationLogic:Install(presenterContext)
+		local presenter = self
+		_BattleTransitionOverlayLogic:InstallPreparationPorts({
+			prepare = function(action, payload) return presenter:PrepareIntroAppearances(action, payload) end,
+			advance = function() return presenter:AdvanceIntroAppearances() end,
+			cancel = function() presenter:CancelIntroAppearances() end
+		})
 	end
 
 	@ExecSpace("ClientOnly")
@@ -249,6 +259,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if not isvalid(record.hpText) then return end
 		self:RenderHealthTrail(record)
 		self:RenderBar(record.hpText:GetChildByName("HPBar"), record.hp, record.maxHp, Color(0.25, 0.95, 0.42, 1))
+		self:RenderInjuryCap(record)
 		if record.team == "PARTY" then
 			self:RenderManaBar(record.hpText:GetChildByName("MPBar"), record.mp, record.maxMp)
 		end
@@ -324,6 +335,22 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RenderInjuryCap(table record)
+		-- Hatches what an injured unit can no longer heal back: above max(current HP, injury ceiling),
+		-- the same ceiling HeadlessCombatVitalEffectLogic.GetHealCeilingHp applies to heals.
+		local bar = record.hpText:GetChildByName("HPBar")
+		local fill = isvalid(bar) and bar:GetChildByName("Fill") or nil
+		if not isvalid(fill) then return end
+		local bpFull = _FixedPointMathLogic:BasisPointsFull()
+		if type(record.healCapBp) ~= "number" or record.healCapBp >= bpFull or record.maxHp <= 0 or record.visualGone == true then
+			_HpBarInjuryCapPresenterLogic:Hide(fill, "InjuryCap")
+			return
+		end
+		local ceilingHp = math.max(record.hp, math.floor(record.maxHp * record.healCapBp / bpFull))
+		_HpBarInjuryCapPresenterLogic:Apply(fill, "InjuryCap", 104, math.min(1, ceilingHp / record.maxHp))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RenderBar(Entity bar, number current, number maximum, Color color)
 		if not isvalid(bar) then return end
 		bar.PixelGUIRendererComponent:ResetWithColor(1, 1, Color(0.04, 0.06, 0.1, 1))
@@ -374,6 +401,7 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetReplayState(boolean keepPreparedScene)
 		-- Clear replay-owned jobs while retaining the prepared board during its battle handoff.
+		self:CancelIntroAppearances()
 		_GameAudioPresentationLogic:EndCombat()
 		-- Theme ownership follows the combat stage lifetime.
 		if not keepPreparedScene then _DungeonThemePresentationLogic:Reset() end
@@ -628,6 +656,10 @@ script PlacementCombatPresenterLogic extends Logic
 			end
 		end
 		self.Active, self.Preparing = false, true
+		-- Preparation has no replay updates; initialize idle monsters from the same saved base rate.
+		for _, record in pairs(self.Units) do
+			if not record.avatar then _PlacementCombatEffectsPresenterLogic:ApplyMotionPlaybackRate(record, 1, 1) end
+		end
 		self.PreparedSessionKey = sessionKey
 		ctx.SetSelectedPlacementUnit(0)
 		self:RefreshStartButton()
@@ -805,6 +837,7 @@ script PlacementCombatPresenterLogic extends Logic
 					_PlacementCombatEffectsPresenterLogic:UpdatePassiveEffects(record, delta * rate)
 				end
 				_PlacementCombatEffectsPresenterLogic:UpdateMotion(unitId, record, delta * rate)
+				self:UpdateIdleGrace(record, delta * actorRate)
 				self:UpdateHealthTrail(record, delta * rate)
 				self:UpdateDeath(unitId, record, delta * deathRate)
 			end
@@ -827,7 +860,7 @@ script PlacementCombatPresenterLogic extends Logic
 			if move.replay and _CombatReplayDirectorLogic.IsPaused then continue end
 			local speed = move.replay and math.max(0.01, _CombatReplayDirectorLogic.Speed) or 1
 			move.elapsed += delta * speed
-			local progress = math.min(1, move.elapsed / self.CellMoveSeconds)
+			local progress = math.min(1, move.elapsed / (move.seconds or self.CellMoveSeconds))
 			local position = Vector2(move.start.x * (1 - progress) + move.target.x * progress,
 				move.start.y * (1 - progress) + move.target.y * progress)
 			self:WriteActorPosition(move.entity, move.hpText, move.cueText, position)
@@ -836,9 +869,9 @@ script PlacementCombatPresenterLogic extends Logic
 				for _, record in pairs(self.Units or {}) do
 					if record.entity == move.entity and record.moving and not record.dead then
 						record.moving = false
-						if record.motionKind ~= nil then continue end
-						if record.avatar then _AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Stand, true, 1)
-						else _PlacementCombatEffectsPresenterLogic:MonsterState(record, "stand") end
+						-- Hold the walk briefly: the next step usually follows at once, and switching to stand
+						-- restarted the walk clip on every step (2026-10-18). UpdateIdleGrace settles to stand.
+						record.idleGraceSeconds = self.MoveIdleGraceSeconds
 					end
 				end
 				log("DE-PLACEMENT MOVE_END actor=" .. move.entity.Name .. " cell=" .. tostring(move.cell))
@@ -847,6 +880,37 @@ script PlacementCombatPresenterLogic extends Logic
 		if self.Active then
 			_PlacementCombatEffectsPresenterLogic:UpdateMonsterPoses(_CombatReplayDirectorLogic.IsPaused and 0 or delta * math.max(0.01, _CombatReplayDirectorLogic.Speed))
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateIdleGrace(table record, number delta)
+		-- Settles a finished step to stand only when no further step or action arrived during the grace.
+		if record.idleGraceSeconds == nil then return end
+		if record.moving or record.dead or record.hp <= 0 then
+			record.idleGraceSeconds = nil
+			return
+		end
+		record.idleGraceSeconds -= delta
+		if record.idleGraceSeconds > 0 then return end
+		record.idleGraceSeconds = nil
+		if record.motionKind ~= nil or not isvalid(record.entity) then return end
+		if record.avatar then _AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Stand, true, 1)
+		else _PlacementCombatEffectsPresenterLogic:MonsterState(record, "stand") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method number ResolveCellMoveSeconds(table record, integer tick)
+		-- The server steps a chasing unit every few hundred ms; a glide that spans the gap between consecutive
+		-- steps reads as one walk instead of a 0.25 s dash and a pause per cell (2026-10-18).
+		local step = _CombatReplayDirectorLogic.ReplayStepSeconds
+		if step == nil or step <= 0 then step = 0.05 end
+		local gap = 0
+		if record.lastMoveTick ~= nil and tick ~= nil and tick > record.lastMoveTick then
+			gap = (tick - record.lastMoveTick) * step
+		end
+		record.lastMoveTick = tick
+		if gap > 0 and gap <= self.MaxCellMoveSeconds then return math.max(self.CellMoveSeconds, gap) end
+		return self.IsolatedCellMoveSeconds
 	end
 
 	@ExecSpace("ClientOnly")
@@ -871,6 +935,120 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table DescribeActor(table cue)
+		-- One classification is shared by hidden appearance preparation and actual replay spawning.
+		local slotId = cue.boss == true and 0 or (cue.slotId or cue.bossSlot or 0)
+		local party = cue.team == "PARTY" or slotId > 0
+		return { party = party, avatar = party or cue.appearance ~= nil,
+			remoteSharedParty = party and (cue.isLocalParty == false
+				or (cue.isLocalParty == nil and slotId > 1)) }
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity ResolveActorEntity(string sessionKey, table role, integer index, boolean prepare)
+		-- Reuses the authored pool names; preparation creates only missing avatar slots, never board/HUD state.
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return nil end
+		if role.party and not role.remoteSharedParty and index <= 3 then return ctx.GetPlacementAvatar(index) end
+		local prefix = role.remoteSharedParty and "RivalAvatar"
+			or (role.party and "PartyAvatar" or (role.avatar and "RivalAvatar" or "EnemySlime"))
+		local entity = self:Find("/GridSurface/" .. prefix .. tostring(index))
+		if prepare and role.avatar and not isvalid(entity) and index > 0
+			and index <= (prefix == "PartyAvatar" and 5 or 6) then
+			local template = self:Find("/GridSurface/" .. prefix .. "Template")
+			if isvalid(template) then
+				entity = template:Clone(prefix .. tostring(index))
+				if isvalid(entity) then entity.Enable = false end
+			end
+		end
+		return entity
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PrepareIntroAppearances(string action, string payloadJson)
+		-- Warm only the next hidden battle while its encounter intro owns the screen.
+		if action ~= "START_MANUAL_REPLAY" and action ~= "START_AUTO_BATTLE_REPLAY" then return false end
+		local previous = self.IntroAppearancePreparation
+		if previous ~= nil and previous.generation == self.Generation
+			and previous.action == action and previous.payload == payloadJson then return true end
+		self:CancelIntroAppearances()
+		local ctx = self:GetFacadeContext()
+		local panel = ctx ~= nil and ctx.GetBattlePanel() or nil
+		if self.Active or self.Preparing or not isvalid(panel) or panel.EnabledInHierarchy then return false end
+		local decoded, payload = pcall(function() return _HttpService:JSONDecode(payloadJson) end)
+		local replay = decoded and type(payload) == "table" and payload.replay or nil
+		if type(replay) ~= "table" or type(replay.cues) ~= "table" then return false end
+		local entries, appearances, seen = {}, {}, {}
+		local partyCount, monsterCount, remoteCount = 0, 0, 0
+		for _, cue in ipairs(replay.cues) do
+			local spawn = type(cue) == "table" and string.upper(cue.type or "") == "SPAWN"
+			if not spawn and replay.preparation ~= true then break end
+			if spawn and cue.unitId ~= nil and not seen[cue.unitId] then
+				seen[cue.unitId] = true
+				local role = self:DescribeActor(cue)
+				local index = 0
+				if role.remoteSharedParty then
+					remoteCount += 1
+					index = remoteCount
+				elseif role.party then
+					partyCount += 1
+					index = partyCount
+				else
+					monsterCount += 1
+					index = monsterCount
+				end
+				if role.avatar and type(cue.appearance) == "table" then
+					table.insert(entries, { role = role, index = index, appearance = cue.appearance })
+					table.insert(appearances, cue.appearance)
+				end
+			end
+		end
+		if #entries == 0 then return false end
+		local work = { generation = self.Generation, action = action, payload = payloadJson,
+			entries = entries, nextIndex = 1, loaded = false, loadOk = false }
+		self.IntroAppearancePreparation = work
+		_AvatarAppearanceUILogic:PreloadAppearancesDetailed(appearances, function(result)
+			if self.IntroAppearancePreparation ~= work or work.generation ~= self.Generation then return end
+			work.loaded = true
+			work.loadOk = result ~= nil and result.ok == true
+		end)
+		if not Environment:IsPublishedPlay() then log("[VRF] DE-AVATAR INTRO_PREPARE count=" .. tostring(#entries)) end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean AdvanceIntroAppearances()
+		-- At most two native costume applications/clones per frame; never publish cues or enable the battle panel.
+		local work = self.IntroAppearancePreparation
+		if work == nil then return true end
+		local ctx = self:GetFacadeContext()
+		local panel = ctx ~= nil and ctx.GetBattlePanel() or nil
+		if work.generation ~= self.Generation or self.Active or self.Preparing
+			or not isvalid(panel) or panel.EnabledInHierarchy then self:CancelIntroAppearances(); return true end
+		if not work.loaded then return false end
+		if not work.loadOk then self:CancelIntroAppearances(); return true end
+		for count = 1, 2 do
+			local entry = work.entries[work.nextIndex]
+			if entry == nil then break end
+			local actor = self:ResolveActorEntity("default", entry.role, entry.index, true)
+			if isvalid(actor) and not actor.EnabledInHierarchy then
+				_AvatarAppearanceUILogic:Apply(actor, entry.appearance)
+			end
+			if self.IntroAppearancePreparation ~= work or work.generation ~= self.Generation then return true end
+			work.nextIndex += 1
+		end
+		local ready = work.nextIndex > #work.entries
+		if ready and not Environment:IsPublishedPlay() then log("[VRF] DE-AVATAR INTRO_PREPARED count=" .. tostring(#work.entries)) end
+		return ready
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelIntroAppearances()
+		-- Revoke late preload callbacks; already warmed, hidden pool actors remain reusable.
+		self.IntroAppearancePreparation = nil
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Spawn(string sessionKey, table cue)
 		-- Creates the actor and binds shared-boss party identity before status cues are consumed.
 		local ctx = self:GetContext(sessionKey); if ctx == nil then return end
@@ -879,13 +1057,11 @@ script PlacementCombatPresenterLogic extends Logic
 			local memberIndex = tonumber(string.match(cue.unitId or "", ":(%d+)$")) or 0
 			_PartyStatusHudSinkLogic:BindReplayUnit(cue.unitId or "", cue.partyId, memberIndex)
 		end
-		local slotId = cue.boss == true and 0 or (cue.slotId or cue.bossSlot or 0)
-		local party = cue.team == "PARTY"
-		if slotId > 0 then party = true end
+		local role = self:DescribeActor(cue)
+		local party = role.party
 		-- The local cohort always owns the three draggable actors, regardless of its entrance slot.
 		-- Other cohorts use separate pools and cannot overwrite placement cells or local HP bars.
-		local remoteSharedParty = party and (cue.isLocalParty == false
-			or (cue.isLocalParty == nil and slotId > 1))
+		local remoteSharedParty = role.remoteSharedParty
 		local index = 0
 		if remoteSharedParty then
 			index = self:FindSharedBossActorSlot()
@@ -897,15 +1073,8 @@ script PlacementCombatPresenterLogic extends Logic
 			self.MonsterCount += 1
 			index = self.MonsterCount
 		end
-		local avatar = party or cue.appearance ~= nil
-		local entity = nil
-		if remoteSharedParty then
-			entity = self:Find("/GridSurface/RivalAvatar" .. tostring(index))
-		elseif party then
-			entity = index <= 3 and ctx.GetPlacementAvatar(index) or self:Find("/GridSurface/PartyAvatar" .. tostring(index))
-		else
-			entity = self:Find("/GridSurface/" .. (avatar and "RivalAvatar" or "EnemySlime") .. tostring(index))
-		end
+		local avatar = role.avatar
+		local entity = self:ResolveActorEntity(sessionKey, role, index, false)
 		if not isvalid(entity) then return end
 		local prefix = party and "Party" or "Monster"
 		local barIndex = index
@@ -914,7 +1083,7 @@ script PlacementCombatPresenterLogic extends Logic
 				displayName = cue.displayName or cue.unitId or _PresentationCopyCatalogLogic:Text("ui.manual.projection.member_fallback"),
 			basicMotion = cue.basicMotion or "swingO1",
 			mp = cue.mp or 0, maxMp = cue.maxMp or (party and _PlacementCombatManaLogic.MaxMp or 0),
-			hp = cue.currentHp or cue.maxHp or 1, maxHp = cue.maxHp or 1, avatar = avatar,
+			hp = cue.currentHp or cue.maxHp or 1, maxHp = cue.maxHp or 1, healCapBp = cue.healCapBp, avatar = avatar,
 			team = cue.team, monsterId = cue.monsterId or "", dead = false, boss = cue.boss == true,
 			hpText = self:Find("/GridSurface/" .. prefix .. "HP" .. tostring(barIndex)),
 			cueText = self:Find("/GridSurface/" .. prefix .. "Cue" .. tostring(barIndex))}
@@ -1031,12 +1200,16 @@ script PlacementCombatPresenterLogic extends Logic
 			record.cell = cue.cell
 			record.authoritativePosition=cue.x ~= nil and Vector2(cue.x,cue.y) or nil
 			record.moving = true
+			record.idleGraceSeconds = nil
+			local glide = self:ResolveCellMoveSeconds(record, cue.tick)
 			self:MoveActor(record.entity, record.hpText, record.cueText, record.cell, true)
 			if record.authoritativePosition ~= nil then
 				local start=_PlacementCombatEffectsPresenterLogic:MonsterBasePosition(record.entity)
 				self.Moves[record.entity.Id]={entity=record.entity,hpText=record.hpText,cueText=record.cueText,
 					start=start,target=record.authoritativePosition,cell=record.cell,elapsed=0,replay=true}
 			end
+			local move = self.Moves[record.entity.Id]
+			if move ~= nil then move.seconds = glide end
 			self:Render(record)
 			if record.motionKind ~= nil then return end
 			if record.avatar then

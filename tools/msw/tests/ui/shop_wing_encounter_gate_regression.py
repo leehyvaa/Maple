@@ -84,7 +84,7 @@ class EncounterCooperationGateTests(unittest.TestCase):
         self.h.load_class('ManualExplorationUILogic', {'SetEncounterChoiceButtonsVisible', 'ChooseSquadEncounter'})
         self.h.lua.execute('''
             published = false
-            _LiveAutoExplorationUILogic = {JobId=''}
+            _LiveAutoExplorationUILogic = {JobId='', WatchInput=function() end, IsExitRequested=function() return false end}
             Environment = {IsPublishedPlay=function() return published end}
             isvalid = function(value) return type(value)=='table' and value.destroyed~=true end
             view = _ManualExplorationUILogic
@@ -161,10 +161,11 @@ class EncounterCooperationGateTests(unittest.TestCase):
                 published=live
                 resetEncounter()
                 view:SetEncounterChoiceButtonsVisible(true,true)
-                assert(view.EncounterAttackButton.Entity.Enable and not view.EncounterAttackButton.Enable)
+                -- 2026-10-16: watched choices keep their available look; WatchInput withholds their taps instead.
+                assert(view.EncounterAttackButton.Entity.Enable and view.EncounterAttackButton.Enable)
                 assert(view.EncounterCooperateButton.Entity.Enable==not live)
-                assert(not view.EncounterCooperateButton.Enable)
-                assert(view.EncounterRetreatButton.Entity.Enable and not view.EncounterRetreatButton.Enable)
+                assert(view.EncounterCooperateButton.Enable==not live)
+                assert(view.EncounterRetreatButton.Entity.Enable and view.EncounterRetreatButton.Enable)
                 for _, choice in ipairs({'ATTACK','COOPERATE','RETREAT'}) do view:ChooseSquadEncounter(choice) end
                 assert(#sent==0 and renders==0 and view.EncounterRoot.Enable)
             end

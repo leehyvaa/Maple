@@ -161,7 +161,11 @@ script FacilityScoutPolicyLogic extends Logic
 			secondsPerMinute = self:SecondsPerMinute(), minutesPerHour = self:MinutesPerHour(),
 			basisPointsPerPercent = self:BasisPointsPerPercent() }
 		local promotionRules = { maxLevel = _CharacterProgressionRepositoryLogic:GetMaxLevel(),
-			maxPromotion = _CharacterLifecycleCatalogLogic:GetMaxPromotion(), byPromotion = {} }
+			maxPromotion = _CharacterLifecycleCatalogLogic:GetMaxPromotion(), byPromotion = {}, levelCapByPromotion = {} }
+		-- Retirement needs the current promotion's level cap, including the final promotion that has no promotion rule.
+		for promotion = 0, promotionRules.maxPromotion do
+			promotionRules.levelCapByPromotion[tostring(promotion)] = _CharacterLifecycleCatalogLogic:GetLevelCap(promotion)
+		end
 		for promotion = 0, promotionRules.maxPromotion - 1 do
 			local rule = _FacilityPromotionCatalogLogic:GetPromotionRule(promotion)
 			if rule ~= nil then

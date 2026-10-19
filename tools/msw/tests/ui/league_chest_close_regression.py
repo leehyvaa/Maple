@@ -47,6 +47,14 @@ class LeagueChestCloseTests(unittest.TestCase):
                 OnStage1NextClicked=function()advanced=advanced+1 end}
             celebrated=0
             _RewardAcquireOverlayLogic={ShowDelayed=function()celebrated=celebrated+1 end}
+            -- No authored fade by default keeps the close path synchronous; the fade has its own test.
+            motions={}
+            _UIMotionLogic={Show=function(_,e,id)e.Enable=true;table.insert(motions,id)end,
+                Play=function(_,e,id)table.insert(motions,id)end,Cancel=function()end}
+            fadeSeconds=0
+            _UIMotionPresetCatalogLogic={Resolve=function()
+                return fadeSeconds>0 and {delaySeconds=0,durationSeconds=fadeSeconds} or nil end}
+            _ClientDisplaySettingsLogic={IsReducedMotion=function()return false end}
             -- The chest opening presenter has its own regression (league_chest_opening_regression.py);
             -- these close-path tests only need it idle.
             Color=function(r,g,b,a)return {r=r,g=g,b=b,a=a}end
@@ -99,6 +107,31 @@ class LeagueChestCloseTests(unittest.TestCase):
             assert(#sent==0 and advanced==1 and not view.ChestPopup.Enable)
             view.ChestPopup.Enable=true;view.CachedSettlement.rewardChest=nil
             view:OnChestConfirmClicked();assert(#sent==0 and advanced==2)
+        ''')
+
+    def test_picked_popup_fades_out_before_the_next_stage_once(self):
+        self.h.lua.execute(r'''
+            fadeSeconds=0.16
+            view.CachedSettlement.rewardChest.picked=true
+            view:OnChestConfirmClicked();view:OnChestConfirmClicked()
+            assert(advanced==0 and view.ChestPopup.Enable and motions[#motions]=='FADE_OUT')
+            assert(not view.ChestConfirmButton.ButtonComponent.Enable and view.ChestCloseTimerId>0)
+            local fired=0
+            for _,callback in ipairs(timers) do
+                if callback then callback();fired=fired+1 end
+            end
+            assert(fired==1 and advanced==1 and not view.ChestPopup.Enable and view.ChestCloseTimerId==0)
+        ''')
+
+    def test_leaving_during_the_fade_never_advances(self):
+        self.h.lua.execute(r'''
+            fadeSeconds=0.16
+            view.CachedSettlement.rewardChest.picked=true
+            view:OnChestConfirmClicked();view:Close()
+            for _,callback in ipairs(timers) do
+                if callback then callback() end
+            end
+            assert(advanced==0 and not view.ChestPopup.Enable)
         ''')
 
     def test_failed_grant_keeps_popup_and_close_retries(self):

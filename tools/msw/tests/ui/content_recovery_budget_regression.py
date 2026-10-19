@@ -109,7 +109,7 @@ class ContentRecoveryBudgetRegression(unittest.TestCase):
         self.lua.execute('''
             local v=_AutoExplorationUILogic;v._T={requestTimeoutSeconds=10};v.ScreenRoot={Enable=true}
             v.GetBridge=function()return bridge end;v.DispatchButton={};v.DirectiveText={};v.WaitingText={}
-            v.FormatRequestError=function(_,code)return code end
+            _ManualExplorationRequestViewPolicyLogic={FormatAutoRequestError=function(_,code)return code end}
             v.SelectedSquadId='S1';v.SelectedDungeonId='D1';v:Refresh();repeatTick(v)
             assert(reads==3 and v._T.autoRecoveryPaused and not v.AutoStateReady)
             v:Refresh();assert(reads==4 and not v._T.autoRecoveryPaused)
@@ -119,7 +119,7 @@ class ContentRecoveryBudgetRegression(unittest.TestCase):
         self.lua.execute('''
             local v=_AutoExplorationUILogic;v._T={requestTimeoutSeconds=10};v.ScreenRoot={Enable=true}
             v.GetBridge=function()return bridge end;v.DispatchButton={};v.DirectiveText={};v.WaitingText={}
-            v.FormatRequestError=function(_,code)return code end;v.StartRequestInFlight=true
+            _ManualExplorationRequestViewPolicyLogic={FormatAutoRequestError=function(_,code)return code end};v.StartRequestInFlight=true
             v.SelectedSquadId='S1';v.SelectedDungeonId='D1';v:TrackAutoRequest('StartAuto','original','')
             repeatTick(v);assert(reads==2 and v._T.autoRecoveryPaused and v.StartRequestInFlight)
             assert(v._T.autoRecovery.requestId=='original' and mutations==0)

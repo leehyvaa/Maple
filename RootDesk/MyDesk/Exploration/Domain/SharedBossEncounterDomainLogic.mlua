@@ -537,9 +537,8 @@ script SharedBossEncounterDomainLogic extends Logic
 			_PlacementCombatGridLogic:InitializeUnits(built, snapshots)
 		end
 		for _, unit in ipairs(built) do
-			if _MonsterSkillCombatLogic ~= nil then _MonsterSkillCombatLogic:Initialize(unit) end
 			if _PlacementCombatManaLogic ~= nil then _PlacementCombatManaLogic:Initialize(unit) end
-			if _MonsterSkillV2CombatLogic ~= nil then _CombatSkillPrimitiveLogic:Initialize(unit) end
+			if _MonsterSkillV2CombatLogic ~= nil then _MonsterSkillV2CombatLogic:Initialize(unit) end
 		end
 		self:ApplySharedEntryHp(built, snapshots)
 		local memberIndex = 0
@@ -628,18 +627,23 @@ script SharedBossEncounterDomainLogic extends Logic
 		else return { ok = false, code = "SIMULATION_ERROR" } end
 		local snapshot = _MasterDataValueLogic:CaptureTableState(root)
 		local called, result = pcall(function()
+			local applied = nil
 			if operation == "JOIN" then
-				return self:TryJoinBody(root, command.partyId, command.bossInstanceId, command.actionContext)
+				applied = self:TryJoinBody(root, command.partyId, command.bossInstanceId, command.actionContext)
 			elseif operation == "DETACH" then
-				return self:DetachPartyBody(root, command.partyId, command.bossInstanceId, command.reason, command.forfeitLedger)
+				applied = self:DetachPartyBody(root, command.partyId, command.bossInstanceId, command.reason, command.forfeitLedger)
 			elseif operation == "ROUND_END" then
-				return self:EndRoundBody(root, command.encounterOrReason, command.reason)
+				applied = self:EndRoundBody(root, command.encounterOrReason, command.reason)
 			elseif operation == "SETTLE" then
-				return self:FinalizeDefeatBody(root, command.encounter, command.defeatEventId)
+				applied = self:FinalizeDefeatBody(root, command.encounter, command.defeatEventId)
 			elseif operation == "INVASION_WITHDRAWAL" then
-				return self:WithdrawMainBossForInvasionBody(root)
+				applied = self:WithdrawMainBossForInvasionBody(root)
+			else
+				applied = self:ForfeitPartyBody(root, command.partyId)
 			end
-			return self:ForfeitPartyBody(root, command.partyId)
+			-- Playback publication belongs to the same rollback boundary as its HP/cargo result.
+			if type(applied) == "table" and applied.ok == true then self:FinalizeAutoReplays(root) end
+			return applied
 		end)
 		local validResult = called and type(result) == "table" and type(result.ok) == "boolean"
 		if not validResult or result.ok ~= true then
@@ -772,6 +776,7 @@ script SharedBossEncounterDomainLogic extends Logic
 		if _SharedBossCombatPolicyLogic ~= nil and encounter.bossUnit ~= nil and encounter.runtime ~= nil then
 			_SharedBossCombatPolicyLogic:RefreshBossTarget(encounter.runtime.units, encounter.bossUnit, encounter.runtime.currentTick or 0)
 		end
+		self:StartAutoReplay(run, encounter, party)
 		local joined = { ok = true, code = "JOINED", joined = true, slotId = slotId,
 			participationId = participationId, bossInstanceId = bossInstanceId,
 			activeCount = self:CountActive(encounter) }
@@ -1187,6 +1192,7 @@ script SharedBossEncounterDomainLogic extends Logic
 		if run == nil or run.parties == nil then return end
 		local runtime = encounter ~= nil and encounter.runtime or nil
 		if runtime == nil or #(runtime.cues or {}) == 0 then return end
+		if next(encounter.autoReplayObservers or {}) ~= nil then return end
 		for partyId, party in pairs(run.parties) do
 			-- The party map also carries schemaVersion metadata.
 			if type(party) == "table" then
@@ -1198,6 +1204,84 @@ script SharedBossEncounterDomainLogic extends Logic
 		end
 		-- No active cursor is rebased: sequences and legacy checkpoint fields keep their meaning.
 		runtime.cues = {}
+	end
+
+	method void StartAutoReplay(table run, table encounter, table party)
+		-- Capture the entrance roster once; later cues retain their original clock and animation timing.
+		if run.autoMode ~= true or not _AutoExplorationPartyIdentityLogic:ShouldCaptureAutoBattleReplay(run, party) then return end
+		local replay = self:BuildRosterReplay(encounter, party.partyId, false)
+		encounter.autoReplayObservers = encounter.autoReplayObservers or {}
+		encounter.autoReplayObservers[party.partyId] = {
+			participationId = party.bossBattleParticipationId, combatId = encounter.combatSerial,
+			firstCue = #(encounter.runtime.cues or {}) + 1, nodeId = encounter.nodeId, replay = replay }
+	end
+
+	method void FinalizeAutoReplays(table run)
+		-- One committed departure publishes one recording; stable order also serves shared batch simulations.
+		if run.autoMode ~= true then return end
+		local encounters = run.environment ~= nil and run.environment.bossEncounters or nil
+		if encounters == nil then return end
+		local encounterIds = {}
+		for id in pairs(encounters) do table.insert(encounterIds, id) end
+		table.sort(encounterIds)
+		for _, id in ipairs(encounterIds) do
+			local encounter = encounters[id]
+			local observers = encounter.autoReplayObservers
+			if observers ~= nil then
+				local partyIds = {}
+				for partyId in pairs(observers) do table.insert(partyIds, partyId) end
+				table.sort(partyIds)
+				for _, partyId in ipairs(partyIds) do
+					local observer = observers[partyId]
+					local info = encounter.participantsByParty[partyId]
+					local active = encounter.state == "ENGAGED" and info ~= nil and info.active == true
+						and info.participationId == observer.participationId and encounter.combatSerial == observer.combatId
+					if not active then
+						self:PublishAutoReplay(run, encounter, partyId, observer)
+						observers[partyId] = nil
+					end
+				end
+				if next(observers) == nil then encounter.autoReplayObservers = nil end
+			end
+		end
+	end
+
+	method void PublishAutoReplay(table run, table encounter, string partyId, table observer)
+		-- Reuse the completed shared-stream contract; no client-ready RPC, simulation, or reward grant is needed.
+		local replay = observer.replay
+		local endReason = nil
+		for index = observer.firstCue, #(encounter.runtime.cues or {}) do
+			local source = encounter.runtime.cues[index]
+			if source.type == "END" then endReason = source.reason; break end
+			local cue = _MasterDataValueLogic:CopyValue(source)
+			if cue.type == "SPAWN" then cue.isLocalParty = cue.partyId == partyId end
+			table.insert(replay.cues, cue)
+		end
+		local winner = encounter.state == "DEFEATED" and "PARTY"
+			or (encounter.state == "EXPIRED" and "CANCELLED" or "MONSTER")
+		table.insert(replay.cues, { type = "END", tick = encounter.runtime.currentTick or 0,
+			winner = winner, reason = endReason, combatSerial = observer.combatId })
+		replay.winner = winner
+		replay.terminal = true
+		replay.bossHp = encounter.hp
+		if winner == "PARTY" and encounter.settlementReceipt ~= nil then
+			replay.victory = self:BuildVictoryPresentation(run, encounter, partyId)
+		end
+		local kind = encounter.bossKind == "HIDDEN" and "HIDDEN_BOSS"
+			or (encounter.bossKind == "DIMENSIONAL" and "DIMENSIONAL_BOSS" or "BOSS")
+		run.autoBattleReplays = run.autoBattleReplays or {}
+		table.insert(run.autoBattleReplays, { turn = run.turn, partyId = partyId,
+			nodeId = observer.nodeId, encounterKind = kind, replay = replay })
+		local party = run.parties[partyId]
+		if party ~= nil then party.lastCombatReplay = replay end
+		log("[VRF] DE-AUTO SHARED_REPLAY_CAPTURE party=" .. partyId .. " boss=" .. encounter.bossInstanceId)
+	end
+
+	method void ClearAutoReplayObservers(table run)
+		-- Unfinished recording cursors are RAM-only and leave with automatic ownership.
+		for _, encounter in pairs(run.environment ~= nil and run.environment.bossEncounters or {}) do
+			encounter.autoReplayObservers = nil
+		end
 	end
 
 	method table BuildVictoryPresentation(table run, table encounter, string partyId)

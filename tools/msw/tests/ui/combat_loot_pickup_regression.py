@@ -212,6 +212,78 @@ class CombatLootPickupRegression(unittest.TestCase):
             p:OnUpdate(.6); assert(d.clone.destroyed and not other.clone.destroyed and not ordinary.clone.destroyed)
         ''')
 
+    def test_skill_stone_is_composed_once_and_its_inset_moves_and_is_destroyed_with_pickup(self):
+        self.h.load_class('SkillStoneIconPresentationLogic', {'Apply', 'Clear'})
+        self.run_lua('''
+            function DataRef(id) return {DataId=id} end
+            ImageType={Simple=0};PreserveSpriteType={None=0}
+            _GrowthItemCatalogLogic={GetSkillStoneVisual=function(_,id)
+                return {stoneRuid='stone',iconRuid=id,grade='COMMON',skillId=id}
+            end}
+            _PresentationAssetCatalogLogic={GetRuid=function() return 'glow' end}
+            function copyUi(source,name,parent,includeChild)
+                local e=entity(name);e.Parent=parent
+                e.UITransformComponent.RectSize=Vector2(54,54)
+                e.UITransformComponent.UIScale=Vector3(1,1,1)
+                function e:GetChildByName(key) return self.children[key] end
+                e.SpriteGUIRendererComponent.SetNativeSize=function()
+                    e.UITransformComponent.RectSize=Vector2(54,54)
+                end
+                if parent then parent.children[name]=e end
+                if includeChild~=false then
+                    for childName,child in pairs(source.children) do
+                        copyUi(child,childName,e,true)
+                    end
+                end
+                return e
+            end
+            _SpawnService={SpawnByEntity=function(_,source,name,pos,parent,includeChild)
+                return copyUi(source,name,parent,includeChild)
+            end}
+            local function destroy(e)
+                for _,child in pairs(e.children) do destroy(child) end
+                e.destroyed=true
+            end
+            _EntityService.Destroy=function(_,e) destroy(e) end
+            local function world(e)
+                local v=e.UITransformComponent.anchoredPosition
+                if not e.Parent then return v end
+                local parent=world(e.Parent)
+                local scale=e.Parent.UITransformComponent.UIScale or Vector3(1,1,1)
+                return Vector2(parent.x+v.x*scale.x,parent.y+v.y*scale.y)
+            end
+            local template=entity('template')
+            template.children.SkillStoneSkillIcon=entity('inset')
+            template.children.SkillStoneSkillIcon.children.Image=entity('image')
+            template.children.SkillStoneSkillIcon.children.Backing=entity('backing')
+            local seq=f:PlayDrop(p.DropRoot,p.DropRoot,template,'stone',Vector2(150,100),Vector2(180,-40),3)
+            f:ApplyDropItemIcon(p.DropRoot,seq,'skill_stone.test')
+            f:HighlightDrop(p.DropRoot,seq)
+            local item=f.ActiveByOwner.loot[1]
+            local inset=item.visual:GetChildByName('SkillStoneSkillIcon')
+            local image=inset:GetChildByName('Image')
+            local backing=inset:GetChildByName('Backing')
+            assert(item.clone:GetChildByName('SkillStoneSkillIcon')==nil,'carrier copied a second skill icon')
+            assert(item.glow:GetChildByName('SkillStoneSkillIcon')==nil,'glow copied a third skill icon')
+            assert(inset.Parent==item.visual and image.Parent==inset and inset.Enable)
+            assert(image.SpriteGUIRendererComponent.ImageRUID.DataId=='skill_stone.test')
+            f:OnUpdate(1)
+            local before=world(image)
+            local carrierBefore=world(item.clone)
+            f:BeginDropPickup(p.DropRoot,{Vector2(-220,40)},.8)
+            f:UpdateDropPickup(p.DropRoot,.4)
+            local after=world(image)
+            local carrierAfter=world(item.clone)
+            assert(after.x<before.x,'skill icon remained on the floor')
+            close(after.x-before.x,carrierAfter.x-carrierBefore.x)
+            close(after.y-before.y,carrierAfter.y-carrierBefore.y)
+            assert(not image.destroyed and not backing.destroyed)
+            f:UpdateDropPickup(p.DropRoot,.8)
+            assert(item.clone.destroyed and item.visual.destroyed and item.glow.destroyed)
+            assert(inset.destroyed and image.destroyed and backing.destroyed)
+            assert(f.ActiveByOwner.loot==nil)
+        ''')
+
     def test_airborne_drop_is_taken_from_current_position_once(self):
         self.run_lua('''
             start(); d.landed=false; d.elapsed=.2

@@ -79,7 +79,7 @@ script AutoExplorationTacticsLogic extends Logic
 			if otherId ~= "schemaVersion" and otherId ~= party.partyId and type(intel) == "table" then
 				local trace = _RivalEncounterPolicyLogic:GetObservedTraceEvidence(run, party, otherId)
 				local other = run.parties[otherId]
-				local friendly = other ~= nil and ((party.allianceId or "") ~= "" and party.allianceId == other.allianceId
+				local friendly = other ~= nil and (_ExplorationRunQueryLogic:AreAllied(run, party, other)
 					or _RivalEncounterPolicyLogic:MatchesAnyPartyToken(other, plan.cooperateTokens))
 				local avoid = other ~= nil and _RivalEncounterPolicyLogic:MatchesAnyPartyToken(other, plan.avoidTokens)
 				-- Explicit avoidance outranks cooperation; no trace implies no tactical knowledge.

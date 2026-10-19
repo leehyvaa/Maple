@@ -626,9 +626,12 @@ script ExpeditionMaintenanceUILogic extends Logic
 		local view = self
 		local c = cIn
 		c.HandlePromotionAction = function() view:HandlePromotionAction() end
+		c.OpenInstantPromotion = function() return view:OpenInstantPromotion() end
+		c.ConfirmInstantPromotion = function(characterId) return view:ConfirmInstantPromotion(characterId) end
 		c.AssignFirstInstructor = function() view:AssignFirstInstructor() end
 		c.AssignSelectedInstructor = function() view:AssignSelectedInstructor() end
 		c.UnassignSelectedInstructor = function() view:UnassignSelectedInstructor() end
+		c.ReleaseSelectedInstructor = function() view:ReleaseSelectedInstructor() end
 		c.OpenCharacterRecord = function() view:OpenCharacterRecord() end
 		c.OpenRetirement = function() view:OpenRetirement() end
 		c.OpenReleaseQuote = function() view:OpenReleaseQuote() end
@@ -820,7 +823,10 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self:SetTabVisual(self.GrowthItemsTabButton, tab == "GROWTH_ITEMS")
 		self:SetTabVisual(self.SpecialTabButton, tab == "SPECIAL")
 		local gallery = _MaintenanceDetailLayoutLogic.Mode == "GALLERY" and (tab == "CHARACTER" or tab == "INSTRUCTOR")
-		if tab ~= "CHARACTER" and tab ~= "INSTRUCTOR" then _MaintenanceDetailLayoutLogic:HideGalleryShell() end
+		-- The shell also holds the open member window and its close button; only a management page hides it.
+		if tab ~= "CHARACTER" and tab ~= "INSTRUCTOR" and _UIScreenStateLogic.CurrentScreen ~= "MEMBER_DETAIL" then
+			_MaintenanceDetailLayoutLogic:HideGalleryShell()
+		end
 		self.CharacterTab.Enable = tab == "CHARACTER" and not gallery
 		self.InstructorTab.Enable = false
 		self.EquipmentTab.Enable = tab == "EQUIPMENT"
@@ -955,6 +961,12 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void UnassignSelectedInstructor()
 		_ExpeditionMaintenanceLifecycleSupportLogic:SupportUnassignSelectedInstructor("default")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseSelectedInstructor()
+		-- Confirms and permanently releases the selected instructor.
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportReleaseSelectedInstructor("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1243,6 +1255,17 @@ script ExpeditionMaintenanceUILogic extends Logic
 	method void HandlePromotionAction()
 		_ExpeditionMaintenanceLifecycleSupportLogic:SupportHandlePromotionAction("default")
 	end
+
+	@ExecSpace("ClientOnly")
+	method table OpenInstantPromotion()
+		-- Quick panel 완료: claims a finished promotion, or returns the Time Accelerator quote to confirm.
+		return _ExpeditionMaintenanceActionControllerLogic:OpenInstantPromotion("default")
+	end
+	@ExecSpace("ClientOnly")
+	method boolean ConfirmInstantPromotion(string characterId)
+		-- [예] of the Time Accelerator popup.
+		return _ExpeditionMaintenanceActionControllerLogic:ConfirmInstantPromotion("default", characterId)
+	end
 	@ExecSpace("ClientOnly")
 	method void AssignFirstInstructor()
 		_ExpeditionMaintenanceLifecycleSupportLogic:SupportAssignFirstInstructor("default")
@@ -1475,7 +1498,10 @@ script ExpeditionMaintenanceUILogic extends Logic
 		if isvalid(self.ScreenRoot) and self.ScreenRoot.Enable and self._T.releaseReturnPending == true then
 			_ExpeditionMaintenanceLifecycleSupportLogic:SupportAdvanceReleaseReturn("default")
 		end
+		-- A queued open read owns the request ID; it absorbs a pending reconcile instead of racing it,
+		-- which used to leave the queued read to go out with the ID the reconcile reply had cleared.
 		if isvalid(self.ScreenRoot) and self.ScreenRoot.Enable and self._T.maintenanceNeedsReload
+			and self._T.maintenanceLoadQueued ~= true
 			and self.PolicyEditorMode ~= "CUSTOM" and self.CustomCharacterId == ""
 			and next(self._T.maintenanceRequestIds or {}) == nil
 			and _ExpeditionMaintenanceInteractionSupportLogic.PendingEquipmentAction == ""
@@ -1495,13 +1521,20 @@ script ExpeditionMaintenanceUILogic extends Logic
 			end
 		end
 		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then return end
-		-- A read's result is merged and decoded as one large frame, so it is sent only once the swap has settled.
-		if not _UITransitionStatusLogic:IsIdle() then return end
+		-- A read's result is merged and decoded as one large frame, so it is sent only once the swap has settled
+		-- (a black cover that already routed counts as settled: the read lands before the cover lifts).
+		if not _UITransitionStatusLogic:IsSwapSettled() then return end
 		if self._T.maintenanceLoadQueued == true then
 			self._T.maintenanceLoadQueued = false
 			self._T.maintenanceLoadSentAt = _UtilLogic.ElapsedSeconds
+			local fresh = (self._T.retirementInstructorId or "") ~= "" or self._T.maintenanceNeedsReload == true
+			self._T.maintenanceNeedsReload = false
+			-- Never send an unowned read: its reply would be refused as INVALID_PAYLOAD and then ignored.
+			if (self._T.maintenanceLoadId or "") == "" then
+				self._T.maintenanceLoadId = "ui-open-" .. _UtilLogic:NewGuid()
+			end
 			if self.Bridge ~= nil then
-				self.Bridge:RequestLoadCached(self._T.maintenanceLoadId, (self._T.retirementInstructorId or "") ~= "")
+				self.Bridge:RequestLoadCached(self._T.maintenanceLoadId, fresh)
 			end
 			return
 		end
@@ -1718,7 +1751,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 				ApplyChaosEngraving = true, ApplyTargetedEngraving = true, ApplyEngravingRefine = true,
 				UseAwakeningStone = true, UseInjuryRemedy = true, DismantleEquipment = true, ExchangeDimensionFragments = true,
 				StartLifecycleJob = true, StartRetirement = true, ClaimLifecycleJob = true, AcceleratePromotion = true,
-				AssignLifecycleInstructor = true, UnassignLifecycleInstructor = true }
+				AssignLifecycleInstructor = true, UnassignLifecycleInstructor = true, ReleaseLifecycleInstructor = true }
 			if envelope.ok == true and watched[operation] then self._T.maintenanceNeedsReload = true end
 			-- A sale answered after this visit ended must not pop its reward card on a later sale.
 			if operation == "DismantleEquipment" then _ExpeditionMaintenanceInteractionSupportLogic:SupportDropSaleReward() end
@@ -1869,6 +1902,14 @@ script ExpeditionMaintenanceUILogic extends Logic
 		local context = {
 			bridge = self.Bridge,
 			currentVisit = function() return self._T.maintenanceOpenedAt or 0 end,
+			-- After the promotion's level-up popups the comparison reopens on the screen the claim came from.
+			reopen = function(screen)
+				if screen == "MEMBER_DETAIL" then
+					_UIScreenStateLogic:Navigate("OPEN_MEMBER_DETAIL", _HttpService:JSONEncode({ characterId = characterId, tab = "OVERVIEW" }))
+				else
+					_UIScreenStateLogic:Navigate("OPEN_MANAGEMENT", "")
+				end
+			end,
 			refresh = function()
 				self._T.maintenanceLoadId = "ui-load-" .. _UtilLogic:NewGuid()
 				self.Bridge:RequestLoadCached(self._T.maintenanceLoadId, false)

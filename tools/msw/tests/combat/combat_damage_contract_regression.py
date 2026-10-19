@@ -14,8 +14,8 @@ class CombatDamageContractRegression(unittest.TestCase):
     def setUp(self):
         self.h = h = create_harness()
         h.load_class("CombatFormulaLogic")
-        h.load_class("MonsterSkillCombatLogic", {"Initialize"})
-        h.load_class("MonsterSkillPassiveLogic")
+        h.load_class("MonsterSkillV2CombatLogic", {"Initialize"})
+        h.load_class("MonsterSkillV2PassiveLogic")
         h.load_class("MasterDataValueLogic")
         h.load_class("HeadlessCombatEffectLogic", {"TickStatuses"})
         h.load_class("CombatManaStateLogic")
@@ -45,7 +45,7 @@ class CombatDamageContractRegression(unittest.TestCase):
             target={id='T',team='PARTY',alive=true,hp=3,maxHp=100,cell=19,
                 statuses={},shieldStacks={},mp=0,maxMp=3,attack=100,magic=100,
                 basicSkill={id='BASIC'},modifiers={monsterPassives={lastStandEntry}}}
-            _MonsterSkillCombatLogic:Initialize(target)
+            _MonsterSkillV2CombatLogic:Initialize(target)
             units,cues,coverage={source,target},{},{}
             function poison(amount,tick)
                 _CombatStatusLogic:ApplyStatus(source,target,{
@@ -102,7 +102,7 @@ class CombatDamageContractRegression(unittest.TestCase):
         """)
 
     def test_last_stand_preserves_healing_and_still_expires_once(self):
-        self.h.load_class("HeadlessCombatVitalEffectLogic", {"ApplyHealKindEffect"})
+        self.h.load_class("HeadlessCombatVitalEffectLogic", {"ApplyHealKindEffect", "GetHealCeilingHp"})
         self.h.lua.execute("""
             poison(10,1)
             assert(target.hp==1)

@@ -3,6 +3,14 @@ script SupportDiscordStorageLogic extends Logic
 
 	property table PolicyRules = nil
 
+	@ExecSpace("ServerOnly")
+	method void InvalidateConfiguration()
+		-- A confirmed credential update wakes this instance without clearing any inquiry or incident receipts.
+		self._T.configGeneration = (self._T.configGeneration or 0) + 1
+		self._T.config = nil self._T.configUntil = 0 self._T.configBackoff = 0
+		self._T.configReason = nil self._T.configNativeCode = nil self._T.deliveryDiagnosticNext = 0
+	end
+
 	method table GetPolicy()
 		-- Reuse the validated public support policy without querying storage or datasets per event.
 		if self.PolicyRules == nil then self.PolicyRules = _SupportPolicyCatalogLogic:GetRules() end
@@ -13,21 +21,72 @@ script SupportDiscordStorageLogic extends Logic
 	method table ReadConfiguration()
 		-- Private credentials stay in server memory and are never returned by inquiry RPCs.
 		if (self._T.configUntil or 0)>_UtilLogic.ElapsedSeconds then return self._T.config or {} end
-		self._T.configUntil=_UtilLogic.ElapsedSeconds+self:GetPolicy().DISCORD_CONFIG_CACHE_SECONDS self._T.config={}
-		local result=_SharedStorageLogic:Get("DE_SUPPORT_DISCORD_PRIVATE_V1","config")
-		if not result.ok or result.stale or result.value=="" then return {} end
+		local policy=self:GetPolicy()
+		local generation=self._T.deliveryGeneration or 0
+		local configGeneration=self._T.configGeneration or 0
+		self._T.configUntil=_UtilLogic.ElapsedSeconds+policy.DISCORD_CONFIG_CACHE_SECONDS self._T.config={}
+		local readOk,result=pcall(function() return _SharedStorageLogic:Get("DE_SUPPORT_DISCORD_PRIVATE_V1","config") end)
+		if generation~=(self._T.deliveryGeneration or 0) or configGeneration~=(self._T.configGeneration or 0) then return {} end
+		if not readOk or type(result)~="table" or not result.ok or result.stale then
+			self._T.configReason="DISCORD_CONFIG_UNAVAILABLE"
+			self._T.configNativeCode=readOk and type(result)=="table" and result.nativeCode or -1
+			-- Transient read failure is not a disabled setting; retry with bounded backoff and never use stale secrets.
+			local cap=math.max(policy.DISCORD_CONFIG_CACHE_SECONDS,policy.DISCORD_PROCESS_SECONDS,policy.DISCORD_RETRY_BASE_SECONDS)
+			local delay=math.min(cap,math.max(policy.DISCORD_PROCESS_SECONDS,(self._T.configBackoff or 0)*2))
+			if readOk and type(result)=="table" and (result.nativeCode==1000005 or result.resourceExhausted) then
+				delay=math.max(delay,policy.DISCORD_RETRY_BASE_SECONDS)
+			end
+			self._T.configBackoff=delay
+			self._T.configUntil=_UtilLogic.ElapsedSeconds+delay
+			log_warning("DE-SUPPORT DISCORD_CONFIG_RETRY delay=" .. tostring(delay))
+			return {}
+		end
+		self._T.configBackoff=0
+		self._T.configNativeCode=0
+		if result.value=="" then self._T.configReason="DISCORD_CONFIG_MISSING" return {} end
 		local ok,cfg=pcall(function() return _HttpService:JSONDecode(result.value) end)
-		if not ok or type(cfg)~="table" or cfg.enabled~=true or cfg.worldId~=Environment.WorldId then return {} end
-		if not Environment:IsPublishedPlay() and cfg.allowMaker~=true then return {} end
+		if not ok or type(cfg)~="table" then self._T.configReason="DISCORD_CONFIG_INVALID" return {} end
+		if cfg.enabled~=true then self._T.configReason="DISCORD_CONFIG_DISABLED" return {} end
+		if cfg.worldId~=Environment.WorldId then self._T.configReason="DISCORD_CONFIG_WORLD_MISMATCH" return {} end
+		if not Environment:IsPublishedPlay() and cfg.allowMaker~=true then self._T.configReason="DISCORD_CONFIG_ENVIRONMENT_BLOCKED" return {} end
+		self._T.configReason="OK"
 		self._T.config=cfg return cfg
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Configuration()
-		-- Inquiry notifications use only the notification webhook.
+		-- Inquiry and connection-failure notifications share the existing notification webhook.
 		local cfg=self:ReadConfiguration()
-		if type(cfg.webhook)~="string" or not self:ValidWebhook(cfg.webhook) then return {} end
+		if type(cfg.webhook)~="string" or not self:ValidWebhook(cfg.webhook) then
+			if self._T.configReason=="OK" then self._T.configReason="DISCORD_WEBHOOK_INVALID" end
+			return {}
+		end
 		return {enabled=true,webhook=cfg.webhook}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReportDeliveryIssue(string code, integer nativeCode, string referenceId)
+		-- Bounded metadata reaches the existing collector without relying on the failing Discord channel.
+		-- Never include a webhook, response body, inquiry text, or account payload in this document.
+		local sent,delivered=pcall(function()
+			if (self._T.deliveryDiagnosticNext or 0)>_UtilLogic.ElapsedSeconds then return true end
+			self._T.deliveryDiagnosticNext=_UtilLogic.ElapsedSeconds+self:GetPolicy().DISCORD_RETRY_BASE_SECONDS
+			if type(code)~="string" or #code>64 or string.match(code,"^[A-Z0-9_]+$")==nil then code="DISCORD_UNAVAILABLE" end
+			if type(referenceId)~="string" or #referenceId>120 or string.match(referenceId,"^[%w_:%-]+$")==nil then referenceId="" end
+			log_warning("DE-SUPPORT DELIVERY_ISSUE code="..code.." native="..tostring(nativeCode))
+			local now,id=_UtcSchedulePolicyLogic:NowUtcMs(),_UtilLogic:NewGuid()
+			local record={incidentId=id,operation="SUPPORT_DISCORD",nativeCode=nativeCode,stage="SUPPORT",
+				outcome="UNRESOLVED",profileCode="",atUtcMs=now,resolution=code,relatedIncidentId=referenceId}
+			local acknowledged=_LiveOpsTransportStorageLogic:Send({kind="DE_LIVEOPS_HEALTH",schemaVersion=1,sampleId=id,
+				worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
+				buildId=_SupportInquiryPolicyLogic.BuildId,observedAtUtcMs=now,windowStartedAtUtcMs=now,
+				expiresAtUtcMs=now+2592000000,coverage="SUPPORT_DELIVERY_DIAGNOSTIC",activeProfiles={},
+				groups={{operation="SUPPORT_DISCORD",code=code,successes=0,failures=1,firstAtUtcMs=now,lastAtUtcMs=now,affectedProfiles={}}},
+				incidents={record},droppedGroups=0,droppedProfiles=0})
+			if acknowledged then log("[VRF] SUPPORT_DELIVERY_DIAGNOSTIC_DELIVERED id="..id.." code="..code) end
+			return acknowledged
+		end)
+		if not sent or delivered~=true then log_warning("DE-SUPPORT DELIVERY_DIAGNOSTIC_DEFERRED") end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -67,6 +126,101 @@ script SupportDiscordStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string IncidentField(table record, string key)
+		-- Project only bounded scalar diagnostics; never stringify account tables or raw exception objects.
+		local value = record[key]
+		if type(value) == "boolean" or type(value) == "number" then value = tostring(value) end
+		if type(value) ~= "string" or value == "" then return "확인되지 않음" end
+		if #value > 200 then return "값이 너무 길어 생략" end
+		return value
+	end
+
+	@ExecSpace("ServerOnly")
+	method string IncidentPayload(table record)
+		-- Keep the alert readable and searchable without attaching saved accounts or full diagnostic logs.
+		local reason = record.outcome == "TERMINAL" and "계정 데이터 확인 실패로 접속 종료 예정"
+			or (record.operation == "WORLD_ERROR_KICK" and "월드 오류로 접속 종료" or "서버에서 네트워크 연결 끊김 감지")
+		local fields = {
+			{name="오류 번호", value=self:IncidentField(record, "incidentId")},
+			{name="프로필 코드", value=self:IncidentField(record, "profileCode")},
+			{name="발생 시각 (UTC ms)", value=self:IncidentField(record, "atUtcMs")},
+			{name="작업 / 단계 / 결과", value=self:IncidentField(record, "operation") .. " / "
+				.. self:IncidentField(record, "stage") .. " / " .. self:IncidentField(record, "outcome")},
+			{name="원시 오류 코드 / 실패 사유", value=self:IncidentField(record, "nativeCode") .. " / " .. self:IncidentField(record, "resolution")},
+			{name="초기화 단계 / 게임 계정", value=self:IncidentField(record, "bootstrapStage") .. " / " .. self:IncidentField(record, "accountKind")},
+			{name="로드 시도 / 로드 완료 / 게임 준비", value=self:IncidentField(record, "loadAttempt") .. " / "
+				.. self:IncidentField(record, "loadComplete") .. " / " .. self:IncidentField(record, "requestReady")},
+			{name="예외 종류 / 발생 지점", value=self:IncidentField(record, "exceptionType") .. " / " .. self:IncidentField(record, "exceptionContext")},
+			{name="환경 / 빌드", value=(Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER") .. " / "
+				.. self:IncidentField({buildId=_SupportInquiryPolicyLogic.BuildId}, "buildId")}
+		}
+		if record.mapName ~= nil and record.mapName ~= "" then table.insert(fields, {name="맵", value=self:IncidentField(record, "mapName")}) end
+		if record.relatedIncidentId ~= nil and record.relatedIncidentId ~= "" and record.relatedIncidentId ~= record.incidentId then
+			table.insert(fields, {name="관련 오류 번호", value=self:IncidentField(record, "relatedIncidentId")})
+		end
+		local embeds = {{title="DungeonExplorers 접속 장애 알림", description=reason, color=15158332,
+			fields=fields, footer={text="서버 자동 감지 · NEW는 게임 신규 계정이며 넥슨 가입 시각과 무관합니다. 상세 기록은 오류 번호로 조회하세요."}}}
+		return '{"allowed_mentions":{"parse":[]},"embeds":' .. _HttpService:JSONEncode(embeds) .. '}'
+	end
+
+	@ExecSpace("ServerOnly")
+	method void QueueIncident(table record)
+		-- Capture a memory-only notification before the collector queue; this call does no storage or HTTP work.
+		if type(record) ~= "table" or (record.outcome ~= "TERMINAL" and not (record.stage == "CONNECTION"
+			and (record.operation == "USER_DISCONNECTED" or record.operation == "WORLD_ERROR_KICK"))) then return end
+		local id, profile = record.incidentId, record.profileCode or ""
+		if type(id) ~= "string" or id == "" or #id > 120 or type(profile) ~= "string" then return end
+		local queue = self._T.incidentPending or {}
+		local seen = self._T.incidentSeen or {}
+		local now = _UtilLogic.ElapsedSeconds
+		for _, item in ipairs(queue) do
+			if item.profile == profile and (item.id == id or item.id == record.relatedIncidentId) then return end
+		end
+		for _, item in ipairs(seen) do
+			if item.profile == profile and (item.id == id or item.id == record.relatedIncidentId
+				or (profile ~= "" and record.stage == "CONNECTION" and now - item.at < 10)) then return end
+		end
+		local maximum = self:GetPolicy().DISCORD_PENDING_MAX
+		if #queue >= maximum then log_warning("DE-SUPPORT DISCONNECT_DISCORD_QUEUE_FULL id=" .. id); return end
+		local payload = self:IncidentPayload(record)
+		table.insert(queue, {id=id, profile=profile, payload=payload, attempts=0, nextAttempt=0})
+		table.insert(seen, {id=id, profile=profile, at=now})
+		while #seen > maximum * 2 do table.remove(seen, 1) end
+		self._T.incidentPending, self._T.incidentSeen = queue, seen
+		-- Wake an idle worker next frame, while preserving spacing from the last actual webhook request.
+		local earliest = self._T.lastDeliveryAt ~= nil and self._T.lastDeliveryAt + self:GetPolicy().DISCORD_PROCESS_SECONDS or now
+		self._T.nextTick = math.min(self._T.nextTick or now, math.max(now, earliest))
+		log("[VRF] DISCONNECT_DISCORD_QUEUED id=" .. id)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ProcessIncident(table cfg)
+		-- Due incidents retain their own retry deadline; one failing alert cannot hold later alerts behind it.
+		local queue = self._T.incidentPending or {}
+		for index, item in ipairs(queue) do
+			if item.nextAttempt <= _UtilLogic.ElapsedSeconds then
+				item.attempts += 1
+				local ok, delivery = pcall(function() return self:Deliver(cfg, item.payload) end)
+				if self._T.incidentPending ~= queue then return true end
+				if not ok or type(delivery) ~= "table" then delivery = {ok=false} end
+				if delivery.ok or delivery.blocked or item.attempts >= self:GetPolicy().DISCORD_MAX_ATTEMPTS then
+					table.remove(queue, index)
+					if delivery.ok then
+						log("[VRF] DISCONNECT_DISCORD_DELIVERED id=" .. item.id .. " messageId=" .. tostring(delivery.messageId))
+					else log_warning("DE-SUPPORT DISCONNECT_DISCORD_FAILED id=" .. item.id) end
+				else
+					local delay = math.max(self:GetPolicy().DISCORD_RETRY_BASE_SECONDS * 2^(item.attempts - 1), delivery.retrySeconds or 0)
+					item.nextAttempt = _UtilLogic.ElapsedSeconds + math.min(self:GetPolicy().DISCORD_RETRY_MAX_SECONDS, delay)
+					log_warning("DE-SUPPORT DISCONNECT_DISCORD_RETRY id=" .. item.id .. " attempt=" .. tostring(item.attempts))
+				end
+				if not delivery.ok then self:ReportDeliveryIssue(delivery.reason or "DISCORD_DELIVERY_EXCEPTION", delivery.nativeCode or -1, item.id) end
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ResolveReadyDelivery(table ticket, string key, integer nowUtcMs)
 		-- Discovery and delivery share one stored-state contract; unknown evidence is never a pending message.
 		if type(ticket) ~= "table" or ticket.schemaVersion ~= 1 or ticket.ticketId ~= key
@@ -93,12 +247,14 @@ script SupportDiscordStorageLogic extends Logic
 	method table ReadDiscoveryPage(integer room)
 		-- Server-local scan. The operator list keeps its own owner and five-minute cursor.
 		if room < 1 then return {ok=true, code="OK", rows={}, finished=false, deferred=true} end
+		local generation=self._T.deliveryGeneration or 0
 		local scan = self._T.discovery
 		if type(scan) ~= "table" or scan.pages == nil then
 			local observation = nil
 			pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
 				"SUPPORT_DISCORD_DISCOVERY", "GetPagesAndWait", nil, 0, "", 1) end)
 			local code, pages = _DataStorageService:GetGlobalDataStorage(_SupportInquiryStorageLogic.StorageName):GetPagesAndWait("inquiry")
+			if generation~=(self._T.deliveryGeneration or 0) then return {ok=false, code="DELIVERY_CANCELLED"} end
 			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 			if code ~= 0 or pages == nil then
 				self._T.discovery = nil
@@ -115,12 +271,14 @@ script SupportDiscordStorageLogic extends Logic
 				if scan.pages.IsLastPage then finished = true break end
 				pcall(function() _DiagnosticLogLogic:BeginStoragePageObservation(scan.observation) end)
 				local pageCode = scan.pages:LoadNextPageAndWait()
+				if generation~=(self._T.deliveryGeneration or 0) then return {ok=false, code="DELIVERY_CANCELLED"} end
 				pcall(function() _DiagnosticLogLogic:FinishStorageObservation(scan.observation, pageCode, "") end)
 				if pageCode ~= 0 then
 					self._T.discovery = nil
 					return {ok=false, code="STORAGE_READ_FAILED"}
 				end
 				scan.pages:MoveToNextPageAndWait()
+				if generation~=(self._T.deliveryGeneration or 0) then return {ok=false, code="DELIVERY_CANCELLED"} end
 				scan.offset = 1
 				scanned = scanned + 1
 			else
@@ -140,10 +298,12 @@ script SupportDiscordStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void Discover()
 		-- Continues the open scan. A full pass waits before starting again; a read failure does not count as done.
+		local generation=self._T.deliveryGeneration or 0
 		self._T.pending = self._T.pending or {}
 		local room = self:GetPolicy().DISCORD_PENDING_MAX - #self._T.pending
 		if room < 1 then return end
 		local result = self:ReadDiscoveryPage(room)
+		if generation~=(self._T.deliveryGeneration or 0) then return end
 		if not result.ok then
 			log_warning("DE-SUPPORT DISCORD_DISCOVERY_RETRY")
 			return
@@ -160,28 +320,40 @@ script SupportDiscordStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Deliver(table cfg, string payload)
 		-- Native HTTP exposes the response body, not reliable status/headers; never log exceptions.
+		local generation=self._T.deliveryGeneration or 0
+		self._T.lastDeliveryAt=_UtilLogic.ElapsedSeconds
+		self._T.nextTick=math.max(self._T.nextTick or 0,_UtilLogic.ElapsedSeconds+self:GetPolicy().DISCORD_PROCESS_SECONDS)
 		local ignoredReturnValue = nil
 		local ok,response=pcall(function()
 			return _HttpService:PostAndWait(cfg.webhook.."?wait=true",payload,HttpContentType.ApplicationJson)
 		end)
-		if not ok or type(response)~="string" then return {ok=false} end
+		if not ok or type(response)~="string" then return {ok=false,reason="DISCORD_HTTP_UNAVAILABLE",nativeCode=-1} end
 		-- Maker JSONDecode rejects Discord's ISO timestamp as UnknownToken(timestamp/Date).
 		-- Those transport timestamps are unused; replace their values before native decoding.
 		response, ignoredReturnValue=string.gsub(response,'("timestamp"%s*:%s*)"[^"]*"','%1null')
 		response, ignoredReturnValue=string.gsub(response,'("edited_timestamp"%s*:%s*)"[^"]*"','%1null')
 		local parsed,data=pcall(function() return _HttpService:JSONDecode(response) end)
-		if not parsed or type(data)~="table" then return {ok=false} end
+		if not parsed or type(data)~="table" then return {ok=false,reason="DISCORD_RESPONSE_INVALID",nativeCode=-1} end
 		if type(data.id)=="string" and string.match(data.id,"^%d+$") then return {ok=true,messageId=data.id} end
 		local delay=tonumber(data.retry_after) or 0
 		if delay~=delay then delay=0 end
-		return {ok=false,retrySeconds=math.max(0,math.min(self:GetPolicy().DISCORD_RETRY_MAX_SECONDS,delay)),
+		delay=math.max(0,math.min(self:GetPolicy().DISCORD_RETRY_MAX_SECONDS,delay))
+		-- Both notification types use the same webhook, so its retry-after applies to the whole worker.
+		if delay>0 and generation==(self._T.deliveryGeneration or 0) then
+			self._T.deliveryNotBefore=math.max(self._T.deliveryNotBefore or 0,_UtilLogic.ElapsedSeconds+delay)
+		end
+		local nativeCode=tonumber(data.code) or -1
+		if nativeCode~=nativeCode or nativeCode<0 or nativeCode>2147483647 or nativeCode~=math.floor(nativeCode) then nativeCode=-1 end
+		return {ok=false,retrySeconds=delay,reason=delay>0 and "DISCORD_RATE_LIMITED" or "DISCORD_RESPONSE_REJECTED",nativeCode=nativeCode,
 			blocked=data.code==10015 or data.code==50027 or data.code==50035}
 	end
 
 	@ExecSpace("ServerOnly")
 	method void Process(string key, table cfg)
 		-- CAS serializes only delivery of this business message across game instances.
+		local generation=self._T.deliveryGeneration or 0
 		local read=_SharedStorageLogic:Get("DE_SUPPORT_INQUIRIES_V1",key)
+		if generation~=(self._T.deliveryGeneration or 0) then return end
 		if not read.ok or read.stale or read.value=="" then return end
 		local parsed,ticket=pcall(function() return _HttpService:JSONDecode(read.value) end)
 		local now=_UtcSchedulePolicyLogic:NowUtcMs()
@@ -199,35 +371,71 @@ script SupportDiscordStorageLogic extends Logic
 		state.nextAttemptAtUtcMs=now+self:GetPolicy().DISCORD_SENDING_TIMEOUT_MS
 		local claimed=_HttpService:JSONEncode(ticket)
 		local claim=_SharedStorageLogic:CompareAndSwap("DE_SUPPORT_INQUIRIES_V1",key,read.value,claimed)
-		if not claim.ok then return end
+		if generation~=(self._T.deliveryGeneration or 0) or not claim.ok then return end
 		local delivery=self:Deliver(cfg,payload)
+		-- An already-issued delivery still resolves its original CAS receipt; obsolete reads never start a new POST.
 		local status=delivery.ok and "SENT" or ((delivery.blocked or attempts+1>=self:GetPolicy().DISCORD_MAX_ATTEMPTS) and "BLOCKED" or "RETRY")
 		state.state=status state.messageId=delivery.messageId
 		state.nextAttemptAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs()+math.max(self:GetPolicy().DISCORD_RETRY_BASE_SECONDS*2^attempts,delivery.retrySeconds or 0)*1000
 		local saved=_SharedStorageLogic:CompareAndSwap("DE_SUPPORT_INQUIRIES_V1",key,claimed,_HttpService:JSONEncode(ticket))
 		log("DE-SUPPORT DISCORD state="..status.." persisted="..tostring(saved.ok))
+		if generation==(self._T.deliveryGeneration or 0) and not delivery.ok then
+			self:ReportDeliveryIssue(delivery.reason or "DISCORD_DELIVERY_FAILED",delivery.nativeCode or -1,key)
+		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
 		-- At most one delivery per ten seconds per instance; requests never block inquiry submission.
-		if self._T.busy or (self._T.nextTick or 0)>_UtilLogic.ElapsedSeconds then return end
+		if self._T.busy or math.max(self._T.nextTick or 0,self._T.deliveryNotBefore or 0)>_UtilLogic.ElapsedSeconds then return end
 		self._T.nextTick=_UtilLogic.ElapsedSeconds+self:GetPolicy().DISCORD_PROCESS_SECONDS self._T.busy=true
+		local generation=self._T.deliveryGeneration or 0
 		local ok=pcall(function()
 			local cfg=self:Configuration()
-			if cfg.enabled~=true then return end
+			if generation~=(self._T.deliveryGeneration or 0) then return end
+			if cfg.enabled~=true then
+				local reference=(self._T.pending or {})[1]
+				local incident=(self._T.incidentPending or {})[1]
+				if reference~=nil or incident~=nil then
+					self:ReportDeliveryIssue(self._T.configReason or "DISCORD_CONFIG_UNAVAILABLE",self._T.configNativeCode or -1,
+						reference or incident.id)
+				end
+				return
+			end
+			-- Alternate when both queues have work, so a disconnect burst cannot starve support inquiries.
+			if self._T.incidentTurn~=false then
+				local processed=self:ProcessIncident(cfg)
+				if generation~=(self._T.deliveryGeneration or 0) then return end
+				if processed then self._T.incidentTurn=false; return end
+			end
 			self._T.pending=self._T.pending or {}
-			if #self._T.pending==0 and (self._T.discoverAfter or 0)<=_UtilLogic.ElapsedSeconds then self:Discover() end
-			if #self._T.pending>0 then self:Process(table.remove(self._T.pending,1),cfg) end
+			if #self._T.pending==0 and (self._T.discoverAfter or 0)<=_UtilLogic.ElapsedSeconds then
+				local discovered=pcall(function() self:Discover() end)
+				if not discovered then log_warning("DE-SUPPORT DISCORD_DISCOVERY_RETRY") end
+			end
+			if generation~=(self._T.deliveryGeneration or 0) then return end
+			if #self._T.pending>0 then
+				self._T.incidentTurn=true
+				self:Process(table.remove(self._T.pending,1),cfg)
+			else
+				local processed=self:ProcessIncident(cfg)
+				if generation==(self._T.deliveryGeneration or 0) and processed then self._T.incidentTurn=false end
+			end
 		end)
+		if generation~=(self._T.deliveryGeneration or 0) then return end
 		self._T.busy=false
 		if not ok then log_warning("DE-SUPPORT DISCORD_DEFERRED") end
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnEndPlay()
-		-- Pending delivery remains in MSW; discard only process-local state and secret cache.
-		self._T.config=nil self._T.configUntil=0 self._T.pending=nil
+		-- Inquiry outboxes remain in MSW; incident alerts are best effort within this instance lifetime.
+		self._T.deliveryGeneration=(self._T.deliveryGeneration or 0)+1
+		self._T.incidentPending=nil self._T.incidentSeen=nil self._T.incidentTurn=nil self._T.deliveryNotBefore=0
+		self._T.lastDeliveryAt=nil
+		self._T.config=nil self._T.configUntil=0 self._T.configBackoff=0 self._T.pending=nil
+		self._T.configReason=nil self._T.configNativeCode=nil self._T.deliveryDiagnosticNext=0
+		self._T.discoverAfter=0
 		self._T.cursorOwner=nil self._T.cursor="" self._T.discovery=nil self._T.busy=false self._T.nextTick=0
 	end
 end

@@ -21,10 +21,10 @@ module.exports = {
     "es": "ataque físico o mágico según el arma equipada"
   },
   "skill.desc.eff.chain_damage": {
-    "ja": "{0}の{1}の順序で複数の対象に連続でダメージを与えます。",
-    "zh-cn": "按照{0}的{1}顺序连续打击多个目标。",
-    "zh-tw": "按照{0}的{1}順序連續打擊多個目標。",
-    "es": "Golpea a varios objetivos consecutivos causando {1} de {0}."
+    "ja": "{0}の{1}ダメージで複数の対象を順番に攻撃します。",
+    "zh-cn": "以{0}的{1}伤害依次攻击多个目标。",
+    "zh-tw": "以{0}的{1}傷害依次攻擊多個目標。",
+    "es": "Ataca a varios objetivos en secuencia e inflige un daño de {1} de {0}."
   },
   "skill.desc.eff.cooldown": {
     "ja": "{0}秒ごとに再使用できます。",
@@ -69,10 +69,10 @@ module.exports = {
     "es": "Añade el {1}% de {0} del usuario."
   },
   "skill.desc.eff.party_luck_addition": {
-    "ja": "同じパーティーの生存している味方の幸運計算値の合計の{0}%を加算します。",
-    "zh-cn": "额外增加同一队伍中存活友军的幸运计算值总和的{0}%。",
-    "zh-tw": "額外增加同一隊伍中存活友軍的幸運計算值總和的{0}%。",
-    "es": "Añade el {0}% de la Suerte calculada total de los aliados vivos del mismo grupo."
+    "ja": "同じ遠征隊の生存している味方の幸運合計の{0}%が追加で反映されます。",
+    "zh-cn": "额外增加同一远征队中存活友军幸运总和的{0}%。",
+    "zh-tw": "額外增加同一遠征隊中存活友軍幸運總和的{0}%。",
+    "es": "Añade el {0}% de la Suerte total de los aliados vivos de la misma expedición."
   },
   "skill.desc.eff.damage_element": {
     "ja": "ダメージの一部が{0}属性として適用されます。",
@@ -117,16 +117,16 @@ module.exports = {
     "es": "{0} (durante {1} s)"
   },
   "skill.desc.eff.element_resist": {
-    "ja": "{0}属性耐性が{1}上昇します。",
-    "zh-cn": "{0}属性抗性提升{1}。",
-    "zh-tw": "{0}屬性抗性提升{1}。",
-    "es": "La resistencia a {0} aumenta en {1}."
+    "ja": "{0}属性耐性 {1}",
+    "zh-cn": "{0}属性抗性 {1}",
+    "zh-tw": "{0}屬性抗性 {1}",
+    "es": "Resistencia a {0} {1}"
   },
   "skill.desc.eff.exploration_check": {
-    "ja": "探検判定の成功率が{0}上昇します。",
-    "zh-cn": "探险判定成功率提升{0}。",
-    "zh-tw": "探險判定成功率提升{0}。",
-    "es": "La tasa de éxito en pruebas de exploración aumenta en {0}."
+    "ja": "探検判定成功率 {0}",
+    "zh-cn": "探险判定成功率 {0}",
+    "zh-tw": "探險判定成功率 {0}",
+    "es": "Tasa de éxito en pruebas de exploración {0}"
   },
   "skill.desc.eff.heal": {
     "ja": "基本{0}に知力の{1}倍を加算した量だけHPを回復させます。",
@@ -135,10 +135,10 @@ module.exports = {
     "es": "Restaura PS equivalentes a {0} base más {1} veces la INT."
   },
   "skill.desc.eff.heal_multiplier": {
-    "ja": "最終回復量に{0}%を乗算します。",
-    "zh-cn": "最终治疗量乘以{0}%。",
-    "zh-tw": "最終治療量乘以{0}%。",
-    "es": "Multiplica la curación final por el {0}%."
+    "ja": "最終回復量が{0}%として適用されます。",
+    "zh-cn": "最终恢复量按{0}%生效。",
+    "zh-tw": "最終恢復量按{0}%生效。",
+    "es": "La curación final se aplica al {0}%."
   },
   "skill.desc.eff.modifier": {
     "ja": "{0} {1}",
@@ -159,10 +159,10 @@ module.exports = {
     "es": "Crea un escudo equivalente al {0}% de los PS máx."
   },
   "skill.desc.eff.stat_flat": {
-    "ja": "{0}ステータスが{1}上昇します。",
-    "zh-cn": "{0}属性提升{1}。",
-    "zh-tw": "{0}屬性提升{1}。",
-    "es": "La estadística {0} aumenta en {1}."
+    "ja": "{0}能力値 {1}",
+    "zh-cn": "{0}属性 {1}",
+    "zh-tw": "{0}屬性 {1}",
+    "es": "Atributo {0} {1}"
   },
   "skill.desc.eff.status": {
     "ja": "対象を{0}状態にします。",
@@ -381,7 +381,7 @@ module.exports = {
     "es": "Rendimiento de minería"
   },
   "skill.desc.noun.move_supply": {
-    "ja": "移動にかかる補給",
+    "ja": "移動補給品消費量",
     "zh-cn": "移动消耗补给",
     "zh-tw": "移動消耗補給",
     "es": "Suministros consumidos por movimiento"
@@ -393,16 +393,16 @@ module.exports = {
     "es": "Tasa de conversión de sobrecuración en escudo"
   },
   "skill.desc.noun.party_luck": {
-    "ja": "部隊幸運計算値",
-    "zh-cn": "部队幸运计算值",
-    "zh-tw": "部隊幸運計算值",
-    "es": "Valor de suerte de la tropa"
+    "ja": "パーティ幸運ボーナス",
+    "zh-cn": "队伍幸运加成",
+    "zh-tw": "隊伍幸運加成",
+    "es": "Bonificación de suerte del grupo"
   },
   "skill.desc.noun.party_mobility": {
     "ja": "部隊機動力",
-    "zh-cn": "部队机动力",
-    "zh-tw": "部隊機動力",
-    "es": "Movilidad de la tropa"
+    "zh-cn": "队伍机动力",
+    "zh-tw": "隊伍機動力",
+    "es": "Movilidad del grupo"
   },
   "skill.desc.noun.physical_damage": {
     "ja": "物理ダメージ",
@@ -701,10 +701,10 @@ module.exports = {
 
   // === SKILL MONSTER (1) ===
   "skill.monster.describe": {
-    "ja": "%s · %s\nLv1基準: %s\n専用演出: %s\n推奨編成: %s (追加シナジー未適用)",
-    "zh-cn": "%s · %s\nLv1基准: %s\n专属演出: %s\n推荐组合: %s (未应用追加共鸣)",
-    "zh-tw": "%s · %s\nLv1基準: %s\n專屬演出: %s\n推薦組合: %s (未套用追加共鳴)",
-    "es": "%s · %s\nBase de Nv. 1: %s\nEfecto visual exclusivo: %s\nCombinación recomendada: %s (sinergia adicional no aplicada)"
+    "ja": "%s · %s\nLv.1基準: %s\n専用演出: %s\n推奨組み合わせ: %s",
+    "zh-cn": "%s · %s\nLv.1基准: %s\n专属演出: %s\n推荐组合: %s",
+    "zh-tw": "%s · %s\nLv.1基準: %s\n專屬演出: %s\n推薦組合: %s",
+    "es": "%s · %s\nBase de Nv.1: %s\nEfecto visual exclusivo: %s\nCombinación recomendada: %s"
   },
 
   // === SKILL SLOT (39) ===

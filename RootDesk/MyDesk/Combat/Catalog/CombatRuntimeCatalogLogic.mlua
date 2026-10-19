@@ -9,6 +9,8 @@ script CombatRuntimeCatalogLogic extends Logic
 
 	property table RangedWeaponAliases = nil
 
+	property table EliteDamageDoneByDungeon = nil
+
 	property boolean IsReady = false
 
 
@@ -53,6 +55,7 @@ script CombatRuntimeCatalogLogic extends Logic
 		return {
 			"MANA_NATURAL_RECOVERY_GAIN_MILLI", "PHYSICAL_DODGE_CAP_BP", "ATTACK_SPEED_MIN_RATE_BP", "PROJECTILE_SPEED_MIN_RATE_BP", "DEFAULT_COOLDOWN_ALLY_TARGETS", "MOVEMENT_RANGE_BONUS_MAX_MILLI", "MOVEMENT_RANGE_BONUS_PER_CELL_BP", "EQUIPMENT_OPTIMIZATION_BONUS_BP", "EQUIPMENT_OPTIMIZATION_MAX_HP_BP", "BASIC_MELEE_BOX_WIDTH_MILLI", "BASIC_MAGIC_BOX_WIDTH_MILLI", "BASIC_BOX_HEIGHT_MILLI", "MANA_MAX_MP", "MANA_DAMAGE_DEALT_GAIN_MILLI", "MANA_DAMAGE_TAKEN_GAIN_MILLI", "MONSTER_CONTROL_PADDING_SECONDS", "MONSTER_EXECUTE_TARGET_HP_BP", "MONSTER_HEAL_REDUCTION_SECONDS", "MONSTER_STORE_RATE_DEFAULT_BP", "MONSTER_STORE_CAP_DEFAULT_BP", "MONSTER_CURSE_DEFAULT_BP", "MONSTER_CURSE_DEFAULT_SECONDS", "MONSTER_CHASE_DEFAULT_SECONDS", "GHOST_WALK_DEFAULT_THRESHOLD_BP", "MONSTER_MASTERY_HEAL_CAP_BP", "MONSTER_MASTERY_SHIELD_CAP_BP", "MONSTER_MASTERY_VALUE_CAP_BP", "MONSTER_MASTERY_CURSE_CAP_BP", "MONSTER_MASTERY_STORE_RATE_CAP_BP", "MONSTER_MASTERY_STORE_CAP_CAP_BP", "PLACEMENT_CHASE_SPEED_BP",
 			"STEP_MS", "AI_DECISION_INTERVAL_MS", "NORMAL_MAX_TICKS", "BOSS_MAX_TICKS", "MAX_CUES", "MAX_UNITS",
+			"SIMULATION_FRAME_BUDGET_MS", "SIMULATION_RESUME_DELAY_MS", "SIMULATION_OFFER_GRACE_MS",
 			"CUE_CRITICAL_RESERVE", "EMIT_EVIDENCE_CUES",
 			"MAX_PROJECTILES", "MAX_EFFECT_DEPTH", "MOVEMENT_CUE_INTERVAL_TICKS",
 			"BASIC_ATTACK_MIN_INTERVAL_MS", "BASIC_ATTACK_MAX_INTERVAL_MS",
@@ -105,7 +108,8 @@ script CombatRuntimeCatalogLogic extends Logic
 		local requiredIntegers = self:RequiredCombatRuntimeIntegers()
 		local requiredStrings = { "SIM_RULE_VERSION", "TIMEOUT_WINNER", "BOSS_EXTRA_SKILL_GRADE_JSON", "BOSS_EXTRA_SKILL_TOP_POOL",
 			"DUNGEON_ELITE_DEBUFF_BP_JSON", "HIDDEN_BOSS_DUNGEON_SCALE_BP_JSON",
-			"DIMENSIONAL_BOSS_DUNGEON_SCALE_BP_JSON", "DUNGEON_MONSTER_STAT_BP_JSON", "DUNGEON_ROLE_STAT_BP_JSON" }
+			"DIMENSIONAL_BOSS_DUNGEON_SCALE_BP_JSON", "DUNGEON_MONSTER_STAT_BP_JSON", "DUNGEON_ROLE_STAT_BP_JSON",
+			"DUNGEON_ELITE_ENTRY_DAMAGE_DONE_BP_JSON" }
 		if dataHandle:GetRowCount() ~= #requiredIntegers + #requiredStrings then
 			return false
 		end
@@ -224,6 +228,23 @@ script CombatRuntimeCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ParseDungeonEliteDamageMultipliers(string raw)
+		-- Validates one permanent outgoing-damage multiplier per ordinary dungeon; 10000 is neutral.
+		local ok, decoded = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not ok or type(decoded) ~= "table" then return nil end
+		local count = 0
+		for dungeonId, bp in pairs(decoded) do
+			if type(dungeonId) ~= "string" or string.match(dungeonId, "^DUN_[A-Z]+_[A-Z]+$") == nil
+				or type(bp) ~= "number" or bp ~= math.floor(bp) or bp < 1 or bp > 50000 then
+				return nil
+			end
+			count += 1
+		end
+		if count == 0 then return nil end
+		return decoded
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean ValidateCombatRuntimeIntegerPolicy(table integers)
 		local basisPoints = integers.BASIS_POINTS
 		return basisPoints > 0
@@ -311,6 +332,10 @@ script CombatRuntimeCatalogLogic extends Logic
 		end
 		local integers = rulesResult.integers
 		local strings = rulesResult.strings
+		local eliteDamageDone = self:ParseDungeonEliteDamageMultipliers(strings.DUNGEON_ELITE_ENTRY_DAMAGE_DONE_BP_JSON)
+		if eliteDamageDone == nil then
+			return _ValidationResultLogic:FailFalse("DE-DATA DUNGEON_ELITE_DAMAGE_INVALID", "", 0, "")
+		end
 		if not self:MergeCombatDefinitionIntegers(integers) then
 			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_RUNTIME_CATALOG_INVALID", "", 0, "")
 		end
@@ -329,6 +354,7 @@ script CombatRuntimeCatalogLogic extends Logic
 		self.Strings = strings
 		self.RoleAliases = aliasResult.roleAliases
 		self.RangedWeaponAliases = aliasResult.rangedWeaponAliases
+		self.EliteDamageDoneByDungeon = eliteDamageDone
 		self.IsReady = true
 		return true
 	end
@@ -341,6 +367,13 @@ script CombatRuntimeCatalogLogic extends Logic
 			return 0
 		end
 		return self.Integers[ruleId]
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetDungeonEliteDamageDoneBp(string dungeonId)
+		-- Newly built ordinary elite encounters use dungeon tuning; unlisted dungeons remain neutral.
+		if not self:EnsureLoaded() then return 0 end
+		return self.EliteDamageDoneByDungeon[dungeonId or ""] or self.Integers.BASIS_POINTS
 	end
 
 	@ExecSpace("ServerOnly")

@@ -95,20 +95,6 @@ script SkillMasteryScalingLogic extends Logic
 		return math.max(_FixedPointMathLogic:BasisPointsFull(), math.floor(rule.sensitiveBp))
 	end
 
-	@ExecSpace("ServerOnly")
-	method integer GetPassiveBonusBp(integer level)
-		-- Delta form for call sites that already take an additive bonus in basis points, such
-		-- as the equipped-passive scaler shared with the lucky-personality bonus.
-		return self:GetPowerBp(level) - _FixedPointMathLogic:BasisPointsFull()
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer GetSensitivePassiveBonusBp(integer level)
-		-- Delta form of the conservative track, for passives whose value is a mitigation,
-		-- resistance, or duration rather than an output magnitude.
-		return self:GetSensitiveBp(level) - _FixedPointMathLogic:BasisPointsFull()
-	end
-
 	method boolean IsIntegerField(string field)
 		-- Basis-point and tick fields are consumed downstream as whole units, so they round;
 		-- every other authored field keeps its fraction.
@@ -193,6 +179,8 @@ script SkillMasteryScalingLogic extends Logic
 				scaled.parameters.v2.coefficientBp=scaled.parameters.coefficientBp
 				self:ScaleMonsterV2Operations(scaled.parameters.v2.ops, powerBp)
 			end
+			-- Mastery precedes compilation so both authored formats execute the trained values.
+			scaled.executionRule=scaled.parameters.v2 == nil and _MonsterSkillExecutionPolicyLogic:NormalizeActiveRule(scaled.parameters) or nil
 		end
 		self:ApplyFields(scaled, self:PowerFields()[kind], powerBp)
 		self:ApplyFields(scaled, self:SensitiveFields()[kind], sensitiveBp)

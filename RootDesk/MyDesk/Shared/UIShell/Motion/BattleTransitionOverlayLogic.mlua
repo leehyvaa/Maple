@@ -31,6 +31,46 @@ script BattleTransitionOverlayLogic extends Logic
 	property boolean Covered = false
 	property boolean ResultWon = false
 	property table Hooks = nil
+	property table PreparationPorts = nil
+	property boolean PreparationPending = false
+
+	@ExecSpace("ClientOnly")
+	method void InstallPreparationPorts(table ports)
+		-- The placement presenter owns avatar preparation; the overlay owns only its lifetime and frame budget.
+		self.PreparationPorts = ports
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareQueuedRoute()
+		-- Begin loading as soon as the server's battle route arrives, without navigating or starting a replay.
+		local ports = self.PreparationPorts
+		if ports == nil then return end
+		local ok, pending = pcall(function() return ports.prepare(self.RouteAction, self.RoutePayload) end)
+		self.PreparationPending = ok and pending == true
+		if not ok then self:CancelPreparation(); log_warning("DE-BATTLE_FX PREPARE_FAILED phase=BEGIN") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AdvancePreparation()
+		-- Share the existing intro Update, so a second timer can never double this frame's preparation work.
+		if not self.PreparationPending then return end
+		local ok, ready = pcall(function() return self.PreparationPorts.advance() end)
+		if not ok then
+			self:CancelPreparation()
+			log_warning("DE-BATTLE_FX PREPARE_FAILED phase=ADVANCE")
+		elseif ready == true then self.PreparationPending = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelPreparation()
+		-- Preparation is optional: cancellation/failure retains the original synchronous battle entry path.
+		self.PreparationPending = false
+		local ports = self.PreparationPorts
+		if ports ~= nil then
+			local ok = pcall(function() ports.cancel() end)
+			if not ok then log_warning("DE-BATTLE_FX PREPARE_FAILED phase=CANCEL") end
+		end
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -51,6 +91,7 @@ script BattleTransitionOverlayLogic extends Logic
 		-- is still in flight so a refused request returns to the map instead of waiting in black.
 		if self.Mode ~= "" or not isvalid(self.Root) or _IllustratedLoadingLogic:IsCoveredRouteActive() then return false end
 		if _ClientDisplaySettingsLogic:IsReducedMotion() then return false end
+		self:CancelPreparation()
 		self:ResetParts()
 		self.Mode = "INTRO"
 		self.Source = source or ""
@@ -86,6 +127,7 @@ script BattleTransitionOverlayLogic extends Logic
 		if self.Mode ~= "INTRO" then return false end
 		if action ~= "START_MANUAL_REPLAY" and action ~= "START_AUTO_BATTLE_REPLAY" then return false end
 		self.RouteAction, self.RoutePayload = action, payloadJson or ""
+		self:PrepareQueuedRoute()
 		log("[VRF] DE-BATTLE_FX ROUTE_QUEUED action=" .. action .. " covered=" .. tostring(self.Covered)
 			.. " at=" .. tostring(self.Elapsed))
 		if self.Covered then self:HandOver() end
@@ -98,6 +140,7 @@ script BattleTransitionOverlayLogic extends Logic
 		if self.Mode ~= "INTRO" then return end
 		if self.RouteAction ~= "" then
 			-- A battle already answered the press; never drop it, just cut the intro short.
+			self:CancelPreparation()
 			self:HandOver()
 			return
 		end
@@ -118,6 +161,7 @@ script BattleTransitionOverlayLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void HandOver()
 		-- The shared cover starts fully black in the same frame, then routes, settles and reveals the board.
+		if self.PreparationPending then return end
 		local action, payload = self.RouteAction, self.RoutePayload
 		self.RouteAction, self.RoutePayload = "", ""
 		local reveal = _UIPresentationRuleCatalogLogic:GetNumber("DUNGEON_BATTLE_ENTER_REVEAL_SECONDS")
@@ -172,6 +216,7 @@ script BattleTransitionOverlayLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Hide(string reason)
 		-- Turns the overlay off and releases transition ownership.
+		self:CancelPreparation()
 		local mode = self.Mode
 		if mode == "INTRO" or mode == "ABORT" then self.RouteAction, self.RoutePayload = "", "" end
 		self.Mode = ""
@@ -380,6 +425,9 @@ script BattleTransitionOverlayLogic extends Logic
 		if self.Mode == "" or delta <= 0 then return end
 		if self.Mode == "INTRO" then
 			self:TickIntro(delta)
+			if self.Mode ~= "INTRO" then return end
+			self:AdvancePreparation()
+			if self.Covered and self.RouteAction ~= "" then self:HandOver() end
 			if self.Mode ~= "INTRO" then return end
 			local pending = true
 			if self.Hooks ~= nil and self.Hooks.pending ~= nil then

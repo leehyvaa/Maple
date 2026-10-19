@@ -1,5 +1,6 @@
-"""League welcome film (2026-10-11): the first allowed press of 리그 진행하기 on HOME shows a paged help film over the
-standings instead of navigating; reading its last page (or the film giving up) continues to league entry once.
+"""League welcome film (2026-10-11): the first allowed press of 리그 진행하기 on HOME shows a help film over the
+standings instead of navigating; reading it (or the film giving up) continues to league entry once.
+2026-10-15: the four pages over the same highlight became one film with four topic notes written at once.
 
 Runs the authored FeatureIntroCardData / HelpOverlayData / locale rows, the catalog builder, FeatureIntroCardLogic's
 card state (pages, seen flag, save request) and HeadquartersLeaguePresenterLogic's button path in Lua 5.4. The film
@@ -16,7 +17,7 @@ sys.path.insert(0, str(ROOT / "tools/msw"))
 from mlua_test_harness import create_harness, lower_compound_assignments, method_bodies
 
 CATALOGS = ROOT / "RootDesk/MyDesk/Data/Catalogs"
-PAGES = ["PRODUCT_HOME:LEAGUE_WELCOME_%d" % index for index in range(1, 5)]
+FILM = "PRODUCT_HOME:LEAGUE_WELCOME"
 PANEL = "/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/LeaguePanel"
 
 
@@ -108,18 +109,24 @@ class LeagueWelcomeFilm(unittest.TestCase):
     def test_card_pages_and_films_are_authored(self):
         self.lua.execute("""
             local card = cards.Catalog.cardsByKey.LEAGUE_WELCOME
-            assert(card ~= nil and card.hostScreen == "PRODUCT_HOME" and #card.pages == 4)
+            -- One film, no paging: the same highlight no longer blinks off and on between four taps.
+            assert(card ~= nil and card.hostScreen == "PRODUCT_HOME" and #card.pages == 1)
+            assert(card.pages[1].helpKey == FILM, card.pages[1].helpKey)
             assert(cards.Catalog.cardKeyByScreen["PRODUCT_HOME:LEAGUE_WELCOME"] == "LEAGUE_WELCOME")
             local films = _UIPresentationFeatureCatalogLogic:BuildHelpOverlayCatalog()
             assert(films ~= nil, "HelpOverlayData failed catalog validation")
             assert(films.PRODUCT_HOME == nil, "HOME itself gains no help button")
-            for index, page in ipairs(card.pages) do
-                assert(page.helpKey == "PRODUCT_HOME:LEAGUE_WELCOME_" .. index, page.helpKey)
-                local film = films[page.helpKey]
-                assert(film ~= nil and #film.callouts == 2, page.helpKey)
-                assert(film.callouts[1].kind == "FRAME" and film.callouts[2].kind == "NOTE", page.helpKey)
-                for _, callout in ipairs(film.callouts) do assert(callout.targetPath == PANEL, callout.targetPath) end
-                assert(film.callouts[2].titleKey == "ui.p2.common.help.league_welcome.page" .. index .. ".title")
+            for index = 1, 4 do assert(films["PRODUCT_HOME:LEAGUE_WELCOME_" .. index] == nil, "old page films are gone") end
+            -- The standings framed once, then the four topics in reading order on the same target (one column).
+            local film = films[FILM]
+            assert(film ~= nil and #film.callouts == 5, FILM)
+            assert(film.callouts[1].kind == "FRAME")
+            for _, callout in ipairs(film.callouts) do assert(callout.targetPath == PANEL, callout.targetPath) end
+            for index = 1, 4 do
+                local note = film.callouts[index + 1]
+                assert(note.kind == "NOTE", note.kind)
+                assert(note.titleKey == "ui.p2.common.help.league_welcome.page" .. index .. ".title", note.titleKey)
+                assert(note.bodyKey == "ui.p2.common.help.league_welcome.page" .. index .. ".body", note.bodyKey)
             end
             -- Every page of every enabled card names a film with callouts.
             for key, other in pairs(cards.Catalog.cardsByKey) do
@@ -127,11 +134,11 @@ class LeagueWelcomeFilm(unittest.TestCase):
                     assert(films[page.helpKey] ~= nil and #films[page.helpKey].callouts > 0, key .. " -> " .. page.helpKey)
                 end
             end
-        """.replace("PANEL", '"%s"' % PANEL))
+        """.replace("PANEL", '"%s"' % PANEL).replace("FILM", '"%s"' % FILM))
         # An empty page in a paged helpKey rejects the catalog.
         row = next(r for r in self.tables["FeatureIntroCardData"] if r["cardKey"] == "LEAGUE_WELCOME")
         original = row["helpKey"]
-        for bad in (original + "|", "|" + original, original.replace("|", "||", 1)):
+        for bad in (original + "|", "|" + original, original + "||" + original):
             row["helpKey"] = bad
             self.lua.execute("assert(_UIPresentationFeatureCatalogLogic:BuildIntroCardCatalog() == nil)")
         row["helpKey"] = original
@@ -156,8 +163,8 @@ class LeagueWelcomeFilm(unittest.TestCase):
         self.assertIn(scroll.replace("혼돈의 ", ""), bodies)
         self.assertIn(locale_row("LocaleEconomyData.csv", "shop.currency.expedition_token")["ko"], bodies)
         self.assertIn(locale_row("LocaleHeadquartersData.csv", "ui.league.044")["ko"], bodies)
-        for phrase in ("원정대 리그에 오신 걸 환영합니다!", "30경기 동안", "좋겠죠?", "누가 최고의 원정대인지를 겨룰 수 있습니다.",
-                       "리그 경기를 진행해 주세요!"):
+        for phrase in ("원정대 리그에 오신 것을 환영합니다!", "총 30경기", "더 높은 등급에 도전해 보세요!",
+                       "누가 최고의 원정대인지를 겨룰 수 있습니다.", "꾸준히 참여해 보세요!"):
             self.assertIn(phrase, bodies)
 
     def test_first_press_films_then_last_page_enters_once(self):
@@ -166,23 +173,16 @@ class LeagueWelcomeFilm(unittest.TestCase):
             assert(#routes == 0 and context.ScreenRoot.Enable, "the first press stays on HOME")
             assert(p.WelcomeWaiting and cards:CardStatus("LEAGUE_WELCOME") == "QUEUED")
             assert(logged("DE-LEAGUE WELCOME_QUEUED") == 1)
-            for page = 1, 4 do
-                local helpKey = filmOpen()
-                assert(helpKey == "PRODUCT_HOME:LEAGUE_WELCOME_" .. page, helpKey)
-                assert(cards:HasNextPage("LEAGUE_WELCOME") == (page < 4))
-                tick()
-                -- Pressing again while the film is up never double-navigates.
-                press()
-                assert(#routes == 0 and #saves == 0, "page " .. page)
-                filmTap()
-                if page < 4 then
-                    assert(cards:CardStatus("LEAGUE_WELCOME") == "QUEUED", "between pages the card waits for its next film")
-                    tick()
-                    assert(#routes == 0, "a page turn is not the end of the film")
-                end
-            end
-            assert(logged("DE-LEAGUE WELCOME_BUSY") == 4)
-            assert(cards:CardStatus("LEAGUE_WELCOME") == "SEEN" and #saves == 1, "one save after the last page")
+            local helpKey = filmOpen()
+            assert(helpKey == "PRODUCT_HOME:LEAGUE_WELCOME", helpKey)
+            assert(cards:HasNextPage("LEAGUE_WELCOME") == false, "a single film, no page turns")
+            tick()
+            -- Pressing again while the film is up never double-navigates.
+            press()
+            assert(#routes == 0 and #saves == 0)
+            filmTap()
+            assert(logged("DE-LEAGUE WELCOME_BUSY") == 1)
+            assert(cards:CardStatus("LEAGUE_WELCOME") == "SEEN" and #saves == 1, "one tap reads the whole film")
             assert(string.find(saves[1], "LEAGUE_WELCOME@", 1, true) == 1)
             tick()
             assert(#routes == 1 and routes[1] == "OPEN_LEAGUE_ENTRY" and not context.ScreenRoot.Enable)
@@ -199,7 +199,7 @@ class LeagueWelcomeFilm(unittest.TestCase):
     def test_save_failure_never_blocks_entry(self):
         self.lua.execute("""
             press()
-            for page = 1, 4 do filmOpen() filmTap() end
+            filmOpen() filmTap()
             tick()
             assert(#routes == 1, "entry does not wait for the seen flag's save")
             -- The server then refuses the save: the card stays read for this session and entry stays open.
@@ -215,7 +215,7 @@ class LeagueWelcomeFilm(unittest.TestCase):
             cards.SeenCards = {}
             _UserService.LocalPlayer = nil
             press()
-            for page = 1, 4 do filmOpen() filmTap() end
+            filmOpen() filmTap()
             tick()
             assert(#routes == 3 and #saves == 1)
         """)
@@ -225,7 +225,7 @@ class LeagueWelcomeFilm(unittest.TestCase):
         # next login. The save is now re-sent (paced, one in flight) until the server reports the card seen.
         self.lua.execute("""
             press()
-            for page = 1, 4 do filmOpen() filmTap() end
+            filmOpen() filmTap()
             assert(#saves == 1 and cards.UnconfirmedSeen.LEAGUE_WELCOME == true)
             cards:OnUpdate(1)
             assert(#saves == 1, "one save in flight at a time")
@@ -295,17 +295,15 @@ class LeagueWelcomeFilm(unittest.TestCase):
             -- Leaving HOME another way (the profile gate) drops the pending entry and the queued card.
             context.ScreenRoot.Enable = true
             press()
-            filmOpen()
-            filmTap()
-            assert(cards.PageByCard.LEAGUE_WELCOME == 2)
+            assert(cards:CardStatus("LEAGUE_WELCOME") == "QUEUED")
             _UIScreenStateLogic.CurrentScreen = "EXPEDITION_PROFILE"
             tick()
             assert(#routes == 2 and not p.WelcomeWaiting and logged("DE-LEAGUE WELCOME_CANCELLED") == 1)
-            assert(cards:CardStatus("LEAGUE_WELCOME") == "IDLE" and cards.PageByCard.LEAGUE_WELCOME == nil,
-                "the next raise starts again from page 1")
+            assert(cards:CardStatus("LEAGUE_WELCOME") == "IDLE" and cards.SeenCards.LEAGUE_WELCOME ~= true,
+                "the next press shows the film again")
             _UIScreenStateLogic.CurrentScreen = "PRODUCT_HOME"
             press()
-            assert(filmOpen() == "PRODUCT_HOME:LEAGUE_WELCOME_1")
+            assert(filmOpen() == "PRODUCT_HOME:LEAGUE_WELCOME")
         """)
 
     def test_presenter_update_is_idle_until_a_press(self):
@@ -317,7 +315,7 @@ class LeagueWelcomeFilm(unittest.TestCase):
             assert(#routes == 0)
         """)
 
-    def test_film_close_hint_reads_continue_until_the_last_page(self):
+    def test_single_film_reads_close_not_continue(self):
         self.h.load_class("HelpOverlayLogic", {"CloseHintKey"})
         self.lua.execute("""
             local film = _HelpOverlayLogic
@@ -325,18 +323,16 @@ class LeagueWelcomeFilm(unittest.TestCase):
             film.IntroCardKey = ""
             assert(film:CloseHintKey() == "ui.p2.common.help.close_hint")
             press()
+            -- The league welcome is one film now: its hint says a tap closes it, never "continue".
             film._T.introCandidate = "LEAGUE_WELCOME"
-            assert(film:CloseHintKey() == "ui.p2.common.help.next_hint", "known while the first page lays out")
+            assert(film:CloseHintKey() == "ui.p2.common.help.close_hint", "while the film lays out")
             film._T.introCandidate = nil
-            for page = 1, 4 do
-                filmOpen()
-                film.IntroCardKey = "LEAGUE_WELCOME"
-                local expected = page < 4 and "ui.p2.common.help.next_hint" or "ui.p2.common.help.close_hint"
-                assert(film:CloseHintKey() == expected, "page " .. page)
-                film.IntroCardKey = ""
-                filmTap()
-            end
-            -- Single-page cards keep the plain close hint.
+            filmOpen()
+            film.IntroCardKey = "LEAGUE_WELCOME"
+            assert(film:CloseHintKey() == "ui.p2.common.help.close_hint")
+            film.IntroCardKey = ""
+            filmTap()
+            -- Other single-page cards keep the plain close hint.
             film.IntroCardKey = "SCOUT"
             assert(film:CloseHintKey() == "ui.p2.common.help.close_hint")
         """)

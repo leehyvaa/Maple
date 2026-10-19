@@ -47,6 +47,8 @@ class AutoArchiveDetailBindingRegression(unittest.TestCase):
                 userWrites=userWrites+1;userRecords[key]=nil;return 0
             end
             pending=_PendingJobComponent
+            -- Current wallet balance is a read-only response port; this fixture settles no rewards.
+            resources={GetData=function() return {gold=1234} end}
             archive.replay.dungeonId='DUNGEON_A'
             job={schemaVersion=1,jobType='AUTO_EXPLORATION',jobId=archive.explorationId,
                 state='SETTLEMENT',version=7,snapshotStorageKey=archive.storageKey,
@@ -66,10 +68,12 @@ class AutoArchiveDetailBindingRegression(unittest.TestCase):
                 local beforeChunks=_HttpService:JSONEncode(records)
                 local beforeWrites=userWrites
                 local result=_ExplorationSettlementServiceLogic:ClaimAutoFinalizeResponse(owner,work,
-                    {pending=pending},data,{ok=true,code='OK',mutated=false,duplicate=true,job=data.jobs['AUTO:S01']},
+                    {pending=pending,resources=resources},data,{ok=true,code='OK',mutated=false,duplicate=true,job=data.jobs['AUTO:S01']},
                     {mutated=false},job.jobId)
                 assert(result.ok and result.code=='OK','completed response must remain available')
-                local delivered=_HttpService:JSONDecode(result.payloadJson).job
+                local response=_HttpService:JSONDecode(result.payloadJson)
+                assert(response.gold==1234,'completed response lost the current wallet balance')
+                local delivered=response.job
                 assert(delivered.jobId==job.jobId and delivered.state=='SETTLEMENT' and delivered.version==7)
                 assert(delivered.result.status=='COMPLETE' and delivered.result.score==42)
                 assert(pending.PayloadJson==raw and _HttpService:JSONEncode(data)==raw,'pending payload changed')

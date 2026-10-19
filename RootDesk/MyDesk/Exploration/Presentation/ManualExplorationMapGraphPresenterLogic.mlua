@@ -219,11 +219,29 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			log_error("DE-JOURNAL RENDER_FAILED runId=" .. tostring(view.GetRun() ~= nil and view.GetRun().runId or "")
 				.. " error=" .. tostring(journalError))
 		end
-		_ExplorationResourceDeltaPresenterLogic:Observe(tostring(view.GetRun() ~= nil and view.GetRun().runId or "manual"), party)
+		local deltaKey = tostring(view.GetRun() ~= nil and view.GetRun().runId or "manual")
+		_ExplorationResourceDeltaPresenterLogic:Observe(deltaKey, party)
+		-- The time each action spent floats beside the closure clock (manual and live automatic, 2026-10-16).
+		local clockManual = view.GetManual()
+		local clockEnv = clockManual.environment or {}
+		local tickClock = clockEnv.closureClockVersion == 2 or (clockEnv.collapseTick ~= nil and clockEnv.collapseTick > 0)
+		_ExplorationResourceDeltaPresenterLogic:ObserveClock(deltaKey, tickClock and "TICK" or "ACTION",
+			math.floor(tickClock and (clockManual.elapsedTicks or 0) or (clockManual.turn or 0)))
 		view.GetManual().currentNodeType = header.currentNodeType
-		-- Onboarding listens for moves and first arrivals per node kind ("runId|nodeId|nodeType").
+		-- Onboarding listens for moves and first arrivals per node kind ("runId|nodeId|nodeType[|live]"); a watched
+		-- automatic run marks itself so no film waits for a tap nobody makes (2026-10-16).
 		_UIPresentationEventBusLogic:Publish("MANUAL_MAP", "NODE_RENDERED", tostring(view.GetRun() ~= nil and view.GetRun().runId or "")
-			.. "|" .. tostring(party.nodeId or "") .. "|" .. tostring(header.currentNodeType or ""))
+			.. "|" .. tostring(party.nodeId or "") .. "|" .. tostring(header.currentNodeType or "")
+			.. (_LiveAutoExplorationHandoffLogic:HasLiveJob() and "|live" or ""))
+		-- It also hears the party's vitals ("avgHpBp|supply[|live]") for the low-HP and empty-supply films (2026-10-18).
+		local hpRows = party.memberHud ~= nil and party.memberHud.rows or {}
+		local hpTotal = 0
+		for _, row in ipairs(hpRows) do hpTotal += row.hpBp or 0 end
+		if #hpRows > 0 then
+			_UIPresentationEventBusLogic:Publish("MANUAL_MAP", "PARTY_VITALS",
+				tostring(math.floor(hpTotal / #hpRows)) .. "|" .. tostring(math.floor(party.supply or 1))
+				.. (_LiveAutoExplorationHandoffLogic:HasLiveJob() and "|live" or ""))
+		end
 		_GameAudioPresentationLogic:ObserveManual(view.GetManual(),view.GetRun() ~= nil and (view.GetRun().dungeonId or "") or "",
 			(isvalid(view.GetActivityRoot()) and view.GetActivityRoot().Enable) or (isvalid(view.GetEventRoot()) and view.GetEventRoot().Enable))
 		view.SetMoveTargets( header.moves)
@@ -252,18 +270,37 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			view.ApplyMapCamera(view.GetNodePosition(cameraNodeId))
 		end
 		self:SupportApplyPartyMarkerAppearance(view, party)
+		-- An ambushing squad hides on its node: the map marker turns half transparent until it moves (2026-10-18).
+		local markerAvatar = view.GetPartyMarkerAvatar()
+		-- A retiring squad's ghost fade owns the marker color until it is released.
+		if isvalid(markerAvatar) and markerAvatar.AvatarGUIRendererComponent ~= nil
+			and _ManualCombatOutcomePresenterLogic.PlayerGhost == nil then
+			local tint = markerAvatar.AvatarGUIRendererComponent.Color
+			-- A missing rule reads 0; the marker then stays opaque rather than vanishing.
+			local rule = party.ambushing == true and _UIPresentationRuleCatalogLogic:GetNumber("MAP_AMBUSH_MARKER_ALPHA") or 0
+			local alpha = rule > 0 and rule or 1
+			if math.abs(tint.a - alpha) > 0.001 then
+				markerAvatar.AvatarGUIRendererComponent.Color = Color(tint.r, tint.g, tint.b, alpha)
+				log("[VRF] DE-MANUAL AMBUSH_MARKER alpha=" .. tostring(alpha))
+			end
+		end
 		local moveSet = {}
 		for _, nodeId in ipairs(view.GetMoveTargets()) do
 			moveSet[nodeId] = true
 		end
-		local graphSignature = self:BuildGraphRenderSignature(view.GetManual(), party, moveSet)
+		-- While the marker walks, nodes AND edges are disclosed from the node being left; the destination's own
+		-- edges and neighbors appear on arrival (2026-10-16: its edges used to show for the whole walk).
+		local walkFrom = view.GetManual().presentationObservationNodeId or ""
+		local walking = walkFrom ~= "" and walkFrom ~= party.nodeId
+		local nodeMoveSet = walking and {} or moveSet
+		local graphSignature = self:BuildGraphRenderSignature(view.GetManual(), party, nodeMoveSet)
 		local graphDirty = graphSignature ~= view.GetMapGraphRenderSignature()
 		if graphDirty then
 			view.SetMapGraphRenderSignature( graphSignature)
 			local nodeDTOs = _ManualExplorationMapViewPolicyLogic:BuildNodeDTOs(
-				view.GetManual(), party, moveSet)
-			local edgeDTOs = _ManualExplorationMapViewPolicyLogic:BuildEdgeDTOs(
-				view.GetManual(), party.nodeId, moveSet)
+				view.GetManual(), party, nodeMoveSet)
+			local edgeDTOs = _ManualExplorationMapViewPolicyLogic:BuildEdgeDTOs(view.GetManual(),
+				walking and walkFrom or party.nodeId, walking and self:BuildMoveSet(view.GetManual(), walkFrom) or moveSet)
 			_ManualExplorationMapPresenterLogic:RenderNodes(nodeDTOs)
 			_ManualExplorationMapPresenterLogic:RenderEdges(edgeDTOs)
 		end
@@ -360,6 +397,8 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		if not _NoticePopupLogic:ShowNotice({
 			message = _PresentationCopyCatalogLogic:Text("ui.manual.167"),
 			reason = "MANUAL_DUNGEON_CLOSURE_WARNING",
+			-- Nobody confirms during automatic exploration, so the watched notice closes itself (2026-10-16).
+			autoCloseSeconds = _LiveAutoExplorationHandoffLogic:HasLiveJob() and 3 or 0,
 			dedupKey = "MANUAL_DUNGEON_CLOSURE_WARNING:" .. runId,
 			priority = 0,
 			resetPolicy = "DROP"
@@ -403,6 +442,8 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		if not _NoticePopupLogic:ShowNotice({
 			message = _PresentationCopyCatalogLogic:Text("ui.manual.168"),
 			reason = "MANUAL_DIMENSIONAL_INVASION",
+			-- Nobody confirms during automatic exploration, so the watched notice closes itself (2026-10-16).
+			autoCloseSeconds = _LiveAutoExplorationHandoffLogic:HasLiveJob() and 3 or 0,
 			dedupKey = "MANUAL_DIMENSIONAL_INVASION:" .. runId,
 			priority = 0,
 			resetPolicy = "DROP"
@@ -514,6 +555,8 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		if not _NoticePopupLogic:ShowNotice({
 			message = _PresentationCopyCatalogLogic:Text("ui.manual.169"),
 			reason = "MANUAL_DUNGEON_EARTHQUAKE",
+			-- Nobody confirms during automatic exploration, so the watched notice closes itself (2026-10-16).
+			autoCloseSeconds = _LiveAutoExplorationHandoffLogic:HasLiveJob() and 3 or 0,
 			dedupKey = "MANUAL_DUNGEON_EARTHQUAKE:" .. runId .. ":" .. tostring(cycle),
 			priority = 0,
 			resetPolicy = "DROP"
@@ -554,6 +597,8 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		if not _NoticePopupLogic:ShowNotice({
 			message = _PresentationCopyCatalogLogic:Text(localeKey),
 			reason = "WORLD_NOTIFICATION",
+			-- The boss roar, altar and seal omens close themselves while an automatic run is watched (2026-10-16).
+			autoCloseSeconds = _LiveAutoExplorationHandoffLogic:HasLiveJob() and 3 or 0,
 			dedupKey = dedupKey,
 			priority = 1,
 			resetPolicy = "DROP"
@@ -637,6 +682,14 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table BuildMoveSet(table manual, string nodeId)
+		-- Open routes out of a node the party is leaving (the projection's own targets belong to the destination).
+		local set = {}
+		for _, id in ipairs(_ManualExplorationMapViewPolicyLogic:GetMoves(manual, nodeId)) do set[id] = true end
+		return set
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportAnimatePartyMarker(string sessionKey, string fromNodeId, string toNodeId)
 		local view = self:GetContext(sessionKey)
 		if view == nil then return end
@@ -670,14 +723,40 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			local party = manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
 			if party ~= nil then
 				_ManualExplorationMapPresenterLogic:RenderNodes(_ManualExplorationMapViewPolicyLogic:BuildNodeDTOs(manual,party,{}))
+				-- Edges follow the node being left too, so the destination's unexplored edges wait for arrival.
+				_ManualExplorationMapPresenterLogic:RenderEdges(_ManualExplorationMapViewPolicyLogic:BuildEdgeDTOs(manual,
+					fromNodeId, self:BuildMoveSet(manual, fromNodeId)))
 			end
 			if view.SetMapGraphRenderSignature ~= nil then view.SetMapGraphRenderSignature("") end
 		end
-		view.PlayAvatarBodyState(view.GetPartyMarkerAvatar(), MapleAvatarBodyActionState.Walk, true,
-			_ManualExplorationPresentationCatalogLogic:GetNumber("PARTY_MARKER_WALK_PLAY_RATE"))
+		local walkRate = _ManualExplorationPresentationCatalogLogic:GetNumber("PARTY_MARKER_WALK_PLAY_RATE")
+		view.PlayAvatarBodyState(view.GetPartyMarkerAvatar(), MapleAvatarBodyActionState.Walk, true, walkRate)
 		local startedAt = _UtilLogic.ElapsedSeconds
+		local lastTickAt = startedAt
+		local standingForHold = false
 		local baseMoveSeconds = _ManualExplorationPresentationCatalogLogic:GetSharedWalkReturnSeconds()
+		if _SupplyBlackoutOverlayLogic:IsScreenBlack() then
+			-- The rout blackout already covers the map: an unseen walk would only delay the settlement.
+			startedAt -= baseMoveSeconds
+		end
 		view.SetMarkerTimerId( _TimerService:SetTimerRepeat(function()
+			-- A live run's 탐험 포기 confirmation freezes the walk where it is (2026-10-16).
+			local tickAt = _UtilLogic.ElapsedSeconds
+			if _LiveAutoExplorationHandoffLogic:IsPresentationHeld() then
+				startedAt += tickAt - lastTickAt
+				lastTickAt = tickAt
+				if not standingForHold then
+					standingForHold = true
+					view.PlayAvatarBodyState(view.GetPartyMarkerAvatar(), MapleAvatarBodyActionState.Stand, false,
+						_ManualExplorationPresentationCatalogLogic:GetSharedIdlePlayRate())
+				end
+				return
+			end
+			lastTickAt = tickAt
+			if standingForHold then
+				standingForHold = false
+				view.PlayAvatarBodyState(view.GetPartyMarkerAvatar(), MapleAvatarBodyActionState.Walk, true, walkRate)
+			end
 			local replaySpeed = view.GetAutoReplayActive() and math.max(1, view.GetAutoReplaySpeed()) or 1
 			local moveSeconds = baseMoveSeconds / replaySpeed
 			local progress = math.min(1, (_UtilLogic.ElapsedSeconds - startedAt) / moveSeconds)
@@ -691,6 +770,8 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 					manual.presentationObservationNodeId = nil
 					manual.presentationBossObservation = nil
 				end
+				-- The arrival render that follows fades the newly disclosed nodes/edges in.
+				_ManualExplorationMapPresenterLogic:ArmRevealFade()
 				_TimerService:ClearTimer(view.GetMarkerTimerId())
 				view.SetMarkerTimerId( 0)
 				_ManualExplorationFogPresenterLogic:EndWalk()
@@ -913,11 +994,21 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			and not _ManualCombatOutcomePresenterLogic:DeferSettlement() then
 			view.ClearPollTimer()
 			view.SetSessionActive( false)
-			view.GetScreenRoot().Enable = false
-			_UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT",
-				_HttpService:JSONEncode({ runId = view.GetRun().runId, version = view.GetRun().version,
-					report = view.GetRun().resultReport or {} }))
+			local payloadJson = _HttpService:JSONEncode({ runId = view.GetRun().runId, version = view.GetRun().version,
+				report = view.GetRun().resultReport or {} })
 			log("DE-PH7 MANUAL_REPLAY_SETTLEMENT runId=" .. tostring(view.GetRun().runId))
+			-- A settlement deferred behind a battle replay or reward still gets the run-end presentation (2026-10-18).
+			local screenRoot = view.GetScreenRoot()
+			if _SupplyBlackoutOverlayLogic:PresentRunEnd("SHOW_MANUAL_SETTLEMENT", payloadJson, {
+				covered = function() if isvalid(screenRoot) then screenRoot.Enable = false end end,
+				route = function()
+					if isvalid(screenRoot) then screenRoot.Enable = false end
+					_UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT", payloadJson)
+				end }) then
+				return
+			end
+			screenRoot.Enable = false
+			_UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT", payloadJson)
 			return
 		end
 		if view.GetManual() ~= nil and view.GetManual().stopReason == "SETTLEMENT" then

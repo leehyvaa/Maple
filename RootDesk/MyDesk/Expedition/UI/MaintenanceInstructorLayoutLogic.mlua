@@ -65,6 +65,7 @@ script MaintenanceInstructorLayoutLogic extends Logic
 			["Empty"] = function() _UIScreenStateLogic:Navigate("OPEN_SCOUT","") end,
 			["Detail/Assign"] = function() maintenance.AssignSelectedInstructor() end,
 			["Detail/Unassign"] = function() maintenance.UnassignSelectedInstructor() end,
+			["Detail/Release"] = function() maintenance.ReleaseSelectedInstructor() end,
 			["Detail/Record"] = function() self:OpenSourceRecord() end,
 			["Detail/Tendency"] = function() self:CycleTendency() end,
 			["Detail/ConfirmTendency"] = function() self:ConfirmTendency() end,
@@ -216,6 +217,13 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		self:Control("Detail/Unassign").ButtonComponent.Enable=dto.canUnassign
 		self:ApplyRequestButton(self:Control("Detail/Assign"), "AssignLifecycleInstructor")
 		self:ApplyRequestButton(self:Control("Detail/Unassign"), "UnassignLifecycleInstructor")
+		local release = self:Control("Detail/Release")
+		if isvalid(release) then
+			release.Enable = item ~= nil
+			release.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.instructor.release")
+			release.ButtonComponent.Enable = item ~= nil and pending == nil
+			self:ApplyRequestButton(release, "ReleaseLifecycleInstructor")
+		end
 		local record = self:Control("Detail/Record")
 		if isvalid(record) then
 			record.Enable=item~=nil and (item.tendencyResolved==true or #(item.tendencyCandidates or {})<=1)

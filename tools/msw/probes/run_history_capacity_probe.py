@@ -206,7 +206,7 @@ for attempt=1,2 do
  assertRollback()
  table.insert(followups,{attempt=attempt,code=result.code,bytes=byteReports[#byteReports].bytes})
 end
-local cleanup=_SettlementRewardSupportLogic:SupportProcessPendingReplayDeletes(owner,history)
+local cleanup=_ExplorationSettlementServiceLogic:ProcessPendingReplayDeletes(owner,history)
 assert(cleanup.ok and not cleanup.changed and cleanup.deletedCount==0)
 assertReply(sendClaim(requestId),false,'SAVE_FAILED');assertRollback()
 local projected=_HttpService:JSONDecode(_PlayerClientSnapshotProjectorLogic:BuildRunHistoryJson(owner))

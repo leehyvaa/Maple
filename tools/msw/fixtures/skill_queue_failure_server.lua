@@ -13,7 +13,7 @@ local function actor(id,team,cell)
  cell=cell,gridQ=point.q,gridR=point.r,positionMilli=math.floor(point.x*10),rangeCells=3,
  statuses={},shieldStacks={},modifiers={},stats={},basicSkill={id="BASIC"},resolvingSkill={id="CURRENT"},
  hitIFrameTicks=0,cooldownUntil={},skills={},mp=0,maxMp=3,state="IDLE",nextActionTick=0}
- _MonsterSkillCombatLogic:Initialize(unit)
+ _MonsterSkillV2CombatLogic:Initialize(unit)
  return unit
 end
 local a,b=actor("QUEUE_A","PARTY",19),actor("QUEUE_B","MONSTER",20)

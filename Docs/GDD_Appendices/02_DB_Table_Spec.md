@@ -53,13 +53,14 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 | ActiveRun | 계정당 하나인 수동 탐험과 정산 대기 상태 |
 | Resources | 재화, 차원 결정 상점·원정대 보급 편의권, 월정액·캐릭터 외형 소유 상태, 튜토리얼 `tutorialState`(flow/step/completed/skipped/grantGeneration/rewardGranted/seenCards), 계정 오디오 `audioSettings`(masterVolume/bgmVolume/sfxVolume), 계정 표시 `displaySettings`(schemaVersion/reducedMotion), 최초 인트로 대기 `introPending`, Maker 다음 탐험 침략 예약 `nextExplorationInvasion`, 월드샵 영수증/중복 지급 방지 기록, 던전 순차 개방 사실 `dungeonProgress{schemaVersion:1, bossClears{schemaVersion:1, <dungeonId>:{atUtcMs, contributionBp}}}`(2026-10-11) |
 | Inventory | 장비·소모품·숙련의 돌 등 보유 상태 |
-| PendingJobs | 소대별 자동 탐험과 스카우트·치료·승급·은퇴 작업. 치료 작업은 `lifecycle.jobs[jobId].clinicSlotIndex`(1~5)를 저장 |
+| PendingJobs | 소대별 자동 탐험과 스카우트·치료·승급·은퇴 작업. 치료 작업은 `lifecycle.jobs[jobId].clinicSlotIndex`(1~5)를 저장. 2026-10-15부터 수령·취소 시각 `claimedAtUtcMs`·`cancelledAtUtcMs`를 기록하고, 수령·취소가 이미 PendingJobs를 다시 쓰는 그 저장에서만 완료(CLAIMED/CANCELLED) 작업을 최근 `PersistenceRuntimePolicyData.LIFECYCLE_FINISHED_JOB_HISTORY_MAX`(20)건만 남긴다. 진행 중·미수령 작업, 방금 끝난 작업, 공적 기록이 아직 `retirementSnapshots`에 남은 은퇴 작업(Characters를 읽지 못하면 모든 은퇴 작업)은 지우지 않는다. 시각이 없는 구형 완료 작업이 먼저 정리된다. 정리된 작업의 재요청은 `JOB_NOT_FOUND`이며 재지급되지 않는다. 로그인 시점에는 정리하지 않는다. 교관 방출은 `lifecycle.instructors[id]`를 삭제하고 그 교관의 `assignments`와 대원의 `instructorId`를 같은 저장에서 비운다. 헤더가 없는 구형 `instructors`·`assignments` 맵은 마지막 항목을 지워도 빈 테이블(네이티브 JSONEncode 거부)이 되지 않도록 v1 헤더를 보충한다 |
 | RunHistory | 최근 탐험 정산 기록 최대 20건, 저장 바이트 경고선(warnBytes) 이하 유지 |
 | QuestProgress | 공식 퀘스트 진행·주기·보상 수령 상태 |
 | AchievementProgress | 업적 진행·주기·보상 수령 상태 |
 | GeneralMail | 일반·전역 우편과 읽음·수령 상태 |
 | GameplayFactOutbox | 사실 전달·중복 방지용 bounded gameplay fact outbox. 자동 정산은 보상과 동일 commit에 반영 가능 |
 | League | 원정대 리그 시즌·순위·고정 상대 로스터·진행권·열린 경기 계약 |
+| retiredcareer:v1:<archiveId>:<n> | 로그인 도메인이 아닌 은퇴 공적 기록 쪽 보관함(§5.1). Characters 포인터가 가리킬 때만 존재·조회 |
 
 로그인 시 PlayerDBManager가 구형 키를 포함한 위 13개 논리 도메인 주소를 한 BatchGet으로 조회하고, 저장 묶음을 확장해 메모리 cache를 만든다. 모든 migration과 교차 검증이 끝난 뒤에만 load gate를 연다.
 
@@ -126,7 +127,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 
 ### 4.1 최초 계정
 
-시작 스탯 이관(2026-10-19)은 `Characters.starterStatsRevision`과 각 시작 대원의 `starterStatsRevision`으로 구분한다. 신규 생성은 두 표식 모두 1이고 초기 어빌은 32다. 기존 표식 없는 원래 시작 대원은 `CharacterDataSupportLogic.ApplyStarterStatsRevision`에서 변경 전 초기값 초과분을 새 8/4 초기값에 더하며, stats·ability·표식만 갱신한다. 계정 표식은 재접속 중복 보정을 막고, 대원 표식은 같은 로그인에서 누락 대원을 보충한 경우의 이중 적용을 막는다. 외형용 `starterRosterRevision`은 별도로 유지한다. 두 이관과 payload는 같은 bootstrap 원자 저장·복구 규칙을 따른다.
+시작 대원 변경(2026-10-19)은 신규 계정 생성 외형에만 적용한다. 기본 스탯은 기존 합계 42를 유지하며 `starterRosterRevision`·`starterStatsRevision`을 새로 기록하거나 해석하는 로그인 이관은 없다. 기존 `Characters`의 외형·스탯·성장분과 은퇴·양도 후의 부재 상태를 보존한다. 기존 저장에 선택 필드가 있으면 그대로 통과시키며 값을 추정하여 되돌리지 않는다.
 
 - 시작 대원 3명을 한 번만 생성한다.
 - `SquadRuleData`의 현재 정책에 따라 일반 소대 슬롯 1개를 만든다.
@@ -165,6 +166,8 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 PlayerCore의 64KiB 경고/128KiB 상한은 이전 30KiB 재화 원장에서 확장된 영수증 보관분을 수용하기 위한 한도다. 새 구매 이력은 별도 키로 증가하므로 PlayerCore에 전체 신규 이력을 모으지 않는다. 전체 영수증 내보내기는 같은 UserDataStorage의 키 목록에서 `PaidCrystalV1:*`를 수집하고 고정 legacy 보관분을 함께 합산한다. 자동 내보내기 도구는 미구현이다.
 
 ### 4.5 저장 순서와 실패 격리
+
+계정 첫 조회의 부재 판정: `PersistenceBootstrapWriteBatchLogic`은 성공한 네이티브 BatchGet의 `Value=nil` 및 `KeyInfo.Version="*0"` 조합을 아직 저장되지 않은 키로 처리한다. 반환 목록에서 키가 생략되는 형식도 유지한다. 실제 저장된 빈 문자열·다른 타입·버전 정보 없는 nil은 계속 `ACCOUNT_DOMAIN_STORED_INVALID`로 거절한다. canonical/legacy 양쪽을 확인하며 일부 필수 도메인만 없는 계정은 신규로 만들지 않는다. 저장 키·형식·영수증과 저장 완료 ACK 조건은 바꾸지 않는다.
 
 1. 로그인은 decode → 이전 결제 증거 보존 → domain migration → 모든 도메인 hydrate/의미 검증 → 최종 codec 인코딩 → 크기/20-key 제한 확인 → 변경 키의 단일 트랜잭션 순서다. 하나라도 실패하면 bootstrap 쓰기를 하지 않는다.
 2. 일반 저장도 실제 payload의 스키마와 도메인 검증을 통과해야 한다. 일부 도메인의 `validate=false`라도 schemaVersion 일치는 필수다.
@@ -295,7 +298,12 @@ GeneralMail의 v1 우편 행에는 유료 전체 우편을 새로 수령할 때�
 - 중상 시설 치료(기존 경상 작업 호환)·승급·은퇴 시작은 `PendingJobComponent.HasActiveJobForCharacter`로 미정산 자동 탐험의 snapshot 대원까지 검사하고, 점유 중이면 비용 소비·작업 생성 전에 `CHARACTER_BUSY`로 거절한다. 이미 성공한 시작 ID가 기존 `lifecycle.appliedOps`에 보존되어 있으면 이 점유 검사로 재전송을 거절하지 않고 기존 중복 처리를 유지한다.
 - 다른 소대 탐험에서 사용 중인지는 저장 원본과 PendingJobs·ActiveRun으로 계산한다.
 - 대원별 `loyalty`는 0~100의 정수이며 신규 대원은 0점이다. 탐험 완료 정산마다 참여 대원에게 +1점만 지급하고 같은 탐험은 중복 지급하지 않는다. `CharacterRelationshipRuleData`는 `EXPEDITION_LOYALTY_POINTS=1`, `LOYALTY_MAX_POINTS=100`과 활동 기록의 처리 이력 보존량을 관리한다. 별도 충성도 레벨·효과·대화·쿨다운은 없다. 이전 저장본의 `favorability.points`는 0~100으로 제한해 `loyalty`로 이관하고 기존 레벨·대화 상태를 포함한 `favorability` 객체는 제거한다. 현역 대원에게만 점수 이관을 적용한다. 교관은 충성도가 없으며, 은퇴기록과 은퇴 대기 스냅샷에도 `loyalty`·`favorability`를 저장하지 않는다. 기존 저장본에 남은 해당 필드는 정규화 시 제거하며 0으로 재생성하지 않는다. 은퇴 대기 중인 현역 원본의 충성도는 은퇴 확정 전까지 유지한다. 기존 압축 저장본을 읽기 위한 `PersistenceCodecAliasData`의 고정 별칭은 유지하며 새 저장본에는 충성도만 기록한다. 대원끼리의 관계 점수·레벨·특수 대사는 저장하거나 전송하지 않는다.
-- 은퇴 대원의 공적 기록(현역의 활동 기록과 같은 항목)은 `Characters.characterMeta.retiredCareers`의 `entries`와 `order`에 보관한다. 명예의 전당을 사용하던 구형 저장본의 기록은 이곳으로 이전하고 보너스 필드와 소수점 이월값은 폐기한다. 은퇴 확정과 기록 보존은 같은 저장 트랜잭션으로 처리하며, UI 응답의 `retiredCareers`는 편성 가능한 `characters` 목록과 분리한다.
+- 은퇴 대원의 공적 기록(현역의 활동 기록과 같은 항목)은 두 곳에 보관한다. 기존 `Characters.characterMeta.retiredCareers`의 `entries`·`order`는 이미 저장된 기록(명예의 전당 이전분 포함, 보너스 필드와 소수점 이월값은 폐기)을 그대로 유지·읽기만 한다. 2026-10-15 이후 새로 확정되는 은퇴 기록은 Characters 값을 키우지 않도록 별도 쪽 키 `retiredcareer:v1:<archiveId>:<쪽 번호>`에 쪽당 최대 8건(`RetiredCareerArchiveStorageLogic.PageCapacity`)으로 보관한다. 쪽 값은 `{schemaVersion=1, archiveId, page, entries}`이며 크레딧 구간이 낮아질 때만 `RETIRED_CAREER_PAGE_PACKED_8191_1` 압축을 쓴다. Characters에는 고정 크기 포인터 `retiredCareers.archive = {schemaVersion=1, archiveId, pages, count}`만 둔다. `archiveId`는 GUID에서 만든 영숫자(최대 40자)여서 운영 초기화·복원 뒤에도 이전 쪽을 덮어쓰지 않는다.
+  - 포인터가 없는 계정(출시 계정 전부)은 쪽 키를 읽지 않으며 Characters 저장값도 바뀌지 않는다. 쪽 키는 로그인 시 읽는 13개 도메인에 포함되지 않고, 은퇴 확정·기록 조회 때 세션당 한 번 BatchGet으로 읽어 캐시한다.
+  - 은퇴 확정은 바뀐 쪽만 Characters 포인터·PendingJobs 등과 같은 `TransactSetByInfo` 트랜잭션으로 쓴다. 쪽 읽기 실패·누락·다른 보관함 쪽·건수 불일치는 빈 보관함으로 취급하지 않고 확정을 `RETIRED_ARCHIVE_UNAVAILABLE`로 거절한다(작업은 READY 유지). 저장 실패 시 세션 캐시는 바뀌지 않는다.
+  - 이미 CLAIMED인데 기록이 아직 대기 스냅샷(`retirementSnapshots`)에 남은 경우 `CharacterMetaApplicationLogic.RefreshOwner`가 보관함을 읽을 수 있을 때 같은 방식으로 옮긴다. 기존 in-value 기록에 같은 대원 ID가 있으면 그 자리에서 갱신한다.
+  - UI 응답의 `retiredCareers`는 기존 기록 다음 보관함 기록 순으로 투영하며 편성 가능한 `characters` 목록과 분리한다. 보관함을 읽지 못하면 기존 기록만 보내고 `retiredCareersUnavailable=true`를 함께 보낸다.
+  - 2026-10-15부터 메타 스냅샷의 `retiredCareers`는 응답 크기를 묶기 위해 첫 기록(은퇴 목록이 처음 여는 기록)과 보유 교관의 `sourceCharacterId`에 해당하는 기록만 담는다(교관 정원 20이면 최대 21건). 전체 건수는 `retiredCareerTotal`로 함께 보낸다. 저장된 기록은 줄이지 않으며 보관 위치·형식도 바뀌지 않는다.
 - 자동 탐험의 중복 메타 반영을 막는 `Characters.characterMeta.lastSettledAutoRunIds`는 다음 자동 정산 메타 처리 때 현재 `PendingJobs.jobs`에 남은 jobId와 구형 슬롯 키의 표식만 보존한다. 완료 확인(ACK)으로 없어진 작업의 표식 정리는 새 메타 반영과 같은 저장 트랜잭션에 포함하며, 대원의 누적 활동 기록과 충성도는 보존한다.
 - `CharacterMetaDomainLogic`은 디코딩된 aggregate만 변경하고, 엔티티 조회·권한 확인·저장과 rollback은 호출 Application의 `PersistenceUnitOfWorkLogic` 경계가 담당한다. 일반 메타 변경은 `CharacterMetaApplicationLogic`, 탐험 정산 메타 반영은 공유 컴포넌트 서비스인 `ExplorationSettlementServiceLogic`이 이 경계를 소유하고 `ExplorationSettlementApplicationLogic`은 기존 호출 표면을 유지한다.
 
@@ -518,9 +526,9 @@ QuestProgress의 `activityDay`는 한국 04:00(UTC 19:00) 게임일의 Unix 시�
 
 `ObjectiveProgressLogic.ApplyCycleReset`은 각 도메인의 `cycleReset.DAY/WEEK`를 따로 비교하여 지난 주기의 행과 marker만 갱신한다. 일반 dirty 저장은 키별 부분 성공을 허용하므로 두 도메인의 marker가 다를 수 있다. 다른 도메인의 오래된 marker 때문에 현재 주기의 진행·`CLAIMED`를 지우거나 최신 marker를 과거로 돌리지 않는다.
 
-**던전 순차 개방 `Resources.dungeonProgress`(2026-10-11)**: 저장하는 것은 "어느 던전의 MAIN 보스를 기준 기여도 이상으로 처치하고 정상 탈출했는가"라는 사실뿐이며, 열린 던전 목록은 저장하지 않고 카탈로그 순서와 이 사실로 매번 계산한다(`DungeonUnlockPolicyLogic`). Resources 스키마 버전(4)은 올리지 않는다. 마이그레이션은 필드가 없을 때만 빈 맵 `{schemaVersion:1,bossClears:{schemaVersion:1}}`을 채우고 다른 필드·영수증·`dataVersion` 외 값은 건드리지 않는다. 기존 계정도 첫 던전부터 시작하며(과거 기록 소급 없음) 재실행해도 변경이 없다. 값이 표가 아니거나 미래 버전이면 로드를 거부하고 원본을 보존한다. 기록은 정산 `GRANT_RESOURCES` 단계에서 골드·지갑 지급과 같은 작업 사본에 들어가므로 함께 저장·롤백되고, 이미 있는 사실은 덮어쓰지 않아 단계 재시도·중복 수령에도 한 번만 남는다. 진행 중 탐험·자동 작업·정산 수령·재개는 잠금 검사를 받지 않고 새 시작(수동·연습·자동)만 `DUNGEON_LOCKED`로 막는다. 롤백 시 구 코드는 알 수 없는 필드를 그대로 통과시키므로(`SupportValidatePayload`는 미지 필드를 거부하지 않음) 구 코드가 저장해도 `dungeonProgress`는 보존되고, 구 코드 동안에는 잠금이 적용되지 않는다(그 사이 깬 보스는 기록되지 않음).
+**던전 순차 개방 `Resources.dungeonProgress`(2026-10-11)**: 저장하는 것은 "어느 던전의 MAIN 보스를 기준 기여도 이상으로 처치하고 정상 탈출했는가"라는 사실뿐이며, 열린 던전 목록은 저장하지 않고 카탈로그 순서와 이 사실로 매번 계산한다(`DungeonUnlockPolicyLogic`). Resources 스키마 버전(4)은 올리지 않는다. 마이그레이션은 필드가 없을 때만 빈 맵 `{schemaVersion:1,bossClears:{schemaVersion:1}}`을 채우고 다른 필드·영수증·`dataVersion` 외 값은 건드리지 않는다. 기존 계정도 첫 던전부터 시작하며(과거 기록 소급 없음) 재실행해도 변경이 없다. 값이 표가 아니거나 미래 버전이면 로드를 거부하고 원본을 보존한다. 기록은 정산 `GRANT_RESOURCES` 단계에서 골드·지갑 지급과 같은 작업 사본에 들어가므로 함께 저장·롤백되고, 이미 있는 사실은 덮어쓰지 않아 단계 재시도·중복 수령에도 한 번만 남는다. 진행 중 탐험·자동 작업·정산 수령·재개는 잠금 검사를 받지 않고 새 시작(수동·연습·자동)만 `DUNGEON_LOCKED`로 막는다. 일반 던전의 새 자동탐험은 같은 사실에서 그 던전 자체의 기록을 추가로 요구한다(`AUTO_CLEAR_REQUIRED`, 2026-10-18). 이 조건은 저장 형식을 바꾸지 않고 기존 기록을 읽기만 하므로, 이전에 기록된 클리어는 그대로 자동탐험 자격이 된다. 롤백 시 구 코드는 알 수 없는 필드를 그대로 통과시키므로(`SupportValidatePayload`는 미지 필드를 거부하지 않음) 구 코드가 저장해도 `dungeonProgress`는 보존되고, 구 코드 동안에는 잠금이 적용되지 않는다(그 사이 깬 보스는 기록되지 않음).
 
-**선택형 업적과 첫 탐험(2026-09-17, 2026-10-02 고정 보상으로 개편)**: `ObjectiveDefinitionData`의 선택 열은 `eligibilityKey`와 `rewardChoicesJson`이다. 현재 `ACH_FIRST_NORMAL_ESCAPE`(첫 탐험)는 `rewardChoicesJson=[]`, `rewardJson={"items":{"skill_stone.skill_monster_mon_lava_fire_stone_ball":1,"gold":1000,"expedition_token":100,"promotion_speed_ticket_free":1}}`인 고정 보상이며(즉시완료권 `promotion_speed_ticket_free`는 2026-10-10 추가, 이미 수령한 계정에 소급 지급하지 않음) 자격은 결과와 무관한 첫 STANDARD 정산에서 저장한다. 고정 보상 수령 시 `rewardClaims.firstNormalEscapeSkillId`에는 지급한 스킬석의 skillId를 기록한다. 첫 탐험 자격은 공통 정산에서 `Resources.objectiveEligibility.FIRST_NORMAL_ESCAPE=true`로 저장하며, `ACH_FIRST_NORMAL_ESCAPE`는 이를 같은 계정의 일회성 업적으로 투영한다. 기존 `pendingRewards.firstNormalEscape=PENDING`은 미수령 자격으로, `rewardClaims.FIRST_NORMAL_ESCAPE=true`는 기수령 증거로 인정한다. 수령 시 Inventory의 선택 스킬석, AchievementProgress의 CLAIMED/selectedChoiceId, Resources의 자격 제거·기존 수령 flag/선택 ID를 하나의 UoW로 저장한다. 새로운 영구 저장 key는 만들지 않는다. 수령 기록을 다시 여는 경로는 운영자 계정 초기화 하나뿐이다: PROGRESS·CURRENCY·INVENTORY·ROSTER 범위를 모두 초기화할 때만 Resources의 수령 기록·자격을 함께 지운다(2026-10-10 Maker 전용 `tutorialreset` 명령은 폐기했다).
+**선택형 업적과 첫 탐험(2026-09-17, 2026-10-02 고정 보상으로 개편)**: `ObjectiveDefinitionData`의 선택 열은 `eligibilityKey`와 `rewardChoicesJson`이다. 현재 `ACH_FIRST_NORMAL_ESCAPE`(첫 탐험)는 `rewardChoicesJson=[]`, `rewardJson={"items":{"skill_stone.skill_monster_mon_lava_fire_stone_ball":1,"gold":1000,"expedition_token":100,"promotion_speed_ticket_free":1}}`인 고정 보상이며(즉시완료권 `promotion_speed_ticket_free`는 2026-10-10 추가, 이미 수령한 계정에 소급 지급하지 않음) 자격은 결과와 무관한 첫 STANDARD 정산에서 저장하며, 2026-10-16부터 첫 STANDARD 탐험을 던전 안에서 취소·포기해도 그 포기 저장에 함께 저장한다(튜토리얼 업적 전용, 이미 자격·수령 기록이 있으면 Resources를 쓰지 않음). 고정 보상 수령 시 `rewardClaims.firstNormalEscapeSkillId`에는 지급한 스킬석의 skillId를 기록한다. 첫 탐험 자격은 공통 정산에서 `Resources.objectiveEligibility.FIRST_NORMAL_ESCAPE=true`로 저장하며, `ACH_FIRST_NORMAL_ESCAPE`는 이를 같은 계정의 일회성 업적으로 투영한다. 기존 `pendingRewards.firstNormalEscape=PENDING`은 미수령 자격으로, `rewardClaims.FIRST_NORMAL_ESCAPE=true`는 기수령 증거로 인정한다. 수령 시 Inventory의 선택 스킬석, AchievementProgress의 CLAIMED/selectedChoiceId, Resources의 자격 제거·기존 수령 flag/선택 ID를 하나의 UoW로 저장한다. 새로운 영구 저장 key는 만들지 않는다. 수령 기록을 다시 여는 경로는 운영자 계정 초기화 하나뿐이다: PROGRESS·CURRENCY·INVENTORY·ROSTER 범위를 모두 초기화할 때만 Resources의 수령 기록·자격을 함께 지운다(2026-10-10 Maker 전용 `tutorialreset` 명령은 폐기했다).
 
 
 ### 메이플노트 클래식 무기 원본 카탈로그 (2026-09-09)
@@ -688,7 +696,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ### 문의 직접 알림 (2026-09-21)
 
-문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부, 운영자 Discord 알림, 통합 기록의 개발자 관리 서버 보관을 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic은 서버 전용 `config.webhook`으로 알림 채널에 문의 내용만 발송하며 진단 로그는 포함하지 않는다. 첨부에 동의한 noticeVersion=7 저장 문의의 통합 기록은 `SupportInquiryArchiveStorageLogic`이 접수 당시 자료만 고정한 format1 본문으로 LiveOps HTTPS 수집기에 자동 보관한다. 기존 v7 inline/blob 저장본도 같은 조건으로 재발견하며 v5/v6는 자동 보관 동의로 추정하지 않고 원본 읽기·수동 내보내기를 유지한다. 운영자의 명시적 수동 내보내기도 계속 제공한다.
+문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부, 운영자 Discord 알림, 통합 기록의 개발자 관리 서버 보관을 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic은 서버 전용 `config.webhook`으로 알림 채널에 문의 내용을 발송하며 전체 진단 로그는 포함하지 않는다. 접속 장애는 같은 알림 채널로 오류 번호·프로필 코드·시각·초기화 단계 등 제한된 진단 요약을 별도 전송한다. 첨부에 동의한 noticeVersion=7 저장 문의의 통합 기록은 `SupportInquiryArchiveStorageLogic`이 접수 당시 자료만 고정한 format1 본문으로 LiveOps HTTPS 수집기에 자동 보관한다. 기존 v7 inline/blob 저장본도 같은 조건으로 재발견하며 v5/v6는 자동 보관 동의로 추정하지 않고 원본 읽기·수동 내보내기를 유지한다. 운영자의 명시적 수동 내보내기도 계속 제공한다.
 
 경로 분리: `config.webhook`은 Discord 문의 알림 전용이고, 통합 기록은 LiveOps HTTPS 설정으로 Oracle에 보관한다. 신규 내보내기에 `exportWebhook`·Discord 봇·로그 채널은 사용하지 않는다. PC 다운로드 토큰은 ingest·분석 반출 토큰과 분리한다.
 

@@ -7,25 +7,133 @@ script DamageNumberPresenterLogic extends Logic
 	property table ActiveVisuals = {}
 	property boolean TraceEnabled = false
 	property table VisualPresets = {}
+	property table VisualPools = {}
+	property table VisualEntries = {}
+	property integer MaxIdlePerParent = 64
+
+	@ExecSpace("ClientOnly")
+	method table AcquireVisual(Entity template, Entity parent, string resourceKey, string name)
+		-- Pool by owner, template and digit art; cached digits never switch to another texture.
+		if not isvalid(template) or not isvalid(parent) then return nil end
+		local pool = self.VisualPools[parent.Id]
+		if pool ~= nil and pool.parent ~= parent then self:ClearPool(pool) pool = nil end
+		if pool == nil then
+			pool = { parent = parent, parentId = parent.Id, idle = {}, closed = false }
+			self.VisualPools[parent.Id] = pool
+		end
+		local key = template.Id .. ":" .. resourceKey
+		local entry = nil
+		for index = #pool.idle, 1, -1 do
+			local candidate = pool.idle[index]
+			if not isvalid(candidate.entity) or not isvalid(candidate.template) then
+				table.remove(pool.idle, index)
+				self:DisposeVisual(candidate)
+			elseif candidate.key == key and candidate.template == template then
+				entry = table.remove(pool.idle, index)
+				break
+			end
+		end
+		local reused = entry ~= nil
+		if entry == nil then
+			local entity = _SpawnService:SpawnByEntity(template, name, Vector3(0, 0, 0), parent, false)
+			if not isvalid(entity) then return nil end
+			if pool.closed or self.VisualPools[pool.parentId] ~= pool or not isvalid(parent)
+				or entity.UITransformComponent == nil
+				or (resourceKey == "" and entity.TextGUIRendererComponent == nil)
+				or (resourceKey ~= "" and entity.SpriteGUIRendererComponent == nil) then
+				_EntityService:Destroy(entity)
+				return nil
+			end
+			entry = { entity = entity, id = entity.Id, pool = pool, template = template, key = key, generation = 0 }
+			self.VisualEntries[entry.id] = entry
+		end
+		entry.generation += 1
+		entry.active = true
+		self.ActiveVisuals[entry.id] = entry.entity
+		entry.entity.Enable = false
+		if self.TraceEnabled then log("[VRF] DAMAGE_POOL_ACQUIRE reused=" .. tostring(reused) .. " idle=" .. tostring(#pool.idle)) end
+		return entry
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsCurrentVisual(table entry, integer generation)
+		-- Each animation owns one checkout; late native callbacks cannot update a later reuse.
+		return entry.active == true and entry.generation == generation and not entry.pool.closed
+			and self.VisualEntries[entry.id] == entry and isvalid(entry.entity) and isvalid(entry.pool.parent)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StopVisual(table entry)
+		-- Invalidate ownership before destroying the tween, including synchronous end callbacks.
+		entry.active = false
+		entry.generation += 1
+		self.ActiveVisuals[entry.id] = nil
+		self.VisualPresets[entry.id] = nil
+		entry.motion = nil
+		local tween = entry.tween
+		entry.tween = nil
+		if tween ~= nil then tween:Destroy() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DisposeVisual(table entry)
+		-- Final disposal is used for owner teardown, invalid entries and bounded idle eviction.
+		if self.VisualEntries[entry.id] ~= entry then return end
+		self:StopVisual(entry)
+		self.VisualEntries[entry.id] = nil
+		if isvalid(entry.entity) then _EntityService:Destroy(entry.entity) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReturnVisual(table entry, integer generation)
+		-- Keep recent finished visuals; the idle limit never suppresses concurrent damage or healing.
+		if entry.active ~= true or entry.generation ~= generation then return end
+		self:StopVisual(entry)
+		local pool = entry.pool
+		if not isvalid(pool.parent) then self:ClearPool(pool) return end
+		local limit = math.max(0, self.MaxIdlePerParent)
+		if pool.closed or not isvalid(pool.parent) or not isvalid(entry.entity)
+			or not isvalid(entry.template) or limit == 0 then
+			self:DisposeVisual(entry)
+			return
+		end
+		entry.entity.Enable = false
+		while #pool.idle >= limit do self:DisposeVisual(table.remove(pool.idle, 1)) end
+		table.insert(pool.idle, entry)
+		if self.TraceEnabled then log("DE-DAMAGE VISUAL_END name=" .. entry.entity.Name .. " pooled=true") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearPool(table pool)
+		-- Close before native disposal so a pending spawn cannot repopulate an exited board or HUD.
+		pool.closed = true
+		if self.VisualPools[pool.parentId] == pool then self.VisualPools[pool.parentId] = nil end
+		local removed = {}
+		for _, entry in pairs(self.VisualEntries) do
+			if entry.pool == pool then table.insert(removed, entry) end
+		end
+		pool.idle = {}
+		for _, entry in ipairs(removed) do self:DisposeVisual(entry) end
+		if self.TraceEnabled then log("[VRF] DAMAGE_POOL_CLEAR count=" .. tostring(#removed)) end
+	end
 
 	@ExecSpace("ClientOnly")
 	method void ReleaseVisual(Entity entity)
-		-- Remove the transient from its owner ledger when its animation ends or is cancelled.
+		-- Return an owned visual once; completion callbacks additionally check their generation.
 		if not isvalid(entity) then return end
-		self.ActiveVisuals[entity.Id] = nil
-		self.VisualPresets[entity.Id] = nil
-		if self.TraceEnabled then log("DE-DAMAGE VISUAL_END name=" .. entity.Name) end
-		_EntityService:Destroy(entity)
+		local entry = self.VisualEntries[entity.Id]
+		if entry ~= nil then self:ReturnVisual(entry, entry.generation) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CancelParent(Entity parent)
-		-- Board exit removes numbers immediately, including numbers from lethal hits.
+		-- Existing board, showcase and party-HUD exit paths release active and idle objects together.
+		if parent == nil then return end
 		local removed = {}
-		for _, entity in pairs(self.ActiveVisuals) do
-			if isvalid(entity) and entity.Parent == parent then table.insert(removed, entity) end
+		for _, pool in pairs(self.VisualPools) do
+			if pool.parent == parent then table.insert(removed, pool) end
 		end
-		for _, entity in ipairs(removed) do self:ReleaseVisual(entity) end
+		for _, pool in ipairs(removed) do self:ClearPool(pool) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -39,6 +147,8 @@ script DamageNumberPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- Preserve the digit preload; all entity pools start empty and grow on demand.
+		log("[VRF] DAMAGE_POOL_READY idleLimit=" .. tostring(self.MaxIdlePerParent) .. " tweenPerVisual=1")
 		if not self:EnsureCatalog() then log_error("DE-PRESENTATION DAMAGE_DIGIT_CATALOG_INVALID") return end
 		local ruids = {}
 		for _, style in ipairs({ "NORMAL", "CRITICAL" }) do
@@ -88,39 +198,54 @@ script DamageNumberPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void DestroyCreated(table created)
-		for _, entity in ipairs(created or {}) do
-			self:ReleaseVisual(entity)
+	method void ReturnCreated(table created)
+		-- A failed multi-digit spawn only returns checkouts still owned by that specific hit.
+		for _, owned in ipairs(created or {}) do
+			self:ReturnVisual(owned.entry, owned.generation)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Animate(Entity clone, Vector2 from, Vector2 destination,
+	method boolean Animate(table entry, Vector2 from, Vector2 destination,
 		number startScale, number endScale, number duration)
-		-- Retain the original rise/scale/fade curves for numeric and text outcomes.
-		self.ActiveVisuals[clone.Id] = clone
+		-- One clock drives the original native QuadEaseOut motion and QuadEaseIn scale/fade.
+		local clone, generation = entry.entity, entry.generation
+		if not self:IsCurrentVisual(entry, generation) then self:ReturnVisual(entry, generation) return false end
 		local textRenderer = clone.TextGUIRendererComponent
 		local textColor = textRenderer ~= nil and textRenderer.FontColor or Color.white
 		local preset = self.VisualPresets[clone.Id] or {scaleX=1,scaleY=1,rotation=0}
-		clone.UITransformComponent.UIScale = Vector3(startScale*preset.scaleX,startScale*preset.scaleY,1)
+		entry.motion = { from = from, destination = destination, textRenderer = textRenderer, textColor = textColor,
+			startScale = Vector3(startScale*preset.scaleX,startScale*preset.scaleY,1),
+			endScale = Vector3(endScale*preset.scaleX,endScale*preset.scaleY,1) }
 		clone.UITransformComponent.UIRotation = Vector3(0,0,preset.rotation)
-		local move = _TweenLogic:PlayTween(from, destination, duration, EaseType.QuadEaseOut,
-			function(value) if isvalid(clone) then clone.UITransformComponent.anchoredPosition = value end end)
-		local scale = _TweenLogic:PlayTween(Vector3(startScale*preset.scaleX, startScale*preset.scaleY, 1), Vector3(endScale*preset.scaleX, endScale*preset.scaleY, 1),
-			duration, EaseType.QuadEaseIn,
-			function(value) if isvalid(clone) then clone.UITransformComponent.UIScale = value end end)
-		local fade = _TweenLogic:PlayTween(1, 0, duration, EaseType.QuadEaseIn,
-			function(value)
-				if not isvalid(clone) then return end
-				if textRenderer ~= nil then textRenderer.FontColor = Color(textColor.r, textColor.g, textColor.b, value)
-				else clone.SpriteGUIRendererComponent.Color = Color(1, 1, 1, value) end
-			end)
-		move.AutoDestroy = true
-		scale.AutoDestroy = true
-		fade.AutoDestroy = true
-		fade:SetOnEndCallback(function() self:ReleaseVisual(clone) end)
+		self:ApplyAnimation(entry, generation, 0)
+		local tween = _TweenLogic:MakeTween(0, 1, duration, EaseType.Linear,
+			function(progress) self:ApplyAnimation(entry, generation, progress) end)
+		if tween == nil then self:ReturnVisual(entry, generation) return false end
+		if not self:IsCurrentVisual(entry, generation) then tween:Destroy() self:ReturnVisual(entry, generation) return false end
+		entry.tween = tween
+		tween.AutoDestroy = false
+		tween:SetOnEndCallback(function()
+			self:ReturnVisual(entry, generation)
+		end)
+		clone.Enable = true
+		tween:Play()
+		return true
 	end
 
+	@ExecSpace("ClientOnly")
+	method void ApplyAnimation(table entry, integer generation, number progress)
+		-- Use the same native easing and vector interpolation for every sampled frame.
+		if not self:IsCurrentVisual(entry, generation) then self:ReturnVisual(entry, generation) return end
+		local motion, clone = entry.motion, entry.entity
+		local move = _TweenLogic:Ease(0, 1, 1, EaseType.QuadEaseOut, progress)
+		local fade = _TweenLogic:Ease(0, 1, 1, EaseType.QuadEaseIn, progress)
+		clone.UITransformComponent.anchoredPosition = Vector2.Lerp(motion.from, motion.destination, move)
+		clone.UITransformComponent.UIScale = Vector3.Lerp(motion.startScale, motion.endScale, fade)
+		local color = motion.textColor
+		if motion.textRenderer ~= nil then motion.textRenderer.FontColor = Color(color.r, color.g, color.b, 1 - fade)
+		else clone.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1 - fade) end
+	end
 
 	@ExecSpace("ClientOnly")
 	method boolean PlayAt(Entity target, Entity template, Entity parent, table cue)
@@ -151,20 +276,18 @@ script DamageNumberPresenterLogic extends Logic
 		local cursorX = -totalWidth / 2
 		local created = {}
 		for index, resource in ipairs(resources) do
-			local clone = _SpawnService:SpawnByEntity(template, "DamageNumber" .. tostring(self.Sequence) .. "_" .. tostring(index),
-				Vector3(0, 0, 0), parent, false)
-			if not isvalid(clone) or clone.UITransformComponent == nil or clone.SpriteGUIRendererComponent == nil then
-				if isvalid(clone) then _EntityService:Destroy(clone) end
-				self:DestroyCreated(created)
+			local entry = self:AcquireVisual(template, parent, resource.ruid, "DamageNumber" .. tostring(self.Sequence) .. "_" .. tostring(index))
+			if entry == nil then
+				self:ReturnCreated(created)
 				return false
 			end
-			table.insert(created, clone)
+			local clone, generation = entry.entity, entry.generation
+			table.insert(created, { entry = entry, generation = generation })
 			local offset = (cursorX+resource.width/2)*preset.scaleX
 			local angle = math.rad(preset.rotation)
 			local position = center+Vector2(offset*math.cos(angle),offset*math.sin(angle))
 			self.VisualPresets[clone.Id] = preset
 			local startScale = self:Rule("DAMAGE_TEXT_START_SCALE")
-			clone.Enable = true
 			clone.UITransformComponent.Enable = true
 			clone.UITransformComponent.AnchorsMin = Vector2(0.5, 0.5)
 			clone.UITransformComponent.AnchorsMax = Vector2(0.5, 0.5)
@@ -177,11 +300,16 @@ script DamageNumberPresenterLogic extends Logic
 			clone.UITransformComponent.RectSize = Vector2(resource.width, resource.height)
 			clone.UITransformComponent.anchoredPosition = position
 			clone.UITransformComponent.UIScale = Vector3(startScale, startScale, 1)
-			clone.SpriteGUIRendererComponent.ImageRUID = DataRef(resource.ruid)
+			local image = clone.SpriteGUIRendererComponent.ImageRUID
+			if image == nil or image.DataId ~= resource.ruid then clone.SpriteGUIRendererComponent.ImageRUID = DataRef(resource.ruid) end
+			if not self:IsCurrentVisual(entry, generation) then self:ReturnCreated(created) return false end
 			clone.SpriteGUIRendererComponent.Color = Color.white
 			_UILogic:SetSiblingIndex(clone.UITransformComponent, 1000000)
-			self:Animate(clone, position, position + Vector2(spreadX * 0.75, self:Rule("DAMAGE_TEXT_RISE")),
-				startScale, self:Rule("DAMAGE_TEXT_END_SCALE"), math.max(0.01, self:Rule("DAMAGE_TEXT_SECONDS")))
+			if not self:Animate(entry, position, position + Vector2(spreadX * 0.75, self:Rule("DAMAGE_TEXT_RISE")),
+				startScale, self:Rule("DAMAGE_TEXT_END_SCALE"), math.max(0.01, self:Rule("DAMAGE_TEXT_SECONDS"))) then
+				self:ReturnCreated(created)
+				return false
+			end
 			cursorX += resource.width + gap
 		end
 		if self.TraceEnabled then log("DE-DAMAGE VISUAL_BEGIN outcome=" .. style .. " amount=" .. text .. " digits=" .. tostring(#created)) end
@@ -224,12 +352,9 @@ script DamageNumberPresenterLogic extends Logic
 		-- Carry the target's visual preset through the shared rise/scale/fade animation.
 		if not isvalid(template) or not isvalid(parent) then return false end
 		self.Sequence += 1
-		local clone = _SpawnService:SpawnByEntity(template, "DamageOutcome" .. tostring(self.Sequence), Vector3(0, 0, 0), parent, false)
-		if not isvalid(clone) or clone.TextGUIRendererComponent == nil then
-			if isvalid(clone) then self:ReleaseVisual(clone) end
-			return false
-		end
-		clone.Enable = true
+		local entry = self:AcquireVisual(template, parent, "", "DamageOutcome" .. tostring(self.Sequence))
+		if entry == nil then return false end
+		local clone, generation = entry.entity, entry.generation
 		self.VisualPresets[clone.Id] = preset
 		local transform = clone.UITransformComponent
 		transform.AnchorsMin, transform.AnchorsMax = Vector2(0.5, 0.5), Vector2(0.5, 0.5)
@@ -245,10 +370,19 @@ script DamageNumberPresenterLogic extends Logic
 		renderer.VerticalAlignment = TextVerticalAlignmentOption.Middle
 		renderer.OutlineColor, renderer.OutlineWidth = Color(0.15, 0.08, 0.25, 1), 0.2
 		if clone.SpriteGUIRendererComponent ~= nil then clone.SpriteGUIRendererComponent.Enable = false end
+		if not self:IsCurrentVisual(entry, generation) then self:ReturnVisual(entry, generation) return false end
 		_UILogic:SetSiblingIndex(transform, 1000000)
-		self:Animate(clone, position, position + Vector2(0, self:Rule("DAMAGE_TEXT_RISE")),
-			self:Rule("DAMAGE_TEXT_START_SCALE"), self:Rule("DAMAGE_TEXT_END_SCALE"), self:Rule("DAMAGE_TEXT_SECONDS"))
+		if not self:Animate(entry, position, position + Vector2(0, self:Rule("DAMAGE_TEXT_RISE")),
+			self:Rule("DAMAGE_TEXT_START_SCALE"), self:Rule("DAMAGE_TEXT_END_SCALE"), self:Rule("DAMAGE_TEXT_SECONDS")) then return false end
 		if self.TraceEnabled then log("DE-DAMAGE VISUAL_BEGIN outcome=" .. label) end
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- EndPlay also covers owners destroyed without their ordinary screen-close callback.
+		local pools = {}
+		for _, pool in pairs(self.VisualPools) do table.insert(pools, pool) end
+		for _, pool in ipairs(pools) do self:ClearPool(pool) end
 	end
 end

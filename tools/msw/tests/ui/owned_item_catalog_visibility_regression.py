@@ -372,10 +372,14 @@ class MaintenanceBrowseSelection(unittest.TestCase):
             for _,name in ipairs({'Avatar','Name','Info','AbilityRating','Radar','Detail'}) do
                 controls['Gallery/Quick/'..name]={Enable=true,TextGUIRendererComponent={Text='old'},ButtonComponent={Enable=true}}
             end
+            -- The running-promotion countdown (2026-10-16) hides with the selection and stops ticking.
+            controls['Gallery/Quick/Promotion']={Enable=true}
             local layout=_MaintenanceDetailLayoutLogic
+            layout._T={promotionRunning=true}; layout.Mode='GALLERY'
             layout.Control=function(_,path)return controls[path]end
             layout:SetQuickContentVisible(false)
             assert(root.Enable and root.CanvasGroupComponent.GroupAlpha==1 and root.SpriteGUIRendererComponent.Enable)
+            assert(not controls['Gallery/Quick/Promotion'].Enable and layout._T.promotionRunning==false)
             assert(not controls['Gallery/Quick/Avatar'].Enable and not controls['Gallery/Quick/Radar'].Enable)
             assert(not controls['Gallery/Quick/Detail'].ButtonComponent.Enable and controls['Gallery/Quick/Name'].TextGUIRendererComponent.Text=='')
             layout:SetQuickContentVisible(true)

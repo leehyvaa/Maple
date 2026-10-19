@@ -96,6 +96,26 @@ script PersistenceUnitOfWorkLogic extends Logic
 			self:Rollback(unitOfWork)
 			return { ok = false, code = "PERSISTENCE_RECEIPT_CONFLICT", mutated = false, changedEntries = changed }
 		end
+		local archiveWrites = commitOptions.archiveWrites
+		if archiveWrites ~= nil and #archiveWrites > 0 then
+			-- Archive pages ride only in the same transaction as the domain that names them, never deferred.
+			if commitOptions.paidReceipt ~= nil or commitOptions.operatorReceipt ~= nil or forceSave
+				or commitOptions.deferExploration == true or #(commitOptions.deferKeys or {}) > 0 or #changed == 0 then
+				self:Rollback(unitOfWork)
+				return { ok = false, code = "PERSISTENCE_ARCHIVE_COMMIT_INVALID", mutated = false, changedEntries = changed }
+			end
+			local archiveKeys = {}
+			for _, entry in ipairs(changed) do table.insert(archiveKeys, entry.domainKey) end
+			unitOfWork.manager:MarkDomainsDirty(archiveKeys)
+			local archived = unitOfWork.manager:SaveDomainsWithArchiveAndWait(archiveKeys, reason, archiveWrites)
+			pcall(function() _LiveOpsObservationLogic:ObserveCommit(unitOfWork,reason,archived) end)
+			pcall(function() _LiveOpsAnalyticsLogic:ObserveCommit(unitOfWork,reason,archived) end)
+			if not archived then
+				self:Rollback(unitOfWork)
+				return { ok = false, code = "SAVE_FAILED", mutated = false, changedEntries = changed }
+			end
+			return { ok = true, code = "OK", mutated = true, changedEntries = changed }
+		end
 		local source = (#changed > 0 or not forceSave) and changed or unitOfWork.entries
 		local keys = {}
 		local seen = {}

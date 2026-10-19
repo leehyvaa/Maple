@@ -7,7 +7,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 		-- how a party, node, cargo or environment row is narrowed, and what a rival marker may reveal.
 		-- These are pure functions of the payload, so the exploration projection policy calls this class
 		-- directly instead of receiving the run-state component as a projector handle.
-		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH PLAYER_RUN_STATE_CLIENT_PROJECTION_READY") end
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("[VRF] DE-ARCH PLAYER_RUN_STATE_CLIENT_PROJECTION_READY graphCache=EXACT_INPUT") end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -157,6 +157,8 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			detectionState = encounter.detectionState or "MUTUAL",
 			presentationMode = encounter.presentationMode or "APPROACH_CHOICE",
 			retreatAvailable = encounter.retreatAvailable == true,
+			-- Encounters prepared before this field existed keep offering cooperation.
+			cooperationAvailable = encounter.cooperationAvailable ~= false,
 			exactPowerVisible = encounter.exactPowerVisible == true,
 			equipmentSummaryVisible = encounter.equipmentSummaryVisible == true
 		}
@@ -229,6 +231,9 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			ambushSenseBonus = (party.nodeId or "") ~= "" and (party.ambushNodeId == party.nodeId
 				or (party.ambushNodeId == nil and party.ambushBuff == true))
 				and _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AMBUSH_SENSE_FLAT") or 0,
+			-- The stance itself, independent of the sense rule: the map marker fades while it holds (2026-10-18).
+			ambushing = (party.nodeId or "") ~= "" and (party.ambushNodeId == party.nodeId
+				or (party.ambushNodeId == nil and party.ambushBuff == true)),
 			state = party.state or "ACTIVE", supply = party.supply or supplyDefault,
 			maxSupply = party.maxSupply or supplyDefault,
 			mobility = party.mobility or 0,
@@ -249,6 +254,8 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			hpPercent = hpSummary.averageMemberHpPercent, averageMemberHpPercent = hpSummary.averageMemberHpPercent,
 			memberHpSummary = hpSummary.members, memberHud = memberHud,
 			exhaustionCount = party.exhaustionCount or 0,
+			-- Display-only: lets the client start the rout blackout with the press of the routing move (2026-10-18).
+			exhaustionRoutCount = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EXHAUSTION_FORCE_ROUT_THRESHOLD"),
 			allianceId = party.allianceId or "", visionRadius = party.visionRadius
 				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLIENT_DEFAULT_VISION_RADIUS"),
 			pendingActivity = self:ProjectClientPendingActivity(party.pendingActivity, manual, party),
@@ -581,10 +588,12 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 					maximum = math.max(1, math.floor(maximum))
 					current = math.floor(maximum * math.max(0, math.min(10000, hpRow.hpBp or 0)) / 10000)
 				end
+				-- The HP bar hatches the part above this ceiling, which an injured member cannot heal back.
 				table.insert(rows, {memberIndex=memberIndex,
 					displayName=type(snapshot)=="table" and (snapshot.displayName or snapshot.baseName or snapshot.name or "") or "",
 					hpBp=math.floor(hpRow.hpBp or 0), hpPercent=hpRow.hpPercent or 0,
 					currentHp=current, maxHp=maximum,
+					healCapBp=_ExplorationPartyHpDomainLogic:GetInjuryHealCapBp(injurySeverity),
 					injurySeverity=injurySeverity, appearance=appearance, statusRefs=statusRefs})
 			end
 		end
@@ -665,6 +674,12 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ProjectClientManual(table manual)
+		-- Keep the standalone projection contract for callers without a player-owned cache.
+		return self:ProjectClientManualWithGraphCache(manual, nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientManualWithGraphCache(table manual, table graphCache)
 		-- Produces the reconnect-safe fog-of-war view while the component retains persistence ownership.
 		if manual == nil then
 			return nil
@@ -675,7 +690,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 		-- Share knowledge only within this response; later moves and reveals always build a fresh set.
 		local visitedNodes = self:BuildClientVisitedNodeSet(playerParty)
 		local parties = self:BuildClientPartyProjection(manual, sourceParties, playerPartyId, playerParty, visitedNodes)
-		local graphProjection = self:BuildClientGraphProjection(manual, playerParty, visitedNodes)
+		local graphProjection = self:BuildClientGraphProjectionWithCache(manual, playerParty, visitedNodes, graphCache)
 		local clientPartyOrder = {}
 		for _, partyId in ipairs(manual.partyOrder or {}) do
 			if parties[partyId] ~= nil then
@@ -753,22 +768,128 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildClientGraphProjection(table manual, table playerParty, table visitedNodes)
-		-- Projects the visible graph with this support's visibility sets.
+		-- Standalone callers receive a fresh graph; player-owned responses can reuse immutable branches.
+		return self:BuildClientGraphProjectionWithCache(manual, playerParty, visitedNodes, nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean GraphInputEquals(table left, table right)
+		-- Compare exact detached inputs, including in-place edits; no hash collisions or version assumptions.
+		local function equal(a, b)
+			if a == b then return true end
+			if a == nil or b == nil then return false end
+			for key, value in pairs(a) do
+				local other = b[key]
+				if type(value) == "table" then
+					if type(other) ~= "table" or not equal(value, other) then return false end
+				elseif value ~= other then return false end
+			end
+			for key, _ in pairs(b) do if a[key] == nil then return false end end
+			return true
+		end
+		return equal(left, right)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientGraphProjectionWithCache(table manual, table playerParty, table visitedNodes, table cache)
+		-- Cache topology only by exact graph/disclosure inputs. Re-evaluate dynamic node state every response.
 		local graph = manual.graph or {}
 		local visitedNodes = visitedNodes or self:BuildClientVisitedNodeSet(playerParty)
-		local visibleNodes = self:BuildClientVisibleNodeSet(manual, playerParty, visitedNodes)
-		local presentationNodes = graph.presentationNodes or {}
-		local presentationEdges = graph.presentationEdges or {}
-		local clientNodeOrder = {}
-		local clientActiveNodes = { schemaVersion = 1 }
-		local clientAdjacency = { schemaVersion = 1 }
-		local clientPresentationNodes = {}
-		local nodeLayout = { schemaVersion = 1 }
+		local graphHit = cache ~= nil and self:GraphInputEquals(graph, cache.sourceGraph)
+		local knowledgeHit = cache ~= nil and self:GraphInputEquals(visitedNodes, cache.visitedNodes)
+		local topologyHit = cache ~= nil and cache.topology ~= nil and graphHit and knowledgeHit
+		local topology = nil
+		if topologyHit then
+			topology = cache.topology
+		else
+			local visibleNodes = self:BuildClientVisibleNodeSet(manual, playerParty, visitedNodes)
+			topology = self:BuildClientGraphTopology(graph, visitedNodes, visibleNodes)
+		end
+		local previousLayout = cache ~= nil and cache.graph ~= nil and cache.graph.nodeLayout or nil
+		local reuseLayout = topologyHit and previousLayout ~= nil
+		local nodeLayout = reuseLayout and previousLayout or { schemaVersion = 1 }
+		local function replaceNode(nodeId, row)
+			-- Copy-on-write keeps earlier response graphs unchanged when a node changes or disappears.
+			if reuseLayout then
+				local detached = {}
+				for key, value in pairs(nodeLayout) do detached[key] = value end
+				nodeLayout, reuseLayout = detached, false
+			end
+			nodeLayout[nodeId] = row
+		end
 		local playerNodeId = playerParty ~= nil and (playerParty.nodeId or "") or ""
 		local adjacentToPlayer = {}
 		for _, neighborId in ipairs(graph.adjacency ~= nil and (graph.adjacency[playerNodeId] or {}) or {}) do
 			adjacentToPlayer[neighborId] = true
 		end
+		for _, nodeId in ipairs(topology.nodeOrder) do
+			local previous = previousLayout ~= nil and previousLayout[nodeId] or nil
+			local source = _ExplorationRunQueryLogic:GetNodeForRun(manual, nodeId)
+			if source ~= nil then
+				local projectedType = visitedNodes[nodeId] == true and (source.nodeType or "UNKNOWN") or "UNKNOWN"
+				local projectedSite = visitedNodes[nodeId] == true and (source.resourceSiteKind or "NONE") or "NONE"
+				local randomSeat = source.eroded ~= true and _ExplorationRunQueryLogic:IsRandomNode(manual, nodeId)
+				local randomReady = false
+				if randomSeat then
+					-- Only the player's own live roll on its current node may surface the drawn role
+					-- (it drives the action buttons and choice popup); every other RANDOM seat stays RANDOM.
+					local ownRoll = nodeId == playerNodeId and playerParty ~= nil
+						and source.randomBase == true
+						and (_ExplorationRunQueryLogic:GetRandomNodeReveal(manual, nodeId) or {}).partyId == playerParty.partyId
+					if visitedNodes[nodeId] == true and not ownRoll then
+						projectedType = "RANDOM"
+						projectedSite = "NONE"
+					end
+					-- "!" marks a known RANDOM seat right next to the player that would fire on arrival now.
+					local known = visitedNodes[nodeId] == true or (playerParty ~= nil
+						and playerParty.discoveredNodeTypes ~= nil and playerParty.discoveredNodeTypes[nodeId] == "RANDOM")
+					if known and adjacentToPlayer[nodeId] == true then
+						randomReady = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(
+							manual, playerParty, nodeId).available == true
+					end
+				end
+				local randomNode = randomSeat and visitedNodes[nodeId] == true
+				local x, y = source.x or 0, source.y or 0
+				local order, key = source.presentationOrder or 0, source.presentationKey or nodeId
+				if previous ~= nil and previous.nodeId == nodeId and previous.nodeType == projectedType
+					and previous.resourceSiteKind == projectedSite and previous.randomNode == randomNode
+					and previous.randomReady == randomReady and previous.x == x and previous.y == y
+					and previous.presentationOrder == order and previous.presentationKey == key then
+					if not reuseLayout then nodeLayout[nodeId] = previous end
+				else
+					replaceNode(nodeId, { nodeId = nodeId, nodeType = projectedType, resourceSiteKind = projectedSite,
+						randomNode = randomNode, randomReady = randomReady, x = x, y = y,
+						presentationOrder = order, presentationKey = key })
+				end
+			elseif previous ~= nil then replaceNode(nodeId, nil) end
+		end
+		local projected = cache ~= nil and cache.graph or nil
+		if not topologyHit or projected == nil or projected.nodeLayout ~= nodeLayout then
+			projected = {}
+			for key, value in pairs(topology) do projected[key] = value end
+			projected.nodeLayout = nodeLayout
+		end
+		-- These branches are read-only until the response codec copies/encodes them; never mutate cached output.
+		if cache ~= nil then
+			-- Publish inputs and output together only after every node has projected successfully.
+			if not topologyHit then
+				-- Revealing another node must not copy the entire unchanged frozen graph again.
+				local sourceGraph = graphHit and cache.sourceGraph or _MasterDataValueLogic:CopyValue(graph)
+				local knowledge = knowledgeHit and cache.visitedNodes or _MasterDataValueLogic:CopyValue(visitedNodes)
+				cache.sourceGraph, cache.visitedNodes = sourceGraph, knowledge
+				cache.topology = topology
+			end
+			cache.graph = projected
+		end
+		return { graph = projected }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientGraphTopology(table graph, table visitedNodes, table visibleNodes)
+		-- Rebuild only when connectivity, authored presentation or the exact disclosure set changes.
+		local clientNodeOrder = {}
+		local clientActiveNodes = { schemaVersion = 1 }
+		local clientAdjacency = { schemaVersion = 1 }
 		for _, nodeId in ipairs(graph.nodeOrder or {}) do
 			if visibleNodes[nodeId] == true then
 				table.insert(clientNodeOrder, nodeId)
@@ -776,45 +897,13 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 				if visitedNodes[nodeId] == true then
 					clientAdjacency[nodeId] = {}
 					for _, neighborId in ipairs(graph.adjacency ~= nil and (graph.adjacency[nodeId] or {}) or {}) do
-						if visibleNodes[neighborId] == true then
-							table.insert(clientAdjacency[nodeId], neighborId)
-						end
+						if visibleNodes[neighborId] == true then table.insert(clientAdjacency[nodeId], neighborId) end
 					end
-				end
-				local source = _ExplorationRunQueryLogic:GetNodeForRun(manual, nodeId)
-				if source ~= nil then
-					local projectedType = visitedNodes[nodeId] == true and (source.nodeType or "UNKNOWN") or "UNKNOWN"
-					local projectedSite = visitedNodes[nodeId] == true and (source.resourceSiteKind or "NONE") or "NONE"
-					local randomSeat = source.eroded ~= true and _ExplorationRunQueryLogic:IsRandomNode(manual, nodeId)
-					local randomReady = false
-					if randomSeat then
-						-- Only the player's own live roll on its current node may surface the drawn role
-						-- (it drives the action buttons and choice popup); every other RANDOM seat stays RANDOM.
-						local ownRoll = nodeId == playerNodeId and playerParty ~= nil
-							and source.randomBase == true
-							and (_ExplorationRunQueryLogic:GetRandomNodeReveal(manual, nodeId) or {}).partyId == playerParty.partyId
-						if visitedNodes[nodeId] == true and not ownRoll then
-							projectedType = "RANDOM"
-							projectedSite = "NONE"
-						end
-						-- "!" marks a known RANDOM seat right next to the player that would fire on arrival now.
-						local known = visitedNodes[nodeId] == true or (playerParty ~= nil
-							and playerParty.discoveredNodeTypes ~= nil and playerParty.discoveredNodeTypes[nodeId] == "RANDOM")
-						if known and adjacentToPlayer[nodeId] == true then
-							randomReady = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(
-								manual, playerParty, nodeId).available == true
-						end
-					end
-					nodeLayout[nodeId] = { nodeId = nodeId,
-						nodeType = projectedType,
-						resourceSiteKind = projectedSite,
-						randomNode = randomSeat and visitedNodes[nodeId] == true,
-						randomReady = randomReady,
-						x = source.x or 0, y = source.y or 0, presentationOrder = source.presentationOrder or 0,
-						presentationKey = source.presentationKey or nodeId }
 				end
 			end
 		end
+		local clientPresentationNodes = {}
+		local presentationNodes = graph.presentationNodes or {}
 		for _, presentation in ipairs(presentationNodes or {}) do
 			if visibleNodes[presentation.nodeId] == true then
 				table.insert(clientPresentationNodes, { nodeId = presentation.nodeId,
@@ -833,6 +922,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			end
 		end
 		local clientPresentationEdges = {}
+		local presentationEdges = graph.presentationEdges or {}
 		for _, presentation in ipairs(presentationEdges or {}) do
 			if clientEdgeIds[presentation.edgeId] == true then
 				table.insert(clientPresentationEdges, { edgeId = presentation.edgeId,
@@ -841,13 +931,13 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 					presentationKey = presentation.presentationKey })
 			end
 		end
-		return { graph = { schemaVersion = graph.schemaVersion or 1, graphId = graph.graphId or "",
+		return { schemaVersion = graph.schemaVersion or 1, graphId = graph.graphId or "",
 			nodeCount = graph.nodeCount or 0,
 			bossNodeId = visibleNodes[graph.bossNodeId] == true and (graph.bossNodeId or "") or "",
 			hiddenBossNodeId = visibleNodes[graph.hiddenBossNodeId] == true and (graph.hiddenBossNodeId or "") or "",
-			nodeOrder = clientNodeOrder, nodeLayout = nodeLayout, activeNodes = clientActiveNodes,
+			nodeOrder = clientNodeOrder, activeNodes = clientActiveNodes,
 			adjacency = clientAdjacency, edgeOrder = clientEdgeOrder,
-			presentationNodes = clientPresentationNodes, presentationEdges = clientPresentationEdges } }
+			presentationNodes = clientPresentationNodes, presentationEdges = clientPresentationEdges }
 	end
 
 end

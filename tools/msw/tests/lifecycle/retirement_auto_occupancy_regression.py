@@ -3,6 +3,10 @@ Actual application/aggregate/domain/UoW methods execute against minimal payloads
 Native JSON/entity/catalog/clock/snapshot/atomic storage are explicit local ports.
 No retirement reward claim or engine bootstrap is simulated.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lifecycle_retention_test_support import install_lifecycle_retention
 from pathlib import Path
 import csv
 import hashlib
@@ -52,6 +56,7 @@ selections = {
 }
 for name, methods in selections.items():
     h.load_class(name, methods)
+install_lifecycle_retention(h)
 lua, g = h.lua, h.lua.globals()
 csv_inputs = []
 

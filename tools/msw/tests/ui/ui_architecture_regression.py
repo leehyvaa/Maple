@@ -160,7 +160,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
             _PresentationCopyCatalogLogic = { Text = function(self, key) return key end }
             _IllustratedLoadingLogic = { Complete = function() end }
             _HeadquartersExplorationEntryLogic = { ResetSession = function() end }
-            _UITransitionStatusLogic = { IsIdle = function() return true end }
+            _UITransitionStatusLogic = { IsIdle=function() return true end,IsSwapSettled=function() return true end }
             _ExpeditionMaintenanceInteractionSupportLogic = {
                 SupportCancelEquipmentConfirm = function() end
             }
@@ -507,6 +507,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
             }
             _BossStatusCardPresenterLogic = { ReleaseBindings = function() _test_boss_card_released = true end }
             _LowHealthVignettePresenterLogic = {Clear=function(_,reason) assert(reason=="END_PLAY"); _test_vignette_released=true end}
+            _SupplyBlackoutOverlayLogic = {Clear=function(_,reason) assert(reason=="END_PLAY"); _test_blackout_released=true end}
             """
         )
 
@@ -516,6 +517,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
         self.assertIsNone(self.lua.globals()._test_sink_last_handlers)
         self.assertTrue(self.lua.globals()._test_boss_card_released)
         self.assertTrue(self.lua.globals()._test_vignette_released)
+        self.assertTrue(self.lua.globals()._test_blackout_released)
         self.assertTrue(self.lua.globals()._test_hp_released)
 
 

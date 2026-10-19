@@ -1,6 +1,6 @@
 """NPC normalization preserves decisions before the shared command transaction.
 
-Executes authored strategy tick/forced survival/encounter overlay/hide decisions,
+Executes authored strategy tick/forced survival/encounter overlay/trace ambush decisions,
 NPC step/normalizer, command preconditions/copy/commit/trace/terminal dispatch.
 Reuses the data-backed graph fixture from the decision-cache regression.
 Ports isolate catalogs/native JSON, scheduler gauge admission, environment ticks,
@@ -24,7 +24,7 @@ def build_harness():
         'AutoExplorationDecisionLogic': {
             'GetForcedSurvivalTarget', 'BtForcedSurvival', 'BtMoveToward',
             'FindShelterRoute', 'GetCampRecoveryDecision', 'BtDefeatRecovery', 'ChooseAltarGoal',
-            'ChooseNextNode', 'BtPartyListOverlays', 'BtHideAndReapproach'},
+            'ChooseNextNode', 'BtPartyListOverlays', 'BtFootprintTactics'},
         'ExplorationRunQueryLogic': {
             'AreAdjacentForRun', 'IsAvailableMove', 'BuildAvailableMoves',
             'IsPlayerTerminalForSettlement', 'GetDiscoveryNodeType'},
@@ -97,13 +97,8 @@ def build_harness():
     _RivalEncounterPolicyLogic.PassesHuntWinGate=function() return true end
     _RivalEncounterPolicyLogic.EstimateLegalWin=function() return {winBp=10000} end
     _AutoExplorationDecisionLogic.BtOverlayPursuit=function() return nil end
-    _AutoExplorationDecisionLogic.BtIncidentalFarming=function() return nil end
-    _AutoExplorationDecisionLogic.BtMainStrategy=function(self,r,p,plan)
-        if r.testHide then
-            return self:BtHideAndReapproach(r,p,{mode='HIDE',recheckAfterTick=r.elapsedTicks+5})
-        end
-        return nil
-    end
+    _AutoExplorationDecisionLogic.BtRevisitReadyNode=function() return nil end
+    _AutoExplorationDecisionLogic.BtMainStrategy=function() return nil end
     local actualTick=_AutoExplorationDecisionLogic.TickStrategyPlan
     _AutoExplorationDecisionLogic.TickStrategyPlan=function(self,r,p)
         local d=actualTick(self,r,p)
@@ -163,7 +158,8 @@ class NpcCommandNormalizationRegression(unittest.TestCase):
         for kind, command, state, turn_delta in (
             ('CENTRAL', 'USE_CENTRAL_GATE', 'FINISHED_CENTRAL_GATE', 0),
             ('PORT', 'OPEN_REST_PORTS', 'FINISHED_PORT', 0),
-            ('EMERGENCY', 'EMERGENCY_ESCAPE', 'FINISHED_ESCAPE', 0),
+            # 2026-10-17: escape ports are single-use, so a spent port no longer yields EMERGENCY_ESCAPE
+            # (rejection and AI exclusion: injury_retire_port_plunder_regression.py).
             ('ROUT', 'ROUT', 'ROUTED', 1),
         ):
             for legacy in (False, True):
@@ -197,16 +193,23 @@ class NpcCommandNormalizationRegression(unittest.TestCase):
                 assert(r.turn==oldTurn, 'encounter reply must not become a new WAIT turn')
                 """)
 
-    def test_hide_strategy_dispatches_ambush(self):
+    def test_observed_trace_strategy_dispatches_ambush(self):
         h = build_harness()
         h.lua.execute("""
-        local r=npcRun('HIDE');r.testHide=true
+        local r=npcRun('HIDE')
         local p=r.parties.R
+        p.strategyPlan={strategyId='PARTY_HUNT'}
+        p.directive='PARTY_HUNT'
+        -- Isolate only observed evidence; the current tactic and ambush policy must select the command.
+        _AutoExplorationTacticsLogic.SelectLocalLead=function(_,run,party)
+            assert(party.partyId=='R')
+            return {sourceKey='observed-trace',nodeId=party.nodeId,recent=true,directionKnown=false}
+        end
         r.frozenNodeLayout[p.nodeId].nodeType='EMPTY'
         p.discoveredNodeTypes[p.nodeId]='EMPTY'
         local oldTurn=r.turn
         advanceNpc(r)
-        assert(r.selectedCommand=='AMBUSH' and r.selectedReason=='PARTY_HUNT_HIDE')
+        assert(r.selectedCommand=='AMBUSH' and r.selectedReason=='TRACE_AMBUSH_AMBUSH')
         assert(r.decisionTrace[1].command=='AMBUSH', 'hide recovery became WAIT')
         assert(r.parties.R.observedAmbush==true and r.turn==oldTurn+1)
         """)
@@ -230,7 +233,9 @@ class NpcCommandNormalizationRegression(unittest.TestCase):
         for _,command in ipairs({'REST','USE_NODE','WAIT','RESOLVE_BOSS_TICK'}) do
             p.autoStrategyState={currentObjectiveNodeId='N21'}
             local n=sim:SupportNormalizeNpcStrategyDecision(r,p,{command=command,argument='ignored'})
-            assert(n.command==(command=='REST' and 'USE_NODE' or command) and n.argument=='')
+            -- Stand-and-use node choices have no player button; they normalize to camping (2026-10-16).
+            local expected=(command=='REST' or command=='USE_NODE') and 'WAIT' or command
+            assert(n.command==expected and n.argument=='')
             assert(p.autoStrategyState.currentObjectiveNodeId=='')
         end
         for _,d in ipairs({{command='MOVE_PARTY',argument=p.nodeId},

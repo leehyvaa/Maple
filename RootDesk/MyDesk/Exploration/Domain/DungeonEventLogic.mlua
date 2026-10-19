@@ -891,8 +891,8 @@ script DungeonEventLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table RecoverPartyFully(table run, table party)
 		-- Cures current injuries and marks earlier injury facts healed, retaining defeat deduplication history.
-		local recovered = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party,
-			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"))
+		-- The only heal exempt from the injury recovery ceiling, because it cures the injury itself.
+		local recovered = _ExplorationPartyHpDomainLogic:ApplyPartyFullRecoveryHp(party)
 		if not recovered.ok then return recovered end
 		party.curedInjuryCharacterIds = party.curedInjuryCharacterIds or {}
 		local memberIds = {}

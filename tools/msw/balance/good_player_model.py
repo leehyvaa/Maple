@@ -1173,7 +1173,8 @@ def _unique_power(snapshot: CatalogSnapshot, promotion: int, member_count: int) 
 def _potential_gain(snapshot: CatalogSnapshot, potential: int) -> int:
     for row in snapshot.rows("PotentialGrowthData"):
         if int(row["minPotential"]) <= potential < int(row["maxPotentialExclusive"]):
-            return int(row["gain"])
+            # Promotion rolls minGain..gain; the planner uses the floored midpoint.
+            return (int(row.get("minGain") or row["gain"]) + int(row["gain"])) // 2
     return 0
 
 

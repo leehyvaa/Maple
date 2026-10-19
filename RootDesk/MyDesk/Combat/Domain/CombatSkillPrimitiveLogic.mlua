@@ -204,4 +204,17 @@ script CombatSkillPrimitiveLogic extends Logic
 	end
 
 
+	@ExecSpace("ServerOnly")
+	method void ApplyOrdinaryStatus(table source, table target, table op, table cues, integer tick)
+		-- Ordinary statuses retain their immunity, resistance and shared control lockout.
+		if not target.alive or target.hp<=0 or op.kind=="" then return end
+		local combat=_CombatSkillPrimitiveLogic
+		if op.kind=="STUN" or op.kind=="MANA_SEAL" then
+			if target.boss == true or target.controlImmune == true or tick<(target.monsterControlUntil or 0) then return end
+			target.monsterControlUntil=tick+combat:Ticks(op.sec+_CombatRuntimeCatalogLogic:GetInteger("MONSTER_CONTROL_PADDING_SECONDS"))
+		end
+		_HeadlessCombatVitalEffectLogic:ApplyStatusKindEffect(source,target,
+			{statusId=op.kind,magnitudeBp=op.bp,durationTicks=combat:Ticks(op.sec)},cues,tick,10000)
+	end
+
 end

@@ -131,7 +131,7 @@ class _ManualReplayRetentionBacklogBase(unittest.TestCase):
         selections = {name: set(methods) for name, methods in fixture.SELECTIONS.items()}
         selections["MasterDataValueLogic"].add("ContainsEveryKey")
         selections["SharedEndgameStorageLogic"].add("DeleteUserJson")
-        selections["SettlementRewardSupportLogic"].add("SupportProcessPendingReplayDeletes")
+        selections["ExplorationSettlementServiceLogic"].add("ProcessPendingReplayDeletes")
         selections["PlayerSaveCoordinatorComponent"].update({
             "Initialize", "GetStorageKeys", "MarkDomainDirty", "MarkDomainsDirty", "IsDirty",
             "SnapshotGenerations", "AcknowledgeSaved", "BuildByteReport", "SaveAtomicKeysAndWait",

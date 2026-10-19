@@ -64,7 +64,7 @@ class SettlementEvidenceTests(unittest.TestCase):
             components['script.PlayerSaveCoordinatorComponent']={WriteInProgress=false}
             app.SaveManualReplayArchive=function()return {ok=true,storageKey='manual-replay:run-1'}end
             app.ApplyManualCharacterMeta=function()end
-	            _GameplayFactOutboxLogic={Drain=function()end,Stage=function()return true end,
+	            _GameplayFactOutboxLogic={Drain=function()end,Stage=function()return true end,StageExplorationAttempt=function()return true end,
 	                PrepareDrain=function()return {ok=true,applied=0}end}
             -- Reward engine port: deterministic result only; the actual claim/UoW/evidence path is under test.
             _SettlementLogic={ResumeAll=function(_,value,domains)

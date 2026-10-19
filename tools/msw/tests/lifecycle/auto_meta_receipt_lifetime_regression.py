@@ -128,7 +128,7 @@ function completeAuto(id, squad)
     pending:ReplaceData(data)
     local app = _ExplorationSettlementServiceLogic
     app:ApplyAutoCharacterMeta(owner, characters, pending, data, job)
-    return app:ClaimAutoFinalizeResponse(owner, unit, {pending = pending}, data,
+    return app:ClaimAutoFinalizeResponse(owner, unit, {pending = pending, resources = resources}, data,
         {ok = true, code = "OK", mutated = true, job = job}, {mutated = false}, id)
 end
 function ackAuto(id, squad, action)
@@ -513,7 +513,7 @@ class AutoLeagueAckRecoveryRegression(unittest.TestCase):
             assert(ack().ok); assertSettled()
         ''')
 
-    def test_expired_cleanup_cannot_turn_missing_identity_into_deletable_job(self):
+    def test_expired_detail_keeps_identity_for_league_settlement_and_ack_retry(self):
         self.lua.execute('''
             local draft=pending:CreateWorkingCopy()
             local job=draft.jobs["AUTO:B"]
@@ -529,14 +529,35 @@ class AutoLeagueAckRecoveryRegression(unittest.TestCase):
             end
             local cleaned=_AutoSnapshotRetentionLogic:Cleanup(owner,draft,1000)
             assert(cleaned.changed and deletes == 1 and not job.snapshotRetained)
-            assert(job.snapshot.purged and job.snapshot.squadId == nil and job.snapshot.memberIds == nil)
+            assert(job.snapshot.purged and job.snapshot.squadId == 'B')
+            assert(table.concat(job.snapshot.memberIds,',') == 'c1,c2,c3')
+            pending:ReplaceData(draft); savedPending=pending.PayloadJson
+            pending:RestorePayload(savedPending)
+            saveFails=true
+            local failed=ack()
+            assert(not failed.ok and failed.code == 'SAVE_FAILED')
+            assertPreserved(); assert(writes == 1 and deletes == 1)
+            saveFails=false
+            assert(ack().ok); assertSettled()
+            assert(writes == 2 and deletes == 1)
+            local count=chestCalls
+            assert(ack().ok and writes == 2 and chestCalls == count and deletes == 1)
+        ''')
+
+    def test_legacy_purged_identity_is_preserved_without_inventing_league_members(self):
+        self.lua.execute('''
+            local draft=pending:CreateWorkingCopy()
+            local job=draft.jobs['AUTO:B']
+            job.snapshotRetained=false
+            job.snapshotStorageKey='auto-snapshot:auto:finished'
+            job.snapshot={schemaVersion=1,purged=true,storageKey=job.snapshotStorageKey}
             pending:ReplaceData(draft); savedPending=pending.PayloadJson
             local failed=ack()
-            assert(not failed.ok and failed.code == "LEAGUE_MATCH_JOB_MISMATCH")
+            assert(not failed.ok and failed.code == 'LEAGUE_MATCH_JOB_MISMATCH')
             assertPreserved(); assert(writes == 0 and chestCalls == 0)
             local retried=ack()
             assert(not retried.ok and retried.code == "LEAGUE_MATCH_JOB_MISMATCH")
-            assertPreserved(); assert(writes == 0 and deletes == 1)
+            assertPreserved(); assert(writes == 0)
             -- Neither deleted member IDs nor a new score are fabricated from the current entry.
             assert(pending:GetData().jobs["AUTO:B"].snapshot.memberIds == nil)
             assert(league:GetData().pendingMatch.active and not league:GetData().pendingSettlement.active)

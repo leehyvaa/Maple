@@ -33,6 +33,8 @@ script MaplestoryToast extends Logic
 
 	property integer SimpleHideTimer = 0
 
+	property number AuthoredTextWidth = 0
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		local maplestoryToast = _EntityService:GetEntityByPath(self.UIPath)
@@ -55,7 +57,8 @@ script MaplestoryToast extends Logic
 		end
 		
 		self.Portrait = self.RightDeco.Entity:GetChildByName("Portrait")
-		
+		self.AuthoredTextWidth = informTextEntity.UITransformComponent.RectSize.x
+
 		self.FadeInTweener = _TweenLogic:MakeTween(0, 1, self.FadeInDuration, EaseType.Linear, function(value) 
 			self.Toast.CanvasGroupComponent.GroupAlpha = value 
 		end)
@@ -192,8 +195,9 @@ script MaplestoryToast extends Logic
 			self.LeftDeco.ImageRUID = decorationRUIDs[1]
 			self.LeftDeco.Enable = true
 		else
-			-- Empty RUID means that the static UI host owns the themed decoration.
-			self.LeftDeco.Enable = true
+			-- The Middle panel is already a complete rounded frame; the squeezed 9-slice end caps drew a mosaic
+			-- over both edges, so an empty RUID now hides them (2026-10-18).
+			self.LeftDeco.Enable = false
 		end
 		
 		if decorationRUIDs[2] ~= nil and decorationRUIDs[2] ~= "" then
@@ -212,8 +216,8 @@ script MaplestoryToast extends Logic
 			self.RightDeco.ImageRUID = decorationRUIDs[3]
 			self.RightDeco.Enable = true
 		else
-			-- Empty RUID keeps the builder-provided frame decoration visible.
-			self.RightDeco.Enable = true
+			-- Same as the left cap: the Middle frame alone draws the toast box.
+			self.RightDeco.Enable = false
 		end
 		
 		if decorationRUIDs[4] ~= nil and decorationRUIDs[4] ~= "" then
@@ -232,6 +236,13 @@ script MaplestoryToast extends Logic
 		self.LeftDeco.Entity.UITransformComponent.anchoredPosition.x = -middleWidth
 		self.MiddleDeco.Entity.UITransformComponent.RectSize.x = middleWidth * 2
 		self.RightDeco.Entity.UITransformComponent.anchoredPosition.x = middleWidth
+		-- The text box used to keep its authored width while the frame grew, so a long notice wrapped into
+		-- more lines than its two-line box and lost the tail (2026-10-18). It now spans the frame between the
+		-- end caps (never narrower than authored); best fit then keeps it within two lines.
+		local textTransform = self.InformText.Entity.UITransformComponent
+		local capWidth = self.LeftDeco.Entity.UITransformComponent.RectSize.x
+		textTransform.RectSize = Vector2(math.max(self.AuthoredTextWidth, middleWidth * 2 - capWidth),
+			textTransform.RectSize.y)
 	end
 
 end

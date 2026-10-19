@@ -99,7 +99,7 @@ script DungeonUISkinLogic extends Logic
 	method void ApplyNoticePopup()
 		-- The shared notice popup (supply exhausted, closure, invasion...) is not a dungeon-only entity: inside
 		-- a dungeon HubThemeLogic leaves it on the retired wood rows, so it is re-dressed here with this theme's
-		-- panel, well and buttons. Its labels are legacy TextComponents; the next hub route restores the hub rows.
+		-- panel, well and buttons. The next hub route restores the hub rows.
 		local panel = _EntityService:GetEntityByPath("/ui/PopupGroup/PopupBack/PopupPanel")
 		if not isvalid(panel) or self:Ruid("PANEL") == "" then return end
 		self:ApplySpriteRole(panel, "PANEL")
@@ -112,12 +112,12 @@ script DungeonUISkinLogic extends Logic
 			local entity = panel:GetChildByName(part[1])
 			if isvalid(entity) then
 				self:ApplySpriteRole(entity, part[2])
-				local label = entity.TextComponent
+				local label = entity.TextGUIRendererComponent
 				if label ~= nil then
-					label.Font = FontType.Maple
+					label.Font = "Maple"
 					label.FontColor = self:PaletteColor(part[3])
 					label.OutlineColor = self:PaletteColor(part[4])
-					label.UseOutLine = true
+					label.OutlineWidth = 0.2
 				end
 			end
 		end

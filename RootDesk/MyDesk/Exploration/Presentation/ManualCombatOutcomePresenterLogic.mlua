@@ -96,7 +96,7 @@ script ManualCombatOutcomePresenterLogic extends Logic
 		self:CaptureOrigins(c)
 		self.Pending = nil
 		if result.replay.preparation == true or result.replay.winner == "PARTY" then return end
-		local live = result.replay.streamMode == "LIVE"
+		local live = result.replay.streamMode == "LIVE" and result.replay.terminal ~= true
 		local lost = result.replay.winner == "MONSTER" or result.replay.winner == "RIVAL"
 		if not live and not lost then return end
 		local manual = c.GetManual()
@@ -441,7 +441,9 @@ script ManualCombatOutcomePresenterLogic extends Logic
 				end
 				-- The first defeat the run survives explains injuries and the forced retire once per account; the
 				-- film waits until the defeat notice has faded (2026-10-11).
+				-- A watched automatic run raises no film nobody would tap away (2026-10-16).
 				self._T.defeatFilmDue = pending.defeat ~= nil and pending.defeat.routed ~= true
+					and not _LiveAutoExplorationHandoffLogic:HasLiveJob()
 				if isvalid(self.Notice) then
 					local text = pending.defeat ~= nil and self:InjuryText(pending.defeat)
 						or _PresentationCopyCatalogLogic:Text("ui.manual.combat_outcome.loss_log")

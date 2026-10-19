@@ -3,12 +3,12 @@
  "generatedAt": "2026-09-29",
  "plan": "Docs/plan/DungeonExplorers_Hardcode_Tuning_Cleanup_Plan_20260927.md",
  "note": "Pre-H2 tuning candidates with a J1..J8 judgement. Row = [line, method, value, occurrence, judgement, rule, source]. Matching uses file+method+value+occurrence+source, not the line number.",
- "total": 2981,
+ "total": 2946,
  "distribution": {
-  "J2": 580,
-  "J3": 524,
+  "J2": 545,
+  "J3": 523,
   "J4": 311,
-  "J1": 1536,
+  "J1": 1537,
   "J5": 30
  },
  "files": [
@@ -1316,326 +1316,6 @@
    ]
   },
   {
-   "file": "RootDesk/MyDesk/Combat/Domain/MonsterSkillCombatLogic.mlua",
-   "role": "DOMAIN",
-   "target": "SkillSystemRuleData / UniqueSkillEvolutionData",
-   "rows": [
-    [
-     12,
-     "GetTuning",
-     "10000",
-     1,
-     "J2",
-     "platform:bp-scale",
-     "executeRatio = _CombatRuntimeCatalogLogic:GetInteger(\"MONSTER_EXECUTE_TARGET_HP_BP\") / 10000,"
-    ],
-    [
-     20,
-     "Ticks",
-     "1000",
-     1,
-     "J2",
-     "platform:time-unit",
-     "return math.max(1, math.ceil(seconds * 1000 / _CombatRuntimeCatalogLogic:GetInteger(\"STEP_MS\")))"
-    ],
-    [
-     50,
-     "Buff",
-     "10000",
-     1,
-     "J2",
-     "F:Full basis-point scale and neutral full-strength effect, not an authored partial effect coefficient.",
-     "_HeadlessCombatVitalEffectLogic:ApplyHealKindEffect(unit, unit, effect, units, cues, tick, 10000)"
-    ],
-    [
-     52,
-     "Buff",
-     "10000",
-     1,
-     "J2",
-     "F:Full basis-point scale and neutral full-strength effect, not an authored partial effect coefficient.",
-     "_HeadlessCombatVitalEffectLogic:ApplyBuffKindEffects(unit, unit, effect, units, cues, tick, {}, 10000)"
-    ],
-    [
-     67,
-     "Status",
-     "10000",
-     1,
-     "J2",
-     "F:Full basis-point scale and neutral full-strength effect, not an authored partial effect coefficient.",
-     "_HeadlessCombatVitalEffectLogic:ApplyStatusKindEffect(source,target,{statusId=p.status,magnitudeBp=p.statusBp,durationTicks=duration},cues,tick,10000)"
-    ],
-    [
-     82,
-     "Strike",
-     "10000",
-     1,
-     "J2",
-     "F:Full basis-point scale and neutral full-strength effect, not an authored partial effect coefficient.",
-     "_HeadlessCombatVitalEffectLogic:ApplyBuffKindEffects(source,source,buff,units,cues,tick,rng or {},10000)"
-    ],
-    [
-     99,
-     "Strike",
-     "10000",
-     1,
-     "J2",
-     "platform:bp-scale",
-     "if (p.executeBp or 0)>0 and victim.hp <= victim.maxHp*self:GetTuning().executeRatio then coefficient=math.floor(coefficient*(10000+p.executeBp)/10000) end"
-    ],
-    [
-     99,
-     "Strike",
-     "10000",
-     2,
-     "J2",
-     "platform:bp-scale",
-     "if (p.executeBp or 0)>0 and victim.hp <= victim.maxHp*self:GetTuning().executeRatio then coefficient=math.floor(coefficient*(10000+p.executeBp)/10000) end"
-    ],
-    [
-     100,
-     "Strike",
-     "10000",
-     1,
-     "J2",
-     "F:Full basis-point scale and neutral full-strength effect, not an authored partial effect coefficient.",
-     "if not primary then coefficient=math.floor(coefficient*(p.secondaryBp or 10000)/10000) end"
-    ],
-    [
-     100,
-     "Strike",
-     "10000",
-     2,
-     "J2",
-     "F:Full basis-point scale and neutral full-strength effect, not an authored partial effect coefficient.",
-     "if not primary then coefficient=math.floor(coefficient*(p.secondaryBp or 10000)/10000) end"
-    ],
-    [
-     103,
-     "Strike",
-     "1000000",
-     1,
-     "J2",
-     "platform:sentinel",
-     "local lastHit = victim.lastHitTick or -1000000"
-    ],
-    [
-     112,
-     "Strike",
-     "10000",
-     1,
-     "J2",
-     "F:Full basis-point scale and neutral full-strength effect, not an authored partial effect coefficient.",
-     "damageType=p.damageType,element=p.element,elementShareBp=p.element ~= \"\" and 10000 or 0,"
-    ],
-    [
-     115,
-     "Strike",
-     "10000",
-     1,
-     "J2",
-     "F:Full basis-point scale and neutral full-strength effect, not an authored partial effect coefficient.",
-     "_HeadlessCombatHitPipelineLogic:ApplyDirectHit(source,victim,strikeEffect,units,{},cues,tick,rng,10000)"
-    ],
-    [
-     143,
-     "Push",
-     "10",
-     1,
-     "J2",
-     "F:Fixed cell-screen x to positionMilli representation conversion shared by replay and combat.",
-     "target.cell=cell target.gridQ=point.q target.gridR=point.r target.positionMilli=math.floor(point.x*10)"
-    ],
-    [
-     168,
-     "FindNextRelevantTick",
-     "10000",
-     1,
-     "J2",
-     "platform:bp-scale",
-     "local active = unit.hp <= unit.maxHp * (p.thresholdBp / 10000)"
-    ],
-    [
-     173,
-     "FindNextRelevantTick",
-     "10000",
-     1,
-     "J2",
-     "platform:bp-scale",
-     "and unit.hp <= unit.maxHp * p.thresholdBp / 10000 then"
-    ],
-    [
-     175,
-     "FindNextRelevantTick",
-     "10000",
-     1,
-     "J2",
-     "platform:bp-scale",
-     "elseif mode == \"LOW_GUARD\" and unit.hp <= unit.maxHp * p.thresholdBp / 10000 then"
-    ],
-    [
-     190,
-     "Tick",
-     "10000",
-     1,
-     "J2",
-     "platform:bp-scale",
-     "local active = unit.hp <= unit.maxHp * (p.thresholdBp / 10000)"
-    ],
-    [
-     196,
-     "Tick",
-     "10000",
-     1,
-     "J2",
-     "platform:bp-scale",
-     "elseif unit.hp <= unit.maxHp*p.thresholdBp/10000 and tick >= state.ready then"
-    ],
-    [
-     215,
-     "Tick",
-     "10000",
-     1,
-     "J2",
-     "F:Full basis-point scale and neutral full-strength effect, not an authored partial effect coefficient.",
-     "damageType=\"MAGICAL\",element=\"FIRE\",elementShareBp=10000,ignoreHitIFrame=true,evolutionDerived=true,"
-    ],
-    [
-     217,
-     "Tick",
-     "10000",
-     1,
-     "J2",
-     "F:Full basis-point scale and neutral full-strength effect, not an authored partial effect coefficient.",
-     "_HeadlessCombatHitPipelineLogic:ApplyDerivedDamage(source,unit,dotEffect,units,{},cues,tick,rng,10000)"
-    ]
-   ]
-  },
-  {
-   "file": "RootDesk/MyDesk/Combat/Domain/MonsterSkillPassiveLogic.mlua",
-   "role": "DOMAIN",
-   "target": "SkillSystemRuleData / UniqueSkillEvolutionData",
-   "rows": [
-    [
-     30,
-     "Ticks",
-     "1000",
-     1,
-     "J2",
-     "platform:time-unit",
-     "return math.max(1, math.ceil(seconds * 1000 / _CombatRuntimeCatalogLogic:GetInteger(\"STEP_MS\")))"
-    ],
-    [
-     58,
-     "Buff",
-     "10000",
-     1,
-     "J2",
-     "F:Full basis-point scale and neutral full-strength effect, not an authored partial effect coefficient.",
-     "_HeadlessCombatVitalEffectLogic:ApplyHealKindEffect(unit, unit, effect, units, cues, tick, 10000)"
-    ],
-    [
-     60,
-     "Buff",
-     "10000",
-     1,
-     "J2",
-     "F:Full basis-point scale and neutral full-strength effect, not an authored partial effect coefficient.",
-     "_HeadlessCombatVitalEffectLogic:ApplyBuffKindEffects(unit, unit, effect, units, cues, tick, {}, 10000)"
-    ],
-    [
-     77,
-     "Status",
-     "10000",
-     1,
-     "J2",
-     "F:Full basis-point scale and neutral full-strength effect, not an authored partial effect coefficient.",
-     "_HeadlessCombatVitalEffectLogic:ApplyStatusKindEffect(source, target, { statusId = p.status, magnitudeBp = p.statusBp, durationTicks = duration }, cues, tick, 1"
-    ],
-    [
-     89,
-     "BeforeHit",
-     "10000",
-     1,
-     "J2",
-     "platform:bp-scale",
-     "result.amount = math.floor(result.amount * (10000 - p.valueBp) / 10000)"
-    ],
-    [
-     89,
-     "BeforeHit",
-     "10000",
-     2,
-     "J2",
-     "platform:bp-scale",
-     "result.amount = math.floor(result.amount * (10000 - p.valueBp) / 10000)"
-    ],
-    [
-     92,
-     "BeforeHit",
-     "100",
-     1,
-     "J3",
-     "F:Pre-grid continuous-position compatibility branch only; current grid actors use adjacency and preserve old interpretation for actors lacking cells.",
-     "or source.cell == nil and math.abs(source.positionMilli - target.positionMilli) <= 100"
-    ],
-    [
-     95,
-     "BeforeHit",
-     "10000",
-     1,
-     "J2",
-     "platform:bp-scale",
-     "result.amount = math.floor(result.amount * (10000 - p.valueBp) / 10000)"
-    ],
-    [
-     95,
-     "BeforeHit",
-     "10000",
-     2,
-     "J2",
-     "platform:bp-scale",
-     "result.amount = math.floor(result.amount * (10000 - p.valueBp) / 10000)"
-    ],
-    [
-     113,
-     "AfterHit",
-     "10000",
-     1,
-     "J2",
-     "platform:bp-scale",
-     "state.stored = math.min((target.attack or 0) * ((p.storeCapBp or self:GetTuning().storeCap) / 10000),"
-    ],
-    [
-     114,
-     "AfterHit",
-     "10000",
-     1,
-     "J2",
-     "platform:bp-scale",
-     "state.stored + lostHp * ((p.storeRateBp or self:GetTuning().storeRate) / 10000))"
-    ],
-    [
-     117,
-     "AfterHit",
-     "10000",
-     1,
-     "J2",
-     "platform:bp-scale",
-     "if mode == \"HEAVY_SHIELD\" and lostHp >= target.maxHp * p.thresholdBp / 10000 then"
-    ],
-    [
-     138,
-     "AfterHit",
-     "10000",
-     1,
-     "J2",
-     "F:Full basis-point scale and neutral full-strength effect, not an authored partial effect coefficient.",
-     "_HeadlessCombatDamageResolutionLogic:ApplyDerivedDamage(source, target, derivedEffect, units, {}, cues, tick, rng, 10000)"
-    ]
-   ]
-  },
-  {
    "file": "RootDesk/MyDesk/Combat/Domain/PlacementCombatGridLogic.mlua",
    "role": "DOMAIN",
    "target": "CombatRuntimeRuleData",
@@ -2139,24 +1819,6 @@
      "J2",
      "platform:bp-scale",
      "self:Heal(ctx,actual*p.lifestealBp/10000)"
-    ],
-    [
-     850,
-     "StateOverheal",
-     "10000",
-     1,
-     "J2",
-     "platform:bp-scale",
-     "amount=math.max(0,math.min(math.floor(overheal*p.overhealBp/10000),"
-    ],
-    [
-     851,
-     "StateOverheal",
-     "10000",
-     1,
-     "J2",
-     "platform:bp-scale",
-     "math.floor(state.baseHp*p.shieldCapBp/10000)-current,"
     ],
     [
      910,
@@ -5452,38 +5114,29 @@
     [
      143,
      "ShowPicker",
-     "12",
+     "16",
      1,
      "J1",
      "reviewed-client-presentation-only",
-     "self.Page=math.min(self.Page,math.max(1,math.ceil(#(self.Rows or {})/12)))"
+     "self.Page=math.min(self.Page,math.max(1,math.ceil(#(self.Rows or {})/16)))"
     ],
     [
      144,
      "ShowPicker",
-     "12",
+     "16",
      1,
      "J1",
      "reviewed-client-presentation-only",
-     "local offset=self.Mode==\"EQUIP\" and (self.Page-1)*12 or 0"
+     "local offset=self.Mode==\"EQUIP\" and (self.Page-1)*16 or 0"
     ],
     [
      146,
      "ShowPicker",
-     "12",
+     "16",
      1,
      "J1",
      "reviewed-client-presentation-only",
-     "grid.TotalCount = self.Mode==\"EQUIP\" and math.min(12,#(self.Rows or {})-offset) or #(self.Rows or {})"
-    ],
-    [
-     211,
-     "Select",
-     "12",
-     1,
-     "J1",
-     "reviewed-client-presentation-only",
-     "local offset=self.Mode==\"EQUIP\" and (self.Page-1)*12 or 0"
+     "grid.TotalCount = self.Mode==\"EQUIP\" and math.min(16,#(self.Rows or {})-offset) or #(self.Rows or {})"
     ],
     [
      228,
@@ -5524,11 +5177,11 @@
     [
      229,
      "ApplyEquipmentLayout",
-     "322",
+     "296",
      1,
      "J1",
      "reviewed-client-presentation-only",
-     "self:Control(\"Picker/Window/Close\").UITransformComponent.anchoredPosition=equip and Vector2(538,322) or Vector2(658,352)"
+     "self:Control(\"Picker/Window/Close\").UITransformComponent.anchoredPosition=equip and Vector2(528,296) or Vector2(658,352)"
     ],
     [
      229,
@@ -5537,16 +5190,16 @@
      1,
      "J1",
      "reviewed-client-presentation-only",
-     "self:Control(\"Picker/Window/Close\").UITransformComponent.anchoredPosition=equip and Vector2(538,322) or Vector2(658,352)"
+     "self:Control(\"Picker/Window/Close\").UITransformComponent.anchoredPosition=equip and Vector2(528,296) or Vector2(658,352)"
     ],
     [
      229,
      "ApplyEquipmentLayout",
-     "538",
+     "528",
      1,
      "J1",
      "reviewed-client-presentation-only",
-     "self:Control(\"Picker/Window/Close\").UITransformComponent.anchoredPosition=equip and Vector2(538,322) or Vector2(658,352)"
+     "self:Control(\"Picker/Window/Close\").UITransformComponent.anchoredPosition=equip and Vector2(528,296) or Vector2(658,352)"
     ],
     [
      229,
@@ -5555,7 +5208,7 @@
      1,
      "J1",
      "reviewed-client-presentation-only",
-     "self:Control(\"Picker/Window/Close\").UITransformComponent.anchoredPosition=equip and Vector2(538,322) or Vector2(658,352)"
+     "self:Control(\"Picker/Window/Close\").UITransformComponent.anchoredPosition=equip and Vector2(528,296) or Vector2(658,352)"
     ],
     [
      230,
@@ -5623,11 +5276,11 @@
     [
      232,
      "ApplyEquipmentLayout",
-     "226",
+     "220",
      1,
      "J1",
      "reviewed-client-presentation-only",
-     "self:Control(\"Picker/Window/Status\").UITransformComponent.anchoredPosition=equip and Vector2(292,226) or Vector2(0,-254)"
+     "self:Control(\"Picker/Window/Status\").UITransformComponent.anchoredPosition=equip and Vector2(292,220) or Vector2(0,-254)"
     ],
     [
      232,
@@ -5636,7 +5289,7 @@
      1,
      "J1",
      "reviewed-client-presentation-only",
-     "self:Control(\"Picker/Window/Status\").UITransformComponent.anchoredPosition=equip and Vector2(292,226) or Vector2(0,-254)"
+     "self:Control(\"Picker/Window/Status\").UITransformComponent.anchoredPosition=equip and Vector2(292,220) or Vector2(0,-254)"
     ],
     [
      232,
@@ -5645,7 +5298,7 @@
      1,
      "J1",
      "reviewed-client-presentation-only",
-     "self:Control(\"Picker/Window/Status\").UITransformComponent.anchoredPosition=equip and Vector2(292,226) or Vector2(0,-254)"
+     "self:Control(\"Picker/Window/Status\").UITransformComponent.anchoredPosition=equip and Vector2(292,220) or Vector2(0,-254)"
     ],
     [
      233,
@@ -12468,6 +12121,24 @@
      "J3",
      "F:login hook order",
      "_AccountLoginHookRegistryLogic:RegisterOrdered(\"PERSONAL_MAIL\", 400, function(owner) self:OnAccountLogin(owner) end)"
+    ],
+    [
+     238,
+     "StageFrozenPayload",
+     "7",
+     1,
+     "J3",
+     "F:Legacy frozen compensation payload missing retention retains seven-day interpretation.",
+     "local retention = math.max(1, math.floor(tonumber(payload.retentionDays) or 7))"
+    ],
+    [
+     241,
+     "StageFrozenPayload",
+     "86400000",
+     1,
+     "J2",
+     "platform:time-unit",
+     "createdAtUtcMs = now, expiresAtUtcMs = now + retention * 86400000, read = false, claimed = false, revoked = false,"
     ]
    ]
   },
@@ -13142,24 +12813,6 @@
      "J4",
      "F:Delivery and case identifier input bounds.",
      "if recipientUserId == \"\" or type(deliveryId) ~= \"string\" or #deliveryId < 8 or #deliveryId > 80"
-    ],
-    [
-     238,
-     "StageFrozenPayload",
-     "7",
-     1,
-     "J3",
-     "F:Legacy frozen compensation payload missing retention retains seven-day interpretation.",
-     "local retention = math.max(1, math.floor(tonumber(payload.retentionDays) or 7))"
-    ],
-    [
-     241,
-     "StageFrozenPayload",
-     "86400000",
-     1,
-     "J2",
-     "platform:time-unit",
-     "createdAtUtcMs = now, expiresAtUtcMs = now + retention * 86400000, read = false, claimed = false, revoked = false,"
     ],
     [
      300,
@@ -15516,6 +15169,15 @@
      "J2",
      "platform:sibling-top",
      "if isvalid(label) then _UILogic:SetSiblingIndex(label.UITransformComponent, 1000000) end"
+    ],
+    [
+     347,
+     "RenderInjuryCap",
+     "104",
+     1,
+     "J1",
+     "visual:layout",
+     "_HpBarInjuryCapPresenterLogic:Apply(fill, \"InjuryCap\", 104, math.min(1, ceilingHp / record.maxHp))"
     ],
     [
      417,
@@ -20767,6 +20429,15 @@
      "J1",
      "reviewed-client-presentation-only",
      "slotCount = 4"
+    ],
+    [
+     281,
+     "ApplyInjuryCap",
+     "8",
+     1,
+     "J1",
+     "visual:layout",
+     "fullWidth = math.max(0, hpBar.UITransformComponent.RectSize.x - 8)"
     ],
     [
      313,

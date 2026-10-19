@@ -2,6 +2,8 @@
 script UITransitionStatusLogic extends Logic
 
 	property table BusyOwners = nil
+	property table RevealHolds = nil
+	property boolean CoverSettling = false
 
 	@ExecSpace("ClientOnly")
 	method void SetBusy(string owner, boolean busy)
@@ -25,9 +27,43 @@ script UITransitionStatusLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SetCoverSettling(boolean settling)
+		-- Set by a black cover once its route ran: the screen beneath may load while the cover still owns input.
+		self.CoverSettling = settling == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsSwapSettled()
+		-- Like IsIdle, but a settling black cover does not count: reads and history restores that wait for the
+		-- swap run under it instead of after it (appearance <-> member detail, 2026-10-17). Input gates keep IsIdle.
+		for owner, busy in pairs(self.BusyOwners or {}) do
+			if busy and not (owner == "ILLUSTRATED" and self.CoverSettling) then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetRevealHold(string owner, boolean held)
+		-- A destination that is not drawable yet (settlement waiting for its claim) keeps a black cover down.
+		-- Kept apart from BusyOwners so IsIdle, which that destination itself waits on, is never blocked.
+		if self.RevealHolds == nil then self.RevealHolds = {} end
+		self.RevealHolds[owner] = held == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsRevealHeld()
+		for _, held in pairs(self.RevealHolds or {}) do
+			if held then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Clears the read model when the client world session ends.
 		self.BusyOwners = nil
+		self.RevealHolds = nil
+		self.CoverSettling = false
 	end
 
 end

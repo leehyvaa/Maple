@@ -11,6 +11,7 @@ from mlua_test_harness import create_harness
 class LiveAutoPacingTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('HeadlessCombatLogic', {'YieldSimulationFrame', 'IsAtomicSimulation', 'CanContinueSimulationFrame', 'HasSimulationFrameBudget'})
         self.h.load_class('LiveAutoExplorationApplicationLogic', {'AdvanceRuntimeStep', 'GetTuning'})
         self.h.lua.execute('''
             app=_LiveAutoExplorationApplicationLogic
@@ -79,6 +80,62 @@ class LiveAutoPacingTests(unittest.TestCase):
                     assert(same(runtime,before))
                 ''')
 
+    def test_scheduler_failure_after_completed_replay_rolls_back_the_entire_step(self):
+        self.h.load_class('AutoExplorationSimulationLogic', {'SimulateFrozenSnapshotStep'})
+        self.h.load_class('ManualExplorationSimulationDomainLogic', {'SelectNextActingParty'})
+        self.h.lua.globals().app.Advance = None
+        actual = self.h.load_class('LiveAutoExplorationApplicationLogic', {'Advance'})
+        self.h.lua.globals().app.Advance = actual.Advance
+        self.h.lua.execute('''
+            local rewardCaptures=0
+            app.CaptureBattleReward=function() rewardCaptures=rewardCaptures+1 end
+            _ManualRewardSummaryDomainLogic={CaptureParty=function()return {} end}
+            _ExplorationJournalDomainLogic={CommandKind=function()return 'BOSS' end,RecordOutcome=function()end}
+            _AutoExplorationPolicyCatalogLogic={GetInteger=function()return 100 end}
+            _ExplorationRuleCatalogLogic={GetInteger=function()return 100 end}
+            _ExplorationRunQueryLogic={GetPlayerPreparationStopReason=function()return '' end}
+            _ManualExplorationPartyDomainLogic={IsGaugeFrozen=function()return false end}
+            runtime.session.run={liveAuto=true,autoMode=true,playerPartyId='P01',state='ACTIVE',
+                turn=7,elapsedTicks=20,partyOrder={'P01'},parties={P01={partyId='P01',
+                    nodeId='N01',state='ACTIVE',actionGauge=0,mobility=1}}}
+            local ticks,failTick=0,true
+            -- One accepted clock tick can complete a boss before another tick fails while
+            -- the real selector is still filling the next actor's gauge.
+            _ManualExplorationRunDomainLogic={AdvanceDungeonTick=function(_,run)
+                ticks=ticks+1
+                if ticks==1 then
+                    run.elapsedTicks=run.elapsedTicks+1
+                    run.autoBattleReplays={{partyId='P01',encounterKind='BOSS',replay={winner='PARTY'}}}
+                    return {ok=true,timeout=false}
+                end
+                if failTick then return {ok=false,code='BOSS_REWARD_COMMIT_FAILED'} end
+                run.elapsedTicks=run.elapsedTicks+1
+                run.parties.P01.actionGauge=100
+                return {ok=true,timeout=false}
+            end}
+            local before=_MasterDataValueLogic:CopyValue(runtime)
+            local result=app:AdvanceRuntimeStep(runtime)
+            assert(ticks==2, 'fixture must exercise the real multi-tick selector: ticks='..ticks..' code='..tostring(result.code))
+            assert(not result.ok and result.code=='BOSS_REWARD_COMMIT_FAILED',
+                'a completed replay swallowed the later scheduler failure')
+            assert(rewardCaptures==0, 'failed step cannot publish rewards')
+            local function same(a,b)
+                if type(a)~='table' then return a==b end
+                if type(b)~='table' then return false end
+                for key,value in pairs(a) do if not same(value,b[key]) then return false end end
+                for key in pairs(b) do if a[key]==nil then return false end end
+                return true
+            end
+            assert(result.version==7 and same(runtime,before),
+                'failed action must preserve job, clock, replay, summary and request identity')
+            ticks,failTick=0,false
+            assert(app:AdvanceRuntimeStep(runtime).ok)
+            assert(ticks==2 and rewardCaptures==1 and runtime.session.steps==1)
+            assert(runtime.session.run.elapsedTicks==22 and #runtime.session.run.autoBattleReplays==1)
+            assert(runtime.session.run.parties.P01.actionGauge==100,
+                'recovered replay must still precede the next map action')
+        ''')
+
     def test_client_uses_remaining_delay_and_does_not_rearm_npc_or_load(self):
         self.h.load_class('LiveAutoExplorationUILogic', {'HandleResult', 'Install', 'GetContext'})
         self.h.lua.execute('''
@@ -121,6 +178,101 @@ class LiveAutoPacingTests(unittest.TestCase):
             simulationCalls=0;runtime.session.run.parties.P01.pendingEncounter={kind='SQUAD'}
             local result=app:Advance(runtime.session,runtime.job)
             assert(result.playerBoundary and not result.playerActed)
+        ''')
+
+    def test_boss_join_runs_on_to_the_replay_in_the_same_batch(self):
+        # 2026-10-16: the boss join used to start another 1.25 s pace and round trip before the fight ran.
+        self.h.lua.globals().app.Advance = None
+        actual = self.h.load_class('LiveAutoExplorationApplicationLogic', {'Advance', 'IsBossArrivalPending'})
+        self.h.lua.globals().app.Advance = actual.Advance
+        self.h.lua.globals().app.IsBossArrivalPending = actual.IsBossArrivalPending
+        self.h.lua.execute('''
+            app.CaptureBattleReward=function()end
+            _ManualRewardSummaryDomainLogic={CaptureParty=function()return {} end}
+            _AutoExplorationPolicyCatalogLogic={GetInteger=function(_,id)
+                return id=='AUTO_MAX_STEPS' and 1000 or 64 end}
+            _ExplorationJournalDomainLogic={CommandKind=function()return 'WAIT' end,RecordOutcome=function()end,
+                RecordChangedOutcome=function()end}
+            _ExplorationRunQueryLogic={GetBossNodeId=function()return 'B01' end,GetNodeForRun=function()return nil end}
+            local player={nodeId='B01',state='ACTIVE',pendingEncounter={kind='NONE'},pendingActivity={kind='NONE'},
+                deferredNodeFunction=true,deferredNodeReason='ARRIVAL_WINDOW',deferredNodeId='B01'}
+            runtime.session.run={playerPartyId='P01',state='ACTIVE',parties={P01=player}}
+            assert(app:IsBossArrivalPending(runtime.session.run))
+            player.nodeId='N01';player.deferredNodeId='N01'
+            assert(not app:IsBossArrivalPending(runtime.session.run), 'only the boss node skips the pace')
+            player.nodeId='B01';player.deferredNodeId='B01'
+            local calls=0
+            app.PendingBattle=function(_,session) return session.replayReady and {battleId='boss'} or nil end
+            _AutoExplorationSimulationLogic={SimulateFrozenSnapshotStep=function(_,run)
+                calls=calls+1
+                if calls==1 then
+                    player.deferredNodeFunction=false;player.bossEngaged=true
+                    return {ok=true,shouldContinue=true,progressChanged=true,command='ARRIVAL_WINDOW',partyId='P01'}
+                end
+                if calls==3 then runtime.session.replayReady=true end
+                return {ok=true,shouldContinue=true,progressChanged=true,command='WAIT',partyId='P02'} end}
+            runtime.job.nextStepUtcMs=9000
+            assert(app:AdvanceRuntimeStep(runtime).ok)
+            assert(calls==3, 'join and fight ticks share one request: calls='..calls)
+            assert(runtime.job.nextStepUtcMs==9000, 'the join does not start a new step interval')
+            calls=0;runtime.session.replayReady=false;player.bossEngaged=false;player.deferredNodeFunction=true
+            _AutoExplorationSimulationLogic.SimulateFrozenSnapshotStep=function()
+                calls=calls+1;player.deferredNodeFunction=false
+                return {ok=true,shouldContinue=true,progressChanged=true,command='ARRIVAL_WINDOW',partyId='P01'} end
+            assert(app:AdvanceRuntimeStep(runtime).ok and calls==1 and runtime.job.nextStepUtcMs==11250,
+                'an arrival that did not join (slot full) stays a paced player action')
+        ''')
+
+    def test_rival_defeat_at_the_boss_is_shown_before_the_join(self):
+        # 2026-10-16: a rival wiped at the boss and our join came back in one response, so the
+        # join replay looked like a lone fight with the other squad's damage already on the recap.
+        self.h.lua.globals().app.Advance = None
+        actual = self.h.load_class('LiveAutoExplorationApplicationLogic',
+                                   {'Advance', 'IsBossArrivalPending', 'BossSceneSignature'})
+        for name in ('Advance', 'IsBossArrivalPending', 'BossSceneSignature'):
+            self.h.lua.globals().app[name] = actual[name]
+        self.h.lua.execute('''
+            app.CaptureBattleReward=function()end
+            _ManualRewardSummaryDomainLogic={CaptureParty=function()return {} end}
+            _AutoExplorationPolicyCatalogLogic={GetInteger=function(_,id)
+                return id=='AUTO_MAX_STEPS' and 1000 or 64 end}
+            _ExplorationJournalDomainLogic={CommandKind=function()return 'WAIT' end,RecordOutcome=function()end,
+                RecordChangedOutcome=function()end}
+            _ExplorationRunQueryLogic={GetBossNodeId=function()return 'B01' end,GetNodeForRun=function()return nil end}
+            local player={nodeId='B01',state='ACTIVE',pendingEncounter={kind='NONE'},pendingActivity={kind='NONE'},
+                deferredNodeFunction=true,deferredNodeReason='ARRIVAL_WINDOW',deferredNodeId='B01'}
+            local encounter={bossKind='MAIN',state='ACTIVE',combatSerial=1,
+                participantsByParty={P04={active=true}}}
+            runtime.session.run={playerPartyId='P01',state='ACTIVE',parties={P01=player},
+                environment={bossEncounters={['boss:MAIN']=encounter}}}
+            local before=app:BossSceneSignature(runtime.session.run)
+            encounter.participantsByParty.P04.active=false
+            assert(app:BossSceneSignature(runtime.session.run)~=before, 'a detached squad changes the scene')
+            encounter.participantsByParty.P04.active=true
+            local calls=0
+            _AutoExplorationSimulationLogic={SimulateFrozenSnapshotStep=function()
+                calls=calls+1
+                if calls==2 then encounter.participantsByParty.P04.active=false;encounter.state='IDLE' end
+                return {ok=true,shouldContinue=true,progressChanged=true,command='WAIT',partyId='P04'} end}
+            runtime.job.nextStepUtcMs=9000
+            local result=app:AdvanceRuntimeStep(runtime)
+            assert(result.ok and result.bossSceneChanged and calls==2,
+                'the rival defeat ends the batch before our join: calls='..calls)
+            assert(runtime.job.nextStepUtcMs==11250 and runtime.holdBossArrival==true,
+                'the defeat stays on screen one step interval')
+            assert(runtime.session.run.parties.P01.deferredNodeFunction, 'our squad has not joined yet')
+            calls=0
+            assert(app:AdvanceRuntimeStep(runtime).ok and runtime.holdBossArrival==nil,
+                'the next step clears the hold')
+            player.nodeId='N01';player.deferredNodeId='N01';calls=0
+            encounter.participantsByParty.P04.active=true
+            _AutoExplorationSimulationLogic.SimulateFrozenSnapshotStep=function()
+                calls=calls+1
+                if calls==1 then encounter.participantsByParty.P04.active=false end
+                return {ok=true,shouldContinue=true,progressChanged=true,command='WAIT',
+                    partyId=calls==3 and 'P01' or 'P04'} end
+            assert(app:AdvanceRuntimeStep(runtime).ok and calls==3,
+                'away from the boss, a rival boss defeat does not pace the batch')
         ''')
 
 

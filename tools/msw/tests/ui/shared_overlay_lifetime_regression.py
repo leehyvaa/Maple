@@ -810,6 +810,23 @@ class SharedOverlayLifetime(unittest.TestCase):
             assert(overlay.Pending==pending and overlay.Staged==staged)
         ''')
 
+    def test_boss_recap_in_a_watched_auto_run_closes_by_itself(self):
+        # 2026-10-16: the auto boss recap waited for a tap forever; the manual recap still waits for one.
+        self.prepare_acquisition_overlay('BossVictoryOverlayLogic')
+        self.check('''
+            local frames=0
+            _BossVictoryPresenterLogic.ApplyFrame=function() frames=frames+1 end
+            overlay.Active={t=0,interactiveAt=2,closing=false,closeT=0,serial=7,autoCloseAt=5}
+            for _=1,40 do overlay:OnUpdate(0.1) end
+            assert(overlay.Active.t>=2 and not overlay.Active.closing, 'still settled before interactiveAt+3s')
+            local steps=0
+            while not overlay.Active.closing and steps<15 do overlay:OnUpdate(0.1); steps=steps+1 end
+            assert(overlay.Active.closing and steps<=11, 'auto run recap starts closing after its hold')
+            overlay.Active={t=0,interactiveAt=2,closing=false,closeT=0,serial=8}
+            for _=1,200 do overlay:OnUpdate(0.1) end
+            assert(not overlay.Active.closing, 'a manual recap waits for the tap')
+        ''')
+
     def prepare_recruit_overlay(self):
         self.check('''
             recruit=_RecruitRevealUILogic

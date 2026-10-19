@@ -373,7 +373,7 @@ script ExplorationSettlementServiceLogic extends Logic
 			if historyData ~= nil and historyData.pendingReplayDeletes ~= nil then
 				local historyPayload = history.PayloadJson
 				local cleanupOk = pcall(function()
-					_SettlementRewardSupportLogic:SupportProcessPendingReplayDeletes(owner, history)
+					self:ProcessPendingReplayDeletes(owner, history)
 				end)
 				if not cleanupOk then
 					history:RestorePayload(historyPayload)
@@ -442,6 +442,14 @@ script ExplorationSettlementServiceLogic extends Logic
 						occurredAtUtcMs = data.run.settlement.settlementAtUtcMs,
 						dimensions = { runId = runId }, sourceOperationId = clientActionId,
 							sourceFactOrdinal = 0, sourceVersion = result.version or expectedVersion })) then
+						_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+						if result.ephemeral == true then runState:DiscardEphemeralSettlement(runId) end
+						return runState:Failure("FACT_OUTBOX_STAGE_FAILED", expectedVersion)
+				end
+				-- A settled run (any outcome) is one daily attempt; a taken-over live-auto run keeps its job id.
+				if not result.duplicate and not _GameplayFactOutboxLogic:StageExplorationAttempt(owner, runId,
+						data.run.squadId or "", data.run.rewardMode or "STANDARD",
+						data.run.originMode == "LIVE_AUTO" and "AUTO" or "MANUAL", data.run.settlement.settlementAtUtcMs) then
 						_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 						if result.ephemeral == true then runState:DiscardEphemeralSettlement(runId) end
 						return runState:Failure("FACT_OUTBOX_STAGE_FAILED", expectedVersion)
@@ -780,6 +788,13 @@ script ExplorationSettlementServiceLogic extends Logic
 				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 					return self:AutoEnvelope({ ok = false, code = "FACT_OUTBOX_STAGE_FAILED", mutated = false }, "")
 				end
+				-- A settled job (any outcome) is one daily attempt; a cancelled job never reaches this point.
+				if not _GameplayFactOutboxLogic:StageExplorationAttempt(owner, tostring(factId),
+					result.job.squadId or (result.job.snapshot ~= nil and result.job.snapshot.squadId) or "",
+					result.job.rewardMode or "STANDARD", "AUTO", result.job.result.settlement.settlementAtUtcMs) then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+					return self:AutoEnvelope({ ok = false, code = "FACT_OUTBOX_STAGE_FAILED", mutated = false }, "")
+				end
 			end
 			local ephemeralResult = result ~= nil and result.job ~= nil
 				and result.job.storageModel == "EPHEMERAL_RUN_V1"
@@ -929,6 +944,39 @@ script ExplorationSettlementServiceLogic extends Logic
 			self:ApplyAutoCharacterMeta(owner, characters, pending, data, result.job)
 		end
 		return self:ClaimAutoFinalizeResponse(owner, unitOfWork, domains, data, result, refreshed, jobId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProcessPendingReplayDeletes(Entity owner, RunHistoryComponent history)
+		-- Deletes evicted manual replay archives and retains failed keys for a later retry.
+		if owner == nil or history == nil then
+			return { ok = false, code = "REPLAY_RETENTION_NOT_READY", changed = false }
+		end
+		local data = history:CreateWorkingCopy()
+		data.pendingReplayDeletes = data.pendingReplayDeletes or { schemaVersion = 1 }
+		local changed = false
+		local deleted = 0
+		local failed = 0
+		for runId, pending in pairs(data.pendingReplayDeletes) do
+			if runId ~= "schemaVersion" and pending == true then
+				local result = self:DeleteManualReplayArchive(owner, tostring(runId))
+				if result.ok then
+					data.pendingReplayDeletes[runId] = nil
+					changed = true
+					deleted += 1
+				else
+					failed += 1
+					log_warning("DE-MANUAL REPLAY_DELETE_RETRY run=" .. tostring(runId)
+						.. " code=" .. tostring(result.code))
+				end
+			end
+		end
+		if changed then
+			data.dataVersion = (data.dataVersion or 1) + 1
+			history:ReplaceData(data)
+		end
+		return { ok = failed == 0, code = failed == 0 and "OK" or "REPLAY_DELETE_PENDING",
+			changed = changed, deletedCount = deleted, failedCount = failed }
 	end
 
 end

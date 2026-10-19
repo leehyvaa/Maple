@@ -50,21 +50,9 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method Entity FindPart(string path)
-		-- Caches authored minigame parts for the current client session.
-		if self._T.parts == nil then self._T.parts = {} end
-		local part = self._T.parts[path]
-		if not isvalid(part) then
-			part = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/" .. path)
-			self._T.parts[path] = part
-		end
-		return part
-	end
-
-	@ExecSpace("ClientOnly")
 	method void SetLabel(string path, string textValue)
 		-- Writes an optional authored status label without creating runtime UI.
-		local part = self:FindPart(path)
+		local part = _ManualExplorationMiniGameMotionLogic:FindPart(path)
 		if isvalid(part) and part.TextGUIRendererComponent ~= nil then
 			if part.TextGUIRendererComponent.Text ~= textValue then part.TextGUIRendererComponent.Text = textValue end
 		end
@@ -73,8 +61,8 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SetProgress(number ratio)
 		-- Resizes the left-anchored sliced progress fill to the authored track width.
-		local track = self:FindPart("ProgressTrack")
-		local fill = self:FindPart("ProgressTrack/Fill")
+		local track = _ManualExplorationMiniGameMotionLogic:FindPart("ProgressTrack")
+		local fill = _ManualExplorationMiniGameMotionLogic:FindPart("ProgressTrack/Fill")
 		if isvalid(track) and isvalid(fill) then
 			local clamped = math.max(0, math.min(1, ratio))
 			if fill.Enable ~= (clamped > 0) then fill.Enable = clamped > 0 end
@@ -88,7 +76,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	method void Feedback(string textValue, boolean good)
 		-- Separates immediate manipulation feedback from the later server reward result.
 		self:SetLabel("FeedbackText", textValue)
-		local part = self:FindPart("FeedbackText")
+		local part = _ManualExplorationMiniGameMotionLogic:FindPart("FeedbackText")
 		if isvalid(part) then
 			if self._T.feedbackColors == nil then
 				self._T.feedbackColors = { good = Color(1, 0.83, 0.42, 1), bad = Color(1, 0.42, 0.38, 1) }
@@ -104,7 +92,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void DrawArc(string path, number center, number halfWidth, Color colorValue, number width, number radius)
 		-- Uses the same clockwise angle convention as the input judge: zero points upward.
-		local part = self:FindPart(path)
+		local part = _ManualExplorationMiniGameMotionLogic:FindPart(path)
 		if not isvalid(part) or part.LineGUIRendererComponent == nil then return end
 		local points = part.LineGUIRendererComponent.Points
 		points:Clear()
@@ -176,19 +164,19 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void DrawZone(table round)
-		-- Red fills the whole gauge, then yellow, green and blue narrow toward the zone center.
+		-- Both renderers use this round's shared tuning; red narrows through yellow and green to blue.
 		if round.kind == "LOCKPICK" then
-			_ManualExplorationLockPresenterLogic:DrawDial(round)
+			_ManualExplorationLockPresenterLogic:DrawDial(round, self:GetTuning())
 			return
 		end
 		local tuning = self:GetTuning()
 		local layout = round.layout
 		local span = layout.span
 		local art = _ManualExplorationMiningArtLogic
-		art:DrawBarZone(self:FindPart(layout.red), 0, span / 2, Color(0.86, 0.3, 0.27, 1), span, self:TrackWidth(round))
-		art:DrawBarZone(self:FindPart(layout.yellow), round.center, span * tuning.yellowEdge / 100, Color(0.98, 0.8, 0.27, 1), span, self:TrackWidth(round))
-		art:DrawBarZone(self:FindPart(layout.green), round.center, span * tuning.greenEdge / 100, Color(0.33, 0.82, 0.42, 1), span, self:TrackWidth(round))
-		art:DrawBarZone(self:FindPart(layout.blue), round.center, span * tuning.blueHalf / 100, Color(0.3, 0.62, 1, 1), span, self:TrackWidth(round))
+		art:DrawBarZone(_ManualExplorationMiniGameMotionLogic:FindPart(layout.red), 0, span / 2, Color(0.86, 0.3, 0.27, 1), span, self:TrackWidth(round))
+		art:DrawBarZone(_ManualExplorationMiniGameMotionLogic:FindPart(layout.yellow), round.center, span * tuning.yellowEdge / 100, Color(0.98, 0.8, 0.27, 1), span, self:TrackWidth(round))
+		art:DrawBarZone(_ManualExplorationMiniGameMotionLogic:FindPart(layout.green), round.center, span * tuning.greenEdge / 100, Color(0.33, 0.82, 0.42, 1), span, self:TrackWidth(round))
+		art:DrawBarZone(_ManualExplorationMiniGameMotionLogic:FindPart(layout.blue), round.center, span * tuning.blueHalf / 100, Color(0.3, 0.62, 1, 1), span, self:TrackWidth(round))
 		log("[VRF] MINING_BAR_ZONE center=" .. tostring(round.center) .. " x=" .. tostring(round.center / span * self:TrackWidth(round))
 			.. " track=" .. tostring(self:TrackWidth(round)))
 	end
@@ -196,7 +184,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method number TrackWidth(table round)
 		-- The authored track rect is the bar's length; zones and needle share it so drawing matches judging.
-		local track = self:FindPart(round.layout.track)
+		local track = _ManualExplorationMiniGameMotionLogic:FindPart(round.layout.track)
 		if not isvalid(track) then return 0 end
 		return track.UITransformComponent.RectSize.x
 	end
@@ -360,7 +348,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		if round.kind == "LOCKPICK" then
 			ctx.LockNeedle.UITransformComponent.UIRotation = Vector3(0, 0, 0 - round.angle)
 		else
-			local needle = self:FindPart(round.layout.needle)
+			local needle = _ManualExplorationMiniGameMotionLogic:FindPart(round.layout.needle)
 			if isvalid(needle) then
 				local transform = needle.UITransformComponent
 				local x = round.angle / round.layout.span * self:TrackWidth(round)
@@ -494,7 +482,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	method void AnimateImpact(table round, number elapsed)
 		-- Pulses the mechanism or current ore stage throughout the hit feedback.
 		local path = round.kind == "LOCKPICK" and "LockPanel/Track/Mechanism" or "MiningPanel/OreArt"
-		local part = self:FindPart(path)
+		local part = _ManualExplorationMiniGameMotionLogic:FindPart(path)
 		if isvalid(part) then
 			local pulse = math.sin(math.min(1, elapsed / 0.25) * math.pi) * 0.09
 			part.UITransformComponent.UIScale = Vector3(1 + pulse, 1 + pulse, 1)
@@ -523,7 +511,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	method void OnEndPlay()
 		-- Drops cached UI references and callbacks when the world session ends.
 		self:Cancel()
-		self._T.parts = nil
+		_ManualExplorationMiniGameMotionLogic:ClearPartCache()
 		self._T.feedbackColors = nil
 	end
 

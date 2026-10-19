@@ -2,6 +2,7 @@
 script BGMStateLogic extends Logic
 
 	property string NavigationScreen = ""
+	property boolean NavigationManualRewardUnderlay = false
 	property string SceneCombatMusic = ""
 	property string SceneNodeMusic = "THEME_FOREST"
 	property string LoadingMode = ""
@@ -117,7 +118,7 @@ script BGMStateLogic extends Logic
 		if screen == "RULE_CODEX" or screen == "SETTINGS"
 			or screen == "SUPPORT" or screen == "SUPPORT_INBOX" then return self.CurrentState end
 		-- An immediate reward popped over the dungeon is still the dungeon, so it keeps the dungeon track (2026-10-14).
-		if screen == "REWARD_SUMMARY" and _UIScreenStateLogic.ManualRewardUnderlay then
+		if screen == "REWARD_SUMMARY" and self.NavigationManualRewardUnderlay then
 			return self:ResolveMusic(self.StateByScreen.MANUAL_DUNGEON, "MANUAL_DUNGEON")
 		end
 		local actionState = self.StateByAction ~= nil and self.StateByAction[action] or nil
@@ -518,5 +519,11 @@ script BGMStateLogic extends Logic
 		-- Loading owns its projection and explicitly releases it on hide and world teardown.
 		self.LoadingMode = mode
 		if self.NavigationScreen ~= "" then self:ApplyNavigation("", self.NavigationScreen) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetRewardUnderlay(boolean enabled)
+		-- The screen owner pushes this flag at the original transition point; it never starts playback.
+		self.NavigationManualRewardUnderlay = enabled
 	end
 end

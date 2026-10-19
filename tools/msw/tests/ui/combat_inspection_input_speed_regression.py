@@ -148,22 +148,28 @@ class InspectionInputSpeed(unittest.TestCase):
             p:Stop();tap(200,160);assert(p.SelectedId=='' and not p.Active)
         ''')
 
-    def test_slow_button_survives_start_restart_and_pause(self):
+    def test_single_speed_button_cycles_and_survives_start_restart_and_pause(self):
         self.lua.execute('''
+            -- 2026-10-16: one button walks 0.5 -> 1 -> 2 -> 0.5; the old 1x/2x buttons are hidden.
+            assert(not nodes['/ReplayControls/Speed10'].Enable and not nodes['/ReplayControls/Speed20'].Enable)
+            assert(next(nodes['/ReplayControls/Speed10'].events)==nil and next(nodes['/ReplayControls/Speed20'].events)==nil)
+            assert(d.Speed==1 and nodes['/ReplayControls/Speed5'].TextGUIRendererComponent.Text=='1배속')
+            nodes['/ReplayControls/Speed5'].events.click({})
+            assert(d.Speed==2 and nodes['/ReplayControls/Speed5'].TextGUIRendererComponent.Text=='2배속')
             nodes['/ReplayControls/Speed5'].events.click({})
             assert(d.Speed==.5 and #intervals==0,'preparation has no combat clock')
-            assert(nodes['/ReplayControls/Speed5'].TextGUIRendererComponent.Text=='[0.5배속]')
+            assert(nodes['/ReplayControls/Speed5'].TextGUIRendererComponent.Text=='0.5배속')
             local payload=_HttpService:JSONEncode({replay={stepSeconds=.05,cues={{type='SPAWN',tick=0},{type='END',tick=20}}}})
             d:StartReplay(payload);assert(d.Speed==.5 and #intervals==0)
             d.CombatStarted=true;d:ScheduleTick();assert(intervals[1]==.1)
             d:SetPaused(true);assert(d.TimerId==0)
-            nodes['/ReplayControls/Speed20'].events.click({})
-            assert(d.Speed==2 and d.IsPaused and #intervals==1)
-            d:SetPaused(false);assert(intervals[2]==.025)
             nodes['/ReplayControls/Speed5'].events.click({})
-            assert(intervals[3]==.1 and cleared[#cleared]==2)
-            d:SetSpeed(0);d:SetSpeed(-1);assert(d.Speed==.5 and #intervals==3)
-            d:StartReplay(payload);assert(d.Speed==.5 and #intervals==3)
+            assert(d.Speed==1 and d.IsPaused and #intervals==1)
+            d:SetPaused(false);assert(intervals[2]==.05)
+            nodes['/ReplayControls/Speed5'].events.click({})
+            assert(d.Speed==2 and intervals[3]==.025 and cleared[#cleared]==2)
+            d:SetSpeed(0);d:SetSpeed(-1);assert(d.Speed==2 and #intervals==3)
+            d:StartReplay(payload);assert(d.Speed==2 and #intervals==3)
         ''')
 
     def test_slow_intro_and_proc_motion_share_rate(self):

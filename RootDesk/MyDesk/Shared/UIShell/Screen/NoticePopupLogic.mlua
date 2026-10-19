@@ -144,9 +144,8 @@ script NoticePopupLogic extends Logic
 
 		self:RenderReceipt(notice)
 		local text = tostring(notice.message or "")
-		if self.MessageEntity.TextComponent ~= nil then
-			self.MessageEntity.TextComponent.Text = text
-		elseif self.MessageEntity.TextGUIRendererComponent ~= nil then
+		-- TextGUIRenderer only: mobile clients drew the legacy TextComponent labels as a blank card (2026-10-16).
+		if self.MessageEntity.TextGUIRendererComponent ~= nil then
 			self.MessageEntity.TextGUIRendererComponent.Text = text
 		end
 
@@ -176,8 +175,7 @@ script NoticePopupLogic extends Logic
 		-- Fits the panel to the measured message so short notices stay compact instead of a fixed tall card.
 		if not isvalid(self.MessageEntity) then return end
 		local panel = self.MessageEntity.Parent
-		local renderer = self.MessageEntity.TextComponent
-		if renderer == nil then renderer = self.MessageEntity.TextGUIRendererComponent end
+		local renderer = self.MessageEntity.TextGUIRendererComponent
 		local measured = 0
 		if renderer ~= nil then
 			local padX = math.floor(self.MessagePaddingX)
@@ -185,8 +183,8 @@ script NoticePopupLogic extends Logic
 			renderer.Padding = RectOffset(padX, padX, padY, padY)
 			measured = renderer:GetPreferredHeight(text, self.MessageWidth - padX * 2)
 		end
-		local boxHeight = math.min(self.MessageMaxHeight,
-			math.max(self.MessageMinHeight, math.ceil(measured) + self.MessagePaddingY * 2))
+		-- TextGUIRenderer's preferred height already contains the vertical padding (the width is taken as given).
+		local boxHeight = math.min(self.MessageMaxHeight, math.max(self.MessageMinHeight, math.ceil(measured)))
 		local rewards = self.CurrentNotice ~= nil and self.CurrentNotice.rewardPreview or nil
 		local rewardHeight = rewards ~= nil and math.ceil(#rewards / 2) * 104 or 0
 		local panelHeight = self.PanelPaddingTop + boxHeight + rewardHeight + self.ButtonGap + self.ButtonSize.y + self.PanelPaddingBottom

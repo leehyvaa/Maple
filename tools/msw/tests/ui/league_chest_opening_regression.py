@@ -73,6 +73,9 @@ class LeagueChestOpeningTests(unittest.TestCase):
             cues={}
             _AudioCueLogic={Play=function(_,cue)table.insert(cues,cue)end}
             _UIMotionRunnerSupportLogic={Ease=function(_,kind,t)return t end}
+            -- No authored popup fade keeps the close path synchronous here (fade: league_chest_close_regression.py).
+            _UIMotionLogic={Show=function(_,e)e.Enable=true end,Play=function()end,Cancel=function()end}
+            _UIMotionPresetCatalogLogic={Resolve=function()return nil end}
             shown={};delayed={}
             _RewardAcquireOverlayLogic={
                 Show=function(_,rows,source)table.insert(shown,{rows=rows,source=source})end,

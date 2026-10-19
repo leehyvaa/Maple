@@ -32,7 +32,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 			c.EncounterRoot.Enable = false
 			c.SetEncounterSceneKey("")
 			c.SetEncounterSceneReady(false)
-			c.SetEncounterChoiceButtonsVisible(false, false)
+			c.SetEncounterChoiceButtonsVisible(false, false, false)
 			-- Resolved before its film was read: the choices are explained at the next encounter instead.
 			_FeatureIntroCardLogic:WithdrawTrigger("MANUAL_DUNGEON:ENCOUNTER")
 			return
@@ -52,7 +52,8 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		end
 		_ManualExplorationMapPresenterLogic:ApplyEncounter(dto, c.EncounterRoot, c.EncounterTitle,
 			c.EncounterBody)
-		c.SetEncounterChoiceButtonsVisible(true, dto.encounter.retreatAvailable == true)
+		c.SetEncounterChoiceButtonsVisible(true, dto.encounter.retreatAvailable == true,
+			dto.encounter.cooperationAvailable ~= false)
 		c.SetNodeButtonsEnabled(false)
 		log("DE-MANUAL ENCOUNTER_PRESENTED other=" .. tostring(dto.encounter.otherPartyId)
 			.. " source=" .. tostring(dto.encounter.otherSourceKind) .. " mode=" .. mode)
@@ -71,7 +72,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		c.SetEncounterSceneReady(false)
 		c.SetEncounterSceneElapsed(0)
 		c.EncounterRoot.Enable = false
-		c.SetEncounterChoiceButtonsVisible(false, false)
+		c.SetEncounterChoiceButtonsVisible(false, false, false)
 		local mapWindow = c.GetMapWindow()
 		if isvalid(mapWindow) then
 			mapWindow.Enable = false
@@ -272,7 +273,8 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		c.SetEncounterSceneReady(true)
 		_ManualExplorationMapPresenterLogic:ApplyEncounter(dto, c.EncounterRoot,
 			c.EncounterTitle, c.EncounterBody)
-		c.SetEncounterChoiceButtonsVisible(true, dto.encounter.retreatAvailable == true)
+		c.SetEncounterChoiceButtonsVisible(true, dto.encounter.retreatAvailable == true,
+			dto.encounter.cooperationAvailable ~= false)
 		log("DE-GDD10 APPROACH_SCENE_COMPLETE other=" .. tostring(dto.encounter.otherPartyId)
 			.. " partyCenterMilli=" .. tostring(layout.partyCenterMilli)
 			.. " rivalCenterMilli=" .. tostring(layout.rivalCenterMilli))

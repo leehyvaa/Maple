@@ -2,6 +2,10 @@
 
 The native PolicyService is the only policy double. This is not a release-environment API test.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lifecycle_retention_test_support import install_lifecycle_retention
 from pathlib import Path
 import importlib.util
 import unittest
@@ -27,6 +31,7 @@ for name, methods in {
     'FacilityManagementLifecycleSupportLogic': {'Install', 'SupportRefreshScoutCountdowns'},
 }.items():
     h.load_class(name, methods)
+install_lifecycle_retention(h)
 
 g._MonetizationCatalogLogic.Rules = lua.table_from({r['ruleId']: {'integerValue': int(r['integerValue'])}
     for r in fixture.rows('CommerceRuleData.csv')}, recursive=True)

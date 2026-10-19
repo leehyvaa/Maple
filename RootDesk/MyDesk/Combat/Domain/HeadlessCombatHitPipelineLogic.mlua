@@ -40,12 +40,10 @@ script HeadlessCombatHitPipelineLogic extends Logic
 		end
 		local beforeHp = target.hp
 		target.monsterHitSerial = (target.monsterHitSerial or 0) + 1
-		_MonsterSkillPassiveLogic:BeforeHit(source, target, effect, result, units, cues, tick)
 		_MonsterSkillV2PassiveLogic:BeforeHit(source,target,effect,result,units,cues,tick)
 		if effect.v2Execution and not _MonsterSkillImpactPolicyLogic:OutsideIsolation(source,target,tick) then result.amount=target.hp end
 		_HeadlessCombatDamageResolutionLogic:ApplyDamageKindHitResult(source, target, effect, units, cues, tick, result)
 		local actualHpLost = math.max(0, beforeHp - target.hp)
-		_MonsterSkillPassiveLogic:AfterHit(source, target, effect, units, cues, tick, rng, actualHpLost)
 		_MonsterSkillV2PassiveLogic:AfterHit(source,target,effect,units,cues,tick,rng,actualHpLost)
 		if _UniqueSkillEvolutionCombatLogic ~= nil then
 			_UniqueSkillEvolutionCombatLogic:AfterHit(source, target, effect, units, cues, tick, rng,

@@ -53,7 +53,8 @@ script PromotionPersonalityUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean TrackClaim(string characterId, string requestId, table ownerContext)
 		-- Capture the promoted member before the RPC, independent of later roster selection.
-		if self.ClaimRequestId ~= "" or self.PopupRoot.Enable or self.ResolveId ~= "" or self.Dismissed then return false end
+		if self.ClaimRequestId ~= "" or self.PopupRoot.Enable or self.ResolveId ~= "" or self.Dismissed
+			or self:IsHandingOffGrowth() then return false end
 		self:ResetSession()
 		self.CharacterId = characterId
 		self.ClaimRequestId = requestId
@@ -79,6 +80,88 @@ script PromotionPersonalityUILogic extends Logic
 		self.ResponseTimeout = 0
 		self.Dismissed = false
 		self.DismissRetries = 0
+		self._T.growthTicket = nil
+		self._T.resumeScreen = nil
+		self._T.resumeWait = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsHandingOffGrowth()
+		-- True while the promotion's level-up popups run or the comparison waits to reopen its screen.
+		return self._T.growthTicket ~= nil or self._T.resumeWait ~= nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean BeginGrowthBeforeChoice(table envelope)
+		-- 2026-10-17: a promotion also grants a level. Its stat/skill result plays first through the regular
+		-- level-up queue; the comparison opens afterwards on the same screen. Leaving for those popups is part
+		-- of the flow, so it must not count as closing the comparison (which would keep the old personality).
+		local snapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", "ClaimLifecycleJob")
+		if snapshot == nil or _PostSettlementGrowthQueueLogic:CountPendingOffers(snapshot) <= 0 then return false end
+		local ticket = _UtilLogic:NewGuid()
+		self._T.growthTicket = ticket
+		self._T.resumeScreen = self.OwnerScreen
+		local started = _PostSettlementGrowthQueueLogic:BeginWithCompletion(snapshot, {
+			Run = function() if self._T.growthTicket == ticket then self:ResumeAfterGrowth() end end,
+			Cancel = function() if self._T.growthTicket == ticket then self:AbandonGrowthHandoff("LEFT") end end })
+		if not started then
+			self._T.growthTicket = nil
+			self._T.resumeScreen = nil
+			return false
+		end
+		log("DE-UI PROMOTION_GROWTH_FIRST character=" .. self.CharacterId .. " screen=" .. tostring(self.OwnerScreen))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResumeAfterGrowth()
+		-- The level-up queue finished without navigating; go back to the claim's screen, then open the comparison.
+		self._T.growthTicket = nil
+		self._T.resumeWait = self:GetOperationsPolicy().UI_PROMOTION_TIMEOUT_SECONDS
+		self.OwnerContext.reopen(self._T.resumeScreen)
+		log("DE-UI PROMOTION_GROWTH_DONE character=" .. self.CharacterId .. " reopen=" .. tostring(self._T.resumeScreen))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AbandonGrowthHandoff(string reason)
+		-- The player left the level-up flow. The choice stays PENDING on the server (login recovery keeps the
+		-- current personality); nothing is saved on the player's behalf from here.
+		log_warning("DE-UI PROMOTION_GROWTH_ABANDONED character=" .. self.CharacterId .. " reason=" .. reason)
+		self:ResetSession()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickGrowthHandoff(number delta)
+		-- Opens the comparison once the reopened maintenance screen owns the display again.
+		if self._T.growthTicket ~= nil then
+			-- A queue that ended without running its continuation (e.g. offers left for later) drops it silently;
+			-- the choice still belongs to this promotion, so reopen it the same way.
+			if not _PostSettlementGrowthQueueLogic.Active then self:ResumeAfterGrowth() end
+			return
+		end
+		if self._T.resumeWait == nil then return end
+		if _UIScreenStateLogic.CurrentScreen == self._T.resumeScreen and self.OwnerRoot.EnabledInHierarchy then
+			self._T.resumeWait = nil
+			self.OwnerScreen = self._T.resumeScreen
+			self.OwnerVisitStamp = self.OwnerContext.currentVisit()
+			self:OpenComparison()
+			return
+		end
+		self._T.resumeWait -= delta
+		if self._T.resumeWait <= 0 then self:AbandonGrowthHandoff("REOPEN_TIMEOUT") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenComparison()
+		-- Shows the empty comparison and asks for the authoritative candidate.
+		self.PopupRoot.Enable = true
+		self.PreviousName.Text = ""
+		self.PreviousDetail.Text = ""
+		self.CandidateName.Text = ""
+		self.CandidateDetail.Text = ""
+		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.character.promotion_choice_title")
+		self:SetBusy(false)
+		self:Retry()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -187,14 +270,8 @@ script PromotionPersonalityUILogic extends Logic
 			or _UIScreenStateLogic.CurrentScreen ~= self.OwnerScreen
 			or (self.OwnerScreen ~= "MANAGEMENT" and self.OwnerScreen ~= "MEMBER_DETAIL")
 			or self.OwnerVisitStamp ~= self.OwnerContext.currentVisit() then self:CloseWithPrevious(); return end
-		self.PopupRoot.Enable = true
-		self.PreviousName.Text = ""
-		self.PreviousDetail.Text = ""
-		self.CandidateName.Text = ""
-		self.CandidateDetail.Text = ""
-		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.character.promotion_choice_title")
-		self:SetBusy(false)
-		self:Retry()
+		if self:BeginGrowthBeforeChoice(envelope) then return end
+		self:OpenComparison()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -243,6 +320,10 @@ script PromotionPersonalityUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Retry a dismissed KEEP with its original ID; login recovery covers complete client termination.
+		if self:IsHandingOffGrowth() then
+			self:TickGrowthHandoff(delta)
+			return
+		end
 		if self.Dismissed then
 			if self.ResponseTimeout > 0 then self.ResponseTimeout -= delta end
 			if self.ResponseTimeout <= 0 and self.ResolveId ~= "" and self.DismissRetries < 3 then
@@ -277,7 +358,7 @@ script PromotionPersonalityUILogic extends Logic
 			return
 		end
 		if event.Topic == "SCREEN_STATE" and event.Action == "CHANGED" then
-			if self.CharacterId ~= "" and _UIScreenStateLogic.CurrentScreen ~= self.OwnerScreen then
+			if self.CharacterId ~= "" and _UIScreenStateLogic.CurrentScreen ~= self.OwnerScreen and not self:IsHandingOffGrowth() then
 				self:CloseWithPrevious()
 			end
 			return

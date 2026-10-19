@@ -284,7 +284,42 @@ script ExplorationPartyHpDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer GetInjuryHealCapBp(string severity)
+		-- Returns how far an injured member may recover inside the dungeon; uninjured members reach full HP.
+		local upper = string.upper(severity or "NONE")
+		if upper == "HEAVY" then return _ExplorationRuleCatalogLogic:GetInteger("MANUAL_INJURY_HEAVY_HEAL_CAP_BP") end
+		if upper == "LIGHT" then return _ExplorationRuleCatalogLogic:GetInteger("MANUAL_INJURY_LIGHT_HEAL_CAP_BP") end
+		return self:BasisPointsFull()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildInjuryHealCaps(table snapshots)
+		-- Maps each injured member to its recovery ceiling from the run's own snapshot severity.
+		local caps = {}
+		for _, snapshot in ipairs(snapshots or {}) do
+			if type(snapshot) == "table" and type(snapshot.characterId) == "string" then
+				local capBp = self:GetInjuryHealCapBp(snapshot.injurySeverity)
+				if capBp < self:BasisPointsFull() then caps[snapshot.characterId] = capBp end
+			end
+		end
+		return caps
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CapHealedHpBp(integer beforeBp, integer afterBp, integer capBp)
+		-- Stops recovery at the injury ceiling; HP already above it is kept, never lowered.
+		if afterBp <= beforeBp then return afterBp end
+		return math.min(afterBp, math.max(beforeBp, capBp))
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildPartyHpDeltaPlan(table party, integer deltaBp)
+		-- Plans one clamped per-member delta; injured members stop recovering at their injury ceiling.
+		return self:BuildPartyHpDeltaPlanWithInjuryCap(party, deltaBp, true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPartyHpDeltaPlanWithInjuryCap(table party, integer deltaBp, boolean applyInjuryCap)
 		-- Plans one clamped per-member delta without modifying HP or compatibility mirrors.
 		if type(deltaBp) ~= "number" or deltaBp ~= math.floor(deltaBp) then
 			return { ok = false, code = "MEMBER_HP_DELTA_INVALID" }
@@ -292,14 +327,16 @@ script ExplorationPartyHpDomainLogic extends Logic
 		local basePlan = self:BuildPartyHpPlan(party, false, nil)
 		if not basePlan.ok then return basePlan end
 		local before = self:CalculateAverageForMap(basePlan.memberHpBp, basePlan.canonical)
+		local caps = applyInjuryCap and self:BuildInjuryHealCaps(basePlan.snapshots) or {}
 		local nextMap = { schemaVersion = 2 }
 		for _, characterId in ipairs(basePlan.canonical.orderedIds) do
 			local appliedDelta = deltaBp
 			if (party.eventEffects or {}).TEMP_DAMAGE_TAKEN ~= nil then
 				appliedDelta = self:ScaleIncomingHpDeltaBp(party, characterId, deltaBp)
 			end
-			nextMap[characterId] = math.max(0, math.min(self:BasisPointsFull(),
-				basePlan.memberHpBp[characterId] + appliedDelta))
+			local currentBp = basePlan.memberHpBp[characterId]
+			nextMap[characterId] = self:CapHealedHpBp(currentBp, math.max(0, math.min(self:BasisPointsFull(),
+				currentBp + appliedDelta)), caps[characterId] or self:BasisPointsFull())
 		end
 		local commitPlan = self:BuildCommitPlan(basePlan, nextMap)
 		local after = self:CalculateAverageForMap(nextMap, basePlan.canonical)
@@ -330,6 +367,14 @@ script ExplorationPartyHpDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ApplyPartyFullRecoveryHp(table party)
+		-- The healing spring cures injuries too, so its full heal is the one recovery the injury ceiling never blocks.
+		local plan = self:BuildPartyHpDeltaPlanWithInjuryCap(party, self:BasisPointsFull(), false)
+		if not plan.ok then return plan end
+		return self:CommitPartyHpDeltaPlan(party, plan)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildMemberHpFloorPlan(table party, integer floorBp)
 		-- Plans an exact per-member floor without modifying the source party.
 		if type(floorBp) ~= "number" or floorBp ~= math.floor(floorBp)
@@ -338,9 +383,12 @@ script ExplorationPartyHpDomainLogic extends Logic
 		end
 		local basePlan = self:BuildPartyHpPlan(party, false, nil)
 		if not basePlan.ok then return basePlan end
+		local caps = self:BuildInjuryHealCaps(basePlan.snapshots)
 		local nextMap = { schemaVersion = 2 }
 		for _, characterId in ipairs(basePlan.canonical.orderedIds) do
-			nextMap[characterId] = math.max(floorBp, basePlan.memberHpBp[characterId])
+			local currentBp = basePlan.memberHpBp[characterId]
+			nextMap[characterId] = self:CapHealedHpBp(currentBp, math.max(floorBp, currentBp),
+				caps[characterId] or self:BasisPointsFull())
 		end
 		return { ok = true, code = "OK", party = party, floorBp = floorBp,
 			commitPlan = self:BuildCommitPlan(basePlan, nextMap) }
@@ -368,8 +416,11 @@ script ExplorationPartyHpDomainLogic extends Logic
 		end
 		local snapshots = _AsyncSnapshotLogic:CopyValue(hpPlan.snapshots)
 		-- Tactical ambush only changes exploration sensing. Surprise damage is decided by encounter detection.
+		local caps = self:BuildInjuryHealCaps(snapshots)
 		for _, snapshot in ipairs(snapshots) do
 			snapshot.currentHpBp = hpPlan.memberHpBp[snapshot.characterId]
+			-- Battle-only copy: combat heals stop at this share of max HP for an injured member.
+			snapshot.injuryHealCapBp = caps[snapshot.characterId]
 			snapshot.eventCombatStatuses = _ExplorationResourceDeltaDomainLogic:BuildEventCombatStatuses(party)
 			snapshot.modifiers = snapshot.modifiers or {}
 			snapshot.modifiers.firstStrikeDamageBp =
@@ -392,6 +443,8 @@ script ExplorationPartyHpDomainLogic extends Logic
 		if type(battle) ~= "table" or type(battle.partyStates) ~= "table" then
 			return { ok = false, code = "MEMBER_HP_BATTLE_RESULT_INVALID" }
 		end
+		-- Combat already stops heals at the ceiling; this keeps saved HP honest if a heal path ever slips past it.
+		local caps = self:BuildInjuryHealCaps(basePlan.snapshots)
 		local nextMap = { schemaVersion = 2 }
 		local seen = {}
 		local count = 0
@@ -412,7 +465,8 @@ script ExplorationPartyHpDomainLogic extends Logic
 				return { ok = false, code = "MEMBER_HP_BATTLE_VALUE_INVALID" }
 			end
 			seen[characterId] = true
-			nextMap[characterId] = hpBp
+			nextMap[characterId] = self:CapHealedHpBp(basePlan.memberHpBp[characterId], hpBp,
+				caps[characterId] or self:BasisPointsFull())
 			count += 1
 		end
 		if count ~= #basePlan.canonical.orderedIds then

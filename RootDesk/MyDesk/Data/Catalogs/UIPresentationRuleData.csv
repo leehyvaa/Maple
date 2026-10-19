@@ -18,6 +18,8 @@ UI_MOTION_NOTICE_HOLD_SECONDS,1.6,0.1,10,false,true,How long the thin center not
 UI_MOTION_SKILL_CARD_HOLD_SECONDS,0.9,0.1,10,false,true,How long the combat skill cast card stays before it floats up and fades
 UI_MOTION_REWARD_BURST_SECONDS,1.2,0.1,10,false,true,How long the reward celebration particle ring stays enabled
 BGM_FADE_SECONDS,0.45,0.05,5,false,true,Total fade-out and fade-in duration for BGM state changes
+AUDIO_RUID_COOLDOWN_MS,80,10,1000,true,true,Minimum interval shared by every cue and group playing the same sound RUID
+AUDIO_RUID_MAX_VOICES,3,1,8,true,true,Maximum tracked simultaneous voices for one sound RUID across all groups
 TUTORIAL_HIGHLIGHT_PADDING,12,0,100,false,true,Padding around the forced-click tutorial target hole
 TUTORIAL_TARGET_RETRY_SECONDS,0.2,0.05,2,false,true,Retry interval while an asynchronous tutorial target is being created
 TUTORIAL_TARGET_TIMEOUT_SECONDS,10,1,60,false,true,Target wait threshold for a diagnostic warning without changing tutorial progress
@@ -41,6 +43,8 @@ COMBAT_KILL_HIT_STOP_SECONDS,0.08,0.01,0.3,false,true,Replay freeze on the targe
 COMBAT_HIT_NUDGE_PIXELS,9,1,40,false,true,How far a struck replay unit is pushed away from its attacker before springing back
 COMBAT_HIT_NUDGE_SECONDS,0.14,0.02,1,false,true,Push-and-return duration of the struck replay unit
 COMBAT_STRONG_HIT_NUDGE_PIXELS,15,1,60,false,true,Push distance for crits boss hits and kills; stronger than the normal hit nudge
+COMBAT_MONSTER_ATTACK_CLIP_MAX_RATE,1.5,1,3,false,true,Fastest a sprite monster swing plays for a short attack cadence; long cadences keep the native 1x swing
+COMBAT_MONSTER_CLIP_BASE_RATE,0.5,0.1,2,false,true,Shared play-rate multiplier for every sprite monster clip in battle (stand / move / attack / hit / die); a species preset playRate and the replay speed multiply it
 AUTO_REQUEST_TIMEOUT_SECONDS,15,1,120,false,true,Owned request timeout; original duration preserved
 LEAGUE_REQUEST_TIMEOUT_SECONDS,10,1,120,false,true,Owned request timeout; original duration preserved
 TUTORIAL_GRANT_TIMEOUT_SECONDS,15,1,120,false,true,Owned request timeout; original duration preserved
@@ -49,6 +53,7 @@ CHAMPIONS_REFRESH_TICK_SECONDS,5,5,30,false,true,Minimum visible championship pe
 CHAMPIONS_REFRESH_FALLBACK_SECONDS,15,5,120,false,true,Reconcile queued or active shared matches after missing notifications
 CHAMPIONS_READ_TIMEOUT_SECONDS,30,5,180,false,true,Read-only reconciliation after missing championship query or command responses
 SHOP_WHEEL_PAGE_COOLDOWN_SECONDS,0.25,0.05,2,false,true,Minimum gap between wheel-driven shop page turns so one flick turns one page
+SHOP_MAX_PRODUCT_ROWS,6,3,8,true,true,Most product rows one shop page shows when a tall screen stretches the product panel (cards are cloned up to this)
 OBJECTIVE_REWARD_ICON_SPACING,64,24,160,true,true,Horizontal spacing of reward icons on a mission or achievement row
 OBJECTIVE_MILESTONE_ICON_SPACING,50,24,160,true,true,Horizontal spacing of reward icons on a daily activity milestone chip
 OBJECTIVE_MILESTONE_ICON_ORIGIN_X,30,1,120,true,true,Centre of the milestone reward icons right of the points label
@@ -94,9 +99,41 @@ DUNGEON_BATTLE_ENTER_COVER_SECONDS,0.3,0.05,2,false,true,Dungeon: fade to black 
 DUNGEON_BATTLE_ENTER_REVEAL_SECONDS,0.45,0.05,3,false,true,Dungeon: fade back in from black once the battle board (or settlement) is laid out
 DUNGEON_BATTLE_EXIT_COVER_SECONDS,0.6,0.05,3,false,true,Dungeon: slow fade to black from a finished battle board back toward the map
 DUNGEON_BATTLE_EXIT_REVEAL_SECONDS,0.6,0.05,3,false,true,Dungeon: slow fade in of the map after a battle; retreat walks start once it is fully visible
+APPEARANCE_COVER_SECONDS,0.3,0.05,2,false,true,Appearance: fade to black before entering or leaving the appearance editor; the maintenance and member detail stack is rebuilt under it
+APPEARANCE_REVEAL_SECONDS,0.3,0.05,2,false,true,Appearance: fade back in from black once the destination screen's reads and layout are ready
 BATTLE_INTRO_SECONDS,1.6,0.6,4,false,true,Dungeon battle start intro (sting + slashes + emblem) from the confirm press until the screen is fully black
 BATTLE_INTRO_WAIT_LIMIT_SECONDS,6,1,20,false,true,Longest the black intro waits for the battle board route before it gives the map back
 BATTLE_RESULT_DELAY_SECONDS,2,0,5,false,true,Regular monster or expedition battle: pause after the last fall (and its scattered items) before the victory or defeat banner
 BATTLE_RESULT_HOLD_SECONDS,1.8,0.5,5,false,true,Regular battle victory or defeat banner time on screen before the slow fade back to the map
 LIVE_ANALYSIS_SLIDE_SECONDS,0.28,0.05,2,false,true,In-battle live combat analysis: time for the panel to slide in from (or back to) the left edge
 LIVE_ANALYSIS_BAR_EASE_SECONDS,0.25,0.02,2,false,true,In-battle live combat analysis: easing time constant for share bars rising and falling toward the latest totals
+SUPPLY_BLINK_INTERVAL_SECONDS,2.6,1,20,false,true,Starving (supply 0) dungeon map: shortest gap between faint black blinks (about 3 s with the jitter below)
+SUPPLY_BLINK_INTERVAL_JITTER_RATIO,0.3,0,2,false,true,Starving dungeon map: each blink gap is stretched by a random share up to this ratio of the shortest gap
+SUPPLY_BLINK_SECONDS,1.1,0.1,2,false,true,Starving dungeon map: one faint blink from closing to fully reopened (a double blink takes twice as long)
+SUPPLY_BLINK_PEAK_ALPHA,0.18,0,0.6,false,true,Starving dungeon map: black opacity at the deepest point of a faint blink when the food has just run out
+SUPPLY_BLINK_PEAK_STEP_ALPHA,0.05,0,0.2,false,true,Starving dungeon map: extra blink opacity per consecutive starving action
+SUPPLY_BLINK_DEPTH_STEPS,3,0,10,true,true,Starving dungeon map: starving actions counted toward the deeper blink (caps the faint blink depth)
+SUPPLY_BLACKOUT_SECONDS,4.2,1,8,false,true,Supply-exhaustion rout: whole-view dimming then tunnel vision closing to the screen centre until the screen is fully black
+SUPPLY_BLACKOUT_DIM_ALPHA,0.45,0,0.9,false,true,Supply-exhaustion rout: how dark the whole view grows in the first dimming share; the centre stays at this level while the tunnel closes
+SUPPLY_BLACKOUT_HOLD_SECONDS,0.35,0,3,false,true,Supply-exhaustion rout: time held on full black before the settlement route starts
+SUPPLY_BLACKOUT_REVEAL_SECONDS,0.8,0.1,3,false,true,Supply-exhaustion rout: shared black cover fade that reveals the settlement receipt
+SUPPLY_BLACKOUT_DIM_SHARE,0.3,0.05,0.6,false,true,Supply-exhaustion rout: share of SUPPLY_BLACKOUT_SECONDS spent dimming the whole view before the tunnel starts closing
+SUPPLY_BLACKOUT_FALL_SHARE,0.2,0.05,0.5,false,true,Supply-exhaustion rout: last share of SUPPLY_BLACKOUT_SECONDS in which the remaining centre circle falls to full black
+SUPPLY_BLACKOUT_TUNNEL_RADIUS,300,120,800,false,true,Supply-exhaustion rout: outer radius in UI pixels of the clear circle left at the screen centre when the tunnel has closed (raised automatically when the mask must still cover a large screen)
+ESCAPE_WAIT_FADE_SECONDS,0.8,0.1,3,false,true,Escape port or central gate pressed: time for the dungeon map to fade to black while the server settles the run
+ESCAPE_WAIT_CAPTION_DELAY_SECONDS,0.5,0,3,false,true,Escape wait: delay before the leaving-the-dungeon caption appears over the darkening screen
+ESCAPE_WAIT_DOT_SECONDS,0.45,0.1,2,false,true,Escape wait: interval at which the caption adds one more trailing dot (cycles 0 to 3 dots)
+ESCAPE_WAIT_TIMEOUT_SECONDS,20,5,60,false,true,Escape wait: longest the black wait is held; on timeout it fades back and the normal request recovery takes over
+ESCAPE_WAIT_IDLE_GRACE_SECONDS,0.3,0.05,3,false,true,Escape wait: after the escape answer arrives without routing a settlement (rejected command) the wait fades back after this grace
+ESCAPE_WAIT_CANCEL_FADE_SECONDS,0.3,0.05,2,false,true,Escape wait: fade-back time to the map when the escape did not end the run
+ESCAPE_RESULT_HOLD_SECONDS,4,1,10,false,true,Escape that ended a live-auto/league-auto/auto-replay run (settlement already known): seconds the black leaving-the-dungeon caption holds before the settlement route; matches the manual escape wait
+SUPPLY_ROUT_PREDICT_GRACE_SECONDS,0.3,0.05,3,false,true,Rout blackout started at the press of the starving move that reaches the rout count: once that move is presented without a rout settlement the view opens back after this grace
+SUPPLY_ROUT_PREDICT_TIMEOUT_SECONDS,20,5,60,false,true,Rout blackout started at the press: longest it waits for the server answer before opening the view back (normal request recovery then takes over)
+SUPPLY_ROUT_PREDICT_CANCEL_FADE_SECONDS,0.35,0.05,2,false,true,Rout blackout started at the press: time to reopen the tunnel and lift the veil when the move did not rout
+MAINT_PROMOTION_COMPLETE_MIN_WIDTH,160,80,600,true,true,Smallest native width of the maintenance quick panel promotion button (0.4 art scale)
+MAINT_PROMOTION_COMPLETE_PADDING_X,44,0,200,true,true,Native horizontal padding on each side of the promotion button label
+MAINT_PROMOTION_TIMER_GAP,10,0,80,true,true,Gap in pixels between the promotion countdown and its button
+WAREHOUSE_ITEM_STRIPE_SIDE_TRIM,2,0.5,20,false,true,Warehouse equipment and growth cards: UI pixels the bottom grade strip is narrowed on each side (must stay above 0)
+EQUIPMENT_PICKER_STRIPE_SIDE_TRIM,3,0.5,20,false,true,Member detail equipment picker cards: UI pixels the bottom grade strip is narrowed on each side (must stay above 0)
+TUTORIAL_LOW_HP_AVERAGE_BP,5000,1,10000,true,true,Dungeon onboarding: party average HP (basis points) below which the one-time camp film opens
+MAP_AMBUSH_MARKER_ALPHA,0.5,0.1,1,false,true,Dungeon map: opacity of the own squad mini avatar while it holds an ambush on its node

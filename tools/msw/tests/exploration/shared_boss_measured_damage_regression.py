@@ -32,7 +32,7 @@ class SharedBossMeasuredDamageTests(unittest.TestCase):
                         shieldStacks={},evolutions={},contributionLedger=ledger,
                         basicSkill={id='fixture_basic',effect={damageType='PHYSICAL'}},
                         resolvingSkill={id='fixture_active',kind='ACTIVE',tags={}}}
-                    _MonsterSkillCombatLogic:Initialize(unit)
+                    _MonsterSkillV2CombatLogic:Initialize(unit)
                     return unit
                 end
                 local a=actor('P01:1','P01',false,100,10)

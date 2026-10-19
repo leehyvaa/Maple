@@ -78,7 +78,7 @@ class PresentationCoverage(unittest.TestCase):
                 if original:
                     self.assertEqual(visual['casterRuid'], original['animationRuid'])
 
-    def test_fallback_clips_are_distinct_and_shared_monster_art_keeps_its_reference(self):
+    def test_fallback_clips_are_distinct_and_have_source_references(self):
         entries = rows('SkillSourcePresentationFallbackData')
         self.assertEqual(len(entries), 172)
         self.assertEqual(len({r['animationRuid'] for r in entries}), len(entries))
@@ -92,11 +92,38 @@ class PresentationCoverage(unittest.TestCase):
             self.assertRegex(r['animationRuid'], r'^[a-f0-9]{32}$')
             self.assertGreaterEqual(int(r['frameCount']), 2)
             self.assertNotIn(r['animationRuid'], reserved, r['fallbackKey'])
-            for monster in rows('MonsterSkillData'):
-                if r['animationRuid'] in [monster['casterRuid'], monster['hitRuid']]:
-                    # Monster definitions intentionally reuse named Maple art; this is
-                    # presentation sharing, not two unrelated fallback rows colliding.
-                    self.assertIn(r['presentationReference'], monster['visualName'])
+            self.assertTrue(r['presentationReference'].strip(), r['fallbackKey'])
+
+    def test_public_visual_names_do_not_select_or_replace_shared_animation_resources(self):
+        # DATA_EDIT_HERE defines visualName as public copy, not asset identity.
+        # Imported source references belong to the RUID; a localized/game-specific
+        # label must not replace the actual caster/hit binding or rewrite that copy.
+        references = {r['animationRuid']: r['presentationReference']
+                      for r in rows('SkillSourcePresentationFallbackData')}
+        shared = [r for r in rows('MonsterSkillData')
+                  if any(r[key] in references for key in ('casterRuid', 'hitRuid'))]
+        self.assertTrue(shared)
+        self.assertTrue(any(r['skillId'] == 'skill_monster_boss_normal_timer' for r in shared))
+        h = create_harness()
+        h.load_class('MonsterSkillCatalogLogic', only={'GetPresentation', 'Describe'})
+        h.lua.execute('''
+            _MonsterSkillCatalogLogic.Get=function(_,id) assert(id==rule.id);return rule end
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end,
+                FormatLegacy=function(_,format,values)return table.concat(values,'|')end}
+        ''')
+        catalog = h.lua.globals()._MonsterSkillCatalogLogic
+        for row in shared:
+            rule = h.lua.table_from({**row, 'id': row['skillId'], 'name': row['displayName']})
+            h.lua.globals().rule = rule
+            original = catalog.GetPresentation(catalog, rule.id)
+            before = {key: original[key] for key in ('skillId', 'name', 'casterRuid', 'hitRuid', 'iconRuid')}
+            for label in (row['visualName'], 'localized public animation title'):
+                rule.visualName = label
+                shown = catalog.GetPresentation(catalog, rule.id)
+                self.assertEqual({key: shown[key] for key in before}, before)
+                self.assertIn(label, catalog.Describe(catalog, rule.id))
+            self.assertEqual(before['casterRuid'], row['casterRuid'])
+            self.assertEqual(before['hitRuid'], row['hitRuid'])
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

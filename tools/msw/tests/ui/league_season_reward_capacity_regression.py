@@ -41,7 +41,8 @@ class LeagueSeasonRewardCapacity(unittest.TestCase):
                 if path==view.BasePath..'/Window/SeasonRewardStrip' then return strip end
             end}
             _UIMotionOverlayPresenterLogic={PresentReward=function() end}
-            _UIMotionLogic={Cascade=function() end,CountUp=function(_,label,from,to) label.Text='x'..to end}
+            _UIMotionLogic={Cascade=function() end,CountUp=function(_,label,from,to) label.Text='x'..to end,
+                Show=function(_,target) target.Enable=true end,Play=function() end,Cancel=function() end}
             function reward()
                 return {available=true,tierId='GOLD',rank=1,items={
                     {itemId='awakening_stone_low',amount=1,iconRuid='stone',labelKey='stone'},
@@ -99,10 +100,25 @@ class LeagueSeasonRewardCapacity(unittest.TestCase):
             const {applySettlementCapacity}=require('./tools/msw/builders/patch_league_season_reward_capacity.cjs');
             console.log=()=>{};
             const X='MOD.Core.UITransformComponent';
+            // Maker refresh fills derived transform caches; compare authored layout and identities instead.
+            function authoredState(builder) {
+                return new Map(builder.listEntities().map(entity=>{
+                    const value=structuredClone(builder.find(entity.path));
+                    for(const component of value.jsonString['@components'])if(component['@type']===X){
+                        delete component.Position;delete component.Rotation;delete component.ZRotation;
+                    }
+                    return [entity.path,value];
+                }));
+            }
+            function assertAuthoredState(builder,before) {
+                const after=authoredState(builder);
+                assert.deepEqual([...after.keys()],[...before.keys()]);
+                for(const [path,value] of after)assert.deepEqual(value,before.get(path),path);
+            }
             const b=UIBuilder.read('ui/LeagueEntryUI.ui');
-            const before=JSON.stringify(b.build());
+            const before=authoredState(b);
             applyLeagueRewardItemCapacity(b,'ScreenRoot/Window/RewardPopup');
-            assert.equal(JSON.stringify(b.build()),before);
+            assertAuthoredState(b,before);
             for(let t=1;t<=5;t++)for(let band=1;band<=5;band++){
                 const cell=`ScreenRoot/Window/RewardPopup/Tier${t}/Band${band}`;
                 const width=b.getComponent(cell,X).RectSize.x;
@@ -115,8 +131,8 @@ class LeagueSeasonRewardCapacity(unittest.TestCase):
                 }
             }
             const c=UIBuilder.read('ui/LeagueStandingsTransitionUI.ui');
-            const previous=JSON.stringify(c.build());applySettlementCapacity(c);
-            assert.equal(JSON.stringify(c.build()),previous);
+            const previous=authoredState(c);applySettlementCapacity(c);
+            assertAuthoredState(c,previous);
             const strip='ScreenRoot/Window/SeasonRewardStrip';
             const items='ScreenRoot/SeasonRewardPopup/Panel/Items';
             for(let i=1;i<=4;i++){

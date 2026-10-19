@@ -763,8 +763,8 @@ module.exports = {
   },
   "ui.growthitem.luminous_bloom_forest.desc": {
     "ja": "森ダンジョンの神秘的な気を宿した貴重な採取材料です。",
-    "zh-cn": "蕴含森林副本神秘气息的珍贵采集材料。",
-    "zh-tw": "蘊含森林地下城神秘氣息的珍貴採集材料。",
+    "zh-cn": "蕴含森林副本神秘气息的珍贵采集材料。采集此花会强化普通首领，可供奉于祭坛召唤隐藏首领。仅限在本次探险的副本内使用，无法带出副本。",
+    "zh-tw": "蘊含森林地下城神秘氣息的珍貴採集材料。採集此花會強化普通首領，可供奉於祭壇召喚隱藏首領。僅限在本次探險的地下城內使用，無法帶出地下城。",
     "es": "Un material de recolección raro imbuido de la energía mística de la mazmorra del bosque."
   },
   "ui.growthitem.luminous_bloom_forest.name": {
@@ -775,8 +775,8 @@ module.exports = {
   },
   "ui.growthitem.luminous_bloom_lava.desc": {
     "ja": "火山地帯の熱気の中で咲き誇った貴重な採取材料です。",
-    "zh-cn": "在火山地带热气中绽放的珍贵采集材料。",
-    "zh-tw": "在火山地帶熱氣中綻放的珍貴採集材料。",
+    "zh-cn": "在火山地带热气中绽放的珍贵采集材料。采集此花会强化普通首领，可供奉于祭坛召唤隐藏首领。仅限在本次探险的副本内使用，无法带出副本。",
+    "zh-tw": "在火山地帶熱氣中綻放的珍貴採集材料。採集此花會強化普通首領，可供奉於祭壇召喚隱藏首領。僅限在本次探險的地下城內使用，無法帶出地下城。",
     "es": "Un material de recolección raro que florece entre el calor volcánico."
   },
   "ui.growthitem.luminous_bloom_lava.name": {
@@ -787,8 +787,8 @@ module.exports = {
   },
   "ui.growthitem.luminous_bloom_ruins.desc": {
     "ja": "古代遺跡のルーン魔力に反応して輝く貴重な採取材料です。",
-    "zh-cn": "感应古代遗迹符文魔力而发光的珍贵采集材料。",
-    "zh-tw": "感應古代遺跡符文魔力而發光的珍貴採集材料。",
+    "zh-cn": "感应古代遗迹符文魔力而发光的珍贵采集材料。采集此花会强化普通首领，可供奉于祭坛召唤隐藏首领。仅限在本次探险的副本内使用，无法带出副本。",
+    "zh-tw": "感應古代遺跡符文魔力而發光的珍貴採集材料。採集此花會強化普通首領，可供奉於祭壇召喚隱藏首領。僅限在本次探險的地下城內使用，無法帶出地下城。",
     "es": "Un material de recolección raro que brilla en respuesta a la magia rúnica de las ruinas antiguas."
   },
   "ui.growthitem.luminous_bloom_ruins.name": {
@@ -799,8 +799,8 @@ module.exports = {
   },
   "ui.growthitem.luminous_bloom_snow.desc": {
     "ja": "雪山の万年雪の間で育った貴重な採取材料です。",
-    "zh-cn": "在雪山万年积雪中生长的珍贵采集材料。",
-    "zh-tw": "在雪山萬年積雪中生長的珍貴採集材料。",
+    "zh-cn": "在雪山万年积雪中生长的珍贵采集材料。采集此花会强化普通首领，可供奉于祭坛召唤隐藏首领。仅限在本次探险的副本内使用，无法带出副本。",
+    "zh-tw": "在雪山萬年積雪中生長的珍貴採集材料。採集此花會強化普通首領，可供奉於祭壇召喚隱藏首領。僅限在本次探險的地下城內使用，無法帶出地下城。",
     "es": "Un material de recolección raro crecido entre las nieves perpetuas de la montaña nevada."
   },
   "ui.growthitem.luminous_bloom_snow.name": {
@@ -811,8 +811,8 @@ module.exports = {
   },
   "ui.growthitem.luminous_bloom_underwater.desc": {
     "ja": "切り立つ絶壁の強風の中で育った貴重な採取材料です。",
-    "zh-cn": "在陡峭悬崖强风中生长的珍贵采集材料。",
-    "zh-tw": "在陡峭懸崖強風中生長的珍貴採集材料。",
+    "zh-cn": "在陡峭悬崖强风中生长的珍贵采集材料。采集此花会强化普通首领，可供奉于祭坛召唤隐藏首领。仅限在本次探险的副本内使用，无法带出副本。",
+    "zh-tw": "在陡峭懸崖強風中生長的珍貴採集材料。採集此花會強化普通首領，可供奉於祭壇召喚隱藏首領。僅限在本次探險的地下城內使用，無法帶出地下城。",
     "es": "Un material de recolección raro crecido en los fuertes vientos del acantilado escarpado."
   },
   "ui.growthitem.luminous_bloom_underwater.name": {
@@ -1063,8 +1063,8 @@ module.exports = {
   },
   "ui.growthitem.resentment_crystal.desc": {
     "ja": "祭壇に捧げて古代モンスターを目覚めさせる結晶です。",
-    "zh-cn": "供奉于祭坛以唤醒古代怪物的结晶。",
-    "zh-tw": "供奉於祭壇以喚醒古代怪物的結晶。",
+    "zh-cn": "供奉于祭坛以唤醒古代怪物的结晶。仅限在本次探险的副本内使用，无法带出副本。",
+    "zh-tw": "供奉於祭壇以喚醒古代怪物的結晶。僅限在本次探險的地下城內使用，無法帶出地下城。",
     "es": "Un cristal ofrecido en el altar para despertar a un monstruo ancestral."
   },
   "ui.growthitem.resentment_crystal.name": {

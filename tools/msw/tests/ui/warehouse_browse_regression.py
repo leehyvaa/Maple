@@ -809,6 +809,7 @@ class WarehouseBackNavigation(unittest.TestCase):
             _UILogic={SetSiblingIndex=function(_,t,index)t.index=index end,
                 GetSiblingIndex=function(_,t)return t.index or 1 end}
             _UILargeScreenLayoutLogic={PrepareScreenTitle=function()end}
+            _UIViewportLayoutLogic={CoverScreen=function()end}
             _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
             routes={}
             _UIScreenStateLogic={CurrentScreen='PRODUCT_HOME',CurrentProductSection='HOME',

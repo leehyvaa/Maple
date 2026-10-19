@@ -216,8 +216,8 @@ class PowerHost:
             end
             _PlacementCombatGridLogic:InitializeUnits(state.units, leftSquad)
             for _,unit in ipairs(rightUnits) do
-                _MonsterSkillCombatLogic:Initialize(unit)
                 _PlacementCombatManaLogic:Initialize(unit)
+                _MonsterSkillV2CombatLogic:Initialize(unit)
             end
             local outcome = _HeadlessCombatLogic:RunBattleTickLoop(state)
             local result = {winner=outcome.winner, endTick=outcome.endTick,

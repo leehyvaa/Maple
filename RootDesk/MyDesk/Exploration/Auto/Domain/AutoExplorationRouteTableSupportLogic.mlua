@@ -2,6 +2,24 @@
 script AutoExplorationRouteTableSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method table BuildMoveTowardChoice(table run, table party, string targetId, string reason)
+		-- Share route lookup and movement output across strategy leaves without calling a parent policy.
+		if targetId == nil or targetId == "" or targetId == party.nodeId then return nil end
+		local path = nil
+		if run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil then
+			path = _AutoExplorationPathfindingLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
+				party.nodeId, targetId)
+		end
+		if path == nil then
+			_AutoExplorationPathfindingLogic:AddSearchCount(run, "perCandidateFullSearch", 1)
+			path = _AutoExplorationPathfindingLogic:DijkstraWeightedForParty(run, party, party.nodeId, targetId)
+		end
+		if path.ok ~= true or path.nextNodeId == nil or path.nextNodeId == "" then return nil end
+		return { status = "RUNNING", command = "MOVE_PARTY", argument = path.nextNodeId,
+			nodeId = path.nextNodeId, targetNodeId = targetId, reason = reason }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildPartyRouteTable(table run, table party, string startId)
 		-- Expands one weighted search from startId across the whole graph so every target can be read
 		-- from it. The per-target entry point re-ran the identical expansion once per candidate node,

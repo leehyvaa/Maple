@@ -60,7 +60,7 @@ class ProgressRegression(unittest.TestCase):
         self.h.load_class('ManualExplorationMiniGameTimingLogic', {'SetProgress'})
         self.h.lua.execute('''
             t=entity(680,12);f=entity(1,12)
-            _ManualExplorationMiniGameTimingLogic.FindPart=function(_,path)return path=='ProgressTrack' and t or f end
+            _ManualExplorationMiniGameMotionLogic={FindPart=function(_,path)return path=='ProgressTrack' and t or f end}
             for _,r in ipairs({1,0,0.01,0.5,2,-1,0}) do
                 _ManualExplorationMiniGameTimingLogic:SetProgress(r)
                 local ratio=math.clamp(r,0,1)

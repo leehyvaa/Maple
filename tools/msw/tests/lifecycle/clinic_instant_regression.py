@@ -1,6 +1,10 @@
 """Actual clinic application/domain/UoW: free registration, gold debit, failure and replay.
 Native entity/JSON/storage and gameplay fact delivery are test ports, not Maker claims.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lifecycle_retention_test_support import install_lifecycle_retention
 import unittest
 from injury_facility_completion_regression import InjuryFacilityCompletionRegression
 
@@ -18,6 +22,7 @@ class ClinicInstantRegression(InjuryFacilityCompletionRegression):
             "PlayerGameplayFactOutboxComponent": {"Hydrate", "GetData", "CreateWorkingCopy", "ReplaceData", "RestorePayload"},
         }.items():
             self.h.load_class(name, methods)
+        install_lifecycle_retention(self.h)
         self.lua.execute("""
             local originalGet = owner.GetComponent
             squads, outbox = _SquadDataComponent, _PlayerGameplayFactOutboxComponent

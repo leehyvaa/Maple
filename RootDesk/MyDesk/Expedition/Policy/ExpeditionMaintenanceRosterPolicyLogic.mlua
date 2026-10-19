@@ -88,6 +88,37 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table InstructorSeats(table snapshot)
+		-- Held instructors plus started retirements against the server-sent limit; capacity 0 means unknown.
+		local lifecycle = snapshot ~= nil and snapshot.lifecycle or nil
+		local used = 0
+		for instructorId, instructor in pairs(lifecycle ~= nil and lifecycle.instructors or {}) do
+			if instructorId ~= "schemaVersion" and type(instructor) == "table" then used += 1 end
+		end
+		for _, job in pairs(lifecycle ~= nil and lifecycle.jobs or {}) do
+			if type(job) == "table" and job.kind == "RETIRE" and (job.state == "RUNNING" or job.state == "READY") then used += 1 end
+		end
+		local rules = snapshot ~= nil and snapshot.facilityRules or nil
+		local capacity = rules ~= nil and tonumber(rules.instructorCapacity) or 0
+		return { used = used, capacity = capacity or 0 }
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer RetirementRequiredLevel(table snapshot, table character)
+		-- The server-sent level cap of the member's promotion (retirement needs it); 0 means unknown.
+		local rules = snapshot ~= nil and snapshot.facilityRules ~= nil and snapshot.facilityRules.promotionRules or nil
+		if rules == nil or character == nil then return 0 end
+		local promotion = tostring(character.promotion or 0)
+		local cap = rules.levelCapByPromotion ~= nil and tonumber(rules.levelCapByPromotion[promotion]) or nil
+		-- A server without the full map still sends the cap of every promotion that can promote further.
+		if cap == nil then
+			local rule = rules.byPromotion ~= nil and rules.byPromotion[promotion] or nil
+			cap = rule ~= nil and tonumber(rule.requiredLevel) or 0
+		end
+		return math.max(0, math.floor(cap or 0))
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean HasInstructorAssignedTo(table snapshot, string characterId)
 		-- Tests the same valid records as BuildInstructorSelections without allocating or sorting IDs.
 		local instructors = snapshot ~= nil and snapshot.lifecycle ~= nil

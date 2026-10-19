@@ -1,6 +1,114 @@
 @Logic
 script MonsterSkillV2PassiveLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Immutable defaults are shared by normalized defensive and support behaviors.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning={storeRate=_CombatRuntimeCatalogLogic:GetInteger("MONSTER_STORE_RATE_DEFAULT_BP"),
+			storeCap=_CombatRuntimeCatalogLogic:GetInteger("MONSTER_STORE_CAP_DEFAULT_BP"),
+			curseBp=_CombatRuntimeCatalogLogic:GetInteger("MONSTER_CURSE_DEFAULT_BP"),
+			curseSeconds=_CombatRuntimeCatalogLogic:GetInteger("MONSTER_CURSE_DEFAULT_SECONDS"),
+			chaseSeconds=_CombatRuntimeCatalogLogic:GetInteger("MONSTER_CHASE_DEFAULT_SECONDS")}
+		return self.Tuning
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InitializePassives(table unit)
+		-- Compilation belongs to battle state, never to the persisted modifier snapshot.
+		unit.monsterPassives={}
+		for _,entry in ipairs((unit.modifiers or {}).monsterPassives or {}) do
+			local parameters=_MasterDataValueLogic:CopyValue(entry.parameters)
+			table.insert(unit.monsterPassives,{id=entry.skillId,p=parameters,
+				rule=parameters.v2 == nil and _MonsterSkillExecutionPolicyLogic:NormalizePassiveRule(parameters) or nil,ready=0,used=false,stored=0})
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Rule(table state)
+		-- Consumers share one normalized contract, including restored sparse battle inputs.
+		return _MonsterSkillExecutionPolicyLogic:PassiveRule(state)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Cue(table source, table target, string id, table cues, integer tick)
+		-- Keep the original passive presentation identity through the common cue owner.
+		_CombatManaStateLogic:PushPassiveCue(source,target,id,"MONSTER_PROC",cues,tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyPassiveVital(table unit, table state, string kind, table units, table cues, integer tick)
+		-- Frozen passive vital effects carry their own identity and no later action's metadata.
+		local p=self:Rule(state)
+		local effect={kind=kind,durationTicks=_CombatSkillPrimitiveLogic:Ticks(p.durationSec),maxHpRateBp=p.shieldBp,valueBp=p.valueBp,
+			physicalBp=p.valueBp,magicBp=p.physicalOnly and 0 or p.valueBp,coefficientBp=0,intScale=0,maxHpHealBp=p.healBp,
+			actionSkill=_CombatDamageCalculationLogic:CaptureSkillMetadata({id=state.id})}
+		if kind=="HEAL" then effect.maxHpRateBp=p.healBp end
+		local beforeHp,beforeShields=unit.hp,#(unit.shieldStacks or {})
+		if kind=="HEAL" then _HeadlessCombatVitalEffectLogic:ApplyHealKindEffect(unit,unit,effect,units,cues,tick,10000)
+		else _HeadlessCombatVitalEffectLogic:ApplyBuffKindEffects(unit,unit,effect,units,cues,tick,{},10000) end
+		if (kind~="HEAL" and kind~="ADD_SHIELD") or unit.hp>beforeHp or #(unit.shieldStacks or {})>beforeShields then
+			self:Cue(unit,unit,state.id,cues,tick)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BeforePeriodicDamage(table unit, table units, table cues, integer tick)
+		-- Threshold/start effects precede target-owned periodic damage in stable unit order.
+		for _,state in ipairs(unit.monsterPassives or {}) do
+			self:RunPassiveHook("BeforePeriodic",{p=self:Rule(state),state=state,unit=unit,units=units,cues=cues,tick=tick})
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer NextTick(table unit, integer currentTick, integer maxTicks)
+		-- A registered deadline wakes the event clock without polling inactive thresholds.
+		local nextTick=maxTicks+1
+		for _,state in ipairs(unit.monsterPassives or {}) do
+			local event={p=self:Rule(state),state=state,unit=unit,currentTick=currentTick}
+			self:RunPassiveHook("NextTick",event)
+			if event.nextTick~=nil then nextTick=math.min(nextTick,math.max(currentTick+1,event.nextTick)) end
+		end
+		return nextTick
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BeforeRates(table source, table target, table effect, table result, table units, table cues, integer tick)
+		-- Initial guard hooks run before multiplicative arm/mark rates and retain prevention accounting.
+		local before=math.max(0,result.amount or 0)
+		if effect.evolutionDerived == true or effect.monsterDerived == true then return end
+		for _,state in ipairs(target.monsterPassives or {}) do
+			self:RunPassiveHook("BeforeRates",{p=self:Rule(state),state=state,source=source,target=target,result=result,units=units,cues=cues,tick=tick})
+		end
+		if effect.v2Execution ~= true then result.beforeHitPrevented=math.max(0,(result.beforeHitPrevented or 0)+before-math.max(0,result.amount or 0)) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AfterDamage(table source, table target, table effect, table units, table cues, integer tick, table rng, number lostHp)
+		-- Immediate guard/shield reactions precede shield-break, arm and basic-proc phases.
+		if effect.evolutionDerived == true or effect.monsterDerived == true then return end
+		if target.hp>0 then
+			for _,state in ipairs(target.monsterPassives or {}) do
+				self:RunPassiveHook("DamageTaken",{p=self:Rule(state),state=state,source=source,target=target,units=units,cues=cues,tick=tick,lostHp=lostHp})
+			end
+		end
+		if (_CombatDamageCalculationLogic:GetActionSkill(source,effect)).id ~= (source.basicSkill or {}).id then return end
+		for _,state in ipairs(source.monsterPassives or {}) do
+			self:RunPassiveHook("OrdinaryBasic",{p=self:Rule(state),state=state,source=source,target=target,units=units,cues=cues,tick=tick,rng=rng})
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AfterSupportAction(table unit, table skill, table units, table cues, integer tick)
+		-- Support-triggered shields run only at the action caller's original success boundary.
+		if skill.targetRule~="SELF" and skill.targetRule~="ALLY_LOWEST_HP" and skill.targetRule~="ALL_ALLIES" then return end
+		for _,state in ipairs(unit.monsterPassives or {}) do
+			self:RunPassiveHook("SupportAction",{p=self:Rule(state),state=state,unit=unit,units=units,cues=cues,tick=tick})
+		end
+	end
+
 
 	method boolean HasPassive(string passive)
 		-- Query the independent authored execution contract.
@@ -34,12 +142,15 @@ script MonsterSkillV2PassiveLogic extends Logic
 			_HeadlessCombatResultLogic:PushCue(cues,{type="OBSTACLE_REMOVE",tick=tick,unitId=unit.id,reason="EXPIRED"})
 		end
 		for _,state in ipairs(unit.monsterPassives or {}) do
-			local p=state.p.v2
+			local p=self:Rule(state)
 			if p ~= nil then
-				local ctx=self:Context(unit,units,cues,tick,rng,state.id)
 				if not state.started then
 					state.started=true
-					self:RunPassiveHook("Start",{p=p,state=state,ctx=ctx,unit=unit,tick=tick})
+					local phases=self:GetPhases(p)
+					if phases~=nil and phases.Start~=nil then
+						local ctx=self:Context(unit,units,cues,tick,rng,state.id)
+						self:RunPassiveHook("Start",{p=p,state=state,ctx=ctx,unit=unit,tick=tick})
+					end
 				end
 				self:RunPassiveHook("Tick",{p=p,state=state,tick=tick})
 			end
@@ -103,6 +214,7 @@ script MonsterSkillV2PassiveLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void BeforeHit(table source, table target, table effect, table result, table units, table cues, integer tick)
 		-- Damage modifiers are multiplicative here, separate from armor and independently capped procs.
+		self:BeforeRates(source,target,effect,result,units,cues,tick)
 		local beforeGuardAmount = math.max(0, result.amount or 0)
 		local combat=_CombatSkillPrimitiveLogic
 		local direct=not effect.monsterDerived and not effect.evolutionDerived
@@ -140,7 +252,7 @@ script MonsterSkillV2PassiveLogic extends Logic
 			end
 		end
 		for _,state in ipairs(target.monsterPassives or {}) do
-			local p=state.p.v2
+			local p=self:Rule(state)
 			if p ~= nil then
 				self:RunPassiveHook("BeforeHit",{p=p,state=state,source=source,target=target,effect=effect,result=result,tick=tick,combat=combat,direct=direct})
 			end
@@ -156,7 +268,7 @@ script MonsterSkillV2PassiveLogic extends Logic
 	method number PreventDeath(table target, number remaining, integer tick, table units, table cues)
 		-- This hook runs after shields so last stand activates only on otherwise lethal HP loss.
 		for _,state in ipairs(target.monsterPassives or {}) do
-			local p=state.p.v2
+			local p=self:Rule(state)
 			if p~=nil then
 				local event={p=p,state=state,target=target,remaining=remaining,tick=tick,units=units,cues=cues}
 				self:RunPassiveHook("PreventDeath",event)
@@ -170,7 +282,7 @@ script MonsterSkillV2PassiveLogic extends Logic
 	method void Miss(table target, table units, table cues, integer tick, table rng)
 		-- Evasion procs only on an actual missed hit, never on a shield or immunity result.
 		for _,state in ipairs(target.monsterPassives or {}) do
-			local p=state.p.v2
+			local p=self:Rule(state)
 			self:RunPassiveHook("Miss",{p=p,state=state,target=target,units=units,cues=cues,tick=tick,rng=rng})
 		end
 	end
@@ -181,7 +293,7 @@ script MonsterSkillV2PassiveLogic extends Logic
 		if not target.alive or target.hp<=0 then return end
 		local combat=_CombatSkillPrimitiveLogic
 		for _,state in ipairs(target.monsterPassives or {}) do
-			local p=state.p.v2
+			local p=self:Rule(state)
 			self:RunPassiveHook("ShieldBroken",{p=p,state=state,target=target,units=units,tick=tick,cues=cues,rng=rng,combat=combat})
 		end
 	end
@@ -189,12 +301,14 @@ script MonsterSkillV2PassiveLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void AfterHit(table source, table target, table effect, table units, table cues, integer tick, table rng, number lostHp)
 		-- Retaliation and basic procs emit derived damage, closing reflection and extra-hit loops.
+		self:AfterDamage(source,target,effect,units,cues,tick,rng,lostHp)
 		local combat=_CombatSkillPrimitiveLogic
 		local direct=not effect.monsterDerived and not effect.evolutionDerived
 		self:ShieldBroken(target,units,cues,tick,rng)
 		for _,state in ipairs(target.monsterPassives or {}) do
-			local p=state.p.v2
-			if p ~= nil and target.hp>0 then
+			local p=self:Rule(state)
+			local phases=self:GetPhases(p)
+			if target.hp>0 and ((state.pendingHeal or 0)>0 or direct and phases~=nil and phases.AfterHit~=nil) then
 				local ctx=self:Context(target,units,cues,tick,rng,state.id)
 				if (state.pendingHeal or 0)>0 then combat:Heal(ctx,target,state.pendingHeal) state.pendingHeal=0 end
 				if direct then
@@ -226,8 +340,9 @@ script MonsterSkillV2PassiveLogic extends Logic
 		local combat=_CombatSkillPrimitiveLogic
 		local efficiency=(effect.v2OnHitBp or 10000)/10000
 		for _,state in ipairs(source.monsterPassives or {}) do
-			local p=state.p.v2
-			if p ~= nil and _UniqueSkillEffectPolicyLogic:ConsumeBasicProc(source,state,target,effect,tick) then
+			local p=self:Rule(state)
+			local phases=self:GetPhases(p)
+			if phases~=nil and phases.BasicHit~=nil and _UniqueSkillEffectPolicyLogic:ConsumeBasicProc(source,state,target,effect,tick) then
 				local ctx=self:Context(source,units,cues,tick,rng,state.id)
 				self:RunPassiveHook("BasicHit",{p=p,state=state,source=source,target=target,effect=effect,ctx=ctx,units=units,tick=tick,combat=combat})
 			end
@@ -249,7 +364,7 @@ script MonsterSkillV2PassiveLogic extends Logic
 		if skill.id == (unit.basicSkill or {}).id then return end
 		local combat=_CombatSkillPrimitiveLogic
 		for _,state in ipairs(unit.monsterPassives or {}) do
-			local p=state.p.v2
+			local p=self:Rule(state)
 			self:RunPassiveHook("AfterAction",{p=p,state=state,unit=unit,skill=skill,units=units,tick=tick,cues=cues,combat=combat})
 		end
 		local mark=(_CombatStatusLogic:Bucket(unit,"MARK") or {}).CAST_RECOIL
@@ -267,9 +382,38 @@ script MonsterSkillV2PassiveLogic extends Logic
 	method void RunPassiveHook(string hook, table event)
 		-- Execute only a registered phase for this passive, preserving caller-side order and guards.
 		if event.p==nil then return end
-		local phases=self:GetPassiveHandlers()[event.p.passive or ""]
+		local phases=self:GetPhases(event.p)
 		local execute=phases~=nil and phases[hook] or nil
 		if execute~=nil then execute(event) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetPhases(table rule)
+		-- Authored and compiled-only behaviors use the same phase dispatcher.
+		if rule==nil then return nil end
+		return self:GetPassiveHandlers()[rule.passive or ""] or self:GetCompiledHandlers()[rule.passive or ""]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetCompiledHandlers()
+		-- Only the input compiler emits these operations; the authored V2 schema stays closed.
+		if self._T.CompiledHandlers~=nil then return self._T.CompiledHandlers end
+		self._T.CompiledHandlers={
+			FIRST_HIT_REDUCTION={BeforeRates=function(e) self:GuardFirstHit(e) end,DamageTaken=function(e) self:ShieldAfterFirstHit(e) end},
+			MELEE_REDUCTION={BeforeRates=function(e) self:GuardMeleeHit(e) end},
+			DAMAGE_THRESHOLD_SHIELD={DamageTaken=function(e) self:ShieldOnDamage(e) end},
+			DAMAGE_CURSE={DamageTaken=function(e) self:CurseOnDamage(e) end},
+			STORED_HIT_DAMAGE={DamageTaken=function(e) self:StoreHitDamage(e) end,OrdinaryBasic=function(e) self:ReleaseHitDamage(e) end},
+			CHASE_SLOWED={OrdinaryBasic=function(e) self:ChaseSlowed(e) end},
+			SUPPORT_CAST_SHIELD={SupportAction=function(e) self:SupportShield(e) end},
+			START_REDUCTION={BeforePeriodic=function(e) self:StartReduction(e) end,NextTick=function(e) self:NextUnused(e) end},
+			START_PHYSICAL_REDUCTION={BeforePeriodic=function(e) self:StartReduction(e) end,NextTick=function(e) self:NextUnused(e) end},
+			LOW_HP_HEAL={BeforePeriodic=function(e) self:ThresholdVital(e) end,NextTick=function(e) self:NextThreshold(e) end},
+			LOW_HP_HEAL_SHIELD={BeforePeriodic=function(e) self:ThresholdVital(e) end,NextTick=function(e) self:NextThreshold(e) end},
+			LOW_HP_REDUCTION={BeforePeriodic=function(e) self:ThresholdVital(e) end,NextTick=function(e) self:NextThreshold(e) end},
+			LOW_HP_SLOW_RESIST={BeforePeriodic=function(e) self:ThresholdSlowResistance(e) end,NextTick=function(e) self:NextSlowThreshold(e) end},
+		}
+		return self._T.CompiledHandlers
 	end
 
 	@ExecSpace("ServerOnly")
@@ -292,6 +436,133 @@ script MonsterSkillV2PassiveLogic extends Logic
 			FIRST_PHYSICAL={Start=function(event) self:PassiveStartFirstPhysical(event) end,BeforeHit=function(event) self:PassiveBeforeHitFirstPhysical(event) end},
 		}
 		return self._T.PassiveHandlers
+	end
+
+	@ExecSpace("ServerOnly")
+	method void GuardFirstHit(table e)
+		-- The first successful direct hit arms its shield only after damage has resolved.
+		if e.state.used then return end
+		e.state.used=true e.state.firstShieldPending=true
+		e.result.amount=math.floor(e.result.amount*(10000-e.p.valueBp)/10000)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ShieldAfterFirstHit(table e)
+		-- Consume the pending shield once, preserving the original hit-before-shield order.
+		if not e.state.firstShieldPending then return end
+		e.state.firstShieldPending=false
+		self:ApplyPassiveVital(e.target,e.state,"ADD_SHIELD",e.units,e.cues,e.tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void GuardMeleeHit(table e)
+		-- Melee guard preserves the grid and non-grid proximity contract.
+		if e.tick<e.state.ready then return end
+		local nearby=e.source.cell~=nil and _CombatGridGeometryLogic:Distance(e.source.cell,e.target.cell)<=1
+			or e.source.cell==nil and math.abs(e.source.positionMilli-e.target.positionMilli)<=100
+		if not nearby then return end
+		e.state.ready=e.tick+_CombatSkillPrimitiveLogic:Ticks(e.p.intervalSec)
+		e.result.amount=math.floor(e.result.amount*(10000-e.p.valueBp)/10000)
+		self:ApplyPassiveVital(e.target,e.state,"TEMP_DAMAGE_REDUCTION",e.units,e.cues,e.tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StoreHitDamage(table e)
+		-- Accumulate actual lost HP up to the authored attack-based cap.
+		e.state.stored=math.min((e.target.attack or 0)*((e.p.storeCapBp or self:GetTuning().storeCap)/10000),
+			e.state.stored+e.lostHp*((e.p.storeRateBp or self:GetTuning().storeRate)/10000))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ShieldOnDamage(table e)
+		-- Threshold retaliation uses effective damage and the authored interval.
+		if e.tick<e.state.ready or e.lostHp<e.target.maxHp*e.p.thresholdBp/10000 then return end
+		e.state.ready=e.tick+_CombatSkillPrimitiveLogic:Ticks(e.p.intervalSec)
+		self:ApplyPassiveVital(e.target,e.state,"ADD_SHIELD",e.units,e.cues,e.tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CurseOnDamage(table e)
+		-- The curse's ordinary status keeps the same source, magnitude and proc cue.
+		if e.tick<e.state.ready then return end
+		e.state.ready=e.tick+_CombatSkillPrimitiveLogic:Ticks(e.p.intervalSec)
+		_CombatSkillPrimitiveLogic:ApplyOrdinaryStatus(e.target,e.source,{kind="WEAKEN",bp=e.p.curseBp or self:GetTuning().curseBp,
+			sec=e.p.curseSec or self:GetTuning().curseSeconds},e.cues,e.tick)
+		self:Cue(e.target,e.source,e.state.id,e.cues,e.tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReleaseHitDamage(table e)
+		-- Spend stored damage before dispatch so a nested hit cannot release it twice.
+		if e.state.stored<=0 or e.target.hp<=0 then return end
+		local stored=e.state.stored e.state.stored=0
+		local effect={kind="DAMAGE",coefficientBp=0,flatDamage=stored,damageType="PHYSICAL",ignoreHitIFrame=true,
+			evolutionDerived=true,monsterDerived=true,rootActionId=e.state.id..":"..tostring(e.tick)}
+		_CombatSkillPrimitiveLogic:DispatchDamage(e.source,e.target,effect,e.units,{},e.cues,e.tick,e.rng,10000)
+		self:Cue(e.source,e.target,e.state.id,e.cues,e.tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ChaseSlowed(table e)
+		-- Slow-triggered pursuit retains its movement deadline and public cue.
+		if (_CombatStatusLogic:Bucket(e.target,"STATUS") or {}).SLOW~=nil or (e.target.evolutionSlowBp or 0)>0 then
+			e.source.monsterChaseUntil=e.tick+_CombatSkillPrimitiveLogic:Ticks(e.p.chaseSec or self:GetTuning().chaseSeconds)
+			self:Cue(e.source,e.target,e.state.id,e.cues,e.tick)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportShield(table e)
+		-- Support shields share the same interval and vital-effect cap.
+		if e.tick<e.state.ready then return end
+		e.state.ready=e.tick+_CombatSkillPrimitiveLogic:Ticks(e.p.intervalSec)
+		self:ApplyPassiveVital(e.unit,e.state,"ADD_SHIELD",e.units,e.cues,e.tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StartReduction(table e)
+		-- A startup reduction activates on the first live periodic phase only once.
+		if e.state.used then return end
+		e.state.used=true
+		self:ApplyPassiveVital(e.unit,e.state,"TEMP_DAMAGE_REDUCTION",e.units,e.cues,e.tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ThresholdVital(table e)
+		-- One threshold handler expresses one-shot healing and repeating reduction without a version branch.
+		if e.unit.hp>e.unit.maxHp*e.p.thresholdBp/10000 or e.tick<e.state.ready then return end
+		if e.p.repeatAtThreshold then e.state.ready=e.tick+_CombatSkillPrimitiveLogic:Ticks(e.p.intervalSec)
+		elseif e.state.used then return
+		else e.state.used=true end
+		self:ApplyPassiveVital(e.unit,e.state,e.p.vitalKind,e.units,e.cues,e.tick)
+		if e.p.addShield then self:ApplyPassiveVital(e.unit,e.state,"ADD_SHIELD",e.units,e.cues,e.tick) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ThresholdSlowResistance(table e)
+		-- Presentation fires on threshold entry, never on every tick while it remains active.
+		local active=e.unit.hp<=e.unit.maxHp*(e.p.thresholdBp/10000)
+		if active and not e.state.thresholdActive then self:Cue(e.unit,e.unit,e.state.id,e.cues,e.tick) end
+		e.state.thresholdActive=active
+	end
+
+	@ExecSpace("ServerOnly")
+	method void NextUnused(table e)
+		-- An unused startup effect wakes on the next integer simulation tick.
+		if not e.state.used then e.nextTick=e.currentTick+1 end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void NextThreshold(table e)
+		-- Inactive or already consumed threshold effects never force periodic polling.
+		if (e.p.repeatAtThreshold or not e.state.used) and e.unit.hp<=e.unit.maxHp*e.p.thresholdBp/10000 then e.nextTick=e.state.ready or 0 end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void NextSlowThreshold(table e)
+		-- Only a changed threshold needs a presentation update.
+		local active=e.unit.hp<=e.unit.maxHp*(e.p.thresholdBp/10000)
+		if active~=(e.state.thresholdActive == true) then e.nextTick=e.currentTick+1 end
 	end
 
 	@ExecSpace("ServerOnly")

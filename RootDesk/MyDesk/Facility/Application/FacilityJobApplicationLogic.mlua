@@ -36,7 +36,8 @@ script FacilityJobApplicationLogic extends Logic
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, {
 				reason = finalizeOptions.reason or "",
 				forceSave = false,
-				deferKeys = finalizeOptions.deferKeys
+				deferKeys = finalizeOptions.deferKeys,
+				archiveWrites = finalizeOptions.archiveWrites
 			})
 			result.saveOk = committed.ok
 			if not committed.ok then
@@ -91,6 +92,14 @@ script FacilityJobApplicationLogic extends Logic
 		if not preflight.ok then
 			return self:Result({ ok = false, code = preflight.code, mutated = false }, "", 0)
 		end
+		if preflight.duplicate ~= true then
+			-- Ordinary auto needs this dungeon cleared once; checked before energy, rivals or the unit of work.
+			local clearGate = _DungeonUnlockPolicyLogic:EvaluateAutoClearGate(dungeonId, squadId or "",
+				resources:GetData())
+			if not clearGate.ok then
+				return self:Result({ ok = false, code = clearGate.code, mutated = false }, "", 0)
+			end
+		end
 		local rivalQuery = { ok = true, code = "SKIPPED_DUPLICATE", snapshots = {} }
 		if preflight.duplicate ~= true and squadId ~= _SquadRuleCatalogLogic:GetLeagueSquadId() then
 			local core = owner:GetComponent("script.PlayerCoreDataComponent")
@@ -103,9 +112,8 @@ script FacilityJobApplicationLogic extends Logic
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		}
-		if not _GameplayFactOutboxLogic:EnlistExplorationAttempt(owner, participants, rewardMode) then
-			return self:Result({ ok = false, code = "DOMAIN_MISSING", mutated = false }, "", 0)
-		end
+		-- Daily attempt missions count at settlement (GameplayFactOutboxLogic.StageExplorationAttempt); a cancelled
+		-- job refunds its energy and never counts.
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unitOfWork.ok then
 			return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0)
@@ -114,21 +122,10 @@ script FacilityJobApplicationLogic extends Logic
 		local result = pending:StartAutoExploration(autoStartRequest)
 		local publicSnapshot = result.publicSnapshot
 		result.publicSnapshot = nil
-		if result.ok and result.mutated == true and result.duplicate ~= true
-			and not _GameplayFactOutboxLogic:StageExplorationAttempt(unitOfWork,
-				result.job ~= nil and result.job.jobId or "", squadId, rewardMode, "AUTO") then
-			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-			if result.ephemeralToken ~= nil and result.job ~= nil then
-				_PendingJobSupportLogic:SupportDiscardEphemeralAutoDraft(pending:BuildSupportHandle(), result.job.jobId, result.ephemeralToken)
-			end
-			return self:Result({ ok = false, code = "FACT_STAGE_FAILED", mutated = false }, "", 0)
-		end
 			-- Credit budget: the RAM-only job header and its entry charge ride the periodic/leave flush.
 			self:FinalizeUnitOfWork(unitOfWork, result,
 				{ reason = "AUTO_DISPATCH", failureDomain = "PendingJobs",
-					deferKeys = { _PersistenceDomainRegistryLogic.PendingJobsKey, _PersistenceDomainRegistryLogic.ResourcesKey,
-						_PersistenceDomainRegistryLogic.GameplayFactOutboxKey, _PersistenceDomainRegistryLogic.QuestProgressKey,
-						_PersistenceDomainRegistryLogic.AchievementProgressKey } })
+					deferKeys = { _PersistenceDomainRegistryLogic.PendingJobsKey, _PersistenceDomainRegistryLogic.ResourcesKey } })
 			if result.ephemeralToken ~= nil and result.job ~= nil then
 				if result.ok and result.saveOk then
 						if not _PendingJobSupportLogic:SupportPublishEphemeralAutoRuntime(pending:BuildSupportHandle(), result.job.jobId, result.ephemeralToken) then
@@ -273,6 +270,10 @@ script FacilityJobApplicationLogic extends Logic
 				local ephemeral = before ~= nil and _PendingJobSupportLogic:SupportIsEphemeralAutoHeader(before)
 			local participants = { { target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey } }
 			if not ephemeral then table.insert(participants, { target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }) end
+			-- Ending a league squad's automatic entry forfeits that league match in the same write (2026-10-16),
+			-- exactly like abandoning a manual league run: zero score, no chest, the spent pass stays spent.
+			local league = self:ResolveAutoCancelLeagueForfeit(owner, before, squadId)
+			if league ~= nil then table.insert(participants, { target = league, domainKey = _PersistenceDomainRegistryLogic.LeagueKey }) end
 			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unitOfWork.ok then
 			return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0)
@@ -290,6 +291,17 @@ script FacilityJobApplicationLogic extends Logic
 				end
 			end
 		end
+		if league ~= nil and result.ok and result.mutated and result.duplicate ~= true then
+			local forfeited = _LeagueApplicationSupportLogic:ForfeitMatch(owner, "AUTO_EXIT")
+			if not forfeited.ok then
+				result.ok = false
+				result.code = forfeited.code
+				result.mutated = false
+			else
+				result.leagueForfeited = true
+			end
+			log("DE-LEAGUE AUTO_EXIT_FORFEIT job=" .. jobId .. " code=" .. tostring(forfeited.code))
+		end
 			self:FinalizeUnitOfWork(unitOfWork, result,
 				{ reason = "AUTO_CANCEL", failureDomain = "PendingJobs" })
 				if result.ok and result.saveOk == true and ephemeral then
@@ -300,10 +312,26 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		local payloadJson = _HttpService:JSONEncode({
 			job = pending:ProjectAutoJobForClient(result.job, { includeReplay = false }),
-			saveOk = result.saveOk == true })
+			saveOk = result.saveOk == true, leagueForfeited = result.leagueForfeited == true and result.saveOk == true })
 		log("DE-APP JOB_CANCEL squad=" .. squadId .. " job=" .. jobId .. " code=" .. result.code
 			.. " saveOk=" .. tostring(result.saveOk == true))
 		return self:Result(result, payloadJson, 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method PlayerLeagueComponent ResolveAutoCancelLeagueForfeit(Entity owner, table job, string squadId)
+		-- The league component to forfeit when an unsettled league auto job is cancelled, or nil.
+		local leagueSquadId = _SquadRuleCatalogLogic:GetLeagueSquadId()
+		local jobSquadId = job ~= nil and type(job.snapshot) == "table" and tostring(job.snapshot.squadId or "") or ""
+		if job == nil or (squadId ~= leagueSquadId and jobSquadId ~= leagueSquadId) then return nil end
+		if job.state == "SETTLEMENT" then return nil end
+		---@type PlayerLeagueComponent
+		local league = owner:GetComponent("script.PlayerLeagueComponent")
+		local data = league ~= nil and league:GetData() or nil
+		local match = data ~= nil and data.pendingMatch or nil
+		if match == nil or match.active ~= true or _LeagueApplicationSupportLogic:ResolveProgressMode(match) ~= "AUTO"
+			or tostring(match.squadId or "") ~= leagueSquadId then return nil end
+		return league
 	end
 
 	@ExecSpace("ServerOnly")
@@ -465,6 +493,17 @@ script FacilityJobApplicationLogic extends Logic
 			and currentData.lifecycle.jobs[jobId] or nil
 		local lifecycleFactKind = currentJob ~= nil
 			and (currentJob.kind == "SCOUT" or currentJob.kind == "PROMOTE" or currentJob.kind == "RETIRE")
+		-- Retirement archives the career into separate pages. They are read before the unit of work starts;
+		-- an unreadable archive refuses the claim instead of writing over pages it could not see.
+		local archiveStage = nil
+		if currentJob ~= nil and currentJob.kind == "RETIRE" then
+			local opened = _RetiredCareerArchiveStorageLogic:OpenStage(owner, self:RetiredArchiveHandle(owner))
+			if not opened.ok then
+				log_warning("DE-LIFECYCLE RETIREMENT_ARCHIVE_BLOCKED job=" .. jobId .. " code=" .. tostring(opened.code))
+				return self:SnapshotResult(owner, { ok = false, code = "RETIRED_ARCHIVE_UNAVAILABLE", mutated = false })
+			end
+			archiveStage = opened.stage
+		end
 		local participants = {
 			{ target = outbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey },
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
@@ -523,6 +562,7 @@ script FacilityJobApplicationLogic extends Logic
 			return self:SnapshotResult(owner, { ok = false, code = result.code, mutated = false })
 		end
 		local retirementSale = nil
+		local archiveWrites = nil
 		if result.ok and result.retirementCleanup then
 			-- Only the first claim sells: a duplicate claim of a job retired before the sale existed must leave that
 			-- member's stored gear alone. The first claim is atomic with the sale, so nothing is skipped by this.
@@ -539,7 +579,16 @@ script FacilityJobApplicationLogic extends Logic
 			local normalized = _CharacterMetaDomainLogic:NormalizeMeta(currentCharacterData,
 				owner.PlayerComponent.ProfileCode)
 			local careerChanged = _CharacterMetaDomainLogic:ReconcileRetiredCareers(
-				currentCharacterData, currentPendingData)
+				currentCharacterData, currentPendingData, archiveStage ~= nil and archiveStage.store or nil)
+			if careerChanged and archiveStage ~= nil then
+				local prepared = _RetiredCareerArchiveStorageLogic:PrepareCommit(archiveStage, currentCharacterData.characterMeta)
+				if not prepared.ok then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+					log_warning("DE-LIFECYCLE RETIREMENT_ARCHIVE_PREPARE_FAILED job=" .. jobId .. " code=" .. tostring(prepared.code))
+					return self:SnapshotResult(owner, { ok = false, code = "RETIRED_ARCHIVE_UNAVAILABLE", mutated = false })
+				end
+				archiveWrites = prepared.writes
+			end
 			if (normalized ~= nil and normalized.changed == true) or careerChanged then
 				currentCharacterData.dataVersion = (currentCharacterData.dataVersion or 1) + 1
 				characters:ReplaceData(currentCharacterData)
@@ -561,8 +610,12 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		self:FinalizeUnitOfWork(unitOfWork, result, {
 			reason = result.retirementCleanup and "RETIREMENT_CLAIM" or "LIFECYCLE_CLAIM",
-			failureDomain = "PendingJobs"
+			failureDomain = "PendingJobs",
+			archiveWrites = archiveWrites
 		})
+		if archiveWrites ~= nil and result.ok and result.saveOk then
+			_RetiredCareerArchiveStorageLogic:ApplyCommitted(self:RetiredArchiveHandle(owner), archiveStage)
+		end
 		if result.retirementCleanup then
 			log("DE-LIFECYCLE RETIREMENT_CLEANUP job=" .. jobId .. " ok=" .. tostring(result.ok)
 				.. " saleGold=" .. tostring(retirementSale ~= nil and retirementSale.saleGold or 0)
@@ -706,6 +759,33 @@ script FacilityJobApplicationLogic extends Logic
 		local result = pending:UnassignLifecycleInstructor(characterId, clientActionId, characters)
 		self:FinalizeUnitOfWork(unitOfWork, result,
 			{ reason = "LIFECYCLE_INSTRUCTOR_UNASSIGN", failureDomain = "PendingJobs" })
+		return self:SnapshotResult(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RetiredArchiveHandle(Entity owner)
+		-- Lends the archive store live Characters data and that aggregate's session cache (Storage never names it).
+		local characters = isvalid(owner) and owner:GetComponent("script.CharacterDataComponent") or nil
+		if characters == nil then return nil end
+		if characters._T == nil then characters._T = {} end
+		return { cache = characters._T, read = function() return isvalid(characters) and characters:GetData() or nil end }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReleaseInstructor(Entity owner, string instructorId, string clientActionId)
+		-- Permanently releases an instructor (no reward) while keeping character and job links in one use case.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
+		end
+		local result = pending:ReleaseLifecycleInstructor(instructorId, clientActionId, characters)
+		self:FinalizeUnitOfWork(unitOfWork, result,
+			{ reason = "LIFECYCLE_INSTRUCTOR_RELEASE", failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)
 	end
 

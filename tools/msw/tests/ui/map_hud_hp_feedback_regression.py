@@ -111,12 +111,16 @@ class MapHpFeedback(unittest.TestCase):
             _AvatarEquipmentAppearanceLogic={BuildWithWeaponTemplate=function()return {}end}
             _CombatFormulaLogic={ComputeMaxHp=function()return 100 end}
             _EquipmentOptimizationPolicyLogic={ApplyMaxHp=function(_,hp,equipment)return hp*2 end}
-            local party={snapshots={{maxHp=100},{equipmentBonuses={maxHp=10,optimizationMaxHpBp=10000}}}}
+            _ExplorationPartyHpDomainLogic={GetInjuryHealCapBp=function(_,severity)
+                return severity=='LIGHT' and 8000 or 10000 end}
+            local party={snapshots={{maxHp=100,injurySeverity='LIGHT'},{equipmentBonuses={maxHp=10,optimizationMaxHpBp=10000}}}}
             party.memberHud=server:BuildPlayerMemberHud(party,{{memberIndex=1,hpBp=7200},{memberIndex=2,hpBp=5000}})
             local dto=_PartyStatusHudViewPolicyLogic:BuildManualPresentDto(party)
             assert(dto.playerRows[1].currentHp==72 and dto.playerRows[1].maxHp==100)
             assert(dto.playerRows[2].currentHp==110 and dto.playerRows[2].maxHp==220)
             assert(dto.playerRows[1].hpBp==7200,'projection cannot mutate authoritative percent HP')
+            -- 2026-10-17: the injury heal ceiling rides along for the hatched HP-bar overlay.
+            assert(dto.playerRows[1].healCapBp==8000 and dto.playerRows[2].healCapBp==10000)
         ''')
 
 

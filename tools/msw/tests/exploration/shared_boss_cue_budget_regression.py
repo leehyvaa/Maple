@@ -148,7 +148,7 @@ class SharedBossCueBudget(unittest.TestCase):
             e.runtime.currentTick=1022
             e.participantsByParty.P03={active=true,participationId='B:P03:1',slotId=3,joinOrder=3}
             _ExplorationPartyHpDomainLogic=nil; _PlacementCombatGridLogic=nil
-            _MonsterSkillCombatLogic=nil; _PlacementCombatManaLogic=nil; _MonsterSkillV2CombatLogic=nil
+            _PlacementCombatManaLogic=nil; _MonsterSkillV2CombatLogic=nil
             _SharedBossCombatPolicyLogic={PlaceUnit=function() end}
             s.GridCellResolver=function() return nil end
             _HeadlessCombatLogic.EmitBattleSpawnCues=function(_,units,cues)

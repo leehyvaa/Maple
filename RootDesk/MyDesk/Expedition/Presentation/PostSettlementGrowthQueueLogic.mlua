@@ -107,12 +107,6 @@ script PostSettlementGrowthQueueLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void BeginWithLoad(string returnAction)
-		-- Loads a fresh snapshot with default non-empty navigation.
-		self:BeginWithLoadWithOptions(returnAction, false)
-	end
-
-	@ExecSpace("ClientOnly")
 	method void BeginWithLoadWithOptions(string returnAction, boolean navigateWhenEmpty)
 		-- Loads a fresh snapshot first when settlement payload did not include characters.
 		if self.Active then
@@ -363,29 +357,6 @@ script PostSettlementGrowthQueueLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string FormatGainedStats(table gainedStats)
-		-- Builds a readable gained-stat summary for the level-up confirm popup.
-		if gainedStats == nil or #gainedStats == 0 then
-			return _PresentationCopyCatalogLogic:Text("ui.growthqueue.004")
-		end
-		local counts = {}
-		local order = {}
-		for _, key in ipairs(gainedStats) do
-			if counts[key] == nil then
-				counts[key] = 0
-				table.insert(order, key)
-			end
-			counts[key] += 1
-		end
-		local parts = {}
-		for _, key in ipairs(order) do
-			table.insert(parts, _ClientDisplaySettingsLogic:StatLabel(key)
-				.. " +" .. tostring(counts[key]))
-		end
-		return table.concat(parts, "  ·  ")
-	end
-
-	@ExecSpace("ClientOnly")
 	method string FormatStatDifference(table before, table after)
 		-- Reports only committed base-stat increases, including resolved offers removed from the snapshot.
 		local parts = {}
@@ -395,6 +366,32 @@ script PostSettlementGrowthQueueLogic extends Logic
 		end
 			return #parts > 0 and table.concat(parts, "  ·  ")
 				or _PresentationCopyCatalogLogic:Text("ui.growthqueue.006")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string InstructorBonusStat(table result)
+		-- The instructor roll runs after the regular gains, so its stat is the last committed gain.
+		if result == nil or result.instructorBonus ~= true or type(result.gainedStats) ~= "table" then return "" end
+		local stat = result.gainedStats[#result.gainedStats]
+		for _, key in ipairs({"str","agi","int","vit","sense","luck"}) do
+			if stat == key then return key end
+		end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatLevelUpGain(table before, table after, string instructorStat)
+		-- Regular gains first, then the instructor's extra point called out on its own.
+		if instructorStat == "" then return self:FormatStatDifference(before, after) end
+		local regular = {}
+		for key, value in pairs(after or {}) do regular[key] = value end
+		regular[instructorStat] = (regular[instructorStat] or 0) - 1
+		local bonus = "<color=#167C63>" .. _PresentationCopyCatalogLogic:FormatLegacy(
+			_PresentationCopyCatalogLogic:Text("ui.growthqueue.instructor_bonus"),
+			{ _ClientDisplaySettingsLogic:StatLabel(instructorStat) }) .. "</color>"
+		local text = self:FormatStatDifference(before, regular)
+		if text == _PresentationCopyCatalogLogic:Text("ui.growthqueue.006") then return bonus end
+		return text .. "  ·  " .. bonus
 	end
 
 	@ExecSpace("ClientOnly")
@@ -410,7 +407,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 			previousStats = self.BeforeGrowthStats or character.stats or {},
 			stats = character.stats or {},
 			appearance = character.renderAppearance or character.appearance,
-			gainedStatsText = self:FormatStatDifference(self.BeforeGrowthStats, character.stats),
+			gainedStatsText = self:FormatLevelUpGain(self.BeforeGrowthStats, character.stats, self:InstructorBonusStat(result)),
 			hasSkillChoice = offer.state == "SKILL_CHOICE"
 		}
 		self.Phase = "SUMMARY"

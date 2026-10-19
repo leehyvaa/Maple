@@ -44,7 +44,14 @@ script SettlementLogic extends Logic
 			emergencyBag = _ManualProgressionCargoSupportLogic:BuildEmergencyBagSelection(party)
 			party = _ManualProgressionCargoSupportLogic:FilterEmergencyBag(party, emergencyBag.selected)
 		end
+		local failureBag = nil
+		if emergencyBag == nil and self:UsesTopSlotFailureCargo(run, manual, party) then
+			-- The kept cell settles in full; gold and XP keep the frozen failure ratio (retainedBp).
+			failureBag = _ManualProgressionCargoSupportLogic:BuildFailureBagSelection(party)
+			party = _ManualProgressionCargoSupportLogic:FilterEmergencyBag(party, failureBag.selected)
+		end
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
+		local bagBp = failureBag ~= nil and basisPoints or retainedBp
 		local goldBonusBp = 0
 		if outcome == "PARTY" and party ~= nil then
 			goldBonusBp = _PersonalityPolicyLogic:GetDungeonPartyModifiers(party.snapshots or {}).goldBonusBp or 0
@@ -53,13 +60,14 @@ script SettlementLogic extends Logic
 		local gold = math.floor(retainedGold * math.max(0, basisPoints + goldBonusBp) / basisPoints)
 		local quantity = math.floor((reward.quantityBase + (run.seed % reward.quantityModulo)) * retainedBp / basisPoints)
 		local items = {}
-		if emergencyBag == nil and reward.itemTemplateId ~= "" and quantity > 0 then
+		local bagOnly = emergencyBag ~= nil or failureBag ~= nil
+		if not bagOnly and reward.itemTemplateId ~= "" and quantity > 0 then
 			table.insert(items, { templateId = reward.itemTemplateId, quantity = quantity, kind = reward.itemKind })
 		end
-		local progressionItems = emergencyBag ~= nil
-			and _ManualProgressionCargoSupportLogic:BuildSettlementItems(run, party, retainedBp)
+		local progressionItems = bagOnly
+			and _ManualProgressionCargoSupportLogic:BuildSettlementItems(run, party, bagBp)
 			or self:BuildProgressionDropItems(run, party, retainedBp)
-		local walletRewards = self:BuildRecoveredWallet(run, party, retainedBp)
+		local walletRewards = self:BuildRecoveredWallet(run, party, bagBp)
 		-- Both generators must succeed before their outputs can become an immutable cargo receipt.
 		if progressionItems == nil or walletRewards == nil then return nil end
 		for _, progressionItem in ipairs(progressionItems) do
@@ -96,9 +104,10 @@ script SettlementLogic extends Logic
 		end
 		cargo.experienceSettlement = _DungeonExperienceLogic:BuildSettlementReceipt(party, retainedBp)
 		if emergencyBag ~= nil then cargo.emergencyBag = emergencyBag.receipt end
+		if failureBag ~= nil then cargo.failureBag = failureBag.receipt end
 		cargo.expPerCharacter = self:ComputeCargoExperience(run, cargo, party)
 		self:AttachLostLootRows(cargo, { run = run, party = carriedParty, basisPoints = basisPoints,
-			walletRewards = walletRewards, items = items, emergency = emergencyBag ~= nil, reward = reward, baseQuantity = quantity })
+			walletRewards = walletRewards, items = items, emergency = bagOnly, reward = reward, baseQuantity = quantity })
 		if manual ~= nil and (manual.leagueRewardRule or "") ~= ""
 			and manual.leagueRewardRule == _SquadRuleCatalogLogic:GetLeagueScoreOnlyRewardRule() then
 			self:ApplyLeagueScoreOnlyRule(cargo)
@@ -161,6 +170,17 @@ script SettlementLogic extends Logic
 		log("DE-SETTLEMENT LEAGUE_SCORE_ONLY cargo=" .. tostring(cargo.cargoId) .. " rows=" .. tostring(#rows)
 			.. " forfeitedGold=" .. tostring(cargo.leagueConversion.forfeitedGold)
 			.. " exp=" .. tostring(cargo.expPerCharacter or 0) .. " score=" .. tostring(cargo.explorationScore or 0))
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean UsesTopSlotFailureCargo(table run, table manual, table party)
+		-- Failed exits of runs frozen with the top-slot rule; abandon and invasion loss already keep nothing.
+		if party == nil or manual == nil or party.invasionCargoLost == true or party.exitCause == "ABANDON_RUN" then return false end
+		local policy = manual.combatDefeatPolicy
+		if type(policy) ~= "table" or policy.failureCargoMode ~= "TOP_SLOT" or not self:IsCarriedItemRun(run) then return false end
+		local state = party.state or ""
+		return state == "FORCED_ROUTED" or state == "ROUTED" or state == "RETIRED"
+			or state == "FORCED_RETIRED" or state == "DEFEATED"
 	end
 
 	@ExecSpace("ServerOnly")

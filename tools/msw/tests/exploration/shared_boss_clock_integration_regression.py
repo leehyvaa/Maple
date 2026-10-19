@@ -27,6 +27,7 @@ def boot():
     ):
         harness.load_class(name)
     harness.load_class("HeadlessCombatLogic", {
+        "OnUpdate", "BeginAtomicSimulation", "EndAtomicSimulation", "YieldSimulationFrame", "IsAtomicSimulation", "CanContinueSimulationFrame", "HasSimulationFrameBudget",
         "AdvanceBattleTo", "AdvanceBattleToBody", "RunBattleTickLoop",
         "FindNextRelevantBattleTick", "IsBattleActionStepDue", "EmitBattleSpawnCues", "BuildBossSpawnDetail",
     })
@@ -114,6 +115,110 @@ class SharedBossClockIntegrationRegression(unittest.TestCase):
     def setUp(self):
         self.harness = boot()
         self.lua = self.harness.lua
+
+
+    def test_auto_join_inside_native_frame_does_not_add_or_drain_time(self):
+        self.harness.load_class('AutoExplorationCombatLogic', {'ResolveSharedAutoBoss'})
+        self.lua.execute('''
+            local run=makeRun();run.autoMode=true
+            _ExplorationRunQueryLogic.GetBossNodeId=function() return '' end
+            DateTime={UtcNow={Elapsed=100}}
+            _HeadlessCombatLogic.SimulationBudget={running=true,frame=0,deadlineMs=0,
+                budgetMs=8,resumeSeconds=.001,atomicDepth=0,yields=0}
+            local before=run.clock.advanceSequence
+            local scope=_HeadlessCombatLogic:BeginAtomicSimulation()
+            local summary={combatCount=0}
+            local stop=_AutoExplorationCombatLogic:ResolveSharedAutoBoss(run,run.parties.P02,'BOSS',summary)
+            _HeadlessCombatLogic:EndAtomicSimulation(scope)
+            assert(stop=='BOSS_SESSION_WAITING' and run.parties.P02.bossEngaged)
+            assert(run.clock.combatDebtMs==0 and run.clock.advanceSequence==before)
+            assert(summary.combatCount==0 and _HeadlessCombatLogic.SimulationBudget.yields==0)
+        ''')
+
+    def test_join_and_nested_advance_share_only_the_outer_clock(self):
+        self.harness.load_class('AutoExplorationCombatLogic', {'ResolveSharedAutoBoss'})
+        self.lua.execute('''
+            local run=makeRun();run.autoMode=true
+            _ExplorationRunQueryLogic.GetBossNodeId=function() return '' end
+            local id=_SharedBossEncounterDomainLogic:InstanceId(run,'MAIN')
+            assert(_SharedBossEncounterDomainLogic:TryJoin(run,'P01',id,{bossKind='MAIN',hp=10000,maxHp=10000}).ok)
+            local joins=0
+            _ManualExplorationSimulationDomainLogic={SupportAdvanceNpcPartyStep=function(_,r,p)
+                p.actionGauge=0
+                assert(_SharedBossClockSupportLogic:IsAdvancing(r))
+                local before=r.clock.advanceSequence
+                local nested=_SharedBossClockSupportLogic:AdvanceAuthority(r,1000)
+                assert(nested.ok and nested.deferred and nested.advancedCombatTicks==0)
+                assert(_AutoExplorationCombatLogic:ResolveSharedAutoBoss(r,p,'BOSS',{})=='BOSS_SESSION_WAITING')
+                assert(r.clock.advanceSequence==before,'NPC join recursively advanced the Run')
+                joins=joins+1
+                return {ok=true,code='OK'}
+            end}
+            local result=_SharedBossClockSupportLogic:AdvanceAuthority(run,1250)
+            assert(result.ok and result.advancedCombatTicks==25 and joins==2)
+            assert(run.elapsedTicks==1 and run.clock.subTickMs==250 and run.clock.combatDebtMs==0)
+            assert(not _SharedBossClockSupportLogic:IsAdvancing(run))
+        ''')
+
+    def test_clock_scope_is_per_run_and_cleared_after_exception(self):
+        self.lua.execute('''
+            local first=makeRun();local second=makeRun()
+            for _,r in ipairs({first,second}) do
+                assert(_SharedBossEncounterDomainLogic:TryJoin(r,'P01','boss:MAIN:1',
+                    {bossKind='MAIN',hp=10000,maxHp=10000}).ok)
+            end
+            local body=_SharedBossClockSupportLogic.SupportAdvanceAuthority
+            _SharedBossClockSupportLogic.SupportAdvanceAuthority=function(self,r,ms)
+                assert(self:IsAdvancing(r))
+                if r==first then
+                    local other=self:AdvanceAuthority(second,50)
+                    assert(other.ok and other.advancedCombatTicks==1,'independent Run was blocked')
+                    error('CLOCK_SCOPE_FAILURE')
+                end
+                return body(self,r,ms)
+            end
+            local failed=_SharedBossClockSupportLogic:AdvanceAuthority(first,500)
+            assert(not failed.ok and failed.batchRolledBack)
+            assert(first.clock.advanceSequence==0 and second.clock.advanceSequence==1)
+            assert(not _SharedBossClockSupportLogic:IsAdvancing(first))
+            assert(not _SharedBossClockSupportLogic:IsAdvancing(second))
+            _SharedBossClockSupportLogic.SupportAdvanceAuthority=body
+            local retry=_SharedBossClockSupportLogic:AdvanceAuthority(first,500)
+            assert(retry.ok and retry.advancedCombatTicks==10)
+        ''')
+
+    def test_frame_budget_retains_and_drains_accepted_debt_without_waiting(self):
+        self.lua.execute('''
+            local whole=makeRun(); local split=makeRun()
+            for _,r in ipairs({whole,split}) do
+                assert(_SharedBossEncounterDomainLogic:TryJoin(r,'P01','boss:MAIN:1',
+                    {bossKind='MAIN',hp=10000,maxHp=10000}).ok)
+            end
+            assert(_SharedBossClockSupportLogic:AdvanceAuthority(whole,1250).ok)
+            DateTime={UtcNow={Elapsed=100}}
+            _HeadlessCombatLogic.SimulationBudget={running=true,frame=0,deadlineMs=0,
+                budgetMs=8,resumeSeconds=.001,atomicDepth=0,yields=0}
+            local advance=_SharedBossEncounterDomainLogic.AdvanceActiveCombats
+            _SharedBossEncounterDomainLogic.AdvanceActiveCombats=function(self,...)
+                local result=advance(self,...)
+                DateTime.UtcNow.Elapsed=DateTime.UtcNow.Elapsed+9
+                return result
+            end
+            wait=function() error('native frame suspended') end
+            local delta=1250; local calls=0
+            repeat
+                _HeadlessCombatLogic:OnUpdate(.016)
+                local scope=_HeadlessCombatLogic:BeginAtomicSimulation()
+                local result=_SharedBossClockSupportLogic:AdvanceAuthority(split,delta)
+                _HeadlessCombatLogic:EndAtomicSimulation(scope)
+                assert(result.ok and result.advancedCombatTicks==1)
+                delta=0; calls=calls+1
+                assert(calls<=25)
+            until split.clock.combatDebtMs==0
+            assert(calls==25 and split.clock.advanceSequence==whole.clock.advanceSequence)
+            assert(split.elapsedTicks==whole.elapsedTicks and split.clock.subTickMs==whole.clock.subTickMs)
+            assert(_HttpService:JSONEncode(split.environment)==_HttpService:JSONEncode(whole.environment))
+        ''')
 
     def test_t01_npc_step_execution_and_gauge_consumption(self):
         self.lua.execute("""
@@ -342,7 +447,8 @@ class SharedBossClockIntegrationRegression(unittest.TestCase):
 class SharedBossFrameClockRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
-        self.h.load_class('PlayerRunStateComponent', {'OnUpdate', 'GetData', 'CreateWorkingCopy',
+        self.h.load_class('HeadlessCombatLogic', {'BeginAtomicSimulation', 'EndAtomicSimulation'})
+        self.h.load_class('PlayerRunStateComponent', {'OnUpdate', 'UpdateSharedBossFrame', 'ScheduleSharedBossFrame', 'GetData', 'CreateWorkingCopy',
             'ReplaceData', 'RestorePayload'})
         self.h.load_class('PlayerSaveCoordinatorComponent', {'RunAccountOperation'})
         self.h.load_class('PlayerRunStateSupportLogic', {'SupportRecoverFinishedBossPreparation'})
@@ -380,13 +486,131 @@ class SharedBossFrameClockRegression(unittest.TestCase):
         hooks = self.h.load_class("PersistenceHooksLogic", {"SaveCoordinatorState"})
         hooks.MarkDomainDirty = old_dirty
         self.h.lua.globals()._PersistenceHooksLogic = hooks
+        self.h.lua.execute('''
+            frameTimers={};timerSerial=0
+            _TimerService={SetTimerOnce=function(_,callback)
+                timerSerial=timerSerial+1;frameTimers[timerSerial]=callback;return timerSerial end,
+                ClearTimer=function(_,id) frameTimers[id]=nil end}
+            function flushFrame()
+                local batch=frameTimers;frameTimers={}
+                for _,callback in pairs(batch) do callback() end
+            end
+            function updateFrame(delta) r:OnUpdate(delta);flushFrame() end
+        ''')
+
+
+    def test_native_update_never_runs_a_yielding_npc_boundary_and_has_one_worker(self):
+        self.h.lua.execute('''
+            local advance=_SharedBossClockSupportLogic.AdvanceAuthority
+            _SharedBossClockSupportLogic.AdvanceAuthority=function(self,manual,ms)
+                assert(save.OperationInProgress,'yielding frame has no account owner')
+                coroutine.yield('NPC_BATTLE_SLICE')
+                return advance(self,manual,ms)
+            end
+            r:OnUpdate(.1)
+            assert(clockCalls==0 and timerSerial==1 and r._T.sharedBossFrameWork~=nil,
+                'native OnUpdate entered a potentially whole NPC battle')
+            local callback=frameTimers[1];frameTimers={}
+            local worker=coroutine.create(callback)
+            local ok,why=coroutine.resume(worker);assert(ok and why=='NPC_BATTLE_SLICE')
+            assert(save.OperationInProgress)
+            r:OnUpdate(.2);r:OnUpdate(.15)
+            assert(timerSerial==1 and clockCalls==0 and r._T.sharedBossFrameClock.pendingMs==350)
+            local rejected=save:RunAccountOperation('concurrent-command',false,function() error('overlap') end)
+            assert(rejected.code=='ACCOUNT_BUSY')
+            assert(coroutine.resume(worker))
+            assert(not save.OperationInProgress and r._T.sharedBossFrameWork==nil and advancedMs==100)
+            _SharedBossClockSupportLogic.AdvanceAuthority=advance
+            updateFrame(0);assert(advancedMs==450 and r._T.sharedBossFrameClock.pendingMs==0)
+        ''')
+
+    def test_worker_revalidates_run_and_closing_after_timer_was_queued(self):
+        self.h.lua.execute('''
+            r:OnUpdate(1)
+            local data=r:CreateWorkingCopy();data.run.runId='replacement';r:ReplaceData(data)
+            flushFrame();assert(advancedMs==0,'queued timer applied old elapsed time to a new run')
+            r:OnUpdate(.1);save.Closing=true;flushFrame()
+            assert(advancedMs==0 and r._T.sharedBossFrameWork==nil and not save.OperationInProgress)
+        ''')
+
+    def test_failed_timer_keeps_delta_for_retry_and_does_not_leave_busy_work(self):
+        self.h.lua.execute('''
+            local schedule=_TimerService.SetTimerOnce
+            _TimerService.SetTimerOnce=function() return 0 end
+            r:OnUpdate(.5)
+            assert(r._T.sharedBossFrameWork==nil and r._T.sharedBossFrameClock.pendingMs==500)
+            _TimerService.SetTimerOnce=schedule
+            updateFrame(0);assert(advancedMs==500)
+        ''')
+
+    def test_queued_user_request_goes_before_next_background_frame_batch(self):
+        self.h.lua.execute('''
+            local get=r.Entity.GetComponent
+            local bridge={_T={activeOperation='RequestManualCommand'}}
+            r.Entity.GetComponent=function(self,name)
+                if name=='script.GameRequestBridgeComponent' then return bridge end
+                return get(self,name)
+            end
+            updateFrame(.5)
+            assert(clockCalls==0 and r._T.sharedBossFrameClock.pendingMs==500)
+            assert(r._T.sharedBossFrameWork==nil and not save.OperationInProgress)
+            bridge._T.activeOperation='';updateFrame(0)
+            assert(advancedMs==500,'deferred background time was lost')
+        ''')
+
+    def test_whole_batch_rollback_recredits_delta_once_before_retry(self):
+        self.h.lua.execute('''
+            local advance=_SharedBossClockSupportLogic.AdvanceAuthority
+            _SharedBossClockSupportLogic.AdvanceAuthority=function()
+                return {ok=false,code='SHARED_BOSS_CLOCK_FAILED',batchRolledBack=true,
+                    advancedCombatTicks=0,dungeonTicks=0}
+            end
+            updateFrame(.5)
+            assert(r._T.sharedBossFrameClock.pendingMs==500 and advancedMs==0,
+                'whole-batch rollback lost the newly delivered frame time')
+            _SharedBossClockSupportLogic.AdvanceAuthority=advance
+            updateFrame(0)
+            assert(advancedMs==500 and r._T.sharedBossFrameClock.pendingMs==0,
+                'restored frame time was lost or applied twice')
+        ''')
+
+
+    def test_deferred_clock_retains_new_delta_without_double_counting(self):
+        self.h.lua.execute('''
+            local advance=_SharedBossClockSupportLogic.AdvanceAuthority
+            _SharedBossClockSupportLogic.AdvanceAuthority=function()
+                return {ok=true,code='CLOCK_ALREADY_ADVANCING',deferred=true,
+                    advancedCombatTicks=0,dungeonTicks=0}
+            end
+            updateFrame(.4)
+            assert(r._T.sharedBossFrameClock.pendingMs==400 and advancedMs==0)
+            _SharedBossClockSupportLogic.AdvanceAuthority=advance
+            updateFrame(.1)
+            assert(advancedMs==500 and r._T.sharedBossFrameClock.pendingMs==0)
+        ''')
+
+    def test_unexpected_clock_exception_restores_scope_and_frame_time(self):
+        self.h.lua.execute('''
+            local advance=_SharedBossClockSupportLogic.AdvanceAuthority
+            DateTime={UtcNow={Elapsed=100}}
+            _HeadlessCombatLogic.SimulationBudget={running=true,frame=0,deadlineMs=0,
+                budgetMs=8,resumeSeconds=.001,atomicDepth=0,yields=0}
+            _SharedBossClockSupportLogic.AdvanceAuthority=function() error('OUTER_CLOCK_FAILURE') end
+            updateFrame(.5)
+            assert(blockedCode=='ACCOUNT_OPERATION_EXCEPTION' and not save.OperationInProgress)
+            assert(_HeadlessCombatLogic.SimulationBudget.atomicDepth==0)
+            assert(r._T.sharedBossFrameWork==nil and r._T.sharedBossFrameClock.pendingMs==500)
+            _SharedBossClockSupportLogic.AdvanceAuthority=advance
+            updateFrame(0)
+            assert(advancedMs==500 and r._T.sharedBossFrameClock.pendingMs==0)
+        ''')
 
     def test_sixty_fractional_frames_preserve_one_second_of_authority_time(self):
         self.h.lua.execute('''
-            for i=1,60 do r:OnUpdate(1/60) end
+            for i=1,60 do updateFrame(1/60) end
             assert(advancedMs>=999 and advancedMs<=1000,
                 'fractional frame milliseconds were discarded: '..tostring(advancedMs))
-            for i=1,60 do r:OnUpdate(1/60) end
+            for i=1,60 do updateFrame(1/60) end
             assert(advancedMs>=1999 and advancedMs<=2000)
         ''')
 
@@ -394,41 +618,41 @@ class SharedBossFrameClockRegression(unittest.TestCase):
         self.h.lua.execute('''
             local result=save:RunAccountOperation('clock-fixture',false,function()
                 local draft=r:CreateWorkingCopy()
-                r:OnUpdate(1)
+                updateFrame(1)
                 assert(clockCalls==0,'server frame mutated the run inside an account operation')
                 draft.run.manual.operationCommitted=true
                 r:ReplaceData(draft)
                 return {ok=true}
             end)
             assert(result.ok and not save.OperationInProgress, 'frame mutated during account operation: '..tostring(blockedCode))
-            r:OnUpdate(.05)
+            updateFrame(.05)
             assert(advancedMs==1050 and r:GetData().run.manual.operationCommitted)
         ''')
 
     def test_write_wait_retains_time_but_replacement_run_drops_old_debt(self):
         self.h.lua.execute('''
             save.WriteInProgress=true
-            r:OnUpdate(1)
+            updateFrame(1)
             assert(clockCalls==0)
             save.WriteInProgress=false
-            r:OnUpdate(.05)
+            updateFrame(.05)
             assert(advancedMs==1050)
             save.OperationInProgress=true
-            r:OnUpdate(2)
+            updateFrame(2)
             local draft=r:CreateWorkingCopy()
             draft.run.runId='replacement'
             r:ReplaceData(draft)
             save.OperationInProgress=false
-            r:OnUpdate(.05)
+            updateFrame(.05)
             assert(advancedMs==1100,'old run time leaked into the replacement')
         ''')
 
     def test_closing_or_blocked_profile_neither_advances_nor_accumulates_time(self):
         self.h.lua.execute('''
-            save.Closing=true; r:OnUpdate(5)
-            save.Closing=false; manager.RequestReady=false; r:OnUpdate(5)
+            save.Closing=true; updateFrame(5)
+            save.Closing=false; manager.RequestReady=false; updateFrame(5)
             assert(clockCalls==0)
-            manager.RequestReady=true; r:OnUpdate(.05)
+            manager.RequestReady=true; updateFrame(.05)
             assert(advancedMs==50)
         ''')
 
@@ -439,7 +663,7 @@ class SharedBossFrameClockRegression(unittest.TestCase):
                 manual.clock={combatDebtMs=50,subTickMs=950}
                 return {ok=false,code='BOUNDARY_RETRY',dungeonTicks=1,advancedCombatTicks=19}
             end
-            r:OnUpdate(1)
+            updateFrame(1)
             local draft=r:CreateWorkingCopy()
             assert(draft.run.manual.elapsedTicks==1)
             assert(draft.run.manual.clock.combatDebtMs==50)
@@ -475,7 +699,7 @@ class SharedBossFrameClockRegression(unittest.TestCase):
             r._T.sharedBossFrameClock={runId='clock',pendingMs=999}
             r._T.sharedBossRecovery={runId='clock',blocked=true}
             r.PublishSharedBossReplay=function() error('claimed replay must stay immutable') end
-            for frame=1,600 do r:OnUpdate(1/60) end
+            for frame=1,600 do updateFrame(1/60) end
             assert(clockCalls==0,'settled hidden boss resumed after player left')
             assert(r._T.sharedBossFrameClock==nil and r._T.sharedBossRecovery==nil)
             assert(_HttpService:JSONEncode(retained)==original,'terminal archive or receipt changed')
@@ -497,7 +721,7 @@ class SharedBossFrameClockRegression(unittest.TestCase):
                     rules={bossCombatMode='SHARED_INCREMENTAL_V1'}}}}
                 r:RestorePayload(_HttpService:JSONEncode(data))
                 r._T.sharedBossFrameClock={runId='clock',pendingMs=1000}
-                r:OnUpdate(1)
+                updateFrame(1)
                 assert(clockCalls==0,'terminal state advanced: '..case[1]..'/'..case[2]..'/'..case[3])
                 assert(r._T.sharedBossFrameClock==nil)
             end
@@ -511,7 +735,7 @@ class SharedBossFrameClockRegression(unittest.TestCase):
             data.run.manual.playerPartyId='P01'
             data.run.manual.parties.P01.injuryCause='OLD_NONTERMINAL_MARKER'
             r:RestorePayload(_HttpService:JSONEncode(data))
-            r:OnUpdate(.05)
+            updateFrame(.05)
             assert(clockCalls==1 and advancedMs==50,'active run or pending replay incorrectly frozen')
         ''')
 

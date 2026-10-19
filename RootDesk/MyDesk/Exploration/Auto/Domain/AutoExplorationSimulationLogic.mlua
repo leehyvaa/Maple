@@ -138,8 +138,8 @@ script AutoExplorationSimulationLogic extends Logic
 			local portOpenTurn = env ~= nil and (env.portOpenTurn or defaultPortOpenTurn) or defaultPortOpenTurn
 			portOpened = (run.turn or 0) >= portOpenTurn
 		end
-		local opened = portOpened
-		if not opened and not used then
+		-- Each port exits one squad; a spent port has no emergency fallback.
+		if not portOpened or used then
 			return ""
 		end
 		local voluntary = directive == survivalDirective
@@ -149,13 +149,10 @@ script AutoExplorationSimulationLogic extends Logic
 			or risk >= _AutoExplorationPolicyCatalogLogic:GetInteger("EXIT_EMERGENCY_MIN_RISK")
 			or (party.supply or 0) <= _AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_LOW_SUPPLY_MAX")
 			or (party.hpPercent or defaultHp) <= _AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_LOW_HP_MAX")
-		if used and not forcedHere and not emergencyPressure then
+		if not forcedHere and not voluntary and not emergencyPressure then
 			return ""
 		end
-		if not used and not forcedHere and not voluntary and not emergencyPressure then
-			return ""
-		end
-		return used and "EMERGENCY_ESCAPE" or "OPEN_REST_PORTS"
+		return "OPEN_REST_PORTS"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -294,7 +291,7 @@ script AutoExplorationSimulationLogic extends Logic
 		if party.state == "ACTIVE" and currentStop == "NONE"
 			and (party.pendingEncounter == nil or party.pendingEncounter.kind ~= "SQUAD") then
 			local other = _ExplorationRunQueryLogic:FindOtherPartyAtNode(run, party)
-			if other ~= nil and (party.allianceId == "" or party.allianceId ~= other.allianceId) then
+			if other ~= nil and not _ExplorationRunQueryLogic:AreAllied(run, party, other) then
 				_ManualExplorationEncounterDomainLogic:PrepareSquadEncounter(run, party, other, "NONE")
 				if (run.liveAuto == true and party.partyId == run.playerPartyId)
 					or _AutoExplorationPolicyCatalogLogic:HasStrategyPlan(party) then
@@ -499,14 +496,23 @@ script AutoExplorationSimulationLogic extends Logic
 		local continuation = self:ResumeLivePlayerActivity(run, summary, directive, dungeonId)
 		if continuation ~= nil then return continuation end
 		local stepStartedAt = _UtilLogic.ElapsedSeconds
+		local replayCount = #(run.autoBattleReplays or {})
 		local party = _ManualExplorationSimulationDomainLogic:SelectNextActingParty(run,
 			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_ADVANCE_MAX_STEPS"))
 		local selectDoneAt = _UtilLogic.ElapsedSeconds
+		-- Selection spans multiple clock ticks. A later failure must reach the step owner
+		-- even if an earlier tick produced a replay, so the entire action can roll back.
+		if party ~= nil and party.ok == false then
+			return { ok = false, code = party.code, run = run, shouldContinue = false }
+		end
+		-- The shared clock can finish a battle while filling gauges. Preserve the next actor's
+		-- action until this committed result has been watched, just like command-owned battles.
+		if run.liveAuto == true and #(run.autoBattleReplays or {}) > replayCount then
+			return { ok = true, shouldContinue = true, progressChanged = true,
+				partyId = run.playerPartyId, command = "RESOLVE_BOSS_TICK", reason = "BOSS_REPLAY_READY" }
+		end
 		if party == nil then
 			return { ok = true, shouldContinue = false }
-		end
-		if party.ok == false then
-			return { ok = false, code = party.code, run = run, shouldContinue = false }
 		end
 		local partyId = party.partyId
 		local beforeSignature = self:BuildSchedulerProgressSignature(run, party)
@@ -532,9 +538,8 @@ script AutoExplorationSimulationLogic extends Logic
 			if resolvedEncounter == "SQUAD_ENCOUNTER" then
 				return { ok = false, code = "AUTO_ENCOUNTER_RESOLVE_FAILED", run = run, shouldContinue = false }
 			end
-			if self:IsAutoSimulationHardFailure(resolvedEncounter) then
-				return { ok = false, code = resolvedEncounter, run = run, shouldContinue = false }
-			end
+			-- Encounter arrival can return a normal obstacle failure. Resolve gameplay stops once
+			-- before classifying the remaining result, as the ordinary command path does below.
 			local continued = self:ResolveAutoStop(run, run.parties[partyId], resolvedEncounter,
 				partyDirective, dungeonId, summary)
 			if self:IsAutoSimulationHardFailure(continued) then
@@ -776,6 +781,9 @@ script AutoExplorationSimulationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildFrozenSimulationResult(table run, table summary, string directive, table normalized)
 		-- Watching data is RAM-only: terminal drafts retain exactly the previous persisted presentation shape.
+		if _SharedBossEncounterDomainLogic ~= nil then
+			_SharedBossEncounterDomainLogic:ClearAutoReplayObservers(run)
+		end
 		if run.liveNodePresentation ~= nil then
 			run.liveNodePresentation.gatheringPhases = nil
 			run.liveNodePresentation.rewardSummaryCandidate = nil
@@ -1020,18 +1028,14 @@ script AutoExplorationSimulationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table PendingBattle(table session)
-		-- Selects the earliest committed battle whose playback has not been acknowledged.
-		if type(session) ~= "table" or type(session.run) ~= "table" then return nil end
-		local index = (session.acknowledgedBattles or 0) + 1
-		local row = (session.run.autoBattleReplays or {})[index]
-		if row == nil then return nil end
-		return { battleId = tostring(session.jobId or "") .. ":" .. tostring(index),
-			nodeId = row.nodeId or "", replay = row.replay }
+		-- Keep legacy callers on the same replay selection contract as live progress and settlement.
+		return _ExplorationCheckpointCodecLogic:PendingBattle(session)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SimulateWithFrozenSnapshot(integer seed, table snapshots, string directive, table rivalRoster, string dungeonId, table frozenInput)
 		-- Batch simulation and live exploration start from the same frozen authoritative state.
+		_HeadlessCombatLogic:YieldSimulationFrame()
 		local session = self:CreateFrozenSession(seed, snapshots, directive, rivalRoster, dungeonId, frozenInput)
 		if not session.ok then return session end
 		local run, summary, normalized = session.run, session.summary, session.normalized
@@ -1048,6 +1052,8 @@ script AutoExplorationSimulationLogic extends Logic
 		local noProgressRepeat = 0
 		local stoppedEarly = false
 		for actionIndex = 1, maxSteps do
+			-- The total-step guard bounds a run; this checkpoint also bounds continuous frame work.
+			_HeadlessCombatLogic:YieldSimulationFrame()
 			if run.state == "TIMEOUT" then
 				if untilAllStop == true then
 					if not Environment:IsPublishedPlay() then log("DE-AUTO SHARED_ROUND_STOP reason=DUNGEON_CLOSED i=" .. tostring(actionIndex)) end

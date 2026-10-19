@@ -382,7 +382,7 @@ class EquipmentOptimizationRegression(unittest.TestCase):
             end}
             local root={GetChildByName=function(_,name) if name=='MotionContent' then return content end end}
             local button={Entity=root}
-            _ItemGradePresentationLogic={ApplyItemStripe=function() end}
+            _ItemGradePresentationLogic={ApplyItemStripe=function() end, ApplyItemStripeTrimmed=function() end, ApplySelectionRing=function() end}
             DataRef=function(x) return x end
             local render=_ExpeditionMaintenancePresenterLogic
             render:ApplyEquipmentGridTile(button,{visible=true,optimized=true,itemId='one'},{active='a',inactive='b'})

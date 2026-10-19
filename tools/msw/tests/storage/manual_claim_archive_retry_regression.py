@@ -35,7 +35,7 @@ SELECTIONS = {
     "RunHistoryComponent": {"GetData", "RestorePayload", "ReplaceData", "BuildBoundedPayload", "CreateWorkingCopy"},
     "OperatorRestrictionLogic": {"Check"},
     "PlayerSaveCoordinatorComponent": {"RunAccountOperation"},
-    "PlayerRunStateClientProjectionSupportLogic": {"ProjectClientManual"},
+    "PlayerRunStateClientProjectionSupportLogic": {"ProjectClientManual", "ProjectClientManualWithGraphCache"},
     "ManualExplorationProjectionPolicyLogic": {"ProjectClientCombatDefeat"},
     "ExpeditionPresentationSupportLogic": {"SupportApplyExpeditionRequestEnvelope"},
     "RewardSummaryUILogic": {"IsPendingSettlement"},
@@ -78,6 +78,8 @@ _EquipmentCatalogLogic={Get=function(_,id) return id=='fixture-equipment' and {t
  BuildInventoryItem=function(_,id,template) return {itemInstanceId=id,templateId=template,kind='EQUIPMENT'} end}
 _PlayerRunStateClientProjectionSupportLogic.BuildClientPartyProjection=function() return {schemaVersion=1} end
 _PlayerRunStateClientProjectionSupportLogic.BuildClientGraphProjection=function() return {graph={schemaVersion=1}} end
+_PlayerRunStateClientProjectionSupportLogic.BuildClientGraphProjectionWithCache=
+ _PlayerRunStateClientProjectionSupportLogic.BuildClientGraphProjection
 _ManualExplorationProjectionPolicyLogic.ProjectClientCombatDefeat=function() return {schemaVersion=1} end
 _ExplorationRunQueryLogic.BuildAvailableMoves=function() return {} end
 _PlayerRunStateClientProjectionSupportLogic.ProjectClientNodeStates=function() return {schemaVersion=1} end

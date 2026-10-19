@@ -687,7 +687,7 @@ owned_item_catalog_visibility_regression.py의 MaintenanceBrowseSelection 신규
 
 ### 흰색 상세 바탕 유지·카드 아바타 추가 이동
 
-미선택 진입의 의도는 바탕 숨김이 아닌 내용 비움이다. `SetQuickContentVisible`은 정비 Quick 루트와 흰색 배경을 유지하고 초상화·이름·레벨·별·그래프·상세 버튼만 선택 여부로 표시한다. Quick 전체를 순차 채움/등장 대상으로 올리지 않는다. 창고 CurrentPanel과 GrowthItemTooltip도 루트/배경을 유지하며 이름·아이콘·능력치·각인·설명·작업 버튼만 숨긴다. 텍스트와 배경을 공유하는 GrowthItemTooltip에서는 TextGUIRendererComponent만 선택 여부로 켜고 SpriteGUIRendererComponent는 유지한다.
+미선택 진입의 의도는 바탕 숨김이 아닌 내용 비움이다. `SetQuickContentVisible`은 정비 Quick 루트와 흰색 배경을 유지하고 이름·레벨·별·그래프·상세 버튼만 선택 여부로 표시한다. 초상화는 미선택 때 숨기기만 하고, 켜는 것은 `RenderQuickPanel`의 `ApplyVisible`이 외형 적용을 마친 뒤에만 한다(먼저 켜면 기본 맨몸 아바타가 약 0.5초 보였다, 2026-10-17). Quick 전체를 순차 채움/등장 대상으로 올리지 않는다. 창고 CurrentPanel과 GrowthItemTooltip도 루트/배경을 유지하며 이름·아이콘·능력치·각인·설명·작업 버튼만 숨긴다. 텍스트와 배경을 공유하는 GrowthItemTooltip에서는 TextGUIRendererComponent만 선택 여부로 켜고 SpriteGUIRendererComponent는 유지한다.
 
 왼쪽 카드의 Portrait 위치는 y 1.5→-4.5로 6px(확대 높이 130의 약 5%) 내렸다. 부모 마스크는 그대로 유지하며 초상화 중심은 카드 기준 y 34, 발 기준선은 이름 띠 상단 y -31이다. 빌더의 재적용 경로도 같은 위치를 보존한다. 기하 회귀 3건과 미선택/흰색 바탕 회귀 5건이 통과했고 UIBuilder lint 오류 0을 확인했다.
 
@@ -985,3 +985,14 @@ feature/live2(aeae8bdc)와 origin/develop(f621278f)의 변경을 통합했다. M
 공유 화면 종료 회귀에 실제 지도 정리 로직을 연결하고, 몬스터 이미지 회귀의 네이티브 Pivot·FlipX·LocalPosition 입력과 새 크기 상한을 반영했다. 프레임·좌우 반전 후 몸체 기준점과 비균일 외형 보정 검사를 포함한다. 공용 아이템 상세창 등 병합된 UI를 반영해 둘러보기 카탈로그를 44개 그룹·200개 방문 상태로 재생성하고 새 제목 7개의 번역을 등록했다. 이 기록은 호스트 코드·구조 검증이며 Maker·게시 실행 결과가 아니다. 운영 DB 접근이나 별도 저장 스키마 변경은 없으며, 운영 데이터 사본의 재접속 검증은 수행하지 않았다.
 
 검증 결과: Python 회귀 153개와 Node 회귀 11개 통과(재실행 중복 제외), 843개 스크립트의 self 호출 검사 통과, git diff --check 통과. 번역 카탈로그의 기존 키 보존·키 중복 및 CSV 열 구조를 확인했다. Maker 검증은 사용자 별도 지시 전까지 수행하지 않는다.
+
+
+## 스킬 장착·마법각인 표시 검토 (2026-10-15)
+
+라이브 운영 제한에 따라 서버 변경·저장 형식·재화·재료 차감·확률·기존 ID는 수정하지 않았다. 스킬 장착/교체·숙련도 환급과 각인 정제/전승의 요청 소유권·버전·중복 처리·원복 경계를 검토했다. 확인된 제품 결함은 각인 상세가 내부 BP 값을 그대로 표시하는 한 곳이다. MagicEngravingPresenterLogic.FormatSocketLine의 상세도 기존 FormatOptionValue를 재사용하도록 고쳤으며 원본 옵션 값은 보존한다. 그 외 검토 범위의 추가 기능 결함이나 필수 구조 변경은 확인하지 못했다.
+
+관련 호스트 검사 49건(스킬 UI 8, 정제 8, 전승 3, 다섯째 슬롯 10, 숙련도 후속 11, 전승 확인 2, 소모품 출처 4, 신규 표시 3)이 통과했다. 스킬 UI의 기존 실패는 ‘고유스킬’ 기대 문자열을 현행 ‘고유 스킬’로 수정한 뒤 해당 사례를 재검사했다. 정제/전승 검사에는 기존 저장 형식의 합성 입력·저장 실패 원복·재시도·재로드가 포함되며 실제 운영 DB 검증으로 확대하지 않는다.
+
+Maker Refresh 이후 build Info 1,377 / Error 0 / Warning 0. 06:10:40 Navigate(OPEN_MAGIC_ENGRAVING)의 MODAL/MAGIC_ENGRAVING 전환 완료 및 GetEngravingData 성공 뒤 표시용 클라이언트 사본에 비교 후보를 넣고 기존 Refresh→SyncPendingChaosChoice 경로를 실행했다. 06:11:36 ENGRAVING_UNIT_PASS에서 물리 피해 감소 +5.0%와 마법 피해 감소 +7.5%의 제목·상세 일치, 화면 계층 활성, 원본 재고 보존을 확인했다. 사본과 팝업 상태는 즉시 원래 Snapshot으로 복원했으며 변경 RPC는 0회다. 화면 내용은 스크린샷이 아닌 실제 Text 필드와 로그로 판정했다.
+
+임시 재현 입력·수정 전 소스·Maker 로그·최종 지문은 C:/Users/k05n1/AppData/Local/Temp/de-skill-engraving-review-2Ic4BP/에 보관했다. 지속 회귀는 engraving_socket_presentation_regression.py와 기존 테스트 목록에 등록했다. 구조 가이드의 표시 단위 계약을 함께 갱신했다. 운영 계정의 실제 차감·저장·재접속은 실행하지 않았다.

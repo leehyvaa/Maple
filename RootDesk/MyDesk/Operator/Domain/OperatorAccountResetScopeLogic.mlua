@@ -77,7 +77,7 @@ script OperatorAccountResetScopeLogic extends Logic
 		local set = self:ScopeSet(scopes)
 		local keys = { "PlayerCore" }
 		local function add(key) for _, existing in ipairs(keys) do if existing == key then return end end table.insert(keys, key) end
-		if set.TUTORIAL or set.CURRENCY then add("Resources") end
+		if set.TUTORIAL or set.CURRENCY or set.PROGRESS then add("Resources") end
 		if set.ROSTER then add("Characters") add("Squads") add("Inventory") end
 		if set.INVENTORY then add("Inventory") end
 		if set.RUNS then add("ActiveRun") add("PendingJobs") add("Characters") end
@@ -133,6 +133,13 @@ script OperatorAccountResetScopeLogic extends Logic
 			tutorial.rewardGranted = not (set.CURRENCY and set.INVENTORY) and previous.rewardGranted == true
 			data.tutorialState = tutorial
 			data.introPending = true
+		end
+		if set.PROGRESS then
+			-- Dungeon boss clears (unlock chain + auto-exploration gate) are progress; they were left behind
+			-- when the 2026-10-18 unlock facts landed in Resources, so a reset account kept later dungeons open.
+			local freshProgress = type(fresh.dungeonProgress) == "table" and self:CopyValue(fresh.dungeonProgress)
+				or { schemaVersion = 1, bossClears = { schemaVersion = 1 } }
+			data.dungeonProgress = freshProgress
 		end
 		if set.PROGRESS and set.CURRENCY and set.INVENTORY and set.ROSTER then
 			-- The first-expedition achievement is re-projected as CLAIMED from this resource-owned receipt, so a

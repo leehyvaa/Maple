@@ -17,6 +17,11 @@ script UILargeScreenLayoutLogic extends Logic
 	property number ViewportWatchElapsed = 0
 	property string PendingViewport = ""
 	property number PendingViewportStable = 0
+	-- path -> {grow, bottom} row names of L windows that lengthen on screens taller than 16:9.
+	property table VerticalStretch = nil
+	-- Authored L-window sizes and stretched-row geometry, captured on first layout.
+	property table WindowDesign = nil
+	property table WindowRowDesign = nil
 
 	@ExecSpace("ClientOnly")
 	method void RegisterLayoutPort(string key, any callback)
@@ -36,6 +41,10 @@ script UILargeScreenLayoutLogic extends Logic
 		end
 		table.insert(self.Entries, {screen="MANUAL_DUNGEON|AUTO_REPLAY|MINIGAME_TEST_RUN", owner="/ui/ManualExplorationUI/ScreenRoot/Window", dim="/ui/ManualExplorationUI/ScreenRoot/Dim"})
 		table.insert(self.Entries, {screen="APPEARANCE|CHARACTER_META", owner="/ui/CharacterDetailUI/ScreenRoot/Window", dim="/ui/CharacterDetailUI/ScreenRoot/Dim"})
+		-- L windows that lengthen on screens taller than 16:9 (rows are top-anchored children of the window).
+		self.VerticalStretch = {
+			["/ui/ShopUI/ScreenRoot/Window"] = {grow="InnerFill", bottom="BottomBar"}
+		}
 		self.AppliedKey = ""
 		self.PollElapsed = 0
 		self.FreezeInProgress = false
@@ -117,16 +126,24 @@ script UILargeScreenLayoutLogic extends Logic
 		end
 		if not force and _UIViewportLayoutLogic.SettlePasses > 0 then return false end
 		self.FreezeInProgress = true
-		_SlicedButtonPresentationLogic:RestoreAll()
-		self:PrepareViewport()
-		_UIViewportLayoutLogic:FitHome()
-		_UISafeContentLayoutLogic:PrepareCurrent("PRODUCT_HOME")
-		self:PrepareHomeChrome()
-		for _, profile in ipairs(_UISafeContentLayoutLogic.Profiles) do profile.fixedFactor = profile.lastFactor end
-		_SlicedButtonPresentationLogic:FreezeRoot(_UIViewportLayoutLogic.HomeWindow)
-		_UIViewportLayoutLogic:FreezeLayout()
-		_SlicedButtonPresentationLogic:NormalizeVisible()
+		-- A failed pass must not leave the flag set: every later attempt would return early and the session
+		-- would never freeze (2026-10-15).
+		local ok, err = pcall(function()
+			_SlicedButtonPresentationLogic:RestoreAll()
+			self:PrepareViewport()
+			_UIViewportLayoutLogic:FitHome()
+			_UISafeContentLayoutLogic:PrepareCurrent("PRODUCT_HOME")
+			self:PrepareHomeChrome()
+			for _, profile in ipairs(_UISafeContentLayoutLogic.Profiles) do profile.fixedFactor = profile.lastFactor end
+			_SlicedButtonPresentationLogic:FreezeRoot(_UIViewportLayoutLogic.HomeWindow)
+			_UIViewportLayoutLogic:FreezeLayout()
+			_SlicedButtonPresentationLogic:NormalizeVisible()
+		end)
 		self.FreezeInProgress = false
+		if not ok then
+			log_error("DE-UI SESSION_LAYOUT_FREEZE_FAILED force=" .. tostring(force) .. " err=" .. tostring(err))
+			return false
+		end
 		return true
 	end
 
@@ -279,7 +296,12 @@ script UILargeScreenLayoutLogic extends Logic
 				ht.AnchorsMin=Vector2(0.5,1) ht.AnchorsMax=Vector2(0.5,1)
 				ht.Pivot=Vector2(0.5,1)
 				ht.anchoredPosition=Vector2(0,0)
-				ht.RectSize=Vector2(safe.x/t.UIScale.x,ht.RectSize.y)
+				-- The bar is decoration: like LargeScreenHeader it spans the physical screen (mobile safe-area
+				-- insets included) with a margin, while its title and chips stay on the safe edges.
+				local lower=_UILogic:ScreenToLocalUIPosition(Vector2(0,0),t)
+				local upper=_UILogic:ScreenToLocalUIPosition(_UIViewportLayoutLogic:GetScreenSize(),t)
+				local physical=2*math.max(math.abs(lower.x),math.abs(upper.x))+64
+				ht.RectSize=Vector2(math.max(safe.x/t.UIScale.x,physical),ht.RectSize.y)
 			end
 			local wh=owner:GetChildByName("WarehouseHeader")
 			if isvalid(wh) then
@@ -553,8 +575,28 @@ script UILargeScreenLayoutLogic extends Logic
 			for _,name in ipairs({"ManagementButton","ManualButton","WarehouseButton","ShopButton","ScoutButton"}) do
 				self:CenterHomeNavigation(home:GetChildByName(name))
 			end
+			self:PlaceLeagueTitle(home:GetChildByName("LeaguePanel"))
 		end
 		self:CenterHomeNavigation(owner:GetChildByName("ObjectivesButton"))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaceLeagueTitle(Entity panel)
+		-- The safe-content pass widens and moves the TierBadge frame, but its tier artwork keeps its size at the
+		-- frame centre, while the title's left padding stayed at the authored 84 and slid under the artwork on wide
+		-- screens. The title (and the round after it) starts the authored 8 after the artwork's right edge (2026-10-16).
+		if not isvalid(panel) or panel.TextGUIRendererComponent == nil then return end
+		local badge = panel:GetChildByName("TierBadge")
+		if not isvalid(badge) then return end
+		local bt = badge.UITransformComponent
+		local art = badge:GetChildByName("BRONZE")
+		local artWidth = isvalid(art) and art.UITransformComponent.RectSize.x or bt.RectSize.x
+		local artRight = bt.anchoredPosition.x + (0.5 - bt.Pivot.x) * bt.RectSize.x + artWidth / 2
+		local text = panel.TextGUIRendererComponent
+		local left = math.floor(artRight + 8 + 0.5)
+		if text.Padding.left ~= left then
+			text.Padding = RectOffset(left, text.Padding.right, text.Padding.top, text.Padding.bottom)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -621,6 +663,26 @@ script UILargeScreenLayoutLogic extends Logic
 			end
 			log("DE-UI LARGE_COVERAGE owner=" .. path .. " surface=" .. tostring(t.RectSize))
 		end
+		self:MatchScreenDims(owner, t.RectSize, t.anchoredPosition)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void MatchScreenDims(Entity owner, Vector2 size, Vector2 position)
+		-- Window-level dims (member detail, warehouse picker) shade the whole physical screen like the surface:
+		-- sized to the 1920 window they left the side strips and mobile notch strips undimmed (2026-10-16).
+		for _, name in ipairs({ "DetailDim", "WarehousePickerDim" }) do
+			local dim = owner:GetChildByName(name)
+			if isvalid(dim) then
+				local dt = dim.UITransformComponent
+				dt.AlignmentOption = AlignmentType.Center
+				dt.AnchorsMin = Vector2(0.5, 0.5)
+				dt.AnchorsMax = Vector2(0.5, 0.5)
+				dt.Pivot = Vector2(0.5, 0.5)
+				dt.UIScale = Vector3(1, 1, 1)
+				dt.RectSize = size
+				dt.anchoredPosition = position
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -650,13 +712,24 @@ script UILargeScreenLayoutLogic extends Logic
 		local upper = _UILogic:ScreenToLocalUIPosition(_UIViewportLayoutLogic:GetScreenSize(), basis)
 		local center = Vector2(0, 0)
 		local t = owner.UITransformComponent
+		local stretch = (self.VerticalStretch or {})[path]
 		local design = t.RectSize
+		if stretch ~= nil then
+			-- The authored size, captured once: a stretched window must not become the next pass's design.
+			if self.WindowDesign == nil then self.WindowDesign = {} end
+			if self.WindowDesign[path] == nil then self.WindowDesign[path] = Vector2(t.RectSize.x, t.RectSize.y) end
+			design = self.WindowDesign[path]
+		end
 		local factor = math.max(0.01, math.min(1, safe.x/1920, safe.y/1080))
 		local sx = 1920 / design.x * factor
 		local sy = 1080 / design.y * factor
 		local dim = _EntityService:GetEntityByPath(groupPath .. "/ScreenRoot/Dim")
 		local original = owner.SpriteGUIRendererComponent
 		if popup then
+			if stretch ~= nil then
+				t.RectSize = design
+				self:StretchWindowRows(owner, stretch, 0)
+			end
 			surface.Enable = false
 			if isvalid(header) then header.Enable = false end
 			if original ~= nil then original.Enable = true end
@@ -685,22 +758,57 @@ script UILargeScreenLayoutLogic extends Logic
 		t.Pivot = Vector2(0.5,0.5)
 		t.anchoredPosition = center
 		t.UIScale = Vector3(sx,sy,1)
+		-- Screens taller than 16:9 lengthen listed windows instead of floating them in a band of surface:
+		-- the header reaches the top edge, the footer row the bottom edge, and the list panel grows between.
+		if stretch ~= nil then
+			local extra = math.max(0, math.floor(safe.y / sy - design.y + 0.5))
+			t.RectSize = Vector2(design.x, design.y + extra)
+			self:StretchWindowRows(owner, stretch, extra)
+		end
 		local st = surface.UITransformComponent
 		st.RectSize = Vector2((upper.x-lower.x+64)/sx,(upper.y-lower.y+64)/sy)
 		st.anchoredPosition = Vector2((lower.x+upper.x)/2/sx,(lower.y+upper.y)/2/sy)
 		surface.Enable = true
 		_UILogic:SetSiblingIndex(st,1)
+		self:MatchScreenDims(owner, st.RectSize, st.anchoredPosition)
 		if isvalid(header) then
 			local ht = header.UITransformComponent
-			local bottom = design.y/2 - 128/(1080/design.y)
-			local top = math.max(design.y/2,upper.y/sy)+32/sy
+			-- Follows the window's current (possibly stretched) top edge.
+			local half = t.RectSize.y/2
+			local bottom = half - 128/(1080/design.y)
+			local top = math.max(half,upper.y/sy)+32/sy
 			ht.RectSize = Vector2(st.RectSize.x,top-bottom)
 			ht.anchoredPosition = Vector2((lower.x+upper.x)/2/sx,(top+bottom)/2)
 			header.Enable = true
 			_UILogic:SetSiblingIndex(ht,2)
 		end
 		log("DE-UI LARGE_LAYOUT screen=" .. _UIScreenStateLogic.CurrentScreen .. " owner=" .. path
-			.. " contentScale=" .. tostring(t.UIScale) .. " surface=" .. tostring(st.RectSize) .. " dim=false")
+			.. " contentScale=" .. tostring(t.UIScale) .. " surface=" .. tostring(st.RectSize)
+			.. " window=" .. tostring(t.RectSize) .. " dim=false")
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StretchWindowRows(Entity owner, table stretch, number extra)
+		-- Top-anchored rows keep their top edge: `grow` panels gain the extra height, `bottom` rows move down by it.
+		if self.WindowRowDesign == nil then self.WindowRowDesign = {} end
+		local function apply(name, grow)
+			local row = owner:GetChildByName(name)
+			if not isvalid(row) then return end
+			local rt = row.UITransformComponent
+			local key = tostring(row.Id)
+			if self.WindowRowDesign[key] == nil then
+				self.WindowRowDesign[key] = { y = rt.anchoredPosition.y, height = rt.RectSize.y }
+			end
+			local base = self.WindowRowDesign[key]
+			if grow then
+				rt.RectSize = Vector2(rt.RectSize.x, base.height + extra)
+				rt.anchoredPosition = Vector2(rt.anchoredPosition.x, base.y - extra * (1 - rt.Pivot.y))
+			else
+				rt.anchoredPosition = Vector2(rt.anchoredPosition.x, base.y - extra)
+			end
+		end
+		for name in string.gmatch(stretch.grow or "", "[^|]+") do apply(name, true) end
+		for name in string.gmatch(stretch.bottom or "", "[^|]+") do apply(name, false) end
 	end
 end

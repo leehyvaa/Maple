@@ -304,9 +304,10 @@ script CombatStatusLogic extends Logic
 		local duration = _CombatFormulaLogic:ReduceStatusDuration(effect.durationTicks, target)
 			if effect.statusId == "SLOW" then
 				for _, state in ipairs(target.monsterPassives or {}) do
-					if state.p.passive == "LOW_SLOW_RESIST" then
-						if target.hp <= target.maxHp * ((state.p.thresholdBp or readInvocationRule1("GHOST_WALK_DEFAULT_THRESHOLD_BP")) / 10000) then
-							duration=math.max(1,math.floor(duration*(10000-state.p.valueBp)/10000))
+					local rule=_MonsterSkillExecutionPolicyLogic:PassiveRule(state)
+					if rule.passive == "LOW_HP_SLOW_RESIST" then
+						if target.hp <= target.maxHp * ((rule.thresholdBp or readInvocationRule1("GHOST_WALK_DEFAULT_THRESHOLD_BP")) / 10000) then
+							duration=math.max(1,math.floor(duration*(10000-rule.valueBp)/10000))
 						end
 						break
 					end

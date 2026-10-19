@@ -104,8 +104,9 @@ script ManualRewardSummaryHandoffLogic extends Logic
 		if pending == nil then
 			return false
 		end
-		-- Live auto exploration keeps its timed reward screen (its replay state machine waits for that screen).
-		if pending.autoContinueSeconds == 3 then fromReplay = false end
+		-- Live auto exploration follows the manual battle flow (2026-10-16): a regular battle returns straight to the
+		-- map, and RESUME_MANUAL is what releases its replay acknowledgement. Only kinds manual still shows keep
+		-- their timed window.
 		local rivalLoss = pending.sourceKind == "RIVAL" and pending.outcome == "LOSS"
 		if rivalLoss and fromReplay then
 			-- Regular battles (2026-10-13): the fallen squad's last member scattered its lost cargo on the
@@ -131,7 +132,10 @@ script ManualRewardSummaryHandoffLogic extends Logic
 			_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
 			return true
 		end
-		if fromReplay and (pending.sourceKind == "MONSTER" or pending.sourceKind == "RIVAL") then
+		-- An EVENT summary reaches a replay only through an event choice that turned into a battle; its window
+		-- runs from the choice to the end of the fight and, since battle-starting choices carry only penalties,
+		-- holds the battle's drops. It ends like a monster-node battle (2026-10-15).
+		if fromReplay and (pending.sourceKind == "MONSTER" or pending.sourceKind == "RIVAL" or pending.sourceKind == "EVENT") then
 			-- Regular battles (2026-10-13) show their loot as drops on the board and the result banner; the
 			-- exploration log lists the items, so no item-list popup opens. Display-only: cargo is already
 			-- committed by the server and the popup never claimed anything.

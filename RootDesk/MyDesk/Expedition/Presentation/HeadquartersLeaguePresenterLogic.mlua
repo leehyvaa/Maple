@@ -611,8 +611,16 @@ script HeadquartersLeaguePresenterLogic extends Logic
 				emblem.Enable = row ~= nil
 				if row ~= nil then
 					local ruid = _LeagueEmblemCatalogLogic:GetEmblemRuid(tostring(row.emblemId or ""))
-					if ruid ~= "" then
-						emblem.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
+					-- Every return home re-renders the table; re-assigning the same image reloaded it and the
+					-- emblem visibly popped in size. Only a changed emblem is swapped, always as a plain image
+					-- (the cloned template was 9-sliced) (2026-10-18).
+					local renderer = emblem.SpriteGUIRendererComponent
+					self._T.emblemRuids = self._T.emblemRuids or {}
+					if ruid ~= "" and self._T.emblemRuids[emblem.Id] ~= ruid then
+						self._T.emblemRuids[emblem.Id] = ruid
+						self._T.emblemSwapCount = (self._T.emblemSwapCount or 0) + 1
+						renderer.Type = ImageType.Simple
+						renderer.ImageRUID = DataRef(ruid)
 					end
 				end
 			end
@@ -633,6 +641,8 @@ script HeadquartersLeaguePresenterLogic extends Logic
 				scoreEntity.TextGUIRendererComponent.FontColor = textColor
 			end
 		end
+		log("[VRF] DE-LEAGUE HOME_EMBLEM_RENDER swapped=" .. tostring(self._T.emblemSwapCount or 0))
+		self._T.emblemSwapCount = 0
 	end
 
 	@ExecSpace("ClientOnly")

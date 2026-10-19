@@ -50,6 +50,8 @@ class PromotionPersonalityPopupTests(unittest.TestCase):
             }
             decoded = nil
             _UIPresentationEventBusLogic = {DecodeObject=function() return decoded end}
+            -- The promotion's own level-up runs before the comparison; these claims carry none.
+            _PostSettlementGrowthQueueLogic = {Active=false, CountPendingOffers=function() return 0 end}
             function preview()
                 p:TrackClaim("A", "claim-A", ownerContext)
                 p:HandleClaimResult({ok=true,clientActionId="claim-A"})

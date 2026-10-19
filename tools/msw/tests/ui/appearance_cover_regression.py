@@ -1,0 +1,84 @@
+"""Appearance entry/exit goes through a black cover that lifts only when the destination is ready (2026-10-17).
+
+Home -> maintenance -> member detail -> appearance: leaving appearance rebuilt the maintenance + member detail stack in
+view, and the retained home showed through for a moment. Both directions now fade to black (APPEARANCE_COVER_SECONDS),
+route under the cover, and fade in (APPEARANCE_REVEAL_SECONDS) only after the destination's coverReady port is true.
+Local mlua harness regression; Maker evidence is DE-UI BLACK_RETURN_BEGIN/ROUTED/REVEAL around the route.
+"""
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+from mlua_test_harness import create_harness
+
+
+class AppearanceCoverRoute(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.lua = self.h.lua
+        self.h.load_class('UITransitionLogic', {'ResolveDungeonCover', 'IsCurrentScreenReady', 'Rule'})
+        self.lua.execute('''
+            t=_UITransitionLogic
+            t.Ports={}
+            _UIScreenStateLogic={CurrentScreen='MEMBER_DETAIL'}
+            _UIPresentationRuleCatalogLogic={GetNumber=function(_,key) return 0 end}
+        ''')
+
+    def test_entry_and_exit_are_covered(self):
+        self.lua.execute('''
+            local enter=t:ResolveDungeonCover('OPEN_APPEARANCE')
+            assert(enter~=nil and enter.out>=0.25 and enter.reveal>=0.25 and enter.hooks.ready~=nil)
+            assert(enter.out+enter.reveal>=0.5, 'the cover fades for at least half a second in total')
+            _UIScreenStateLogic.CurrentScreen='APPEARANCE'
+            assert(t:ResolveDungeonCover('RESTORE_L_HISTORY')~=nil, 'leaving appearance is covered too')
+            _UIScreenStateLogic.CurrentScreen='MEMBER_DETAIL'
+            assert(t:ResolveDungeonCover('RESTORE_L_HISTORY')==nil, 'other history returns keep their cross-fade')
+            assert(t:ResolveDungeonCover('OPEN_MEMBER_DETAIL')==nil)
+        ''')
+
+    def test_reveal_waits_for_the_destination_port(self):
+        self.lua.execute('''
+            local ready=t:ResolveDungeonCover('OPEN_APPEARANCE').hooks.ready
+            assert(ready()==true, 'a screen without a port is ready once routed')
+            local loaded=false
+            t.Ports['coverReady.MEMBER_DETAIL']=function() return loaded end
+            assert(ready()==false, 'cover holds while the member detail is still loading')
+            loaded=true
+            assert(ready()==true)
+            t.Ports['coverReady.MEMBER_DETAIL']=function() error('boom') end
+            assert(ready()==true, 'a failing port never strands the cover')
+        ''')
+
+
+class CoveredRouteReadyHold(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.lua = self.h.lua
+        self.h.load_class('IllustratedLoadingLogic', {'BeginCoveredRoute', 'IsCoveredDestinationReady'})
+        self.lua.execute('''
+            l=_IllustratedLoadingLogic
+            l._T={}
+            l.Mode=''
+            l.Generation=0
+            l.StartupBlackout={Enable=false}
+            l.StartupBlackoutCanvas={GroupAlpha=0,BlocksRaycasts=false}
+            l.Root={Enable=true}
+            l.RaiseReturnCover=function() end
+            _UITransitionStatusLogic={SetBusy=function() end}
+        ''')
+
+    def test_ready_hook_keeps_the_navigate_and_holds_only_the_reveal(self):
+        self.lua.execute('''
+            local done=false
+            assert(l:BeginCoveredRoute('OPEN_APPEARANCE','char-a',0.3,0.3,{ready=function() return done end}))
+            assert(l._T.returnHooks==nil, 'a ready-only hook must not replace the queued Navigate')
+            assert(l:IsCoveredDestinationReady()==false)
+            done=true
+            assert(l:IsCoveredDestinationReady()==true)
+        ''')
+
+
+if __name__ == '__main__':
+    unittest.main()

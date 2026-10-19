@@ -6,12 +6,12 @@ script ManualExplorationLockPresenterLogic extends Logic
 		-- Temporarily lays out shared controls inside the lock-only brass/teal chrome.
 		self:Cancel()
 		self._T.saved = {}
-		local timing = _ManualExplorationMiniGameTimingLogic
+		local view = _ManualExplorationMiniGameMotionLogic
 		for _, row in ipairs({ { "FeedbackText", 0, -211, 900, 38 }, { "ProgressTrack", 0, -278, 880, 12 },
 			{ "RoundText", 0, -247, 880, 30 }, { "ScoreText", -346, -350, 246, 64 },
 			{ "ActionButton", 0, -348, 340, 88 }, { "InputHint", 346, -350, 246, 64 },
 			{ "Instruction", 0, 251, 920, 60 } }) do
-			local part = timing:FindPart(row[1])
+			local part = view:FindPart(row[1])
 			if isvalid(part) then
 				local transform, label = part.UITransformComponent, part.TextGUIRendererComponent
 				table.insert(self._T.saved, { entity = part, pos = transform.anchoredPosition, size = transform.RectSize,
@@ -35,25 +35,25 @@ script ManualExplorationLockPresenterLogic extends Logic
 		-- The theme outlives the round so the result screen never flashes the gold frame back; the next
 		-- minigame open (OpenMiniGame) or a new lock round restores the authored chrome first.
 		self:RestoreChrome()
-		local timing = _ManualExplorationMiniGameTimingLogic
+		local view = _ManualExplorationMiniGameMotionLogic
 		self._T.chrome = {}
 		local hidden = 0
 		for _, name in ipairs({ "OuterFrame", "InnerFrame", "WellEdge", "Rivet1", "Rivet2", "Rivet3", "Rivet4",
 			"HeaderRule", "HeaderRuleRight", "HeaderGem", "HeaderPlate", "ActionButton/TopShine" }) do
-			local part = timing:FindPart(name)
+			local part = view:FindPart(name)
 			if isvalid(part) then
 				table.insert(self._T.chrome, { entity = part, enabled = part.Enable })
 				if part.Enable then hidden += 1 end
 				part.Enable = false
 			end
 		end
-		local ctx = timing:GetContext()
-		if ctx ~= nil and isvalid(ctx.MiniGamePopup) then self:TintEntity(ctx.MiniGamePopup, nil, "#121633") end
+		local popup = view:FindPart("")
+		if isvalid(popup) then self:TintEntity(popup, nil, "#121633") end
 		for _, row in ipairs({ { "GameWell", nil, "#0E1230" }, { "GameTitle", "#EEF1FF", nil }, { "Eyebrow", "#6FE3FF", nil },
 			{ "Instruction", "#A3ACD9", nil }, { "RoundText", "#EEF1FF", nil }, { "ScoreText", "#6FE3FF", nil },
 			{ "InputHint", "#A3ACD9", nil }, { "ActionButton", "#0E1230", "#6FE3FF" },
 			{ "ProgressTrack", nil, "#232A5C" }, { "ProgressTrack/Fill", nil, "#6FE3FF" } }) do
-			self:TintEntity(timing:FindPart(row[1]), row[2], row[3])
+			self:TintEntity(view:FindPart(row[1]), row[2], row[3])
 		end
 		log("[VRF] LOCK_CHROME theme=starlight_vault hidden=" .. tostring(hidden) .. " tints=" .. tostring(#self._T.tints))
 	end
@@ -97,7 +97,7 @@ script ManualExplorationLockPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Prepare()
 		-- Rasterizes static mechanical art once; the colored dial is refreshed only between attempts.
-		local root = _ManualExplorationMiniGameTimingLogic:FindPart("LockPanel/Track")
+		local root = _ManualExplorationMiniGameMotionLogic:FindPart("LockPanel/Track")
 		if not isvalid(root) or self._T.ready == root then return end
 		local renderers = root:GetChildComponentsByTypeName("MOD.Core.PixelGUIRendererComponent", true)
 		local cache = {}
@@ -142,12 +142,11 @@ script ManualExplorationLockPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void DrawDial(table round)
+	method void DrawDial(table round, table tuning)
 		-- Circular distance matches ClassifyZone across zero degrees, without round-cap color spill.
-		local target = _ManualExplorationMiniGameTimingLogic:FindPart("LockPanel/Track/ZoneRed/Pixels")
+		local target = _ManualExplorationMiniGameMotionLogic:FindPart("LockPanel/Track/ZoneRed/Pixels")
 		if not isvalid(target) or target.PixelGUIRendererComponent == nil then return end
 		self:PrepareRing(round.layout.radius, round.layout.width)
-		local tuning = _ManualExplorationMiniGameTimingLogic:GetTuning()
 		local drawn = self._T.drawn
 		if self._T.target == target and drawn ~= nil and drawn.center == round.center
 			and drawn.span == round.layout.span and drawn.blue == tuning.blueHalf
@@ -206,7 +205,7 @@ script ManualExplorationLockPresenterLogic extends Logic
 			end
 		end
 		self._T.saved = nil
-		local mechanism = _ManualExplorationMiniGameTimingLogic:FindPart("LockPanel/Track/Mechanism")
+		local mechanism = _ManualExplorationMiniGameMotionLogic:FindPart("LockPanel/Track/Mechanism")
 		if isvalid(mechanism) then mechanism.UITransformComponent.UIScale = Vector3(1, 1, 1) end
 	end
 

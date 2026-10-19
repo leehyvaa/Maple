@@ -329,7 +329,10 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		if not isvalid(content) then content = button.Entity end
 		local icon = content:GetChildByName("Icon", false)
 		_SkillStoneIconPresentationLogic:Clear(icon)
-		_ItemGradePresentationLogic:ApplyItemStripe(content, slot ~= nil and slot.itemId or "", "", 0)
+		-- Growth tiles only live in the warehouse, so they take its narrower strip (2026-10-17).
+		_ItemGradePresentationLogic:ApplyItemStripeTrimmed(content, slot ~= nil and slot.itemId or "", "", 0,
+			_UIPresentationRuleCatalogLogic:GetNumber("WAREHOUSE_ITEM_STRIPE_SIDE_TRIM"))
+		_ItemGradePresentationLogic:ApplySelectionRing(content, slot ~= nil and selected)
 		if slot == nil then
 			button.Entity.Enable = false
 			if isvalid(icon) then icon.Enable = false end
@@ -379,6 +382,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		end
 			entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
 				selected and "UI.BLUE_SOFT_CARD.SELECTED" or "UI.BLUE_SOFT_CARD.AVAILABLE"))
+		_ItemGradePresentationLogic:ApplySelectionRing(entity, selected)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -513,8 +517,9 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyEquipmentGridTile(ButtonComponent buttonIn, table slot, table frameRuids)
+	method void ApplyEquipmentGridTile(ButtonComponent buttonIn, table slot, table frameRuids, number stripeSideTrim)
 		-- Draws one equipment tile while keeping selection and equipped state independent.
+		-- stripeSideTrim comes from the owning screen: the warehouse and the equipment picker trim the grade strip differently.
 		local button = buttonIn
 		if button == nil or not isvalid(button.Entity) then
 			return
@@ -527,9 +532,10 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		local ownerLabel = content:GetChildByName("OwnerLabel", false)
 		local equippedBadge = content:GetChildByName("EquippedBadge", false)
 		local equippedBadgeLabel = isvalid(equippedBadge) and equippedBadge:GetChildByName("Label", false) or nil
-		_ItemGradePresentationLogic:ApplyItemStripe(content,
+		_ItemGradePresentationLogic:ApplyItemStripeTrimmed(content,
 			slot ~= nil and slot.visible == true and slot.itemId or "", "EQUIPMENT",
-			slot ~= nil and slot.equipmentLevel or 0)
+			slot ~= nil and slot.equipmentLevel or 0, stripeSideTrim)
+		_ItemGradePresentationLogic:ApplySelectionRing(content, slot ~= nil and slot.visible == true and slot.selected == true)
 		if slot == nil or slot.visible ~= true then
 			button.Entity.Enable = false
 			if isvalid(icon) then icon.Enable = false end
@@ -567,7 +573,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyEquipmentGridEntity(Entity entity, table slot)
+	method void ApplyEquipmentGridEntity(Entity entity, table slot, number stripeSideTrim)
 		-- Applies one virtualized equipment tile supplied by GridViewComponent.
 		if not isvalid(entity) or not isvalid(entity.ButtonComponent) then
 			return
@@ -576,7 +582,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 				active = _PresentationAssetCatalogLogic:GetRuid("UI.BLUE_SOFT_CARD.SELECTED"),
 				inactive = _PresentationAssetCatalogLogic:GetRuid("UI.BLUE_SOFT_CARD.AVAILABLE")
 			}
-		self:ApplyEquipmentGridTile(entity.ButtonComponent, slot, frameRuids)
+		self:ApplyEquipmentGridTile(entity.ButtonComponent, slot, frameRuids, stripeSideTrim)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -589,6 +595,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		if not isvalid(content) then content = entity end
 			content.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
 				selected and "UI.BLUE_SOFT_CARD.SELECTED" or "UI.BLUE_SOFT_CARD.AVAILABLE"))
+		_ItemGradePresentationLogic:ApplySelectionRing(content, selected)
 	end
 
 	@ExecSpace("ClientOnly")

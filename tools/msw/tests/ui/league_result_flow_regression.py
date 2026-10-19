@@ -35,8 +35,15 @@ class LeagueResultFlowRegression(unittest.TestCase):
             _LeagueEmblemCatalogLogic={GetEmblemRuid=function()return ''end}
             _LeagueZonePresentationLogic={BuildVerdict=function()return nil end,BuildRuleText=function()return ''end}
             _ClientDisplaySettingsLogic={IsReducedMotion=function()return reducedMotion~=false end}
-            _UITransitionStatusLogic={IsIdle=function()return true end}
-            _UIMotionLogic={CountUp=function()end,CancelCountUp=function()end}
+            _UITransitionStatusLogic={IsIdle=function()return true end,SetRevealHold=function() end,IsRevealHeld=function() return false end}
+            motions={}
+            _UIMotionLogic={CountUp=function()end,CancelCountUp=function()end,
+                Play=function(_,target,preset)table.insert(motions,{target=target,preset=preset})end,
+                Show=function(_,target,preset)target.Enable=true;table.insert(motions,{target=target,preset=preset})end,
+                Hide=function(_,target,preset)table.insert(motions,{target=target,preset=preset})end,
+                Cancel=function()end,Cascade=function()end}
+            _UIMotionPresetCatalogLogic={Resolve=function(_,id)return {delaySeconds=0,durationSeconds=.16}end}
+            _UIMotionOverlayPresenterLogic={PresentReward=function()end}
             _UIPresentationRuleCatalogLogic={GetNumber=function(_,key)return .1 end,GetInteger=function()return 3 end}
             _DungeonResultReportPresentationLogic={PruneRetiredFields=function()end}
             _PresentationCopyCatalogLogic.ContentText=function(_,kind,key,fallback)return fallback or key end
@@ -45,6 +52,8 @@ class LeagueResultFlowRegression(unittest.TestCase):
             auto=_AutoExplorationUILogic
             local leagueRoutes={};_UIScreenRouteLogic:Register(leagueRoutes)
             local oldNavigate=_UIScreenStateLogic.Navigate
+            _UIScreenRegistryLogic=_UIScreenRegistryLogic or {ResolveModalRootPath=function(_,name) return name end}
+            _UIScreenStateLogic.SetEnabled=_UIScreenStateLogic.SetEnabled or function() end
             _UIScreenStateLogic.OpenExclusive=function(_,screen)
                 table.insert(owners,screen);_UIScreenStateLogic.CurrentScreen=screen
             end
@@ -232,30 +241,87 @@ class LeagueResultFlowRegression(unittest.TestCase):
 
 
 
-    def test_auto_ack_waits_until_asynchronous_settlement_route_binds(self):
+    def test_auto_ack_continues_on_league_stage_without_reopening_receipt(self):
+        # 2026-10-17 playtest: the receipt re-opened between the standings and the level-up summary.
         self.test_auto_report_continues_to_match_and_final_standings()
         self.lua.execute("""
-            autoAcks={}
+            autoAcks={};autoRoutes={}
             auto.GetBridge=function()return {}end
             _GameRequestBridgeExplorationLogic.RequestAcknowledgeAutoExploration=function(_,_,squad,job,id)
                 table.insert(autoAcks,{squad=squad,job=job,id=id})end
             local navigate=_UIScreenStateLogic.Navigate
             _UIScreenStateLogic.Navigate=function(self,action,payload)
-                if action=='SHOW_AUTO_SETTLEMENT' then queuedAuto=payload
-                else navigate(self,action,payload)end
+                table.insert(autoRoutes,action)
+                if action~='SHOW_AUTO_SETTLEMENT' then navigate(self,action,payload)end
             end
             -- OpenExclusive tears down the prior automatic screen before league confirmation.
             auto:ResetSession()
             standings:OnActionButtonClicked();ack(true)
-            assert(queuedAuto~=nil and #autoAcks==0)
-            local payload=_HttpService:JSONDecode(queuedAuto)
-            assert(payload.returnHomeAfterAutoAck and payload.continueAfterLeagueAck)
-            _UIScreenStateLogic.CurrentScreen='REWARD_SUMMARY'
-            _UITransitionLogic.Generation=2
-            auto:ShowSettlement(queuedAuto)
+            for _,action in ipairs(autoRoutes) do
+                assert(action~='SHOW_AUTO_SETTLEMENT' and action~='OPEN_REWARD_SUMMARY','receipt re-opened after league ACK')
+            end
+            assert(_UIScreenStateLogic.CurrentScreen=='LEAGUE_STANDINGS_TRANSITION')
             assert(#autoAcks==1 and autoAcks[1].job=='job-A' and autoAcks[1].squad=='squad-A')
             assert(auto.PendingLeagueData==nil and auto.AutoAckInFlight and auto.ReturnHomeAfterAutoAck)
+            assert(auto:OwnsFinalSettlement() and auto:IsPresentationActive(),'ACK reply would be dropped on the league stage')
+            assert(flow._T.returnRemaining==nil,'league return guard would race the owned auto ACK')
             auto:ReturnToSquad();assert(#autoAcks==1)
+            -- Leaving the league stage ends this visit's ownership.
+            _UIScreenStateLogic.CurrentScreen='PRODUCT_HOME'
+            assert(not auto:OwnsFinalSettlement())
+        """)
+
+    def test_manual_continuation_keeps_league_return_guard(self):
+        self.lua.execute("""
+            assert(flow:TryStartSettlementFlow(league,function()end));openStandings()
+            standings:OnActionButtonClicked();ack(true)
+            assert(flow._T.returnRemaining==10,'a continuation that never navigates must still recover home')
+        """)
+
+    def test_season_overlays_fade_their_backdrop_in_and_out(self):
+        self.lua.execute("""
+            _TimerService={SetTimerOnce=function(_,callback,seconds)pendingTimer={callback=callback,seconds=seconds};return 7 end,
+                ClearTimer=function()end}
+            assert(flow:TryStartSettlementFlow(league,function()end));openStandings()
+            local popup=leagueEntity(standings.BasePath..'/SeasonRewardPopup')
+            local items=popup:GetChildByName('Panel'):GetChildByName('Items')
+            items.UITransformComponent={RectSize={x=900,y=280}}
+            local slot=items:GetChildByName('Slot1');slot.UITransformComponent={}
+            items.GetChildByName=function(_,name)return name=='Slot1' and slot or nil end
+            closed=0
+            assert(standings:ShowSeasonRewardPopup({{tierId='GOLD',rank=1,items={{itemId='gold',amount=10}}}},function()closed=closed+1 end))
+            assert(popup.Enable)
+            local shown=false
+            for _,m in ipairs(motions) do if m.target==popup and m.preset=='FADE_IN' then shown=true end end
+            assert(shown,'season reward backdrop appeared in one frame')
+            motions={}
+            standings:OnSeasonRewardConfirmClicked()
+            local faded=false
+            for _,m in ipairs(motions) do if m.target==popup and m.preset=='FADE_OUT' then faded=true end end
+            assert(faded and popup.Enable and closed==0,'season reward backdrop vanished before its fade')
+            assert(pendingTimer.seconds>=.16)
+            pendingTimer.callback();assert(not popup.Enable and closed==1)
+        """)
+
+    def test_playoff_intro_fades_the_regular_table_before_swapping(self):
+        self.lua.execute("""
+            _TimerService={SetTimerOnce=function(_,callback,seconds)pendingTimer={callback=callback,seconds=seconds};return 9 end,
+                ClearTimer=function()end}
+            league.settlement.playoffBoard={available=true,variant='INTRO',promoteSlots=1,totalMatches=3,
+                rows={{teamIndex=1,beforeRank=1,afterRank=1,isPlayer=true,displayName='Player'}}}
+            assert(flow:TryStartSettlementFlow(league,function()end));openStandings()
+            standings.ScreenRoot.Enable=true
+            reducedMotion=false
+            motions={}
+            local finished=0
+            assert(standings:EnterPlayoffIntro(function()finished=finished+1 end))
+            local panel=leagueEntity(standings.BasePath..'/Window/StandingsPanel')
+            assert(motions[1].target==panel and motions[1].preset=='FADE_OUT')
+            assert(standings.BoardMode=='INTRO' and not standings.ActionButtonEntity.ButtonComponent.Enable,'intro confirm live before its table')
+            pendingTimer.callback()
+            assert(motions[#motions].target==panel and motions[#motions].preset=='PANEL_SETTLE')
+            assert(standings.ActionButtonEntity.ButtonComponent.Enable)
+            standings:OnActionButtonClicked();assert(finished==1)
         """)
 
 

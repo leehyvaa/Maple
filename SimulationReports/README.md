@@ -5,7 +5,7 @@
 | 분야 | 현재 자료 |
 |---|---|
 | 콘텐츠 소모 속도 | [content-pacing-current](content-pacing-current/README.md) |
-| 몬스터 밸런스 | [monster-balance-current](monster-balance-current/index.html) |
+| 몬스터 밸런스 | [최신 정예 피해 보정](monster-balance-current/README.md) · [기존 일반·보스 연구](monster-balance-current/index.html) |
 | 장비 조정 | [equipment-current-audit](equipment-current-audit/remeasure.html) |
 | 스킬 조정 | [skill-iterative-audit](skill-iterative-audit/index.html) |
 | 단독·시너지 전투력 평가 | [combat-power-value](combat-power-value/index.html) |

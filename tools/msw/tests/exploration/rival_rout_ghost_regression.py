@@ -92,6 +92,7 @@ class RivalRoutGhostRegression(unittest.TestCase):
         _AvatarMotionPresenterLogic={PlayBodyActionState=function(_,e,s) e.state=s; return true end}
         _ManualExplorationMapViewPolicyLogic={GetRivalMarkerPosition=function(_,m,p,n) return Vector2(500,600) end}
         _FeatureIntroCardLogic={RaiseTriggerAt=function() end, RaiseTrigger=function() end}
+        _LiveAutoExplorationHandoffLogic=_LiveAutoExplorationHandoffLogic or {HasLiveJob=function() return false end}
         _UIScreenStateLogic={CurrentScreen='MANUAL_DUNGEON',Navigate=function() end}
         _UITransitionStatusLogic={IsIdle=function() return true end}
         function entity(children)

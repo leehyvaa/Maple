@@ -64,12 +64,11 @@ def account_case(existing_case: Any = None) -> Any:
     _restore_authored_scheduler(case)
     for name in ACCOUNT_CLASSES:
         _reload(case, name)
-    # This producer needs authored roster construction and its login revision, not the unrelated
+    # This producer needs authored new-account roster construction, not the unrelated
     # snapshot methods whose multiline compound assignments are outside the shared
     # host loader grammar. No fake snapshot implementation is installed here.
     _reload(case, 'CharacterDataSupportLogic', {
-        'BuildStarterRoster', 'ResolveStarterHighPotentialIndex', 'ApplyStarterRosterRevision',
-        'ApplyStarterStatsRevision'})
+        'BuildStarterRoster', 'ResolveStarterHighPotentialIndex'})
     g = case.lua.globals()
     registry = g._PersistenceDomainRegistryLogic
     checked = registry.ValidateRegistry(registry)

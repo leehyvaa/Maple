@@ -26,6 +26,16 @@ script UIScreenShellPortsLogic extends Logic
 			recover = function() _OperationsAdminUILogic:ShowAuthorizationPending() end,
 			timeoutAction = "OPEN_PRODUCT_HOME",
 			readyLog = "DE-UI ADMIN_READY_BEFORE_FADE" })
+		-- The black cover around appearance lifts only once the destination finished its reads and layout.
+		_UITransitionLogic:RegisterRoutePort("coverReady.MEMBER_DETAIL", function()
+			return _ExpeditionMaintenanceUILogic._T.maintenanceLoading ~= true and _UIScreenHistoryLogic.Pending == nil
+				and (_MaintenanceDetailLayoutLogic._T.shellOrderFrames or 0) == 0
+		end)
+		_UITransitionLogic:RegisterRoutePort("coverReady.APPEARANCE", function()
+			local view = _CharacterDetailUILogic
+			return view._T.appearanceLoading ~= true and view.TargetCharacterId == "" and view.AvatarSettleTimerId == 0
+				and _MaintenanceAppearanceLayoutLogic.PageRequestId == "" and _UIScreenHistoryLogic.Pending == nil
+		end)
 		-- MANAGEMENT has no gate on purpose: its frame swaps in at once and the roster cards fill
 		-- through UIProgressiveFillLogic once the read lands.
 		_UITransitionLogic:RegisterRoutePort("routeObserved", function(action, stage, detail, elapsed)
@@ -108,6 +118,8 @@ script UIScreenShellPortsLogic extends Logic
 				_WarehousePresentationLogic:ApplyWarehouseGeometry()
 			end
 		end)
+		-- Tall screens grow the shop panel after Open rendered; the page then holds more product rows.
+		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.SHOP", function() _ShopUILogic:ApplyLayoutPageSize() end)
 		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.MANUAL_DUNGEON", function() _ManualExplorationMapPresenterLogic:RefreshTerrainLayout() end)
 		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.AUTO_REPLAY", function() _ManualExplorationMapPresenterLogic:RefreshTerrainLayout() end)
 		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.MINIGAME_TEST_RUN", function() _ManualExplorationMapPresenterLogic:RefreshTerrainLayout() end)

@@ -75,6 +75,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
             _ResourceEconomyCatalogLogic = {GetSettlementNumber=function() return 64 end}
             _ExplorationRunQueryLogic = {IsPlayerTerminalForSettlement=function() return true end}
             _PlayerRunStateClientProjectionSupportLogic.ProjectClientManual = function() return nil end
+            _PlayerRunStateClientProjectionSupportLogic.ProjectClientManualWithGraphCache = function() return nil end
             _ExplorationSettlementServiceLogic.SaveManualReplayArchive =
                 function() return {ok=true, storageKey='replay-test'} end
             _ExplorationSettlementServiceLogic.ApplyManualCharacterMeta = function() return false end
@@ -83,6 +84,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
 	            grants, stages, drains, prepares, prepareFails, prepareThrows, stageFails, dirty, writes, persisted = 0, 0, 0, 0, false, false, false, {}, {}, {}
 	            _GameplayFactOutboxLogic = {
 	                Stage=function() stages=stages+1 return not stageFails end,
+	                StageExplorationAttempt=function() return not stageFails end,
 	                Drain=function() drains=drains+1 end,
 	                PrepareDrain=function(self,unit)
 	                    if prepareThrows then error('INJECTED_PREPARE_EXCEPTION') end

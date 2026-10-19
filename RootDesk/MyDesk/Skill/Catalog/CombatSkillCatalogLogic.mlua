@@ -192,46 +192,6 @@ script CombatSkillCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method number Stat(table actor, string key)
-		-- Performs stat within the script's declared authority.
-		if actor == nil then
-			return 0
-		end
-		if actor.stats ~= nil and actor.stats[key] ~= nil then
-			return actor.stats[key]
-		end
-		return actor[key] or 0
-	end
-
-	@ExecSpace("ServerOnly")
-	method number Basis(table actor, string basis)
-		-- Performs basis within the script's declared authority.
-		if basis == "PHYSICAL_ATTACK" then
-			return actor ~= nil and (actor.physicalAttack or actor.attack or 0) or 0
-		end
-		if basis == "MAGIC_ATTACK" then
-			return actor ~= nil and (actor.magicAttack or actor.magic or 0) or 0
-		end
-		if basis == "ATTACK" then
-			return actor ~= nil and math.max(actor.physicalAttack or actor.attack or 0,
-				actor.magicAttack or actor.magic or 0) or 0
-		end
-		return 0
-	end
-
-	@ExecSpace("ServerOnly")
-	method number BonusStats(table actor, table scales)
-		-- Performs bonus stats within the script's declared authority.
-		local amount = 0
-		for stat, scale in pairs(scales or {}) do
-			if stat ~= "party_luck_sum" then
-				amount += self:Stat(actor, stat) * scale
-			end
-		end
-		return amount
-	end
-
-	@ExecSpace("ServerOnly")
 	method table CombatBonusStats(table scales)
 		-- Performs combat bonus stats within the script's declared authority.
 		local result = {}
@@ -241,55 +201,6 @@ script CombatSkillCatalogLogic extends Logic
 			end
 		end
 		return result
-	end
-
-	@ExecSpace("ServerOnly")
-	method table ResolvePrimaryAmount(table effect, table actor, table party)
-		-- Performs resolve primary amount within the script's declared authority.
-		if effect.op == "DAMAGE" then
-			local amount = self:Basis(actor,
-				effect.basis) * (effect.multiplier or 1) + self:BonusStats(actor,
-				effect.bonus_stats)
-			return { ok = true, amount = math.max(0, amount), kind = "DAMAGE" }
-		end
-		if effect.op == "MULTI_HIT_DAMAGE" then
-			local total = self:Basis(actor,
-				effect.total_basis) * (effect.total_multiplier or 1) + self:BonusStats(actor,
-				effect.bonus_stats)
-			return { ok = true,
-				amount = math.max(0,
-				total),
-				perHit = math.max(0,
-				total) / math.max(1,
-				effect.hits or 1),
-				hits = effect.hits or 1,
-				kind = "DAMAGE" }
-		end
-		if effect.op == "CHAIN_DAMAGE" then
-			local amounts = {}
-			for _, multiplier in ipairs(effect.multipliers or {}) do
-				table.insert(amounts, math.max(0, self:Basis(actor, effect.basis) * multiplier))
-			end
-			return { ok = true, amounts = amounts, amount = amounts[1] or 0, kind = "DAMAGE" }
-		end
-		if effect.op == "HEAL" then
-			local amount = ((effect.base or 0) + self:Stat(actor, "int") * (effect.int_scale or 0)) * (effect.multiplier or 1)
-			amount += self:BonusStats(actor, effect.bonus_stats)
-			local partyLuckScale = effect.party_luck_sum
-				or (effect.bonus_stats ~= nil
-				and effect.bonus_stats.party_luck_sum
-				or 0)
-			amount += (party ~= nil and (party.luckSum or 0) or 0) * partyLuckScale
-			return { ok = true, amount = math.max(0, amount), kind = "HEAL" }
-		end
-		if effect.op == "SHIELD" then
-			local maxHp = actor ~= nil and (actor.maxHp or 0) or 0
-			local amount = maxHp * (effect.max_hp_rate or 0) + self:BonusStats(actor, effect.bonus_stats)
-			local shieldRate = self:RuntimeInteger("SHIELD_MAX_HP_BP") / self:RuntimeInteger("BASIS_POINTS")
-			local shieldCap = maxHp * shieldRate
-			return { ok = true, amount = math.max(0, math.min(shieldCap, amount)), kind = "SHIELD" }
-		end
-		return { ok = false, code = "SKILL_EFFECT_NOT_PRIMARY", amount = 0, kind = effect.op }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -559,7 +470,9 @@ script CombatSkillCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildHeadlessEffect(table sourceEffect)
 		if sourceEffect.op == "MONSTER_STRIKE" then
-			return {kind="MONSTER_STRIKE",skillId=sourceEffect.skillId,parameters=self:CopyValue(sourceEffect.parameters)}
+			local parameters=self:CopyValue(sourceEffect.parameters)
+			return {kind="MONSTER_STRIKE",skillId=sourceEffect.skillId,parameters=parameters,
+				executionRule=parameters.v2 == nil and _MonsterSkillExecutionPolicyLogic:NormalizeActiveRule(parameters) or nil}
 		end
 		-- Builds headless effect from validated input without changing authority.
 		local damage = self:BuildHeadlessDamageEffects(sourceEffect)

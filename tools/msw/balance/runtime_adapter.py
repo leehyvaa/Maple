@@ -337,9 +337,11 @@ class RuntimeAdapter:
         """
         snapshot_names = {Path(relative).name for relative in self.snapshot.manifest.get("files", {})}
         self._install_snapshot_dataset_fallback(case)
+        # The V1 name belongs to immutable historical snapshots, never current battle dispatch.
         for compatibility_class in (
                 "MonsterSkillCatalogLogic", "SkillSelectionPolicyLogic", "LiveOpsJournalStorageLogic",
-                "OperatorOperationReceiptLogic", "MonsterSkillCombatLogic", "LiveOpsAnalyticsLogic"):
+                "OperatorOperationReceiptLogic", "MonsterSkillCombatLogic", "MonsterSkillV2CombatLogic",
+                "MonsterSkillV2PassiveLogic", "LiveOpsAnalyticsLogic"):
             if compatibility_class + ".mlua" not in snapshot_names:
                 continue
             compatibility = self._bootstrap._reload(case, compatibility_class)

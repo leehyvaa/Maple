@@ -52,6 +52,39 @@ class RivalDefeatRecoveryRegression(unittest.TestCase):
         end
         """)
 
+    def test_injury_ceilings_release_recovery_without_lowering_healthy_member_target(self):
+        from injury_heal_cap_regression import numeric_rules
+        previous = self.h.lua.globals()._ExplorationPartyHpDomainLogic
+        hp = self.h.load_class('ExplorationPartyHpDomainLogic', {'GetInjuryHealCapBp'})
+        for key, value in previous.items():
+            if hp[key] is None:
+                hp[key] = value
+        self.h.lua.globals().injury_rules=self.h.lua.table_from(numeric_rules())
+        self.h.lua.execute('''
+        _ExplorationRuleCatalogLogic={GetInteger=function(_,key)return injury_rules[key] end}
+        local r,p=recoveryRun();p.nodeId='D'
+        for _,case in ipairs({{'LIGHT',8000},{'HEAVY',5000}}) do
+            p.snapshots={{characterId='c',injurySeverity=case[1]}, {characterId='healthy',injurySeverity='NONE'}}
+            p.memberHpBp={c=case[2]-1,healthy=9500};p.hpPercent=100;p.averageMemberHpPercent=100
+            assert(_RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(r,p))
+            p.memberHpBp.c=case[2];p.memberHpBp.healthy=9400
+            assert(_RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(r,p))
+            p.memberHpBp.healthy=9500
+            assert(_AutoExplorationDecisionLogic:BtDefeatRecovery(r,p)==nil)
+            p.memberHpBp.c=case[2]+500
+            assert(not _RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(r,p))
+            p.memberHpBp.c=case[2]-1
+            assert(_RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(r,p))
+        end
+        -- Older runs without per-member HP still compare each snapshot's cap to the fallback percentage.
+        p.snapshots={{characterId='c',injurySeverity='LIGHT'}};p.memberHpBp=nil
+        p.averageMemberHpPercent=80;assert(not _RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(r,p))
+        p.averageMemberHpPercent=79;assert(_RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(r,p))
+        p.snapshots[1].injurySeverity='NONE'
+        p.averageMemberHpPercent=80;assert(_RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(r,p))
+        p.averageMemberHpPercent=95;assert(not _RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(r,p))
+        ''')
+
     def test_flee_then_rest_without_reentering_combat_or_farming(self):
         self.h.lua.execute("""
         local r,p=recoveryRun()
@@ -66,10 +99,11 @@ class RivalDefeatRecoveryRegression(unittest.TestCase):
         local decision=_AutoExplorationDecisionLogic:BtDefeatRecovery(r,p)
         assert(decision.command=='MOVE_PARTY' and decision.argument=='D')
         p.nodeId='D'
+        -- Arrival already rested; on the rest node the squad camps whatever the rest status (2026-10-16).
         _ManualExplorationNodeFunctionLedgerSupportLogic.GetNodeFunctionStatus=function()
             return {applicable=true,available=true} end
         decision=_AutoExplorationDecisionLogic:BtDefeatRecovery(r,p)
-        assert(decision.command=='USE_NODE' and decision.reason=='DEFEAT_RECOVERY_REST')
+        assert(decision.command=='WAIT' and decision.reason=='DEFEAT_RECOVERY_CAMP')
         _ManualExplorationNodeFunctionLedgerSupportLogic.GetNodeFunctionStatus=function()
             return {applicable=true,available=false} end
         assert(_AutoExplorationDecisionLogic:BtDefeatRecovery(r,p).command=='WAIT')

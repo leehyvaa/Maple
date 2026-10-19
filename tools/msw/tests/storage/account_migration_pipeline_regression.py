@@ -17,16 +17,12 @@ class AccountMigrationPipelineRegression(unittest.TestCase):
             _PersistenceDomainRegistryLogic.SquadsKey='Squads'
             _PersistenceDomainRegistryLogic.ActiveRunKey='ActiveRun'
             _SkillProjectionDomainLogic={FoldLegacyCharacterFragmentBalances=function()return false end}
-            _CharacterDataSupportLogic={ApplyStarterRosterRevision=function(_,data,profile)
-                assert(profile=='fixture-owner')
-                return {ok=true,changed=false}
-            end, ApplyStarterStatsRevision=function()return {ok=true,changed=false}end}
             function migrationFixture(failureAt,changed)
                 local calls,hydrated={},{}
                 local keys={'Characters','Resources','Inventory','Squads','PendingJobs','ActiveRun'}
                 local names={'CharacterDataComponent','PlayerResourceComponent','PlayerInventoryComponent',
                     'SquadDataComponent','PendingJobComponent','PlayerRunStateComponent'}
-                local owner={components={},PlayerComponent={ProfileCode='fixture-owner'}}
+                local owner={components={}}
                 function owner:GetComponent(name)return self.components[name]end
                 local payloads={}
                 for index,key in ipairs(keys) do
@@ -105,30 +101,14 @@ class AccountMigrationPipelineRegression(unittest.TestCase):
             for _,message in ipairs(security_error_logs)do assert(not string.find(message,'fixture conversion failure',1,true))end
         ''')
 
-    def test_starter_revision_is_staged_in_characters_without_changing_inventory(self):
+    def test_existing_account_never_enters_starter_creation_or_rebase(self):
         self.h.lua.execute('''
-            local owner,payloads,calls=migrationFixture(0,false)
-            local character=owner.components['script.CharacterDataComponent']
-            character.ReplaceData=function(self,data)
-                assert(data.starterRosterRevision==1 and data.dataVersion==2)
-                self.PayloadJson='starter-revised'
-            end
-            _CharacterDataSupportLogic.ApplyStarterRosterRevision=function(_,data,profile)
-                assert(#calls==6 and profile=='fixture-owner')
-                data.starterRosterRevision=1
-                return {ok=true,changed=true}
-            end
+            local function forbidden() error('returning account must keep saved starters') end
+            _CharacterDataSupportLogic={BuildStarterRoster=forbidden,
+                ApplyStarterRosterRevision=forbidden,ApplyStarterStatsRevision=forbidden}
+            local owner,payloads=migrationFixture(0,false)
             local result=_AccountMigrationLogic:MigrateDomainPayloads(owner,payloads)
-            assert(result.ok and result.changedCount==1 and result.keys[1]=='Characters')
-            assert(result.values.Characters=='starter-revised' and result.values.Inventory==nil)
-            assert(payloads.Characters=='source:Characters')
-            _CharacterDataSupportLogic.ApplyStarterRosterRevision=function()
-                return {ok=false,code='STARTER_ROSTER_CATALOG_INVALID',changed=false}
-            end
-            owner,payloads=migrationFixture(0,false)
-            result=_AccountMigrationLogic:MigrateDomainPayloads(owner,payloads)
-            assert(not result.ok and result.code=='STARTER_ROSTER_CATALOG_INVALID'
-                and result.changedCount==0 and result.values==nil)
+            assert(result.ok and result.changedCount==0)
         ''')
 
 

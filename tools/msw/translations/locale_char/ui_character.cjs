@@ -54,13 +54,13 @@ module.exports = {
     "es": "Fuerza"
   },
   "ui.character.011": {
-    "ja": "機動",
+    "ja": "敏捷",
     "zh-cn": "机动",
     "zh-tw": "機動",
     "es": "Movilidad"
   },
   "ui.character.012": {
-    "ja": "知識",
+    "ja": "知力",
     "zh-cn": "知识",
     "zh-tw": "知識",
     "es": "Conocimiento"
@@ -264,10 +264,10 @@ module.exports = {
     "es": "Este nombre ya existe en la misma expedición."
   },
   "ui.character.059": {
-    "ja": "外見トークンが不足しています。",
-    "zh-cn": "外观代币不足。",
-    "zh-tw": "外觀代幣不足。",
-    "es": "No tienes suficientes fichas de apariencia."
+    "ja": "外見変更券が不足しています。",
+    "zh-cn": "外观变更券不足。",
+    "zh-tw": "外觀變更券不足。",
+    "es": "No tienes suficientes boletos de cambio de apariencia."
   },
   "ui.character.060": {
     "ja": "所持していない翼の装飾です。",
@@ -582,10 +582,10 @@ module.exports = {
     "es": "Elige una variante de color para el estilo actual de cabello o rostro."
   },
   "ui.character.appearance.cost_prefix": {
-    "ja": "外見変更券1枚使用\n所持 ",
-    "zh-cn": "消耗1张外观变更券\n拥有 ",
-    "zh-tw": "消耗1張外觀變更券\n擁有 ",
-    "es": "Usa 1 boleto de cambio de apariencia\nEn posesión "
+    "ja": "\"外見変更券1個使用\n所持 \"",
+    "zh-cn": "\"消耗1张外观变更券\n拥有 \"",
+    "zh-tw": "\"消耗1張外觀變更券\n擁有 \"",
+    "es": "\"Usa 1 boleto de cambio de apariencia\nEn posesión \""
   },
   "ui.character.appearance.cost_suffix": {
     "ja": "個",

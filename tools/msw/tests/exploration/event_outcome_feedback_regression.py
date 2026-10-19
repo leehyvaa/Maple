@@ -128,8 +128,12 @@ _UIPresentationRuleCatalogLogic = {GetNumber=function(_, k) return rules[k] end,
   GetInteger=function(_, k) return math.floor(rules[k]) end}
 _UILogic = {SetSiblingIndex=function() end}
 local v = _LowHealthVignettePresenterLogic
-local hud = {EnabledInHierarchy=true}
+local hud = {EnabledInHierarchy=true, UITransformComponent={RectSize={x=2200,y=1000}}}
 v.Vignette = {Entity={Enable=false, Parent=hud, UITransformComponent={}}, Color={r=1,g=1,b=1,a=0}}
+-- Mobile groups are inset to the safe area; every reveal re-covers the physical screen.
+local covers = {}
+_UIViewportLayoutLogic = {ViewportKey="2400:1080", ViewportRevision=0,
+  CoverScreen=function(_, target, bleed) table.insert(covers, {target=target, bleed=bleed}) end}
 v:Clear("TEST")
 v:Flash(0)
 assert(v.FlashClock == -1)
@@ -142,6 +146,8 @@ v:OnUpdate(0.3)
 assert(math.abs(v.AppliedAlpha - 0.85 * 0.25) < 1e-6)
 v:OnUpdate(0.4)
 assert(v.FlashClock == -1 and v.AppliedAlpha == 0 and not v.Vignette.Entity.Enable)
+assert(#covers == 1 and covers[1].target == v.Vignette.Entity and covers[1].bleed == v.CoverBleed,
+  'one flash covers the screen once, not every frame')
 -- On a warned party the flash composes with max() and the eased tier alpha survives it.
 v:ReportMemberHp(1, 4000)
 assert(v.Tier == "WARN" and v.TargetAlpha == 0.32)
@@ -152,6 +158,11 @@ v:OnUpdate(0.06)
 assert(math.abs(v.AppliedAlpha - 0.85) < 1e-6)
 v:OnUpdate(1.0)
 assert(v.FlashClock == -1 and math.abs(v.AppliedAlpha - 0.32) < 1e-6 and v.Vignette.Entity.Enable)
+assert(#covers == 2, 'the second reveal re-covers; staying visible does not')
+_UIViewportLayoutLogic.ViewportRevision = 1
+v:Flash(0.5)
+v:OnUpdate(0.03)
+assert(#covers == 3, 'a committed viewport change (rotation, fold, window) re-covers a visible overlay')
 v:Flash(0.5)
 v:Clear("LEFT")
 assert(v.FlashClock == -1 and v.FlashPeakAlpha == 0 and v.AppliedAlpha == 0)

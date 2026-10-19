@@ -28,11 +28,23 @@ class SharedBossMapClockTests(unittest.TestCase):
                 if durableBoss then enc.hp=1000000;enc.maxHp=1000000;enc.bossUnit.hp=1000000;enc.bossUnit.maxHp=1000000 end
                 return data
             end
+            local authoredFrameUpdate=_PlayerRunStateComponent.OnUpdate
+            local frameTimers,frameTimerId={},0
+            _TimerService={SetTimerOnce=function(_,callback)
+                frameTimerId=frameTimerId+1;frameTimers[frameTimerId]=callback;return frameTimerId end,
+                ClearTimer=function(_,id) frameTimers[id]=nil end}
+            _PlayerRunStateComponent.OnUpdate=function(self,delta)
+                -- Deliver native timers after the authored frame returned; contention is covered separately.
+                authoredFrameUpdate(self,delta)
+                local batch=frameTimers;frameTimers={}
+                for _,callback in pairs(batch) do callback() end
+            end
             function installFrameData(data, ephemeral)
-                local c=_PlayerRunStateComponent;c._T={};local id=data.run.runId
+                local c=_PlayerRunStateComponent;c._T={};c.Entity={Id='detached-frame-owner'};local id=data.run.runId
                 frameDirty=0
                 _PersistenceHooksLogic={SaveCoordinatorState=function() return {present=true,requestReady=true} end,
-                    MarkDomainDirty=function() frameDirty=frameDirty+1 end}
+                    MarkDomainDirty=function() frameDirty=frameDirty+1 end,
+                    TryAccountOperation=function(_,owner,reason,invoke) return invoke() end}
                 if ephemeral then
                     data.run.storageModel='EPHEMERAL_RUN_V1'
                     c._T.ephemeralRuns={[id]={data=data,mode='MANUAL',originMode='MANUAL',headerRevision=1}}
@@ -139,6 +151,131 @@ class SharedBossMapClockTests(unittest.TestCase):
             assert(_AutoExplorationCombatLogic:ResolveSharedAutoBoss(auto,auto.parties.P01,'BOSS',{})=='NONE')
             assert(auto.environment.bossEncounters['boss:MAIN:5406'].settlementReceipt and auto.elapsedTicks>0)
         """)
+
+    def test_auto_player_boss_join_keeps_map_clock_ownership(self):
+        self.h.lua.execute("""
+            for _,auto in ipairs({false,true}) do
+                local data=mapBossData(5416,true);local r=data.run.manual
+                local d=_SharedBossEncounterDomainLogic
+                r.autoMode=auto;r.parties.P01.nodeId='F05'
+                assert(d:TryJoinFromLegacy(r,r.parties.P01,'MAIN',{confirmPreparation=true}).joined)
+                local enc=d:GetEncounter(r,'boss:MAIN:5416')
+                assert(d:IsPlayerCombatActive(r) and enc.runtime.currentTick==0)
+                local before=_HttpService:JSONEncode(r)
+                local result=_ManualExplorationRunDomainLogic:AdvanceDungeonTick(r)
+                assert(result.ok)
+                if auto then
+                    assert(not result.deferred and r.elapsedTicks==1 and enc.runtime.currentTick==20,
+                        'auto boss combat waited for a manual-only frame driver')
+                    assert(r.parties.P01.bossEngaged and enc.state=='ENGAGED')
+                else
+                    assert(result.deferred)
+                    assertJsonSame(_HttpService:JSONEncode(r),before)
+                end
+            end
+        """)
+
+    def test_auto_boss_completion_queues_one_watchable_replay_before_ack(self):
+        self.h.lua.execute("""
+            local data=makeBossData(5420);local r=data.run.manual;r.autoMode=true;r.liveAuto=true
+            local d=_SharedBossEncounterDomainLogic;local p=r.parties.P01
+            assert(d:TryJoinFromLegacy(r,p,'MAIN',{}).joined)
+            for i=1,60 do
+                if not p.bossEngaged then break end
+                assert(_ManualExplorationRunDomainLogic:AdvanceDungeonTick(r).ok)
+            end
+            assert(not p.bossEngaged,'fixture must finish the shared boss battle')
+            assert(#(r.autoBattleReplays or {})==1,'auto boss result never reached its playback queue')
+            local row=r.autoBattleReplays[1];local replay=row.replay
+            assert(row.partyId=='P01' and row.nodeId=='F05' and row.encounterKind=='BOSS')
+            assert(replay.terminal==true and replay.winner=='PARTY' and replay.stepSeconds==0.05)
+            local spawns,damage,ends=0,0,0
+            for _,cue in ipairs(replay.cues) do
+                if cue.type=='SPAWN' then spawns=spawns+1;assert(cue.tick==0) end
+                if cue.type=='DAMAGE' then damage=damage+1 end
+                if cue.type=='END' then ends=ends+1;assert(cue.winner=='PARTY') end
+            end
+            assert(spawns==4 and damage>0 and ends==1)
+            local session={jobId='auto:boss',run=r,acknowledgedBattles=0}
+            local battle=_ExplorationCheckpointCodecLogic:PendingBattle(session)
+            assert(battle.battleId=='auto:boss:1' and battle.replay==replay)
+            session.acknowledgedBattles=1
+            assert(_ExplorationCheckpointCodecLogic:PendingBattle(session)==nil)
+            d:AdvanceActiveCombats(r,1)
+            assert(#r.autoBattleReplays==1,'completed boss was enqueued again')
+        """)
+
+    def test_auto_late_join_records_current_nine_member_roster_and_original_clock(self):
+        self.h.lua.execute("""
+            local data=mapBossData(5421,true);local r=data.run.manual;r.autoMode=true;r.liveAuto=true
+            local d=_SharedBossEncounterDomainLogic;local p=r.parties.P01;p.nodeId='F05'
+            assert(_ManualExplorationRunDomainLogic:AdvanceDungeonTick(r).ok)
+            local enc=d:GetEncounter(r,'boss:MAIN:5421');local startTick=enc.runtime.currentTick
+            assert(startTick==20 and d:TryJoinFromLegacy(r,p,'MAIN',{}).joined)
+            assert(enc.autoReplayObservers.P01.replay.currentTick==startTick)
+            assert(d:BuildCheckpoint(enc).autoReplayObservers==nil,'watching state leaked into persisted checkpoint')
+            enc.hp=1;enc.bossUnit.hp=1
+            for i=1,60 do
+                if not p.bossEngaged then break end
+                assert(_ManualExplorationRunDomainLogic:AdvanceDungeonTick(r).ok)
+            end
+            local replay=r.autoBattleReplays[1].replay
+            assert(replay.currentTick==startTick and replay.terminal and replay.victory)
+            local own,other,boss=0,0,0
+            for _,cue in ipairs(replay.cues) do
+                assert(cue.tick>=startTick,'pre-entrance combat was replayed')
+                if cue.type=='SPAWN' then
+                    assert(cue.tick==startTick)
+                    if cue.team=='MONSTER' then boss=boss+1
+                    elseif cue.isLocalParty then own=own+1 else other=other+1 end
+                end
+            end
+            assert(own==3 and other==6 and boss==1)
+            assert(enc.autoReplayObservers==nil)
+        """)
+
+    def test_auto_defeat_closes_only_its_recording_while_other_squads_keep_fighting(self):
+        self.h.lua.execute("""
+            local data=mapBossData(5422,true);local r=data.run.manual;r.autoMode=true;r.liveAuto=true
+            local d=_SharedBossEncounterDomainLogic;local p=r.parties.P01;p.nodeId='F05'
+            assert(d:TryJoinFromLegacy(r,p,'MAIN',{}).joined)
+            local enc=d:GetEncounter(r,'boss:MAIN:5422')
+            for _,unit in ipairs(enc.runtime.units) do
+                if unit.partyId=='P01' then unit.hp=0;unit.alive=false end
+            end
+            d:AdvanceActiveCombats(r,1)
+            assert(not p.bossEngaged and enc.state=='ENGAGED' and d:CountActive(enc)==2)
+            local replay=r.autoBattleReplays[1].replay
+            assert(replay.winner=='MONSTER' and replay.terminal and replay.victory==nil)
+            assert(replay.cues[#replay.cues].type=='END')
+            local before=_HttpService:JSONEncode(replay)
+            d:AdvanceActiveCombats(r,20)
+            assert(#r.autoBattleReplays==1)
+            assertJsonSame(_HttpService:JSONEncode(replay),before)
+        """)
+
+    def test_auto_settlement_failure_keeps_recording_unpublished_until_retry_commits(self):
+        self.h.lua.execute("""
+            local data=makeBossData(5423);local r=data.run.manual;r.autoMode=true;r.liveAuto=true
+            local d=_SharedBossEncounterDomainLogic;local p=r.parties.P01
+            assert(d:TryJoinFromLegacy(r,p,'MAIN',{}).joined)
+            local enc=d:GetEncounter(r,'boss:MAIN:5423');enc.hp=0;enc.bossUnit.hp=0
+            r.sharedBossFailSettlement=true
+            local failed=d:FinalizeDefeat(r,enc.bossInstanceId,'boss-receipt')
+            assert(not failed.ok and failed.code=='SETTLEMENT_COMMIT_FAILED')
+            assert(#(r.autoBattleReplays or {})==0 and enc.autoReplayObservers.P01)
+            assert(d:FinalizeDefeat(r,enc.bossInstanceId,'boss-receipt').ok)
+            assert(#r.autoBattleReplays==1 and enc.autoReplayObservers==nil)
+            local receipt=_HttpService:JSONEncode(enc.settlementReceipt)
+            assert(d:FinalizeDefeat(r,enc.bossInstanceId,'boss-receipt').ok)
+            assert(#r.autoBattleReplays==1)
+            assertJsonSame(_HttpService:JSONEncode(enc.settlementReceipt),receipt)
+        """)
+        self.assertEqual(self.h.errors, [
+            'DE-BOSS SETTLEMENT_COMMIT_FAILED id=boss:MAIN:5423',
+            'DE-BOSS SETTLEMENT_ROLLBACK id=boss:MAIN:5423 code=SETTLEMENT_COMMIT_FAILED',
+        ])
+        self.h.errors.clear()
 
     def test_live_frame_batch_stops_when_player_detaches_with_npcs_still_fighting(self):
         self.h.lua.execute("""

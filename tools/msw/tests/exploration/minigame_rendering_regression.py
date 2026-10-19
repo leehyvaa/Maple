@@ -103,11 +103,11 @@ class RenderingPort:
             _EntityService={GetEntityByPath=function(_,path)
                 if not parts[path] then parts[path]=part() end; return parts[path]
             end}
-            _ManualExplorationMiniGameTimingLogic={
+            _ManualExplorationMiniGameMotionLogic={
                 FindPart=function(_,path)
                     if not parts[path] then parts[path]=part() end; return parts[path]
-                end,
-                GetTuning=function()return{blueHalf=1.5,greenEdge=8.5,yellowEdge=18.5}end}
+                end}
+            _ManualExplorationMiniGameTimingLogic={GetTuning=function()return{blueHalf=1.5,greenEdge=8.5,yellowEdge=18.5}end}
             locale='ko'
             _PresentationCopyCatalogLogic={Text=function(_,key)return locale..':'..key end}
             _ManualExplorationMiniGameTimingLogic.Tuning=nil
@@ -144,7 +144,7 @@ class RenderingPort:
         self.lua.globals().parts["LockPanel/Track/ZoneRed/Pixels"] = e
         for center in (0, 359.999, 0.001, 90, 180, 270, 17.123456, 66.6, 293.4, 0):
             round_ = self.lua.table_from({"center": center, "layout": {"radius": 146, "width": 60, "span": 360}}, recursive=True)
-            self.lock.DrawDial(self.lock, round_)
+            self.lock.DrawDial(self.lock, round_, self.lua.eval("_ManualExplorationMiniGameTimingLogic:GetTuning()"))
             result[f"lock:{center}"] = self.digest(e)
         return result
 
@@ -204,17 +204,17 @@ class MiniGameRenderingRegression(unittest.TestCase):
             local key='LockPanel/Track/ZoneRed/Pixels'
             parts[key]=rasterPart()
             local r={center=359.999,layout={radius=146,width=60,span=360}}
-            art:DrawDial(r);local first=parts[key].PixelGUIRendererComponent
-            art:DrawDial(r);assert(first.resets==1 and first.updates==0)
-            parts[key]=rasterPart();art:DrawDial(r)
+            art:DrawDial(r, _ManualExplorationMiniGameTimingLogic:GetTuning());local first=parts[key].PixelGUIRendererComponent
+            art:DrawDial(r, _ManualExplorationMiniGameTimingLogic:GetTuning());assert(first.resets==1 and first.updates==0)
+            parts[key]=rasterPart();art:DrawDial(r, _ManualExplorationMiniGameTimingLogic:GetTuning())
             assert(parts[key].PixelGUIRendererComponent.resets==1, 'new entity needs full initialization')
-            r.layout.radius=120;art:DrawDial(r)
+            r.layout.radius=120;art:DrawDial(r, _ManualExplorationMiniGameTimingLogic:GetTuning())
             assert(parts[key].PixelGUIRendererComponent.Width==302)
             local before=pixelSnapshot(parts[key])
             _ManualExplorationMiniGameTimingLogic.GetTuning=function()
                 return{blueHalf=3,greenEdge=10,yellowEdge=20}
             end
-            art:DrawDial(r);assert(pixelSnapshot(parts[key])~=before, 'tuning participates in the cache key')
+            art:DrawDial(r, _ManualExplorationMiniGameTimingLogic:GetTuning());assert(pixelSnapshot(parts[key])~=before, 'tuning participates in the cache key')
             art:OnEndPlay()
             assert(art._T.pixels==nil and art._T.buckets==nil and art._T.target==nil)
         ''')
@@ -249,7 +249,7 @@ class MiniGameRenderingRegression(unittest.TestCase):
 
     def test_arrow_hud_keeps_each_timer_frame_and_updates_score_on_change(self):
         port = RenderingPort()
-        port.h.load_class(TIMING, {"SetLabel", "SetProgress", "Feedback", "FindPart"})
+        port.h.load_class(TIMING, {"SetLabel", "SetProgress", "Feedback"})
         port.h.load_class(HAZARD, {"Install", "GetContext", "UpdateArrowHud", "UpdateArrowWarning"})
         port.lua.execute('''
             local g=_ManualExplorationMiniGameHazardLogic
@@ -263,7 +263,7 @@ class MiniGameRenderingRegression(unittest.TestCase):
             for frame=0,120 do
                 state.elapsed=frame/60;g:UpdateArrowHud('default',state)
                 if score.Text~=previous then scoreWrites=scoreWrites+1;previous=score.Text end
-                assert(timing:FindPart('RoundText').TextGUIRendererComponent.Text==
+                assert(_ManualExplorationMiniGameMotionLogic:FindPart('RoundText').TextGUIRendererComponent.Text==
                     'ko:ui.minigame.arrow_time  '..string.format('%.2f',6-state.elapsed)..'s')
             end
             assert(scoreWrites==1 and score.Text=='ko:ui.minigame.arrow_score  100')

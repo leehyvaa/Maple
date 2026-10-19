@@ -32,6 +32,7 @@ def boot():
     ):
         harness.load_class(name)
     harness.load_class("HeadlessCombatLogic", {
+        "BeginAtomicSimulation", "EndAtomicSimulation", "YieldSimulationFrame", "IsAtomicSimulation", "CanContinueSimulationFrame",
         "AdvanceBattleTo", "AdvanceBattleToBody", "RunBattleTickLoop",
         "FindNextRelevantBattleTick", "IsBattleActionStepDue", "EmitBattleSpawnCues", "BuildBossSpawnDetail",
     })

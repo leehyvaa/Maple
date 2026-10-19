@@ -33,6 +33,7 @@ h.lua.execute("""
 import csv
 for name in ('ExplorationCombatDefeatDomainLogic', 'DungeonEventLogic', 'CharacterPersistencePolicyLogic'):
     h.load_class(name)
+h.load_class('ManualExplorationPartyDomainLogic', {'ApplyForcedRoutExit'})
 data_dir = ROOT / 'RootDesk/MyDesk/Data/Catalogs'
 def catalog_rows(name):
     with (data_dir / name).open(encoding='utf-8-sig', newline='') as stream:
@@ -66,12 +67,15 @@ h.lua.execute("""
    LegacySettlementMultiCauseSaltV1=function(_,index,causeIndex) return index+causeIndex*100 end}
  _AsyncSnapshotLogic={CopyValue=function(_,value) return copy(value) end}
  _ExplorationPartyHpDomainLogic={BuildMemberHpFloorPlan=function() return {ok=true,commitPlan={}} end,
-   CommitPartyHpPlan=function() return {ok=true} end}
+   CommitPartyHpPlan=function() return {ok=true} end,
+   ApplyPartyFullRecoveryHp=function() return {ok=true} end}
  _DungeonExplorationRulesLogic={ApplyPartyHpDeltaBp=function() return {ok=true} end}
  _AutoExplorationPathfindingLogic={ChooseVacantRetreatNeighbor=function() return {nodeId='prev'} end,
    ChooseDefeatRetreatNode=function() return {nodeId='prev',viaNodeId=''} end}
  _AutoExplorationPartyIdentityLogic={TreatAsPlayerParty=function(_,simulation,p) return p.partyId==simulation.playerPartyId end}
- _ManualExplorationPartyDomainLogic={AfterPartyRelocated=function(_,simulation,p,node) p.nodeId=node end}
+ _ManualExplorationPartyDomainLogic.AfterPartyRelocated=function(_,simulation,p,node) p.nodeId=node end
+ _ManualExplorationPartyDomainLogic.ExitForfeitPort=function() return {ok=true,forfeited=false} end
+ _DimensionalInvasionDomainLogic={ApplyFailureLoss=function() end}
  local domain=_ExplorationCombatDefeatDomainLogic
  local support=_SettlementRewardSupportLogic
  function injuryExitFixture(mode,cause,initial,oldAccountSeverity)

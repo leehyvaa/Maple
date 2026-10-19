@@ -1,0 +1,304 @@
+@Logic
+script RetiredCareerArchiveStorageLogic extends Logic
+
+	-- Retired careers live in their own page keys so roster saves never rewrite them (2026-10-15).
+	-- Characters keeps one fixed-size pointer: characterMeta.retiredCareers.archive = {schemaVersion, archiveId, pages, count}.
+	-- Pages beyond the pointer, or under another archiveId, are never read; a page is only written in the same
+	-- transaction that publishes the pointer naming it.
+	property string KeyPrefix = "retiredcareer:v1:"
+	property string PackedCodec = "RETIRED_CAREER_PAGE_PACKED_8191_1"
+	property integer PageCapacity = 8
+	property integer MaxPagesPerCommit = 4
+
+	@ExecSpace("ServerOnly")
+	method table ReadPointer(table meta)
+		-- An absent pointer means no archived page; a malformed one is refused, never treated as empty.
+		local careers = meta ~= nil and meta.retiredCareers or nil
+		local pointer = type(careers) == "table" and careers.archive or nil
+		if pointer == nil then return { ok = true, code = "OK", archiveId = "", pages = 0, count = 0 } end
+		if type(pointer) ~= "table" or pointer.schemaVersion ~= 1 or type(pointer.archiveId) ~= "string"
+			or #pointer.archiveId < 1 or #pointer.archiveId > 40 or string.match(pointer.archiveId, "^%w+$") == nil
+			or not _MasterDataValueLogic:IsInteger(pointer.pages) or pointer.pages < 1
+			or not _MasterDataValueLogic:IsInteger(pointer.count) or pointer.count < pointer.pages then
+			return { ok = false, code = "RETIRED_ARCHIVE_POINTER_INVALID" }
+		end
+		return { ok = true, code = "OK", archiveId = pointer.archiveId, pages = pointer.pages, count = pointer.count }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string PageKey(string archiveId, integer page)
+		-- One key per page; the archive id keeps a reset roster from overwriting an older archive's pages.
+		return self.KeyPrefix .. archiveId .. ":" .. tostring(page)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EncodePage(string archiveId, integer page, table entries)
+		-- Compresses a page only when that lowers its stored credit tier.
+		local raw = _HttpService:JSONEncode({ schemaVersion = 1, archiveId = archiveId, page = page, entries = entries })
+		if #raw > 4000 then
+			local packed = _PersistenceTextKeyCodecLogic:TryEncodePacked8191(raw, self.PackedCodec)
+			if packed.ok and packed.selected and math.ceil(#packed.value / 4000) < math.ceil(#raw / 4000) then
+				raw = packed.value
+			end
+		end
+		local limit = _PersistenceRuntimePolicyCatalogLogic:GetDataStorageSetMaxBytes()
+		if limit < 1 or #raw > limit then return { ok = false, code = "RETIRED_ARCHIVE_PAGE_LIMIT" } end
+		return { ok = true, code = "OK", raw = raw }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodePage(string raw, string archiveId, integer page)
+		-- Accepts only this archive's page with at least one identified entry.
+		local parsed, envelope = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not parsed or type(envelope) ~= "table" then return { ok = false, code = "RETIRED_ARCHIVE_PAGE_JSON" } end
+		if envelope.storageCodec ~= nil then
+			if envelope.storageCodec ~= self.PackedCodec then return { ok = false, code = "RETIRED_ARCHIVE_PAGE_CODEC" } end
+			local expanded = _PersistenceTextKeyCodecLogic:DecodePacked8191(envelope, self.PackedCodec)
+			if not expanded.ok then return { ok = false, code = "RETIRED_ARCHIVE_PAGE_PACKED" } end
+			parsed, envelope = pcall(function() return _HttpService:JSONDecode(expanded.value) end)
+			if not parsed or type(envelope) ~= "table" or envelope.storageCodec ~= nil then
+				return { ok = false, code = "RETIRED_ARCHIVE_PAGE_JSON" }
+			end
+		end
+		if envelope.schemaVersion ~= 1 or envelope.archiveId ~= archiveId or envelope.page ~= page
+			or type(envelope.entries) ~= "table" or #envelope.entries < 1 then
+			return { ok = false, code = "RETIRED_ARCHIVE_PAGE_IDENTITY" }
+		end
+		for _, entry in ipairs(envelope.entries) do
+			if type(entry) ~= "table" or type(entry.characterId) ~= "string" or entry.characterId == "" then
+				return { ok = false, code = "RETIRED_ARCHIVE_ENTRY_INVALID" }
+			end
+		end
+		return { ok = true, code = "OK", entries = envelope.entries }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildArchive(table pointer, table pages)
+		-- Indexes decoded pages; a duplicate id or a count mismatch means the archive cannot be trusted.
+		local archive = { archiveId = pointer.archiveId, pages = pointer.pages, count = pointer.count,
+			pageEntries = {}, entries = {}, order = { "__ORDER_SENTINEL__" }, pageOf = {} }
+		local count = 0
+		for page = 1, pointer.pages do
+			local ids = {}
+			for _, entry in ipairs(pages[page] or {}) do
+				local id = entry.characterId
+				if archive.entries[id] ~= nil then return { ok = false, code = "RETIRED_ARCHIVE_DUPLICATE" } end
+				archive.entries[id] = entry
+				archive.pageOf[id] = page
+				table.insert(archive.order, id)
+				table.insert(ids, id)
+				count += 1
+			end
+			archive.pageEntries[page] = ids
+		end
+		if count ~= pointer.count then return { ok = false, code = "RETIRED_ARCHIVE_COUNT_MISMATCH" } end
+		return { ok = true, code = "OK", archive = archive }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureLoaded(Entity owner, table handle)
+		-- Reads every page once per session, and only when the pointer names pages. No pointer means no I/O.
+		-- The application lends `handle` = { read = live Characters data, cache = that aggregate's session table }.
+		local data = handle ~= nil and handle.cache ~= nil and handle.read() or nil
+		if data == nil or not isvalid(owner) then return { ok = false, code = "LOAD_NOT_READY" } end
+		local pointer = self:ReadPointer(data.characterMeta)
+		if not pointer.ok then return pointer end
+		local cache = handle.cache
+		local cached = cache.retiredCareerArchive
+		if cached ~= nil and cached.archiveId == pointer.archiveId and cached.pages == pointer.pages
+			and cached.count == pointer.count then
+			return { ok = true, code = "OK", archive = cached }
+		end
+		if pointer.pages == 0 then
+			local empty = self:BuildArchive(pointer, {})
+			cache.retiredCareerArchive = empty.archive
+			return { ok = true, code = "OK", archive = empty.archive }
+		end
+		if cache.retiredCareerArchiveLoading == true then return { ok = false, code = "RETIRED_ARCHIVE_LOADING" } end
+		local keys = {}
+		for page = 1, pointer.pages do table.insert(keys, self:PageKey(pointer.archiveId, page)) end
+		cache.retiredCareerArchiveLoading = true
+		local read, loaded = pcall(function()
+			local storage = _DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode)
+			local observation = nil
+			pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+				"RETIRED_CAREER_READ", "BatchGetAndWait", nil, #keys, "", 1) end)
+			local code, itemPages = storage:BatchGetAndWait(keys)
+			pcall(function()
+				_DiagnosticLogLogic:FinishStorageObservation(observation, code, "")
+				_DiagnosticLogLogic:TrackStorageReadPages(observation, itemPages)
+			end)
+			if code ~= 0 or itemPages == nil then return { ok = false, code = "RETIRED_ARCHIVE_READ_" .. tostring(code) } end
+			return _MasterDataValueLogic:ReadStoragePages(itemPages)
+		end)
+		cache.retiredCareerArchiveLoading = false
+		if not read then return { ok = false, code = "RETIRED_ARCHIVE_READ_EXCEPTION" } end
+		if not loaded.ok then return { ok = false, code = loaded.code or "RETIRED_ARCHIVE_READ_PAGE" } end
+		local pages = {}
+		for page = 1, pointer.pages do
+			local raw = loaded.values[keys[page]]
+			if type(raw) ~= "string" then return { ok = false, code = "RETIRED_ARCHIVE_PAGE_MISSING" } end
+			local decoded = self:DecodePage(raw, pointer.archiveId, page)
+			if not decoded.ok then return decoded end
+			pages[page] = decoded.entries
+		end
+		local built = self:BuildArchive(pointer, pages)
+		if not built.ok then return built end
+		-- A commit that landed while this read yielded must not be replaced by these older pages.
+		local currentData = handle.read()
+		local current = currentData ~= nil and self:ReadPointer(currentData.characterMeta) or { ok = false }
+		if not current.ok or current.archiveId ~= pointer.archiveId or current.pages ~= pointer.pages
+			or current.count ~= pointer.count then
+			return { ok = false, code = "RETIRED_ARCHIVE_CHANGED" }
+		end
+		cache.retiredCareerArchive = built.archive
+		log("DE-CAREER ARCHIVE_LOADED pages=" .. tostring(pointer.pages) .. " count=" .. tostring(pointer.count))
+		return { ok = true, code = "OK", archive = built.archive }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SameEntry(table first, table second)
+		-- Structural equality; encoded JSON key order is not stable enough to detect an unchanged page.
+		local function same(a, b)
+			if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+			for key, value in pairs(a) do
+				if not same(value, b[key]) then return false end
+			end
+			for key, _ in pairs(b) do
+				if a[key] == nil then return false end
+			end
+			return true
+		end
+		return same(first, second)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean NeedsStage(table data, table pendingData)
+		-- True only while a claimed retirement snapshot still waits for its archive entry.
+		local snapshots = data ~= nil and data.characterMeta ~= nil and data.characterMeta.retirementSnapshots or nil
+		local jobs = pendingData ~= nil and pendingData.lifecycle ~= nil and pendingData.lifecycle.jobs or nil
+		if snapshots == nil or jobs == nil then return false end
+		for jobId, _ in pairs(snapshots) do
+			if jobId ~= "schemaVersion" and jobs[jobId] ~= nil and jobs[jobId].state == "CLAIMED" then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table OpenStage(Entity owner, table handle)
+		-- A writable copy of the loaded archive; the cache changes only after the owning commit succeeds.
+		local loaded = self:EnsureLoaded(owner, handle)
+		if not loaded.ok then return loaded end
+		local base = loaded.archive
+		local entries = {}
+		for id, entry in pairs(base.entries) do entries[id] = _MasterDataValueLogic:CopyValue(entry) end
+		local order = {}
+		for _, id in ipairs(base.order) do table.insert(order, id) end
+		return { ok = true, code = "OK", stage = { base = base, store = { entries = entries, order = order } } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareCommit(table stage, table meta)
+		-- Assigns new entries to the last page with room, encodes only changed pages and publishes the pointer.
+		local base = stage.base
+		local pageEntries = {}
+		for page = 1, base.pages do
+			local ids = {}
+			for _, id in ipairs(base.pageEntries[page]) do table.insert(ids, id) end
+			pageEntries[page] = ids
+		end
+		local dirty = {}
+		local count = 0
+		for index = 2, #stage.store.order do
+			local id = stage.store.order[index]
+			local entry = stage.store.entries[id]
+			if entry ~= nil then
+				count += 1
+				local page = base.pageOf[id]
+				if page == nil then
+					local last = #pageEntries
+					if last == 0 or #pageEntries[last] >= self.PageCapacity then
+						last += 1
+						pageEntries[last] = {}
+					end
+					table.insert(pageEntries[last], id)
+					dirty[last] = true
+				elseif not self:SameEntry(entry, base.entries[id]) then
+					dirty[page] = true
+				end
+			end
+		end
+		local dirtyPages = {}
+		for page, _ in pairs(dirty) do table.insert(dirtyPages, page) end
+		if #dirtyPages == 0 then return { ok = true, code = "OK", changed = false, writes = {} } end
+		if #dirtyPages > self.MaxPagesPerCommit then return { ok = false, code = "RETIRED_ARCHIVE_TOO_MANY_PAGES" } end
+		table.sort(dirtyPages)
+		local archiveId = base.archiveId
+		if archiveId == "" then
+			local guid = _UtilLogic:NewGuid()
+			local compact, _ = string.gsub(guid, "[^%w]", "")
+			archiveId = string.sub(string.lower(compact), 1, 40)
+			if archiveId == "" then return { ok = false, code = "RETIRED_ARCHIVE_ID_UNAVAILABLE" } end
+		end
+		local writes = {}
+		for _, page in ipairs(dirtyPages) do
+			local entries = {}
+			for _, id in ipairs(pageEntries[page]) do table.insert(entries, stage.store.entries[id]) end
+			local encoded = self:EncodePage(archiveId, page, entries)
+			if not encoded.ok then return encoded end
+			table.insert(writes, { key = self:PageKey(archiveId, page), raw = encoded.raw })
+		end
+		local pointer = { schemaVersion = 1, archiveId = archiveId, pages = #pageEntries, count = count }
+		meta.retiredCareers.archive = pointer
+		stage.pending = { pointer = pointer, pageEntries = pageEntries }
+		log("DE-CAREER ARCHIVE_PAGES_PREPARED pages=" .. tostring(#dirtyPages) .. " total=" .. tostring(#pageEntries)
+			.. " count=" .. tostring(count))
+		return { ok = true, code = "OK", changed = true, writes = writes }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyCommitted(table handle, table stage)
+		-- Replaces the session cache with the archive the successful transaction just published.
+		if handle == nil or handle.cache == nil or stage == nil or stage.pending == nil then return end
+		local pending = stage.pending
+		local pages = {}
+		for page, ids in ipairs(pending.pageEntries) do
+			local entries = {}
+			for _, id in ipairs(ids) do table.insert(entries, stage.store.entries[id]) end
+			pages[page] = entries
+		end
+		local built = self:BuildArchive(pending.pointer, pages)
+		handle.cache.retiredCareerArchive = built.ok and built.archive or nil
+		stage.pending = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectEntries(Entity owner, table handle, table meta)
+		-- Legacy in-value records first, then archived pages in order; one entry per character id.
+		local records = {}
+		local seen = {}
+		local legacy = meta ~= nil and meta.retiredCareers or nil
+		for index = 2, #(legacy ~= nil and legacy.order or {}) do
+			local id = legacy.order[index]
+			local entry = legacy.entries ~= nil and legacy.entries[id] or nil
+			if entry ~= nil and not seen[id] then
+				seen[id] = true
+				table.insert(records, entry)
+			end
+		end
+		local loaded = self:EnsureLoaded(owner, handle)
+		if not loaded.ok then
+			log_warning("DE-CAREER ARCHIVE_UNAVAILABLE code=" .. tostring(loaded.code))
+			return { ok = false, code = loaded.code, records = records }
+		end
+		for index = 2, #loaded.archive.order do
+			local id = loaded.archive.order[index]
+			if not seen[id] then
+				seen[id] = true
+				table.insert(records, loaded.archive.entries[id])
+			end
+		end
+		return { ok = true, code = "OK", records = records }
+	end
+
+end

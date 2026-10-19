@@ -99,6 +99,7 @@ script PartyStatusHudUILogic extends Logic
 		-- presentation port cannot retain this ending UI facade.
 		_PartyStatusHudSinkLogic:RegisterHandlers(nil)
 		_LowHealthVignettePresenterLogic:Clear("END_PLAY")
+		_SupplyBlackoutOverlayLogic:Clear("END_PLAY")
 		_PartyStatusHudPresenterLogic:ClearMapHpPresentation()
 		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self:BuildPresentationContext())
 		_PartyStatusHudPresenterLogic:HideTooltip(self:BuildPresentationContext())
@@ -124,16 +125,23 @@ script PartyStatusHudUILogic extends Logic
 		if self.Owner == "MANUAL_REPLAY" then
 			-- Supply snapshots may still arrive during combat; preserve replay HP ownership.
 			_LowHealthVignettePresenterLogic:ReportSupply(party.supply or 100)
+			_SupplyBlackoutOverlayLogic:ReportStarving(party.supply ~= nil and party.supply <= 0, party.exhaustionCount or 0)
 			return
 		end
 		if self.Owner ~= "MANUAL_MAP" or self._T.ObserverPartyId ~= (party.partyId or "") then
 			_PartyStatusHudPresenterLogic:ClearMapHpPresentation()
-			if self._T.ObserverPartyId ~= (party.partyId or "") then _LowHealthVignettePresenterLogic:Clear("PARTY_CHANGED") end
+			if self._T.ObserverPartyId ~= (party.partyId or "") then
+				_LowHealthVignettePresenterLogic:Clear("PARTY_CHANGED")
+				_SupplyBlackoutOverlayLogic:Clear("PARTY_CHANGED")
+			end
 		end
+		if self.Owner ~= "MANUAL_MAP" then self._T.MapHudSuppressed = false end
 		self.Owner = "MANUAL_MAP"
 		self._T.ObserverPartyId = party.partyId or ""
 		self._T.LastManualParty = party
 		_LowHealthVignettePresenterLogic:ReportSupply(party.supply or 100)
+		-- Starving maps also blink faintly black (2026-10-15).
+		_SupplyBlackoutOverlayLogic:ReportStarving(party.supply ~= nil and party.supply <= 0, party.exhaustionCount or 0)
 		if self._T.EventLayout == true then self:ApplyEventLayout() else self:ApplyExplorationLayout(true) end
 		-- Runtime rendering follows sibling order; GroupOrder alone only changes group metadata.
 		local mapGroup = _EntityService:GetEntityByPath("/ui/ManualExplorationUI")
@@ -148,8 +156,11 @@ script PartyStatusHudUILogic extends Logic
 				.. " hudSibling=" .. tostring(_UILogic:GetSiblingIndex(hudGroup.UITransformComponent)))
 		end
 		local generation = self.SessionGeneration
+		-- A map modal (encounter, find popup, mining/encounter stage) keeps the HUD hidden: re-enabling it here
+		-- flashed both portrait rails for a frame on every render under it (2026-10-16, live auto steps).
+		local suppressed = self._T.MapHudSuppressed == true
 		if isvalid(self.ScreenRoot) then
-			self.ScreenRoot.Enable = true
+			self.ScreenRoot.Enable = not suppressed
 		end
 		if isvalid(self.PlayerPartyRoot) then
 			self.PlayerPartyRoot.Enable = true
@@ -583,6 +594,7 @@ script PartyStatusHudUILogic extends Logic
 		-- Releases ownership and hides every party-status root.
 		_PartyStatusHudPresenterLogic:ClearMapHpPresentation()
 		_LowHealthVignettePresenterLogic:Clear("RESET_" .. tostring(reason))
+		_SupplyBlackoutOverlayLogic:Clear("RESET_" .. tostring(reason))
 		-- Session reset only (Architecture_Guide.md 9.3): this clears transient state - ownership,
 		-- status slots, appearance signatures, hover key, async epoch - and the per-slot tooltip
 		-- handlers, which are connected lazily by ApplyStatuses during a session rather than once in

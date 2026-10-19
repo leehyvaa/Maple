@@ -1,6 +1,56 @@
 @Logic
 script MonsterSkillExecutionPolicyLogic extends Logic
 
+	method table NormalizeActiveRule(table parameters)
+		-- Compile a detached battle rule; authored catalogs and saved ownership never change.
+		if parameters.v2 ~= nil then return parameters.v2 end
+		local p = parameters
+		local rule = {coefficientBp=p.coefficientBp,hits=p.hits,targets=p.targets,
+			damageType=p.damageType,element=p.element,hitDelivery="COLLIDER",
+			shape=p.chain and "CHAIN_INTERVAL" or "IMPACT",secondaryBp=p.secondaryBp or 10000,
+			chainFalloffBp=p.chain and 8000 or nil,lowHpBonusBp=p.executeBp or 0,
+			hitBonusBp=p.hitBonusBp or 0,ignorePhysicalReductionBp=p.ignorePhysicalReductionBp or 0,ops={}}
+		if p.support ~= nil then
+			rule.castOnly=true
+			table.insert(rule.ops,{op="VITAL_BUFF",target="SELF",phase="CAST",
+				kind=p.support == "GUARD" and "TEMP_DAMAGE_REDUCTION" or "TEMP_DAMAGE_DONE",
+				bp=p.valueBp,physicalBp=p.valueBp,magicBp=p.physicalOnly and 0 or p.valueBp,sec=p.durationSec})
+			return rule
+		end
+		if p.knockback then table.insert(rule.ops,{op="PUSH_CELL"}) end
+		if p.status ~= "" then table.insert(rule.ops,{op="STATUS",kind=p.status,bp=p.statusBp,
+			sec=p.statusSec,primaryOnly=p.primaryOnly == true}) end
+		if (p.healReductionBp or 0)>0 then table.insert(rule.ops,{op="HEALING_REDUCTION",bp=p.healReductionBp}) end
+		if (p.dotBp or 0)>0 then table.insert(rule.ops,{op="TARGET_DOT",bp=p.dotBp,sec=p.dotSec}) end
+		return rule
+	end
+
+	method table NormalizePassiveRule(table parameters)
+		-- Frozen pre-V2 passive parameters are interpreted without rewriting their stored record.
+		if parameters.v2 ~= nil then return parameters.v2 end
+		local names={HEAVY_SHIELD="DAMAGE_THRESHOLD_SHIELD",CURSE="DAMAGE_CURSE",
+			START_GUARD="START_REDUCTION",MELEE_GUARD="MELEE_REDUCTION",LOW_HEAL="LOW_HP_HEAL",
+			STORE="STORED_HIT_DAMAGE",START_PHYSICAL="START_PHYSICAL_REDUCTION",
+			LOW_HEAL_SHIELD="LOW_HP_HEAL_SHIELD",LOW_GUARD="LOW_HP_REDUCTION",
+			SUPPORT_SHIELD="SUPPORT_CAST_SHIELD",CHASE="CHASE_SLOWED",
+			LOW_SLOW_RESIST="LOW_HP_SLOW_RESIST",FIRST_GUARD="FIRST_HIT_REDUCTION"}
+		local name=names[parameters.passive or ""]
+		if name == nil then error("DE-MONSTER-SKILL UNSUPPORTED_PASSIVE "..tostring(parameters.passive)) end
+		local rule={}
+		for key,value in pairs(parameters) do rule[key]=value end
+		rule.passive=name
+		rule.physicalOnly=parameters.passive=="START_PHYSICAL"
+		rule.vitalKind=(parameters.passive=="LOW_HEAL" or parameters.passive=="LOW_HEAL_SHIELD") and "HEAL" or "TEMP_DAMAGE_REDUCTION"
+		rule.addShield=parameters.passive=="LOW_HEAL_SHIELD"
+		rule.repeatAtThreshold=parameters.passive=="LOW_GUARD"
+		return rule
+	end
+
+	method table PassiveRule(table state)
+		-- Live units own the compiled rule; sparse old in-memory callers retain a read-only adapter.
+		return state.rule or state.p.v2 or self:NormalizePassiveRule(state.p)
+	end
+
 	method boolean ValidateRule(table rule)
 		-- Compatibility callers receive a boolean; catalogs retain the exact field diagnostic.
 		return self:RuleError(rule)==""

@@ -111,7 +111,6 @@ const bind = {
     emptyText: "Window/EmptyText",
     confirmButton: "Window/ConfirmButton",
     closeButton: "Window/CloseButton",
-    rowContainer: "Window/RowContainer",
   },
 };
 for (let index = 1; index <= MAX_SLOTS; index += 1) {

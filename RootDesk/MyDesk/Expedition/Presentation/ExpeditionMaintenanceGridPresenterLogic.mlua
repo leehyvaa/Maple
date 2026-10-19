@@ -208,7 +208,8 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 		self:SupportRestoreBornHidden("WAREHOUSE_EQUIPMENT", isvalid(content) and content or entity)
 		_UIProgressiveFillLogic:StageHidden("WAREHOUSE_EQUIPMENT", isvalid(content) and content or entity, function()
 			if (self.EquipmentVisibleIndexByEntityId or {})[tostring(entity.Id)] ~= slotIndex then return end
-			_ExpeditionMaintenancePresenterLogic:ApplyEquipmentGridEntity(entity, (self.EquipmentGridSlots or {})[slotIndex])
+			_ExpeditionMaintenancePresenterLogic:ApplyEquipmentGridEntity(entity, (self.EquipmentGridSlots or {})[slotIndex],
+				_UIPresentationRuleCatalogLogic:GetNumber("WAREHOUSE_ITEM_STRIPE_SIDE_TRIM"))
 		end)
 		_UIProgressiveFillLogic:Order("WAREHOUSE_EQUIPMENT", isvalid(content) and content or entity, slotIndex)
 	end
@@ -495,7 +496,7 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 			local slotIndex = index + 1
 			if self:SupportClearVisibleEntity(slotIndex, entity, true) then
 				_UIMotionLogic:Cancel(entity:GetChildByName("MotionContent", false))
-				_ExpeditionMaintenancePresenterLogic:ApplyEquipmentGridEntity(entity, nil)
+				_ExpeditionMaintenancePresenterLogic:ApplyEquipmentGridEntity(entity, nil, 0)
 			end
 		end
 		self.EquipmentGridView.TotalCount = #self.EquipmentGridSlots

@@ -544,7 +544,8 @@ script MagicEngravingUILogic extends Logic
 
 		local currentGold = self.Snapshot.gold or (self.Snapshot.resources ~= nil and (self.Snapshot.resources.gold or 0) or 0)
 		if isvalid(self.MesoBalanceText) then
-			self.MesoBalanceText.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.owned_meso") .. tostring(currentGold)
+			-- The Meso icon beside it names the currency, so only the amount is written (2026-10-17).
+			self.MesoBalanceText.Text = tostring(currentGold)
 		end
 
 		local equipList = self:GetEquipmentList()
@@ -680,6 +681,8 @@ script MagicEngravingUILogic extends Logic
 			if isvalid(self.ActionHeaderTitle) then self.ActionHeaderTitle.Text = "ui.engraving.action_change_title" end
 			if isvalid(self.OptionChangeGroup) then self.OptionChangeGroup.Enable = true end
 			if isvalid(self.RefineGroup) then self.RefineGroup.Enable = false end
+			-- The "+" scroll slot is gone; the chaos scroll icon takes its place.
+			if isvalid(self.ScrollSlotButton) then self.ScrollSlotButton.Entity.Enable = false end
 
 			if (self.SelectedScrollItemId or "") ~= "" then
 				local scrollInfo = _MagicEngravingPresenterLogic:FormatScrollInfo(self.SelectedScrollItemId, skillRules)
@@ -753,12 +756,9 @@ script MagicEngravingUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenOptionChange()
 		self.ActionViewMode = "CHANGE"
-		if (self.SelectedScrollItemId or "") == "" then
-			local scrolls = self:GetOwnedScrolls()
-			if #scrolls > 0 then
-				self.SelectedScrollItemId = scrolls[1].itemId
-			end
-		end
+		-- Chaos is the only engraving scroll (legacy scrolls were merged into it), so the change always spends one
+		-- chaos scroll, shown with its icon and count even when none is owned; there is nothing to pick (2026-10-17).
+		self.SelectedScrollItemId = "engraving_scroll_chaos"
 		self:Refresh()
 	end
 
@@ -941,9 +941,7 @@ script MagicEngravingUILogic extends Logic
 		if isvalid(self.ActionCloseButton) then
 			handlers.actionClose = self.ActionCloseButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CloseActionView() end)
 		end
-		if isvalid(self.ScrollSlotButton) then
-			handlers.scrollSlot = self.ScrollSlotButton.Entity:ConnectEvent(ButtonClickEvent, function() self:OpenScrollPicker() end)
-		end
+		-- The scroll slot no longer opens the scroll picker: chaos is the only engraving scroll (2026-10-17).
 		if isvalid(self.ExecuteChangeButton) then
 			handlers.execChange = self.ExecuteChangeButton.Entity:ConnectEvent(ButtonClickEvent, function() self:ExecuteChange() end)
 		end

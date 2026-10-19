@@ -245,7 +245,9 @@ class SharedBossOwnedFrameContract(unittest.TestCase):
             assert(c:GetEphemeralRuntimeData(id)==data)
             assertJsonSame(_HttpService:JSONEncode(data),before)
             assertDualTicks(data.run.manual,7,7)
-            c:OnUpdate(.2);assertDualTicks(data.run.manual,11,11)
+            assert(c._T.sharedBossFrameClock.pendingMs==200,'rolled-back frame delta was lost')
+            c:OnUpdate(0);assertDualTicks(data.run.manual,11,11)
+            c:OnUpdate(.2);assertDualTicks(data.run.manual,15,15)
         """)
         self.assertEqual(len(self.h.errors),1,self.h.errors)
         self.assertIn('OWNED_FRAME_SECOND_BOSS_FAULT',self.h.errors[0])
@@ -313,8 +315,9 @@ class EscapeRouteQueryContract(unittest.TestCase):
             compareEscape('F01',false,'F03')
             party.knownPortNodes.F02=true;party.discoveredNodeTypes.F02='PORT'
             run.turn=1;run.environment.portsUsed.F03=true
-            local result=compareEscape('F01',true,'F03')
-            assert(result.usable and result.exitKind=='EMERGENCY_ESCAPE')
+            -- 2026-10-17: a spent port is single-use, so it is no longer an emergency exit.
+            local result=compareEscape('F01',true,'F02')
+            assert(not result.usable and result.exitKind=='FORMAL_PORT')
             run.environment.portsUsed.F03=nil
             assert(not compareEscape('F01',true,'F02').usable)
             compareEscape('F01',false,'')

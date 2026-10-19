@@ -284,6 +284,12 @@ script LeagueSettlementFlowLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ReleaseReturnRecovery()
+		-- A continuation that keeps the confirmed stage on screen and owns its own request recovery.
+		self._T.returnRemaining = nil
+	end
+
+	@ExecSpace("ClientOnly")
 	method void FinishAcknowledgedFlow(string finishedSettlementId, any onFinished, string returnAction)
 		-- Returns to the caller's screen once the ACK (and any reward popup / tier card) is done. The stage stays
 		-- on screen with its confirm locked until the next route's screen swap replaces it (OpenExclusive resets
@@ -300,6 +306,8 @@ script LeagueSettlementFlowLogic extends Logic
 
 		local continued = true
 		if onFinished ~= nil then
+			-- Armed before the callback so a continuation that owns its own recovery can release it.
+			if returnAction == "" then self._T.returnRemaining = 10 end
 			continued = pcall(function() onFinished() end)
 			if not continued then log_warning("DE-LEAGUE SETTLEMENT_CONTINUATION_FAILED") end
 		end
@@ -313,8 +321,6 @@ script LeagueSettlementFlowLogic extends Logic
 		elseif onFinished == nil then
 			log("DE-LEAGUE SETTLEMENT_DEFAULT_RETURN id=" .. tostring(finishedSettlementId))
 			_UIScreenStateLogic:Navigate("OPEN_LEAGUE_ENTRY", "")
-		else
-			self._T.returnRemaining = 10
 		end
 	end
 

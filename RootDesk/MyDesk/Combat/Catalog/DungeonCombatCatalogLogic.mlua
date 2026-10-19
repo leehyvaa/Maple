@@ -18,6 +18,17 @@ script DungeonCombatCatalogLogic extends Logic
 	property table DungeonRoleStatMaps = nil
 
 	@ExecSpace("ServerOnly")
+	method void ApplyEliteEncounterDamage(table monster, string dungeonId, boolean invadingMonster)
+		-- Freeze entry multipliers once; ordinary dungeon tuning and invasion tuning are independent.
+		monster.entryDamageDoneBp = invadingMonster
+			and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELITE_ENTRY_DAMAGE_DONE_BP")
+			or _CombatRuntimeCatalogLogic:GetDungeonEliteDamageDoneBp(dungeonId)
+		monster.entryDamageTakenBp = invadingMonster
+			and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELITE_ENTRY_DAMAGE_TAKEN_BP")
+			or _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+	end
+
+	@ExecSpace("ServerOnly")
 	method void ApplyDungeonRoleStats(table monster, string dungeonId, string role)
 		-- Applies authored dungeon/role HP and offense tuning without changing shared species or mechanics.
 		if self.DungeonRoleStatMaps == nil then
@@ -690,8 +701,6 @@ script DungeonCombatCatalogLogic extends Logic
 			local themeDefense = self:BuildThemeElementDefense(themeId, encounterKind)
 			local damageDodgeCapBp = _CombatRuntimeCatalogLogic:GetInteger("DAMAGE_DODGE_CAP_BP")
 			local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
-			local eliteDamageDoneBp = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELITE_ENTRY_DAMAGE_DONE_BP")
-			local eliteDamageTakenBp = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELITE_ENTRY_DAMAGE_TAKEN_BP")
 			for index, selection in ipairs(selections) do
 			local definition = self:MonsterDefinition(selection.monsterId)
 			if definition == nil then
@@ -700,9 +709,11 @@ script DungeonCombatCatalogLogic extends Logic
 			local encounterSelection = _MasterDataValueLogic:CopyValue(selection)
 			if role == "DIMENSIONAL_BOSS" then encounterSelection.monsterRole = role end
 			local monster = self:BuildDungeonMonsterFromDefinition(definition, encounterSelection, index, gradeOrder, themeElement)
-			-- Shared elites use the next grade NORMAL's complete stat profile before their two damage debuffs.
+			-- Shared elites use the next grade NORMAL's complete stat profile before encounter damage tuning.
 			local statDungeonId, statRole = dungeonId, encounterSelection.monsterRole or role
-			if statRole == "ELITE" and not _DimensionalInvasionCatalogSupportLogic:IsInvadingMonster(selection.monsterId) then
+			local invadingMonster = statRole == "ELITE"
+				and _DimensionalInvasionCatalogSupportLogic:IsInvadingMonster(selection.monsterId)
+			if statRole == "ELITE" and not invadingMonster then
 				local nextGrade = ({"LOW", "MID", "UP", "TOP"})[math.min(4, gradeOrder + 1)]
 				statDungeonId = "DUN_" .. nextGrade .. "_" .. string.match(dungeonId, "^DUN_[^_]+_(.+)$")
 				statRole = "NORMAL"
@@ -710,10 +721,8 @@ script DungeonCombatCatalogLogic extends Logic
 			self:ScaleMonsterByBp(monster, self:GetDungeonBp("DUNGEON_MONSTER_STAT_BP_JSON", statDungeonId,
 				basisPoints))
 			self:ApplyDungeonRoleStats(monster, statDungeonId, statRole)
-			-- Damage multipliers preserve HP, attack, defense and skill coefficients, including invasions.
 			if encounterSelection.monsterRole == "ELITE" then
-				monster.entryDamageDoneBp = eliteDamageDoneBp
-				monster.entryDamageTakenBp = eliteDamageTakenBp
+				self:ApplyEliteEncounterDamage(monster, dungeonId, invadingMonster)
 			end
 			monster.elementDefense = _MasterDataValueLogic:CopyValue(themeDefense)
 				monster.elementResistBp = {}

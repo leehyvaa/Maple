@@ -75,9 +75,7 @@ script ManualExplorationApplicationLogic extends Logic
 			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		}
-		if not _GameplayFactOutboxLogic:EnlistExplorationAttempt(owner, participants, rewardMode) then
-			return self:Failure("DOMAIN_MISSING", "", expectedVersion)
-		end
+		-- Daily attempt missions count at settlement (GameplayFactOutboxLogic.StageExplorationAttempt), not here.
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unitOfWork.ok then
 			return self:Failure(unitOfWork.code, "", expectedVersion)
@@ -135,13 +133,6 @@ script ManualExplorationApplicationLogic extends Logic
 			if not result.ok then
 				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 			elseif result.mutated or lockRepair.changed then
-				if result.mutated == true and result.duplicate ~= true
-					and not _GameplayFactOutboxLogic:StageExplorationAttempt(unitOfWork,
-						result.run ~= nil and result.run.runId or "", squadId, rewardMode, "MANUAL") then
-					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-					if ephemeral ~= nil then runState:DiscardEphemeralRuntimeDraft(ephemeral.runId, ephemeral.token) end
-					return self:Failure("FACT_STAGE_FAILED", "", expectedVersion)
-				end
 			if result.ok and result.duplicate ~= true then
 				local startedRun = result.run
 				unitOfWork.analyticsEvents = { {
@@ -159,8 +150,7 @@ script ManualExplorationApplicationLogic extends Logic
 				-- free reward); the run lock is re-derived from the header (ReconcileRunLocks).
 				local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, { reason = "MANUAL_DISPATCH", forceSave = false,
 					deferKeys = { _PersistenceDomainRegistryLogic.ActiveRunKey, _PersistenceDomainRegistryLogic.CharactersKey,
-						_PersistenceDomainRegistryLogic.ResourcesKey, _PersistenceDomainRegistryLogic.GameplayFactOutboxKey,
-						_PersistenceDomainRegistryLogic.QuestProgressKey, _PersistenceDomainRegistryLogic.AchievementProgressKey } })
+						_PersistenceDomainRegistryLogic.ResourcesKey } })
 				if not committed.ok then
 					if ephemeral ~= nil then runState:DiscardEphemeralRuntimeDraft(ephemeral.runId, ephemeral.token) end
 					result.ok = false
@@ -287,10 +277,34 @@ script ManualExplorationApplicationLogic extends Logic
 					if match.league ~= nil then
 						table.insert(participants, { target = match.league, domainKey = _PersistenceDomainRegistryLogic.LeagueKey })
 					end
+					-- The tutorial's first-expedition achievement also opens on a cancelled or abandoned STANDARD run, so
+					-- a beginner who quits the first dungeon still reaches the skill-stone lesson (2026-10-16). Only
+					-- this one-time eligibility is recorded; no other objective counts a run that was not settled.
+					local resources = owner:GetComponent("script.PlayerResourceComponent")
+					local resourceData = resources ~= nil and resources:GetData() or nil
+					local firstRun = previous ~= nil and previous.run or nil
+					local markFirstExpedition = firstRun ~= nil and (firstRun.rewardMode or "STANDARD") == "STANDARD"
+						and resourceData ~= nil
+						and not (resourceData.rewardClaims ~= nil and resourceData.rewardClaims.FIRST_NORMAL_ESCAPE == true)
+						and not (resourceData.objectiveEligibility ~= nil and resourceData.objectiveEligibility.FIRST_NORMAL_ESCAPE == true)
+					if markFirstExpedition then
+						table.insert(participants, { target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey })
+					end
 					local work = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 					if not work.ok then return self:Failure(work.code, "", expectedVersion) end
 					local abandoned = runState:PrepareEphemeralAbandon(player.ProfileCode, runId, expectedVersion, clientActionId)
 					if not abandoned.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return self:Result(abandoned) end
+					if markFirstExpedition then
+						local working = resources:CreateWorkingCopy()
+						local marked = working ~= nil
+							and _SettlementRewardSupportLogic:SupportMarkFirstNormalEscapeEligibilityOnce(working, firstRun) or nil
+						if marked == nil or not marked.ok then
+							_PersistenceUnitOfWorkLogic:Rollback(work)
+							return self:Failure(marked ~= nil and marked.code or "LOAD_NOT_READY", "", expectedVersion)
+						end
+						if marked.mutated then resources:ReplaceData(working) end
+						log("DE-EPHEMERAL FIRST_EXPEDITION_ELIGIBLE_ON_ABANDON run=" .. runId .. " code=" .. tostring(marked.code))
+					end
 					-- Abandon discards run-local outcomes; persisted pre-entry injuries stay unchanged.
 					characters:ClearRunLock(runId)
 					if match.league ~= nil then

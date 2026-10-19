@@ -47,11 +47,11 @@ class ExecuteRivalRegression(unittest.TestCase):
                 "GetCell": lambda _, index, key: rows[index - 1].get(key, ""),
             })
         h.lua.globals()._DataService = h.lua.table_from({"GetTable": data})
-        for name in ["MonsterSkillCatalogLogic", "MonsterSkillCombatLogic", "MonsterSkillV2CombatLogic",
+        for name in ["MonsterSkillCatalogLogic", "MonsterSkillV2CombatLogic",
                      "MonsterSkillV2EffectLogic", "MonsterSkillV2SpatialLogic", "MonsterSkillV2PassiveLogic",
                      "CombatSkillCatalogLogic", "PlacementCombatManaLogic", "PlacementCombatGridLogic",
                      "HeadlessCombatEffectLogic", "HeadlessCombatDamageResolutionLogic", "HeadlessCombatHitPipelineLogic",
-                     "HeadlessCombatVitalEffectLogic", "CombatManaStateLogic", "MonsterSkillPassiveLogic", "CombatFormulaLogic",
+                     "HeadlessCombatVitalEffectLogic", "CombatManaStateLogic", "CombatFormulaLogic",
                      "FixedPointMathLogic", "CombatElementKeyLogic", "HeadlessCombatResultLogic", "HeadlessCombatEngagementLogic",
                      "UniqueSkillEffectPolicyLogic", "UniqueSkillEvolutionRuntimeDomainLogic", "UniqueSkillEvolutionCombatLogic",
                      "CombatColliderLogic"]:
@@ -91,7 +91,7 @@ class ExecuteRivalRegression(unittest.TestCase):
                     stableIndex=1,statuses={},shieldStacks={},modifiers={},stats={},threat=0,criticalBp=0,
                     basicSkill={id='BASIC'},resolvingSkill={id='BASIC'},hitIFrameTicks=0,cooldownUntil={},
                     skills={},mp=0,maxMp=3,naturalManaLastTick=0,state='IDLE',nextActionTick=0}
-                _MonsterSkillCombatLogic:Initialize(unit)
+                _MonsterSkillV2CombatLogic:Initialize(unit)
                 return unit
             end
             _PersonalityPolicyLogic={BuildPartyAdjustedSnapshots=function(self,roster) return roster end}
@@ -134,7 +134,7 @@ class ExecuteRivalRegression(unittest.TestCase):
                 assert((target.isRivalCharacter==true)==(category=='RIVAL' or category=='CHAMPIONS'),category)
                 assert((target.elite==true)==(category=='ELITE'),category)
                 assert((target.boss==true)==(category=='BOSS'),category)
-                _MonsterSkillCombatLogic:Initialize(target)
+                _MonsterSkillV2CombatLogic:Initialize(target)
                 return source,target,built
             end
             function executeCase(skillId,category,startHp)
@@ -149,8 +149,8 @@ class ExecuteRivalRegression(unittest.TestCase):
                     units=units,cues=cues,tick=1,rng=rng})
                 return startHp-b.hp,b.hp,observedCoefficient
             end
-            local actualDamage=_MonsterSkillV2CombatLogic.Damage
-            _MonsterSkillV2CombatLogic.Damage=function(self,ctx,target,coefficient,extra)
+            local actualDamage=_CombatSkillPrimitiveLogic.Damage
+            _CombatSkillPrimitiveLogic.Damage=function(self,ctx,target,coefficient,extra)
                 if observedCoefficient==nil then observedCoefficient=coefficient end
                 return actualDamage(self,ctx,target,coefficient,extra)
             end

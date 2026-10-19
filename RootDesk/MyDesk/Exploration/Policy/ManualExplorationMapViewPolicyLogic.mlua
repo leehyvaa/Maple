@@ -793,6 +793,17 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table BuildAutomaticMonsterChoice(boolean ambush)
+		-- The monster find the manual player is asked about, for a live automatic arrival that already chose to fight.
+		local dto = { visible = true, titleVisible = false, title = "", kind = "MONSTER", singleConfirm = ambush,
+			variant = ambush and "AMBUSH" or "MONSTER", kicker = "", illustrationKey = "",
+			body = _PresentationCopyCatalogLogic:Text(ambush and "ui.manual.monster_ambush"
+				or "ui.manual.node_function_choice_monster") }
+		self:ApplyNodeFunctionChoiceLook(dto)
+		return dto
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildRestArrivalNotice()
 		-- The rest node arrival notice (2026-10-11): rest runs on arrival without a server choice, so this
 		-- client-only notice reuses the node-function popup with one 확인, the rest copy and the camp scene.
@@ -888,9 +899,10 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			local used = manual.environment.portsUsed ~= nil and manual.environment.portsUsed[party.nodeId] == true
 			local opened = self:IsPortOpened(manual)
 			if used then
-				portEscapeText = _PresentationCopyCatalogLogic:Text("ui.manual.091")
-				portEscapeStyle = "EMERGENCY_ESCAPE"
-				portEscapeEnabled = true
+				-- Each port exits one squad; a spent port stays disabled and the squad must find another.
+				portEscapeText = _PresentationCopyCatalogLogic:Text("ui.manual.port_used")
+				portEscapeStyle = "DEFAULT"
+				portEscapeEnabled = false
 			elseif opened and nodeType == "PORT" then
 				portEscapeText = _PresentationCopyCatalogLogic:Text("ui.manual.092")
 				portEscapeStyle = "PORT_ESCAPE"

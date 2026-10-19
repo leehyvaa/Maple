@@ -61,6 +61,14 @@ script HeadlessCombatVitalEffectLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method number GetHealCeilingHp(table unit)
+		-- Highest HP a heal may reach: max HP, or an injured dungeon member's ceiling without lowering current HP.
+		if unit.injuryHealCapBp == nil then return unit.maxHp end
+		local ceiling = math.floor(unit.maxHp * unit.injuryHealCapBp / _FixedPointMathLogic:BasisPointsFull())
+		return math.min(unit.maxHp, math.max(unit.hp, ceiling))
+	end
+
+	@ExecSpace("ServerOnly")
 	method void ApplyHealKindEffect(table source, table targetIn, table effect, table units, table cues, integer tick,
 		integer basisPoints)
 		-- Common healing cannot revive finalized deaths or units awaiting this tick's death processing.
@@ -112,7 +120,7 @@ script HeadlessCombatVitalEffectLogic extends Logic
 		end
 		amount = _CombatFormulaLogic:MulBp(amount, math.max(0, basisPoints - _CombatStatusLogic:HealingReduction(target)))
 		local before = target.hp
-		target.hp = math.min(target.maxHp, target.hp + amount)
+		target.hp = math.min(self:GetHealCeilingHp(target), target.hp + amount)
 		source.healingDone = (source.healingDone or 0) + (target.hp - before)
 		if _SharedBossCombatPolicyLogic ~= nil then
 			_SharedBossCombatPolicyLogic:RecordMeasuredEvent(source, target, "HEAL", target.hp - before)

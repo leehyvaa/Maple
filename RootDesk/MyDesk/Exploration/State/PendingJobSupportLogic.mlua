@@ -572,6 +572,7 @@ script PendingJobSupportLogic extends Logic
 		end
 		if not result.duplicate then
 			self:SupportCommitCharacterMap(characterData, characters)
+			self:SupportPruneFinishedJobs(lifecycle, jobId, characterDataHandle:GetData())
 		end
 		data.lifecycle = lifecycle
 		if not result.duplicate then
@@ -586,6 +587,21 @@ script PendingJobSupportLogic extends Logic
 			retirementRewardMutated = retirementRewardMutated, lifecycle = lifecycle, job = result.job,
 			payloadJson = payloadJson, data = data }
 	end
+	@ExecSpace("ServerOnly")
+	method void SupportPruneFinishedJobs(table lifecycle, string jobId, table characterData)
+		-- Bounds finished-job history only inside a claim/cancel that already rewrites PendingJobs.
+		-- A claimed retirement whose career still waits in Characters keeps its job; unreadable meta pins all of them.
+		local meta = type(characterData) == "table" and characterData.characterMeta or nil
+		local snapshots = type(meta) == "table" and meta.retirementSnapshots or nil
+		local pinned = {}
+		if type(snapshots) == "table" then
+			for snapshotJobId, _ in pairs(snapshots) do
+				if snapshotJobId ~= "schemaVersion" then pinned[snapshotJobId] = true end
+			end
+		end
+		_FacilityLogic:PruneFinishedJobs(lifecycle, jobId, pinned, type(snapshots) ~= "table")
+	end
+
 	@ExecSpace("ServerOnly")
 	method table SupportApplyRetirementCleanup(table job, any squadData, any inventory, any resources)
 		-- Detaches a retired character from every squad and from market-facing inventory links.
@@ -635,6 +651,8 @@ script PendingJobSupportLogic extends Logic
 			-- and retryable rather than cancelled without its money back.
 			return { ok = false, code = refunded.code, mutated = false, lifecycle = lifecycle, job = result.job }
 		end
+		local charactersComponent = isvalid(pendingJobs.Entity) and pendingJobs.Entity:GetComponent("script.CharacterDataComponent") or nil
+		self:SupportPruneFinishedJobs(lifecycle, jobId, charactersComponent ~= nil and charactersComponent:GetData() or nil)
 		data.lifecycle = lifecycle
 		data.dataVersion += 1
 		local payloadJson = _HttpService:JSONEncode(data)
@@ -657,6 +675,28 @@ script PendingJobSupportLogic extends Logic
 		-- Releases an instructor assignment and commits both affected aggregates.
 		return self:SupportChangeLifecycleInstructor(dataIn, pendingJobs,
 			"", characterId, clientActionId, false, characterData)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportReleaseLifecycleInstructor(table dataIn, table pendingJobs,
+			string instructorId, string clientActionId, any characterData)
+		-- Deletes one instructor and clears every member link to it in the same lifecycle/character commit.
+		local data = dataIn
+		local prepared = self:SupportPrepareLifecycleCharacters(pendingJobs, characterData)
+		if not prepared.ok then return prepared end
+		local lifecycle, characters = prepared.lifecycle, prepared.characters
+		local result = _FacilityLogic:ReleaseInstructor(lifecycle, characters, instructorId, clientActionId)
+		if not result.ok or result.duplicate then
+			return { ok = result.ok, code = result.code, mutated = false, lifecycle = lifecycle, data = data }
+		end
+		self:SupportCommitCharacterMap(characterData, characters)
+		data.lifecycle = lifecycle
+		data.dataVersion += 1
+		local payloadJson = _HttpService:JSONEncode(data)
+		log("DE-V6 PENDING_LIFECYCLE_SUPPORT operation=RELEASE_INSTRUCTOR instructor=" .. instructorId
+			.. " unassigned=" .. tostring(result.unassignedCharacterId or ""))
+		return { ok = true, code = result.code, mutated = true, lifecycle = lifecycle,
+			payloadJson = payloadJson, data = data }
 	end
 
 	@ExecSpace("ServerOnly")

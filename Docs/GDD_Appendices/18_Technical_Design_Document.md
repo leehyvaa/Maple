@@ -666,7 +666,7 @@ login/query/claim
 
 - 6개 능력치
 - 레벨 1~50 연속 (승급 차수별 상한 `PromotionProgressionData.levelCap` 10/20/30/40/50, 상한에서 얻은 경험치는 버림)
-- 승급 최대 4회 (1차~4차 승급, 현재 상한 도달 시 승급 가능·레벨 유지, 승급 조건 사전 확인 팝업 지원)
+- 승급 최대 4회 (1차~4차 승급, 현재 상한 도달 시 승급 가능·수령 시 레벨 +1, 승급 조건 사전 확인 팝업 지원)
 - 스킬 슬롯 5개 (승급 차수에 따라 0차 1개, 1차 2개, 2차 3개, 3차 4개, 4차 5개 순차 해금). 해금 차수는 `SkillSlotUnlockData.minPromotion`이 소유하며 레벨과 무관하다
 - 슬롯 성격도 같은 데이터셋이 소유한다: `activeAllowed`가 액티브 허용 여부, `topAllowed`가 궁극(`ULTIMATE` 등급, 액티브·패시브 무관) 허용 여부다. 패시브는 모든 슬롯에 들어간다. 현재 저작값은 1·3·5번 `activeAllowed=true`, 5번만 `topAllowed=true`이므로 액티브는 최대 3개, 궁극은 5번 슬롯 1개다. 5번은 궁극·추가 보유 고유·전승·일반~전설 액티브/패시브를 모두 받는 공용 슬롯이며, 로더는 `topAllowed` 슬롯이 `activeAllowed`가 아니면 거부한다
 - 슬롯 성격 위반은 `SkillLoadoutPolicyLogic:EvaluateSlotKindRule`이 서버·클라이언트 공통으로 판정하고 `ACTIVE_SLOT_RESTRICTED` / `TOP_SLOT_RESTRICTED`를 반환한다. 궁극 스킬에 스탯 요구 조건은 없다
@@ -677,7 +677,7 @@ login/query/claim
 
 CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 복사한다.
 
-승급 완료는 기존 `personalityTag`를 바꾸지 않고 이전/후보 태그를 비교하는 `pendingPersonalityChoice`를 생성한다. 승급 직후 popup에서 새 후보 적용을 저장한 경우에만 태그를 바꾼다. 닫기·ESC·화면 이탈은 이전 성격 유지로 종결하며, 미결정 상태의 강제종료는 다음 로그인 `AccountMigrationLogic.CloseUnresolvedPromotionChoices`에서 `RESOLVED`/`appliedCandidate=false`로 종결하고 기존 bootstrap write batch에 포함한다. 이미 `RESOLVED`인 명시적 선택은 보존한다. 일반 스냅샷·코스메틱 저장 경로에서는 이 종결 처리를 실행하지 않는다.
+승급 수령(`FacilityJobDomainLogic.ClaimJob_HandlePromote`)은 경험치·`overflowExp`를 0으로 만들고 새 상한(`min(GetMaxLevel, GetLevelCap(promotion))`) 아래이면 레벨을 1 올린 뒤 `pendingLevelUps.offers`에 `promotion:<jobId>:<characterId>:<level>` PENDING 제안을 더한다(`job.result.level` 기록). 작업이 CLAIMED가 되므로 재시도해도 다시 오르지 않고, 능력치·스킬은 기존 `ResolveLevelUp`이 굴린다. 잠재력 상승은 `FacilityTrainingPolicyLogic.RollPotentialGain`(→ `CharacterProgressionRepositoryLogic.RollPotentialGain`)이 `PotentialGrowthData`의 `minGain`~`gain`에서 `StableHash("promotion-potential:<jobId>:<seed>:<characterId>")` 시드로 뽑아 같은 수령 재시도에서도 같은 값을 준다(2026-10-18, 이전에는 구간별 고정값). `GetPotentialGain`/`ResolvePotentialGain`은 구간의 최대값을 돌려주는 호환 API로 남는다. 이미 수령된 과거 승급은 소급하지 않는다. 승급 완료는 기존 `personalityTag`를 바꾸지 않고 이전/후보 태그를 비교하는 `pendingPersonalityChoice`를 생성한다. 승급 레벨업 결과를 마친 뒤 popup에서 새 후보 적용을 저장한 경우에만 태그를 바꾼다. 닫기·ESC·화면 이탈은 이전 성격 유지로 종결하며, 미결정 상태의 강제종료는 다음 로그인 `AccountMigrationLogic.CloseUnresolvedPromotionChoices`에서 `RESOLVED`/`appliedCandidate=false`로 종결하고 기존 bootstrap write batch에 포함한다. 이미 `RESOLVED`인 명시적 선택은 보존한다. 일반 스냅샷·코스메틱 저장 경로에서는 이 종결 처리를 실행하지 않는다.
 
 이름·외형 변경은 변경권 1개 차감과 `Characters` 변경을 같은 UoW로 저장한다. 캐릭터 메타 처리 이력이 먼저 정리됐더라도 `rename:<operationId>` 또는 `appearance:<operationId>` 지갑 영수증이 남아 있으면 재전송은 재차감뿐 아니라 이름·외형 재적용과 해당 변경을 위한 commit도 하지 않는다. Application은 `SpendWalletOnce`의 `ok`와 `mutated`를 구분하며 새 차감(`mutated=true`)에만 변경을 적용한다. 정상적인 새 요청 비용, 실패 시 두 aggregate 복원, 기존 이력 보관 한도와 응답 스냅샷의 별도 갱신 경계는 유지한다.
 
@@ -934,7 +934,7 @@ DecisionTrace는 상위 K 후보, forced rule, score breakdown, tie-break 이유
 
 `AutoExplorationDecisionLogic.TickStrategyPlan`은 한 소대의 한 번의 판단 동안 간선 인덱스와 출발 노드 기준 경로 테이블을 공유합니다. `FinishBtTick`은 명령과 진단을 확정한 뒤 `ClearDecisionCaches`로 판단용 캐시를 폐기하며, 이후 조우와 다음 소대의 경로 조회는 현재 위치·상태·통로를 기준으로 계산합니다. 이 캐시 정리 자체는 전략 목표를 삭제하지 않습니다. 다만 수동 탐험 라이벌의 `SupportTryReuseNpcStrategyObjective`는 pending 객체가 있으면 목표를 지우고 전체 전략을 재평가하며, 현재 정상 초기화·명령 적용 뒤의 `{kind="NONE"}`도 차단합니다. 이 조건만 완화하면 미발견 경로·생존 판단을 건너뛸 수 있으므로 목표 재사용 활성화는 별도 보류 사항입니다.
 
-수동 탐험 라이벌의 `SupportAdvanceNpcPartyStep → SupportNormalizeNpcStrategyDecision → ApplyCommand` 경로는 `USE_CENTRAL_GATE`·`OPEN_REST_PORTS`·`EMERGENCY_ESCAPE`·`ROUT`·`AMBUSH`를 그대로 전달하고, `ENCOUNTER_CHOICE`는 선택 인자까지 유지합니다. 이 명령들은 잔류 `nodeId`·`targetNodeId` 때문에 이동이나 대기로 바뀌지 않으며 이전 이동 목표를 지웁니다. `MOVE_PARTY`의 인접 첫걸음 변환과 기존 `REST → USE_NODE` 별칭은 유지합니다. NPC의 종료는 플레이어가 계속 ACTIVE인 탐험 전체를 종료시키지 않습니다. 검증 범위와 재검토 조건은 [NPC 명령 정규화 완료 기록](../../Archive/Operations/20261008/Reviews/2026-09-13/NPC_Command_Normalization_Review_20260913.md)에 있습니다.
+수동 탐험 라이벌의 `SupportAdvanceNpcPartyStep → SupportNormalizeNpcStrategyDecision → ApplyCommand` 경로는 `USE_CENTRAL_GATE`·`OPEN_REST_PORTS`·`EMERGENCY_ESCAPE`·`ROUT`·`AMBUSH`를 그대로 전달하고, `ENCOUNTER_CHOICE`는 선택 인자까지 유지합니다. 이 명령들은 잔류 `nodeId`·`targetNodeId` 때문에 이동이나 대기로 바뀌지 않으며 이전 이동 목표를 지웁니다. `MOVE_PARTY`는 인접 첫걸음으로 변환하고, 플레이어 버튼이 없는 `REST`·`USE_NODE`는 야영(`WAIT`)으로 바꿉니다(2026-10-16). NPC의 종료는 플레이어가 계속 ACTIVE인 탐험 전체를 종료시키지 않습니다. 검증 범위와 재검토 조건은 [NPC 명령 정규화 완료 기록](../../Archive/Operations/20261008/Reviews/2026-09-13/NPC_Command_Normalization_Review_20260913.md)에 있습니다.
 
 ## 14. 전투
 
@@ -981,8 +981,8 @@ custom AttackComponent
 
 - headless combat은 20Hz, stepMs = 50이다.
 - 전투 기준 공간은 7행 × 8열의 56칸 육각 보드다.
-- live combat 보조 로직은 OnUpdate(delta) accumulator + MaxStepsPerFrame을 쓴다.
-- 밀린 step을 한 frame에 무한 처리하지 않는다.
+- live 공유 보스의 `OnUpdate(delta)`는 시간 누적과 단일 타이머 예약만 수행한다. `ScheduleSharedBossFrame`은 `PersistenceHooksLogic.TryAccountOperation`을 통해 기존 직렬화 경계를 사용하고 `UpdateSharedBossFrame`이 Run을 재검증·진행한다. 공유 시계의 NPC 일반 전투도 양보할 수 있으며, 계정당 작업은 하나다. 새 프레임의 `pendingMs`와 수락한 `combatDebtMs`를 구분하고 완료 전 부분 replay를 게시하지 않는다. 네이티브 OnUpdate 안에서는 wait하지 않는다.
+- 밀린 step을 한 frame에 무한 처리하지 않는다. 대기한 시뮬레이션은 FIFO로 다음 프레임의 실행 기회를 받고, 미사용 기회는 콜백 재개 여유(기본 250ms) 뒤 해제한다. 보스 자동 참가가 이미 실행 중인 Run 시계나 네이티브 프레임을 재진입해 완료까지 계산하지 않는다.
 - `AI_DECISION_INTERVAL_MS=500`, 일반 상한 1,800틱(90초), 보스 상한 2,400틱(120초)이며 시간 초과는 `TIMEOUT_WINNER=MONSTER`로 처리한다.
 
 headless 실행 순서(`HeadlessCombatLogic:RunBattleTickLoop`):
@@ -994,7 +994,7 @@ headless 실행 순서(`HeadlessCombatLogic:RunBattleTickLoop`):
 
 시간 단위는 고정 50ms지만 비어 있는 틱을 전부 순회하지 않는다. 모든 유닛의 효과를 모아 동시 적용하는 별도 intent 큐는 현재 실행 순서가 아니다. 보드·행동·MP의 상세 경계는 [부록 17](17_Runtime_Implementation_Contract.md)을 따른다.
 
-`UniqueSkillEvolutionCombatLogic:FindNextRelevantTick`은 유닛이 소유한 예약 타격, 주기 회복·피해, 영역·연결·표식 및 상태 만료의 다음 시각을 읽기 전용으로 계산한다. `MonsterSkillCombatLogic:FindNextRelevantTick`은 지속 피해의 다음 발동·만료, 걸려 있는 회복 감소의 종료, 조건이 맞는 저체력 패시브의 다음 처리 시각만 같은 방식으로 읽는다. `HeadlessCombatLogic:FindNextRelevantBattleTick`은 이 시각을 기존 행동·상태·보호막·투사체 시각과 함께 비교한다. 몬스터 스킬만 있는 유닛도 포함하며, 해당 시간 효과가 없으면 건너뛰기 간격은 그대로다. v2는 `MonsterSkillV2CombatLogic:FindNextTick`의 예약 피해·장판·표식·바위 만료와 MP 자연 회복 시각도 비교한다. v2 예약 피해를 모든 유닛에 먼저 처리한 뒤 표식을 만료시켜 마지막 지속 피해가 유닛 배열 순서에 따라 사라지지 않게 한다. 구형 효과 정의에만 남은 생명력 재생·메아리 등은 기존 호환 처리 경로를 유지한다. 재시전으로 교체되거나 완료된 일정·사망한 소유자의 일정은 추가 틱을 만들지 않으며, 고유 스킬이 있다는 이유만으로 매 틱 폴링하지 않는다.
+`UniqueSkillEvolutionCombatLogic:FindNextRelevantTick`은 유닛이 소유한 예약 타격, 주기 회복·피해, 영역·연결·표식 및 상태 만료의 다음 시각을 읽기 전용으로 계산한다. 몬스터 스킬은 `MonsterSkillV2CombatLogic:FindNextTick` 하나가 대상 소유 지속 피해의 다음 발동/만료·회복 감소 종료·조건부 패시브와 시전자 예약 피해·장판·표식·바위 만료를 함께 계산한다. `HeadlessCombatLogic:FindNextRelevantBattleTick`은 이를 기존 행동·상태·보호막·투사체·MP 자연 회복 시각과 비교한다. 구형 입력도 전투용 사본에서 같은 실행 규칙으로 정규화하며 캐릭터·창고 및 동결 modifier 원본을 수정하지 않는다. 대상 소유 지속 피해를 먼저 처리하고 모든 유닛의 시전자 예약 피해를 처리한 뒤 표식을 만료시켜 마지막 지속 피해와 기존 이벤트 순서를 보존한다. 같은 시간 처리를 V1/V2로 중복 호출하지 않는다. V1 중계 메서드와 V2의 단순 공통 연산 중계를 제거했다. 피해·치유·상태·대상 연산은 `CombatSkillPrimitiveLogic`을 직접 호출하며 별도 미사용 피해 계산기를 두지 않는다. 공유 보스 추가 합류도 `MonsterSkillV2CombatLogic.Initialize`로 새 대원만 한 번 초기화한다. 일반 전투와 추가 합류 모두 상시 고유스킬 보정이 끝난 뒤 V2 기준 스탯을 기록한다. 재시전으로 교체되거나 완료된 일정·사망한 소유자의 일정은 기존 규칙에 따라 처리하며 활성 시간 효과가 없는 유닛은 추가 폴링을 만들지 않는다.
 
 ### 14.4 행동 상태
 
@@ -1317,7 +1317,7 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 신규 계정은 환영 안내인 대화를 자동 재생하지 않고 기존 튜토리얼로 바로 진행한다. `DungeonDialogUILogic.QueueFirstLoginIntro`는 저장된 `Resources.introPending` 값과 무관하게 자동 대기와 튜토리얼 차단을 해제한다. 해당 저장 필드는 호환성을 위해 유지하며 자동 대화 때문에 추가 저장하지 않는다. 메인 `GuideButton`은 없다. 운영자 콘솔의 Maker 전용 `intro`(별칭 `intro.play`, `introreset`)는 명시적인 점검용 재생만 지원하며 튜토리얼 진행·지급 세대·캐릭터를 초기화하지 않는다.
 
 - `UITransitionRouteData.loadingMode`는 `NONE`/`DATA`/`SCENE`의 호환 필드입니다. 현재 등록 route는 로컬 페이드가 우선하므로 이 필드로 일러스트를 켜거나 팁을 회전시키지 않습니다. `IllustratedLoadingLogic`은 최초 실행 시 5개 테마 중 무작위로, 확정된 수동·자동 탐험 출발 시 선택 테마로 시작합니다. 로딩 배경은 `phoneRuid`(960×540)·`tabletRuid`(1280×720)·원본 `ruid`(1672×941)를 화면 크기에 따라 3단계로 선택한다. 유효 가로폭은 min(ScreenWidth, ScreenHeight×16/9)이며 첫 선택은 1440px 이하 PHONE, 1440px 초과·1840px 미만 TABLET, 1840px 이상 ORIGINAL이다. 표시 중 0.2초마다 크기를 확인하고 약 0.3초 이상 안정된 뒤 PHONE→TABLET는 1560px 초과, TABLET→PHONE은 1320px 미만에서 교체한다. ORIGINAL 승급은 1880px 이상, ORIGINAL에서 축소본으로 전환은 1760px 미만이다(1320px 미만이면 PHONE으로 직접 전환). 새 이미지를 preload한 뒤 교체하며 실패하면 기존 이미지를 유지하고 2초 후 재시도한다. 세션·크기 변경으로 오래된 응답을 무효화하고 팁·진행률·최소 표시시간은 초기화하지 않는다. `LoadingScreenData`의 이미지와 `LoadingTipData`의 COMMON/테마 풀을 읽고 풀부터 50:50으로 선택한 뒤 내부에서 균등하게 한 팁을 고릅니다. 탐험은 이미지 준비 이후 최소 4초와 콘텐츠 완료를 모두 기다리고, 최초 실행에는 인위적 4초 대기가 없습니다. 진행 바는 시간·준비 상태 기반의 연출 진행률이며 실제 다운로드/RPC 완료율이 아닙니다. 준비 전에는 100%를 표시하지 않고 목적지 전환 후 공개하며 실패/30초 timeout에는 오버레이를 해제합니다. 일반 화면의 데이터 로딩은 각 화면 내부의 LoadingOverlay가 맡습니다.
-- `AudioCueLogic`은 `AudioCueData`를 통해 cue별 priority·concurrency·cooldown·occupancy·volume·loop 허용 정책을 적용한다. 일회음과 loop를 같은 concurrency group으로 계산하고 shared RUID의 파괴적 선점은 거부한다. BGM은 `Master × BGM × track × volumePercent / 50`, SFX는 `Master × SFX × cue × volumePercent / 50`로 계산하고 0~1로 제한한다. RUID별 `SoundVolumeData.volumePercent`의 기본값 50은 이전 음량을 유지하며 계정 음량은 `Resources.audioSettings`에 원자적으로 저장한다. 감소 모션은 별도 `Resources.displaySettings`다. 설정 application·클라이언트 persistence·본부 설정 렌더링은 각각 별도 Logic이 소유한다.
+- `AudioCueLogic`은 `AudioCueData`를 통해 cue별 priority·concurrency·cooldown·occupancy·volume·loop 허용 정책을 적용한다. 일회음과 loop를 같은 concurrency group으로 계산하고 shared RUID의 파괴적 선점은 거부한다. cue·그룹·동적 override를 가로질러 최종 RUID별 최소 80ms 간격·최대 3개 점유를 추가 적용한다(`UIPresentationRuleData.AUDIO_RUID_COOLDOWN_MS`·`AUDIO_RUID_MAX_VOICES`). 무음·제한 초과 요청은 선점 전에 거부하며, 부분 그룹 정리로 실제 중단하지 못한 소리도 만료·중단까지 점유에 포함한다. BGM은 `Master × BGM × track × volumePercent / 50`, SFX는 `Master × SFX × cue × volumePercent / 50`로 계산하고 0~1로 제한한다. RUID별 `SoundVolumeData.volumePercent`의 기본값 50은 이전 음량을 유지하며 계정 음량은 `Resources.audioSettings`에 원자적으로 저장한다. 감소 모션은 별도 `Resources.displaySettings`다. 설정 application·클라이언트 persistence·본부 설정 렌더링은 각각 별도 Logic이 소유한다.
 - 본부 UI facade는 UUID와 공개 콜백만 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 설정 렌더링(언어·오디오·감소 모션)은 `HeadquartersSettingsSupportLogic`, 이벤트 연결 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구 조립은 `HeadquartersChampionsPresenterLogic`으로 분리한다.
 - 출정 명단·우편·보상 요약·전투 리포트 대원 행·규칙 도감 주제 목록은 UIShell `RecycleScrollView`를 사용한다. 상점 페이지 번호는 `UICenteredPagination`이며 페이지당 상품 슬롯은 6개다.
 - 전투 리포트는 `CombatReportProjectorLogic`이 `schemaVersion`, `winner`, `endTick`, `partyStates`와 파티 합계를 읽기 전용 모델로 변환한다. 전투 스냅샷은 `displayName`/`baseName`과 `appearance`를 보존하고, 공개 `partyStates`는 이 값을 대원 행 초상화·이름에 그대로 넘긴다. 이름 필드가 없던 시절에 동결된 진행 중 런은 `PlayerRunStateComponent:ReconcileMemberIdentities()`가 `ManualExplorationApplicationLogic:ManualCommand()` 트랜잭션 안에서 `CharacterDataComponent`의 권위 이름으로 채워 넣으므로, 리포트가 `characterId`로 되돌아가지 않는다. 대원 행 초상화는 `PortraitMask` 안의 oversized `Avatar`를 `PreserveAvatar=None`으로 잘라 맵 노드 파티 HUD와 같은 얼굴을 보이며, 행에 현재 체력은 두지 않는다. 크롭 원본은 `PartyStatusHudPresentationRuleData`이고 `build_combat_report_member_row.cjs`가 행 폭에 맞춰 축소 저작한다. 대원별 출력은 가한 피해·받은 피해·지원량 3개이며, 지원량은 시전자 유효 회복 `healing`과 보호막 제공자 실제 흡수량 `protectionDone`을 합산한다. 지원 막대의 회복·보호막 구간은 파티 전체 지원량을 같은 분모로 사용한다. 행에는 3개 통계의 수치·점유율과 회복·보호막 각각의 수치를 표시하고 하위 점유율은 숨긴다. 보스 기여도는 서버 필드가 없으면 숨기고, 0 합계의 점유율은 0으로 처리한다.
@@ -1394,10 +1394,10 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 ### 18.4 탐험 전투 확정·자동 체크포인트
 
 - Stage3 `ExplorationBattleReplayPersistenceLogic:PrepareEphemeral`은 일반 정규 수동 전투 결과와 replay를 `PlayerRunStateComponent._T`에만 보관한다. ActiveRun durable header에는 `manual/seed/pendingBattle` 진행 본문을 넣지 않으며 staging 실패는 command 전 runtime으로 복원한다. legacy 수동은 기존 `battle-replay:*` 선저장/ACK 삭제 계약을 유지한다.
-- Stage3 `LiveAutoExplorationApplicationLogic`은 출발 시 작은 `EPHEMERAL_RUN_V1` PendingJobs header를 저장하고 전체 `RUNNING` session/frozen snapshot을 `PendingJobComponent._T.ephemeralAutoRuns`에 보관한다. `AUTO_STEP`/ACK는 이 RAM 객체만 갱신하며 30초 timer/다른 업무 저장은 진행 본문을 쓰지 않는다. STEP 내부 오류는 step 전 job/session 사본으로 복원한다. 다음 STEP의 서버 최소 간격 1000ms와 정상 UI 1.25초 gate는 유지한다.
-- 기존 분리 저장 경로의 `SaveSession`은 전투 이력을 별도 `battleReplayCheckpoint`로 저장하고 새 전투가 없는 행동·ACK에서 참조를 재사용한다. 큰 이전 본문은 `battleReplaySegments`로 보존하고 새 tail만 쓸 수 있으며, 합계 8청크/닫힌 7구간 한도에서는 전체 이력으로 합친다. 영속화 때 main 성공→PendingJobs 확인→저장 cache 갱신→이전 참조 차집합 정리 순서를 지킨다. `LoadSession`은 manifest 검증 뒤 한 배치로 이력을 읽고 작업 ID·순서·개수를 확인한다. 동일 player `lastCombatReplay`는 exact 비교 후 물리적 중복만 제거하고, 읽기에서 독립된 원문을 복원한 뒤 후속 행동·수동 인계에 전달한다. 기존 인라인/누적/구간 reader와 중복 본문 reader는 writer 비활성화 시에도 남는다. 자세한 저장 형식과 reader-first 플래그는 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
-- Stage3 `AUTO_TAKEOVER`는 미확인 전투 중 의사를 RAM에만 예약한다. ACK 후 미종료 탐험의 current RAM을 detached manual draft로 만들고 `PendingJobs` 작은 header 제거·`ActiveRun` 작은 header·`Characters`를 한 commit으로 확정한 뒤 성공 ACK 후 RAM 모드를 전환한다. 전체 session/가방/XP 본문 저장은 0이며 재접속 takeover는 없다. 현재 `squad-league`는 Stage3 writer 대상 밖이라 기존 durable 인계 경로를 유지한다.
-- Stage3 신규 일반 live claim은 current RAM의 정확한 finished session/frozen input에서 정산 결과를 만들며 탐험을 재시뮬레이션하지 않는다. 즉시 완료할 수 없는 terminal은 exact settlement draft로 fence한다. 기존 live checkpoint·비-live 작업·리그·챔피언십 호환 경로는 유지한다.
+- Stage3 `LiveAutoExplorationApplicationLogic`은 출발 시 작은 `EPHEMERAL_RUN_V1` PendingJobs header를 저장하고 전체 `RUNNING` session/frozen snapshot을 `PendingJobComponent._T.ephemeralAutoRuns`에 보관한다. `AUTO_STEP`/ACK는 이 RAM 객체만 갱신하며 30초 timer/다른 업무 저장은 진행 본문을 쓰지 않는다. STEP 내부 오류는 step 전 job/session 사본으로 복원한다. 플레이어 행동 뒤 서버 간격은 `LIVE_AUTO_STEP_INTERVAL_MS`(현재 1250ms)이며 UI는 응답의 남은 간격을 따른다. NPC 전용 batch·LOAD·ACK는 플레이어 간격을 새로 시작하지 않는다.
+- 과거 `SaveSession`·`LoadSession` 진행 체크포인트 경로는 제거되었다. `ExplorationJournalStorageLogic`과 codec은 정상 완료 아카이브 압축에 사용하며, 미확인 전투 선택은 `ExplorationCheckpointCodecLogic.PendingBattle`이 소유한다. 일반·리그 진행 본문은 RAM이 권위이고, 로그인 시 pre-ephemeral 진행본은 기존 `LEGACY_RUN_DISCARD` 정책을 따른다. 구버전 저장 호환 경계는 [부록 02](02_DB_Table_Spec.md)를 따른다.
+- Stage3 `AUTO_TAKEOVER`는 미확인 전투 중 의사를 RAM에만 예약한다. ACK 후 미종료 탐험의 current RAM을 detached manual draft로 만들고 `PendingJobs` 작은 header 제거·`ActiveRun` 작은 header·`Characters`를 한 commit으로 확정한 뒤 성공 ACK 후 RAM 모드를 전환한다. 전체 session/가방/XP 본문 저장은 0이며 재접속 takeover는 없다. `squad-league`도 같은 인계 경로를 사용하며 일치하는 League pendingMatch의 모드를 같은 commit에서 MANUAL로 전환한다.
+- 일반·리그 live claim은 current RAM의 정확한 finished session/frozen input에서 정산 결과를 만들며 탐험을 재시뮬레이션하지 않는다. 즉시 완료할 수 없는 terminal은 exact settlement draft로 fence한다. RAM이 사라져도 이미 저장된 terminal/settlement draft는 기존 정산 복구 경로를 따르며, 챔피언십 공용 일괄 시뮬레이션은 별도 조정 경로를 유지한다.
 - 작은 자동 정산 기록은 기존 단일 `auto-snapshot:*` 값을 사용한다. 큰 기록은 `AutoSnapshotRetentionLogic`이 같은 키에 schemaVersion=3 manifest를 저장하고 원문은 schemaVersion=1 봉투 안에서 분할 저장한다. 조회 반환 형식은 기존 상세와 같다. 정확한 키·바이트 한도·청크 검증·삭제 순서는 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
 
 ### 18.5 재생 확인 실패 복구
@@ -1606,7 +1606,7 @@ stop
 | RequestDismantleEquipment | 미장착·미잠금·비귀속 장비의 레벨별 서버 판매식 적용 |
 | RequestGetEquipmentSpecs | 보상 칸 장비 툴팁용 읽기 전용 조회. 템플릿 ID 최대 32개의 카탈로그 기본 `slot`·`bonuses`만 반환하고 계정 데이터는 읽거나 쓰지 않음 (2026-10-10) |
 | RequestExchangeDimensionFragments | 서버가 파편 100개 차감·결정 1개 지급을 Resources UoW로 처리하고 operation ID로 중복 차단. Character bridge 소유권·rate 정책을 통과해야 실행하며 저장 실패 시 두 잔액·receipt를 함께 복구. 캐릭터 선택 불필요, 중복 요청은 현재 자원 버전 반환 |
-| RequestAcceleratePromotionJob | 폐지된 요청. FEATURE_DISABLED를 반환하며 재화를 소비하지 않음 |
+| RequestAcceleratePromotionJob | RUNNING 승급에 시간가속기 1개(무료분 우선)를 소비해 READY로 만든다. 수령은 하지 않으며 플레이어가 [완료]로 따로 수령한다. 보유 부족·RUNNING 아님은 무차감 거절 |
 
 모든 mutation은 clientActionId를, Run mutation은 expectedVersion을 포함한다. 응답은 요청한 Player에만 전달하며 code, messageKey, payloadJson, currentVersion을 포함한다. 스카우트·성장·장비·시장·우편·연맹·시즌 RPC도 같은 Bridge와 검증 순서를 사용한다.
 
@@ -2271,7 +2271,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 운영 문의함의 **이 문의 로그 다운로드**는 공식 HttpService와 LiveOps HTTPS 설정으로 Oracle 수집기에 전송한다. 수집기는 분석 문서와 분리된 `support.sqlite`에 원자 저장하고, `tools/msw/liveops/StartSupportExports.cmd`가 인증된 새 자료를 `SupportExports/MAKER/` 또는 `SupportExports/PUBLISHED/`의 원본 JSON과 HTML로 내려받는다. HTML에서 최초 전송 기준 분 단위 구간으로 유저/서버 응답 로그를 함께 좁히고 선택 구간 JSON을 저장할 수 있다. 원본 전체는 보존하며 클라이언트 시계와 구버전 시간 환산은 미검증/근사로 표시한다. ID를 비우면 접수 당시 자료만 사용하고, 입력하면 현재 계정/관련 기록 심화 조회를 사용한다. 최대 1,200,000바이트이며 길이·체크섬·SHA-256·스키마 검증 전에는 완료 처리하지 않는다. 게임의 STORED는 Oracle 커밋 및 선택 문의의 5분 유효 링크 발급 완료다. 표시된 주소를 브라우저에 붙여넣어 해당 문의의 HTML/JSON을 받으며 프로젝트·Python·CMD가 필요하지 않다. 만료 후 다시 요청하며 PC 저장 여부는 브라우저 다운로드 목록에서 확인한다. tools/msw/liveops/StartSupportExports.cmd는 이미 내보낸 자료의 선택적 일괄 보관 도구다. Discord에는 문의 알림만 보내며 MSW 엔진 전체 로그는 사용하지 않는다.
 
-문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부, 운영자 Discord 알림, 통합 기록의 개발자 관리 서버 보관을 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic은 서버 전용 `config.webhook`으로 알림 채널에 문의 내용만 발송하며 진단 로그는 포함하지 않는다. 통합 기록은 운영자가 명시적으로 내보낼 때 Oracle로 전송한다.
+문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부, 운영자 Discord 알림, 통합 기록의 개발자 관리 서버 보관을 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic은 서버 전용 `config.webhook`으로 알림 채널에 문의 내용을 발송하며 전체 진단 로그는 포함하지 않는다. 접속 장애는 같은 알림 채널로 오류 번호·프로필 코드·시각·초기화 단계 등 제한된 진단 요약을 별도 전송한다. 통합 기록은 운영자가 명시적으로 내보낼 때 Oracle로 전송한다.
 
 경로 분리: `config.webhook`은 Discord 문의 알림 전용이고, 통합 기록은 LiveOps HTTPS 설정으로 Oracle에 보관한다. 신규 내보내기에 `exportWebhook`·Discord 봇·로그 채널은 사용하지 않는다. PC 다운로드 토큰은 ingest·분석 반출 토큰과 분리한다.
 

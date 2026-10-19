@@ -14,10 +14,10 @@ script MonsterSkillV2FixtureLogic extends Logic
 		 stableIndex=1,statuses={},shieldStacks={},modifiers={},stats={},threat=0,criticalBp=0,
 		 basicSkill={id="BASIC"},resolvingSkill={id="BASIC"},hitIFrameTicks=0,cooldownUntil={},
 		 skills={},mp=0,maxMp=3,naturalManaLastTick=0,state="IDLE",nextActionTick=0}
-		 _MonsterSkillCombatLogic:Initialize(u)
+		 _MonsterSkillV2CombatLogic:Initialize(u)
 		 return u
 		end
-		local ids=_MonsterSkillCatalogLogic:GetAcquisitionIds()
+		local ids=_MonsterSkillCatalogLogic:GetIds()
 		local count=0 local grades={} local kinds={}
 		for _,id in ipairs(ids) do
 		 local a,b=actor("A","PARTY",19),actor("B","MONSTER",20)
@@ -29,17 +29,17 @@ script MonsterSkillV2FixtureLogic extends Logic
 		  _HeadlessCombatEffectLogic:ApplyEffect({source=a,target=skill.targetRule=="SELF" and a or b,effect=skill.effect,units=units,cues=cues,tick=1,rng=rng})
 		 else
 		  _CombatSkillCatalogLogic:ApplyPassiveEffect(a,rule.effects[1])
-		  _MonsterSkillCombatLogic:Initialize(a)
+		  _MonsterSkillV2CombatLogic:Initialize(a)
 		 end
 		 for tick=2,12 do _MonsterSkillV2CombatLogic:Tick(units,{},cues,tick,rng) end
 		 assert(a.hp>=0 and b.hp>=0,id)
 		 count=count+1
 		end
-		assert(count==151)
+		 assert(count>0 and count==#ids)
 		local a=actor("N","PARTY",19) local cues={}
 		_PlacementCombatManaLogic:TickNaturalRecovery(a,cues,_PlacementCombatManaLogic:SecondsToTicks(10))
 		assert(a.mp==3,tostring(a.mp))
-		log("V2_QA_ALL151_PASS ".._HttpService:JSONEncode({count=count,grades=grades,types=kinds,mpAfter10Seconds=a.mp}))
+		log("[VRF] DE-MONSTER-SKILL ALL_DEFINITIONS_PASS ".._HttpService:JSONEncode({count=count,grades=grades,types=kinds,mpAfter10Seconds=a.mp}))
 
 	end
 

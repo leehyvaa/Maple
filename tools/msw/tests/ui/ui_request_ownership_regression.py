@@ -135,7 +135,7 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             function Vector2(x,y) return {x=x,y=y} end
             _IllustratedLoadingLogic = { Complete = function() end }
             _HeadquartersExplorationEntryLogic = { Install = function() end, ResetSession = function() end }
-            _UITransitionStatusLogic = { IsIdle = function() return true end }
+            _UITransitionStatusLogic = { IsIdle=function() return true end,IsSwapSettled=function() return true end }
             _UIProgressiveFillLogic = { Open = function() end, Cancel = function() end, IsOpen = function() return false end }
             -- Motion playback is outside this request-ownership fixture.
             _UIPresentationMotionLogic = { Cancel = function() end }
@@ -902,6 +902,7 @@ class MaintenanceLifecycleResponseOwnershipRegression(unittest.TestCase):
                 GetSelectedCharacterId=function()return view.SelectedCharacterId end,
                 GetSelectedInstructorId=function()return 'I1' end,
                 SetSnapshot=function(value)view.Snapshot=value end,
+                GetPendingCharacterAction=function()return view.PendingCharacterAction or '' end,
                 SetPendingCharacterAction=function(value)view.PendingCharacterAction=value end,
                 RefreshDynamicSelections=function()end,
                 Render=function()maintenanceRenders=maintenanceRenders+1 end,

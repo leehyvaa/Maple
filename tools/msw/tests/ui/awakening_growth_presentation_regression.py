@@ -124,5 +124,38 @@ class AwakeningGrowthPresentation(unittest.TestCase):
         ''')
 
 
+class InstructorBonusLevelUpText(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class('PostSettlementGrowthQueueLogic',
+            {'FormatStatDifference', 'InstructorBonusStat', 'FormatLevelUpGain'})
+        self.h.lua.execute('''
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end,
+                FormatLegacy=function(_,text,args)return text..'|'..table.concat(args,',')end}
+            _ClientDisplaySettingsLogic={StatLabel=function(_,key)return key:upper() end}
+            q=_PostSettlementGrowthQueueLogic
+            before={str=10,agi=10,int=10,vit=10,sense=10,luck=10}
+        ''')
+
+    def test_instructor_point_is_called_out_separately_from_regular_gains(self):
+        self.h.lua.execute('''
+            local after={str=12,agi=10,int=10,vit=10,sense=10,luck=11}
+            local stat=q:InstructorBonusStat({instructorBonus=true,gainedStats={'str','luck','str'}})
+            assert(stat=='str')
+            local text=q:FormatLevelUpGain(before,after,stat)
+            assert(text=='STR +1  ·  LUCK +1  ·  <color=#167C63>ui.growthqueue.instructor_bonus|STR</color>',text)
+        ''')
+
+    def test_bonus_only_and_no_bonus_keep_existing_copy(self):
+        self.h.lua.execute('''
+            local text=q:FormatLevelUpGain(before,{str=10,agi=10,int=10,vit=11,sense=10,luck=10},'vit')
+            assert(text=='<color=#167C63>ui.growthqueue.instructor_bonus|VIT</color>',text)
+            assert(q:InstructorBonusStat({instructorBonus=false,gainedStats={'str'}})=='')
+            assert(q:InstructorBonusStat({instructorBonus=true,gainedStats={'bogus'}})=='')
+            assert(q:InstructorBonusStat(nil)=='')
+            assert(q:FormatLevelUpGain(before,{str=11,agi=10,int=10,vit=10,sense=10,luck=10},'')=='STR +1')
+        ''')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

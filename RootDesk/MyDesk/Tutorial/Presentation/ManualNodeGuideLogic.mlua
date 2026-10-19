@@ -18,14 +18,16 @@ script ManualNodeGuideLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ObserveNode(string runId, string nodeId, string nodeType)
+	method void ObserveNode(string runId, string nodeId, string nodeType, boolean watched)
 		-- A new node inside the same run is a move; every node kind explains itself once per account.
+		-- A watched automatic run (2026-10-16) still reports moves but raises no film nobody would dismiss.
 		local moved = runId ~= "" and runId == self.LastRunId and nodeId ~= "" and nodeId ~= self.LastNodeId
 		self.LastRunId = runId
 		self.LastNodeId = nodeId
 		if moved then
 			_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "MANUAL_PARTY_MOVED")
 		end
+		if watched then return end
 		local trigger = self:TriggerForNodeType(nodeType)
 		-- Node functions fire on arrival (no node-function button since 2026-10-11), so the film waits while the
 		-- arrival popup covers the map (HelpOverlayData COVER rows).
@@ -36,19 +38,34 @@ script ManualNodeGuideLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ObserveRenderedPayload(string payload)
-		-- Splits the map's "runId|nodeId|nodeType" render notice; malformed notices are ignored.
+		-- Splits the map's "runId|nodeId|nodeType[|live]" render notice; malformed notices are ignored.
 		local parts = {}
 		for part in string.gmatch((payload or "") .. "|", "([^|]*)|") do table.insert(parts, part) end
 		if #parts < 3 then return end
-		self:ObserveNode(parts[1], parts[2], parts[3])
+		self:ObserveNode(parts[1], parts[2], parts[3], parts[4] == "live")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveVitalsPayload(string payload)
+		-- Splits the map's "avgHpBp|supply[|live]" vitals notice: the first empty supply and the first party average
+		-- below the rule threshold each explain themselves once per account (2026-10-18).
+		local parts = {}
+		for part in string.gmatch((payload or "") .. "|", "([^|]*)|") do table.insert(parts, part) end
+		local averageBp, supply = tonumber(parts[1]), tonumber(parts[2])
+		if averageBp == nil or supply == nil or parts[3] == "live" then return end
+		if supply <= 0 then _FeatureIntroCardLogic:RaiseTrigger("MANUAL_DUNGEON:SUPPLY_EMPTY") end
+		if averageBp < _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_LOW_HP_AVERAGE_BP") then
+			_FeatureIntroCardLogic:RaiseTrigger("MANUAL_DUNGEON:LOW_HP")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnManualMapEvent(UIPresentationEvent event)
-		-- Receives the dungeon map's render notice without the map knowing about onboarding.
-		if event.Topic ~= "MANUAL_MAP" or event.Action ~= "NODE_RENDERED" then return end
-		self:ObserveRenderedPayload(event.PayloadJson)
+		-- Receives the dungeon map's render and vitals notices without the map knowing about onboarding.
+		if event.Topic ~= "MANUAL_MAP" then return end
+		if event.Action == "NODE_RENDERED" then self:ObserveRenderedPayload(event.PayloadJson) end
+		if event.Action == "PARTY_VITALS" then self:ObserveVitalsPayload(event.PayloadJson) end
 	end
 
 	@ExecSpace("ClientOnly")

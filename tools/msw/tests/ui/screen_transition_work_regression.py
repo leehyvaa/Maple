@@ -30,6 +30,7 @@ class ScreenTransitionWorkRegression(unittest.TestCase):
 
     def setUp(self):
         self.h = create_harness()
+        self.h.lua.execute('_ExplorationResourceDeltaPresenterLogic = _ExplorationResourceDeltaPresenterLogic or {RebaseClock=function() end, ObserveClock=function() end, Observe=function() end, ResetSession=function() end}; _LiveAutoExplorationHandoffLogic = _LiveAutoExplorationHandoffLogic or {HasLiveJob=function() return false end, WatchInput=function() end, ShowWatchedChoice=function() end, IsPresentationHeld=function() return false end}')  # 2026-10-16 clock delta / live auto ports
         self.h.lua.execute('''
             isvalid=function(e) return e~=nil and e.destroyed~=true end
             Vector2=function(x,y) return {x=x,y=y} end

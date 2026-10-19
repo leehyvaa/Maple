@@ -222,15 +222,6 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean CanUseEngravingOption(table snapshot, string selectedCharacterId, string selectedItemId, table option)
-		-- Requires both inventory quantity and a compatible target/socket for the selected option.
-		if option == nil or _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, option.itemId or "") <= 0 then
-			return false
-		end
-		return self:BuildEngravingActionPayload(snapshot, selectedCharacterId, selectedItemId, option) ~= nil
-	end
-
-	@ExecSpace("ClientOnly")
 	method void AppendGrowthFragmentSlots(table snapshot, table character, table skillRules, table slots, any pushSlot)
 		for _, rule in ipairs(skillRules ~= nil and skillRules.fragmentExchangeRules or {}) do
 			local itemId = rule.fragmentId or ""

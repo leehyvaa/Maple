@@ -91,12 +91,17 @@ class LaunchFeatureGate(unittest.TestCase):
         prompt = shop.index('_WorldShopService:PromptPurchase')
         self.assertLess(shop.rindex('BlockWithNotice("CRYSTAL_PAYMENT")', 0, prompt), prompt)
 
-    def test_mutation_auto_and_history_show_only_in_maker(self):
+    def test_mutation_and_history_show_only_in_maker_while_auto_is_live(self):
         dispatch = source('Expedition/UI/ExpeditionDispatchUILogic.mlua')
         self.assertIn('self.MutationButton.Entity.Enable = _LaunchFeatureGateLogic:IsMakerOnlyVisible()', dispatch)
-        self.assertRegex(dispatch, r'AutoExploreToggle\.Enable = autoVisible and')
-        self.assertIn('if not autoVisible then self.AutomaticExploration = false end', dispatch)
         self.assertRegex(dispatch, r'history\.Enable = step == "DUNGEON" and _LaunchFeatureGateLogic:IsMakerOnlyVisible\(\)')
+        # 2026-10-18: auto exploration and league auto progress are open in live play (the clear rule is server-side).
+        toggle = dispatch[dispatch.index('method void RefreshAutoExploreToggle'):]
+        toggle = toggle[:toggle.index('\n\t@ExecSpace')]
+        self.assertNotIn('IsMakerOnlyVisible', toggle)
+        league = source('League/UI/LeagueEntryUILogic.mlua')
+        self.assertNotRegex(league, r'AutoProgress[^\n]*IsMakerOnlyVisible')
+        self.assertNotIn('not _LaunchFeatureGateLogic:IsMakerOnlyVisible() then return end', league)
 
     def test_notice_copy_exists_in_every_language(self):
         with open(CATALOGS / 'LocaleHeadquartersData.csv', encoding='utf-8-sig', newline='') as handle:

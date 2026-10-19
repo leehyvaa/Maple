@@ -41,6 +41,7 @@ class RandomPolicyNotice(unittest.TestCase):
                 -- A blocked handler must exit before reaching any bridge or render continuation.
                 _FacilityManagementUILogic.GetBridge=function() error('RPC path reached') end
                 _ShopUILogic.Render=function() error('purchase confirmation reached') end
+                _ShopUILogic.RenderConfirmPopup=function() error('purchase confirmation reached') end
                 _ExpeditionMaintenanceUILogic.RenderGrowth=function() error('growth action reached') end
             end
         ''')
@@ -80,7 +81,8 @@ class RandomPolicyNotice(unittest.TestCase):
             assert(messages[1]=='ui.random.restricted')
             assert(not p:NotifyFailure('PAID_RANDOM_POLICY_UNAVAILABLE',snapshot))
             assert(not p:NotifyFailure('GOLD_LOW',snapshot) and #messages==1)
-            local context={GetTemp=function() return {} end,GetSnapshot=function() return snapshot end,StatusText={Text='old'}}
+            local context={GetTemp=function() return {} end,GetSnapshot=function() return snapshot end,StatusText={Text='old'},
+                GetPendingCharacterAction=function() return '' end}
             local support=_ExpeditionMaintenanceLifecycleSupportLogic
             support.GetContext=function() return context end
             assert(support:SupportHandleCharacterActionResult('default','AcceleratePromotion',{ok=false,code='PAID_RANDOM_RESTRICTED'}))

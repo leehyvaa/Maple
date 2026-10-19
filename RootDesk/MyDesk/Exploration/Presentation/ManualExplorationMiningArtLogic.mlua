@@ -4,7 +4,7 @@ script ManualExplorationMiningArtLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Prepare()
 		-- Preloads the ore stages and rasterizes the pickaxe/gauge once per UI session.
-		local root = _ManualExplorationMiniGameTimingLogic:FindPart("MiningPanel")
+		local root = _ManualExplorationMiniGameMotionLogic:FindPart("MiningPanel")
 		if not isvalid(root) or self._T.ready == root then return end
 		self._T.barColors = {}
 		local renderers = root:GetChildComponentsByTypeName("MOD.Core.PixelGUIRendererComponent", true)
@@ -14,11 +14,11 @@ script ManualExplorationMiningArtLogic extends Logic
 			self:Rasterize(renderer.Entity.Parent, cache)
 		end
 		self:PaintBarChrome()
-		local shadow = _ManualExplorationMiniGameTimingLogic:FindPart("MiningPanel/OreArt/Shadow")
+		local shadow = _ManualExplorationMiniGameMotionLogic:FindPart("MiningPanel/OreArt/Shadow")
 		if isvalid(shadow) then _UILogic:SetSiblingIndex(shadow.UITransformComponent, 1) end
 		local ruids = {}
 		for index = 1, 4 do
-			local part = _ManualExplorationMiniGameTimingLogic:FindPart("MiningPanel/OreArt/Stage" .. tostring(index))
+			local part = _ManualExplorationMiniGameMotionLogic:FindPart("MiningPanel/OreArt/Stage" .. tostring(index))
 			if isvalid(part) and part.SpriteGUIRendererComponent ~= nil then
 				ruids[#ruids + 1] = part.SpriteGUIRendererComponent.ImageRUID.DataId
 			end
@@ -37,7 +37,7 @@ script ManualExplorationMiningArtLogic extends Logic
 		elseif ratio >= 0.5 then stage = 3
 		elseif ratio > 0 then stage = 2 end
 		for index = 1, 4 do
-			local part = _ManualExplorationMiniGameTimingLogic:FindPart("MiningPanel/OreArt/Stage" .. tostring(index))
+			local part = _ManualExplorationMiniGameMotionLogic:FindPart("MiningPanel/OreArt/Stage" .. tostring(index))
 			if isvalid(part) and part.Enable ~= (index == stage) then part.Enable = index == stage end
 		end
 		if self._T.oreStage ~= stage then
@@ -163,7 +163,7 @@ script ManualExplorationMiningArtLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PaintBarChrome()
 		-- Frame, track bed and needle colors never change during a round; zones are painted by DrawBarZone.
-		local find = function(path) return _ManualExplorationMiniGameTimingLogic:FindPart("MiningPanel/Bar/" .. path) end
+		local find = function(path) return _ManualExplorationMiniGameMotionLogic:FindPart("MiningPanel/Bar/" .. path) end
 		self:PaintSolid(find("Frame"), Color.FromHexCode("#0B171D"))
 		self:PaintSolid(find("Frame/Rim"), Color.FromHexCode("#C7A267"))
 		self:PaintSolid(find("Frame/Inset"), Color.FromHexCode("#13232C"))

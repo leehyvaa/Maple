@@ -491,6 +491,14 @@ script CharacterLifecycleCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer GetInstructorCapacity()
+		-- Instructors an account may hold (SkillSystemRuleData RETIREMENT_INSTRUCTOR_CAPACITY); a new retirement
+		-- is refused once held + in-progress retirements reach it. 0 means the rule is unavailable.
+		local capacity = math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("RETIREMENT_INSTRUCTOR_CAPACITY"))
+		return capacity >= 1 and capacity or 0
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetRetirementGrowthRule()
 		-- Returns retirement growth rule for the current caller.
 		return self:EnsureLoaded() and self:CopyValue(self.RetirementGrowthRule) or nil

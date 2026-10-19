@@ -35,6 +35,7 @@ local nextCase = function()
     end
     state.bound, state.done, state.outroAt, state.flightAt, state.arc, state.arrived = false, false, nil, nil, false, false
     state.icons, state.bannerAt = {}, nil
+    state.stones = {}
     state.caseStart = _UtilLogic.ElapsedSeconds
     local c = state.c
     local enemy = { type = "SPAWN", tick = 0, unitId = "M01", team = "MONSTER", monsterId = "mon_slime",
@@ -48,7 +49,9 @@ local nextCase = function()
         { type = "DEATH", tick = 1, unitId = "P02" },
         { type = "DEATH", tick = 4, unitId = killed, drops = {
             { kind = "RESOURCE_ITEM", resourceId = "low_ore", quantity = 2, topGrade = true },
-            { kind = "RESOURCE_ITEM", resourceId = "high_ore", quantity = 1 } } },
+            { kind = "RESOURCE_ITEM", resourceId = "high_ore", quantity = 1 },
+            { kind = "SKILL_STONE", templateId = "skill_stone.skill_monster_mon_slime", quantity = 1 },
+            { kind = "SKILL_STONE", templateId = "skill_stone.skill_monster_mon_stump", quantity = 1, topGrade = true } } },
         { type = "END", tick = 4, winner = c.winner }
     }
     _ManualRewardSummaryHandoffLogic.PendingSummary = c.kind == "RIVAL" and {
@@ -75,7 +78,17 @@ state.timer = _TimerService:SetTimerRepeat(function()
         if not _UITransitionStatusLogic:IsIdle() then return end
         local list = _UIFloatingIconFxLogic.ActiveByOwner[tostring(p.DropRoot.Id)] or {}
         for _, icon in ipairs(list) do
-            if icon.drop then state.icons[icon.sequenceId] = icon end
+            if icon.drop then
+                state.icons[icon.sequenceId] = icon
+                assert(not isvalid(icon.clone:GetChildByName("SkillStoneSkillIcon", false)), "carrier duplicated the inset")
+                if isvalid(icon.glow) then
+                    assert(not isvalid(icon.glow:GetChildByName("SkillStoneSkillIcon", false)), "glow duplicated the inset")
+                end
+                local inset = icon.visual:GetChildByName("SkillStoneSkillIcon", false)
+                if isvalid(inset) and inset.Enable and state.stones[icon.sequenceId] == nil then
+                    state.stones[icon.sequenceId] = { inset = inset, image = inset:GetChildByName("Image", false), moved = false }
+                end
+            end
         end
         if p.OutroArmed and state.outroAt == nil then
             state.outroAt = _UtilLogic.ElapsedSeconds
@@ -103,8 +116,23 @@ state.timer = _TimerService:SetTimerRepeat(function()
                     local actor = p.Units["P01"].entity.UITransformComponent
                     local expected = p.DropRoot.UITransformComponent:ToLocalPoint(actor:ToWorldPoint(Vector3(0, 32, 0)))
                     assert(math.abs(b.x - expected.x) < 0.01 and math.abs(b.y - expected.y) < 0.01, "survivor destination")
+                    local stone = state.stones[icon.sequenceId]
+                    if stone ~= nil then
+                        assert(stone.inset.Parent.Id == icon.visual.Id and stone.image.Parent.Id == stone.inset.Id, "inset detached")
+                        local offset = stone.inset.UITransformComponent.anchoredPosition
+                        local expectedIcon = icon.visual.UITransformComponent:ToWorldPoint(Vector3(offset.x, offset.y, 0))
+                        local actualIcon = stone.image.UITransformComponent:ToWorldPoint(Vector3.zero)
+                        assert(math.abs(actualIcon.x - expectedIcon.x) < 0.02 and math.abs(actualIcon.y - expectedIcon.y) < 0.02, "skill icon left behind")
+                        if stone.previous ~= nil and math.abs(actualIcon.x - stone.previous.x) > 0.05 then stone.moved = true end
+                        stone.previous = actualIcon
+                    end
                 else
                     state.arrived = true
+                    local stone = state.stones[icon.sequenceId]
+                    if stone ~= nil then
+                        assert(not isvalid(stone.inset) and not isvalid(stone.image), "skill icon survived pickup")
+                        stone.arrived = true
+                    end
                 end
             end
         end
@@ -117,6 +145,15 @@ state.timer = _TimerService:SetTimerRepeat(function()
         if state.done then
             if state.c.winner == "PARTY" and not state.c.boss then
                 assert(state.arc and state.arrived and state.bannerAt ~= nil, "missing pickup evidence")
+                if state.c.kind == "MONSTER" then
+                    local stones = 0
+                    for _, stone in pairs(state.stones) do
+                        assert(stone.moved and stone.arrived, "missing composed stone motion/removal")
+                        stones += 1
+                    end
+                    assert(stones == 2, "both normal and glowing skill stones must be checked")
+                    log("[VRF] SKILL_STONE_PICKUP_PASS stones=2 composedOnce=true followed=true removed=true")
+                end
             else
                 assert(state.flightAt == nil, "boss or defeat changed")
             end

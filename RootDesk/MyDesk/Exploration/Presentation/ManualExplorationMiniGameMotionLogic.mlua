@@ -273,4 +273,22 @@ script ManualExplorationMiniGameMotionLogic extends Logic
 		    rotation = math.atan(dy, dx) * 180 / math.pi, edge = (index - 1 + cycle) % 4 }
 	end
 
+	@ExecSpace("ClientOnly")
+	method Entity FindPart(string path)
+		-- Caches authored minigame parts, including the popup root, for the current client session.
+		if self._T.parts == nil then self._T.parts = {} end
+		local part = self._T.parts[path]
+		if not isvalid(part) then
+			local root = "/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup"
+			part = _EntityService:GetEntityByPath(path == "" and root or (root .. "/" .. path))
+			self._T.parts[path] = part
+		end
+		return part
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearPartCache()
+		-- The timing owner releases parts after its presenters finish restoring the shared UI.
+		self._T.parts = nil
+	end
 end

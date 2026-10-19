@@ -35,11 +35,11 @@ class V2Effects(unittest.TestCase):
             return h.lua.table_from({'GetRowCount': lambda _: len(values),
                                     'GetCell': lambda _, i, k: ('false' if values[i-1].get(k) is False else str(values[i-1].get(k, '')))})
         h.lua.globals()._DataService = h.lua.table_from({'GetTable': data})
-        for name in ['MonsterSkillCatalogLogic', 'MonsterSkillCombatLogic', 'MonsterSkillV2CombatLogic',
+        for name in ['MonsterSkillCatalogLogic', 'MonsterSkillV2CombatLogic',
                      'MonsterSkillV2EffectLogic', 'MonsterSkillV2SpatialLogic', 'MonsterSkillV2PassiveLogic',
                      'CombatSkillCatalogLogic', 'PlacementCombatManaLogic', 'PlacementCombatGridLogic',
                      'HeadlessCombatEffectLogic', 'HeadlessCombatDamageResolutionLogic', 'HeadlessCombatHitPipelineLogic',
-                     'HeadlessCombatVitalEffectLogic', 'CombatManaStateLogic', 'CombatTimingPolicyLogic', 'MonsterSkillPassiveLogic', 'CombatFormulaLogic',
+                     'HeadlessCombatVitalEffectLogic', 'CombatManaStateLogic', 'CombatTimingPolicyLogic', 'CombatFormulaLogic',
                      'FixedPointMathLogic', 'CombatElementKeyLogic', 'HeadlessCombatResultLogic', 'HeadlessCombatEngagementLogic',
                      'UniqueSkillEffectPolicyLogic', 'UniqueSkillEvolutionRuntimeDomainLogic', 'UniqueSkillEvolutionCombatLogic']:
             h.load_class(name)
@@ -71,7 +71,7 @@ class V2Effects(unittest.TestCase):
                     stableIndex=1,statuses={},shieldStacks={},modifiers={},stats={},threat=0,criticalBp=0,
                     basicSkill={id='BASIC'},resolvingSkill={id='BASIC'},hitIFrameTicks=0,cooldownUntil={},
                     skills={},mp=0,maxMp=3,naturalManaLastTick=0,state='IDLE',nextActionTick=0}
-                _MonsterSkillCombatLogic:Initialize(u)
+                _MonsterSkillV2CombatLogic:Initialize(u)
                 return u
             end
             function fresh(passive)
@@ -79,7 +79,7 @@ class V2Effects(unittest.TestCase):
                 units,cues,rng={a,b},{},{state=1,drawIndex=0}
                 if passive then
                     local rule=_MonsterSkillCatalogLogic:Get('skill_monster_'..passive)
-                    _CombatSkillCatalogLogic:ApplyPassiveEffect(a,rule.effects[1]);_MonsterSkillCombatLogic:Initialize(a)
+                    _CombatSkillCatalogLogic:ApplyPassiveEffect(a,rule.effects[1]);_MonsterSkillV2CombatLogic:Initialize(a)
                 end
                 _MonsterSkillV2CombatLogic:Tick(units,{},cues,0,rng)
             end
@@ -166,7 +166,7 @@ class V2Effects(unittest.TestCase):
         self.runlua('''
             fresh('mon_fire_pyrope');a.hp=50;hit(b,a,20000,1);assert(a.hp==1,a.hp)
             hit(b,a,20000,2);assert(a.hp==1)
-            _MonsterSkillV2CombatLogic:Heal({source=a,units=units,cues=cues,tick=3},a,50);assert(a.hp==51)
+            _CombatSkillPrimitiveLogic:Heal({source=a,units=units,cues=cues,tick=3},a,50);assert(a.hp==51)
             advance(9);hit(b,a,20000,10);assert(a.hp==0)
         ''')
 
@@ -201,7 +201,7 @@ class V2Effects(unittest.TestCase):
         self.runlua('''
             cast('boss_dimensional_lava');local c=actor('C','PARTY',11);table.insert(units,c)
             hit(c,b,10000,2);assert(b.hp==1000)
-            a.hp=500;_MonsterSkillV2CombatLogic:Heal({source=c,units=units,cues=cues,tick=2},a,100);assert(a.hp==500)
+            a.hp=500;_CombatSkillPrimitiveLogic:Heal({source=c,units=units,cues=cues,tick=2},a,100);assert(a.hp==500)
             hit(a,b,10000,3);assert(b.hp==900,b.hp)
         ''')
 

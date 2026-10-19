@@ -9,7 +9,7 @@ from mlua_test_harness import create_harness
 
 class LiveReplayUIRegression(unittest.TestCase):
     def setUp(self):
-        self.h=create_harness(); self.lua=self.h.lua
+        self.h=create_harness(); self.lua=self.h.lua;self.lua.execute('_ExplorationResourceDeltaPresenterLogic = _ExplorationResourceDeltaPresenterLogic or {RebaseClock=function() end, ObserveClock=function() end, Observe=function() end, ResetSession=function() end}; _LiveAutoExplorationHandoffLogic = _LiveAutoExplorationHandoffLogic or {HasLiveJob=function() return false end, WatchInput=function() end, ShowWatchedChoice=function() end, IsPresentationHeld=function() return false end}')
         self.h.load_class('SupportInquiryPolicyLogic')
         self.h.load_class('SupportDiagnosticLogic')
         self.h.load_class('LiveAutoExplorationUILogic')
@@ -22,6 +22,10 @@ class LiveReplayUIRegression(unittest.TestCase):
             live.DeferredTakeover=false;live.RecoveryAttempts=0;live.RecoveryAt=0
             live.RenderControls=function()end
             _HiddenBossAltarPresenterLogic={Hide=function()end}
+            -- Run-end presentation port (2026-10-18): plain endings route at once.
+            runEnds={}
+            _SupplyBlackoutOverlayLogic={PresentRunEnd=function(_,action,payload,hooks)
+                table.insert(runEnds,{action=action,payload=payload,hooks=hooks});return false end}
             requests={};routes={};completions={}
             _UtilLogic.ElapsedSeconds=10
             _GameRequestBridgeExplorationLogic={RequestManualCommand=function(_,bridge,job,command,arg,version,id)
@@ -30,8 +34,26 @@ class LiveReplayUIRegression(unittest.TestCase):
                 table.insert(routes,{action=action,payload=payload}) end}
             _IllustratedLoadingLogic={Complete=function(_,mode,ticket,action,payload)
                 table.insert(completions,{action=action,payload=payload});return true end}
-            _AutoExplorationUILogic={FormatRequestError=function(_,code)return code end}
+            _ManualExplorationRequestViewPolicyLogic={FormatAutoRequestError=function(_,code)return code end}
             _UIPresentationEventBusLogic={DecodeObject=function(_,raw)return _HttpService:JSONDecode(raw) end}
+            -- Shared presentation ports (2026-10-16): manual battle intro, pressed-choice motion, motion-tick timers.
+            intros={};motions={};motionTimers={}
+            Color=Color or function(r,g,b,a)return {r=r,g=g,b=b,a=a} end
+            _BattleTransitionOverlayLogic={BeginIntro=function(_,source,hooks)
+                table.insert(intros,{source=source,hooks=hooks});return true end}
+            _UIMotionLogic={Play=function(_,entity,name)table.insert(motions,name)end,Cancel=function()end}
+            _TimerService={SetTimerRepeat=function(_,fn)table.insert(motionTimers,fn);return #motionTimers end,
+                ClearTimer=function(_,id)motionTimers[id]=false end}
+            monsterChoices=0;monsterChoiceAvailable=false
+            _ManualExplorationNodeFunctionChoicePresenterLogic={PresentAutomaticMonsterChoice=function()
+                if not monsterChoiceAvailable then return false end
+                monsterChoices=monsterChoices+1;return true end}
+            -- The real motion timer fires between polls; run every live tick before each poll.
+            local poll=live.Poll
+            live.Poll=function(self,key)
+                for _,fn in ipairs(motionTimers) do if fn then fn() end end
+                return poll(self,key)
+            end
             view={RequestPhase='COMMAND:AUTO_TAKEOVER',RequestTimeoutSeconds=12,ScreenRoot={Enable=false},
                 Run={runId='job',version=3,pendingBattleId='job:1'},GetBridge=function()return {} end,
                 StatusText={Text=''},PendingRequestId='request',RequestDeadline=20,
@@ -76,6 +98,123 @@ class LiveReplayUIRegression(unittest.TestCase):
             end
         ''')
 
+    def prepare_exit_hold(self):
+        self.lua.execute('''
+            view.ScreenRoot.Enable=true;view.Run.pendingBattleId='';view.RequestPhase='COMMAND:AUTO_STEP'
+            view.RequestDeadline=12;view.PendingRequestId='old-step';view.confirmOpen=false
+            live.PlayingBattleId='';live:GetContext('default').GetAbandonConfirmOpen=function()return view.confirmOpen end
+            _GameRequestBridgeExplorationLogic.RequestCancelAutoExploration=function(_,bridge,squad,job,id)
+                table.insert(requests,{command='AUTO_EXIT',id=id}) end
+        ''')
+
+    def test_exit_after_lost_step_expires_old_owner_and_sends_cancel_once(self):
+        self.prepare_exit_hold()
+        self.lua.execute('''
+            live:RequestExit('default');live:Poll('default');assert(#requests==0)
+            _UtilLogic.ElapsedSeconds=12;live:Poll('default')
+            assert(#requests==1 and requests[1].command=='AUTO_EXIT')
+            local exitId=view.PendingRequestId
+            assert(exitId~='old-step' and view.RequestPhase=='COMMAND:AUTO_EXIT')
+            assert(not live:HandleResult('default','ManualCommand',{ok=true,clientActionId='old-step'}))
+            _UtilLogic.ElapsedSeconds=13;live:Poll('default')
+            assert(#requests==1 and view.PendingRequestId==exitId)
+            assert(live:HandleResult('default','CancelAuto',{ok=false,code='REFUSED',clientActionId=exitId}))
+            live:Poll('default');_UtilLogic.ElapsedSeconds=14;live:Poll('default')
+            assert(not live:IsPresentationHeld() and requests[2].command=='AUTO_LOAD')
+        ''')
+
+    def test_lost_exit_reply_releases_hold_and_reloads_before_any_step(self):
+        self.prepare_exit_hold()
+        self.lua.execute('''
+            view.RequestPhase='IDLE';view.PendingRequestId='';view.RequestDeadline=0
+            live:RequestExit('default');live:Poll('default')
+            local exitId=view.PendingRequestId
+            _UtilLogic.ElapsedSeconds=22;live:Poll('default')
+            assert(not live:IsPresentationHeld() and live.StepPaused and view.PendingRequestId=='')
+            assert(not live:HandleResult('default','CancelAuto',{ok=true,clientActionId=exitId}))
+            _UtilLogic.ElapsedSeconds=24;live:Poll('default')
+            assert(#requests==2 and requests[2].command=='AUTO_LOAD')
+        ''')
+
+    def test_confirmation_pauses_presentation_but_not_transport_deadline(self):
+        self.prepare_exit_hold()
+        self.lua.execute('''
+            view.confirmOpen=true;live:Poll('default')
+            _UtilLogic.ElapsedSeconds=12;live:Poll('default')
+            assert(view.RequestPhase=='IDLE' and live.StepPaused and #requests==0)
+            _UtilLogic.ElapsedSeconds=100;live:Poll('default');assert(#requests==0)
+            view.confirmOpen=false;live:Poll('default')
+            assert(#requests==1 and requests[1].command=='AUTO_LOAD')
+        ''')
+
+    def test_exit_timeout_discards_held_step_until_authority_reload_succeeds(self):
+        self.prepare_exit_hold()
+        self.lua.execute('''
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
+            view.confirmOpen=true;live:Poll('default')
+            assert(reply(true,'OK',{liveAuto=true,run={runId='job',version=4,pendingBattleId=''}}))
+            assert(live._T.heldResult~=nil and view.Run.version==3)
+            view.confirmOpen=false;live:RequestExit('default')
+            local exitId=view.PendingRequestId
+            _UtilLogic.ElapsedSeconds=22;live:Poll('default')
+            assert(live.StepPaused and live.RecoveryAt==24 and live._T.heldResult==nil)
+            assert(view.Run.version==3 and #requests==1)
+            assert(not live:HandleResult('default','CancelAuto',{ok=true,clientActionId=exitId}))
+            _UtilLogic.ElapsedSeconds=24;live:Poll('default')
+            assert(#requests==2 and requests[2].command=='AUTO_LOAD')
+            assert(reply(true,'OK',{liveAuto=true,run={runId='job',version=5,pendingBattleId=''}}))
+            assert(not live.StepPaused and view.Run.version==5)
+            _UtilLogic.ElapsedSeconds=26;live:Poll('default')
+            assert(#requests==3 and requests[3].command=='AUTO_STEP')
+        ''')
+
+    def test_exit_timeout_discards_deferred_node_result_before_reload(self):
+        self.prepare_exit_hold()
+        self.prepare_node_presentation()
+        self.lua.execute('''
+            view.Run.pendingBattleId=''
+            assert(live:ApplyLiveResult('default','COMMAND:AUTO_STEP',nodeResult('N01',1)))
+            assert(live.DeferredNodeResult~=nil and #shown==1)
+            live:RequestExit('default');live:Poll('default')
+            _UtilLogic.ElapsedSeconds=22;live:Poll('default')
+            assert(live.StepPaused and live.DeferredNodeResult==nil and live.PresentationPhase=='')
+            assert(not live:GetContext('default').EventRoot.Enable and #shown==1)
+            _UtilLogic.ElapsedSeconds=24;live:Poll('default')
+            assert(#requests==2 and requests[2].command=='AUTO_LOAD' and #shown==1)
+            assert(reply(false,'JOB_NOT_FOUND'))
+            _UtilLogic.ElapsedSeconds=28;live:Poll('default')
+            assert(live.StepPaused and requests[3].command=='AUTO_LOAD')
+        ''')
+
+    def test_rejected_exit_still_applies_the_held_step(self):
+        self.prepare_exit_hold()
+        self.lua.execute('''
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
+            view.confirmOpen=true;live:Poll('default')
+            assert(reply(true,'OK',{liveAuto=true,run={runId='job',version=4,pendingBattleId=''}}))
+            view.confirmOpen=false;live:RequestExit('default')
+            assert(live:HandleResult('default','CancelAuto',{ok=false,code='REFUSED',
+                clientActionId=view.PendingRequestId}))
+            live:Poll('default')
+            assert(view.Run.version==4 and not live.StepPaused and live._T.heldResult==nil)
+            _UtilLogic.ElapsedSeconds=12;live:Poll('default')
+            assert(#requests==2 and requests[2].command=='AUTO_STEP')
+        ''')
+
+    def test_exit_recovery_blocks_replay_completion_and_direct_command_callbacks(self):
+        self.prepare_exit_hold()
+        self.lua.execute('''
+            view.RequestPhase='IDLE';view.PendingRequestId='';view.RequestDeadline=0
+            live:RequestExit('default');live:Poll('default')
+            _UtilLogic.ElapsedSeconds=22;live:Poll('default')
+            live.PlayingBattleId='job:1';live:Resume('default')
+            live:Send('default','AUTO_STEP','');live:Send('default','AUTO_TAKEOVER','')
+            assert(#requests==1 and view.RequestPhase=='IDLE' and live.StepPaused)
+            assert(live.DeferredAcknowledgement=='job:1' and live.DeferredTakeover)
+            _UtilLogic.ElapsedSeconds=24;live:Poll('default')
+            assert(#requests==2 and requests[2].command=='AUTO_LOAD')
+        ''')
+
     def test_request_dispatch_records_real_diagnostic_without_capture_failure(self):
         self.lua.execute('''
             view.RequestPhase='IDLE'
@@ -88,6 +227,31 @@ class LiveReplayUIRegression(unittest.TestCase):
             assert(row.action=='ManualCommand' and row.status=='REQUEST')
             assert(row.detail.subjectKind=='JOB' and row.detail.subjectId=='job')
             assert(row.detail.requestId==view.PendingRequestId)
+        ''')
+
+    def test_completed_boss_recording_starts_at_entrance_tick_without_live_rpc_or_chunk_wait(self):
+        self.h.load_class('CombatReplayDirectorLogic', {'StartReplay', 'OnReplayTick', 'QueueLivePlaybackSpeed'})
+        self.lua.execute('''
+            local director=_CombatReplayDirectorLogic
+            local finished=0;local emitted={}
+            director.StopReplay=function()finished=finished+1 end
+            director.PublishCue=function(_,cue)table.insert(emitted,cue.type)end
+            _GameAudioPresentationLogic={}
+            _CombatInspectionPresenterLogic={Flush=function()end}
+            _ExpeditionPresentationRuleCatalogLogic={GetNumber=function()return 1 end,
+                IsReplaySpeedSupported=function()return true end}
+            _UIPresentationEventBusLogic.Replay=function()end
+            _UserService={LocalPlayer={GetComponent=function()return {}end}}
+            _GameRequestBridgeExplorationLogic.RequestSharedBossReplayReady=function()
+                error('completed recording must not request manual live authority')end
+            local replay={streamMode='LIVE',terminal=true,currentTick=120,stepSeconds=0.05,winner='PARTY',
+                cues={{type='SPAWN',tick=120},{type='DAMAGE',tick=121},{type='END',tick=122}}}
+            director:StartReplay(_HttpService:JSONEncode({replay=replay}))
+            assert(director.CursorTick==120 and director._T.pendingLiveSpeed==nil)
+            finished=0
+            director:OnReplayTick();assert(finished==0 and #emitted==2)
+            director:OnReplayTick();assert(finished==1 and emitted[3]=='END')
+            assert(not director.WaitingForChunk)
         ''')
 
     def test_replay_completion_is_queued_until_takeover_request_finishes(self):
@@ -247,7 +411,7 @@ class LiveReplayUIRegression(unittest.TestCase):
                 table.insert(moved,{a,b})
             end
             _ManualExplorationPresentationCatalogLogic={GetSharedWalkReturnSeconds=function()return 1 end,
-                GetNumber=function()return 1 end}
+                GetSharedMotionTickSeconds=function()return 1/30 end,GetNumber=function()return 1 end}
             _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
             function nodeResult(node,sequence)
                 return {liveAuto=true,run={runId='job',version=4,pendingBattleId='',
@@ -262,7 +426,8 @@ class LiveReplayUIRegression(unittest.TestCase):
         self.lua.execute('''
             local c=live:GetContext('default')
             assert(live:ApplyLiveResult('default','COMMAND:AUTO_STEP',nodeResult('N01',1)))
-            assert(shown[1]=='prompt' and not c.EventContinueButton.Enable and not c.EventPassButton.Enable)
+            -- 2026-10-16: watched answers look available; their taps are withheld by WatchInput.
+            assert(shown[1]=='prompt' and c.EventContinueButton.Enable and c.EventPassButton.Enable)
             _UtilLogic.ElapsedSeconds=11;live:Poll('default');assert(#shown==1 and #requests==0)
             _UtilLogic.ElapsedSeconds=12;live:Poll('default');assert(shown[2]=='result' and #requests==0)
             _UtilLogic.ElapsedSeconds=14.9;live:Poll('default');assert(#requests==0)
@@ -285,6 +450,9 @@ class LiveReplayUIRegression(unittest.TestCase):
             _UtilLogic.ElapsedSeconds=13.2;live:Poll('default');assert(#shown==2 and #routes==0)
             _UtilLogic.ElapsedSeconds=16.3;live:Poll('default')
             assert(#routes==1 and routes[1].action=='SHOW_AUTO_SETTLEMENT')
+            -- The settled ending first offers the shared run-end presentation (escape/rout), same payload.
+            assert(#runEnds==1 and runEnds[1].action=='SHOW_AUTO_SETTLEMENT' and runEnds[1].payload==routes[1].payload)
+            assert(type(runEnds[1].hooks.route)=='function' and type(runEnds[1].hooks.covered)=='function')
         ''')
 
     def test_takeover_during_event_waits_for_presentation(self):
@@ -510,10 +678,59 @@ class LiveReplayUIRegression(unittest.TestCase):
             result.run.version=5;result.replayRewardSummary.version=5;result.takeoverRequested=true
             live:ApplyLiveResult('default','COMMAND:AUTO_TAKEOVER',result)
             assert(#routes==1 and _ManualRewardSummaryHandoffLogic.PendingSummary.version==5)
+            assert(_ManualRewardSummaryHandoffLogic.PendingSummary.autoContinueSeconds==3)
+            -- 2026-10-16: like a manual regular battle, the auto replay returns to the map without the item popup.
             assert(_ManualRewardSummaryHandoffLogic:PresentStaged())
-            assert(#routes==2 and routes[2].action=='OPEN_REWARD_SUMMARY')
-            local checked=_RewardSummaryUILogic:DecodeAndValidate(routes[2].payload)
-            assert(checked.ok and checked.summary.autoContinueSeconds==3 and checked.summary.version==5)
+            assert(#routes==2 and routes[2].action=='RESUME_MANUAL')
+            assert(_ManualRewardSummaryHandoffLogic.PendingSummary==nil)
+        ''')
+
+    def test_monster_battle_shows_marked_find_popup_and_manual_intro_before_replay(self):
+        # 2026-10-16: auto follows the manual flow; the find popup's 싸운다 is marked, then the intro covers it.
+        self.prepare_node_presentation()
+        self.lua.execute('''
+            local c=live:GetContext('default');monsterChoiceAvailable=true;local closed=0
+            local function button(text)
+                local label={Text=text,FontColor={r=1,g=1,b=1,a=1},GetLocalizedText=function(self)return self.Text end}
+                return {Enable=false,Entity={Enable=true,EnabledInHierarchy=true,TextGUIRendererComponent=label}}
+            end
+            local yes,no=button('Fight'),button('Leave');local root={Enable=true}
+            c.GetNodeFunctionChoiceYesButton=function()return yes end
+            c.GetNodeFunctionChoiceNoButton=function()return no end
+            c.GetNodeFunctionChoiceRoot=function()return root end
+            c.SetNodeFunctionChoiceOpen=function(v)if not v then closed=closed+1 end end
+            c.ResetTransientPresentation=function()end
+            local result=nodeResult('N01',1);result.nodePresentation=nil
+            result.run.pendingBattleId='job:2';result.replay={winner='PARTY',presentationKind='MONSTER'};result.replayNodeId='N01'
+            live:ApplyLiveResult('default','COMMAND:AUTO_STEP',result)
+            assert(live.PresentationPhase=='BATTLE_APPROACH' and #routes==0 and #intros==0 and monsterChoices==1)
+            assert(yes.Entity.TextGUIRendererComponent.Text=='✓ Fight' and motions[1]=='PRESS')
+            assert(no.Entity.TextGUIRendererComponent.FontColor.a<1 and #requests==0)
+            _UtilLogic.ElapsedSeconds=11.4;live:Poll('default');assert(#routes==0)
+            _UtilLogic.ElapsedSeconds=11.5;live:Poll('default')
+            assert(#intros==1 and intros[1].source=='MONSTER' and monsterChoices==1)
+            assert(#routes==1 and routes[1].action=='START_MANUAL_REPLAY' and live.PlayingBattleId=='job:2')
+            assert(yes.Entity.TextGUIRendererComponent.Text=='✓ Fight','mark stays under the intro')
+            assert(intros[1].hooks.pending())
+            intros[1].hooks.covered()
+            assert(not root.Enable and closed==1 and not c.ScreenRoot.Enable)
+            assert(yes.Entity.TextGUIRendererComponent.Text=='Fight' and no.Entity.TextGUIRendererComponent.FontColor.a==1)
+            live:ApplyLiveResult('default','COMMAND:AUTO_LOAD',result)
+            assert(#routes==1 and monsterChoices==1 and #intros==1)
+        ''')
+
+    def test_boss_and_rival_battles_skip_the_find_popup(self):
+        self.prepare_node_presentation()
+        self.lua.execute('''
+            monsterChoiceAvailable=true
+            local result=nodeResult('N01',1);result.nodePresentation=nil
+            result.run.pendingBattleId='job:3';result.replay={winner='PARTY',presentationKind='BOSS'};result.replayNodeId='N01'
+            live:ApplyLiveResult('default','COMMAND:AUTO_STEP',result)
+            assert(monsterChoices==0 and #intros==0 and routes[1].action=='START_MANUAL_REPLAY')
+            live.PlayingBattleId=''
+            result.run.pendingBattleId='job:4';result.replay={winner='PARTY',presentationKind='RIVAL'}
+            live:ApplyLiveResult('default','COMMAND:AUTO_STEP',result)
+            assert(monsterChoices==0 and #intros==1 and intros[1].source=='RIVAL_ATTACK' and #routes==2)
         ''')
 
     def test_gathering_continuation_uses_shared_site_transition_without_repeating_trap(self):
@@ -545,13 +762,13 @@ class LiveReplayUIRegression(unittest.TestCase):
 class LiveAutoSharedInputBoundary(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.h=create_harness();cls.lua=cls.h.lua
+        cls.h=create_harness();cls.lua=cls.h.lua;cls.lua.execute('_ExplorationResourceDeltaPresenterLogic = _ExplorationResourceDeltaPresenterLogic or {RebaseClock=function() end, ObserveClock=function() end, Observe=function() end, ResetSession=function() end}; _LiveAutoExplorationHandoffLogic = _LiveAutoExplorationHandoffLogic or {HasLiveJob=function() return false end, WatchInput=function() end, ShowWatchedChoice=function() end, IsPresentationHeld=function() return false end}')
         cls.h.load_class('ManualExplorationUILogic', {'SendCommand','ChooseSquadEncounter','SetEncounterChoiceButtonsVisible'})
         cls.h.load_class('LiveAutoExplorationHandoffLogic', {'HasLiveJob'})
 
     def setUp(self):
         self.lua.execute('''
-            _LiveAutoExplorationUILogic={JobId='job'}
+            _LiveAutoExplorationUILogic={JobId='job', WatchInput=function() end, IsExitRequested=function() return false end}
             _LaunchFeatureGateLogic={IsMakerOnlyVisible=function()return true end}
             manual=_ManualExplorationUILogic
             manual.EncounterAttackButton={Enable=true,Entity={Enable=true}}
@@ -564,7 +781,7 @@ class LiveAutoSharedInputBoundary(unittest.TestCase):
         self.lua.execute('''
             manual:SetEncounterChoiceButtonsVisible(true,true)
             for _,b in ipairs({manual.EncounterAttackButton,manual.EncounterCooperateButton,manual.EncounterRetreatButton})do
-                assert(b.Entity.Enable and not b.Enable)
+                assert(b.Entity.Enable and b.Enable)  -- available look while watched (2026-10-16)
             end
             _LiveAutoExplorationUILogic.JobId=''
             manual:SetEncounterChoiceButtonsVisible(true,false)

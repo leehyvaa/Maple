@@ -7,13 +7,13 @@ script ManualExplorationArrowPresenterLogic extends Logic
 		-- left card); the shared brass frame, rivets and header rules stay hidden through the result screen.
 		self:RestoreLayout()
 		self._T.saved = {}
-		local timing = _ManualExplorationMiniGameTimingLogic
+		local view = _ManualExplorationMiniGameMotionLogic
 		-- name, x, y, width, height, font size (nil keeps the font)
 		for _, row in ipairs({ { "GameTitle", -700, 190, 360, 110, 32 }, { "Instruction", 700, 130, 340, 230, 22 },
 			{ "FeedbackText", 700, -80, 360, 60, 26 }, { "InputHint", 700, -220, 340, 110, 20 },
 			{ "ScoreText", -700, 30, 360, 64, 30 }, { "RoundText", -700, -70, 360, 64, 30 },
 			{ "ProgressTrack", -700, -170, 320, 12, nil } }) do
-			local part = timing:FindPart(row[1])
+			local part = view:FindPart(row[1])
 			if isvalid(part) then
 				self:Remember(part)
 				local transform, label = part.UITransformComponent, part.TextGUIRendererComponent
@@ -27,7 +27,7 @@ script ManualExplorationArrowPresenterLogic extends Logic
 		local hidden = 0
 		for _, name in ipairs({ "OuterFrame", "InnerFrame", "WellEdge", "GameWell", "Rivet1", "Rivet2", "Rivet3", "Rivet4",
 			"HeaderRule", "HeaderRuleRight", "HeaderGem", "HeaderPlate", "Eyebrow", "ArrowPanel/Decor" }) do
-			local part = timing:FindPart(name)
+			local part = view:FindPart(name)
 			if isvalid(part) then
 				self:Remember(part)
 				if part.Enable then hidden += 1 end
@@ -37,7 +37,7 @@ script ManualExplorationArrowPresenterLogic extends Logic
 		self:ApplyField()
 		self:Prepare()
 		self:ApplyRepresentativeAvatar()
-		local arrow = timing:FindPart("ArrowPanel/Arrow1")
+		local arrow = view:FindPart("ArrowPanel/Arrow1")
 		log("[VRF] ARROW_UI_READY layout=scaled_field arena=848x848 uiScale=2 arrowScale="
 			.. tostring(isvalid(arrow) and arrow.UITransformComponent.UIScale.x or -1) .. " hiddenChrome=" .. tostring(hidden)
 			.. " controls=arrows_wasd_drag")
@@ -46,8 +46,8 @@ script ManualExplorationArrowPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyField()
 		-- Enlarges the square field, opens the whole screen for dragging and shows the side cards.
-		local timing = _ManualExplorationMiniGameTimingLogic
-		local panel = timing:FindPart("ArrowPanel")
+		local view = _ManualExplorationMiniGameMotionLogic
+		local panel = view:FindPart("ArrowPanel")
 		if isvalid(panel) then
 			self:Remember(panel)
 			panel.UITransformComponent.anchoredPosition = Vector2(0, -36)
@@ -61,8 +61,7 @@ script ManualExplorationArrowPresenterLogic extends Logic
 				end
 			end
 		end
-		local ctx = timing:GetContext()
-		local popup = ctx ~= nil and ctx.MiniGamePopup or nil
+		local popup = view:FindPart("")
 		if isvalid(popup) then
 			-- The popup root is also the drag surface; full screen keeps the scaled field's edges touchable.
 			self:Remember(popup)
@@ -73,7 +72,7 @@ script ManualExplorationArrowPresenterLogic extends Logic
 				renderer.Color = Color(tint.r, tint.g, tint.b, 0)
 			end
 		end
-		local hud = timing:FindPart("ArrowHud")
+		local hud = view:FindPart("ArrowHud")
 		if isvalid(hud) then
 			self:Remember(hud)
 			hud.Enable = true
@@ -100,7 +99,7 @@ script ManualExplorationArrowPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyRepresentativeAvatar()
 		-- Each round resolves the logged-in account's representative avatar, including its full costume.
-		local avatar = _ManualExplorationMiniGameTimingLogic:FindPart("ArrowPanel/Player/Avatar")
+		local avatar = _ManualExplorationMiniGameMotionLogic:FindPart("ArrowPanel/Player/Avatar")
 		local player = _UserService.LocalPlayer
 		if not isvalid(avatar) or not isvalid(player) then return end
 		local costume = avatar.CostumeManagerComponent
@@ -115,7 +114,7 @@ script ManualExplorationArrowPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Prepare()
 		-- Rasterizes the authored forest, arrows and hit feedback once per UI session.
-		local root = _ManualExplorationMiniGameTimingLogic:FindPart("ArrowPanel")
+		local root = _ManualExplorationMiniGameMotionLogic:FindPart("ArrowPanel")
 		if not isvalid(root) or self._T.ready == root then return end
 		local renderers = root:GetChildComponentsByTypeName("MOD.Core.PixelGUIRendererComponent", true)
 		local cache = {}
@@ -127,7 +126,7 @@ script ManualExplorationArrowPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Cancel()
 		-- Stops visible flight/warning feedback on every exit path; the layout stays for the result screen.
-		local root = _ManualExplorationMiniGameTimingLogic:FindPart("ArrowPanel")
+		local root = _ManualExplorationMiniGameMotionLogic:FindPart("ArrowPanel")
 		if not isvalid(root) then return end
 		for _, child in ipairs(root.Children:ToTable()) do
 			if string.match(child.Name, "^Arrow%d+$") or string.match(child.Name, "^Telegraph%d+$") or child.Name == "HitFlash" then

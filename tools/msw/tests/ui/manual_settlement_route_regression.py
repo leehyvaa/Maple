@@ -36,6 +36,11 @@ class ManualSettlementRoute(unittest.TestCase):
             handlers={};coordinator=_UIScreenCoordinatorLogic
             coordinator:SupportRegisterReplayActionHandlers(coordinator,handlers)
             coordinator.RecoverRewardSummaryFailure=function()recovery=(recovery or 0)+1 end
+            _UIScreenRegistryLogic=_UIScreenRegistryLogic or {ResolveModalRootPath=function(_,name) return name end}
+            _UITransitionStatusLogic=_UITransitionStatusLogic or {IsIdle=function() return true end}
+            _UITransitionStatusLogic.SetRevealHold=_UITransitionStatusLogic.SetRevealHold or function() end
+            _UITransitionStatusLogic.IsRevealHeld=_UITransitionStatusLogic.IsRevealHeld or function() return false end
+            _UIScreenStateLogic.SetEnabled=_UIScreenStateLogic.SetEnabled or function() end
             _UIScreenStateLogic.OpenExclusive=function(_,owner)table.insert(owners,owner)end
             _UIScreenStateLogic.ForceBase=function()error('old base RESULT route')end
             _UIScreenStateLogic.Navigate=function(_,action,payload)
@@ -65,9 +70,9 @@ class ManualSettlementRoute(unittest.TestCase):
             assert(not v.ConfirmButton.Enable and v.CurrentSummary==nil and rewardSounds==0)
             reply(true,{gold=0,items={},walletRewards={}})
             assert(v.PresentationMode=='FINAL_SETTLEMENT' and #v.CurrentSummary.rows==0)
-            assert(v.SubtitleText.Text:find('식량 부족',1,true) and v.SubtitleText.Text:find('실패',1,true))
-            assert(v.TitleText.Text=='탐험 결과 리포트')
-            assert(v.SubtitleText.FontColor.r>v.SubtitleText.FontColor.g*4 and v.SubtitleText.FontColor.a==1)
+            -- 2026-10-16: the headline names the ending; the small result line and the guidance line are gone.
+            assert(v.TitleText.Text:find('식량 부족',1,true), v.TitleText.Text)
+            assert(v.SubtitleText.Text=='')
             v:Confirm();advance(.2);v:Confirm()
             assert(growth==1 and #acquired==0 and #requests==1)
         ''')
@@ -79,9 +84,8 @@ class ManualSettlementRoute(unittest.TestCase):
                 reply(true,{gold=10,items={{kind='MATERIAL',templateId='ore',quantity=2}},walletRewards={low_ore=3}})
                 assert(v.PresentationMode=='FINAL_SETTLEMENT' and #v.CurrentSummary.rows==2)
                 assert(v.CurrentSummary.rows[2].quantity==2)
-                local color=v.SubtitleText.FontColor
-                if outcome=='FAILED' then assert(color.r>color.g*4)
-                else assert(color.b>color.r and color.a==1) end
+                -- The ending is in the headline now; no red result line under it (2026-10-16).
+                assert(v.SubtitleText.Text=='' and v.TitleText.Text~='')
             end
         ''')
 

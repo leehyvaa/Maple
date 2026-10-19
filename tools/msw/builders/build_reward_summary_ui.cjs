@@ -100,21 +100,8 @@ b.empty("ScreenRoot/SettlementFxRoot", {
 b.sprite("ScreenRoot/SettlementFxRoot/FloatingCoinTemplate", {
   rect_size: [40, 40], image_ruid: "b52e57c7de6948e89ba291abb678aca6", color: "#FFFFFF", alpha: 1, enable: false, raycast: false,
 });
-b.sprite("ScreenRoot/SettlementFxRoot/FlyingCoinTemplate", {
-  rect_size: [36, 36], image_ruid: "b52e57c7de6948e89ba291abb678aca6", color: "#FFFFFF", alpha: 1, enable: false, raycast: false,
-});
-
-b.panel("ScreenRoot/SettlementHudProxy", {
-  anchor: "top-right", pos: [-260, -30], pivot: [1, 1], rect_size: [360, 54],
-  color: "#071321", alpha: 0.85, raycast: false, enable: false,
-});
-b.sprite("ScreenRoot/SettlementHudProxy/GoldIcon", {
-  anchor: "middle-left", pos: [12, 0], pivot: [0, 0.5], rect_size: [36, 36],
-  image_ruid: "b52e57c7de6948e89ba291abb678aca6", color: "#FFFFFF", alpha: 1, raycast: false, enable: true,
-});
-text("ScreenRoot/SettlementHudProxy/GoldText", "", {
-  anchor: "middle-left", pos: [56, 0], pivot: [0, 0.5], rect_size: [290, 44], size: 20, bold: true, color: "#FFFFFF",
-});
+// 2026-10-15: the top-right wallet stand-in (SettlementHudProxy) and the coins flying into it were removed;
+// the receipt's own SettlementMesoPanel is the only meso readout.
 
 // Screen transitions cross-fade this root, including every child renderer.
 b.upsertComponent("ScreenRoot", "MOD.Core.CanvasGroupComponent", {
@@ -141,9 +128,6 @@ b.write(OUTPUT, {
     SettlementMesoAmount: "ScreenRoot/Window/SettlementMesoPanel/Amount",
     SettlementFxRoot: "ScreenRoot/SettlementFxRoot",
     FloatingCoinTemplate: "ScreenRoot/SettlementFxRoot/FloatingCoinTemplate",
-    FlyingCoinTemplate: "ScreenRoot/SettlementFxRoot/FlyingCoinTemplate",
-    SettlementHudProxy: "ScreenRoot/SettlementHudProxy",
-    SettlementHudGoldText: "ScreenRoot/SettlementHudProxy/GoldText",
   }},
 });
 console.log(JSON.stringify({ output: OUTPUT, entities: b.listEntities().length, groupOrder: 55 }));

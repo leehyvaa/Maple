@@ -278,6 +278,30 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SupportReleaseSelectedInstructor(string sessionKey)
+		-- Confirms, then permanently releases the selected instructor (no reward; an assignment is cleared too).
+		local context = self:GetContext(sessionKey)
+		if context == nil or context.GetBridge() == nil or context.GetSelectedInstructorId() == "" then return end
+		if self:SupportRetryInstructorRequest(sessionKey) then return end
+		local instructorId = context.GetSelectedInstructorId()
+		local instructor = _ExpeditionMaintenanceRosterPolicyLogic:FindInstructor(context.GetSnapshot(), instructorId)
+		if instructor == nil then return end
+		local screen = _UIScreenStateLogic.CurrentScreen
+		local message = _PresentationCopyCatalogLogic:FormatLegacy(
+			_PresentationCopyCatalogLogic:Text("ui.maintenance.instructor.release_confirm"),
+			{ _ExpeditionMaintenanceRosterPolicyLogic:InstructorDisplayName(instructor, 1) })
+		_NoticePopupLogic:ShowNotice({ message = message, reason = "MAINTENANCE_INSTRUCTOR_RELEASE_CONFIRM",
+			dedupKey = "instructor-release:" .. instructorId,
+			onConfirm = function()
+				-- The confirmation belongs to the instructor and screen it was opened for.
+				if _UIScreenStateLogic.CurrentScreen ~= screen or context.GetSelectedInstructorId() ~= instructorId
+					or context.GetTemp().instructorRequest ~= nil then return end
+				self:SupportBeginInstructorRequest(sessionKey, "ReleaseLifecycleInstructor", "", "")
+			end,
+			onCancel = function() end })
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportBeginInstructorRequest(string sessionKey, string operation, string characterId, string tendency)
 		-- Each visit has at most one instructor mutation, shared by gallery and member picker.
 		local context = self:GetContext(sessionKey)
@@ -315,7 +339,8 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		pending.retryReady = false
 		pending.remaining = _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS
 		context.StatusText.Text = _PresentationCopyCatalogLogic:Text(pending.operation == "InstructorTendency"
-			and "ui.character.017" or (pending.operation == "AssignLifecycleInstructor" and "ui.maintenance.201" or "ui.maintenance.202"))
+			and "ui.character.017" or (pending.operation == "AssignLifecycleInstructor" and "ui.maintenance.201"
+			or (pending.operation == "ReleaseLifecycleInstructor" and "ui.maintenance.instructor.release_pending" or "ui.maintenance.202")))
 		context.RefreshInstructorRequest(false)
 		if pending.awaitingSnapshot then
 			temp.maintenanceNeedsReload = false
@@ -332,6 +357,8 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 				pending.instructorId, pending.characterId, pending.requestId)
 		elseif pending.operation == "UnassignLifecycleInstructor" then
 			_GameRequestBridgeFacilityLogic:RequestUnassignLifecycleInstructor(context.GetBridge(), pending.characterId, pending.requestId)
+		elseif pending.operation == "ReleaseLifecycleInstructor" then
+			_GameRequestBridgeFacilityLogic:RequestReleaseLifecycleInstructor(context.GetBridge(), pending.instructorId, pending.requestId)
 		else
 			_GameRequestBridgeCharacterLogic:RequestCharacterMetaInstructorTendency(context.GetBridge(),
 				pending.instructorId, pending.tendency, pending.requestId)
@@ -372,7 +399,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	method boolean SupportHandleInstructorResult(string sessionKey, string operation, table envelope)
 		-- Consume only this visit's reply; neither another instructor nor a stale screen owns it.
 		if operation ~= "AssignLifecycleInstructor" and operation ~= "UnassignLifecycleInstructor"
-			and operation ~= "InstructorTendency" then return false end
+			and operation ~= "ReleaseLifecycleInstructor" and operation ~= "InstructorTendency" then return false end
 		local context = self:GetContext(sessionKey)
 		if context == nil then return true end
 		local temp = context.GetTemp()
@@ -417,7 +444,10 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		local instructor = type(instructors) == "table" and instructors[pending.instructorId] or nil
 		local assigned = type(instructor) == "table" and (instructor.assignedCharacterId or "") or nil
 		local expected = operation == "AssignLifecycleInstructor" and pending.characterId or ""
-		if assigned ~= expected then
+		-- A release is confirmed only by a readable instructor map that no longer holds the id.
+		local confirmed = operation == "ReleaseLifecycleInstructor" and type(instructors) == "table" and instructor == nil
+			or operation ~= "ReleaseLifecycleInstructor" and assigned == expected
+		if not confirmed then
 			-- An unreadable ACK does not establish assignment state; retain the original request for recheck.
 			pending.retryReady = true
 			context.TrackMutation(operation, requestId)
@@ -426,6 +456,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		end
 		temp.instructorRequest = nil
 		context.SetSnapshot(payload)
+		if operation == "ReleaseLifecycleInstructor" then context.SetSelectedInstructorId("") end
 		context.RefreshDynamicSelections()
 		context.RefreshInstructorRequest(true)
 		log("[VRF] INSTRUCTOR_ASSIGNMENT_CONFIRMED operation=" .. operation .. " instructor=" .. pending.instructorId)
@@ -453,14 +484,31 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		local character = context ~= nil and context.FindCharacter() or nil
 		if character == nil then return end
 		local snapshot = context.GetSnapshot()
-		context.ScreenRoot.Enable = false
 		local retirementJob = nil
 		for _, job in pairs(snapshot ~= nil and snapshot.lifecycle ~= nil and snapshot.lifecycle.jobs or {}) do
 			if type(job) == "table" and job.kind == "RETIRE" and job.characterId == character.characterId
 				and (job.state == "READY" or job.state == "RUNNING") then retirementJob = job; break end
 		end
+		-- A started retirement can always be finished; a new one needs the promotion's level cap and a free
+		-- instructor seat (the server re-checks both).
+		local requiredLevel = _ExpeditionMaintenanceRosterPolicyLogic:RetirementRequiredLevel(snapshot, character)
+		if retirementJob == nil and requiredLevel > 0 and (character.level or 1) < requiredLevel then
+			_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:FormatLegacy(
+				_PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.retire_level_required"),
+				{ tostring(requiredLevel) }), "MAINTENANCE_RETIRE_LEVEL_REQUIRED")
+			return
+		end
+		local seats = _ExpeditionMaintenanceRosterPolicyLogic:InstructorSeats(snapshot)
+		if retirementJob == nil and seats.capacity > 0 and seats.used >= seats.capacity then
+			_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:FormatLegacy(
+				_PresentationCopyCatalogLogic:Text("ui.maintenance.instructor.capacity_full"),
+				{ tostring(seats.used), tostring(seats.capacity) }), "MAINTENANCE_INSTRUCTOR_CAPACITY_FULL")
+			return
+		end
+		context.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_RETIREMENT", _HttpService:JSONEncode({
-			character = character, skillRules = snapshot ~= nil and snapshot.skillRules or nil, retirementJob = retirementJob }))
+			character = character, skillRules = snapshot ~= nil and snapshot.skillRules or nil, retirementJob = retirementJob,
+			requiredLevel = requiredLevel }))
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportOpenReleaseQuote(string sessionKey)
@@ -685,14 +733,30 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	method boolean SupportHandleCharacterActionResult(string sessionKey, string operation, table envelope)
 		local watched = operation == "StartLifecycleJob" or operation == "ClaimLifecycleJob" or operation == "AcceleratePromotion"
 			or operation == "AssignLifecycleInstructor" or operation == "UnassignLifecycleInstructor"
+			or operation == "ReleaseLifecycleInstructor"
 			or operation == "MarketReleaseQuote" or operation == "ReleaseCharacter"
 		if not watched then return false end
 		local context = self:GetContext(sessionKey)
 		if context == nil then return true end
 		local temp = context.GetTemp()
+		local pendingAction = (operation == "AcceleratePromotion" or operation == "StartLifecycleJob")
+			and context.GetPendingCharacterAction() or ""
 		if envelope.ok ~= true then
 			if _RandomConsumablePresentationLogic:NotifyFailure(envelope.code, context.GetSnapshot()) then
+				if operation == "AcceleratePromotion" and pendingAction == "ACCELERATE_WAIT" then
+					context.SetPendingCharacterAction("")
+					context.Render()
+				end
 				context.StatusText.Text = ""
+				return true
+			end
+			if operation == "AcceleratePromotion" and pendingAction == "ACCELERATE_WAIT" then
+				-- StatusText is hidden on the member window, so a refused instant completion is told in a notice
+				-- and its button is released instead of waiting forever.
+				context.SetPendingCharacterAction("")
+				context.Render()
+				context.StatusText.Text = ""
+				_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code), "MAINTENANCE_PROMOTION_INSTANT_FAILED")
 				return true
 			end
 			if operation == "MarketReleaseQuote" then
@@ -714,7 +778,8 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 					return true
 				end
 			end
-			if operation == "AssignLifecycleInstructor" or operation == "UnassignLifecycleInstructor" then
+			if operation == "AssignLifecycleInstructor" or operation == "UnassignLifecycleInstructor"
+				or operation == "ReleaseLifecycleInstructor" then
 				context.Render()
 			end
 			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code)
@@ -723,9 +788,14 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 		if payload == nil then
 			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. "INVALID_PAYLOAD"
+			if operation == "AcceleratePromotion" and pendingAction == "ACCELERATE_WAIT" then
+				context.SetPendingCharacterAction("")
+				context.Render()
+			end
 			if operation == "MarketReleaseQuote" then context.ReleaseConfirmButton.Entity.Enable = true end
-			if operation == "AssignLifecycleInstructor" or operation == "UnassignLifecycleInstructor" then
-				-- Both instructor actions disable their button before the request leaves the client.
+			if operation == "AssignLifecycleInstructor" or operation == "UnassignLifecycleInstructor"
+				or operation == "ReleaseLifecycleInstructor" then
+				-- Every instructor action disables its button before the request leaves the client.
 				-- A malformed success payload still has to restore the affordance from the last valid
 				-- snapshot; otherwise the tab remains permanently locked until it is reopened.
 				context.Render()
@@ -760,6 +830,10 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			if _ExpeditionMaintenanceActionControllerLogic:TryAutoClaimPromotion(sessionKey, operation) then return true end
 			context.SetPendingCharacterAction("")
 			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.004")
+			-- StatusText is hidden on the member window, so a started promotion tells the player it takes time.
+			if operation == "StartLifecycleJob" and pendingAction == "START_WAIT" then
+				_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.maintenance.promotion.started"), "MAINTENANCE_PROMOTION_STARTED")
+			end
 		end
 		return true
 	end

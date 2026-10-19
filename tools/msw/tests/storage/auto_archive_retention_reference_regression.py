@@ -170,6 +170,55 @@ class AutoArchiveRetentionReferenceRegression(unittest.TestCase):
             assert(archiveReads==0 and archiveDeletes==0 and chunkDeletes==0)
         ''')
 
+    def test_expired_current_job_keeps_identity_through_codec_and_header_reload(self):
+        self.h.load_class('PendingJobSupportLogic', {'SupportBuildEphemeralAutoHeader', 'SupportValidateEphemeralAutoHeader'})
+        self.h.load_class('PendingJobComponent', {'ValidatePayload'})
+        self.h.load_class('FacilityStatePolicyLogic', {'GetValidationCode'})
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv').open(
+                encoding='utf-8-sig', newline='') as stream:
+            descriptor = next(row for row in csv.DictReader(stream) if row['domainKey'] == 'PendingJobs')
+        descriptor['schemaVersion'] = int(descriptor['schemaVersion'])
+        self.lua.globals().pendingDescriptor = self.lua.table_from(descriptor)
+        self.lua.execute('''
+            _ExplorationRuleCatalogLogic={GetInteger=function(_,key)
+                assert(key=='MANUAL_RUN_SQUAD_MEMBER_COUNT');return 3 end}
+            local original=copy(retentionJob)
+            original.snapshot={squadId='S01',memberIds={'old-c1','old-c2','old-c3'}}
+            original.result.report={summary={outcomeCode='SUCCESS',bossDefeated=true}}
+            local job=_PendingJobSupportLogic:SupportBuildEphemeralAutoHeader(original)
+            assert(_PendingJobSupportLogic:SupportValidateEphemeralAutoHeader(job))
+            local data=copy(retentionData)
+            data.jobs['AUTO:S01']=job
+            data.jobs['SCOUT:other']={jobType='SCOUTING',state='RUNNING',jobId='other-work'}
+            pending:MarkAppliedOperation(data,'original-dispatch')
+            local report=_HttpService:JSONEncode(job.result)
+            local function saveReload(value)
+                local raw=_HttpService:JSONEncode(value)
+                local encoded=_PersistencePayloadCodecLogic:EncodePayload(raw,pendingDescriptor)
+                assert(encoded.ok, tostring(encoded.code))
+                local decoded=_PersistencePayloadCodecLogic:DecodePayload(encoded.storedJson,pendingDescriptor)
+                assert(decoded.ok, tostring(decoded.code))
+                pending:RestorePayload(decoded.logicalJson)
+                assert(pending:ValidatePayload(), 'retention cleanup invalidated the saved auto header')
+                return pending:CreateWorkingCopy()
+            end
+            data=saveReload(data)
+            assert(_AutoSnapshotRetentionLogic:SaveArchive(owner,archive).ok)
+            local cleanup=_AutoSnapshotRetentionLogic:Cleanup(owner,data,archive.purgeAtUtcMs)
+            assert(cleanup.changed and cleanup.purgedCount==1 and cleanup.failedDeleteCount==0)
+            data=saveReload(data)
+            job=data.jobs['AUTO:S01']
+            assert(job.snapshot.purged and not job.snapshotRetained)
+            assert(job.snapshot.squadId=='S01' and table.concat(job.snapshot.memberIds,',')=='old-c1,old-c2,old-c3')
+            assert(_HttpService:JSONEncode(job.result)==report)
+            assert(data.jobs['SCOUT:other'].jobId=='other-work' and data.jobs['SCOUT:other'].state=='RUNNING')
+            assert(pending:HasAppliedOperation(data,'original-dispatch'))
+            assert(_AutoSnapshotRetentionLogic:LoadArchive(owner,archive.storageKey)==nil)
+            local deletes=archiveDeletes
+            assert(not _AutoSnapshotRetentionLogic:Cleanup(owner,data,archive.purgeAtUtcMs+1).changed)
+            assert(archiveDeletes==deletes and pending:ValidatePayload())
+        ''')
+
     def test_direct_and_chunked_original_bodies_survive_until_the_exact_deadline(self):
         for chunked in (False, True):
             with self.subTest(chunked=chunked):

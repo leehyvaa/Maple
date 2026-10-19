@@ -143,15 +143,21 @@ script UIProgressiveFillLogic extends Logic
 			job.order = order
 			return
 		end
-		local list = job.filled and state.reveals or state.jobs
-		for i, queued in ipairs(list) do
-			if queued == job then
-				table.remove(list, i)
-				break
+		-- Re-seat the card in whichever queue holds it now; a fill between staging and ordering may have
+		-- moved it, and inserting into the other queue would load and reveal it twice.
+		local list = nil
+		for _, candidate in ipairs({ state.jobs, state.reveals }) do
+			for i, queued in ipairs(candidate) do
+				if queued == job then
+					table.remove(candidate, i)
+					list = candidate
+					break
+				end
 			end
+			if list ~= nil then break end
 		end
 		job.order = order
-		self:InsertOrdered(list, job)
+		if list ~= nil then self:InsertOrdered(list, job) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -443,6 +449,10 @@ script UIProgressiveFillLogic extends Logic
 		end
 		if state.owner == "MANAGEMENT_GALLERY" then
 			log("[VRF] MAINT_GALLERY_REVEAL order=" .. tostring(job.order))
+		end
+		if state.owner == "SHOP" then
+			log("[VRF] SHOP_REVEAL order=" .. tostring(job.order)
+				.. " after=" .. tostring(_UtilLogic.ElapsedSeconds - state.openedAt))
 		end
 		state.byKey[job.key] = nil
 		state.filledKeys[job.key] = true

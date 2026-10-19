@@ -38,6 +38,14 @@ console.log(JSON.stringify(b.listEntities().map(e=>({name:e.name,path:e.path,ena
         ImageType={Simple=0}
         function DataRef(ruid) return {DataId=ruid} end
         _UILogic={SetSiblingIndex=function(_,transform,index) transform.siblingIndex=index end}
+        function Vector3(x,y,z) return {x=x,y=y,z=z} end
+        -- Physical screen in activity-root space; CoverScreen is the shared viewport port.
+        screen={w=1920,h=1080,cx=0,cy=0}
+        _UIViewportLayoutLogic={ViewportKey='1920x1080',CoverScreen=function(_,target,bleed)
+            local t=target.UITransformComponent
+            t.RectSize=Vector2(screen.w+bleed,screen.h+bleed)
+            t.anchoredPosition=Vector2(screen.cx,screen.cy)
+        end}
         entities={}
         for _,node in ipairs(uiNodes) do
             local e={Name=node.name,Enable=node.enable,children={},
@@ -85,7 +93,7 @@ console.log(JSON.stringify(b.listEntities().map(e=>({name:e.name,path:e.path,ena
             GetSharedMotionTickSeconds=function() return .1 end}
         ''')
         self.h.load_class('ManualExplorationMapPresenterLogic', {
-            'ApplyActivityLandscape', 'AlignActivityGround', 'PrepareActivityLandscape'})
+            'ApplyActivityLandscape', 'FitActivityLandscape', 'RefitActivityLandscape', 'PrepareActivityLandscape'})
 
     def test_gathering_entry_replaces_stale_scene_from_active_run(self):
         self.h.load_class('ManualExplorationActivityPresenterLogic', {'ApplyGatheringSceneStart'})
@@ -304,11 +312,60 @@ console.log(JSON.stringify(b.listEntities().map(e=>({name:e.name,path:e.path,ena
         _ManualExplorationMiniGameControllerLogic={ClearPracticeCompletionHandler=function() end,
             SetPracticeCompletionHandler=function() end,OpenMiniGame=function() end}
         _ManualExplorationMapPresenterLogic:ApplyActivityLandscape(scene,'LAVA',false)
-        _ManualExplorationMapPresenterLogic:AlignActivityGround(activityRoot,-120)
+        _ManualExplorationMapPresenterLogic:FitActivityLandscape(activityRoot,-120)
         p:StartPractice()
         assertScene(scene,'RUINS',-310)
         p:StopPractice()
         assertScene(scene,'LAVA',-120)
+        ''')
+
+    def test_scene_covers_wider_narrower_and_notched_screens_without_squeezing(self):
+        # 2026-10-15: a 1920-wide mask left bare side bands on screens wider than 16:9 (windowed PC, ultrawide).
+        self.lua.execute('''
+        local p=_ManualExplorationMapPresenterLogic
+        local function check(w,h,cx,cy,expected,baseline)
+            screen={w=w,h=h,cx=cx,cy=cy}
+            p:PrepareActivityLandscape(activityRoot,'DUN_MID_RUINS',baseline)
+            local mask=scene.UITransformComponent
+            assert(mask.RectSize.x==w and mask.RectSize.y==h,'mask must cover the screen '..w..'x'..h)
+            assert(part('ActivityRoot/Shade').UITransformComponent.RectSize.x==w,'shade must cover the screen')
+            for _,variant in ipairs(scene.Children:ToTable()) do
+                local t=variant.UITransformComponent
+                assert(math.abs(t.UIScale.x-expected)<1e-6 and t.UIScale.x==t.UIScale.y,
+                    variant.Name..' scale '..tostring(t.UIScale.x)..' expected uniform '..expected)
+                assert(t.RectSize.x*t.UIScale.x>=w-1e-6 and t.RectSize.y*t.UIScale.y>=h-1e-6,'art leaves a bare band')
+                local ground=variant:GetChildByName('Ground').UITransformComponent
+                local feet=cy+t.anchoredPosition.y+ground.anchoredPosition.y*t.UIScale.y
+                assert(math.abs(feet-baseline)<1e-6,'platform '..feet..' misses actor feet '..baseline)
+            end
+        end
+        check(1920,1080,0,0,1,-310)                 -- 16:9 keeps the authored stage
+        check(2087,1080,0,0,2087/1920,-310)         -- windowed PC wider than 16:9
+        check(2560,1080,0,0,2560/1920,-250)         -- 21:9 ultrawide
+        check(1440,1080,0,0,1,-310)                 -- narrower: crop the sides, no shrink
+        check(1920,1440,0,0,1440/1080,-310)         -- 4:3 tablet with a taller canvas
+        check(2338,1080,-40,0,2338/1920,-310)       -- phone: mask reaches the notch band off-center
+        ''')
+
+    def test_resize_during_scene_refits_until_settled(self):
+        self.lua.execute('''
+        local p=_ManualExplorationMapPresenterLogic
+        activityRoot.EnabledInHierarchy=true
+        p:PrepareActivityLandscape(activityRoot,'DUN_LOW_FOREST',-310)
+        p:RefitActivityLandscape()
+        assert(scene.UITransformComponent.RectSize.x==1920,'no refit without a viewport change')
+        screen={w=2560,h=1080,cx=0,cy=0}
+        _UIViewportLayoutLogic.ViewportKey='2560x1080'
+        p:RefitActivityLandscape()
+        assert(scene.UITransformComponent.RectSize.x==2560,'resize refits the scene')
+        assert(p._T.activityFit.settle==1,'one more settle pass after the engine propagates transforms')
+        p:RefitActivityLandscape()
+        assert(p._T.activityFit.settle==0)
+        -- A hidden scene waits; the next entry fits it anyway.
+        _UIViewportLayoutLogic.ViewportKey='1920x1080'; screen={w=1920,h=1080,cx=0,cy=0}
+        activityRoot.EnabledInHierarchy=false
+        p:RefitActivityLandscape()
+        assert(scene.UITransformComponent.RectSize.x==2560 and p._T.activityFit.settle==2)
         ''')
 
     def test_mining_popup_exposes_background_and_restores_other_games(self):

@@ -24,6 +24,7 @@ def read_rows(name):
 class TutorialNodeGuideRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.lua.execute('_ExplorationResourceDeltaPresenterLogic = _ExplorationResourceDeltaPresenterLogic or {RebaseClock=function() end, ObserveClock=function() end, Observe=function() end, ResetSession=function() end}; _LiveAutoExplorationHandoffLogic = _LiveAutoExplorationHandoffLogic or {HasLiveJob=function() return false end, WatchInput=function() end, ShowWatchedChoice=function() end, IsPresentationHeld=function() return false end}')  # 2026-10-16 clock delta / live auto ports
         self.lua = self.h.lua
         self.tables = {"TutorialStepData": read_rows("TutorialStepData.csv"),
                        "FeatureIntroCardData": read_rows("FeatureIntroCardData.csv"),
@@ -33,13 +34,16 @@ class TutorialNodeGuideRegression(unittest.TestCase):
                                                                "BuildHelpOverlayCatalog"})
         self.h.load_class("FeatureIntroCardLogic", {"PendingCardKey", "IsShowable", "RaiseTrigger", "HelpKeyOf",
                                                     "PublishGateState"})
-        self.h.load_class("ManualNodeGuideLogic", {"ObserveNode", "TriggerForNodeType", "ObserveRenderedPayload"})
+        self.h.load_class("ManualNodeGuideLogic", {"ObserveNode", "TriggerForNodeType", "ObserveRenderedPayload",
+                                                   "ObserveVitalsPayload"})
         self.lua.execute("""
             published = {}
             _UIPresentationEventBusLogic = { Publish = function(_, topic, action, payload)
                 table.insert(published, topic .. ":" .. action .. ":" .. payload) end }
             _UIScreenStateLogic = { CurrentScreen = "MANUAL_DUNGEON" }
             _OnboardingPresentationGateLogic = {}
+            fixture_live_job = false
+            _LiveAutoExplorationHandoffLogic = { HasLiveJob = function() return fixture_live_job end }
             local cards = _FeatureIntroCardLogic
             cards.SnapshotReady = true
             cards.Catalog = _UIPresentationFeatureCatalogLogic:BuildIntroCardCatalog()
@@ -83,7 +87,7 @@ class TutorialNodeGuideRegression(unittest.TestCase):
     def test_node_cards_are_hosted_by_the_dungeon_and_never_open_on_entry(self):
         self.lua.execute("""
             local catalog = _FeatureIntroCardLogic.Catalog
-            for _, key in ipairs({ "NODE_RANDOM", "NODE_RESOURCE", "NODE_REST", "NODE_MONSTER", "NODE_EVENT" }) do
+            for _, key in ipairs({ "NODE_RANDOM", "NODE_REST", "NODE_MONSTER", "NODE_EVENT", "LOW_HP", "SUPPLY_EMPTY" }) do
                 local card = catalog.cardsByKey[key]
                 assert(card ~= nil, key)
                 assert(card.hostScreen == "MANUAL_DUNGEON", key .. " host " .. tostring(card.hostScreen))
@@ -91,6 +95,10 @@ class TutorialNodeGuideRegression(unittest.TestCase):
             end
             assert(catalog.cardsByKey.NODE_COOLDOWN == nil, "cooldown is explained inside every node film")
             assert(catalog.cardKeyByScreen["MANUAL_DUNGEON:NODE_FARMING"] == "NODE_RESOURCE")
+            -- 2026-10-18: the mining film only repeated the bag/loot film shown after the first battle.
+            assert(#catalog.cardsByKey.NODE_RESOURCE.pages == 0, "mining film is retired")
+            local mutation = catalog.cardsByKey.DUNGEON_MUTATION
+            assert(mutation ~= nil and mutation.hostScreen == "DUNGEON_EXPEDITION" and #mutation.pages == 1)
             assert(#catalog.cardsByKey.DUNGEON_BASICS.pages == 0, "upfront dungeon card is retired")
             assert(_FeatureIntroCardLogic:HelpKeyOf("DUNGEON_BASICS") == "", "a disabled card has no film")
             assert(_FeatureIntroCardLogic:PendingCardKey() == "", "entering the dungeon opens nothing by itself")
@@ -196,7 +204,8 @@ class TutorialNodeGuideRegression(unittest.TestCase):
         # rest film (camping there heals more) and the tactical camp note may still point at it.
         self.lua.execute("""
             local films = _UIPresentationFeatureCatalogLogic:BuildHelpOverlayCatalog()
-            local allowed = { MANUAL_DUNGEON = true, ["MANUAL_DUNGEON:NODE_REST"] = true, ["MANUAL_DUNGEON:TACTICAL"] = true }
+            local allowed = { MANUAL_DUNGEON = true, ["MANUAL_DUNGEON:NODE_REST"] = true, ["MANUAL_DUNGEON:TACTICAL"] = true,
+                ["MANUAL_DUNGEON:LOW_HP"] = true }
             for key, film in pairs(films) do
                 for _, callout in ipairs(film.callouts) do
                     if string.find(callout.targetPath, "CommandPanel/Action1Button", 1, true) then
@@ -287,10 +296,44 @@ class TutorialNodeGuideRegression(unittest.TestCase):
             assert(#published == before + 1, "only the same-run node change above counted")
         """)
 
+    def test_watched_automatic_run_moves_without_raising_films(self):
+        # 2026-10-16: a live automatic run marks its render notice "|live"; nobody would tap a film away.
+        self.lua.execute("""
+            local guide, cards = _ManualNodeGuideLogic, _FeatureIntroCardLogic
+            guide:ObserveRenderedPayload("run-9|N01|START|live")
+            guide:ObserveRenderedPayload("run-9|N02|RANDOM|live")
+            assert(published[#published] == "TUTORIAL:SIGNAL:MANUAL_PARTY_MOVED", "moves still reach the tutorial")
+            assert(#cards.PendingTriggers == 0, "no node or dungeon-time film while watched")
+            guide:ObserveRenderedPayload("run-9|N03|RANDOM")
+            assert(cards.PendingTriggers[1] == "NODE_RANDOM", "manual play keeps its films")
+        """)
+
+    def test_low_party_hp_and_empty_supply_explain_themselves_once(self):
+        # 2026-10-18: average party HP below the rule threshold opens the camp film; the first empty supply opens
+        # the rest-node/auto-withdraw film. Watched automatic runs raise neither.
+        self.lua.execute("""
+            local guide, cards = _ManualNodeGuideLogic, _FeatureIntroCardLogic
+            _UIPresentationRuleCatalogLogic = { GetNumber = function(_, id)
+                assert(id == "TUTORIAL_LOW_HP_AVERAGE_BP"); return 5000 end }
+            guide:ObserveVitalsPayload("5000|3")
+            assert(#cards.PendingTriggers == 0, "exactly half and food left raise nothing")
+            guide:ObserveVitalsPayload("4999|0|live")
+            assert(#cards.PendingTriggers == 0, "watched run raises nothing")
+            guide:ObserveVitalsPayload("4999|0")
+            assert(cards.PendingTriggers[1] == "SUPPLY_EMPTY" and cards.PendingTriggers[2] == "LOW_HP")
+            guide:ObserveVitalsPayload("1000|0")
+            assert(#cards.PendingTriggers == 2, "queued once")
+            guide:ObserveVitalsPayload("bad")
+            assert(#cards.PendingTriggers == 2)
+        """)
+        rule = [r for r in read_rows("UIPresentationRuleData.csv") if r["ruleId"] == "TUTORIAL_LOW_HP_AVERAGE_BP"]
+        self.assertEqual(rule[0]["value"], "5000")
+
 
 class TutorialRestRigRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.lua.execute('_ExplorationResourceDeltaPresenterLogic = _ExplorationResourceDeltaPresenterLogic or {RebaseClock=function() end, ObserveClock=function() end, Observe=function() end, ResetSession=function() end}; _LiveAutoExplorationHandoffLogic = _LiveAutoExplorationHandoffLogic or {HasLiveJob=function() return false end, WatchInput=function() end, ShowWatchedChoice=function() end, IsPresentationHeld=function() return false end}')  # 2026-10-16 clock delta / live auto ports
         self.lua = self.h.lua
         self.h.load_class("DungeonExplorationRulesSupportLogic", {"PlaceRestNearStart"})
         self.lua.execute("""
@@ -345,6 +388,7 @@ class TutorialRestRigRegression(unittest.TestCase):
 class GuidedFirstRunGateRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.lua.execute('_ExplorationResourceDeltaPresenterLogic = _ExplorationResourceDeltaPresenterLogic or {RebaseClock=function() end, ObserveClock=function() end, Observe=function() end, ResetSession=function() end}; _LiveAutoExplorationHandoffLogic = _LiveAutoExplorationHandoffLogic or {HasLiveJob=function() return false end, WatchInput=function() end, ShowWatchedChoice=function() end, IsPresentationHeld=function() return false end}')  # 2026-10-16 clock delta / live auto ports
         self.lua = self.h.lua
         with (CATALOGS / "TutorialStepData.csv").open(encoding="utf-8-sig", newline="") as source:
             rows = list(csv.DictReader(source))
@@ -376,6 +420,7 @@ class MapGuidanceRuntimeTargetRegression(unittest.TestCase):
 
     def setUp(self):
         self.h = create_harness()
+        self.h.lua.execute('_ExplorationResourceDeltaPresenterLogic = _ExplorationResourceDeltaPresenterLogic or {RebaseClock=function() end, ObserveClock=function() end, Observe=function() end, ResetSession=function() end}; _LiveAutoExplorationHandoffLogic = _LiveAutoExplorationHandoffLogic or {HasLiveJob=function() return false end, WatchInput=function() end, ShowWatchedChoice=function() end, IsPresentationHeld=function() return false end}')  # 2026-10-16 clock delta / live auto ports
         self.lua = self.h.lua
         self.lua.execute("""
             Vector2 = function(x, y) return { x = x, y = y } end

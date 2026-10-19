@@ -235,10 +235,14 @@ script CharacterProgressionRepositoryLogic extends Logic
 			local entry = {
 				minPotential = tonumber(potentialsRows:GetCell(row, "minPotential")),
 				maxPotentialExclusive = tonumber(potentialsRows:GetCell(row, "maxPotentialExclusive")),
-				gain = tonumber(potentialsRows:GetCell(row, "gain"))
+				gain = tonumber(potentialsRows:GetCell(row, "gain")),
+				minGain = tonumber(potentialsRows:GetCell(row, "minGain"))
 			}
+			-- `gain` stays the upper bound so older readers keep loading; an empty minGain means a fixed gain.
+			if entry.minGain == nil then entry.minGain = entry.gain end
 			if entry.minPotential == nil or entry.maxPotentialExclusive == nil or entry.gain == nil
-				or entry.maxPotentialExclusive <= entry.minPotential then
+				or entry.maxPotentialExclusive <= entry.minPotential
+				or entry.minGain < 0 or entry.minGain > entry.gain then
 				return false
 			end
 			table.insert(self.PotentialGrowth, entry)
@@ -353,6 +357,20 @@ script CharacterProgressionRepositoryLogic extends Logic
 		for _, entry in ipairs(self.PotentialGrowth) do
 			if potential >= entry.minPotential and potential < entry.maxPotentialExclusive then
 				return entry.gain
+			end
+		end
+		return 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer RollPotentialGain(integer potential, integer seed)
+		-- Picks the promotion potential gain in [minGain, gain] from a caller-owned deterministic seed.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		for _, entry in ipairs(self.PotentialGrowth) do
+			if potential >= entry.minPotential and potential < entry.maxPotentialExclusive then
+				return entry.minGain + _DeterministicRandomLogic:LegacyCharacterRollV1(seed, entry.gain - entry.minGain + 1)
 			end
 		end
 		return 0

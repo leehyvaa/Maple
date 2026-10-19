@@ -272,10 +272,14 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void ReleaseEphemeralRuntime(string runId)
+		-- Release the run's authority and its component-local presentation cache together.
 		local state = self:EnsureEphemeralRuntimeState()
 		state.ephemeralRuns[runId] = nil
 		state.ephemeralDrafts[runId] = nil
 		state.ephemeralSettlementDrafts[runId] = nil
+		if state.clientGraphProjection ~= nil and state.clientGraphProjection.runId == runId then
+			state.clientGraphProjection = nil
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -528,6 +532,22 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ProjectClientRunManual(table run)
+		-- One bounded cache per player/run; neither the cache nor its input snapshots enter saved data.
+		if self._T == nil then self._T = {} end
+		if run.manual == nil or (run.runId or "") == "" then
+			self._T.clientGraphProjection = nil
+			return self:ProjectClientManual(run.manual)
+		end
+		local cache = self._T.clientGraphProjection
+		if cache == nil or cache.runId ~= run.runId then
+			cache = { runId = run.runId }
+			self._T.clientGraphProjection = cache
+		end
+		return _PlayerRunStateClientProjectionSupportLogic:ProjectClientManualWithGraphCache(run.manual, cache)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildClientRun(table run)
 		-- Returns the only ActiveRun shape allowed to cross the server-to-client boundary.
 		if run == nil or run.runId == nil or run.runId == "" then
@@ -551,7 +571,7 @@ script PlayerRunStateComponent extends Component
 				and _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(run.manual.preparedCombat.preview) or nil,
 			combat = { status = combat.status or "PENDING", winner = combat.winner or "",
 				resolutionMode = combat.resolutionMode or "", endTick = combat.endTick or 0 },
-			manual = self:ProjectClientManual(run.manual), settlementOutcome = run.settlementOutcome or "",
+			manual = self:ProjectClientRunManual(run), settlementOutcome = run.settlementOutcome or "",
 			injuryCause = run.injuryCause or "NONE", resultReport = _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(run.resultReport or {})
 		}
 	end
@@ -885,12 +905,10 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table ReconcileMemberIdentities(CharacterDataComponent characterData)
-		-- Backfills member display names into frozen combat snapshots so in-run presentation never
-		-- falls back to the raw characterId. A run frozen before the snapshot carried identity fields
-		-- would otherwise show code-like names in the combat report for its whole remaining lifetime.
-			local persisted = characterData ~= nil and self:CreateWorkingCopy() or nil
-			local ephemeralRunId = self.IsEphemeralHeader ~= nil and self:IsEphemeralHeader(persisted) and persisted.run.runId or ""
-			local data = ephemeralRunId ~= "" and self:CreateEphemeralRuntimeWorkingCopy(ephemeralRunId) or persisted
+		-- Inspect borrowed state first; only a real name repair needs a detached publication draft.
+		local persisted = characterData ~= nil and self:GetData() or nil
+		local ephemeralRunId = self:IsEphemeralHeader(persisted) and persisted.run.runId or ""
+		local data = ephemeralRunId ~= "" and self:GetEphemeralRuntimeData(ephemeralRunId) or persisted
 		local manual = data ~= nil and type(data.run) == "table" and type(data.run.manual) == "table"
 			and data.run.manual or nil
 		local party = manual ~= nil and type(manual.parties) == "table"
@@ -898,21 +916,26 @@ script PlayerRunStateComponent extends Component
 		if type(party) ~= "table" or type(party.snapshots) ~= "table" then
 			return { ok = true, code = "OK", changed = false, count = 0 }
 		end
-		local count = 0
-		for _, snapshot in ipairs(party.snapshots) do
+		local repairs = {}
+		for index, snapshot in ipairs(party.snapshots) do
 			if type(snapshot) == "table" and (snapshot.displayName == nil or snapshot.displayName == "") then
 				local character = characterData:FindCharacter(snapshot.characterId or "")
 				local resolved = character ~= nil and (character.displayName or character.baseName or "") or ""
 				if resolved ~= "" then
-					snapshot.displayName = resolved
-					snapshot.baseName = character.baseName or resolved
-					count += 1
+					table.insert(repairs, { index = index, displayName = resolved, baseName = character.baseName or resolved })
 				end
 			end
 		end
-			if count > 0 then
-				if ephemeralRunId ~= "" then self:ReplaceEphemeralRuntimeData(ephemeralRunId, data)
-				else self:RestorePayload(_HttpService:JSONEncode(data)) end
+		local count = #repairs
+		if count > 0 then
+			data = _MasterDataValueLogic:CopyValue(data)
+			local snapshots = data.run.manual.parties[data.run.manual.playerPartyId].snapshots
+			for _, repair in ipairs(repairs) do
+				snapshots[repair.index].displayName = repair.displayName
+				snapshots[repair.index].baseName = repair.baseName
+			end
+			if ephemeralRunId ~= "" then self:ReplaceEphemeralRuntimeData(ephemeralRunId, data)
+			else self:RestorePayload(_HttpService:JSONEncode(data)) end
 			log("DE-RUN_IDENTITY SNAPSHOT_NAMES_BACKFILLED count=" .. tostring(count)
 				.. " runId=" .. tostring(data.run.runId))
 		end
@@ -949,13 +972,13 @@ script PlayerRunStateComponent extends Component
 			expectedVersion,
 			clientActionId,
 			placementCells)
-		if result.mutated == true and result.payloadJson ~= nil then
+		if result.mutated == true then
 			if ephemeral then
-				-- JSON is a transport projection: it omits empty skill queues/owned maps.
-				-- Publish the command's detached RAM draft, never decode transport back into combat authority.
+				-- RAM publication owns the command draft, independently of legacy persistence bytes.
+				-- Response/replay codecs still normalize public JSON; combat queues stay intact here.
 				if not self:ReplaceEphemeralRuntimeData(runId, data) then return self:Failure("EPHEMERAL_RUNTIME_INVALID", expectedVersion) end
 				result.payloadJson = nil
-			else
+			elseif result.payloadJson ~= nil then
 				self:RestorePayload(result.payloadJson)
 			end
 		end
@@ -1186,7 +1209,53 @@ script PlayerRunStateComponent extends Component
 	end
 
 	method void OnUpdate(number delta)
-		-- Server frames drive the player's LIVE boss fight; map actions own all offscreen fight time.
+		-- A frame only collects time and schedules one worker; NPC battles may yield in that worker.
+		if not self:IsServer() then return end
+		local work = self._T.sharedBossFrameWork
+		if work ~= nil then
+			-- Never inspect a Run halfway through a yielding boundary or its rollback.
+			local saveState = _PersistenceHooksLogic:SaveCoordinatorState(self.Entity)
+			if saveState.present and saveState.requestReady and not saveState.closing
+				and not saveState.resetBackupPreparing and self._T.sharedBossFrameClock == work.clock then
+				work.clock.pendingMs += math.max(0, delta or 0) * 1000 * work.playbackSpeed
+			end
+			return
+		end
+		self:UpdateSharedBossFrame(delta, false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ScheduleSharedBossFrame(table frameClock, number playbackSpeed)
+		-- One timer owns one accepted batch. Account requests and leave saves retain their existing boundary.
+		if self._T.sharedBossFrameWork ~= nil then return end
+		local work = { clock = frameClock, playbackSpeed = playbackSpeed, timerId = 0 }
+		self._T.sharedBossFrameWork = work
+		work.timerId = _TimerService:SetTimerOnce(function()
+			if not isvalid(self.Entity) or self._T.sharedBossFrameWork ~= work then return end
+			work.timerId = 0
+			local called, result = pcall(function()
+				return _PersistenceHooksLogic:TryAccountOperation(self.Entity, "SHARED_BOSS_FRAME", function()
+					-- Re-read under ownership: a command could have replaced the Run before this timer fired.
+					if self._T.sharedBossWorkerVerified ~= true and not Environment:IsPublishedPlay() then
+						self._T.sharedBossWorkerVerified = true
+						log("[VRF] BOSS_FRAME_WORKER accountSerialized=true nativeUpdate=false")
+					end
+					self:UpdateSharedBossFrame(0, true)
+					return { ok = true, code = "OK" }
+				end)
+			end)
+			if isvalid(self.Entity) and self._T.sharedBossFrameWork == work then self._T.sharedBossFrameWork = nil end
+			if not called then error(result) end
+		end, 0)
+		if work.timerId == 0 then
+			self._T.sharedBossFrameWork = nil
+			log_error("DE-BOSS FRAME_TIMER_FAILED")
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void UpdateSharedBossFrame(number delta, boolean ownsOperation)
+		-- Validate on the native frame; perform the same bounded time batch inside a serialized timer callback.
 		if not self:IsServer() then return end
 		if self._T == nil then self._T = {} end
 		if self.PayloadJson == nil then self._T.sharedBossFrameClock = nil; self._T.sharedBossPlaybackSpeed = nil; return end
@@ -1231,7 +1300,7 @@ script PlayerRunStateComponent extends Component
 				log("[VRF] DE-BOSS FRAME_PAUSED_PREPARATION run=" .. tostring(data.run.runId))
 			end
 			self._T.sharedBossFrameClock = nil
-			if saveState.operationInProgress or saveState.writeInProgress then return end
+			if (saveState.operationInProgress and not ownsOperation) or saveState.writeInProgress then return end
 			local recovered = _PlayerRunStateSupportLogic:SupportRecoverFinishedBossPreparation(data)
 			local discardedDebt = manual.clock ~= nil and (manual.clock.combatDebtMs or 0) > 0
 			if discardedDebt then manual.clock.combatDebtMs = 0 end
@@ -1248,7 +1317,7 @@ script PlayerRunStateComponent extends Component
 			self._T.sharedBossFrameClock = nil
 			self._T.sharedBossRecovery = nil
 			saveState = _PersistenceHooksLogic:SaveCoordinatorState(self.Entity)
-			if saveState.operationInProgress or saveState.writeInProgress then return end
+			if (saveState.operationInProgress and not ownsOperation) or saveState.writeInProgress then return end
 			if _PlayerRunStateSupportLogic:SupportRecoverFinishedBossPreparation(data) then
 				if ephemeralRunId ~= "" then self:ReplaceEphemeralRuntimeData(ephemeralRunId, data)
 				else
@@ -1263,7 +1332,7 @@ script PlayerRunStateComponent extends Component
 			-- Map input, ordinary replay and choices do not accrue wall-time or catch-up debt.
 			self._T.sharedBossFrameClock = nil
 			self._T.sharedBossRecovery = nil
-			if saveState.operationInProgress or saveState.writeInProgress then return end
+			if (saveState.operationInProgress and not ownsOperation) or saveState.writeInProgress then return end
 			if manual.clock ~= nil and (manual.clock.combatDebtMs or 0) > 0 then
 				manual.clock.combatDebtMs = 0
 				if ephemeralRunId ~= "" then self:ReplaceEphemeralRuntimeData(ephemeralRunId, data)
@@ -1299,14 +1368,29 @@ script PlayerRunStateComponent extends Component
 		-- Pending time is already simulated milliseconds; a rate change scales only newly arriving frames.
 		frameClock.pendingMs += math.max(0, delta or 0) * 1000 * playbackSpeed
 		saveState = _PersistenceHooksLogic:SaveCoordinatorState(self.Entity)
-		if saveState.operationInProgress or saveState.writeInProgress then return end
+		if (saveState.operationInProgress and not ownsOperation) or saveState.writeInProgress then return end
 		local quantumMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
 		if quantumMs <= 0 then return end
 		local stepMs = math.floor((frameClock.pendingMs + 0.000001) / quantumMs) * quantumMs
-		if stepMs <= 0 then return end
+		if stepMs <= 0 and (manual.clock == nil or (manual.clock.combatDebtMs or 0) < quantumMs) then return end
+		if not ownsOperation then
+			self:ScheduleSharedBossFrame(frameClock, playbackSpeed)
+			return
+		end
 		frameClock.pendingMs = math.max(0, frameClock.pendingMs - stepMs)
 		local before = manual.elapsedTicks or 0
-		local advanced = _SharedBossClockSupportLogic:AdvanceAuthority(manual, stepMs)
+		-- The timer holds the account operation across yields, including any whole NPC battle at a boundary.
+		local advancedOk, advanced = pcall(function()
+			return _SharedBossClockSupportLogic:AdvanceAuthority(manual, stepMs)
+		end)
+		if not advancedOk then
+			frameClock.pendingMs += stepMs
+			error(advanced)
+		end
+		if advanced ~= nil and (advanced.batchRolledBack == true or advanced.deferred == true) then
+			-- A rollback or an occupied clock accepted no new delta; retry this frame time exactly once.
+			frameClock.pendingMs += stepMs
+		end
 		self:ObserveSharedBossRecovery(data, advanced)
 		if advanced ~= nil and (advanced.ok ~= false or advanced.advancedCombatTicks ~= nil) then
 			local preparationRecovered = _PlayerRunStateSupportLogic:SupportRecoverFinishedBossPreparation(data)
@@ -1376,6 +1460,11 @@ script PlayerRunStateComponent extends Component
 		end
 		self._T.sharedBossPlaybackSpeed = { runId = runId, bossInstanceId = bossInstanceId,
 			combatId = combatId, speed = speed, requestSequence = requestSequence }
+		-- A timer can already be queued when this owned request arrives. Only future frames use the new rate.
+		local work = self._T.sharedBossFrameWork
+		if work ~= nil and work.clock == self._T.sharedBossFrameClock and work.clock.runId == runId then
+			work.playbackSpeed = speed
+		end
 		if not Environment:IsPublishedPlay() then
 			log("[VRF] DE-BOSS PLAYBACK_SPEED run=" .. runId .. " speed=" .. tostring(speed))
 		end
@@ -1547,6 +1636,10 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void OnEndPlay()
 		-- Release the reservation observer when this engine entity goes away.
+		local work = self._T.sharedBossFrameWork
+		if work ~= nil and work.timerId > 0 then _TimerService:ClearTimer(work.timerId) end
+		self._T.sharedBossFrameWork = nil
+		if self._T ~= nil then self._T.clientGraphProjection = nil end
 		_ExplorationEquipmentReservationDomainLogic:Detach(self.Entity.Id, "MANUAL")
 	end
 end

@@ -392,7 +392,10 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		if isvalid(c.AbandonButton) and isvalid(c.AbandonButton.Entity) then
 			c.AbandonButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.abandon_button")
 			handlers.abandon = c.AbandonButton.Entity:ConnectEvent(ButtonClickEvent, function()
-				if c.GetRequestPhase() ~= "IDLE" or c.GetAutoReplayActive() then return end
+				-- A live automatic run may be ended mid-step: its in-flight answer is held under the confirmation.
+				local live = _LiveAutoExplorationHandoffLogic:HasLiveJob()
+				if (c.GetRequestPhase() ~= "IDLE" and not live) or c.GetAutoReplayActive() then return end
+				if live and _LiveAutoExplorationUILogic:IsPresentationHeld() then return end
 				c.GetTemp().BagDiscard = nil
 				if isvalid(c.AbandonConfirmRoot) then
 					if isvalid(c.AbandonConfirmTitle) then
@@ -420,6 +423,10 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 					c.AbandonConfirmRoot.Enable = false
 					c.SetAbandonConfirmOpen(false)
 					c.SetRunInteractionEnabled(c.GetRequestPhase() == "IDLE")
+				end
+				if _LiveAutoExplorationHandoffLogic:HasLiveJob() then
+					_LiveAutoExplorationUILogic:RequestExit(sessionKey)
+					return
 				end
 				c.SendCommand("ABANDON_RUN", "")
 			end)
@@ -607,6 +614,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		_ManualExplorationBagUILogic:CancelDrag("default")
 		c.GetTemp().BagDiscard = nil
 		c.GetTemp().RewardHeldScene = nil
+		c.GetTemp().EventAmbushPending = nil
 		if isvalid(c.AbandonConfirmRoot) then c.AbandonConfirmRoot.Enable = false end
 		c.SetAbandonConfirmOpen(false)
 		if isvalid(c.ScreenRoot) then
@@ -767,12 +775,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		end
 		c.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.close)
 		c.RuleCodexButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.ruleCodex)
-		for _, entity in ipairs(handlers.nodes or {}) do
-			if isvalid(entity) then
-				entity:DisconnectEvent(ButtonClickEvent, c.GetOnNodeClicked())
-			end
-		end
-		handlers.nodes = {}
+		self:SupportDisconnectNodeHandlers(handlers)
 		c.EscapeButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.escape)
 		c.Action1Button.Entity:DisconnectEvent(ButtonClickEvent, handlers.action1)
 		c.Action2Button.Entity:DisconnectEvent(ButtonClickEvent, handlers.action2)
@@ -848,6 +851,8 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 				and _LiveAutoExplorationUILogic.JobId == ""
 				-- A reward popup over a held activity scene keeps the map locked until its confirm.
 				and c.GetTemp().RewardHeldScene ~= true
+				-- So does an event ambush notice until its confirm starts the battle.
+				and c.GetTemp().EventAmbushPending ~= true
 				and run ~= nil and isvalid(c.ScreenRoot) and c.ScreenRoot.Enable
 				and isvalid(c.InventoryButton) and not c.InventoryButton.Enable then
 				c.SetRunInteractionEnabled(true)
@@ -970,12 +975,37 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		_GameAudioPresentationLogic:TrackManualCommand(requestId,command)
 		_GameRequestBridgeExplorationLogic:RequestManualCommand(bridge,run.runId, command, argument, run.version, _SupportDiagnosticLogic:BeginRequest("ManualCommand", requestId, "RUN", run.runId))
 		c.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.150")
+		if command == "OPEN_REST_PORTS" or command == "USE_CENTRAL_GATE" then
+			-- The server settles the whole run before it answers an escape (several seconds, 2026-10-18), so the
+			-- map darkens at once with a caption instead of freezing; a timeout recovery keeps the wait alive.
+			_SupplyBlackoutOverlayLogic:BeginEscapeWait({ pending = function() return c.GetPendingRequestId() ~= "" end })
+		elseif command == "MOVE_PARTY" and self:PredictsSupplyRout(c.GetPlayerParty()) then
+			-- The starving move that reaches the rout count also settles the run before the answer, so the rout
+			-- blackout starts with the press; the phase stays busy until the result (and its walk) is presented.
+			_SupplyBlackoutOverlayLogic:BeginPredictedBlackout({ pending = function() return c.GetRequestPhase() ~= "IDLE" end })
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PredictsSupplyRout(table party)
+		-- With no supply every turn-taking action adds one exhaustion; the server projects the rout count.
+		-- Older snapshots without the count never predict, so the blackout then starts from the result as before.
+		if party == nil or type(party.supply) ~= "number" or type(party.exhaustionRoutCount) ~= "number" then return false end
+		return party.supply <= 0 and party.exhaustionRoutCount > 0
+			and (party.exhaustionCount or 0) + 1 >= party.exhaustionRoutCount
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportClearNodeHandlers(string sessionKey)
+		-- Resolve the session's bindings; screen reset and shutdown share the same teardown.
 		local c = self:GetContext(sessionKey)
 		local handlers = c ~= nil and c.GetHandlers() or nil
+		self:SupportDisconnectNodeHandlers(handlers)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportDisconnectNodeHandlers(table handlers)
+		-- Disconnect node-id-keyed bindings by their exact entity and returned event handle.
 		if handlers == nil then
 			return
 		end
@@ -991,7 +1021,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		end
 		handlers.nodes = {}
 		if clearedCount > 0 then
-			log("DE-MANUAL NODE_HANDLERS_CLEARED count=" .. tostring(clearedCount))
+			log("[VRF] DE-MANUAL NODE_HANDLERS_CLEARED count=" .. tostring(clearedCount))
 		end
 	end
 

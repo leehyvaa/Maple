@@ -79,15 +79,21 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ValidateLoadedPayloads(table pageRead, table expanded, table keys)
-		-- A returned corrupt item is never a new account; abandoned bundle member keys have no authority.
+		-- Native successful reads include unwritten keys as nil/*0 rows; stored corrupt values still fail closed.
 		local expected = {}
+		local absentCount = 0
 		for _, key in ipairs(keys) do expected[key] = true end
 		for _, item in ipairs(pageRead.items or {}) do
 			local key = item.KeyInfo.Key
 			local anchor = _PersistenceAccountLayoutLogic:Anchor(key)
 			local shadowed = key ~= anchor and expanded.state.bundles[anchor] == true
-			if expected[key] and not shadowed and (type(item.Value) ~= "string" or item.Value == "") then
-				return { ok = false, code = "ACCOUNT_DOMAIN_STORED_INVALID", key = key }
+			if expected[key] and not shadowed then
+				if item.Value == nil and item.KeyInfo.Version == "*0" then
+					-- Absence is already omitted from pageRead.values. Never equate an empty stored string with this marker.
+					absentCount += 1
+				elseif type(item.Value) ~= "string" or item.Value == "" then
+					return { ok = false, code = "ACCOUNT_DOMAIN_STORED_INVALID", key = key }
+				end
 			end
 		end
 		for _, key in ipairs(keys) do
@@ -96,6 +102,7 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 				return { ok = false, code = "ACCOUNT_DOMAIN_STORED_INVALID", key = key }
 			end
 		end
+		if absentCount > 0 then log("[VRF] BOOTSTRAP_ABSENT_ROWS count=" .. tostring(absentCount)) end
 		return { ok = true }
 	end
 

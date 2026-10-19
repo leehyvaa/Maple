@@ -272,7 +272,7 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
             assert(#view.Candidates==6)
             assert(view.Candidates[5].rule.skillId=='unique_v2_resonance_s5')
             assert(view.Candidates[6].rule.skillId=='skill_stone_demo')
-            assert(string.find(widgets.StoneHeading.TextGUIRendererComponent.Text,'고유스킬',1,true))
+            assert(string.find(widgets.StoneHeading.TextGUIRendererComponent.Text,'고유 스킬',1,true))
             view:TurnPage(1) view:SelectStone(1)
             assert(view.SelectedSkillId=='unique_v2_resonance_s5' and view:CanChange())
             view:Apply()

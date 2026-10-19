@@ -30,11 +30,11 @@ class SkillDescriptionContract(unittest.TestCase):
         self.runlua('''
             fresh('invader_g4_scout');a.hp=500;b.attack=1000
             local ctx={source=b,units=units,cues=cues,tick=1,rng=rng,id='DOT',rule={},root='DOT'}
-            _MonsterSkillV2CombatLogic:Damage(ctx,a,500,{v2Dot=true})
+            _CombatSkillPrimitiveLogic:Damage(ctx,a,500,{v2Dot=true})
             assert(a.hp==465,a.hp) -- 50 incoming, 10 prevented, 5 healed.
-            ctx.tick=2;_MonsterSkillV2CombatLogic:Damage(ctx,a,500,{v2Dot=true})
+            ctx.tick=2;_CombatSkillPrimitiveLogic:Damage(ctx,a,500,{v2Dot=true})
             assert(a.hp==430,a.hp)
-            ctx.tick=3;_MonsterSkillV2CombatLogic:Damage(ctx,a,500,{v2Dot=true})
+            ctx.tick=3;_CombatSkillPrimitiveLogic:Damage(ctx,a,500,{v2Dot=true})
             assert(a.hp==390,a.hp) -- One-second healing cap of 10 HP is exhausted.
             assert(next(a.v2Arms)==nil)
         ''')
@@ -44,9 +44,9 @@ class SkillDescriptionContract(unittest.TestCase):
             cast('boss_dimensional_lava',1)
             local outsider=actor('C','PARTY',19);table.insert(units,outsider)
             local ctx={source=outsider,units=units,cues=cues,tick=2,rng=rng,id='OUT',rule={},root='OUT'}
-            _MonsterSkillV2CombatLogic:Damage(ctx,b,10000,{v2Dot=true});assert(b.hp==1000)
+            _CombatSkillPrimitiveLogic:Damage(ctx,b,10000,{v2Dot=true});assert(b.hp==1000)
             ctx.source=a;ctx.tick=3
-            _MonsterSkillV2CombatLogic:Damage(ctx,b,10000,{v2Dot=true});assert(b.hp==900,b.hp)
+            _CombatSkillPrimitiveLogic:Damage(ctx,b,10000,{v2Dot=true});assert(b.hp==900,b.hp)
         ''')
 
     def test_legacy_and_unique_poison_also_apply_dot_defense(self):
@@ -84,7 +84,7 @@ class SkillDescriptionContract(unittest.TestCase):
             cast('mon_stige',2)
             assert(a.cooldownUntil.ACTIVE<100 and c.cooldownUntil.ACTIVE==100)
             local ctx={source=a,units=units,cues=cues,tick=3,id='TEST',rule={},root='TEST',rng=rng}
-            c.hp=500;_MonsterSkillV2CombatLogic:Heal(ctx,c,100);assert(c.hp==500)
+            c.hp=500;_CombatSkillPrimitiveLogic:Heal(ctx,c,100);assert(c.hp==500)
         ''')
 
     def test_shared_boss_area_and_scheduled_damage_ignore_neutral_parties(self):
@@ -97,7 +97,7 @@ class SkillDescriptionContract(unittest.TestCase):
             _MonsterSkillV2EffectLogic:Apply(ctx,c,{op='DOT',bp=1000,sec=3})
             assert(next(c.v2Marks)==nil)
             b.committedAttackPartyId='P2'
-            _MonsterSkillV2CombatLogic:Damage(ctx,a,10000,{v2Dot=true})
+            _CombatSkillPrimitiveLogic:Damage(ctx,a,10000,{v2Dot=true})
             assert(a.hp==900)
         ''')
 

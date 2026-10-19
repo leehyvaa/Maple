@@ -68,6 +68,14 @@ class StatusIcons(unittest.TestCase):
             end
             p=_CombatInspectionPresenterLogic
             function p:Find() return nil end
+            -- Authored HP label gauges: HP bar (0,-15) and the party mana bar (0,-28), both 108x10 centred.
+            function gauges(hp,mana)
+                local hb=hp:GetChildByName('HPBar')
+                hb.UITransformComponent={anchoredPosition=Vector2(0,-15),RectSize=Vector2(108,10),Pivot=Vector2(.5,.5)}
+                local mb=hp:GetChildByName('MPBar')
+                mb.UITransformComponent={anchoredPosition=Vector2(0,-28),RectSize=Vector2(108,10),Pivot=Vector2(.5,.5)}
+                mb.Enable=mana
+            end
         ''')
 
     def test_common_statuses_use_selected_d3vbo_art_and_matching_variants(self):
@@ -170,12 +178,15 @@ class StatusIcons(unittest.TestCase):
             assert(renderer.ImageRUID=='thumbnail://next-monster')
         ''')
 
-    def test_overhead_centers_only_visible_slots_and_follows_scaled_actor(self):
+    def test_icon_row_centers_visible_slots_and_hangs_under_the_lowest_gauge(self):
+        # 2026-10-18: characters no longer wear the row over the head; every unit hangs it 4px under its lowest
+        # gauge (party: mana bar, monsters and rival squads: HP bar), whatever the sprite height.
         self.h.load_class('PlacementCombatPresenterLogic', only={'WriteActorPosition'})
         self.h.load_class('PlacementCombatEffectsPresenterLogic', only={'ApplyMonsterPose'})
         self.h.lua.execute('''
             local actor,hp,cue=entity(),entity(),entity()
             local strip=hp:GetChildByName('InspectionStrip')
+            gauges(hp,true)
             local rows={}
             for count=1,7 do
                 rows[count]={skillId='POISON',kind='DEBUFF',count=1,cap=0}
@@ -195,14 +206,19 @@ class StatusIcons(unittest.TestCase):
                     local h=hp.UITransformComponent.anchoredPosition
                     local s=strip.UITransformComponent.anchoredPosition
                     assert(h.x+s.x==pos.x,'strip centered on moving actor')
-                    assert(math.abs(h.y+s.y-(pos.y+head+4))<.001,'icons just above the visible sprite')
-                    assert(strip.UITransformComponent.Pivot.y==0,'strip bottom must clear the actor')
-                    assert(cue.UITransformComponent.anchoredPosition.y>h.y+s.y+27)
+                    assert(math.abs(h.y+s.y-(pos.y-28-33-4-36))<.001,'icons 4px under the mana bar')
+                    assert(strip.UITransformComponent.Pivot.y==0)
+                    assert(cue.UITransformComponent.anchoredPosition.y>pos.y+head,'damage cue stays over the head')
                 end
             end
+            -- Without a shown mana bar the row hangs under the HP bar.
+            hp:GetChildByName('MPBar').Enable=false
+            _PlacementCombatPresenterLogic:WriteActorPosition(actor,hp,cue,Vector2(10,20))
+            local h,s=hp.UITransformComponent.anchoredPosition,strip.UITransformComponent.anchoredPosition
+            assert(math.abs(h.y+s.y-(20-28-20-4-36))<.001,'icons 4px under the HP bar')
         ''')
 
-    def test_overhead_clears_rotated_scaled_and_shifted_monster_image(self):
+    def test_icon_row_ignores_rotated_scaled_and_shifted_monster_image(self):
         self.h.load_class('PlacementCombatPresenterLogic', only={'WriteActorPosition'})
         self.h.load_class('PlacementCombatEffectsPresenterLogic', only={'ApplyMonsterPose'})
         self.h.lua.execute('''
@@ -211,6 +227,7 @@ class StatusIcons(unittest.TestCase):
             actor.UITransformComponent.Pivot=Vector2(.5,0)
             actor.UITransformComponent.UIScale=Vector3(1.5,1,1)
             actor.UITransformComponent.UIRotation=Vector3(0,0,90)
+            gauges(hp,false)
             local function check(expectedX,expectedY)
                 _PlacementCombatPresenterLogic:WriteActorPosition(actor,hp,cue,Vector2(10,20))
                 local strip=hp:GetChildByName('InspectionStrip').UITransformComponent
@@ -219,12 +236,13 @@ class StatusIcons(unittest.TestCase):
                 assert(math.abs(anchor.y+strip.anchoredPosition.y-expectedY)<.001,'rotation put icons inside image')
                 assert(strip.Pivot.y==0)
             end
-            check(-30,174) -- 90-degree rotation puts half the scaled width above the pivot.
-            actor.UITransformComponent.UIScale.x=-1.5;check(-30,174)
+            -- The row follows the HP label, not the image: 4px under the HP bar for any image transform.
+            check(10,20-28-20-4-100)
+            actor.UITransformComponent.UIScale.x=-1.5;check(10,20-28-20-4-100)
             actor.UITransformComponent.UIScale.x=1.5
             actor.SpriteGUIRendererComponent.LocalScale=Vector2(1.2,2)
             actor.SpriteGUIRendererComponent.LocalPosition=Vector2(5,8)
-            check(-38,211.5) -- Center-scaled renderer expansion/offset also remains below the strip.
+            check(10,20-28-20-4-100)
         ''')
 
     def test_stationary_knockback_moves_overhead_and_damage_label_with_actor(self):
@@ -237,6 +255,7 @@ class StatusIcons(unittest.TestCase):
             mt.__mul=function(a,b) return Vector2(a.x*b,a.y*b) end
             _ClientDisplaySettingsLogic={IsReducedMotion=function() return false end}
             local actor,hp,cue=entity(),entity(),entity()
+            gauges(hp,false)
             actor.UITransformComponent.RectSize=Vector2(88,74)
             actor.UITransformComponent.Pivot=Vector2(.5,0)
             actor.UITransformComponent.UIScale=Vector3(1,1,1)
@@ -249,7 +268,7 @@ class StatusIcons(unittest.TestCase):
             local strip=hp:GetChildByName('InspectionStrip').UITransformComponent
             assert(position.x==15 and position.y==25)
             assert(label.x+strip.anchoredPosition.x==position.x)
-            assert(label.y+strip.anchoredPosition.y==position.y+74+4)
+            assert(label.y+strip.anchoredPosition.y==position.y-28-20-4-100)
             assert(cue.UITransformComponent.anchoredPosition.x==position.x)
             presenter:UpdateNudges(1)
             assert(next(presenter.Nudges)==nil)

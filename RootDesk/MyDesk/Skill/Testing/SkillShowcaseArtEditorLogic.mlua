@@ -126,14 +126,15 @@ script SkillShowcaseArtEditorLogic extends Logic
 			["/Preset/Revert"]=function() self:Revert() end,
 			["/Save"]=function() self:Request("SAVE") end,["/Connect"]=function() self:Request("LOAD") end}
 		for path, callback in pairs(actions) do _UIScreenStateLogic:BindClick(self.Handlers,self:Find(path),callback) end
-		for _, name in ipairs({"x","y","scaleX","scaleY","rotation"}) do
+		for _, name in ipairs({"x","y","scaleX","scaleY","rotation","playRate"}) do
 			local field = name
 			for _, direction in ipairs({-1,1}) do
 				local sign = direction
 				_UIScreenStateLogic:BindClick(self.Handlers,self:Find("/Preset/"..field..(sign<0 and "/Down" or "/Up")),function()
 					if not self:CommitBeforeAction() then return end
 					local value = _CombatVisualPresetCatalogLogic:Get(self.Choices[self.Choice].key)
-					self:SetValue(field,tostring(value[field]+sign*(string.sub(field,1,5)=="scale" and .05 or 1)))
+					if value[field] == nil then return end
+					self:SetValue(field,tostring(value[field]+sign*((field=="playRate" or string.sub(field,1,5)=="scale") and .05 or 1)))
 				end)
 			end
 			self:BindInput("/Preset/"..field.."/Value",function(value) self:SetValue(field,value) end)
@@ -271,7 +272,7 @@ script SkillShowcaseArtEditorLogic extends Logic
 	method void BuildChoices()
 		-- Scope is explicit: actor, skill, weapon, and shared resource corrections remain distinct.
 		local monster = self.Scene.positions[self.Scene.selectedTarget].monsterId or self.Scene.monsterId
-		self.Choices = {{key="ACTOR:"..monster,label="선택 몬스터 크기 / 위치"},{key="ACTOR:CHARACTER",label="캐릭터 크기 / 위치"},
+		self.Choices = {{key="ACTOR:"..monster,label="선택 몬스터 외형 / 배속"},{key="ACTOR:CHARACTER",label="캐릭터 크기 / 위치"},
 			{key="HUD:CHARACTER:HP",label="캐릭터 체력바"},{key="HUD:"..monster..":HP",label="선택 몬스터 체력바"},
 			{key="HUD:CHARACTER:STATUS",label="캐릭터 상태 아이콘"},{key="HUD:"..monster..":STATUS",label="선택 몬스터 상태 아이콘"},
 			{key="HIT:CHARACTER",label="캐릭터 피격 이펙트"},{key="HIT:"..monster,label="선택 몬스터 피격 이펙트"},
@@ -302,13 +303,25 @@ script SkillShowcaseArtEditorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table EditableFields(string key)
+		-- Keep animation speed on the selected monster's actor preset, independent of scene attack cadence.
+		if _CombatVisualPresetCatalogLogic:IsMonsterActorKey(key) then return {"x","y","scaleX","scaleY","rotation","playRate"} end
+		return {"x","y","scaleX","scaleY","rotation"}
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SetValue(string field, string text)
 		-- Invalid edits remain visible and block saving instead of silently clamping the preset.
 		local choice = self.Choices[self.Choice]
 		local value = _CombatVisualPresetCatalogLogic:Get(choice.key)
 		local previous=value[field]
+		if previous == nil then return end
 		value[field] = tonumber(text)
-		if not _CombatVisualPresetCatalogLogic:Valid(value) then self.Invalid[field]=true self:Status("위치 ±2000 / 배율 0.05~10 / 회전 ±360") return end
+		if value[field] == nil or not _CombatVisualPresetCatalogLogic:Valid(value) then
+			self.Invalid[field]=true
+			self:Status(field=="playRate" and "애니 기준배속: 0.1~5를 입력하세요" or "위치 ±2000 / 배율 0.05~10 / 회전 ±360")
+			return
+		end
 		value[field]=math.floor(value[field]*100+.5)/100
 		self.Invalid[field]=nil
 		self:PaintInput("/Preset/"..field.."/Value",string.format("%.2f",value[field]),true)
@@ -335,7 +348,7 @@ script SkillShowcaseArtEditorLogic extends Logic
 		_CombatVisualPresetCatalogLogic.Draft[key]=nil
 		self.DirtyKeys[key]=true
 		local value=_CombatVisualPresetCatalogLogic:Get(key)
-		for _,field in ipairs({"x","y","scaleX","scaleY","rotation"}) do
+		for _,field in ipairs(self:EditableFields(key)) do
 			self.Invalid[field]=nil
 			self:PaintInput("/Preset/"..field.."/Value",string.format("%.2f",value[field]),true)
 		end
@@ -360,7 +373,8 @@ script SkillShowcaseArtEditorLogic extends Logic
 		self._T.paintedPresetKey=choice.key
 		self:Label("/Preset/Name",choice.label.."\n"..tostring(self.Choice).." / "..tostring(#self.Choices))
 		local value = _CombatVisualPresetCatalogLogic:Get(choice.key)
-		for _, field in ipairs({"x","y","scaleX","scaleY","rotation"}) do
+		self:Find("/Preset/playRate").Enable = _CombatVisualPresetCatalogLogic:IsMonsterActorKey(choice.key)
+		for _, field in ipairs(self:EditableFields(choice.key)) do
 			if changedChoice then self.Invalid[field]=nil end
 			if not self.Invalid[field] then self:PaintInput("/Preset/"..field.."/Value",string.format("%.2f",value[field]),changedChoice or self._T.forceInputPaint==true) end
 		end
@@ -370,10 +384,7 @@ script SkillShowcaseArtEditorLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string SavePayload()
 		-- Encode detached scalar data; Maker cannot infer an empty Lua table's JSON object type.
-		local presets = {}
-		for key, value in pairs(_CombatVisualPresetCatalogLogic.Draft or {}) do
-			presets[key] = {x=value.x,y=value.y,scaleX=value.scaleX,scaleY=value.scaleY,rotation=value.rotation}
-		end
+		local presets = _CombatVisualPresetCatalogLogic:CopyPresetMap(_CombatVisualPresetCatalogLogic.Draft)
 		local positions = {}
 		for _, position in ipairs(self.Scene.positions) do
 			table.insert(positions,{x=position.x,y=position.y,monsterId=position.monsterId or self.Scene.monsterId})
@@ -440,7 +451,7 @@ script SkillShowcaseArtEditorLogic extends Logic
 			self.Scene=self:Copy(result.scene) self.Dirty=false self.Invalid={} self.DirtyKeys={}
 			self.View.Stop() self.View.Refresh(self.Scene,self.Catalog)
 			if self.Scene.skillId~="" then self.View.SelectSkill(self.Scene.skillId) end
-			self:Status(action=="SAVE" and "저장 완료 · 출시 데이터에 반영됨" or "프로젝트 저장값 불러옴")
+			self:Status(action=="SAVE" and "저장 완료 · 재출시 후 적용" or "프로젝트 저장값 불러옴")
 		end
 		self:Render()
 	end
@@ -525,8 +536,9 @@ script SkillShowcaseArtEditorLogic extends Logic
 		local key=self._T.paintedPresetKey or self.Choices[self.Choice].key
 		local value=_CombatVisualPresetCatalogLogic:Get(key)
 		local previous=_CombatVisualPresetCatalogLogic:Get(key)
-		for _,field in ipairs({"x","y","scaleX","scaleY","rotation"}) do
+		for _,field in ipairs(self:EditableFields(key)) do
 			local number=tonumber(self:Find("/Preset/"..field.."/Value").TextGUIRendererInputComponent.Text)
+			if number == nil then self:Status("잘못된 입력값을 먼저 수정하세요") return false end
 			value[field]=number
 		end
 		local speed=tonumber(self:Find("/Scene/Speed").TextGUIRendererInputComponent.Text)

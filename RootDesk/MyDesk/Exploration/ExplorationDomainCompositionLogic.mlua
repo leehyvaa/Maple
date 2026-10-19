@@ -20,11 +20,11 @@ script ExplorationDomainCompositionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void InstallManualExplorationRunDomainLogicPorts()
-		-- Manual map actions advance NPC fights by the same dungeon time; LIVE combat owns its frame clock.
+		-- Auto requests own every party's clock; only manual player combat delegates to the LIVE frame driver.
 		_ManualExplorationRunDomainLogic:RegisterSharedBossDungeonTickPort({ advance = function(run)
 			if not _SharedBossEncounterDomainLogic:IsEnabled(run)
 				or not _SharedBossEncounterDomainLogic:HasActiveEncounter(run) then return nil end
-			if _SharedBossEncounterDomainLogic:IsPlayerCombatActive(run) then
+			if run.autoMode ~= true and _SharedBossEncounterDomainLogic:IsPlayerCombatActive(run) then
 				return { ok = true, timeout = false, deferred = true }
 			end
 			return _SharedBossClockSupportLogic:AdvanceMapTick(run)

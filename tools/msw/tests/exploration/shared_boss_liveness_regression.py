@@ -16,8 +16,9 @@ class SharedBossServerLiveness(unittest.TestCase):
         cls.h.load_class('ExplorationRunQueryLogic', {'IsPlayerTerminalForSettlement'})
         cls.h.load_class('PlayerRunStateSupportLogic', {'SupportRecoverFinishedBossPreparation'})
         cls.lua = cls.h.lua
+        cls.h.load_class('PlayerSaveCoordinatorComponent', {'RunAccountOperation'})
         cls.h.load_class('PlayerRunStateComponent', {
-            'OnUpdate', 'RetrySharedBossRecovery', 'PrepareEphemeralAbandon', 'FinalizeEphemeralAbandon',
+            'OnUpdate', 'UpdateSharedBossFrame', 'ScheduleSharedBossFrame', 'RetrySharedBossRecovery', 'PrepareEphemeralAbandon', 'FinalizeEphemeralAbandon',
             'IsEphemeralHeader', 'GetEphemeralRuntimeData', 'GetAuthoritativeRunData',
             'ReleaseEphemeralRuntime', 'ReplaceEphemeralRuntimeData', 'Failure',
             'PublishSharedBossReplay', 'BuildSharedBossProgressChunk'})
@@ -52,8 +53,9 @@ class SharedBossServerLiveness(unittest.TestCase):
             notices={}
             rs.ReceiveSharedBossReplay=function(self,runId,raw) table.insert(notices,_HttpService:JSONDecode(raw)) end
             rs.Success=function(self,r,version,mutated) return {ok=true,code='OK',run=r,version=version,mutated=mutated} end
-            save={Closing=false,OperationInProgress=false,WriteInProgress=false,_T={}}
-            manager={RequestReady=true}
+            save={Closing=false,OperationInProgress=false,WriteInProgress=false,_T={},
+                RunAccountOperation=_PlayerSaveCoordinatorComponent.RunAccountOperation}
+            manager={RequestReady=true,BlockUnsafeSaves=function() error('unexpected unsafe save') end}
             characters={locked=true,injury='PREEXISTING',wallet=999}
             function characters:ClearRunLock() self.locked=false end
             owner={PlayerComponent={ProfileCode='profile',UserId='user'}}
@@ -63,7 +65,7 @@ class SharedBossServerLiveness(unittest.TestCase):
                 if name=='script.PlayerDBManagerComponent' then return manager end
                 if name=='script.CharacterDataComponent' then return characters end
             end
-            rs.Entity=owner
+            rs.Entity=owner;save.Entity=owner
             _PersistenceHooksLogic={MarkDomainDirty=function() dirtyCalls=dirtyCalls+1 end}
             _PersistenceDomainRegistryLogic={ActiveRunKey='existing-active',CharactersKey='existing-character'}
             _LeagueApplicationSupportLogic={ResolveManualAbandonMatch=function() return {ok=true} end}
@@ -74,15 +76,24 @@ class SharedBossServerLiveness(unittest.TestCase):
             _ExplorationBattleReplayPersistenceLogic={Load=function() return {ok=true,replay={streamMode='LIVE',
                 runId='ram-1',bossInstanceId=id,combatId=encounter.combatSerial,cues={{type='SPAWN',tick=0}}}} end}
             _ExplorationResultCodecLogic=nil
+            frameTimers={};timerSerial=0
+            _TimerService={SetTimerOnce=function(_,callback)
+                timerSerial=timerSerial+1;frameTimers[timerSerial]=callback;return timerSerial end,
+                ClearTimer=function(_,key) frameTimers[key]=nil end}
+            function updateFrame(delta)
+                rs:OnUpdate(delta)
+                local batch=frameTimers;frameTimers={}
+                for _,callback in pairs(batch) do callback() end
+            end
             function frames(n)
                 local ms=_CombatRuntimeCatalogLogic:GetInteger('STEP_MS')
-                for i=1,n do rs:OnUpdate(ms/1000) end
+                for i=1,n do updateFrame(ms/1000) end
             end
         ''')
 
         # Execute the production lifecycle-state composition callback; retain only the existing dirty port.
         old_dirty = self.h.lua.globals()._PersistenceHooksLogic.MarkDomainDirty
-        hooks = self.h.load_class("PersistenceHooksLogic", {"SaveCoordinatorState"})
+        hooks = self.h.load_class("PersistenceHooksLogic", {"SaveCoordinatorState", "TryAccountOperation"})
         hooks.MarkDomainDirty = old_dirty
         self.h.lua.globals()._PersistenceHooksLogic = hooks
 
@@ -118,7 +129,7 @@ class SharedBossServerLiveness(unittest.TestCase):
 
     def test_large_frame_catchup_cannot_spin_the_failed_transition(self):
         self.lua.execute('''
-            for i=1,3 do rs:OnUpdate(60) end
+            for i=1,3 do updateFrame(60) end
             assert(attempts==3 and rs._T.sharedBossRecovery.blocked and #notices==1)
             local live=rs:GetEphemeralRuntimeData('ram-1')
             assert(live.run.manual.clock.combatDebtMs<=_CombatRuntimeCatalogLogic:GetInteger('STEP_MS'))
@@ -273,9 +284,9 @@ class SharedBossClientLiveness(unittest.TestCase):
         self.lua.execute('''
             function isvalid(value) return value~=nil end
             _PresentationCopyCatalogLogic={Text=function(self,key) return key end}
-            _LiveAutoExplorationUILogic={JobId=''}
+            _LiveAutoExplorationUILogic={JobId='', WatchInput=function() end, IsExitRequested=function() return false end}
             _UITransitionStatusLogic={IsIdle=function() return true end}
-            _LiveAutoExplorationHandoffLogic={HasLiveJob=function() return false end}
+            _LiveAutoExplorationHandoffLogic={HasLiveJob=function() return false end, WatchInput=function() end, ShowWatchedChoice=function() end, IsPresentationHeld=function() return false end}
             _ManualCombatOutcomePresenterLogic={DeferSettlement=function() return false end}
             events,routes,sends={}, {}, {}
             _UIPresentationEventBusLogic={Replay=function(self,action,raw) table.insert(events,{action=action,payload=_HttpService:JSONDecode(raw)}) end,

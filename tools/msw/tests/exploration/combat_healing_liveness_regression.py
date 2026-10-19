@@ -22,7 +22,7 @@ class CombatHealingLivenessRegression(unittest.TestCase):
         fixture = base.GameplayDomainReviewCombatLivenessRegression()
         fixture.setUp()
         self.h, self.lua = fixture.h, fixture.lua
-        self.h.load_class("MonsterSkillCombatLogic")
+        self.h.load_class("MonsterSkillV2CombatLogic")
         self.h.load_class("CombatSkillCatalogLogic", {
             "BuildHeadlessBuffEffects", "RuntimeInteger", "RateToBasisPoints",
             "CombatBonusStats", "ApplyEffectTargetRule", "HeadlessTargetRule",
@@ -37,7 +37,6 @@ class CombatHealingLivenessRegression(unittest.TestCase):
         })
         self.h.load_class("DungeonCombatCatalogLogic", {"MapMonsterSelector"})
         self.h.load_class("MasterDataValueLogic", {"CopyValue"})
-        self.lua.execute("_MonsterSkillCombatLogic={AfterAction=function() end,BeforeHit=function() end,AfterHit=function() end}")
         catalog = Path(__file__).resolve().parents[4] / "RootDesk/MyDesk/Data/Catalogs/SkillCatalogData.csv"
         with catalog.open(encoding="utf-8-sig", newline="") as stream:
             self.skills = {row["skillId"]: row for row in csv.DictReader(stream)
@@ -133,6 +132,21 @@ class CombatHealingLivenessRegression(unittest.TestCase):
         self.assertEqual(10, g.healer.healingDone)
         self.assertEqual([10], [cue["amount"] for cue in self.cues("HEAL")])
         self.assertEqual([4], [cue["amount"] for cue in self.cues("SHIELD_ADD")])
+
+    def test_injured_member_heal_stops_at_injury_ceiling_and_keeps_higher_hp(self):
+        self.use_skill("skill_minor_heal")
+        g = self.lua.globals()
+        # skill_minor_heal heals this victim for 18 HP, so each start sits just under its ceiling.
+        for start_hp, cap_bp, expected in ((790, 8000, 800), (495, 5000, 500), (900, 8000, 900), (700, 8000, 718)):
+            with self.subTest(start=start_hp, cap=cap_bp):
+                self.lua.execute(f"""
+                    healingFixture({start_hp})
+                    victim.injuryHealCapBp = {cap_bp}
+                    _HeadlessCombatEffectLogic:ApplyEffect({{source=healer, target=victim,
+                        effect=healer.skill.effect, units=units, cues=cues, tick=1, rng=rng, coverage=coverage}})
+                """)
+                self.assertEqual(expected, g.victim.hp)
+                self.assertEqual(expected - start_hp, g.healer.healingDone)
 
 
 if __name__ == "__main__":

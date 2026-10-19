@@ -122,7 +122,9 @@ class ManualCommandResponseRegression(unittest.TestCase):
             runState = setmetatable({ Entity = owner, PayloadJson = "", CachedJson = "", _T = {} },
                 { __index = _PlayerRunStateComponent })
             runState.ReconcileMemberIdentities = function() return { ok = true, changed = false } end
-            resources, characters = {}, {}
+            -- Abandon reads first-expedition eligibility; this fixture already holds it, so no resources write joins.
+            resources = {GetData = function() return {rewardClaims = {FIRST_NORMAL_ESCAPE = true}} end}
+            characters = {}
             inventory = {GetData = function() return {items={}, equippedByCharacter={}} end}
             pending = {_T={}}
             local components = {
@@ -232,6 +234,67 @@ class ManualCommandResponseRegression(unittest.TestCase):
         self.assertEqual(payload["rewardSummary"]["rows"], [{"resourceId": "gold", "quantity": 5}])
         self.assertEqual(self.lua.globals().finalize_calls, 1)
         self.assert_public_success(envelope, payload)
+
+    def test_ephemeral_commands_skip_private_json_but_still_normalize_the_public_response(self):
+        self.lua.execute('''
+            local encode=runState.EncodeData
+            function runState:EncodeData(data,source)
+                assert(source~='MANUAL_COMMAND' or data.run.storageModel~='EPHEMERAL_RUN_V1',
+                    'unused private runtime JSON must not be built')
+                return encode(self,data,source)
+            end
+        ''')
+        envelope,payload=self.command()
+        self.assert_public_success(envelope,payload)
+        self.assertIsNone(self.lua.globals().domain_result.payloadJson)
+
+    def test_failed_replay_staging_restores_the_command_and_preserves_pending_receipts(self):
+        self.lua.execute('''
+            local data=runState:GetAuthoritativeRunData('run-1')
+            data.receipts={rewardOnce=true};data.run.manual.parties.P01.shieldStacks={}
+            rollbackBefore=copy(data)
+            local apply=_PlayerRunStateSupportLogic.SupportApplyManualCommand
+            _PlayerRunStateSupportLogic.SupportApplyManualCommand=function(self,draft,...)
+                draft.run.manual.parties.P01.visited.N03=true
+                return apply(self,draft,...)
+            end
+            _ExplorationBattleReplayPersistenceLogic.PrepareEphemeralOriginal=_ExplorationBattleReplayPersistenceLogic.PrepareEphemeral
+            _ExplorationBattleReplayPersistenceLogic.PrepareEphemeral=function() return {ok=false,code='BATTLE_REPLAY_TOO_LARGE'} end
+        ''')
+        try:
+            result=self.lua.eval("_ManualExplorationApplicationLogic:ManualCommand(owner,'run-1','MINIGAME_COMPLETE','public-current-token:SUCCESS:100',4,'action-1')")
+            self.assertFalse(result.ok)
+            self.assertEqual(result.code,'BATTLE_REPLAY_TOO_LARGE')
+            self.assertEqual(
+                json.loads(self.lua.eval("_HttpService:JSONEncode(runState:GetAuthoritativeRunData('run-1'))")),
+                json.loads(self.lua.eval('_HttpService:JSONEncode(rollbackBefore)')))
+            self.lua.execute('''
+                local restored=runState:GetAuthoritativeRunData('run-1')
+                assert(restored.receipts.rewardOnce and restored.version==4 and restored.lastActionId=='previous-action')
+                assert(type(restored.run.manual.parties.P01.shieldStacks)=='table')
+                assert(finalize_calls==0 and save_calls==0 and runState.PayloadJson==ephemeral_header)
+                local public=runState:BuildClientRun(restored.run)
+                assert(public.manual.graph.nodeLayout.N03==nil,'rolled-back visibility poisoned the projection cache')
+            ''')
+        finally:
+            self.lua.execute('''
+                _ExplorationBattleReplayPersistenceLogic.PrepareEphemeral=_ExplorationBattleReplayPersistenceLogic.PrepareEphemeralOriginal
+                _ExplorationBattleReplayPersistenceLogic.PrepareEphemeralOriginal=nil
+            ''')
+
+    def test_legacy_command_builder_still_encodes_the_saved_shape(self):
+        self.lua.execute('''
+            local data=copy(initial)
+            data.run.storageModel=nil
+            local built=_PlayerRunStateSupportLogic:SupportBuildManualCommandResult(data,runState:BuildSupportHandle(),
+                {stopReason='NONE'},nil,'WAIT','legacy-action')
+            local saved=_HttpService:JSONDecode(built.payloadJson)
+            assert(saved.version==5 and saved.lastActionId=='legacy-action')
+            assert(saved.run.ownerProfileCode=='private-owner-profile' and saved.run.seed==912345)
+            assert(saved.run.manual.parties.P02.snapshots[1].privateBuild=='private-rival-snapshot')
+            local wire=_ManualExplorationApplicationLogic:Result(built)
+            assert(string.find(wire.payloadJson,'private-',1,true)==nil)
+        ''')
 
     def test_replay_is_json_safe_before_native_size_validation(self):
         self.lua.execute('''

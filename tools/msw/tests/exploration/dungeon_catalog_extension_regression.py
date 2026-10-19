@@ -464,7 +464,7 @@ class DungeonCatalogExtension(unittest.TestCase):
                 "ApplySupportPayload", "ConsumeRewardCharge", "PrepareForPersistence", "IsNonNegativeInteger"},
             "PlayerDBManagerComponent": {"SaveDomainsAtomicAndWait", "MarkDomainsDirty", "BlockUnsafeSaves"},
             "PlayerSaveCoordinatorComponent": None,
-            "GameplayFactOutboxLogic": {"EnlistExplorationAttempt", "StageExplorationAttempt", "Stage", "PrepareDrain", "GetOperationsPolicy"},
+            "GameplayFactOutboxLogic": {"StageExplorationAttempt", "Stage", "PrepareDrain", "GetOperationsPolicy"},
             "PlayerGameplayFactOutboxComponent": None,
             "PlayerQuestProgressComponent": None,
             "PlayerAchievementProgressComponent": None,
@@ -895,10 +895,11 @@ class DungeonCatalogExtension(unittest.TestCase):
         self.assertTrue(g.headerValid)
         self.assertEqual(g.headerModel, "EPHEMERAL_RUN_V1")
         self.assertFalse(g.headerHasProgress)
-        self.assertEqual(set(g.deferredKeys.split(",")), {"ActiveRun", "Characters", "Resources", "GameplayFactOutbox", "QuestProgress", "AchievementProgress"})
-        self.assertEqual(len(g.dirtyKeys), 6)
-        self.assertEqual(g.quests.GetData(g.quests).facts.DUNGEON_ENTER, 1)
-        self.assertIsNotNone(g.outbox.GetData(g.outbox).receipts["exploration-start:MANUAL:" + g.savedRunActualId])
+        # 2026-10-16: daily attempt missions count at settlement, so dispatch touches no objective domain.
+        self.assertEqual(set(g.deferredKeys.split(",")), {"ActiveRun", "Characters", "Resources"})
+        self.assertEqual(len(g.dirtyKeys), 3)
+        self.assertIsNone(g.quests.GetData(g.quests).facts.DUNGEON_ENTER)
+        self.assertIsNone(g.outbox.GetData(g.outbox).receipts["exploration-start:MANUAL:" + g.savedRunActualId])
         self.assertTrue(g.dispatchLogged)
         self.assertTrue(g.migrateOk)
         self.assertEqual(g.coldDungeon, "DUN_LOW_FOREST_B")

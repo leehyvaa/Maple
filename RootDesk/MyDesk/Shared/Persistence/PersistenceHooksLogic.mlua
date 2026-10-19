@@ -12,6 +12,7 @@ script PersistenceHooksLogic extends Logic
 	property any ClaimFencedAutoPort = nil
 	property any AccountChangedPort = nil
 	property any SaveCoordinatorStatePort = nil
+	property any AccountOperationPort = nil
 	property any SetAccountLayoutPort = nil
 	property any InitializeSaveGenerationsPort = nil
 	property any BuildByteReportPort = nil
@@ -23,6 +24,7 @@ script PersistenceHooksLogic extends Logic
 	property any IsAnyDomainDirtyPort = nil
 	property any SavePaidCrystalPort = nil
 	property any SaveOperatorReceiptPort = nil
+	property any SaveArchivePort = nil
 
 	@ExecSpace("ServerOnly")
 	method void RegisterDomainDirtyPort(any callback)
@@ -62,6 +64,12 @@ script PersistenceHooksLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void RegisterSaveCoordinatorStatePort(any callback)
 		self.SaveCoordinatorStatePort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterAccountOperationPort(any callback)
+		-- Reuse the existing account serializer without making lower aggregates depend on its component.
+		self.AccountOperationPort = callback
 	end
 
 	@ExecSpace("ServerOnly")
@@ -120,6 +128,11 @@ script PersistenceHooksLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void RegisterSaveArchivePort(any callback)
+		self.SaveArchivePort = callback
+	end
+
+	@ExecSpace("ServerOnly")
 	method void MarkDomainDirty(Entity owner, string key)
 		-- An aggregate advanced its payload; the save coordinator bumps the domain generation.
 		local port = self.DomainDirtyPort
@@ -173,6 +186,14 @@ script PersistenceHooksLogic extends Logic
 		-- Live save-coordinator flags read by lower persistence services (nil-safe, read at call time).
 		local port = self.SaveCoordinatorStatePort
 		return port(owner)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table TryAccountOperation(Entity owner, string reason, any invoke)
+		-- Background frame work retries on a later frame instead of occupying the account request queue.
+		local port = self.AccountOperationPort
+		if port == nil then return { ok = false, code = "ACCOUNT_OPERATION_UNWIRED" } end
+		return port(owner, reason, invoke)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -250,6 +271,13 @@ script PersistenceHooksLogic extends Logic
 		-- Operator effect save with its target receipt.
 		local port = self.SaveOperatorReceiptPort
 		return port(owner, keys, reason, operatorReceipt)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SaveArchive(Entity owner, table keys, string reason, table archiveWrites)
+		-- Domain save with the archive pages it points to, in the same transaction.
+		local port = self.SaveArchivePort
+		return port(owner, keys, reason, archiveWrites)
 	end
 
 end

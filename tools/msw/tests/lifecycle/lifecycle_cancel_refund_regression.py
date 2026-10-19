@@ -3,6 +3,10 @@
 Authored application, PendingJobs, Facility CancelJob, ledger routing/wallet and
 UoW execute. Native JSON/entity/CSV/storage/snapshot are explicit local ports.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lifecycle_retention_test_support import install_lifecycle_retention
 from pathlib import Path
 import csv
 import sys
@@ -34,6 +38,7 @@ class LifecycleCancelRefundRegression(unittest.TestCase):
             "ResourceLedgerSupportLogic": {"Grant", "BuildOperationId", "FailWithMutated"},
         }.items():
             self.h.load_class(name, methods)
+        install_lifecycle_retention(self.h)
         self.lua = self.h.lua
         g = self.lua.globals()
 
