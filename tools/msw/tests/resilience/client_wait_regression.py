@@ -277,6 +277,19 @@ class ClientWaitTests(unittest.TestCase):
           overlay.Render=render
         ''')
 
+    def test_protected_profile_never_blocks_or_offers_retry_and_keeps_other_owner(self):
+        self.check('''
+          overlay.PendingRecoveryId='case';overlay.RetryChecking=true
+          overlay:ReceivePersistence('case','PROTECTED')
+          assert(not overlay.Blocker.Enable and not overlay.RetryButton.Enable)
+          assert(overlay.Claims.PERSISTENCE.nonblocking and overlay.PendingRecoveryId=='')
+          assert(overlay.Claims.PERSISTENCE.message:find('ui.support.domain_unavailable',1,true))
+          overlay:ReceivePersistence('case','TERMINAL');assert(not overlay.Blocker.Enable)
+          overlay:SetClaim('RESET','reset','reset',150);assert(overlay.Blocker.Enable)
+          overlay:ReceivePersistence('case','DONE');assert(overlay.Claims.RESET~=nil and overlay.Blocker.Enable)
+          overlay:ReceivePersistence('case','PROTECTED');assert(overlay.Claims.PERSISTENCE==nil)
+        ''')
+
     def test_deferred_read_is_coalesced_bounded_and_closed_visit_does_not_run(self):
         self.check('''
           local owner={active=true};local reads=0;local ports={read=function()reads=reads+1 end}

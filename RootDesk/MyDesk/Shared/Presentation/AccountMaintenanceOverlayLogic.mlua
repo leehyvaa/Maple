@@ -184,6 +184,22 @@ script AccountMaintenanceOverlayLogic extends Logic
 	method void ReceivePersistence(string incidentId, string state)
 		-- Targeted server notification, independent of gameplay request readiness and modal navigation.
 		if state == "DONE" then self:Release("PERSISTENCE", incidentId); return end
+		if state == "PROTECTED" then
+			if incidentId == "" or self.Retired["PERSISTENCE:" .. incidentId] then return end
+			local previous = self.Claims.PERSISTENCE
+			if previous ~= nil and previous.id ~= incidentId then self:Retire("PERSISTENCE", previous.id) end
+			local same = previous ~= nil and previous.id == incidentId
+			local copied, message = pcall(function() return self:PersistenceMessage("ui.support.domain_unavailable", incidentId) end)
+			self.Claims.PERSISTENCE = { id=incidentId, priority=201, waitRecoveryArmed=true,
+				elapsed=same and previous.elapsed or 0, nonblocking=true,
+				message=copied and message or "" }
+			if self.PendingRecoveryId == incidentId then
+				self.PendingRecoveryId, self.RetryCooldown, self.RetryWatchdog, self.RetryChecking = "", 0, 0, false
+			end
+			self:RenderSafely()
+			pcall(function() _ToastPresenterLogic:ShowLocalized("ui.support.domain_unavailable", {}, "WARNING", "protected:" .. incidentId) end)
+			return
+		end
 		local key = state == "TERMINAL" and "ui.support.persistence_reconnect" or "ui.support.persistence_checking"
 		local message = _PresentationCopyCatalogLogic:Text(key) .. "\n"
 			.. _PresentationCopyCatalogLogic:Text("ui.support.persistence_incident") .. " " .. incidentId
