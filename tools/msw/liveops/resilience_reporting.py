@@ -36,7 +36,8 @@ EVENT_FIELDS = set(('eventId incidentId eventType originEventType code causeCode
                     'domain itemPath valueShape ruleLocation failureLocation terminalTransitionLocation '
                     'patchHintId build env profileCode occurredAtUtcMs preFailure postTransition '
                     'requestKind requestOperation requestPhase nativeWriteCode confirmationReadCode '
-                    'exceptionType stackFrames severity requestId elapsedMs action producerId detailCode').split())
+                    'exceptionType stackFrames severity requestId elapsedMs action producerId detailCode '
+                    'evaluatedCount isolatedCount').split())
 
 
 def canonical(value):
@@ -68,6 +69,8 @@ def validate_event(event, doc):
             continue
         if key in ('ruleRevision', 'occurredAtUtcMs', 'nativeWriteCode', 'confirmationReadCode', 'elapsedMs'):
             require(integer(value))
+        elif key in ('evaluatedCount', 'isolatedCount'):
+            require(integer(value, 0, 1000000))
         elif key == 'itemPath':
             require(isinstance(value, str) and len(value) <= 160
                     and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*(?:\[\*\])?(?:\.[A-Za-z_][A-Za-z0-9_]*(?:\[\*\])?)*', value))

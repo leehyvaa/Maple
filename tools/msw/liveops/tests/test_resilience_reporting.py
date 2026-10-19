@@ -89,6 +89,18 @@ class ResilienceCollectorTests(unittest.TestCase):
         self.assertEqual(len(self.rows('documents')), 0)
         self.assertNotIn('SENTINEL_SECRET', self.path.read_bytes().decode(errors='ignore'))
 
+    def test_item_isolation_counts_accept_only_bounded_integers(self):
+        event = dict(self.event(), evaluatedCount=1000000, isolatedCount=2)
+        self.archive.ingest(self.doc(events=[event]))
+        with self.archive.connect() as db:
+            stored = json.loads(db.execute('SELECT body FROM resilience_events').fetchone()[0])
+        self.assertEqual(stored['evaluatedCount'], 1000000)
+        self.assertEqual(stored['isolatedCount'], 2)
+        for index, value in enumerate((-1, 1000001, 1.5, '23', True)):
+            with self.assertRaises(ValueError):
+                self.archive.ingest(self.doc('bad-count'+str(index), events=[dict(self.event('bad'+str(index)), isolatedCount=value)]))
+        self.assertEqual(len(self.rows('resilience_events')), 1)
+
     def test_pre_failure_is_preserved_and_distinct_from_transition(self):
         self.archive.ingest(self.doc(events=[self.event()]))
         with self.archive.connect() as db:
