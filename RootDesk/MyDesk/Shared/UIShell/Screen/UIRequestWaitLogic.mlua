@@ -1,0 +1,160 @@
+@Logic
+script UIRequestWaitLogic extends Logic
+
+	property table Entries = {}
+	property table Retired = {}
+	property table RetiredOrder = {}
+	property table Counters = {}
+	property number ReportElapsed = 0
+	property integer ReportSequence = 0
+
+	@ExecSpace("ClientOnly")
+	method boolean Enabled()
+		-- The server publishes a verified memory-only policy; an unknown client snapshot is OFF.
+		local ok, value = pcall(function() return _ResiliencePolicyLogic:IsClientWaitRecoveryEnabled() end)
+		return ok and value == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Track(table owner, string operation, string requestId, table ports)
+		-- A presentation owner is independent of the server operation and never grants write authority.
+		if not self:Enabled() or type(owner) ~= "table" or requestId == "" or operation == "" then return false end
+		if self.Entries[requestId] ~= nil then return self.Entries[requestId].owner == owner end
+		local count = 0
+		for _, unused in pairs(self.Entries) do count += 1 end
+		if count >= 256 then return false end
+		self.Entries[requestId] = {owner=owner, operation=operation, requestId=requestId, elapsed=0,
+			ports=ports or {}, completed=false, visual=false, hard=false, closed=false}
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Count(string operation, string deadline, boolean timedOut)
+		-- Denominators mature at the deadline even when the response arrived before it.
+		local label = operation .. ":" .. deadline
+		local row = self.Counters[label]
+		if row == nil then
+			local count = 0
+			for _, unused in pairs(self.Counters) do count += 1 end
+			if count >= 64 then return end
+			row = {operation=operation, deadline=deadline, eligible=0, timedOut=0}
+			self.Counters[label] = row
+		end
+		row.eligible += 1
+		if timedOut then row.timedOut += 1 end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Invoke(table entry, string stage)
+		-- Claim cleanup runs despite a failing presentation callback; no callback replays a mutation.
+		local callback = entry.ports[stage]
+		if callback ~= nil then
+			local ok = pcall(function() callback(entry.requestId, entry.operation) end)
+			if not ok then log_warning("DE-UI WAIT_CALLBACK_FAILED stage=" .. stage) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Resolve(table owner, string requestId)
+		-- Late completion updates only the originating live visit; it never reopens a closed screen.
+		local entry = self.Entries[requestId] or self.Retired[requestId]
+		if entry == nil or entry.owner ~= owner or entry.completed then return end
+		entry.completed = true
+		if not entry.closed and owner.active ~= false then
+			if entry.hard then self:Invoke(entry, "late") end
+			self:Invoke(entry, "complete")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close(table owner)
+		-- Navigation cancels presentation ownership only; server settlement and receipts remain intact.
+		for _, entry in pairs(self.Entries) do
+			if entry.owner == owner and not entry.closed then
+				entry.closed = true
+				self:Invoke(entry, "close")
+				entry.ports = {}
+			end
+		end
+		for _, entry in pairs(self.Retired) do if entry.owner == owner then entry.closed = true entry.ports = {} end end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Advance(number delta)
+		-- An engine frame clock is the fallback: timer creation/response/callback failures cannot stop expiry.
+		local expired = {}
+		for id, entry in pairs(self.Entries) do
+			entry.elapsed += math.max(0, delta)
+			if entry.elapsed >= 2 and not entry.visual then
+				entry.visual = true
+				if not entry.closed then
+					self:Count(entry.operation, "VISUAL", not entry.completed)
+					if not entry.completed then
+						entry.owner.nonblocking = true
+						self:Invoke(entry, "visual")
+					end
+				end
+			end
+			if entry.elapsed >= 10 and not entry.hard then
+				entry.hard = true
+				if not entry.closed then
+					self:Count(entry.operation, "HARD", not entry.completed)
+					if not entry.completed then self:Invoke(entry, "expired") end
+				end
+				table.insert(expired, id)
+			end
+		end
+		for _, id in ipairs(expired) do
+			local entry = self.Entries[id]
+			self.Entries[id] = nil
+			self.Retired[id] = entry
+			table.insert(self.RetiredOrder, id)
+			if #self.RetiredOrder > 256 then self.Retired[table.remove(self.RetiredOrder, 1)] = nil end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Already armed presentation deadlines finish even when the feature is switched OFF mid-flight.
+		self:Advance(delta)
+		self.ReportElapsed += math.max(0, delta)
+		if self.ReportElapsed < 60 then return end
+		self.ReportElapsed = 0
+		if next(self.Counters) == nil then return end
+		local rows = {}
+		for _, row in pairs(self.Counters) do table.insert(rows, row) end
+		self.Counters = {}
+		self.ReportSequence += 1
+		self:ReportWindow(self.ReportSequence, rows)
+	end
+
+	@ExecSpace("Server")
+	method void ReportWindow(integer sequence, table rows)
+		-- Client-observed timing is authenticated, bounded telemetry, never proof of a server/data failure.
+		local player = _UserService:GetUserEntityByUserId(senderUserId)
+		if not isvalid(player) or player.PlayerComponent == nil or player.PlayerComponent.UserId ~= senderUserId then return end
+		local bridge = player:GetComponent("script.GameRequestBridgeComponent")
+		if bridge == nil or type(rows) ~= "table" or #rows > 64 or sequence < 1 then return end
+		if _UtilLogic.ElapsedSeconds < (bridge._T.nextClientWaitReport or 0) or sequence <= (bridge._T.clientWaitSequence or 0) then return end
+		for _, row in ipairs(rows) do
+			if type(row) ~= "table" or type(row.operation) ~= "string" or #row.operation > 96
+				or string.match(row.operation, "^[%w_]+$") == nil or (row.deadline ~= "VISUAL" and row.deadline ~= "HARD")
+				or type(row.eligible) ~= "number" or row.eligible ~= math.floor(row.eligible) or row.eligible < 0 or row.eligible > 10000
+				or type(row.timedOut) ~= "number" or row.timedOut ~= math.floor(row.timedOut) or row.timedOut < 0 or row.timedOut > row.eligible then return end
+		end
+		bridge._T.nextClientWaitReport = _UtilLogic.ElapsedSeconds + 30
+		bridge._T.clientWaitSequence = sequence
+		for _, row in ipairs(rows) do
+			local operation = "CLIENT:" .. row.operation .. ":" .. row.deadline
+			_ResilienceReportLogic:RecordCounter("client_wait_eligible", operation, row.eligible)
+			_ResilienceReportLogic:RecordCounter("client_wait_timeout", operation, row.timedOut)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Discard diagnostics and callback references; never perform a session/DB cleanup here.
+		self.Entries, self.Retired, self.RetiredOrder, self.Counters = {}, {}, {}, {}
+		self.ReportElapsed, self.ReportSequence = 0, 0
+	end
+end

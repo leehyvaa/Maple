@@ -71,6 +71,21 @@ script AccountMaintenanceOverlayLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- UI-only countdown; no automatic RPC, storage access, or hidden polling after exhaustion.
+		local expired = {}
+		local changed = false
+		for source, claim in pairs(self.Claims) do
+			if claim.waitRecoveryArmed then
+				claim.elapsed = (claim.elapsed or 0) + math.max(0, delta)
+				if claim.elapsed >= 2 and not claim.nonblocking then
+					claim.nonblocking = true
+					changed = true
+					pcall(function() _ToastPresenterLogic:ShowLocalized("ui.support.loading", {}, "INFO", "maintenance-wait:" .. claim.id) end)
+				end
+				if claim.elapsed >= 10 then table.insert(expired, {source=source, id=claim.id}) end
+			end
+		end
+		if changed then self:RenderSafely() end
+		for _, claim in ipairs(expired) do self:Release(claim.source, claim.id) end
 		if self.PendingRecoveryId == "" then return end
 		local before = math.ceil(self.RetryCooldown)
 		self.RetryCooldown = math.max(0, self.RetryCooldown - delta)
@@ -91,8 +106,13 @@ script AccountMaintenanceOverlayLogic extends Logic
 		local previous = self.Claims[source]
 		if previous ~= nil and previous.id == claimId and previous.priority > priority then return end
 		if previous ~= nil and previous.id ~= claimId then self:Retire(source, previous.id) end
-		self.Claims[source] = { id = claimId, message = message, priority = priority }
-		self:Render()
+		local armed = false
+		pcall(function() armed = _ResiliencePolicyLogic:IsClientWaitRecoveryEnabled() end)
+		local same = previous ~= nil and previous.id == claimId
+		self.Claims[source] = { id = claimId, message = message, priority = priority,
+			waitRecoveryArmed=same and previous.waitRecoveryArmed or armed,
+			elapsed=same and previous.elapsed or 0, nonblocking=same and previous.nonblocking or false }
+		self:RenderSafely()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -114,7 +134,20 @@ script AccountMaintenanceOverlayLogic extends Logic
 			self.PendingRecoveryId, self.RetryCooldown, self.RetryWatchdog, self.RetryChecking = "", 0, 0, false
 		end
 		if self.Claims[source] ~= nil and self.Claims[source].id == claimId then self.Claims[source] = nil end
-		self:Render()
+		self:RenderSafely()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSafely()
+		-- A copy/layout callback failure must not retain a dead visual input owner.
+		local ok = pcall(function() self:Render() end)
+		if ok then return end
+		local blocked = false
+		for _, claim in pairs(self.Claims) do if not claim.nonblocking then blocked = true end end
+		pcall(function() _UIScreenStateLogic.AccountMaintenanceBlocked = blocked end)
+		pcall(function() _UIPresentationOverlayOrderLogic.AccountMaintenanceBlocked = blocked end)
+		pcall(function() if isvalid(self.Blocker) then self.Blocker.Enable = blocked end end)
+		log_warning("DE-UI MAINTENANCE_RENDER_FAILED blocked=" .. tostring(blocked))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -122,7 +155,7 @@ script AccountMaintenanceOverlayLogic extends Logic
 		-- Reuse the existing full-screen maintenance asset and its topmost input-blocking order.
 		local selected = nil
 		for _, claim in pairs(self.Claims) do
-			if selected == nil or claim.priority > selected.priority then selected = claim end
+			if not claim.nonblocking and (selected == nil or claim.priority > selected.priority) then selected = claim end
 		end
 		local blocked = selected ~= nil
 		_UIScreenStateLogic.AccountMaintenanceBlocked = blocked
@@ -131,6 +164,7 @@ script AccountMaintenanceOverlayLogic extends Logic
 		if isvalid(self.Message) and selected ~= nil then self.Message.Text = selected.message end
 		local retryVisible = selected ~= nil and selected == self.Claims["PERSISTENCE"] and selected.priority == 100
 			and selected.id == self.PendingRecoveryId and self.PendingRecoveryId ~= ""
+		if selected ~= nil and selected.waitRecoveryArmed then retryVisible = false end
 		if isvalid(self.RetryButton) then
 			self.RetryButton.Enable = retryVisible
 			if self.RetryButton.ButtonComponent ~= nil then

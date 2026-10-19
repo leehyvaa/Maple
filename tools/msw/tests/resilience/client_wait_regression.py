@@ -1,0 +1,124 @@
+"""Presentation deadlines run authored code; no synthetic success or mutation replay."""
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+from mlua_test_harness import create_harness
+
+
+class ClientWaitTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.h = create_harness()
+        cls.lua = cls.h.lua
+        for name in ('UIRequestWaitLogic', 'UIScreenRequestSessionLogic', 'AccountMaintenanceOverlayLogic'):
+            cls.h.load_class(name)
+
+    def setUp(self):
+        self.lua.execute('''
+          log=function()end; log_warning=function()end
+          isvalid=function(v)return type(v)=='table' end
+          enabled=true; toasts=0; mutations=0
+          _ResiliencePolicyLogic={IsClientWaitRecoveryEnabled=function()return enabled end}
+          _ToastPresenterLogic={ShowLocalized=function()toasts=toasts+1 end}
+          _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
+          waiters=_UIRequestWaitLogic; waiters:OnEndPlay()
+          sessions=_UIScreenRequestSessionLogic
+          sessions.OperationsPolicy={UI_REQUEST_TIMEOUT_SECONDS=12}
+          _UIScreenStateLogic={AccountMaintenanceBlocked=false}
+          _UIPresentationOverlayOrderLogic={EnsureGlobalOrder=function()end}
+          overlay=_AccountMaintenanceOverlayLogic
+          overlay.Claims,overlay.Retired,overlay.RetiredOrder={},{},{}
+          overlay.Blocker={Enable=false};overlay.Message={Text=''};overlay.RetryButton={Enable=false}
+          overlay.RetryLabel=nil;overlay.PendingRecoveryId='';overlay.RetryChecking=false
+        ''')
+
+    def check(self, code):
+        self.lua.execute(code)
+
+    def test_session_two_second_feedback_ten_second_expiry_without_replay(self):
+        self.check('''
+          local state=sessions:Begin();assert(sessions:Track(state,'PurchaseShop','r1'))
+          waiters:Advance(1.999);assert(toasts==0 and state.actionId=='r1')
+          waiters:Advance(.001);assert(toasts==1 and state.nonblocking)
+          waiters:Advance(8);assert(state.actionId=='' and state.recovering and state.timeoutPending)
+          assert(sessions:AdvanceTimeout(state,0));assert(not sessions:AdvanceTimeout(state,0))
+          assert(mutations==0)
+        ''')
+
+    def test_fast_response_remains_in_matured_denominator_without_timeout(self):
+        self.check('''
+          local state=sessions:Begin();sessions:Track(state,'GetShop','fast')
+          assert(sessions:Accept(state,'GetShop','fast'));waiters:Advance(10)
+          assert(waiters.Counters['GetShop:VISUAL'].eligible==1)
+          assert(waiters.Counters['GetShop:VISUAL'].timedOut==0)
+          assert(waiters.Counters['GetShop:HARD'].eligible==1)
+          assert(waiters.Counters['GetShop:HARD'].timedOut==0)
+        ''')
+
+    def test_late_response_only_marks_original_live_visit(self):
+        self.check('''
+          local state=sessions:Begin();sessions:Track(state,'GetShop','late');waiters:Advance(10)
+          assert(not sessions:Accept(state,'GetShop','late'))
+          assert(state.lateResultReceived and state.recovering)
+          local closed=sessions:Begin();sessions:Track(closed,'GetShop','closed');waiters:Advance(10)
+          sessions:Close(closed);sessions:Accept(closed,'GetShop','closed')
+          assert(not closed.lateResultReceived)
+        ''')
+
+    def test_switch_off_keeps_already_armed_cleanup_and_new_requests_legacy(self):
+        self.check('''
+          local state=sessions:Begin();sessions:Track(state,'GetShop','armed');enabled=false
+          waiters:Advance(10);assert(state.timeoutPending and state.actionId=='')
+          local legacy=sessions:Begin();sessions:Track(legacy,'GetShop','legacy')
+          assert(legacy.remaining==12 and waiters.Entries.legacy==nil)
+        ''')
+
+    def test_callback_exception_does_not_block_other_owners(self):
+        self.check('''
+          local a={active=true};local b={active=true};local done=0
+          waiters:Track(a,'A','a',{expired=function()error('synthetic')end})
+          waiters:Track(b,'B','b',{expired=function()done=done+1 end})
+          waiters:Advance(10);assert(done==1 and next(waiters.Entries)==nil)
+        ''')
+
+    def test_overlay_releases_only_visual_claim_and_keeps_other_owner(self):
+        self.check('''
+          overlay:SetClaim('PERSISTENCE','a','waiting',100);assert(overlay.Blocker.Enable)
+          overlay:OnUpdate(2);assert(not overlay.Blocker.Enable and overlay.Claims.PERSISTENCE~=nil)
+          enabled=false;overlay:SetClaim('RESET','b','reset',150)
+          overlay:OnUpdate(8);assert(overlay.Claims.PERSISTENCE==nil and overlay.Claims.RESET~=nil)
+          assert(overlay.Blocker.Enable)
+        ''')
+
+    def test_server_telemetry_auth_bounds_dedup_and_never_mutates_account(self):
+        self.check('''
+          senderUserId='u';local bridge={_T={}};local recorded={}
+          _UtilLogic={ElapsedSeconds=100}
+          _UserService={GetUserEntityByUserId=function()return {PlayerComponent={UserId='u'},GetComponent=function()return bridge end}end}
+          _ResilienceReportLogic={RecordCounter=function(_,metric,operation,n)table.insert(recorded,{metric,operation,n})end}
+          waiters:ReportWindow(1,{{operation='GetShop',deadline='HARD',eligible=4,timedOut=2}})
+          assert(#recorded==2 and recorded[1][2]=='CLIENT:GetShop:HARD')
+          waiters:ReportWindow(1,{{operation='GetShop',deadline='HARD',eligible=4,timedOut=2}})
+          assert(#recorded==2)
+          _UtilLogic.ElapsedSeconds=200
+          waiters:ReportWindow(2,{{operation='GetShop',deadline='HARD',eligible=4,timedOut=5}})
+          assert(#recorded==2)
+        ''')
+
+    def test_overlay_copy_exception_cannot_keep_expired_input_blocker(self):
+        self.check('''
+          overlay:SetClaim('PERSISTENCE','a','waiting',100)
+          local render=overlay.Render;overlay.Render=function()error('synthetic-copy-failure')end
+          overlay:OnUpdate(2)
+          assert(not overlay.Blocker.Enable and not _UIScreenStateLogic.AccountMaintenanceBlocked)
+          overlay:OnUpdate(8)
+          assert(overlay.Claims.PERSISTENCE==nil)
+          overlay.Render=render
+        ''')
+
+
+if __name__ == '__main__':
+    unittest.main()
