@@ -53,8 +53,15 @@ script PersistenceCompositionLogic extends Logic
 				present = save ~= nil, closing = save ~= nil and save.Closing == true,
 				writeInProgress = save ~= nil and save.WriteInProgress == true,
 				operationInProgress = save ~= nil and save.OperationInProgress == true,
+				recoveryPending = save ~= nil and save._T ~= nil and save._T.pendingWriteRecovery ~= nil,
 				resetBackupPreparing = save ~= nil and save._T ~= nil and save._T.resetBackupPreparing ~= nil,
 				bufferExploration = save ~= nil and save.BufferExplorationEnabled == true }
+		end)
+		_PersistenceHooksLogic:RegisterResumeWriteRecoveryPort(function(owner, incidentId)
+			if not isvalid(owner) then return end
+			---@type PlayerSaveCoordinatorComponent
+			local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+			if save ~= nil then save:ResumeWriteRecovery(incidentId) end
 		end)
 		_PersistenceHooksLogic:RegisterAccountOperationPort(function(owner, reason, invoke)
 			if not isvalid(owner) then return { ok = false, code = "PROFILE_NOT_LOADED" } end

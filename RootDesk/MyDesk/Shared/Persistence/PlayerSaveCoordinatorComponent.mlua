@@ -207,6 +207,11 @@ script PlayerSaveCoordinatorComponent extends Component
 			elapsed += 0.05
 		end
 		if not isvalid(playerEntity) or not isvalid(self) then return false end
+		if self._T.pendingWriteRecovery ~= nil then
+			-- An explicit departure must not flush rolled-back memory over an unconfirmed transaction.
+			log_warning("DE-PERSIST LEAVE_UNCONFIRMED_WRITE_PRESERVED")
+			return false
+		end
 		local fenced = self:FenceEphemeralTerminalsOnLeave()
 		if not fenced.ok then
 			if manager ~= nil then manager:BlockUnsafeSaves("EPHEMERAL_TERMINAL_FENCE_FAILED") end
@@ -239,6 +244,7 @@ script PlayerSaveCoordinatorComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void Initialize()
 		-- Starts every persisted aggregate at generation zero after bootstrap hydration completes.
+		self._T.pendingWriteRecovery = nil
 		self.DomainGenerations = {}
 		self.SavedDomainGenerations = {}
 		for _, key in ipairs(self:GetStorageKeys()) do
@@ -545,7 +551,8 @@ script PlayerSaveCoordinatorComponent extends Component
 	method table WriteJournalWithRecovery(table values, table journal, string reason)
 		-- Confirmation runs inside the existing account write gate; the first submission stays unchanged.
 		local owner = self.Entity
-		local before = self._T.accountLayout.physicalConfirmed or {}
+		local before = {}
+		for key, raw in pairs(self._T.accountLayout.physicalConfirmed or {}) do before[key] = raw end
 		local first = _LiveOpsJournalStorageLogic:Write(owner, values, journal, reason)
 		local expected, keys = {}, {}
 		for key, raw in pairs(values) do expected[key] = raw; table.insert(keys, key) end
@@ -571,9 +578,18 @@ script PlayerSaveCoordinatorComponent extends Component
 			manager._T.persistenceIncidentId = incidentId
 		end)
 		local resolved, recovered = pcall(function() return _PersistenceWriteRecoveryLogic:Resolve({ code = first.code, reason = reason,
-			values = expected, before = before, journalKey = journal.key }, {
+			values = expected, before = before, journalKey = journal.key, allowCancel = reason == "LEAGUE_REWARD_CHEST" }, {
 			alive = alive,
-			pause = function(seconds) wait(seconds) end,
+			now = function() return _UtilLogic.ElapsedSeconds end,
+			pause = function(seconds)
+				-- Confirmation pauses must yield promptly to the existing UserLeave drain boundary.
+				local remaining = seconds
+				while remaining > 0 and alive() do
+					local slice = math.min(0.25, remaining)
+					wait(slice)
+					remaining -= slice
+				end
+			end,
 			read = function(readKeys) return _LiveOpsJournalStorageLogic:ReadRecoveryValues(owner, readKeys) end,
 			write = function(frozen) return _LiveOpsJournalStorageLogic:Write(owner, frozen, journal, reason) end }) end)
 		if not resolved then
@@ -585,7 +601,124 @@ script PlayerSaveCoordinatorComponent extends Component
 			manager._T.persistenceIncidentId = nil
 		end
 		if recovered.ok then return { code = 0, keys = recovered.keys } end
+		first.recovery = recovered
+		first.confirmation = { values = expected, before = before, journal = journal, reason = reason,
+			incidentId = incidentId, code = recovered.writeCode or first.code,
+			writeRejected = recovered.writeRejected == true }
+		if recovered.safeToRollback then
+			pcall(function() _PersistenceIncidentLogic:Notify(owner, incidentId, "DONE") end)
+			if isvalid(manager) and manager._T.persistenceIncidentId == incidentId then manager._T.persistenceIncidentId = nil end
+		end
 		return first
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HoldWriteRecovery(table confirmation, table physical, table keys, table generations, table inlinePreparation, table result)
+		-- Only the reviewed chest UoW may unwind while this frozen transaction remains explicitly pending.
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if confirmation == nil or confirmation.incidentId == "" or confirmation.reason ~= "LEAGUE_REWARD_CHEST"
+			or self.Closing or manager == nil or not manager.RequestReady then return false end
+		local payloads = {}
+		for _, key in ipairs(keys) do
+			local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
+			local target = descriptor ~= nil and self.Entity:GetComponent(descriptor.componentType) or nil
+			if target == nil or target.RestorePayload == nil or type(target.PayloadJson) ~= "string" or target.PayloadJson == "" then return false end
+			payloads[key] = target.PayloadJson
+		end
+		confirmation.physical, confirmation.generations = physical, generations
+		confirmation.payloads, confirmation.inlinePreparation = payloads, inlinePreparation
+		confirmation.nextCheckAt = _UtilLogic.ElapsedSeconds + (result.nextCheckDelay or 10)
+		self._T.pendingWriteRecovery = confirmation
+		manager:HoldUnconfirmedWrite()
+		self:NotifyWriteRecoveryPending()
+		log("[VRF] PERSIST_RECOVERY_PENDING manual=true reads=" .. tostring(result.reads or 0))
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void NotifyWriteRecoveryPending()
+		-- The existing targeted overlay provides an explicit, rate-limited confirmation action.
+		local pending = self._T.pendingWriteRecovery
+		if pending == nil or not isvalid(self.Entity) or self.Entity.PlayerComponent == nil then return end
+		local remaining = math.max(0, math.ceil(pending.nextCheckAt - _UtilLogic.ElapsedSeconds))
+		pcall(function() _AccountMaintenanceOverlayLogic:ReceiveRecoveryPending(pending.incidentId, remaining, self.Entity.PlayerComponent.UserId) end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResumeWriteRecovery(string incidentId)
+		-- One user-requested round; never enqueue or automatically repeat unresolved work.
+		local pending = self._T.pendingWriteRecovery
+		if pending == nil or pending.incidentId ~= incidentId or self.Closing then return end
+		if self.OperationInProgress or self.WriteInProgress or _UtilLogic.ElapsedSeconds < pending.nextCheckAt then
+			self:NotifyWriteRecoveryPending(); return
+		end
+		local owner = self.Entity
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		if manager == nil or manager._T.writeRecoveryHeld ~= true then return end
+		for key, _ in pairs(pending.payloads) do
+			if self.DomainGenerations[key] ~= pending.generations[key] then
+				log_warning("DE-PERSIST RECOVERY_GENERATION_CHANGED")
+				pending.nextCheckAt = _UtilLogic.ElapsedSeconds + 10
+				self:NotifyWriteRecoveryPending()
+				return
+			end
+		end
+		self.WriteInProgress = true
+		local alive = function()
+			return isvalid(self) and isvalid(owner) and isvalid(manager) and not self.Closing
+				and self._T.pendingWriteRecovery == pending and manager._T.writeRecoveryHeld == true
+		end
+		local completed, result = pcall(function()
+			return _PersistenceWriteRecoveryLogic:Resolve({ code = pending.code, reason = pending.reason,
+				values = pending.values, before = pending.before, journalKey = pending.journal.key,
+				confirmationOnly = true, writeRejected = pending.writeRejected, allowCancel = true }, {
+				alive = alive, now = function() return _UtilLogic.ElapsedSeconds end,
+				pause = function(seconds)
+					local remaining = seconds
+					while remaining > 0 and alive() do local slice = math.min(0.25, remaining); wait(slice); remaining -= slice end
+				end,
+				read = function(keys) return _LiveOpsJournalStorageLogic:ReadRecoveryValues(owner, keys) end,
+				write = function(values) return _LiveOpsJournalStorageLogic:Write(owner, values, pending.journal, pending.reason) end })
+		end)
+		if not alive() then if isvalid(self) then self.WriteInProgress = false end; return end
+		if not completed then result = { ok = false, resolution = "RECOVERY_EXCEPTION", nextCheckDelay = 10 } end
+		pending.code = result.writeCode or pending.code
+		if result.writeRejected ~= nil then pending.writeRejected = result.writeRejected == true end
+		local finalized = false
+		if result.ok or result.safeToRollback then
+			finalized = pcall(function()
+				-- A foreign mutation or replaced participant cannot be silently overwritten on resume.
+				for key, raw in pairs(pending.payloads) do
+					assert(self.DomainGenerations[key] == pending.generations[key], "RECOVERY_GENERATION_CHANGED")
+					local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
+					local target = descriptor ~= nil and owner:GetComponent(descriptor.componentType) or nil
+					assert(target ~= nil and target.RestorePayload ~= nil, "RECOVERY_PARTICIPANT_MISSING")
+				end
+				if result.ok then
+					for key, raw in pairs(pending.payloads) do
+						owner:GetComponent(_PersistenceDomainRegistryLogic:GetDescriptor(key).componentType):RestorePayload(raw)
+					end
+					local logical = _PersistenceAccountLayoutLogic:Acknowledge(self._T.accountLayout, pending.physical, result.keys)
+					self:AcknowledgeSaved(logical, pending.generations)
+					self:ConfirmExplorationPreparation(pending.inlinePreparation, logical, pending.generations)
+					self._T.liveOpsBalances = pending.journal.balances
+				end
+				manager:ResumeConfirmedWriteRecovery()
+			end)
+		end
+		self.WriteInProgress = false
+		if finalized then
+			self._T.pendingWriteRecovery = nil
+			manager._T.persistenceIncidentId = nil
+			if result.ok then pcall(function() _PersistenceHooksLogic:NoteAccountChanged(owner) end) end
+			pcall(function() _PersistenceIncidentLogic:Notify(owner, incidentId, "DONE") end)
+			pcall(function() _PersistenceIncidentLogic:Record(owner, incidentId, pending.reason, pending.code,
+				"WRITE", "RECOVERED", result) end)
+			log("[VRF] PERSIST_RECOVERY_RESUMED committed=" .. tostring(result.ok) .. " ready=" .. tostring(manager.RequestReady))
+		else
+			pending.nextCheckAt = _UtilLogic.ElapsedSeconds + (result.nextCheckDelay or 10)
+			self:NotifyWriteRecoveryPending()
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -669,6 +802,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		local storageObservation = nil
 
 			local code, successKeys = 0, nil
+			local confirmationResult = nil
 			if not isvalid(self) or not isvalid(self.Entity) then return false end
 			ownerAttempted = true
 			if self._T == nil then self._T = {} end
@@ -686,6 +820,7 @@ script PlayerSaveCoordinatorComponent extends Component
 					or self:WriteJournalWithRecovery(values, journal, reason))
 				or { code = 0, keys = committedKeys }
 			code, successKeys = journalResult.code, journalResult.keys
+			confirmationResult = journalResult
 		end
 		if string.sub(reason or "", 1, 8) == "PERIODIC" and not singleKeyBatch
 			and (code == 1000006 or code == 1000005 or code == 1000003 or code == 1000002) then
@@ -707,6 +842,15 @@ script PlayerSaveCoordinatorComponent extends Component
 			return false
 		end
 		if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(successKeys, committedKeys) then
+			if reason == "LEAGUE_REWARD_CHEST" and receipt == nil and operatorReceipt == nil and archiveWrites == nil then
+				if code == 1000005 and successKeys ~= nil and #successKeys == 0 then return false end
+				local recovery = confirmationResult ~= nil and confirmationResult.recovery or nil
+				if recovery ~= nil then
+					if recovery.safeToRollback then return false end
+					if self:HoldWriteRecovery(confirmationResult.confirmation, physical, keys, savedGenerations,
+						inlinePreparation, recovery) then return false end
+				end
+			end
 			log_error("DE-PH3 ATOMIC_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(code))
 			-- A timeout may have committed. Stop autosaves and reload on reconnect before any replay.
 			self.Entity:GetComponent("script.PlayerDBManagerComponent"):BlockUnsafeSaves("ATOMIC_COMMIT_UNCERTAIN")

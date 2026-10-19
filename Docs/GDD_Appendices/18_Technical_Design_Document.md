@@ -535,7 +535,7 @@ UserLeaveEvent
 
 위 로그인 성공 경로는 훅이 로드 상태를 실패로 바꾸면 즉시 중단한다. `RunLogin(owner, canContinue)`의 조건 함수는 DBManager가 제공하므로 Registry는 저장 Component나 개별 Application에 의존하지 않는다. `BlockUnsafeSaves` 이후에는 원래 terminal 실패를 유지하고 뒤 훅·autosave 등록·LOAD_OK를 실행하지 않는다.
 
-2026-10-12: 준비된 계정의 journal 원자 저장은 `BlockUnsafeSaves`에 앞서 기존 쓰기 점유를 유지한 채 최대 3회(각 2초 간격) 원문 재조회를 할 수 있다. 이미 전부 반영된 동일 transaction은 성공으로 인정하고, InternalError와 정확한 미변경 원문이 확인된 튜토리얼 진행만 동일 문자열을 최대 2회 재전송한다. timeout·충돌·증거 부족은 재쓰기하지 않는다. 해결되지 않으면 요청/저장 차단을 유지하고 사건 ID 안내 후 5초 뒤 기존 `KickUser(WorldError)`로 종료한다(타이머 예약 불가 시 즉시 종료). 새 접속은 MSW 수명주기에 따라 처음부터 로드하며 계정 lease/수동 잠금 해제는 없다.
+2026-10-19 저장 응답 복구: 한 확인 회차는 최대 3회·회당 2초 대기이며 추가 IO 시작 예산은 15초다. 이미 실행 중인 네이티브 AndWait 호출을 취소하거나 15초 안에 끝낸다는 보장은 아니다. 조회 1000001/1000004/1000006과 조회 예외는 남은 횟수 안에서만 확인하고, 조회 1000005는 즉시 회차를 끝내며 수동 재확인 간격을 60초로 둔다(그 외 10초). 모든 제출 물리 값과 동일 opsjournal 일치 또는 완전한 ACK만 성공이다. InternalError + 정확한 미변경 원문·표식 부재인 TUTORIAL_PROGRESS·TUTORIAL_INTRO_CARD·LEAGUE_REWARD_CHEST만 같은 문자열·같은 저널로 회차당 최대 2회 재전송하며 업무·보상 계산은 재실행하지 않는다. timeout·쓰기 예외·충돌·기준 원문 부재에는 재쓰기나 미저장 판정을 허용하지 않는다. 준비된 계정의 리그 상자만 별도 복구 대상을 유지한다. 마지막 정상 조회가 미변경이고 직전 저장이 InternalError 또는 명시적 무쓰기 거절이면 상자 UoW를 되돌리고 접속·다음 요청을 유지한다. 결과 불명은 UoW를 되돌린 뒤 제출 값·저널·변경 후 PayloadJson·세대를 세션 메모리에 보관하고 요청/저장 gate를 닫지만 퇴장 타이머를 만들지 않는다. 자동 폴링은 끝나고 공용 안내의 다시 확인 버튼만 해당 사건을 한 회차 재확인한다. 서버는 본인·사건 ID·쿨다운·업무 점유를 검증한다. 저장 확인과 참여 도메인 세대 일치 후에만 보관한 PayloadJson을 적용하고 ACK·자동 저장·요청을 재개한다. 미저장 확인이면 원래 상태로 재개한다. 미확인·세대 불일치는 계속 차단하며 조용히 성공 처리하지 않는다. 같은 인스턴스의 쓰기 또는 복구 보류 중 opsjournal 반출·삭제를 막는다. 보류 중 자발적 퇴장은 되돌린 RAM을 저장하지 않고, 재접속은 저장소 원문을 새로 읽는다. 다른 저장·로드 실패 경로의 기존 보호는 유지한다. 저장 키·스키마·콘텐츠 ID 및 MSW 세션 소유권은 변경하지 않는다.
 
 읽기 재시도의 네이티브 오류 허용 목록은 `1000001`·`1000004`·`1000006`이다. `CATALOG_NOT_READY`의 기존 제한 재시도는 유지한다. 오류별 사건 ID와 종료 플래그는 서버 메모리에만 두고, 실패 후 도착한 로드 타이머가 계정 준비 상태를 다시 열지 못하게 한다.
 
@@ -654,6 +654,9 @@ login/query/claim
 ### 11.1 계정·재화
 
 - PlayerCoreData와 PlayerResourceData를 Player Entity의 서버 Component가 소유한다. 일반 수동·자동 탐험 공용 에너지·재화·차원 결정 상점/원정대 보급 편의권·월정액 상태와 계정 오디오 설정(`audioSettings`: master/bgm/sfx), 계정 표시 설정(`displaySettings`: schemaVersion/reducedMotion)은 현재 `Resources` stable key 안의 bounded 하위 구조다. 접근성 값은 `audioSettings`에 섞지 않는다. 일반 자동 탐험은 수동 탐험과 같은 에너지 원장을 사용한다.
+
+표시 설정 오류 완화(2026-10-19): `PlayerResourceMigrationSupportLogic`은 알려진 형식의 `Resources.audioSettings`·`displaySettings` 손상에 한해 잘못된 음량/접근성 필드를 기본값 또는 범위 안의 값으로 보정한다. 정상 필드와 추가 필드는 유지하며, 현재 스키마의 경제 영수증 정리를 이 보정 때문에 실행하지 않는다. `AccountMigrationLogic`의 `quarantineKeys`를 받아 `PersistenceBootstrapWriteBatchLogic.AddQuarantineCopies`가 `quarantine:presentation:<GUID>:<physicalKey>`에 정확한 원문을 추가한다. 원문 사본과 보정 계정은 하나의 bootstrap 원자 저장이며 두 ACK가 모두 있어야 로드를 연다. Resources가 PlayerCore와 묶여 있으면 묶음 원문 전체를 보관한다. 복사할 원문이 없거나 키/크기 한도를 넘으면 덮어쓰지 않는다. 일반 계정은 사본을 추가하지 않고 정상 재로드도 다시 보정하지 않는다. 미래 스키마와 경제 데이터 손상은 이 완화 대상이 아니다.
+
 - 재화 증감은 ServerOnly다.
 - 음수 잔액을 허용하지 않는다.
 - 수동 탐험 충전 회복은 UTC deadline으로 계산한다.

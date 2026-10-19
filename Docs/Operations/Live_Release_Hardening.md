@@ -56,11 +56,11 @@ Resources는 변환 시작 전에 알려진 중첩 객체의 미래 schemaVersio
 
 발생 기록: 운영자 초기화의 백업 후 재접속/튜토리얼 진행을 거쳤고, 수집기에는 `PERSIST_SETTLEMENT_ACK COMMITTED` 직후 `TUTORIAL_PROGRESS`의 `TransactSetByInfoAndWait=1000001`, `ATOMIC_COMMIT_UNCERTAIN`이 남았다. 결산 저장 미완료나 백업 손상을 원인으로 확정하지 않는다. 반복 접속 실패의 당시 상세 원인은 수집된 기록만으로 확인하지 못했다.
 
-- 정상 저장은 추가 DB 호출 없이 기존 ACK로 끝낸다. InternalError/TimedOut/불완전 ACK만 기존 `WriteInProgress` 안에서 제출 물리 키와 동일 opsjournal을 최대 3회, 각 2초 대기 후 BatchGet으로 대조한다. 모든 값과 표식이 같아야 성공이다.
-- `TUTORIAL_PROGRESS`·`TUTORIAL_INTRO_CARD`의 InternalError에서 모든 값이 마지막 확정 원문 그대로이고 표식이 없을 때에만 동일 문자열·동일 저널을 최대 2회 재전송한다. timeout·예외·충돌·기준 원문 부재에는 재쓰기하지 않는다. 보상/결제/초기화 업무를 재실행하지 않는다. Closing 뒤 추가 IO/ACK 수용도 중단한다.
+- 정상 저장은 추가 DB 호출 없이 기존 ACK로 끝낸다. 2026-10-19 저장 응답 복구: 한 확인 회차는 최대 3회·회당 2초 대기이며 추가 IO 시작 예산은 15초다. 이미 실행 중인 네이티브 AndWait 호출을 취소하거나 15초 안에 끝낸다는 보장은 아니다. 조회 1000001/1000004/1000006과 조회 예외는 남은 횟수 안에서만 확인하고, 조회 1000005는 즉시 회차를 끝내며 수동 재확인 간격을 60초로 둔다(그 외 10초). 모든 제출 물리 값과 동일 opsjournal 일치 또는 완전한 ACK만 성공이다. InternalError + 정확한 미변경 원문·표식 부재인 TUTORIAL_PROGRESS·TUTORIAL_INTRO_CARD·LEAGUE_REWARD_CHEST만 같은 문자열·같은 저널로 회차당 최대 2회 재전송하며 업무·보상 계산은 재실행하지 않는다. timeout·쓰기 예외·충돌·기준 원문 부재에는 재쓰기나 미저장 판정을 허용하지 않는다.
+- 준비된 계정의 리그 상자만 별도 복구 대상을 유지한다. 마지막 정상 조회가 미변경이고 직전 저장이 InternalError 또는 명시적 무쓰기 거절이면 상자 UoW를 되돌리고 접속·다음 요청을 유지한다. 결과 불명은 UoW를 되돌린 뒤 제출 값·저널·변경 후 PayloadJson·세대를 세션 메모리에 보관하고 요청/저장 gate를 닫지만 퇴장 타이머를 만들지 않는다. 자동 폴링은 끝나고 공용 안내의 다시 확인 버튼만 해당 사건을 한 회차 재확인한다. 서버는 본인·사건 ID·쿨다운·업무 점유를 검증한다. 저장 확인과 참여 도메인 세대 일치 후에만 보관한 PayloadJson을 적용하고 ACK·자동 저장·요청을 재개한다. 미저장 확인이면 원래 상태로 재개한다. 미확인·세대 불일치는 계속 차단하며 조용히 성공 처리하지 않는다. 같은 인스턴스의 쓰기 또는 복구 보류 중 opsjournal 반출·삭제를 막는다. 보류 중 자발적 퇴장은 되돌린 RAM을 저장하지 않고, 재접속은 저장소 원문을 새로 읽는다. 다른 저장·로드 실패 경로의 기존 보호는 유지한다. 저장 키·스키마·콘텐츠 ID 및 MSW 세션 소유권은 변경하지 않는다.
 - 읽기는 기존 상한 3회·2초 기반 jitter를 유지하되 `1000001/1000004/1000006`만 재시도한다. 크레딧 소진·손상·미지원 형식·bootstrap 쓰기 실패는 재시도하지 않는다. `CATALOG_NOT_READY`는 기존 정책을 유지한다.
 - 튜토리얼은 클라이언트의 전송 중 요청 하나와 미전송 최신 진행 하나만 유지한다. 같은 확인 진행은 서버에서 저장 없이 성공으로 처리한다. 타임아웃/실패 재요청은 최대 3회이며 초기화 세대 변경·종료 시 폐기한다.
-- 복구 확인 중에는 공용 유지보수 안내로 입력을 막는다. 성공하면 해당 사건 표시만 해제한다. 미확정이면 계정 gate를 닫은 채 사건 ID와 재접속 안내를 표시하고 5초 뒤 MSW로 퇴장한다. 타이머 예약 실패 시 기존 즉시 퇴장으로 보호한다. 운영자 초기화의 별도 표시 점유는 보존한다.
+- 복구 확인 중에는 공용 유지보수 안내로 입력을 막는다. 회차가 끝나면 무기한 로딩 대신 미확인 사유와 다시 확인 버튼을 표시한다. 버튼은 한 요청만 보내며 자동 RPC가 없고, 클라이언트는 20초 응답 대기 뒤 버튼을 복원한다. 서버의 원래 확인이 진행 중이면 새 확인은 시작하지 않는다. 초기화·TERMINAL 표시가 우선이며 다른 사건의 완료가 이를 해제하지 않는다.
 - 사건별 최소 진단은 기존 수집기로 우선 전송하고 실패하면 기존 health sample 저장소에 보관한다. 계정 본문/예외 원문을 전송하지 않는다. 대기열 16개·단계별 최대 3회·재시도 간격 2초의 최선 노력 전송이며, 실패 기록이 선두일 때 최초 시도는 0.01초 타이머로 우선 예약한다. 실패끼리는 접수 순서를 유지하고, 새 기록이 기존 실패의 2초 재시도 예약을 취소하지 않는다. 진행 표본으로 가득 찬 대기열은 전송 중인 표본을 제외한 진행 표본 하나를 비워 실패 기록을 받는다. 취소된 이전 타이머와 HTTP 대기 중 들어온 실패 기록이 현재 ACK 대상을 바꾸지 않도록 보호한다. 화면 안내 호출과 기록은 독립적으로 보호하며, 서버의 UserDisconnectEvent·WorldError 추방도 계정 엔티티가 없어도 이벤트의 프로필/맵 정보로 수집한다. 계정 원문 대신 최초 생성 여부·초기화 단계·준비 상태·빌드·예외 종류와 발생 지점을 기록한다. 게임 런타임 이전 장애와 월드 종료/양쪽 장애에서 전송을 보장하지 않는다. 보관 저장소가 `1000005`를 반환하면 해당 사건은 저장소 재시도 없이 독립 수집기만 재시도한다. 진단 실패 때문에 복구 성공자의 안내가 남지 않도록 표시 해제를 분리한다.
 
 계정 저장 스키마·키·코덱·콘텐츠 ID는 변경하지 않았다. `physicalConfirmed`·사건 ID·클라이언트 대기열은 세션 메모리다. 신규 계정 잠금/lease/강제 인계는 없다. 개인 백업 원문과 일회성 수집 로그는 시스템 임시 폴더에만 보관한다. 이 변경의 호환성 검증 범위는 실제 초기화 전 백업 13개 루트 사본의 코덱 로드→저장→재로드와 원문 보존, 기존 합성 구형/묶음 회귀다. 외부 참조 본문·운영 공유 원장 전체 복구나 게시 장애 재현을 검증한 것으로 확대하지 않는다.
@@ -72,7 +72,105 @@ Resources는 변환 시작 전에 알려진 중첩 객체의 미래 schemaVersio
 - `Navigate("OPEN_PRODUCT_HOME", "")` 완료 뒤 실제 서버→클라이언트 RPC의 CHECKING/TERMINAL/DONE을 확인했다. 안내 활성·최상단 순서·사건 ID·네이티브 텍스트 높이(71.37/107.05, 영역 240)·완료 해제를 로그로 검증했다. 테스트 health 사건은 `PERSIST_INCIDENT_DELIVERED route=COLLECTOR`로 ACK를 받았다. 현재 Maker 계정의 완료 튜토리얼 중복은 `STALE_IGNORED unchanged=true`였으며 ALREADY_SAVED 분기의 네이티브 실행으로 주장하지 않는다.
 - `architecture_contract_regression.cjs`와 locale 회귀 통과. 추가 번역 행은 실제 카탈로그 검사에서 진단 0이며 HEAD 대비 SCC/상호 의존 관계가 같다. 전체 `audit_release --code-only`는 데이터셋·기존 코드/구조 등의 실패가 남아 통과하지 않았다. 전체 출시 준비 완료 판정과 게시 검증을 대신하지 않으며 이번 작업에서 배포하거나 라이브 DB를 변경하지 않았다.
 
+## 공통 장애 경로 전수 조사와 적용 정책 (2026-10-19)
+
+이 절은 사용자 요청에 따른 **구현 전 조사와 수정 기준**이다. 아래 격리·공통 복구 정책이 이미 구현됐다는 뜻은 아니다. 리그 상자에 추가한 `HoldWriteRecovery`/`ResumeWriteRecovery`와 수동 재확인 UI만으로는 다른 저장·로드 장애를 해결하지 못한다. 일회성 호출점 목록은 시스템 임시 폴더에 보관한다. 원문·비밀값·운영 계정 데이터는 이 문서에 복사하지 않는다.
+
+### 범위와 현재 동작
+
+`RootDesk/MyDesk/**/*.mlua`를 조사한 결과 계정 `FailLoad` 호출 12곳, `BlockUnsafeSaves` 호출 11곳, `HandleTerminalLoadFailure` 호출 4곳이다. `KickUser` 호출은 총 3곳이며, 그중 2곳은 같은 장애 종료 메서드의 타이머/타이머 실패 분기다. 나머지 1곳은 운영자 초기화 완료 후 정상 종료이므로 오류 복구 정책과 분리한다. 카탈로그 클래스 자체의 동명 `FailLoad`는 계정 종료 호출 수에 포함하지 않았다. 동적으로 반환되는 오류는 아래 코드 계열로 추적했으며, 개별 예외의 실제 원인은 실행 당시 기록이 있어야 확정할 수 있다.
+
+모든 계정 로드·쓰기 실패를 데이터 오류/일시 인프라 오류 두 종류만으로 강제 분류하지 않는다. **데이터/스키마, 일시 인프라, 용량·크레딧, 구성·코드, 미확정 쓰기**를 구분하고, 경제·신원·보유권·작업 의존성과 이미 발생한 부수 효과를 따로 판단한다. 검증 실패는 같은 원문에 대한 재시도로 복구되지 않는다. 저장 차단과 강제 퇴장도 별도 결정이어야 한다.
+
+### 계정 FailLoad 호출 12곳
+
+경로는 `Shared/Persistence/PlayerDBManagerComponent.mlua`이며 줄 번호는 이 조사 시점 기준이다.
+
+| 호출 줄 / 메서드 | 원인 또는 전달 경계 | 분류 / 적용 기준 |
+|---|---|---|
+| 215 `LoadAndBootstrap`, 290 `LoadBootstrapAttempt` | `BOOTSTRAP_EXCEPTION` (2곳) | 코드·파싱·IO 예외가 섞인 미분류 경계. 단계·원인·쓰기 시도 여부를 보존해야 한다. 무조건 인프라 재시도로 바꾸지 않는다. |
+| 240 `LoadBootstrapAttempt` | `PLAYER_ID_MISSING` | 필수 신원/컴포넌트 불가. 대체 계정이나 신규 데이터 생성 금지. |
+| 249 | `CATALOG_NOT_READY` | 초기 준비 지연과 잘못된 카탈로그를 구분해야 한다. 준비 지연만 제한 재시도, 구성 오류는 운영 진단. |
+| 268 | `loaded.code` | 최초·구 주소 조회, 페이지, 물리 묶음 검증. 일시 조회 오류만 재시도하고 저장된 손상·해석 불가 버전은 격리한다. |
+| 277 | `migrated.code` | `BOOTSTRAP_PAYLOAD_INCOMPLETE`, `ACCOUNT_DOMAIN_MISSING_RECOVERY_REQUIRED`. 읽기 성공으로 확인된 완전 신규만 생성. 기존 부분 계정을 빈 계정으로 만들지 않는다. |
+| 284 | `PROFILE_KEY_COUNT_INVALID` | 필수 도메인 집합 불일치. 누락 도메인과 의존 기능을 식별해야 하며 전체 기본값 보충 금지. |
+| 294 | `staged.code` | 코덱·결제 원장·도메인 마이그레이션·백업·최종 저장의 복합 경계. 상세 코드와 도메인이 상위까지 전달돼야 한다. |
+| 301 | `HYDRATE_FAILED` | 현재 bool 반환으로 상세 범위가 손실된다. 실패 도메인/필드/원문 위치를 구조화해야 격리 가능하다. |
+| 391 `SupportFinalizeBootstrapSuccess` | `RUN_LOCK_RECONCILE_SAVE_FAILED` | 대원과 탐험 작업 결속 복구 저장. 플레이어 세션 lease가 아니라 게임 진행 데이터이며 경제/작업 보호 필요. |
+| 400 | `LOGIN_WRITE_BUDGET_EXCEEDED` | 코드·비용 정책 위반. 사용자 데이터 손상이나 일시 읽기 실패로 취급하지 않는다. |
+| 418 | `LOGIN_HOOK_FAILED` | 시작 훅의 실패. 우편·보상처럼 부수 효과가 있는 훅과 표시/진단 훅을 나눠야 한다. 전체 훅을 무조건 재실행하지 않는다. |
+
+`loaded.code`의 계열은 `BATCH_GET_*`, `BATCH_GET_PAGE_*`, `LEGACY_BATCH_GET_*`, `LEGACY_BATCH_GET_PAGE_*`, `LEGACY_USERID_PROFILE_PARTIAL`, `ACCOUNT_DOMAIN_STORED_INVALID`, `ACCOUNT_BUNDLE_{LIMIT,JSON,FORMAT,TREE,FIELDS,MEMBERS,MEMBER_LIMIT,MEMBER_CODEC,PACKED_*}`다. 조회의 `1000001/1000004/1000006`은 일시 오류 후보이고 `1000005`는 호출량 억제가 필요한 크레딧 오류다. 성공 코드와 nil pages 조합인 `BATCH_GET_0`은 정상 부재가 아니다.
+
+`staged.code`에는 `PAYLOAD_DECODE_<domain>_<codec error>`, 결제 원장 마이그레이션 오류, `DOMAIN_MIGRATION_FAILED`, `CONTENT_REFERENCE_UNRESOLVED`, `DOMAIN_MIGRATION_CODEC_*`, `CODEC_REWRITE_*`, `PLAYER_CORE_{MISSING,INVALID}`, `BOOTSTRAP_VALIDATION_FAILED`, `PERSIST_*`, `BOOTSTRAP_BATCH_INVALID`, `BOOTSTRAP_PAYLOAD_LIMIT_*`, `ACCOUNT_LAYOUT_*`, `BACKUP_*`, `BOOTSTRAP_OWNER_GONE`, `BOOTSTRAP_WRITE_*`가 포함된다. 코드 계열 이름만으로 저장 성공·실패·경제 영향 범위를 추정하지 않는다. `AccountMigrationLogic.MigrateDomainPayloads`는 대부분의 내부 사유를 `DOMAIN_MIGRATION_FAILED`로 합치고, `HydrateLogical`은 bool만 반환한다. 이것이 공통 격리 정책 적용 전에 고쳐야 할 정보 손실 지점이다.
+
+### BlockUnsafeSaves 호출 11곳
+
+| 파일 / 메서드 | 사유 | 필요한 보호 범위 |
+|---|---|---|
+| `Exploration/Application/LiveAutoExplorationApplicationLogic:TakeOverEphemeral` | `EPHEMERAL_TAKEOVER_RUNTIME_PUBLISH_FAILED` | 인계가 아니라 게임 탐험 상태 전환의 게시 실패. 이미 확정한 작업/대원/보상 상태 대조 후 해당 탐험 격리. |
+| `Exploration/Application/ManualExplorationApplicationLogic:StartRun` | `EPHEMERAL_RUNTIME_PUBLISH_FAILED` | 수동 탐험 시작 비용·작업 결속과 런타임 생성 결과 대조. |
+| `Facility/Application/FacilityJobApplicationLogic:StartAutoExplorationMode` | `EPHEMERAL_AUTO_RUNTIME_PUBLISH_FAILED` | 자동 탐험 시작 비용·대원·작업 결속과 런타임 상태 대조. |
+| `Season/Application/CommerceApplicationLogic:ApplyWorldShopCrystalPurchase` | `PAID_PURCHASE_EXCEPTION` | 유료 지급·결제 영수증. 성공 확인 전 소비 허용이나 신규 영수증으로 재지급 금지. |
+| `Shared/Networking/GameRequestBridgeSupportLogic:RunQueuedRequest` | `RPC_APPLICATION_EXCEPTION` | 업무 예외의 실제 참여 도메인·변경 전 스냅샷·쓰기 시도 여부 필요. 일반 예외를 저장소 장애로 단정 금지. |
+| `Shared/Persistence/PlayerSaveCoordinatorComponent:RunAccountOperation` | `ACCOUNT_OPERATION_EXCEPTION` | 위와 같음. 업무 rollback과 원자 저장 확인을 구분. |
+| `PlayerSaveCoordinatorComponent:FlushOnLeave` | `EPHEMERAL_TERMINAL_FENCE_FAILED` | 퇴장 중 탐험 종료·보상 중복 방지 경계 보존. |
+| `PlayerSaveCoordinatorComponent:FlushOnLeave` | `EPHEMERAL_LEAVE_ABANDON_FAILED` | 퇴장 중 진행 작업 정리 실패. 원문/진행 작업 보존, 후속 로그인에서 대조. |
+| `PlayerSaveCoordinatorComponent:RunSerializedSave` | `SAVE_EXCEPTION` | 직렬화 전 실패와 실제 IO 이후 예외를 현재 구분하지 않음. 미쓰기 확정과 결과 불명을 분리. |
+| `PlayerSaveCoordinatorComponent:WriteAtomicKeysAndWait` | `ATOMIC_COMMIT_UNCERTAIN` | 원자 거래의 참여 도메인·저널·결제/운영 영수증 전체를 함께 보호. |
+| `PlayerSaveCoordinatorComponent:WriteDirtyAndWait` | `BATCH_COMMIT_UNCERTAIN` | 배치의 확인된 키와 미확정 키를 구분. 미확정 키에 오래된 RAM을 덮어쓰지 않음. |
+
+`HandleTerminalLoadFailure`는 `BlockUnsafeSaves`에서 1회, `FailLoad`의 비재시도·타이머 예약 실패·횟수 소진 분기에서 3회 호출된다. 게시 환경은 5초 뒤 `KickReason.WorldError`, 타이머 예약 실패 시 즉시 동일 Kick으로 이어진다. `OperatorAccountResetLogic:KickForReset`의 `KickReason.WorldContent`는 백업·초기화 ACK 뒤 정상 종료이므로 그대로 별도 취급한다.
+
+### 대기·재확인 경로
+
+| 경로 | 현재 상한과 문제 | 공통 정책 |
+|---|---|---|
+| `PlayerDBManagerComponent:FailLoad` | 총 3회, 기본 2초+최대 750ms jitter. 카탈로그 또는 일시 읽기 오류만 재시도. 그 외는 위 종료 경로. | 오류 종류별 행동 결정. 데이터 오류는 즉시 격리, 실제 인프라 오류만 제한 재시도. |
+| `PersistenceWriteRecoveryLogic:Resolve` | 회차당 조회 3회, 대기 2초, 추가 IO 시작 예산 15초. 실행 중 AndWait 응답 시간은 제한하지 못함. | 조회 성공·데이터 충돌·응답 불명을 구분. 시간 경과만으로 성공 또는 미저장 판정 금지. |
+| `PlayerSaveCoordinatorComponent:ResumeWriteRecovery` | 회차는 유한하지만 수동 재확인 총회차 제한 없음. 결과 불명·충돌에서 유저가 같은 화면에 남을 수 있음. | 유저의 반복 조작에 복구 책임을 맡기지 않음. 공통 작업 상태·영향 범위·진단으로 전환. |
+| `AccountMaintenanceOverlayLogic` | 재확인 RPC 대기 20초 뒤 버튼 복원. 초기 CHECKING은 pending 알림이 오기 전까지 이 watchdog 대상이 아님. | 스피너/화면 차단 시간과 실제 서버 거래 수명을 분리. UI timeout은 IO 취소/거래 실패 증거가 아님. |
+| `PlayerSaveCoordinatorComponent:RunAccountOperation` | 기존 업무/쓰기 대기 최대 30초. 들어간 `invoke`/네이티브 호출 자체의 응답 상한은 없음. | 업무 직렬화 유지, 입력 실패와 데이터 손상을 혼동하지 않음. |
+| `PlayerSaveCoordinatorComponent:FlushOnLeave` | drain 30초. 미확정 거래가 남으면 되돌린 RAM의 퇴장 저장을 막음. | UserLeave 경계 유지. MSW 세션 소유권을 재구현하지 않음. |
+| `GameRequestBridgeSupportLogic:RunQueuedRequest` | 길이 제한 FIFO지만 실행 중 업무의 총시간 상한은 없음. 느린 요청이 뒤 요청을 막음. | 읽기/표시와 위험한 변경의 의존성을 분리하고 대기열 포화 시 명확한 응답. |
+| `TutorialFlowLogic:PumpPersist` | 요청당 최대 3회, 실패 후 2초. 최신 미전송 진행 하나 유지. | 표시 진행은 경제 기록과 구분. 데이터 거절을 다시 보내지 않음. |
+| `TutorialFlowLogic:RequestStarterGrant` / `OnTutorialRequestResult` | `TutorialGrant`의 모든 실패에 새 재시도 예약. 총횟수·오류 종류 제한 없음. 현재 GrantStarter는 아이템을 지급하지 않고 시작 확인 플래그만 저장함. | 준비 지연만 제한 재시도. 검증/구성 거절은 종료하고 안내 기능만 축소. 과거 지급/초기화 세대 필드는 보존. |
+| `TutorialFlowLogic:RequestStarterGrantRecovery` / `OnUpdate` | 무응답 후 Load 재조회가 성공하지 않으면 다시 timeout→재조회 가능. 총횟수 제한 없음. | 유한 복구 후 튜토리얼 표시만 중지. 성공을 꾸며 지급·완료 플래그를 저장하지 않음. |
+| `TutorialFlowLogic:ScheduleTargetRetry` | 10초는 종료가 아니라 경고 시점. 0.2초 간격 UI 대상 탐색이 계속됨. DB 재시도는 아니지만 별도 무한 탐색 경로. | UI 대상 실패는 안내 기능만 중지/축소. 저장소 장애와 분리. |
+| `PersistenceIncidentLogic` 진단 전송 | 메모리 대기열/제한 재시도. 계정 저장 성공의 증거가 아님. | 전송 실패가 게임 복구를 막지 않게 독립 유지. |
+
+### 데이터 격리 단위와 호환성
+
+현재 저장 도메인은 13개다. `PlayerCore`, `Characters`, `Squads`, `ActiveRun`, `Resources`, `Inventory`, `PendingJobs`, `RunHistory`, `QuestProgress`, `AchievementProgress`, `GeneralMail`, `GameplayFactOutbox`, `League`다. 순수 UI 설정 또는 튜토리얼만의 독립 저장 도메인은 없다.
+
+- `Resources.audioSettings`/`displaySettings`는 비경제 표시 설정이다. `SupportValidateStoredSettings`에서 타입·버전 오류가 발생하면 현재는 전체 Resources 마이그레이션이 거부된다. 이 둘은 읽기용 기본값과 원문 보존/필드 저장 제외를 먼저 적용할 대상이다. 지갑이나 보유 수량을 기본값으로 바꾸지 않는다.
+- `Resources.tutorialState`에는 `flowId`, `stepId`, `completed`, `skipped`, `seenCards`뿐 아니라 `grantGeneration`, `rewardGranted`가 있다. 현재 시작 확인에 실제 지급은 없지만 과거 기록과 운영 초기화 세대의 호환 경계다. 안내 표시 필드와 처리 이력을 분리하며 통째로 초기화하지 않는다.
+- `Resources`는 `PlayerCore`와 같은 물리 저장 묶음, `QuestProgress`/`AchievementProgress`/`GameplayFactOutbox`도 같은 묶음이다. 논리 도메인만 제외하고 전체 묶음을 직렬화하면 격리 원문을 덮어쓸 수 있다. 필드·논리 도메인·물리 키의 세 경계를 함께 검사한다.
+- 재화·유료 영수증뿐 아니라 대원 보유권, 장비 인스턴스, 진행 작업, 보상 claim/ACK, 우편, 퀘스트·업적 지급, 탐험 비용·cargo와 이를 참조하는 기록도 경제 보호 대상이다. `RunHistory`처럼 표시용으로 보이는 영역도 참조/claim 의존성 확인 전 일괄 기본값 처리하지 않는다.
+- 알 수 없는 ID는 해당 레코드의 원문·보유량·참조를 보존한다. 화면에서 숨기는 것만으로 해결되지 않으며, 장착·분해·교환·판매·정산 및 다른 컬렉션과의 연결에서도 수정·저장 제외를 보장해야 한다. 확정된 명세 오류와 일시적인 카탈로그 미준비도 구분한다.
+
+### 사용자 원칙을 적용할 순서
+
+1. 실패 결과를 원인/도메인/필드/단계/쓰기 시도 및 확인 상태로 구조화하고, 데이터 검증 거절이 인프라 재시도로 들어가지 않도록 공통 정책에서 결정한다.
+2. 표시 설정 등 검토된 비경제 필드를 읽기용 기본값으로 제공하되, 원문을 보존하는 직렬화와 변경 금지를 같은 변경에서 구현한다. 안내 진행과 보상 이력은 분리한다.
+3. 격리 데이터와 연결된 명령·자동 저장·마이그레이션·퇴장 저장·결제/시장/우편·운영 초기화 경계를 막는다. 검증된 독립 기능은 계속 제공하며 저장 차단 자체를 Kick 조건으로 삼지 않는다.
+4. 경제 업무의 재시도는 동일 거래 ID·동일 확정 내용으로 수행하고 접수/미접수/미확정/완료를 구분한다. 기존 계정 내부의 미지급 기록과 영수증을 사용하며 계정 seed·소유자 목록·세션 token·lease/TTL을 추가하지 않는다.
+5. 메모리 대기열은 서버 종료 시 유실 가능하므로, 저장이 불명인 채 누적한 모든 진행을 무손실이라고 보고하지 않는다. 영구 접수도 실패할 수 있고, 저널 조회 실패나 기록 부재만으로 미저장을 확정하지 않는다. 독립 영수증까지 포함한 판정과 참여 데이터 대조가 필요하다.
+6. 회귀 검증은 손상 필드/미지원 버전/알 수 없는 ID·일시 읽기 실패·저장 응답 유실·서버 수명 종료로 메모리 소실·중복 요청·늦은 콜백·재접속·구버전 저장/롤백 호환성을 구분한다. 플랫폼 내부 장애를 재현했다는 주장과 게임 경로 검증을 혼동하지 않는다.
+
+### 이번 적용과 남은 범위
+
+표시 설정 오류 완화(2026-10-19): `PlayerResourceMigrationSupportLogic`은 알려진 형식의 `Resources.audioSettings`·`displaySettings` 손상에 한해 잘못된 음량/접근성 필드를 기본값 또는 범위 안의 값으로 보정한다. 정상 필드와 추가 필드는 유지하며, 현재 스키마의 경제 영수증 정리를 이 보정 때문에 실행하지 않는다. `AccountMigrationLogic`의 `quarantineKeys`를 받아 `PersistenceBootstrapWriteBatchLogic.AddQuarantineCopies`가 `quarantine:presentation:<GUID>:<physicalKey>`에 정확한 원문을 추가한다. 원문 사본과 보정 계정은 하나의 bootstrap 원자 저장이며 두 ACK가 모두 있어야 로드를 연다. Resources가 PlayerCore와 묶여 있으면 묶음 원문 전체를 보관한다. 복사할 원문이 없거나 키/크기 한도를 넘으면 덮어쓰지 않는다. 일반 계정은 사본을 추가하지 않고 정상 재로드도 다시 보정하지 않는다. 미래 스키마와 경제 데이터 손상은 이 완화 대상이 아니다.
+
+튜토리얼 장애 격리(2026-10-19): `TutorialFlowLogic`의 시작 확인 전송과 응답 복구 Load는 초기화 세대별 각각 최대 3회다. 준비/일시 서비스/요청 압력 오류만 재시도하고 검증 거절·FEATURE_DISABLED·원인 불명 SAVE_FAILED는 재전송하지 않는다. UI 대상 탐색은 기존 10초 설정에서 경고만 남기고 계속 돌던 동작을 끝내고 해당 세션의 안내를 중지한다. `SuspendGuidance`는 안내·타이머·로컬 대기열만 정리하며 completed/skipped/rewardGranted를 성공으로 만들거나 저장하지 않는다. 계정 전체 입력을 막지 않으며 새 초기화 세대는 예산을 재설정한다. 조회 예산 소진 뒤에는 후속 정상 계정 snapshot의 시작 확인 완료가 있어야 안내를 재개한다. 이 변경은 계정 저장의 미확정 경제 거래를 해결한 것으로 확대하지 않는다.
+
+`AccountMigrationLogic`의 거절 도메인·상세 코드는 `PlayerDBManagerComponent.FailLoadResult`까지 전달·기록한다. 위 목록은 수정 전 조사 시점의 호출 줄 번호다. 완전한 도메인/항목별 저장 격리, 일반 경제 거래의 미확정 저장 큐, 재접속 정산 정책의 범용 적용은 아직 구현되지 않았다. 기존 리그 수동 재확인 경로도 현재 남아 있으며 최종 해결로 보고하지 않는다.
+
+호스트 회귀는 bootstrap 21건·리소스 스키마 9건·출시 보호 12건·튜토리얼 재시도 12건·순서 18건·노드 안내 22건·계정 레이아웃 12건을 통과했다(총 106건). 게시 백업 13도메인 사본의 로드→저장→재로드 검사를 포함한다. 새 보정 테스트는 구형/묶음 계정, 응답 유실에서 원본만 남는 경우와 원본 사본+보정본이 함께 저장된 경우, 재실행, 경제 사유 보존을 확인한다. Maker 합성 데이터에서 보정·원문 사본·결제 손상 거절을 확인했고, 로드된 Maker 계정의 메모리 복사본에서도 보정 후 실제 `SupportValidatePayload` 통과·경제 필드 동일·원래 계정 미변경을 확인했다(`ISOLATION1019 FULL_VALIDATOR_PASS`, 23:58:48). Navigate PRODUCT_HOME 완료 후 안내 조회 상한·안내 숨김·계정 입력 차단 없음도 확인했다. 라이브 DB 변경이나 공개 배포는 하지 않았다.
+
 ## 원본 보관과 복구
+
+2026-10-19 리그 상자 장애 `6916e16b317f41a1a54e295ac9636c39` 후속 검증: 배포 커밋 `a23a64a6`·빌드 `ece44eb58c-68652c6aaf31`의 수집 기록은 정상 로그인 약 40분 후 상자 저장 1000001 → 확인 조회 1000006/READ_FAILED 1회 → 보호 종료였다. 최초 접속 유지 수정의 무제한 반복을 제거하고, 회차별 확인 상한·검증된 미저장 rollback·수동 재확인으로 보완했다. 호스트 복구 30건, 리그 ACK/상자 8건(통합 장애 9분기: 응답 유실·부분 조회·장기 조회 실패·이미 저장된 보류·연속 InternalError·지속 장애·세대 충돌·자발적 퇴장·별도 terminal), 사건/UI/RPC 36건, 아카이브 8건, 로그인 훅 19건, bootstrap 18건, 계정 배치 12건을 통과했다(총 131건). 게시 환경의 원시 백업 13도메인 사본으로 코덱 로드→저장→재로드 및 기존 값·영수증 원문 보존을 확인했다. 원본은 읽기 전용이며 사본은 시스템 임시 폴더에만 보관한다. Maker 합성 IO 8경로에서 한 회차 종료·명시적 다음 회차·동일 원문 재전송·조회 크레딧 부족·시간 예산·Closing·쓰기 예외를 확인했다. Navigate OPEN_PRODUCT_HOME 완료 후 실제 서버→클라이언트 보류/DONE과 재확인 버튼 바인딩·중복 클릭 차단·20초 응답 watchdog(시간 인자 주입)·안내 해제를 검증했다. 본문 높이 107.05/영역 240을 native API로 확인했다. 검증 스크립트의 Entity 속성 오기(EnableInHierarchy)를 EnabledInHierarchy로 정정한 뒤 최종 실행(23:02~23:03 KST)은 Runtime Error 0, Build Error/Warning 0이며 기존 STARTUP_SMOKE_WARN ok=true 1건이 있다. 실제 계정에 저장 장애나 보상을 주입하지 않았고, 합성 IO·호스트 전체 업무 검증을 게시 환경 재현으로 확대하지 않는다. locale 회귀 9건과 실제 카탈로그 진단 0을 확인했다. 전체 architecture_contract는 이 수정 밖의 클래스 등록 누락 3건(StarterAppearanceCatalogLogic·OperatorDiscordConnectionLogic·GlobalMailComposeUILogic) 및 이에 따른 검사 실패가 남는다. 따라서 전체 출시 준비 완료를 뜻하지 않는다. MSW 내부 장애 원인·진행 중 네이티브 호출의 최대 응답 시간·게시 환경 복구는 미확인이다. 운영 DB·저장 키·스키마·콘텐츠 ID 변경 및 공개 배포는 하지 않았다.
 
 `PersistenceRecoveryLogic.ReleaseId`는 현재 `launch-safety-20260920`이다. 위험한 변환을 추가하는 다음 릴리스에서는 별도 ID를 지정한다. 같은 ID로 기존 원본을 덮어쓰지 않는다. 자동 저장마다 전체 백업하지 않는다.
 
@@ -114,3 +212,20 @@ Resources는 변환 시작 전에 알려진 중첩 객체의 미래 schemaVersio
 - MSW 위임: 플랫폼 내부 강제 종료·세션 인계 실증은 프로젝트 필수 게이트에서 제외한다. 정상 로그인·저장·퇴장 경로의 API 사용은 프로젝트에서 검증한다.
 - [ ] Private Release: 플래그 알림 유실·조회 오류·복구, 신규 구매 차단 중 기존 결제 전달/환불 완료
 - [ ] Private Release: 결제·시장·우편 원장을 포함한 사건별 계정 복구 및 호환 rollback 실제 재접속
+
+## 장애 수정 배포 단위와 롤백 검증 (2026-10-20)
+
+사용자 승인 전 라이브 배포와 운영 DB 접근을 금지한다. 아래 검증은 기존 로컬 백업 사본과 메모리 저장소 포트만 사용했다. 장애 수정은 독립 브랜치 fix/storage-recovery-20261020에서 현 HEAD 2e0ddec2를 기준으로 분리한다. 상점 가격·보상/드롭·탐험 규칙/지도 UI·운영 우편·스크립트 오류 수집 변경은 포함하지 않는다. 같은 문서·CSV·SaveCoordinator 안의 혼합 변경도 분리했다.
+
+롤백 기준은 라이브 a23a64a6a1805e506e95f4705924e4008c46e1fd다. presentation_repair_rollback_regression.py는 해당 Git 객체의 실제 mLua/카탈로그를 별도 임시 트리에서 읽는다. 로컬 게시 백업의 13도메인을 구형/묶음 물리 형식으로 구성하고 표시 설정만 손상시킨 후, 신버전 보정 저장 → 구버전 LoadAndBootstrap/코덱/리소스 전체 검증 → 구버전 설정 저장 → 신버전 재로드를 실행했다. 구버전 로드는 추가 쓰기 0회, 모든 경제 필드와 quarantine 원문을 보존한다. 구버전 후속 설정 저장도 quarantine을 덮어쓰지 않으며 신버전 재로드 때 재보정하지 않는다. 네이티브 IO·로그인 훅·리소스 외 도메인의 게임 검증은 명시된 호스트 포트다. 따라서 구버전 Maker 전체 게임 실행이나 플랫폼 과금 실측을 완료한 것으로 해석하지 않는다.
+
+| 대표 계정 물리 형식 | quarantine 키 바이트 | 원문 값 바이트 | 추가 Transact Set 크레딧 | 보정+사본 전체 값 바이트 / Set 크레딧 | 정상 재로드 추가 읽기/쓰기 |
+|---|---:|---:|---:|---:|---:|
+| 구형 Resources 개별 키 | 66 | 3,544 | 2 | 7,112 / 4 | 0 / 0 |
+| PlayerCore+Resources 묶음 | 67 | 2,897 | 2 | 5,818 / 4 | 0 / 0 |
+
+계산식은 문서화된 Transact 비용 2 × Σ max(1, ceil(각 값의 UTF-8 바이트 / 4,000))이다. 키 길이는 크레딧에 포함되지 않는다. 원문은 같은 원자 요청에 한 키 추가되므로 별도 요청은 없고, 수정된 값 자체의 크레딧도 위 전체 비용에 포함했다. 손상 보정이 없는 정상 계정은 사본과 추가 IO가 없다. 사본 값 4,000바이트까지 +2, 4,001바이트부터 +4이며, Resources 도메인의 기존 30,720바이트 한도를 모두 쓰면 +16이다. 저장소 수준 사본 방어 상한 300,000바이트는 +150이며 일반 계정 사용량 목표가 아니다. 원문 300,001바이트, 100바이트를 넘는 키, 합계 20키 초과, 충돌/원문 부재는 배치를 바꾸기 전에 거절한다. 사본 자동 삭제는 추가하지 않았다.
+
+분리된 배포 트리 검증: bootstrap 21건·쓰기 복구 30건(로컬 게시 사본 포함)·튜토리얼 재시도 12건·롤백/한도 3건, 합계 66건을 모두 통과했다. 바이트 재현을 위해 호스트 JSON 포트의 키 순서를 고정했으며 네이티브 직렬화 순서에 따라 묶음 크기는 달라질 수 있다. 현 Maker build 로그 Error/Warning 0도 별도 확인했다. 구버전의 전체 Maker 실행을 검증했다는 뜻은 아니다.
+
+다음 별도 단계는 리그 상자 자동 정산과 경제 도메인 격리다. 이 배포 단위의 수동 재확인 경로를 최종 정책으로 간주하지 않는다.

@@ -31,6 +31,7 @@ class WriteRecoveryTests(unittest.TestCase):
             function log_error(s) table.insert(test_logs,s) end
             function isvalid(x) return x ~= nil and not x.destroyed end
             reads,writes,waits,closing=0,0,0,false
+            _UtilLogic.ElapsedSeconds=0
             expected={PlayerCore='new balance and tutorial',ActiveRun='settled receipt',
                 ['opsjournal:one']='immutable receipt'}
             baseline={PlayerCore='old balance and tutorial',ActiveRun='settled receipt'}
@@ -86,6 +87,132 @@ class WriteRecoveryTests(unittest.TestCase):
 
     def test_read_errors_then_success(self):
         self.check("ports.read=function()reads=reads+1;if reads<3 then return {code=1000001}end;return {code=0,values=expected}end;assert(recover().ok and reads==3 and writes==0)")
+
+    def test_live_incident_partial_read_then_chest_retry_keeps_original_grant(self):
+        self.check('''
+            req.reason='LEAGUE_REWARD_CHEST'
+            ports.read=function()
+                reads=reads+1
+                if reads==1 then return {code=1000006,values=expected} end
+                return {code=0,values=actual}
+            end
+            local r=recover()
+            assert(r.ok and r.resolution=='RETRIED' and reads==2 and writes==1)
+            for key,raw in pairs(expected)do assert(actual[key]==raw)end
+            req.code=1000004
+            assert(recover().ok and writes==1,'reconnect or a lost ACK must not repeat the grant')
+        ''')
+
+    def test_legacy_connected_flag_cannot_create_unbounded_failed_reads(self):
+        self.check('''
+            req.keepConnected=true;req.reason='LEAGUE_REWARD_CHEST'
+            local delays={}
+            ports.pause=function(n)table.insert(delays,n)end
+            ports.read=function()
+                reads=reads+1;assert(reads<=10,'recovery did not finish')
+                if reads<10 then return {code=1000006}end
+                return {code=0,values=expected}
+            end
+            local r=recover()
+            assert(not r.ok and reads==3 and writes==0 and #delays==3)
+            assert(delays[1]==2 and delays[3]==2 and r.nextCheckDelay==10)
+        ''')
+
+    def test_read_quota_ends_round_and_returns_explicit_retry_cooldown(self):
+        self.check('''
+            req.keepConnected=true
+            local delays={}
+            ports.pause=function(n)table.insert(delays,n)end
+            ports.read=function()
+                reads=reads+1
+                if reads==1 then return {code=1000005}end
+                return {code=0,values=expected}
+            end
+            local r=recover()
+            assert(not r.ok and reads==1 and writes==0 and #delays==1 and r.nextCheckDelay==60)
+        ''')
+
+    def test_connected_timeout_only_reads_until_late_commit(self):
+        self.check('''
+            req.keepConnected=true;req.code=1000004;req.reason='LEAGUE_REWARD_CHEST'
+            ports.pause=function()end
+            ports.read=function()
+                reads=reads+1;assert(reads<=6)
+                return {code=0,values=reads<6 and baseline or expected}
+            end
+            assert(not recover().ok and reads==3 and writes==0)
+            assert(recover().ok and reads==6 and writes==0,'only the explicit second round may confirm later data')
+        ''')
+
+    def test_connected_recovery_leaves_without_late_io_or_ack(self):
+        self.check('''
+            req.keepConnected=true
+            ports.pause=function()waits=waits+1;if waits==2 then closing=true end end
+            ports.read=function()reads=reads+1;return {code=1000006}end
+            local r=recover()
+            assert(not r.ok and r.resolution=='CLOSING' and reads==1 and writes==0)
+        ''')
+
+    def test_repeated_internal_rejection_can_cancel_only_after_fresh_unchanged_proof(self):
+        self.check('''
+            req.reason='LEAGUE_REWARD_CHEST';req.allowCancel=true
+            ports.write=function()writes=writes+1;return {code=1000001,keys={}}end
+            local r=recover()
+            assert(not r.ok and r.safeToRollback and r.resolution=='NOT_COMMITTED' and reads==3 and writes==2)
+            req.code=1000004;reads,writes=0,0
+            r=recover()
+            assert(not r.ok and not r.safeToRollback and reads==3 and writes==0)
+        ''')
+
+    def test_elapsed_budget_prevents_another_native_call_after_slow_read(self):
+        self.check('''
+            local now=0;ports.now=function()return now end
+            ports.pause=function(n)now=now+n end
+            ports.read=function()reads=reads+1;now=now+20;return {code=1000006}end
+            local r=recover()
+            assert(not r.ok and reads==1 and writes==0 and r.resolution=='CONFIRMATION_BUDGET_EXHAUSTED')
+        ''')
+
+    def test_explicit_write_rejection_survives_failed_confirmation_round(self):
+        self.check('''
+            req.code=1000005;req.confirmationOnly=true;req.writeRejected=true;req.allowCancel=true
+            ports.read=function()reads=reads+1;return {code=1000006}end
+            local r=recover()
+            assert(not r.ok and r.writeRejected and r.writeCode==1000005 and reads==3)
+            req.writeRejected=r.writeRejected
+            ports.read=function()reads=reads+1;return {code=0,values=baseline}end
+            r=recover()
+            assert(r.safeToRollback and reads==4 and writes==0)
+        ''')
+
+    def test_explicit_round_after_write_exception_never_guesses_noncommit(self):
+        self.check('''
+            req.code=-1;req.confirmationOnly=true;req.allowCancel=true;req.reason='LEAGUE_REWARD_CHEST'
+            local r=recover()
+            assert(not r.ok and not r.safeToRollback and reads==3 and writes==0)
+            actual=expected
+            assert(recover().ok and writes==0)
+        ''')
+
+    def test_native_recovery_reads_distinguish_unwritten_marker_from_corruption(self):
+        self.check('''
+            local rows={}
+            _DataStorageService={GetUserDataStorage=function()return {BatchGetAndWait=function()
+                return 0,{IsLastPage=true,GetCurrentPageDatas=function()return rows end}
+            end}end}
+            local owner={PlayerComponent={ProfileCode='fixture'}}
+            local function read()return _LiveOpsJournalStorageLogic:ReadRecoveryValues(owner,{'PlayerCore','opsjournal:one'})end
+            rows={{KeyInfo={Key='PlayerCore'},Value=baseline.PlayerCore},
+                {KeyInfo={Key='opsjournal:one',Version='*0'}}}
+            local r=read()
+            assert(r.code==0 and r.values.PlayerCore==baseline.PlayerCore and r.values['opsjournal:one']==nil)
+            assert(_PersistenceWriteRecoveryLogic:CompareSnapshot(
+                {PlayerCore=expected.PlayerCore,['opsjournal:one']=expected['opsjournal:one']},
+                {PlayerCore=baseline.PlayerCore},'opsjournal:one',r.values)=='UNCHANGED')
+            for _,bad in ipairs({'',false,123})do rows[2].Value=bad;assert(read().code~=0)end
+            rows[2].Value=nil;rows[2].KeyInfo.Version='stored-version';assert(read().code~=0)
+            rows[2].KeyInfo.Version='*0';rows[3]=rows[2];assert(read().code~=0,'duplicate absent rows are invalid')
+        ''')
 
     def test_late_committed_timeout_is_confirmed(self):
         self.check("req.code=1000004;ports.read=function()reads=reads+1;return {code=0,values=reads<3 and baseline or expected}end;assert(recover().ok and writes==0)")

@@ -106,6 +106,12 @@ script PlayerDBManagerComponent extends Component
 		else
 			local physical = _PersistenceAccountLayoutLogic:Prepare(storageContext.layout, batch.values, batch.keys, true)
 			if not physical.ok then return { ok = false, code = physical.code, transacts = 0 } end
+			local quarantine = { ok = true, copies = {} }
+			if #(batch.quarantineKeys or {}) > 0 then
+				quarantine = _PersistenceBootstrapWriteBatchLogic:AddQuarantineCopies(physical, batch.quarantineKeys,
+					storageContext.layout, storageContext.originalPayloads, _UtilLogic:NewGuid())
+				if not quarantine.ok then return quarantine end
+			end
 			local backup = _PersistenceRecoveryLogic:Preserve(storageContext, storageContext.originalRoots)
 			if not backup.ok then return { ok = false, code = backup.code, transacts = 0 } end
 			if not isvalid(self) or not isvalid(self.Entity) then return { ok = false, code = "BOOTSTRAP_OWNER_GONE", transacts = 0 } end
@@ -118,6 +124,9 @@ script PlayerDBManagerComponent extends Component
 			outcome = _PersistenceBootstrapWriteBatchLogic:BuildCommitOutcome(physical, code, committedKeys, 1)
 			if outcome.ok then
 				_PersistenceAccountLayoutLogic:Acknowledge(storageContext.layout, physical, committedKeys)
+				for _, copy in ipairs(quarantine.copies) do
+					log("[VRF] PRESENTATION_SOURCE_PRESERVED key=" .. copy.key .. " source=" .. copy.source)
+				end
 				log("DE-PERSIST ACCOUNT_LAYOUT_COMMITTED logical=" .. tostring(#batch.keys) .. " physical=" .. tostring(#physical.keys))
 			end
 		end
@@ -228,6 +237,7 @@ script PlayerDBManagerComponent extends Component
 		self._T.bootstrapMigrationStage = "LOAD"
 		self._T.bootstrapAccountKind = "UNKNOWN"
 		self._T.bootstrapExceptionType, self._T.bootstrapExceptionContext = "", ""
+		self._T.persistenceFailureDomain, self._T.persistenceFailureDetail = "", ""
 		self.RequestReady = false
 		self.IsLoading = true
 		self.LoadComplete = false
@@ -265,7 +275,7 @@ script PlayerDBManagerComponent extends Component
 		}
 		local loaded = self:LoadBootstrapStoragePayloads(storageContext, keys, legacyKeys)
 		if not loaded.ok then
-			self:FailLoad(loaded.code)
+			self:FailLoadResult(loaded)
 			return
 		end
 		local payloads = loaded.payloads
@@ -274,7 +284,7 @@ script PlayerDBManagerComponent extends Component
 		storageContext.originalRoots = loaded.physicalRoots
 		local migrated = self:MigrateBootstrapPayloads(storageContext, payloads, keys, legacyKeys, player.ProfileCode)
 		if not migrated.ok then
-			self:FailLoad(migrated.code)
+			self:FailLoadResult(migrated)
 			return
 		end
 		payloads = migrated.payloads
@@ -291,7 +301,7 @@ script PlayerDBManagerComponent extends Component
 			return
 		end
 		if not staged.ok then
-			self:FailLoad(staged.code)
+			self:FailLoadResult(staged)
 			return
 		end
 		-- C-4: staged.payloads is already the decoded (logical) form. Schema validation is now part of
@@ -333,8 +343,9 @@ script PlayerDBManagerComponent extends Component
 		self._T.bootstrapMigrationStage = "DOMAIN_MIGRATION"
 		local schemaMigration = self:MigrateDomainPayloads(decodedPayloads, batch)
 		if not schemaMigration.ok then
-			return { ok = false, code = schemaMigration.code }
+			return schemaMigration
 		end
+		batch.quarantineKeys = schemaMigration.quarantineKeys
 		self._T.bootstrapMigrationStage = "CODEC_REWRITE"
 		local codecRewrite = self:RewriteStorageCodecs(decodedPayloads, batch, decoded.rewriteKeys)
 		if not codecRewrite.ok then
@@ -406,6 +417,7 @@ script PlayerDBManagerComponent extends Component
 				and self._T.accountResetDisconnectPending ~= true
 		end
 		local hookObservation = nil
+		self._T.bootstrapMigrationStage = "LOGIN_HOOKS"
 		pcall(function() hookObservation = _DiagnosticLogLogic:BeginStorageObservation("LOGIN_HOOKS", "Activity", nil, 0, "", 1) end)
 		local hooksSucceeded = _AccountLoginHookRegistryLogic:RunLogin(owner, canContinue)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(hookObservation, hooksSucceeded and 0 or 1, "") end)
@@ -419,6 +431,7 @@ script PlayerDBManagerComponent extends Component
 		end
 		self:EnsureAutosaveTimer()
 		self.RequestReady = true
+		self._T.bootstrapMigrationStage = "READY"
 		pcall(function()
 			if self._T.persistenceIncidentId ~= nil then
 				_PersistenceIncidentLogic:Finish(self.Entity, self._T.persistenceIncidentId, "ACCOUNT_LOAD",
@@ -712,8 +725,36 @@ script PlayerDBManagerComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method void HoldUnconfirmedWrite()
+		-- Keep this connection, but never let rolled-back memory overwrite an uncertain stored result.
+		self._T.writeRecoveryHeld = true
+		self.UnsafeSession = true
+		self.RequestReady, self.LoadComplete, self.LoadSucceeded = false, false, false
+		self.IsLoading = false
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResumeConfirmedWriteRecovery()
+		-- Called only after the coordinator proved and reconciled this pending game transaction.
+		assert(self._T.writeRecoveryHeld == true, "RECOVERY_NOT_HELD")
+		self:EnsureAutosaveTimer()
+		self._T.writeRecoveryHeld = nil
+		self.UnsafeSession = false
+		self.LoadComplete, self.LoadSucceeded, self.RequestReady = true, true, true
+	end
+
+	@ExecSpace("Server")
+	method void RequestWriteRecovery(string incidentId)
+		-- Recovery bypasses gameplay readiness but never bypasses owner authentication or the write gate.
+		if self.Entity.PlayerComponent == nil or senderUserId ~= self.Entity.PlayerComponent.UserId
+			or self._T.writeRecoveryHeld ~= true or type(incidentId) ~= "string" or #incidentId > 100 then return end
+		_PersistenceHooksLogic:ResumeWriteRecovery(self.Entity, incidentId)
+	end
+
+	@ExecSpace("ServerOnly")
 	method void BlockUnsafeSaves(string reason)
 		-- An uncertain write outcome must be resolved by a fresh load, never a stale autosave.
+		self._T.writeRecoveryHeld = nil
 		self.UnsafeSession = true
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(self._T.loginStorageObservation, 1, ""); self._T.loginStorageObservation = nil end)
 		self.RequestReady = false
@@ -724,6 +765,17 @@ script PlayerDBManagerComponent extends Component
 		if self.AutosaveTimerId > 0 then _TimerService:ClearTimer(self.AutosaveTimerId) end
 		self.AutosaveTimerId = 0
 		self:HandleTerminalLoadFailure(reason)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void FailLoadResult(table failure)
+		-- Keep the rejected domain and leaf reason instead of collapsing them into a generic load failure.
+		self._T.persistenceFailureDomain = type(failure.failureDomain) == "string" and failure.failureDomain
+			or (type(failure.key) == "string" and failure.key or "")
+		self._T.persistenceFailureDetail = type(failure.detailCode) == "string" and failure.detailCode or ""
+		log_warning("DE-PERSIST LOAD_FAILURE_SCOPE domain=" .. string.sub(self._T.persistenceFailureDomain, 1, 80)
+			.. " detail=" .. string.sub(self._T.persistenceFailureDetail, 1, 100))
+		self:FailLoad(type(failure.code) == "string" and failure.code or "LOAD_FAILURE_UNCLASSIFIED")
 	end
 
 	@ExecSpace("ServerOnly")

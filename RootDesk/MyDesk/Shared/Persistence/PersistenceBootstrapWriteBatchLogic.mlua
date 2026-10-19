@@ -67,6 +67,32 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table AddQuarantineCopies(table physical, table logicalKeys, table layout, table originals, string copyId)
+		-- Preserve the exact physical source in the SAME transaction as a non-economic field repair.
+		local seen, copies = {}, {}
+		for _, logicalKey in ipairs(logicalKeys or {}) do
+			local anchor = _PersistenceAccountLayoutLogic:Anchor(logicalKey)
+			local source = layout.bundles[anchor] == true and anchor or logicalKey
+			if not seen[source] then
+				local raw = originals[source]
+				local copyKey = "quarantine:presentation:" .. copyId .. ":" .. source
+				if type(raw) ~= "string" or raw == "" or #raw > 300000 or copyId == ""
+					or #copyKey > 100 or physical.values[copyKey] ~= nil then
+					return { ok = false, code = "QUARANTINE_SOURCE_INVALID", failureDomain = logicalKey }
+				end
+				seen[source] = true
+				table.insert(copies, { key = copyKey, source = source, raw = raw })
+			end
+		end
+		if #physical.keys + #copies > 20 then return { ok = false, code = "QUARANTINE_KEY_LIMIT" } end
+		for _, copy in ipairs(copies) do
+			physical.values[copy.key] = copy.raw
+			table.insert(physical.keys, copy.key)
+		end
+		return { ok = true, copies = copies }
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer CountPresentPayloads(table payloads, table keys)
 		local count = 0
 		for _, key in ipairs(keys or {}) do

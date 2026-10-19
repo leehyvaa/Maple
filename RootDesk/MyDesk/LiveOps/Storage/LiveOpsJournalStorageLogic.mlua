@@ -126,7 +126,7 @@ script LiveOpsJournalStorageLogic extends Logic
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 		if code ~= 0 then return { code = code } end
 		if pages == nil then return { code = -1 } end
-		local values, expected = {}, {}
+		local values, expected, seen = {}, {}, {}
 		for _, key in ipairs(keys) do expected[key] = true end
 		-- Transactions have at most 20 keys, fewer than the native first page size (25).
 		if not pages.IsLastPage then return { code = -1 } end
@@ -135,8 +135,15 @@ script LiveOpsJournalStorageLogic extends Logic
 		for index = 1, #rows do
 			local item = rows[index]
 			if item == nil or item.KeyInfo == nil or not expected[item.KeyInfo.Key]
-				or values[item.KeyInfo.Key] ~= nil or type(item.Value) ~= "string" then return { code = -1 } end
-			values[item.KeyInfo.Key] = item.Value
+				or seen[item.KeyInfo.Key] then return { code = -1 } end
+			seen[item.KeyInfo.Key] = true
+			-- Native BatchGet can return an unwritten journal as nil/*0 instead of omitting it.
+			-- Preserve that exact absence shape; malformed rows never authorize a replay.
+			if item.Value == nil and item.KeyInfo.Version == "*0" then
+				-- Deliberately absent from values.
+			elseif type(item.Value) == "string" and item.Value ~= "" then
+				values[item.KeyInfo.Key] = item.Value
+			else return { code = -1 } end
 		end
 		return { code = 0, values = values }
 	end
@@ -153,12 +160,26 @@ script LiveOpsJournalStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean HasPendingAccountWrite(string profile)
+		-- Keep confirmation markers available while this instance's existing account write gate is held.
+		for _, owner in ipairs(_UserService.UserEntities.Values) do
+			if isvalid(owner) and owner.PlayerComponent ~= nil and owner.PlayerComponent.ProfileCode == profile then
+				local state = _PersistenceHooksLogic:SaveCoordinatorState(owner)
+				return state.writeInProgress == true or state.recoveryPending == true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean ArchiveRecord(string profile, string key, string raw)
 		-- Delete only our immutable journal after the receiver commits the matching event ID.
+		if self:HasPendingAccountWrite(profile) then return false end
 		local ok,document=pcall(function() return _HttpService:JSONDecode(raw) end)
 		if not ok or type(document)~="table" or document.kind~="DE_ACCOUNT_JOURNAL" or document.profileCode~=profile
 			or key~="opsjournal:"..tostring(document.eventId) then return false end
 		if not _LiveOpsTransportStorageLogic:Send(document) then return false end
+		if self:HasPendingAccountWrite(profile) then return false end
 		local observation=nil
 		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE","DeleteAndWait",nil,1,"",1) end)
 		local code=_DataStorageService:GetUserDataStorage(profile):DeleteAndWait(key)
@@ -239,6 +260,9 @@ script LiveOpsJournalStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ArchivePageStep(string profile, string tag, string queryKey, table query)
 		-- One immutable outbound batch, or one bounded page/proof step; query state survives transient failures.
+		if tag == "opsjournal" and self:HasPendingAccountWrite(profile) then
+			return { ok = false, code = "ACCOUNT_WRITE_PENDING" }
+		end
 		local storage=_DataStorageService:GetUserDataStorage(profile)
 		local pending=query.pending
 		if pending==nil then
@@ -293,6 +317,9 @@ script LiveOpsJournalStorageLogic extends Logic
 			pending.acknowledged=true
 		end
 		if (self._T.archiveQueries or {})[queryKey]~=query then return {ok=false,code="ARCHIVE_EXPIRED"} end
+		if tag == "opsjournal" and self:HasPendingAccountWrite(profile) then
+			return { ok = false, code = "ACCOUNT_WRITE_PENDING" }
+		end
 		if pending.uncertain then
 			local proof=self:VerifyArchiveDeletion(profile,pending)
 			if not proof.ok or not proof.complete then return proof end

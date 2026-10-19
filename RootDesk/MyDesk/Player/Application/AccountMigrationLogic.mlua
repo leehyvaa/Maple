@@ -48,7 +48,8 @@ script AccountMigrationLogic extends Logic
 				local code = entry.key == _PersistenceDomainRegistryLogic.CharactersKey
 					and result.code == "CONTENT_REFERENCE_UNRESOLVED" and result.code or "DOMAIN_MIGRATION_FAILED"
 				log_warning("DE-PERSIST MIGRATION_REJECTED key=" .. entry.key .. " code=" .. tostring(result.code))
-				return { ok = false, code = code, changedCount = 0, skillId = characterMigration.result.skillId }
+				return { ok = false, code = code, changedCount = 0, skillId = characterMigration.result.skillId,
+					failureDomain = entry.key, detailCode = result.code }
 			end
 		end
 		local charResult = characterMigration.result
@@ -74,13 +75,20 @@ script AccountMigrationLogic extends Logic
 		end
 		local values = {}
 		local keys = {}
+		local quarantineKeys = {}
 		for _, entry in ipairs(migrations) do
+			if #(entry.result.presentationRepairs or {}) > 0 then
+				table.insert(quarantineKeys, entry.key)
+				log("[VRF] PRESENTATION_DATA_REPAIR domain=" .. entry.key
+					.. " fields=" .. table.concat(entry.result.presentationRepairs, ","))
+			end
 			if entry.result.changed then
 				values[entry.key] = entry.target.PayloadJson
 				table.insert(keys, entry.key)
 			end
 		end
-		return { ok = true, code = "OK", changedCount = #keys, keys = keys, values = values }
+		return { ok = true, code = "OK", changedCount = #keys, keys = keys, values = values,
+			quarantineKeys = quarantineKeys }
 	end
 
 	@ExecSpace("ServerOnly")

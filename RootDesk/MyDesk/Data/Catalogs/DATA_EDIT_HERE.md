@@ -656,7 +656,9 @@ RewardSummaryUILogic의 FINAL_SETTLEMENT는 전환 idle 후(최대 4초 대기) 
 
 ### 진단 상세·경제 증거 연결 (2026-09-20)
 
-저장 복구 안내(2026-10-12)의 `ui.support.persistence_checking`·`ui.support.persistence_reconnect`·`ui.support.persistence_incident`는 `LocaleCoreExperienceData.csv`에서 6개 언어를 함께 관리하고 `ContentLocaleKeys.csv`에도 등록한다. 기존 AccountResetOverlayUI의 공용 안내에 사용하며 초기화 문구를 덮어쓰지 않는다. 계정 저장 필드/스키마와 무관하다.
+저장 복구 안내(2026-10-19)의 `ui.support.persistence_checking`·`persistence_reconnect`·`persistence_incident`·`persistence_pending`·`persistence_retry`·`persistence_retry_checking`(모두 `ui.support.` 접두사)은 `LocaleCoreExperienceData.csv`에서 6개 언어를 함께 관리하고 `ContentLocaleKeys.csv`에도 등록한다. 기존 AccountResetOverlayUI의 공용 안내와 수동 다시 확인 버튼에 사용하며 초기화 문구를 덮어쓰지 않는다. 확인 횟수·간격·RPC 동작은 CSV 문구로 변경하지 않는다. 계정 저장 필드/스키마와 무관하다.
+
+튜토리얼 대기 정책(2026-10-19): `UIPresentationRuleData.TUTORIAL_TARGET_TIMEOUT_SECONDS`는 대상 탐색을 끝내는 상한(현재 10초)이다. 시작 확인과 응답 복구 조회는 코드에서 초기화 세대별 각각 3회로 제한한다. 안내 중지 때 진행·보상 플래그를 저장하지 않는다. 음량/화면 설정의 손상 보정은 CSV 기본값 변경이 아니며, 원본 물리 값을 같은 계정 원자 저장의 quarantine:presentation 키에 보관한다.
 
 문의 format 3는 오류 코드, 요청/업무 ID, 처리 단계·시간, 화면/일부 탭, 빌드·콘텐츠·밸런스 버전을 선택 첨부한다. 2시간/500묶음/420,000바이트 제한과 통합 동의를 유지한다. 개별 요청 기록은 합치지 않으며 TIMEOUT 이후의 성공도 LATE_RESPONSE로 보존한다. 운영 조회의 선택 입력에 구매 ID 또는 `ref:요청ID`/`ref:업무ID`를 사용할 수 있다. RunHistory를 포함한 9개 도메인을 읽되 게임 상태 변경은 하지 않는다.
 

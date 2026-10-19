@@ -52,6 +52,8 @@ script TutorialFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Cache the validated request policy once for the client session.
+		self._T.guidanceSuspended, self._T.guidanceSuspendedReason = false, ""
+		self._T.ackAttempts, self._T.ackReadAttempts, self._T.grantRetryIn = 0, 0, nil
 		self:ClearPersistQueue()
 		self:ClearAdvance()
 		self._T.requestTimeoutSeconds = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_GRANT_TIMEOUT_SECONDS")
@@ -396,6 +398,14 @@ script TutorialFlowLogic extends Logic
 		-- Applies persisted progress and acknowledges the onboarding start before showing step one.
 		local state = tutorialState or {}
 		local incomingGeneration = math.max(1, math.floor(tonumber(state.grantGeneration) or 1))
+		if incomingGeneration ~= self.GrantGeneration then
+			self._T.guidanceSuspended, self._T.guidanceSuspendedReason = false, ""
+			self._T.ackAttempts, self._T.ackReadAttempts, self._T.grantRetryIn = 0, 0, nil
+		elseif state.rewardGranted == true and (self._T.guidanceSuspendedReason == "ACK_RETRY_EXHAUSTED"
+			or self._T.guidanceSuspendedReason == "ACK_RECONCILE_EXHAUSTED") then
+			-- A later successful account snapshot is evidence; elapsed time alone is not.
+			self._T.guidanceSuspended, self._T.guidanceSuspendedReason = false, ""
+		end
 		if incomingGeneration ~= self.GrantGeneration or state.rewardGranted == true
 			or state.completed == true or state.skipped == true then
 			self.GrantRequestInFlight = false
@@ -434,6 +444,7 @@ script TutorialFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ShowIfScreenMatches()
 		-- Shows the current step when its owning screen and semantic target are both ready.
+		if self._T.guidanceSuspended then self:Hide(); return end
 		if not self.StarterReady or self.Completed or self.Skipped or self:IsPresentationBlocked() then self:Hide() return end
 		local step = self:CurrentStep()
 		if step ~= nil and step.targetKey == "NONE" then
@@ -779,6 +790,7 @@ script TutorialFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ScheduleTargetRetry()
 		-- Retries asynchronous UI targets without advancing or mutating tutorial progress.
+		if self._T.guidanceSuspended then return end
 		if self.TargetRetryTimerId > 0 then return end
 		self.TargetRetryAttempts = 0
 		local retrySeconds = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_TARGET_RETRY_SECONDS")
@@ -789,8 +801,9 @@ script TutorialFlowLogic extends Logic
 		self.TargetRetryTimerId = _TimerService:SetTimerRepeat(function()
 			if self.Completed or self.Skipped then self:ClearTargetRetry() return end
 			self.TargetRetryAttempts += 1
-			if self.TargetRetryAttempts == maximumAttempts then
-				log_warning("DE-TUTORIAL TARGET_WAITING step=" .. tostring(self.ActiveStepId))
+			if self.TargetRetryAttempts >= maximumAttempts then
+				self:SuspendGuidance("TARGET_UNAVAILABLE")
+				return
 			end
 			self:ShowIfScreenMatches()
 		end, retrySeconds)
@@ -799,6 +812,7 @@ script TutorialFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Coalesce tutorial-only progress while retaining the latest unacknowledged step.
+		if self._T.guidanceSuspended then return end
 		self:PumpPersist(delta)
 		-- A lost grant is reconciled by a fresh server snapshot, never by assuming payment.
 		if self.GrantRequestInFlight then
@@ -1131,12 +1145,39 @@ script TutorialFlowLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SuspendGuidance(string reason)
+		-- Drop only this client's optional guidance; never mark a reward, skip or completion as saved.
+		self._T.guidanceSuspended, self._T.guidanceSuspendedReason = true, reason
+		self._T.grantRetryIn = nil
+		self.GrantRequestInFlight, self.GrantRequestElapsed = false, 0
+		self.LatestGrantRequestId, self.LatestGrantRecoveryRequestId = "", ""
+		self:ClearPersistQueue()
+		self:ClearAdvance()
+		self:ClearTargetRetry()
+		if self.ReturnHomeTimerId > 0 then _TimerService:ClearTimer(self.ReturnHomeTimerId) end
+		self.ReturnHomeTimerId = 0
+		self.CompletionNoticePending, self.ClosingVisible = false, false
+		_OnboardingPresentationGateLogic.HelpButtonSpotlight = false
+		self:Hide()
+		log_warning("[VRF] TUTORIAL_GUIDANCE_SUSPENDED reason=" .. reason .. " persisted=false")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsTransientOnboardingFailure(string code)
+		-- Retry readiness/transport pressure only, never data validation, disabled content or an ambiguous save.
+		return code == "LOAD_NOT_READY" or code == "ACCOUNT_BUSY" or code == "RATE_LIMITED"
+			or code == "STORAGE_UNAVAILABLE" or code == "STORAGE_READ_FAILED"
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RequestStarterGrant()
 		-- Acknowledges the onboarding start once per reset generation (no items are granted any more).
-		if self.GrantRequestInFlight then return end
+		if self._T.guidanceSuspended or self.GrantRequestInFlight then return end
+		if (self._T.ackAttempts or 0) >= 3 then self:SuspendGuidance("ACK_RETRY_EXHAUSTED"); return end
 		local player = _UserService.LocalPlayer
 		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
 		if bridge == nil then return end
+		self._T.ackAttempts = (self._T.ackAttempts or 0) + 1
 		self.GrantRequestInFlight = true
 		self.GrantRequestElapsed = 0
 		self.LatestGrantRecoveryRequestId = ""
@@ -1149,6 +1190,10 @@ script TutorialFlowLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestStarterGrantRecovery()
+		-- A lost acknowledgement permits at most three read-only recovery requests per reset generation.
+		if self._T.guidanceSuspended then return end
+		if (self._T.ackReadAttempts or 0) >= 3 then self:SuspendGuidance("ACK_RECONCILE_EXHAUSTED"); return end
+		self._T.ackReadAttempts = (self._T.ackReadAttempts or 0) + 1
 		local player = _UserService.LocalPlayer
 		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
 		if bridge == nil then return end
@@ -1168,6 +1213,7 @@ script TutorialFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Persist()
 		-- Keep one request in flight; newer progress replaces only the unsent request.
+		if self._T.guidanceSuspended then return end
 		local signature = self.ActiveFlowId .. ":" .. self.ActiveStepId .. ":" .. tostring(self.GrantGeneration)
 			.. ":" .. tostring(self.Completed) .. ":" .. tostring(self.Skipped)
 		if signature == self._T.persistConfirmed then return end
@@ -1188,6 +1234,7 @@ script TutorialFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PumpPersist(number delta)
 		-- Only monotonic tutorial progress retries here, never grants, currency or other game commands.
+		if self._T.guidanceSuspended then return end
 		if _UIScreenStateLogic.AccountMaintenanceBlocked then return end
 		if self.LatestPersistRequestId ~= "" then
 			self._T.persistElapsed = (self._T.persistElapsed or 0) + delta
@@ -1280,10 +1327,11 @@ script TutorialFlowLogic extends Logic
 			self.GrantRequestElapsed = 0
 			self.LatestGrantRecoveryRequestId = ""
 			if not envelope.ok then
-				-- The first request of a fresh server can land before its operational switches are read and
-				-- come back FEATURE_DISABLED; a new account then never saw the tutorial (2026-10-03). Retry.
 				log_warning("DE-TUTORIAL GRANT_FAILED code=" .. tostring(envelope.code))
-				self._T.grantRetryIn = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_GRANT_RETRY_SECONDS")
+				if self:IsTransientOnboardingFailure(envelope.code or "") then
+					if (self._T.ackAttempts or 0) >= 3 then self:SuspendGuidance("ACK_RETRY_EXHAUSTED")
+					else self._T.grantRetryIn = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_GRANT_RETRY_SECONDS") end
+				else self:SuspendGuidance("ACK_REJECTED") end
 				return
 			end
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
@@ -1294,7 +1342,9 @@ script TutorialFlowLogic extends Logic
 			if envelope == nil or envelope.clientActionId ~= self.LatestPersistRequestId then return end
 			if envelope.ok then log("DE-TUTORIAL SAVE_OK request=" .. tostring(envelope.clientActionId))
 			else log_warning("DE-TUTORIAL SAVE_FAILED code=" .. tostring(envelope.code)) end
-			self:CompletePersist(envelope.ok == true)
+			if not envelope.ok and not self:IsTransientOnboardingFailure(envelope.code or "") then
+				self:SuspendGuidance("PROGRESS_REJECTED")
+			else self:CompletePersist(envelope.ok == true) end
 			return
 		end
 		if event.Action ~= "Load" then return end

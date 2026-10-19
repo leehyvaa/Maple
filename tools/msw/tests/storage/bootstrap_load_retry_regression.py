@@ -523,6 +523,115 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
             if key not in {"RunHistory", "PlayerCore"}:
                 self.assertEqual(value, lua.globals().rewrite_durable[key], key)
 
+    def install_presentation_repair_case(self, bundled=False):
+        lua = self.make_case()
+        self.h.load_class('PlayerResourceMigrationSupportLogic')
+        lua.globals().repair_bundled = bundled
+        lua.execute('''
+            _ResourceLedgerCatalogLogic={GetStore=function()return 'WALLET'end}
+            _ResourceEconomyCatalogLogic={EnsureLoaded=function()return true end,
+                BuildInitialWallet=function()return {schemaVersion=1,ore=0,
+                    low_mana_stone=0,mid_mana_stone=0,high_mana_stone=0}end,
+                GetNumber=function(_,key)return ({ENERGY_MAX=100,ENERGY_RECHARGE_INTERVAL_MS=1000,
+                    ENERGY_COST_PER_EXPEDITION=10})[key]end}
+            _EntitlementStateDomainLogic={EnsureData=function()return {ok=true,changed=false}end}
+            local data={schemaVersion=4,dataVersion=7,gold=77,wallet={schemaVersion=1,ore=123},
+                appliedOps={schemaVersion=1,['old-receipt']=true},
+                financialOps={schemaVersion=1,pending={status='DEBITED',fingerprint='keep'}},unknown={keep=true}}
+            assert(_PlayerResourceMigrationSupportLogic:SupportMigrateToCurrent(data,{}).ok)
+            repair_ledger_normalizations=0
+            local normalize=_PlayerResourceSupportLogic.SupportNormalizeAppliedLedger
+            _PlayerResourceSupportLogic.SupportNormalizeAppliedLedger=function(self,...)
+                repair_ledger_normalizations=repair_ledger_normalizations+1
+                return normalize(self,...)
+            end
+            data.audioSettings={schemaVersion=1,masterVolume='invalid',bgmVolume=0.25,sfxVolume=9,extra='retain'}
+            data.displaySettings='invalid'
+            repair_original_resource=_HttpService:JSONEncode(data)
+            rewrite_durable.Resources=repair_original_resource
+            if repair_bundled then
+                _PersistenceAccountLayoutLogic.EnableBundleMigrations=true
+                local state=_PersistenceAccountLayoutLogic:Expand(rewrite_durable,{'PlayerCore','Resources'}).state
+                local packed=_PersistenceAccountLayoutLogic:Prepare(state,rewrite_durable,{'PlayerCore','Resources'},true)
+                assert(packed.ok);rewrite_durable.PlayerCore=packed.values.PlayerCore
+                _PersistenceAccountLayoutLogic.EnableBundleMigrations=false
+            end
+            repair_source=repair_bundled and 'PlayerCore' or 'Resources'
+            repair_original_physical=rewrite_durable[repair_source]
+            local create=rewrite_new_session
+            rewrite_new_session=function()
+                create()
+                local resource=rewrite_components['script.PlayerResourceComponent']
+                resource.MigrateToCurrent=function(self)
+                    local result=_PlayerResourceMigrationSupportLogic:SupportMigrateToCurrent(self:CreateWorkingCopy(),{})
+                    if result.payloadJson~=nil then self.PayloadJson=result.payloadJson end
+                    return result
+                end
+            end
+            rewrite_new_session()
+            function repair_assert_preserved()
+                local copies=0
+                for key,raw in pairs(rewrite_durable)do
+                    if string.sub(key,1,24)=='quarantine:presentation:' then
+                        copies=copies+1;assert(raw==repair_original_physical,'quarantine must retain exact physical bytes')
+                    end
+                end
+                assert(copies==1,'repair must create one atomic source copy')
+                local data=rewrite_components['script.PlayerResourceComponent']:GetData()
+                assert(data.gold==77 and data.wallet.ore==123 and data.appliedOps['old-receipt'])
+                assert(data.financialOps.pending.fingerprint=='keep' and data.unknown.keep)
+                assert(data.audioSettings.masterVolume==1 and data.audioSettings.bgmVolume==0.25)
+                assert(data.audioSettings.sfxVolume==1 and data.audioSettings.extra=='retain')
+                assert(data.displaySettings.reducedMotion==false)
+                assert(repair_ledger_normalizations==0,'presentation repair must not prune economic receipts')
+            end
+        ''')
+        return lua
+
+    def test_presentation_repair_preserves_source_and_loads_without_kick_on_legacy_and_bundled_accounts(self):
+        for bundled in (False, True):
+            with self.subTest(bundled=bundled):
+                lua = self.install_presentation_repair_case(bundled)
+                lua.execute('''
+                    rewrite_manager:LoadAndBootstrap();rewrite_assert_ready();repair_assert_preserved()
+                    assert(rewrite_kicks==0 and rewrite_writes==1)
+                    assert(#rewrite_last_batch.quarantineKeys==1 and rewrite_last_batch.quarantineKeys[1]=='Resources')
+                    rewrite_hooks=0;rewrite_timers={};rewrite_new_session()
+                    rewrite_manager:LoadAndBootstrap();rewrite_assert_ready();repair_assert_preserved()
+                    assert(rewrite_writes==1 and rewrite_kicks==0,'clean reload must not repair or create another copy')
+                ''')
+
+    def test_presentation_repair_failed_transaction_cannot_overwrite_source_without_copy(self):
+        for persisted in (False, True):
+            with self.subTest(persisted=persisted):
+                lua = self.install_presentation_repair_case()
+                lua.globals().rewrite_persist = persisted
+                lua.execute("rewrite_mode='ERROR';rewrite_manager:LoadAndBootstrap();rewrite_assert_blocked()")
+                lua.execute('''
+                    local sent=rewrite_batches[1]
+                    assert(sent.Resources~=repair_original_resource)
+                    assert(sent['quarantine:presentation:rewrite-session:Resources']==repair_original_resource)
+                    if not rewrite_persist then
+                        assert(rewrite_durable.Resources==repair_original_resource)
+                        assert(rewrite_durable['quarantine:presentation:rewrite-session:Resources']==nil)
+                    end
+                    rewrite_persist=true;rewrite_mode='OK';rewrite_hooks=0;rewrite_timers={};rewrite_new_session()
+                    rewrite_manager:LoadAndBootstrap();rewrite_assert_ready();repair_assert_preserved()
+                ''')
+
+    def test_economic_failure_keeps_leaf_reason_and_does_not_apply_presentation_defaults(self):
+        lua = self.install_presentation_repair_case()
+        lua.execute('''
+            local data=_HttpService:JSONDecode(rewrite_durable.Resources)
+            data.paidDimensionCrystal='broken-economic-evidence'
+            rewrite_durable.Resources=_HttpService:JSONEncode(data)
+            local before=rewrite_durable.Resources
+            rewrite_manager:LoadAndBootstrap();rewrite_assert_blocked()
+            assert(rewrite_writes==0 and rewrite_durable.Resources==before)
+            assert(rewrite_manager._T.persistenceFailureDomain=='Resources')
+            assert(rewrite_manager._T.persistenceFailureDetail=='RESOURCE_PAID_CRYSTAL_INVALID')
+        ''')
+
     def test_current_codec_upgrade_commits_once_and_clean_reload_skips_write(self):
         lua = self.make_case()
         lua.execute('''

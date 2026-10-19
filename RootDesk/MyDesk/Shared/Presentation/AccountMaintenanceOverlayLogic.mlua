@@ -6,6 +6,71 @@ script AccountMaintenanceOverlayLogic extends Logic
 	property table Claims = {}
 	property table Retired = {}
 	property table RetiredOrder = {}
+	property Entity RetryButton = "8ef17b64-ca43-4a92-b18b-1886d06f9172"
+	property TextGUIRendererComponent RetryLabel = "8ef17b64-ca43-4a92-b18b-1886d06f9172"
+	property string PendingRecoveryId = ""
+	property number RetryCooldown = 0
+	property number RetryWatchdog = 0
+	property boolean RetryChecking = false
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- A global logic wires the existing maintenance group even while its blocker is hidden.
+		if isvalid(self.RetryButton) then
+			self._T.retryHandler = self.RetryButton:ConnectEvent(ButtonClickEvent, function() self:RetryPersistence() end)
+			self.RetryButton.Enable = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string PersistenceMessage(string key, string incidentId)
+		-- Resolve presentation copy on the client; never send account data in recovery UI messages.
+		return _PresentationCopyCatalogLogic:Text(key) .. "\n"
+			.. _PresentationCopyCatalogLogic:Text("ui.support.persistence_incident") .. " " .. incidentId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RetryPersistence()
+		-- Exactly one explicit request; a local watchdog restores the button if its reply is lost.
+		if self.PendingRecoveryId == "" or self.RetryChecking or self.RetryCooldown > 0 then return end
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then return end
+		---@type PlayerDBManagerComponent
+		local manager = player:GetComponent("script.PlayerDBManagerComponent")
+		if manager == nil then return end
+		self.RetryChecking, self.RetryWatchdog = true, 20
+		self:SetClaim("PERSISTENCE", self.PendingRecoveryId,
+			self:PersistenceMessage("ui.support.persistence_checking", self.PendingRecoveryId), 100)
+		pcall(function() _AudioCueLogic:Play("UI_CLICK_PRIMARY") end)
+		manager:RequestWriteRecovery(self.PendingRecoveryId)
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveRecoveryPending(string incidentId, number retryAfterSeconds)
+		-- A bounded round ended without proof; stop the spinner and provide a deliberate retry.
+		if incidentId == "" or self.Retired["PERSISTENCE:" .. incidentId] then return end
+		self.PendingRecoveryId = incidentId
+		self.RetryCooldown = math.max(0, retryAfterSeconds)
+		self.RetryChecking, self.RetryWatchdog = false, 0
+		self:SetClaim("PERSISTENCE", incidentId, self:PersistenceMessage("ui.support.persistence_pending", incidentId), 100)
+		log("[VRF] PERSIST_RECOVERY_RETRY_AVAILABLE id=" .. incidentId .. " delay=" .. tostring(self.RetryCooldown))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- UI-only countdown; no automatic RPC, storage access, or hidden polling after exhaustion.
+		if self.PendingRecoveryId == "" then return end
+		local before = math.ceil(self.RetryCooldown)
+		self.RetryCooldown = math.max(0, self.RetryCooldown - delta)
+		if self.RetryChecking then
+			self.RetryWatchdog = math.max(0, self.RetryWatchdog - delta)
+			if self.RetryWatchdog == 0 then
+				self.RetryChecking = false
+				self:SetClaim("PERSISTENCE", self.PendingRecoveryId,
+					self:PersistenceMessage("ui.support.persistence_pending", self.PendingRecoveryId), 100)
+			end
+		elseif before ~= math.ceil(self.RetryCooldown) then self:Render() end
+	end
 
 	@ExecSpace("ClientOnly")
 	method void SetClaim(string source, string claimId, string message, integer priority)
@@ -33,6 +98,9 @@ script AccountMaintenanceOverlayLogic extends Logic
 	method void Release(string source, string claimId)
 		-- A late success only releases its matching claim, never a newer incident or account reset.
 		self:Retire(source, claimId)
+		if source == "PERSISTENCE" and self.PendingRecoveryId == claimId then
+			self.PendingRecoveryId, self.RetryCooldown, self.RetryWatchdog, self.RetryChecking = "", 0, 0, false
+		end
 		if self.Claims[source] ~= nil and self.Claims[source].id == claimId then self.Claims[source] = nil end
 		self:Render()
 	end
@@ -49,6 +117,19 @@ script AccountMaintenanceOverlayLogic extends Logic
 		_UIPresentationOverlayOrderLogic.AccountMaintenanceBlocked = blocked
 		if isvalid(self.Blocker) then self.Blocker.Enable = blocked end
 		if isvalid(self.Message) and selected ~= nil then self.Message.Text = selected.message end
+		local retryVisible = selected ~= nil and selected == self.Claims["PERSISTENCE"] and selected.priority == 100
+			and selected.id == self.PendingRecoveryId and self.PendingRecoveryId ~= ""
+		if isvalid(self.RetryButton) then
+			self.RetryButton.Enable = retryVisible
+			if self.RetryButton.ButtonComponent ~= nil then
+				self.RetryButton.ButtonComponent.Enable = retryVisible and not self.RetryChecking and self.RetryCooldown <= 0
+			end
+		end
+		if retryVisible and isvalid(self.RetryLabel) then
+			self.RetryLabel.Text = _PresentationCopyCatalogLogic:Text(self.RetryChecking
+				and "ui.support.persistence_retry_checking" or "ui.support.persistence_retry")
+			if self.RetryCooldown > 0 then self.RetryLabel.Text ..= " (" .. tostring(math.ceil(self.RetryCooldown)) .. ")" end
+		end
 		if blocked then _UIPresentationOverlayOrderLogic:EnsureGlobalOrder() end
 		log("[VRF] ACCOUNT_STATUS_OVERLAY blocked=" .. tostring(blocked) .. " id=" .. tostring(selected ~= nil and selected.id or ""))
 	end
@@ -66,6 +147,11 @@ script AccountMaintenanceOverlayLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- A barrier never carries into a later client session.
+		if isvalid(self.RetryButton) and self._T.retryHandler ~= nil then
+			self.RetryButton:DisconnectEvent(ButtonClickEvent, self._T.retryHandler)
+		end
+		self._T.retryHandler = nil
+		self.PendingRecoveryId, self.RetryCooldown, self.RetryWatchdog, self.RetryChecking = "", 0, 0, false
 		self.Claims, self.Retired, self.RetiredOrder = {}, {}, {}
 		self:Render()
 	end

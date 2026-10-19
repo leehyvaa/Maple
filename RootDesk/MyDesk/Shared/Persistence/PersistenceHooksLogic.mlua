@@ -12,6 +12,7 @@ script PersistenceHooksLogic extends Logic
 	property any ClaimFencedAutoPort = nil
 	property any AccountChangedPort = nil
 	property any SaveCoordinatorStatePort = nil
+	property any ResumeWriteRecoveryPort = nil
 	property any AccountOperationPort = nil
 	property any SetAccountLayoutPort = nil
 	property any InitializeSaveGenerationsPort = nil
@@ -64,6 +65,19 @@ script PersistenceHooksLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void RegisterSaveCoordinatorStatePort(any callback)
 		self.SaveCoordinatorStatePort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterResumeWriteRecoveryPort(any callback)
+		-- Composition supplies the existing account coordinator's explicit confirmation action.
+		self.ResumeWriteRecoveryPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResumeWriteRecovery(Entity owner, string incidentId)
+		-- This is a single user action, not a session lease or an automatic retry worker.
+		local port = self.ResumeWriteRecoveryPort
+		if port ~= nil then port(owner, incidentId) end
 	end
 
 	@ExecSpace("ServerOnly")
