@@ -19,17 +19,33 @@ script OperationalFlagLogic extends Logic
 	property integer RefreshGeneration = 0
 	property boolean RefreshInProgress = false
 	property number LastVerifiedAt = 0
+	property integer HighestHintRevision = 0
+	property table CommittedOffRevisions = {}
+	property table ApplicationEvidence = {}
+	property string LastErrorCode = ""
 	-- Revision events refresh immediately; this slow reconcile only covers a missed hint (credit budget).
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Loads typed allowlisted defaults before any runtime override.
+		self.Values, self.CommittedOffRevisions, self.ApplicationEvidence = {}, {}, {}
+		self.LastVerifiedAt, self.StorageRevision, self.HighestHintRevision = 0, 0, 0
 		if not _LiveOpsCatalogLogic:EnsureLoaded() then return end
 		self:RefreshCatalog()
 	end
 
 	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- A later Maker play cannot inherit verified authority or an in-flight response.
+		self.RefreshGeneration += 1
+		self.RefreshInProgress, self.AccDelta = false, 0
+		self.Values, self.CommittedOffRevisions, self.ApplicationEvidence = {}, {}, {}
+		self.LastVerifiedAt, self.StorageRevision, self.HighestHintRevision = 0, 0, 0
+	end
+
+	@ExecSpace("ServerOnly")
 	method void RefreshCatalog()
+		-- Accept only a verified snapshot that is no older than an observed committed change.
 		if self.RefreshInProgress then return end
 		self.RefreshInProgress = true
 		local generation = self.RefreshGeneration
@@ -43,19 +59,41 @@ script OperationalFlagLogic extends Logic
 			self.LastVerifiedAt = 0
 			return
 		end
+		if state.data.revision < self.StorageRevision or state.data.revision < self.HighestHintRevision then
+			self.LastErrorCode = "FLAG_STALE_REVISION"
+			return
+		end
 		local values = {}
 		for id, flag in pairs(_LiveOpsCatalogLogic.Flags) do
 			local raw = state.data.values[id] or flag.defaultValue
 			values[id] = self:ParseValue(flag, raw)
+			local offRevision = self.CommittedOffRevisions[id]
+			if offRevision ~= nil and state.data.revision <= offRevision then values[id] = false end
 		end
 		self.Values = values
 		self.CatalogRevision = revision
 		self.StorageRevision = state.data.revision
 		self.LastVerifiedAt = DateTime.UtcNow.Elapsed
+		self.LastErrorCode = ""
+		for id, value in pairs(values) do self:RecordApplication(id, state.data.revision, value == true, "VERIFIED_SNAPSHOT") end
+	end
+
+	method boolean IsLegacyFlagId(string flagId)
+		-- Frozen released IDs: newly added flags must never add a legacy missing-key Get.
+		local legacy = { LIVEOPS_ENABLED=true, EVENT_BOARD_ENABLED=true, GM_MESSAGE_ENABLED=true,
+			OBJECTIVES_ENABLED=true, GENERAL_MAIL_ENABLED=true, DIALOG_ENABLED=true,
+			OPERATOR_CONSOLE_ENABLED=true, OPERATOR_ADMIN_ENABLED=true, OPERATOR_PLAYER_DIRECTORY_ENABLED=true,
+			OPERATOR_COMPENSATION_MAIL_ENABLED=true, OPERATOR_ASSET_RECLAIM_ENABLED=true,
+			OPERATOR_EQUIPMENT_RECLAIM_ENABLED=true, OPERATOR_EQUIPPED_RECLAIM_ENABLED=true,
+			OPERATOR_RESERVED_ACTION_ENABLED=true, OPERATOR_ACCOUNT_RESET_ENABLED=true,
+			MARKET_NEW_WORK_ENABLED=true, SHOP_NEW_PURCHASES_ENABLED=true, EQUIPMENT_MUTATIONS_ENABLED=true,
+			REWARD_CLAIMS_ENABLED=true, ANALYTICS_CAPTURE_ENABLED=true }
+		return legacy[flagId] == true
 	end
 
 	@ExecSpace("ServerOnly")
 	method table LoadState()
+		-- Keep unknown override fields intact for mixed-version readers and CAS writers.
 		local stored = _SharedStorageLogic:Get(self.StorageName, self.StateKey)
 		if not stored.ok or stored.stale == true then return { ok = false } end
 		local raw = stored.value or ""
@@ -71,9 +109,11 @@ script OperationalFlagLogic extends Logic
 		else
 			-- Preserve legacy per-flag overrides when creating the shared document for the first time.
 			for id, flag in pairs(_LiveOpsCatalogLogic.Flags) do
-				local legacy = _SharedStorageLogic:Get(self.StorageName, id)
-				if not legacy.ok or legacy.stale == true then return { ok = false } end
-				if legacy.value ~= nil and legacy.value ~= "" then data.values[id] = legacy.value end
+				if self:IsLegacyFlagId(id) then
+					local legacy = _SharedStorageLogic:Get(self.StorageName, id)
+					if not legacy.ok or legacy.stale == true then return { ok = false } end
+					if legacy.value ~= nil and legacy.value ~= "" then data.values[id] = legacy.value end
+				end
 			end
 		end
 		for id, value in pairs(data.values) do
@@ -87,9 +127,59 @@ script OperationalFlagLogic extends Logic
 	@ExecSpace("ServerOnly")
 	@EventSender("Service", "WorldInstanceService")
 	handler OnFlagRevisionChanged(LiveOpsRevisionChangedEvent event)
+		-- Committed OFF is an immediate restriction; ON is only an invalidation hint.
 		if event.PolicyKey ~= "OPERATIONAL_FLAGS" or event.Revision <= self.StorageRevision then return end
-		-- Hints accelerate reconciliation; only storage values can enable a feature.
+		self:ObserveCommittedChange(event.FlagId or "", event.FlagValue or "", event.Revision, "COMMITTED_OFF_HINT")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ObserveCommittedChange(string flagId, string raw, integer revision, string source)
+		-- Never enable from an event, and never let an older in-flight ON undo a committed OFF.
+		if revision < 0 or revision <= self.StorageRevision then return end
+		local flag = _LiveOpsCatalogLogic.Flags ~= nil and _LiveOpsCatalogLogic.Flags[flagId] or nil
+		if flag ~= nil and flag.enabled and raw == "false" then
+			local previous = self.CommittedOffRevisions[flagId] or 0
+			if revision > previous then
+				self.CommittedOffRevisions[flagId] = revision
+				self.Values[flagId] = false
+				self:RecordApplication(flagId, revision, false, source)
+			end
+		end
+		if revision > self.HighestHintRevision then
+			self.HighestHintRevision = revision
+			self.RefreshGeneration += 1
+		end
 		self.AccDelta = self:GetPolicy().FLAG_RECONCILE_SECONDS
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordApplication(string flagId, integer revision, boolean effectiveValue, string source)
+		-- Bounded local observation only: no peer inventory, ownership state, or storage request.
+		if string.sub(flagId, 1, 11) ~= "RESILIENCE_" then return end
+		local prior = self.ApplicationEvidence[flagId]
+		if prior ~= nil and prior.revision == revision and prior.effectiveValue == effectiveValue and prior.source == source then return end
+		local buildId, instanceId = "UNKNOWN", "UNKNOWN"
+		pcall(function() buildId = _SupportInquiryPolicyLogic.BuildId end)
+		pcall(function() instanceId = _WorldInstanceService.WorldInstanceId end)
+		self.ApplicationEvidence[flagId] = { flagId=flagId, revision=revision, effectiveValue=effectiveValue,
+			source=source, atUtcMs=DateTime.UtcNow.Elapsed, buildId=buildId, worldInstanceId=instanceId }
+		log("[VRF] DE-RESILIENCE FLAG_APPLIED id=" .. flagId .. " revision=" .. tostring(revision)
+			.. " value=" .. tostring(effectiveValue) .. " source=" .. source .. " build=" .. tostring(buildId)
+			.. " instance=" .. tostring(instanceId))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetApplicationEvidence()
+		-- Copies observed local applications; missing servers are neither listed nor declared complete.
+		local result = {}
+		for id, row in pairs(self.ApplicationEvidence) do
+			local copy = {}
+			for key, value in pairs(row) do copy[key] = value end
+			copy.snapshotVerified = self:IsSnapshotVerified()
+			copy.effectiveValue = self:IsCachedFeatureEnabled(id)
+			table.insert(result, copy)
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -117,6 +207,7 @@ script OperationalFlagLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsSnapshotVerified()
+		-- Freshness is a memory check, never an implicit storage refresh.
 		return self.LastVerifiedAt > 0
 			and DateTime.UtcNow.Elapsed - self.LastVerifiedAt <= self:GetPolicy().FLAG_MAX_VERIFIED_AGE_SECONDS * 1000
 	end
@@ -124,11 +215,19 @@ script OperationalFlagLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean IsFeatureEnabled(string flagId)
 		-- Every environment obeys the operational switch; operator identity is checked separately.
-		if flagId == "OPERATOR_CONSOLE_ENABLED" and not Environment:IsMakerPlay() then return false end
 		if not _LiveOpsCatalogLogic:EnsureLoaded() then return false end
-		local flag = _LiveOpsCatalogLogic.Flags[flagId]
+		return self:IsCachedFeatureEnabled(flagId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsCachedFeatureEnabled(string flagId)
+		-- Feature hot paths consume cached authority only, including during cold startup.
+		if flagId == "OPERATOR_CONSOLE_ENABLED" and not Environment:IsMakerPlay() then return false end
+		local flag = _LiveOpsCatalogLogic.Flags ~= nil and _LiveOpsCatalogLogic.Flags[flagId] or nil
 		if flag == nil or not flag.enabled then return false end
-		if self.LastVerifiedAt == 0 or DateTime.UtcNow.Elapsed - self.LastVerifiedAt > self:GetPolicy().FLAG_MAX_VERIFIED_AGE_SECONDS * 1000 then return false end
+		if not self:IsSnapshotVerified() then return false end
+		local offRevision = self.CommittedOffRevisions[flagId]
+		if offRevision ~= nil and offRevision >= self.StorageRevision then return false end
 		if flagId == "EVENT_BOARD_ENABLED" or flagId == "GM_MESSAGE_ENABLED" then
 			return self.Values.LIVEOPS_ENABLED == true and self.Values[flagId] == true
 		end
@@ -159,6 +258,12 @@ script OperationalFlagLogic extends Logic
 			state.data.values[flagId] = raw
 			state.data.revision += 1
 			local encoded = _HttpService:JSONEncode(state.data)
+			-- Added switches must not increase the credits of every subsequent shared-state poll.
+			if string.sub(flagId, 1, 11) == "RESILIENCE_"
+				and math.max(1, math.ceil(#encoded / 4000)) > math.max(1, math.ceil(#state.raw / 4000)) then
+				self.LastErrorCode = "FLAG_STATE_CREDIT_TIER_INCREASE"
+				return false
+			end
 			local saved = nil
 			if state.raw == "" then
 				local elected = _SharedStorageLogic:ElectInitializer("DE_LIVEOPS_INIT_V1", "operational-flags")
@@ -169,12 +274,14 @@ script OperationalFlagLogic extends Logic
 				saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, self.StateKey, state.raw, encoded)
 			end
 			if saved.ok then
+				-- Publish OFF before any follow-up read can yield; peers must not wait for this server's refresh.
+				self:ObserveCommittedChange(flagId, raw, state.data.revision, "LOCAL_COMMIT")
+				_LiveOpsOverrideSupportLogic:NotifyFlagRevision(flagId, raw, state.data.revision)
 				self.RefreshGeneration += 1
 				self.Values = {}
 				self.LastVerifiedAt = 0
 				self.AccDelta = self:GetPolicy().FLAG_RECONCILE_SECONDS
 				self:RefreshCatalog()
-				_LiveOpsOverrideSupportLogic:NotifyRevision("OPERATIONAL_FLAGS", state.data.revision)
 				log("DE-P2 FLAG_CHANGED id=" .. flagId .. " value=" .. raw)
 				return true
 			end

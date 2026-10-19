@@ -2,6 +2,23 @@
 script LiveOpsOverrideSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method void NotifyFlagRevision(string flagId, string raw, integer revision)
+		-- Extend the existing best-effort event without adding storage calls or treating send ACK as peer application.
+		if not Environment:IsPublishedPlay() then return end
+		local event = LiveOpsRevisionChangedEvent()
+		event.PolicyKey, event.Revision = "OPERATIONAL_FLAGS", revision
+		event.FlagId, event.FlagValue = flagId, raw
+		local sent = pcall(function()
+			_WorldInstanceService:RequestSendEventToAllWorldInstancesAsync(event, function(code, sentEvent)
+				if code ~= SendEventRequestResultCode.OK then
+					log_warning("DE-P2 LIVEOPS_NOTIFY_FAILED code=" .. tostring(code))
+				end
+			end)
+		end)
+		if not sent then log_warning("DE-P2 LIVEOPS_NOTIFY_FAILED code=EXCEPTION") end
+	end
+
+	@ExecSpace("ServerOnly")
 	method void NotifyRevision(string policyKey, integer revision)
 		-- Best-effort peer invalidation; the catalog's reconciliation timer recovers lost events.
 		if not Environment:IsPublishedPlay() then return end

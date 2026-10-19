@@ -279,6 +279,7 @@ class OperatorFeatureAccessTests(unittest.TestCase):
 
     def test_default_banner_is_dormant_until_operator_registers_due_notice(self):
         self.lua.execute('''
+            _UtilLogic.ElapsedSeconds=0 -- explicit native monotonic clock for banner spacing
             assert(flags.GM_MESSAGE_ENABLED and messages.WELCOME==nil)
             scheduler:RebuildSchedule(); scheduler:OnUpdate(1)
             assert(#notices==0 and next(scheduler.NextAtById)==nil)

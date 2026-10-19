@@ -15,7 +15,7 @@ class OperationalEmptyStateRegression(unittest.TestCase):
         h.lua.execute('''
             _LiveOpsCatalogLogic={Revision=1,EnsureLoaded=function()return true end,
                 Flags={OBJECTIVES_ENABLED={valueType='boolean',defaultValue='true',enabled=true}}}
-            _LiveOpsOverrideSupportLogic={NotifyRevision=function()end}
+            _LiveOpsOverrideSupportLogic={NotifyFlagRevision=function()end}
             local flags=_OperationalFlagLogic
             local raw=_HttpService:JSONEncode({schemaVersion=1,revision=0,values={OBJECTIVES_ENABLED='true'}})
             local overlap=false

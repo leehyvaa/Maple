@@ -1,0 +1,25 @@
+@Logic
+script ResiliencePolicyLogic extends Logic
+
+	method boolean IsKnownFlag(string flagId)
+		-- Only approved new behaviors are switchable; mandatory readers and economic barriers have no flag.
+		local flags = { RESILIENCE_TOLERANT_READ_ENABLED=true, RESILIENCE_ITEM_ISOLATION_ENABLED=true,
+			RESILIENCE_REPAIR_AUDIO_V1_ENABLED=true, RESILIENCE_REPAIR_DISPLAY_V1_ENABLED=true,
+			RESILIENCE_ROLLFORWARD_ENABLED=true, RESILIENCE_RECHECK_ENABLED=true,
+			RESILIENCE_LIVE_RELOAD_ENABLED=true, RESILIENCE_OPERATOR_REPAIR_ENABLED=true,
+			RESILIENCE_CATALOG_FALLBACK_ENABLED=true, RESILIENCE_SHAPE_CAPTURE_ENABLED=true,
+			RESILIENCE_REPORTING_ENABLED=true, RESILIENCE_COUNTERS_ENABLED=true,
+			RESILIENCE_SHADOW_ENABLED=true, RESILIENCE_ENFORCE_ENABLED=true,
+			RESILIENCE_REQUEST_EXCEPTION_GUARD_ENABLED=true, RESILIENCE_REQUEST_FAILURE_SUPPRESSION_ENABLED=true,
+			RESILIENCE_CLIENT_WAIT_RECOVERY_ENABLED=true, RESILIENCE_FAULT_INJECTION_ENABLED=true }
+		return flags[flagId] == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsEnabled(string flagId)
+		-- Memory only: cold, unavailable, expired, or unknown policy always leaves new behavior OFF.
+		if not self:IsKnownFlag(flagId) then return false end
+		if flagId == "RESILIENCE_FAULT_INJECTION_ENABLED" and not Environment:IsMakerPlay() then return false end
+		return _OperationalFlagLogic:IsCachedFeatureEnabled(flagId)
+	end
+end
