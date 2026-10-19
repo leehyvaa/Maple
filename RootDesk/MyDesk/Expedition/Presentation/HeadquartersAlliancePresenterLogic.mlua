@@ -609,14 +609,26 @@ script HeadquartersAlliancePresenterLogic extends Logic
 		local ids = read and view.GetTempHqReadIds() or view.GetTempHqMutationIds()
 		local epoch = view.GetTempHqMutationIds()
 		local owner = requests.waitOwner
-		if owner == nil or owner.epoch ~= epoch then
+		if owner == nil or owner.active == false or owner.epoch ~= epoch then
 			if owner ~= nil then _UIRequestWaitLogic:Close(owner) end
 			owner = {active=true,epoch=epoch} requests.waitOwner = owner
 		end
+		if not read then owner.waitReads = 0 end
 		meta.waitOwner, meta.epoch = owner, epoch
 		local current = function() return view.GetTempHqMutationIds() == epoch and view.GetCurrentScreen() == meta.screen and view.ScreenRoot.Enable end
 		local recover = function()
 			if not current() or (view.GetTempHqReadIds() or {}).GetAlliance ~= nil then return end
+			local selectedRead = requests.GetAlliance
+			if selectedRead ~= nil and selectedRead.allianceId ~= meta.allianceId then return end
+			local unresolved = false
+			for op, pending in pairs(requests) do
+				if self:IsAllianceOperation(op) and pending.unresolved and pending.epoch == epoch
+					and pending.allianceId == meta.allianceId then unresolved = true end
+			end
+			if unresolved and (owner.waitReads or 0) >= 1 then
+				view.SetState("CONTENT", _PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable"))
+				return
+			end
 			if not _UIRequestWaitLogic:DeferRead(owner, {current=current,read=function()
 				local bridge = view.GetBridge()
 				if bridge == nil or (view.GetTempHqReadIds() or {}).GetAlliance ~= nil then return end
@@ -624,6 +636,7 @@ script HeadquartersAlliancePresenterLogic extends Logic
 				if id ~= "" then _GameRequestBridgeAllianceLogic:RequestGetAlliance(bridge, meta.allianceId, id) end
 			end}) then view.SetState("CONTENT", _PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable")) end
 		end
+		meta.recover = recover
 		_UIRequestWaitLogic:Track(owner, operation, requestId, {
 			visual=function()
 				if not current() then return end
@@ -654,11 +667,36 @@ script HeadquartersAlliancePresenterLogic extends Logic
 		if ids[operation] ~= requestId and not meta.unresolved then return false end
 		if meta.epoch ~= nil and view.GetTempHqMutationIds() ~= meta.epoch then return false end
 		meta.unresolved = false
+		meta.responseObserved = true
 		ids[operation] = nil
 		screens[operation] = nil
 		if meta.screen ~= view.GetCurrentScreen() or meta.revision ~= (view.GetTempAllianceRevision() or 0) then return false end
 		view.SetTempAllianceAccepted( meta)
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveAllianceBusinessConfirmation(table facade, string requestId, string requestOperation, string family)
+		if family ~= "ALLIANCE_FINANCIAL" then return end
+		local operation = ({RequestDonateAlliance="DonateAlliance",RequestPurchaseAllianceShop="AllianceShop"})[requestOperation]
+		if operation == nil then return end
+		local view = facade
+		local requests = view.GetTempAllianceRequests() or {}
+		local meta = requests[operation]
+		if meta == nil or meta.requestId ~= requestId or meta.responseObserved or meta.businessConfirmed then return end
+		meta.businessConfirmed, meta.unresolved = true, false
+		local pendingDonation = view.GetTempAllianceDonation()
+		if operation == "DonateAlliance" and pendingDonation ~= nil and pendingDonation.requestId == requestId then
+			if (pendingDonation.timer or 0) > 0 then pcall(function() _TimerService:ClearTimer(pendingDonation.timer) end) end
+			view.SetTempAllianceDonation(nil)
+		end
+		if meta.epoch ~= view.GetTempHqMutationIds() then return end
+		if view.GetTempHqMutationIds()[operation] == requestId then view.GetTempHqMutationIds()[operation] = nil end
+		local read = requests.GetAlliance
+		if read ~= nil and read.allianceId == meta.allianceId then view.GetTempHqReadIds().GetAlliance = nil end
+		if meta.waitOwner ~= nil then _UIRequestWaitLogic:Resolve(meta.waitOwner, requestId) end
+		-- Shared receipt completion authorizes a fresh read, never a synthetic mutation success envelope.
+		if meta.recover ~= nil then meta.recover() end
 	end
 
 	@ExecSpace("ClientOnly")

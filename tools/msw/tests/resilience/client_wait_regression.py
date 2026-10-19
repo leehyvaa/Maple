@@ -20,7 +20,7 @@ class ClientWaitTests(unittest.TestCase):
         cls.h.load_class('IllustratedLoadingLogic', {'OnUpdate', 'CancelSafely', 'ReleaseWaitVisual'})
         cls.h.load_class('GameRequestBridgeComponent', {'RequestLoadThroughPort', 'ScheduleLoadRetry', 'SendLoadRecovery', 'AdvanceLoadRecovery', 'ResumeBootstrapRead', 'CancelLoadRetry'})
         cls.h.load_class('ExpeditionMaintenanceUILogic', {'TrackMaintenanceWait', 'ScheduleMaintenanceRead', 'TrackMaintenanceMutation', 'AcceptMaintenanceMutation', 'ObserveMaintenanceWriteConfirmation'})
-        cls.h.load_class('HeadquartersAlliancePresenterLogic', {'IsAllianceOperation', 'BeginRequest', 'TrackAllianceWait', 'OwnsResponse'})
+        cls.h.load_class('HeadquartersAlliancePresenterLogic', {'IsAllianceOperation', 'BeginRequest', 'TrackAllianceWait', 'OwnsResponse', 'ObserveAllianceBusinessConfirmation'})
         cls.h.load_class('PostSettlementGrowthQueueLogic', {'GetBridge', 'SendAcknowledgement', 'ScheduleAcknowledgementRead', 'ConfirmAcknowledgement'})
 
     def setUp(self):
@@ -121,6 +121,33 @@ class ClientWaitTests(unittest.TestCase):
           view:ObserveMaintenanceWriteConfirmation('order');waiters:Advance(2)
           assert(reads==2 and view._T.maintenanceRequestIds.EquipItem==nil)
           assert(not view.ReleaseConfirm.Enable and not view.PromotionConfirmPopup.Enable)
+        ''')
+
+    def test_alliance_business_proof_releases_only_matching_intent_and_reserved_read(self):
+        self.check('''
+          local data={reads={},readScreens={},mutations={},mutationScreens={},requests={},revision=0,screen='ALLIANCE'}
+          local view={ScreenRoot={Enable=true},GetBridge=function()return {}end,GetCurrentScreen=function()return data.screen end,
+            SetState=function(state,message)data.state=state data.message=message end,
+            GetTempAllianceDonation=function()return nil end}
+          for method,key in pairs({HqReadIds='reads',HqReadScreens='readScreens',HqMutationIds='mutations',
+            HqMutationScreens='mutationScreens',AllianceRequests='requests',AllianceRevision='revision',AllianceAccepted='accepted'}) do
+            view['GetTemp'..method]=function()return data[key]end
+            view['SetTemp'..method]=function(value)data[key]=value end
+          end
+          local queries=0;local serial=0
+          _UtilLogic={NewGuid=function()serial=serial+1 return tostring(serial)end}
+          _GameRequestBridgeAllianceLogic={RequestGetAlliance=function()queries=queries+1 end}
+          local presenter=_HeadquartersAlliancePresenterLogic
+          local id=presenter:BeginRequest(view,'AllianceShop','A','');waiters:Advance(10)
+          waiters:Advance(2);waiters:Advance(10)
+          assert(queries==1 and next(waiters.PendingReads)==nil and data.requests.AllianceShop.unresolved)
+          presenter:ObserveAllianceBusinessConfirmation(view,id,'RequestPurchaseAllianceShop','MARKET_BIDS')
+          presenter:ObserveAllianceBusinessConfirmation(view,'other','RequestPurchaseAllianceShop','ALLIANCE_FINANCIAL')
+          assert(data.requests.AllianceShop.unresolved)
+          presenter:ObserveAllianceBusinessConfirmation(view,id,'RequestPurchaseAllianceShop','ALLIANCE_FINANCIAL')
+          waiters:Advance(2);assert(queries==2 and not data.requests.AllianceShop.unresolved)
+          presenter:ObserveAllianceBusinessConfirmation(view,id,'RequestPurchaseAllianceShop','ALLIANCE_FINANCIAL')
+          waiters:Advance(10);waiters:Advance(20);assert(queries==2)
         ''')
 
     def test_level_ack_silence_uses_bounded_reads_and_never_repeats_ack(self):
