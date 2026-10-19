@@ -1,5 +1,7 @@
 # 게임 데이터 편집 시작점
 
+시작 스탯(2026-10-19): `CharacterTemplateData.csv`는 전위 힘·체력 8, 정찰 민첩·감각 8, 마법 지능·행운 8, 나머지 각각 4이며 `ability`와 `CharacterGenerationRuleData.STARTER_BASE_ABILITY`는 32다. 기존 초기값은 `CharacterDataSupportLogic.ApplyStarterStatsRevision` 안의 동결 이관 입력으로만 보존한다(현재 밸런스 편집 대상 아님). 로그인 시 새 초기값에 기존 초기값 초과 성장분을 더하고 계정·대원 `starterStatsRevision=1`로 1회 적용한다. 새로 보충한 시작 대원은 재보정하지 않으며 레벨·경험치·잠재력·승급·장비와 스카우트의 `SCOUT_*` 무작위 생성 규칙은 유지한다. 성장 보존으로 25를 넘은 값도 자르지 않는다. 향후 초기 배분 재변경 시에는 CSV만 바꾸지 말고 새 revision과 그 직전 초기값을 함께 설계한다. 검증 결과는 `Docs/Operations/Starter_Stats_Balance_20261019.md`를 따른다.
+
 레벨업 스킬(2026-10-13): 무작위 몬스터 스킬 습득은 제거했다. 신규 레벨업은 교관 전승 판정만으로 스킬 습득 UI를 연다. `LevelGrowthData.generalSkillChance`, `SkillGradeRollData`, `SkillSystemRuleData`의 `OFFER_CANDIDATE_COUNT`·`FAIL_STREAK_*`·`FIRST_SKILL_GUARANTEE_*`·일반 추첨 seed 설정은 구형 데이터/도구 호환용으로 남으며 신규 레벨업에 적용되지 않는다. 값을 바꿔도 몬스터 스킬 레벨업 습득이 재활성화되지 않는다. 전승 확률·보조제·교관 스탯 보너스·승급 고유스킬은 유지한다. 이미 저장된 일반 후보·미결 전승·장착 스킬·숙련도·영수증은 보존한다.
 
 무작위 레벨업 스킬에 의존하던 `BalanceTargetData`의 `FIRST_GENERAL_SKILL_LEVEL`·`LIFETIME_GENERAL_SKILL_OFFERS`는 기존 ID·범위를 보존하고 `hardGate=false`, `adjustmentPriority=RETIRED_RANDOM_LEVELUP_SKILL`로 퇴역 처리한다. 현재 합격 기준이나 튜닝 목표로 사용하지 않는다.

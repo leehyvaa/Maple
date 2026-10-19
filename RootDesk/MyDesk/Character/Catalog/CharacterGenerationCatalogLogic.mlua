@@ -787,6 +787,42 @@ script CharacterGenerationCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildFixedAppearance(integer seed, table fixed)
+		-- 2026-10-16: rebuilds an authored StarterAppearanceData look through the same selection path as the
+		-- appearance editor, so every index points at the pool entry of the authored RUID. Nil = fall back to random.
+		if fixed == nil or not self:EnsureLoaded() then return nil end
+		local indexes = self.IndexByRuid or {}
+		local function indexOf(category, ruid)
+			if ruid == nil or ruid == "" then return 0 end
+			return ((indexes[category] or {})[ruid]) or -1
+		end
+		local selection = { outfitMode = fixed.longcoatRuid ~= "" and "LONGCOAT" or "COAT_PANTS",
+			hairIndex = indexOf("hair", fixed.hairRuid), faceIndex = indexOf("face", fixed.faceRuid),
+			bodyIndex = indexOf("body", fixed.bodyRuid), capIndex = indexOf("cap", fixed.capRuid),
+			capeIndex = indexOf("cape", fixed.capeRuid), coatIndex = indexOf("coat", fixed.coatRuid),
+			pantsIndex = indexOf("pants", fixed.pantsRuid), longcoatIndex = indexOf("longcoat", fixed.longcoatRuid),
+			gloveIndex = indexOf("glove", fixed.gloveRuid), shoesIndex = indexOf("shoes", fixed.shoesRuid),
+			eyeAccessoryIndex = 0, faceAccessoryIndex = 0, earAccessoryIndex = 0, earIndex = 0 }
+		for field, value in pairs(selection) do
+			if value == -1 then
+				log_error("DE-DATA STARTER_APPEARANCE_PART_MISSING id=" .. tostring(fixed.characterId) .. " field=" .. field)
+				return nil
+			end
+		end
+		if selection.hairIndex < 1 or selection.faceIndex < 1 or selection.bodyIndex < 1
+			or selection.shoesIndex < 1 then return nil end
+		local appearance = self:BuildAppearanceFromSelection(seed, selection, fixed.appearanceStyle)
+		if appearance == nil then return nil end
+		appearance.appearanceStyle = fixed.appearanceStyle
+		if (fixed.starterCostumeId or "") ~= "" then
+			appearance.starterCostumeId = fixed.starterCostumeId
+			log("[VRF] DE-AVATAR STARTER_COSTUME_CREATED id=" .. tostring(fixed.characterId)
+				.. " costume=" .. fixed.starterCostumeId .. " glove=" .. tostring(appearance.gloveIndex))
+		end
+		return appearance
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildAppearanceFromSelection(integer seed, table selection, string requestedStyle)
 		-- Resolves every user-selectable clothing slot against the authoritative avatar-part pools.
 		if not self:EnsureLoaded() or selection == nil then

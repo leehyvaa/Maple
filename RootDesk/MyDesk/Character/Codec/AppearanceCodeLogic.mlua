@@ -28,7 +28,7 @@ script AppearanceCodeLogic extends Logic
 			code.coatIndex = math.max(0, appearance.coatIndex or 0)
 			code.longcoatIndex = math.max(0, appearance.longcoatIndex or 0)
 			code.pantsIndex = math.max(0, appearance.pantsIndex or 0)
-			code.gloveIndex = math.max(1, appearance.gloveIndex or 1)
+			code.gloveIndex = math.max(0, appearance.gloveIndex or 1)
 			code.shoesIndex = math.max(1, appearance.shoesIndex or 1)
 			code.capeIndex = math.max(0, appearance.capeIndex or 0)
 			code.outfitMode = appearance.outfitMode or "COAT_PANTS"
@@ -39,6 +39,10 @@ script AppearanceCodeLogic extends Logic
 			for _, key in ipairs({"bodyIndex", "eyeAccessoryIndex", "faceAccessoryIndex", "earAccessoryIndex", "earIndex"}) do
 				if editable[key] ~= nil then code[key] = editable[key] end
 			end
+		end
+		if type(appearance.starterCostumeId) == "string" and appearance.starterCostumeId ~= ""
+			and _StarterAppearanceCatalogLogic:GetByCostumeId(appearance.starterCostumeId) ~= nil then
+			code.starterCostumeId = appearance.starterCostumeId
 		end
 		return code
 	end
@@ -60,8 +64,13 @@ script AppearanceCodeLogic extends Logic
 				.. tostring(appearanceCode.poolVersion) .. " local=" .. tostring(expectedPool))
 		end
 		if appearanceCode.capIndex ~= nil then
-			return _CharacterGenerationCatalogLogic:BuildAppearanceFromSelection(appearanceCode.seed or 1,
+			local appearance = _CharacterGenerationCatalogLogic:BuildAppearanceFromSelection(appearanceCode.seed or 1,
 				appearanceCode, appearanceCode.appearanceStyle or "")
+			if appearance ~= nil and type(appearanceCode.starterCostumeId) == "string"
+				and _StarterAppearanceCatalogLogic:GetByCostumeId(appearanceCode.starterCostumeId) ~= nil then
+				appearance.starterCostumeId = appearanceCode.starterCostumeId
+			end
+			return appearance
 		end
 		return _CharacterGenerationCatalogLogic:BuildAppearanceWithStyle(appearanceCode.seed or 1,
 			appearanceCode.hairIndex, appearanceCode.faceIndex, appearanceCode.outfitIndex,
@@ -142,7 +151,7 @@ script AppearanceCodeLogic extends Logic
 			{ key = "coatIndex", category = "coat", minimum = 0 },
 			{ key = "longcoatIndex", category = "longcoat", minimum = 0 },
 			{ key = "pantsIndex", category = "pants", minimum = 0 },
-			{ key = "gloveIndex", category = "glove", minimum = 1 },
+			{ key = "gloveIndex", category = "glove", minimum = 0 },
 			{ key = "shoesIndex", category = "shoes", minimum = 1 },
 			{ key = "capeIndex", category = "cape", minimum = 0 }
 		}

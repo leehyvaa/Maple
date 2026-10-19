@@ -127,6 +127,8 @@ RUID만 보고 슬롯을 추측하면 `[LEA-3005] InvalidArgument`가 발생할 
 
 ### 시작 캐릭터 아바타
 
+2026-10-16부터 시작 대원 3명의 생성 외형은 `StarterAppearanceData.csv`(`characterId, appearanceStyle, bodyRuid, hairRuid, faceRuid, capRuid, capeRuid, coatRuid, pantsRuid, longcoatRuid, gloveRuid, shoesRuid, displayName, enabled`)가 소유한다. 모든 RUID는 `AvatarPartPoolData.csv`에 있는 파츠여야 하며(외형 변경 화면이 같은 번호에서 시작하도록), 없거나 행이 `enabled=false`이면 그 대원은 이전처럼 랜덤 외형을 받는다. 서버·클라이언트 모두 읽으므로 `serveronly=false`이고, 스킬 시연의 `외형:` 버튼이 같은 표로 미리보기를 보여 준다.
+
 `AvatarVisualData.csv`는 시작 캐릭터 및 이전 저장 데이터의 기본 얼굴·헤어·의상 폴백입니다. `templateId`는 `StarterRosterData.csv`의 `scoutTemplateId`와 일치해야 합니다.
 
 - `bodyRuid`, `hairRuid`, `faceRuid`, `shoesRuid`는 필수입니다.

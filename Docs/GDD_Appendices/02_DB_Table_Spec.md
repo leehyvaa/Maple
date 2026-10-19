@@ -126,6 +126,8 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 
 ### 4.1 최초 계정
 
+시작 스탯 이관(2026-10-19)은 `Characters.starterStatsRevision`과 각 시작 대원의 `starterStatsRevision`으로 구분한다. 신규 생성은 두 표식 모두 1이고 초기 어빌은 32다. 기존 표식 없는 원래 시작 대원은 `CharacterDataSupportLogic.ApplyStarterStatsRevision`에서 변경 전 초기값 초과분을 새 8/4 초기값에 더하며, stats·ability·표식만 갱신한다. 계정 표식은 재접속 중복 보정을 막고, 대원 표식은 같은 로그인에서 누락 대원을 보충한 경우의 이중 적용을 막는다. 외형용 `starterRosterRevision`은 별도로 유지한다. 두 이관과 payload는 같은 bootstrap 원자 저장·복구 규칙을 따른다.
+
 - 시작 대원 3명을 한 번만 생성한다.
 - `SquadRuleData`의 현재 정책에 따라 일반 소대 슬롯 1개를 만든다.
 - 첫 활성 소대에는 현재 정책의 완성 인원인 시작 대원 3명을 편성한다.

@@ -25,6 +25,7 @@ script SkillShowcaseUILogic extends Logic
 	property integer CasterCell = 6
 	property integer TargetCell = 7
 	property table BoardHandlers = nil
+	property integer LookIndex = 0
 
 	@ExecSpace("ClientOnly")
 	method Entity Find(string suffix)
@@ -73,6 +74,7 @@ script SkillShowcaseUILogic extends Logic
 			Clip = function() self.ClipIndex = (self.ClipIndex + 1) % (#(self.Clips or {}) + 1) self:RenderControls() self:Play() end
 		}
 		actions.ResetPlacement = function() self:ResetPlacement() end
+		actions.Appearance = function() self:CycleLook() end
 		for name, callback in pairs(actions) do
 			_UIScreenStateLogic:BindClick(self.Handlers, self:Find("/" .. name), callback)
 		end
@@ -136,6 +138,7 @@ script SkillShowcaseUILogic extends Logic
 			skillEffectHomePosition = Vector2(0, 36)}
 		self.Target = {entity = self:Find("/Stage/Target"), avatar = false, dead = false}
 		self._T.artScene = true
+		self:ApplyLook()
 		self:InitializeBoardVisuals()
 		self:Filter()
 		_SkillShowcaseArtEditorLogic:Open(self:Find("/Art"), {
@@ -147,6 +150,43 @@ script SkillShowcaseUILogic extends Logic
 			Preview=function() self:PreviewArtSelection() end})
 		self:ArtLabels()
 		log("DE-SHOWCASE OPEN sources=" .. tostring(#self.Entries) .. " isolated=true")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleLook()
+		-- 2026-10-16: default caster -> each fixed starter look (StarterAppearanceData) -> default again.
+		local order = _StarterAppearanceCatalogLogic:GetOrder()
+		self.LookIndex = (self.LookIndex + 1) % (#order + 1)
+		self:ApplyLook()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyLook()
+		-- Dresses the caster in the selected starter look; weapon slots stay owned by the scene weapon picker.
+		local actor = self:Find("/Stage/Caster")
+		local costume = isvalid(actor) and actor.CostumeManagerComponent or nil
+		if costume == nil then return end
+		local slots = { { "CustomBodyEquip", "bodyRuid" }, { "CustomHairEquip", "hairRuid" }, { "CustomFaceEquip", "faceRuid" },
+			{ "CustomCapEquip", "capRuid" }, { "CustomCapeEquip", "capeRuid" }, { "CustomCoatEquip", "coatRuid" },
+			{ "CustomPantsEquip", "pantsRuid" }, { "CustomLongcoatEquip", "longcoatRuid" }, { "CustomGloveEquip", "gloveRuid" },
+			{ "CustomShoesEquip", "shoesRuid" }, { "CustomFaceAccessoryEquip", "" }, { "CustomEyeAccessoryEquip", "" },
+			{ "CustomEarAccessoryEquip", "" }, { "CustomEarEquip", "" } }
+		if self._T.defaultLook == nil then
+			-- The authored caster costume is the "기본" entry and is restored exactly.
+			self._T.defaultLook = { useCustomOnly = costume.UseCustomEquipOnly }
+			for _, slot in ipairs(slots) do self._T.defaultLook[slot[1]] = costume[slot[1]] end
+		end
+		local order = _StarterAppearanceCatalogLogic:GetOrder()
+		local row = self.LookIndex > 0 and _StarterAppearanceCatalogLogic:Get(order[self.LookIndex] or "") or nil
+		if row == nil then self.LookIndex = 0 end
+		costume.UseCustomEquipOnly = row ~= nil or self._T.defaultLook.useCustomOnly == true
+		for _, slot in ipairs(slots) do
+			local value = row ~= nil and (slot[2] ~= "" and row[slot[2]] or "") or self._T.defaultLook[slot[1]]
+			if costume[slot[1]] ~= value then costume[slot[1]] = value end
+		end
+		self:Label("/Appearance", "외형: " .. (row ~= nil and row.displayName or "기본"))
+		log("[VRF] DE-SHOWCASE STARTER_LOOK index=" .. tostring(self.LookIndex)
+			.. " id=" .. tostring(row ~= nil and row.characterId or "DEFAULT"))
 	end
 
 	@ExecSpace("ClientOnly")
