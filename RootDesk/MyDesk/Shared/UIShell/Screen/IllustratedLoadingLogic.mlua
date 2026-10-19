@@ -545,6 +545,66 @@ script IllustratedLoadingLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- The independent owner clock survives warmup/layout exceptions before legacy timeout checks.
+		local owner = self._T.waitOwner
+		if self.Mode == "" then
+			if owner ~= nil and owner.active then _UIRequestWaitLogic:Resolve(owner, owner.id) owner.active = false end
+			return
+		end
+		if owner == nil or owner.generation ~= self.Generation or owner.active == false then
+			if owner ~= nil then _UIRequestWaitLogic:Close(owner) owner.active = false end
+			owner = {active=true, generation=self.Generation, id="illustrated-wait:" .. _UtilLogic:NewGuid()}
+			self._T.waitOwner, self._T.waitVisualReleased = owner, false
+			local generation = self.Generation
+			_UIRequestWaitLogic:Track(owner, "IllustratedLoading", owner.id, {
+				visual=function()
+					if self.Generation ~= generation or self.Mode == "" then return end
+					self._T.waitVisualReleased = true
+					self:ReleaseWaitVisual()
+					_ToastPresenterLogic:ShowLocalized("ui.support.loading", {}, "INFO", owner.id)
+				end,
+				expired=function() if self.Generation == generation and self.Mode ~= "" then self:CancelSafely("REQUEST_WAIT_TIMEOUT") end end})
+		end
+		local generation = self.Generation
+		local ok = pcall(function() self:AdvanceLoading(delta) end)
+		if not ok and self.Generation == generation then self:CancelSafely("LOADING_CALLBACK_ERROR") end
+		if self.Mode == "" then
+			_UIRequestWaitLogic:Resolve(owner, owner.id)
+			owner.active = false
+		elseif self.Generation == generation then
+			local ready = self.Mode == "RETURN" and self._T.returnPhase == "IN"
+				or (self.Mode ~= "RETURN" and self.ContentReady and self.AssetsReady and (self.Mode ~= "STARTUP" or self.UIWarmReady))
+			if ready then _UIRequestWaitLogic:Resolve(owner, owner.id) end
+			if self._T.waitVisualReleased then self:ReleaseWaitVisual() end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseWaitVisual()
+		-- Remove raycast owners without confirming bootstrap, account data, a route, or a reward.
+		pcall(function() if isvalid(self.Root) then self.Root.Enable = false end end)
+		pcall(function() if isvalid(self.StartupBlackout) then self.StartupBlackout.Enable = false end end)
+		pcall(function() if self.Canvas ~= nil then self.Canvas.BlocksRaycasts = false end end)
+		pcall(function() if self.StartupBlackoutCanvas ~= nil then self.StartupBlackoutCanvas.BlocksRaycasts = false end end)
+		pcall(function() _UITransitionStatusLogic:SetBusy("ILLUSTRATED", false) end)
+		pcall(function() _UITransitionStatusLogic:SetCoverSettling(false) end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelSafely(string reason)
+		-- A failing cancel callback cannot retain the black cover or its input ownership.
+		local ok = pcall(function() self:Cancel(reason) end)
+		if not ok then
+			self.Generation += 1
+			self.Mode, self.Ticket = "", ""
+			pcall(function() self:RunCoveredHooks(reason) end)
+			log_warning("DE-UI LOADING_CANCEL_FAILED")
+		end
+		self:ReleaseWaitVisual()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AdvanceLoading(number delta)
 		-- Advance only the active loading mode; covered returns do not enter illustration warmup.
 		if self.Mode == "" then return end
 		if self.Mode == "RETURN" then

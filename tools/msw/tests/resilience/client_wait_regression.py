@@ -17,6 +17,7 @@ class ClientWaitTests(unittest.TestCase):
             cls.h.load_class(name)
         cls.h.load_class('LiveOpsEventBoardUILogic', {'TrackBoardRead', 'Refresh'})
         cls.h.load_class('ShopUILogic', {'TrackShopRead', 'TrackShopOrder', 'AcceptShopWriteConfirmation', 'QueryPurchaseRecovery', 'Refresh'})
+        cls.h.load_class('IllustratedLoadingLogic', {'OnUpdate', 'CancelSafely', 'ReleaseWaitVisual'})
 
     def setUp(self):
         self.lua.execute('''
@@ -183,6 +184,52 @@ class ClientWaitTests(unittest.TestCase):
           shop:AcceptShopWriteConfirmation('closed-order','RequestPurchaseShopProduct','SHOP_PURCHASE')
           assert(shop._T.shopOrder==nil and shop._T.shopNeedsRefresh and not shop.ScreenRoot.Enable)
           assert(next(waiters.PendingReads)==nil)
+        ''')
+
+    def loading_fixture(self):
+        self.check('''
+          loading=_IllustratedLoadingLogic;loading._T={};loading.Mode='STARTUP';loading.Generation=1
+          loading.Elapsed=0;loading.AssetsReady=false;loading.ContentReady=false;loading.UIWarmReady=false
+          loading.Root={Enable=true};loading.Canvas={BlocksRaycasts=true}
+          loading.StartupBlackout={Enable=true};loading.StartupBlackoutCanvas={BlocksRaycasts=true}
+          loading.AdvanceStartupProgress=function()return 0 end
+          loading.SetProgress=function()end
+          loading.TickStartupWarmup=function()end;loading.TickArtworkResolution=function()end
+          _UIViewportLayoutLogic={InitialLayoutPending=false,StopLoadingLayout=function()end}
+          _UILargeScreenLayoutLogic={FreezeSessionLayout=function()return true end}
+          _UILogic={ScreenWidth=1920,ScreenHeight=1080}
+          busy=true
+          _UITransitionStatusLogic={SetBusy=function(_,name,value)busy=value end,SetCoverSettling=function()end,IsBusy=function()return false end}
+          _UtilLogic={NewGuid=function()return 'loading' end}
+        ''')
+
+    def test_loading_warmup_exception_and_cancel_exception_release_input(self):
+        self.loading_fixture()
+        self.check('''
+          loading.TickStartupWarmup=function()error('synthetic-warmup')end
+          _UILargeScreenLayoutLogic.FreezeSessionLayout=function()error('synthetic-layout')end
+          loading:OnUpdate(.1)
+          assert(loading.Mode=='' and not loading.Root.Enable and not loading.StartupBlackout.Enable)
+          assert(not loading.Canvas.BlocksRaycasts and not loading.StartupBlackoutCanvas.BlocksRaycasts and not busy)
+        ''')
+
+    def test_loading_two_second_cover_release_does_not_confirm_account(self):
+        self.loading_fixture()
+        self.check('''
+          loading:OnUpdate(.1);waiters:Advance(2)
+          assert(not loading.Root.Enable and not loading.StartupBlackout.Enable and not busy)
+          assert(not loading.ContentReady and loading.Mode=='STARTUP')
+          waiters:Advance(8)
+          assert(loading.Mode=='' and not loading.ContentReady)
+        ''')
+
+    def test_ready_loading_animation_is_not_counted_as_server_wait(self):
+        self.loading_fixture()
+        self.check('''
+          loading.AssetsReady=true;loading.ContentReady=true;loading.UIWarmReady=true
+          loading:OnUpdate(.1);waiters:Advance(2)
+          assert(loading.Root.Enable and toasts==0)
+          assert(waiters.Counters['IllustratedLoading:VISUAL'].timedOut==0)
         ''')
 
 

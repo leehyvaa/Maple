@@ -298,6 +298,7 @@ class LoadingResolutionRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class("IllustratedLoadingLogic")
+        self.h.load_class('UIRequestWaitLogic')
         self.h.load_class('UIViewportLayoutLogic', {'CoverInitialLoadingLayout',
             'AdvanceInitialLoadingLayout', 'StopLoadingLayout'})
         self.lua = self.h.lua
