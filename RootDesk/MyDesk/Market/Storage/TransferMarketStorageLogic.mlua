@@ -234,7 +234,11 @@ script TransferMarketStorageLogic extends Logic
 			if decoded.partFailure ~= true then return decoded end
 			-- A concurrent successful CAS may retire the fragments this reader was loading. Retry ONLY
 			-- against a different confirmed head; a missing/corrupt fragment of the current head is fatal.
+			local retryObservation = nil
+			pcall(function() retryObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"MARKET_READ", "GetAndWait", nil, 1, "MARKET_HEAD_CHANGED", attempt + 1) end)
 			local retryCode, current = storage:GetAndWait(self.StateKey)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(retryObservation, retryCode, current) end)
 			if retryCode ~= 0 or type(current) ~= "string" or current == "" or current == raw then return decoded end
 			raw = current
 		end
@@ -522,7 +526,8 @@ script TransferMarketStorageLogic extends Logic
 			return { ok = false, code = "MARKET_PART_LOAD_FAILED", partFailure = true, retryable = true, durable = true }
 		end
 		pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation, loaded.pages) end)
-		local read = _MasterDataValueLogic:ReadStoragePages(loaded.pages)
+		-- Keep page byte accounting attached to this native request.
+		local read = _MasterDataValueLogic:ReadStoragePages(loaded.pages, observation)
 		if not read.ok then return { ok = false, code = "MARKET_PART_PAGE_FAILED", partFailure = true, retryable = true, durable = true } end
 		local values, texts = {}, {}
 		for _, item in ipairs(read.items) do values[item.KeyInfo.Key] = item.Value end
@@ -625,7 +630,11 @@ script TransferMarketStorageLogic extends Logic
 		for key, _ in pairs(values or {}) do table.insert(keys, key) end
 		if #keys == 0 then return end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"MARKET_CAS", "BatchDeleteAndWait", nil, #keys, "MARKET_UNPUBLISHED_PARTS", 1) end)
 		local code, deleted = storage:BatchDeleteAndWait(keys)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 		if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(deleted, keys) then
 			log_warning("DE-MARKET UNPUBLISHED_PARTS_PENDING code=" .. tostring(code))
 		else
@@ -646,7 +655,11 @@ script TransferMarketStorageLogic extends Logic
 		end
 		if #keys == 0 then return end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"MARKET_CAS", "BatchDeleteAndWait", nil, #keys, "MARKET_RETIRED_PARTS", 1) end)
 		local code, deleted = storage:BatchDeleteAndWait(keys)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 		if code ~= 0 then log_warning("DE-MARKET RETIRED_PARTS_PENDING code=" .. tostring(code)) end
 	end
 

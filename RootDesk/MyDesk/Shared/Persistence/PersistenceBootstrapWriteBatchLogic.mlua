@@ -149,7 +149,8 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 		if errorCode ~= 0 or pages == nil then
 			return { ok = false, code = prefix .. "BATCH_GET_" .. tostring(errorCode) }
 		end
-		local pageRead = _MasterDataValueLogic:ReadStoragePages(pages)
+		-- Keep page byte accounting attached to this native request.
+		local pageRead = _MasterDataValueLogic:ReadStoragePages(pages, storageObservation)
 		if not pageRead.ok then
 			return { ok = false, code = prefix .. "BATCH_GET_PAGE_" .. tostring(pageRead.code) }
 		end

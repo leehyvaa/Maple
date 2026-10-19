@@ -427,7 +427,8 @@ script ChampionsReplayArchiveStorageLogic extends Logic
 				if partCode ~= 0 or pages == nil then
 					return { ok = false, code = "CHAMPIONSHIP_REPLAY_PARTS_LOAD", retryable = true, durable = true }
 				end
-				local loaded = _MasterDataValueLogic:ReadStoragePages(pages)
+				-- Keep page byte accounting attached to this native request.
+				local loaded = _MasterDataValueLogic:ReadStoragePages(pages, storageObservation)
 				if not loaded.ok then return { ok = false, code = "CHAMPIONSHIP_REPLAY_PARTS_PAGE", retryable = true, durable = true } end
 				values = loaded.values
 			end
@@ -485,7 +486,7 @@ script ChampionsReplayArchiveStorageLogic extends Logic
 			_DiagnosticLogLogic:TrackStorageReadPages(readObservation, pages)
 		end)
 		if loadCode ~= 0 or pages == nil then return { ok = false, code = "CHAMPIONSHIP_REPLAY_DELETE_LOAD", durable = true } end
-		local loaded = _MasterDataValueLogic:ReadStoragePages(pages)
+		local loaded = _MasterDataValueLogic:ReadStoragePages(pages, readObservation)
 		if not loaded.ok then return { ok = false, code = "CHAMPIONSHIP_REPLAY_DELETE_PAGE", durable = true } end
 		local existing = {}
 		for storedKey, _ in pairs(loaded.values) do table.insert(existing, storedKey) end

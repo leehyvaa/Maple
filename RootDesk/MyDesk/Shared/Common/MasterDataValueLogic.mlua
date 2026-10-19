@@ -116,10 +116,14 @@ script MasterDataValueLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ReadStoragePages(DataStorageItemPages pages)
+	method table ReadStoragePages(DataStorageItemPages pages, table observation)
 		-- Materializes one BatchGet result into both ordered items and direct key lookup.
-		local storageObservation = nil
-		pcall(function() storageObservation = _DiagnosticLogLogic:FindStorageReadObservation(pages) end)
+		-- Native Value=nil rows stay in items for validation and are absent from the values map.
+		-- A supplied observation avoids native page-proxy identity lookup.
+		local storageObservation = observation
+		if storageObservation == nil then
+			pcall(function() storageObservation = _DiagnosticLogLogic:FindStorageReadObservation(pages) end)
+		end
 		local items = {}
 		local values = {}
 		while true do

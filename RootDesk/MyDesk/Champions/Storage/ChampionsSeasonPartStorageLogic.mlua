@@ -166,7 +166,8 @@ script ChampionsSeasonPartStorageLogic extends Logic
 			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 			if code ~= 0 or pages == nil then return { ok = false, code = "SEASON_PART_LOAD_" .. tostring(code), retryable = true } end
 			pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation, pages) end)
-			local read = _MasterDataValueLogic:ReadStoragePages(pages)
+			-- Keep page byte accounting attached to this native request.
+			local read = _MasterDataValueLogic:ReadStoragePages(pages, observation)
 			if not read.ok then return { ok = false, code = "SEASON_PART_PAGE_" .. tostring(read.code), retryable = true } end
 			for _, item in ipairs(read.items) do values[item.KeyInfo.Key] = item.Value end
 		else

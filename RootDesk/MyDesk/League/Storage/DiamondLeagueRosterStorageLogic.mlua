@@ -45,7 +45,8 @@ script DiamondLeagueRosterStorageLogic extends Logic
 					_DiagnosticLogLogic:TrackStorageReadPages(storageObservation, pages)
 				end)
 				if code ~= 0 or pages == nil then return { ok = false, code = "DIAMOND_QUERY_" .. tostring(code), snapshots = {} } end
-				local read = _MasterDataValueLogic:ReadStoragePages(pages)
+				-- Keep page byte accounting attached to this native request.
+				local read = _MasterDataValueLogic:ReadStoragePages(pages, storageObservation)
 				if not read.ok then return { ok = false, code = "DIAMOND_PAGE_" .. tostring(read.code), snapshots = {} } end
 				for _, item in ipairs(read.items) do
 					local ok, snapshot = pcall(function() return _HttpService:JSONDecode(item.Value) end)
