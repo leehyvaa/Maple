@@ -14,6 +14,10 @@ script ContentValidatorLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildIdSet(string dataSetName, string column)
 		-- Builds a unique simple or comma-delimited composite key set and rejects incomplete or duplicate rows.
+		if dataSetName == "PersistenceCodecAliasData" and column == "codecId,aliasOrder" then
+			local effective = _PersistenceCodecAliasCatalogLogic:EffectiveValidationSummary()
+			return effective.ok and effective.ids or nil
+		end
 		local dataSet = _DataService:GetTable(dataSetName)
 		if dataSet == nil or column == nil or column == "" then
 			return nil
@@ -101,10 +105,15 @@ script ContentValidatorLogic extends Logic
 					expected = manifest:GetRowCount(), actual = minRows }
 			end
 			local dataSet = _DataService:GetTable(dataSetName)
-			if dataSet == nil then
+			if dataSet == nil and dataSetName ~= "PersistenceCodecAliasData" then
 				return { ok = false, code = "DATASET_MISSING", dataSetName = dataSetName }
 			end
-			local count = dataSet:GetRowCount()
+			local count = dataSet ~= nil and dataSet:GetRowCount() or 0
+			if dataSetName == "PersistenceCodecAliasData" then
+				local effective = _PersistenceCodecAliasCatalogLogic:EffectiveValidationSummary()
+				if not effective.ok then return effective end
+				count, minRows, primaryKey = effective.count, effective.count, "codecId,aliasOrder"
+			end
 			if cardinalityMode == "EXACT" and count ~= minRows then
 				return { ok = false, code = "ROW_COUNT_NOT_EXACT", dataSetName = dataSetName,
 					expected = minRows, actual = count, cardinalityMode = cardinalityMode }

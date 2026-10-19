@@ -24,7 +24,8 @@ selections = {
     "PendingJobSupportLogic": {"SupportNormalizeAppliedOperations", "SupportNormalizePersistedSquadIds"},
     "MasterDataValueLogic": {"CopyJsonSafe", "IsInteger"},
     "PersistenceCodecAliasCatalogLogic": {"EnsureLoaded", "GetDeclaredRowCount", "FailLoad",
-        "BuildLookupMaps", "GetAliasKeyByProperty", "GetFingerprint"},
+        "BuildLookupMaps", "GetAliasKeyByProperty", "GetFingerprint", "TryLoadCandidate",
+        "BuildReleasedDictionaries", "GetPropertyByFingerprint"},
     "PlayerSaveCoordinatorComponent": {"BuildByteReport"},
 }
 # Load the proposed pure helper when it exists; the same test also runs before
