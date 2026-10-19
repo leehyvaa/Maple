@@ -17,18 +17,32 @@ const TARGETS = {
     'ScreenRoot/Window/InventoryRoot/LossEffects/Template/Icon',
     'ScreenRoot/BagDragGhost/Icon',
   ],
-  RewardSummaryUI: ['ScreenRoot/Window/ScrollViewport/Content/ItemTemplate/Icon'],
+  RewardSummaryUI: ['ScreenRoot/Window/ScrollViewport/Content/ItemTemplate/Icon', 'ScreenRoot/Window/ItemTooltip/Icon'],
   ShopUI: ['ScreenRoot/ConfirmPopup/Panel/Icon', ...Array.from({length: 6}, (_, i) =>
     `ScreenRoot/Window/ProductCard${i + 1}/IconFrame/Icon`)],
   SkillLoadoutUI: Array.from({length: 4}, (_, i) => `ScreenRoot/Window/Stone${i + 1}/Icon`),
   ExpeditionPresentationUI: [
     'SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/DropFx/IconTemplate',
   ],
+  // 2026-10-19: every icon that SkillStoneIconPresentationLogic.Apply paints needs the inset, or a stone shows
+  // only its empty shell (settlement detail popup and hover tooltip, boss victory, mail, notices, missions).
+  ItemDetailPopupUI: ['ScreenRoot/Dim/Card/Icon'],
+  BossVictoryUI: ['ScreenRoot/Stage/RewardsGroup/Rewards/RewardTemplate/Body/Icon'],
+  MailboxUI: ['ScreenRoot/SafeArea/Window/DetailPanel/AttachmentItemTemplate/Icon',
+    ...Array.from({length: 3}, (_, i) => `ScreenRoot/SafeArea/Window/ListPanel/ItemTemplate/Preview${i + 1}/Icon`)],
+  PopupGroup: ['PopupBack/PopupPanel/RewardPreview/RowTemplate/Icon'],
+  QuestAchievementUI: [
+    ...Array.from({length: 12}, (_, i) =>
+      `ScreenRoot/SafeArea/Window/DailyPanel/Milestone${Math.floor(i / 3) + 1}/Reward/Icon${i % 3 + 1}`),
+    ...Array.from({length: 3}, (_, i) => `ScreenRoot/SafeArea/Window/ObjectiveList/ItemTemplate/Reward/Icon${i + 1}`),
+  ],
 };
 
 function authorSkillStoneIcon(b, iconPath) {
   if (!b.find(iconPath)) return b;
   const inset = `${iconPath}/SkillStoneSkillIcon`;
+  // An authored inset is left untouched, so re-runs rewrite nothing.
+  if (b.find(`${inset}/Backing`) && b.find(`${inset}/Image`)) return b;
   if (!b.find(inset)) b.empty(inset, {anchor: 'middle-center', pivot: [0.5, 0.5],
     pos: [0, 0], rect_size: [1, 1], enable: false});
   if (!b.find(`${inset}/Backing`)) b.polygon(`${inset}/Backing`, {
@@ -70,6 +84,9 @@ module.exports = {authorSkillStoneIcon, applySkillStoneIcons, TARGETS};
 if (require.main === module) {
   for (const name of Object.keys(TARGETS)) {
     const file = path.join(ROOT, 'ui', `${name}.ui`);
-    applySkillStoneIcons(UIBuilder.read(file)).write(file);
+    const b = UIBuilder.read(file);
+    const before = b.listEntities().length;
+    // Only files that gained an inset are written; untouched files keep their bytes.
+    if (applySkillStoneIcons(b).listEntities().length > before) b.write(file);
   }
 }

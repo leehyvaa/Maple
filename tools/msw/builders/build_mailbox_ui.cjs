@@ -79,5 +79,6 @@ const props = {
   StatusText: "ScreenRoot/SafeArea/Window/StatusText",
 };
 
+require("./patch_skill_stone_icons.cjs").applySkillStoneIcons(b);
 b.write(UI_PATH, { lint: true, strict: true, lint_verbose: true, bind: { mlua: "RootDesk/MyDesk/Market/UI/MailboxUILogic.mlua", props } });
 console.log(JSON.stringify({ output: UI_PATH, entities: b.listEntities().length }));
