@@ -251,14 +251,14 @@ script CharacterAppearanceGenerationSupportLogic extends Logic
 		local coatIndex = math.max(0, selection.coatIndex or 0)
 		local longcoatIndex = math.max(0, selection.longcoatIndex or 0)
 		local pantsIndex = math.max(0, selection.pantsIndex or 0)
-		local gloveIndex = math.max(1, selection.gloveIndex or 1)
+		local gloveIndex = math.max(0, selection.gloveIndex or 1)
 		local shoesIndex = math.max(1, selection.shoesIndex or 1)
 		local capeIndex = math.max(0, selection.capeIndex or 0)
 		local capEntry = capIndex > 0 and self:GetEntryAt(partEntries, "cap", capIndex) or nil
 		local coatEntry = coatIndex > 0 and self:GetEntryAt(partEntries, "coat", coatIndex) or nil
 		local longcoatEntry = longcoatIndex > 0 and self:GetEntryAt(partEntries, "longcoat", longcoatIndex) or nil
 		local pantsEntry = pantsIndex > 0 and self:GetEntryAt(partEntries, "pants", pantsIndex) or nil
-		local gloveEntry = self:GetEntryAt(partEntries, "glove", gloveIndex)
+		local gloveEntry = gloveIndex > 0 and self:GetEntryAt(partEntries, "glove", gloveIndex) or nil
 		local shoesEntry = self:GetEntryAt(partEntries, "shoes", shoesIndex)
 		local capeEntry = capeIndex > 0 and self:GetEntryAt(partEntries, "cape", capeIndex) or nil
 		local outfitMode = string.upper(selection.outfitMode or "COAT_PANTS")
@@ -278,7 +278,7 @@ script CharacterAppearanceGenerationSupportLogic extends Logic
 		base.coatRuid = outfitMode == "COAT_PANTS" and coatEntry ~= nil and coatEntry.ruid or ""
 		base.longcoatRuid = outfitMode == "LONGCOAT" and longcoatEntry ~= nil and longcoatEntry.ruid or ""
 		base.pantsRuid = outfitMode == "COAT_PANTS" and pantsEntry ~= nil and pantsEntry.ruid or ""
-		base.gloveRuid = gloveEntry.ruid
+		base.gloveRuid = gloveEntry ~= nil and gloveEntry.ruid or ""
 		base.shoesRuid = shoesEntry.ruid
 		base.capeRuid = capeEntry ~= nil and capeEntry.ruid or ""
 		-- Absent fields retain the original deterministic contract; zero explicitly unequips.

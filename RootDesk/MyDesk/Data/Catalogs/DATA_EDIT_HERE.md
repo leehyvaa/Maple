@@ -1,5 +1,7 @@
 # 게임 데이터 편집 시작점
 
+시작 대원(2026-10-19): `CharacterTemplateData.csv`와 `CharacterGenerationRuleData.STARTER_BASE_ABILITY`는 기존 42 프리셋을 유지한다. 힘/민첩/지능/체력/감각/행운 순서로 전위 10/5/4/10/7/6, 정찰 5/10/4/6/11/6, 마법 4/5/11/6/9/7이다. `StarterAppearanceData.csv`는 신규 계정의 최초 3명에게만 적용한다. 기존 계정의 외형·스탯·성장분을 보정하거나 없는 대원을 다시 지급하지 않는다. 스카우트의 `SCOUT_*` 무작위 생성 규칙은 유지한다.
+
 레벨업 스킬(2026-10-13): 무작위 몬스터 스킬 습득은 제거했다. 신규 레벨업은 교관 전승 판정만으로 스킬 습득 UI를 연다. `LevelGrowthData.generalSkillChance`, `SkillGradeRollData`, `SkillSystemRuleData`의 `OFFER_CANDIDATE_COUNT`·`FAIL_STREAK_*`·`FIRST_SKILL_GUARANTEE_*`·일반 추첨 seed 설정은 구형 데이터/도구 호환용으로 남으며 신규 레벨업에 적용되지 않는다. 값을 바꿔도 몬스터 스킬 레벨업 습득이 재활성화되지 않는다. 전승 확률·보조제·교관 스탯 보너스·승급 고유스킬은 유지한다. 이미 저장된 일반 후보·미결 전승·장착 스킬·숙련도·영수증은 보존한다.
 
 무작위 레벨업 스킬에 의존하던 `BalanceTargetData`의 `FIRST_GENERAL_SKILL_LEVEL`·`LIFETIME_GENERAL_SKILL_OFFERS`는 기존 ID·범위를 보존하고 `hardGate=false`, `adjustmentPriority=RETIRED_RANDOM_LEVELUP_SKILL`로 퇴역 처리한다. 현재 합격 기준이나 튜닝 목표로 사용하지 않는다.

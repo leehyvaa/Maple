@@ -285,12 +285,20 @@ script CharacterDataSupportLogic extends Logic
 				_CharacterGenerationCatalogLogic:StableHash((ownerProfileCode or "")
 					.. ":starter-personality:" .. (starter.characterId or tostring(starterIndex))))
 			local baseName = _CharacterGenerationCatalogLogic:GetUniqueBaseName(characterMap, generationSeed)
+			-- Starter creation requires the authored Paladin / Bowmaster / Ice-Lightning costume.
+			local appearance = _CharacterGenerationCatalogLogic:BuildFixedAppearance(generationSeed,
+				_StarterAppearanceCatalogLogic:Get(starter.characterId))
+			log("[VRF] DE-PH3 STARTER_APPEARANCE id=" .. tostring(starter.characterId)
+				.. " fixed=" .. tostring(appearance ~= nil))
+			if appearance == nil then
+				log_error("DE-DATA STARTER_APPEARANCE_MISSING id=" .. tostring(starter.characterId))
+				return { ok = false }
+			end
 			local generatedCharacter = {
 				characterId = starter.characterId, templateId = template.templateId,
 				baseName = baseName, displayName = baseName,
 				nameSource = "GENERATED", identityVersion = 4,
-				appearance = _CharacterGenerationCatalogLogic:BuildAppearance(
-					generationSeed, nil, nil, nil),
+				appearance = appearance,
 				level = 1, ability = template.ability,
 				potential = starterIndex == highPotentialIndex and highPotential or standardPotential,
 				uniqueSkillId = starter.uniqueSkillId,

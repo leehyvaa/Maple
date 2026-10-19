@@ -18,6 +18,14 @@
 
 자주 교체하는 실제 플레이 에셋의 logical key와 기본 RUID는 `PresentationAssetData.csv`에서 수정합니다. PC/모바일별 실제 해석 RUID는 `PresentationAssetVariantData.csv`에서 수정하며, 새 logical key를 추가할 때는 두 파일에 같은 key를 함께 추가합니다.
 
+## 시작 대원 3명 고정 코디 (2026-10-19)
+
+공식 [MSW 리소스 검색](https://maplestoryworlds-resourcesearch-new.nexon.com)의 avataritem 검색·상세·썸네일로 확인했다. 팔라딘은 남성 갈색 헤어, 썬콜·보우마스터는 여성 헤어와 여성 한벌옷을 사용한다. `Custom*Equip`에는 접두사 없는 RUID를 넣으며 세 코디 무기 모두 검색 분류가 `weapon`이므로 `oneHandRuid`에 연결한다.
+
+`starterCostumeId`는 신규 계정의 시작 대원 생성에서만 저장한다. 기존 계정의 외형·스탯·보유 대원은 변경하지 않으며 시작 ID가 없어도 재지급하지 않는다. `AppearanceCodeLogic`은 이 선택 필드를 보존하고 `AvatarEquipmentAppearanceLogic`이 표시 시 무기를 합성한다. 외형 변경권으로 새 외형을 확정하면 표식이 제거된다. 장갑 index 0은 미착용이며 저장/복원/편집기에서도 유지한다. 추가 헤어 3개는 풀 끝에 붙이고 `colorVariantOnly=true`로 기존 난수 생성 후보와 저장 인덱스를 보존한다.
+
+참고 이미지와의 차이: 썬콜의 파랑 76%·보라 24% 혼합염색은 26.10 API에서 확인하지 못해 기본 파란 헤어를 쓴다. `결전! 블리자드!`는 조회한 전체 아바타 목록에 없어 망토 슬롯을 비운다. 미확인 RUID나 유사 망토를 대입하지 않는다.
+
 ## 가장 자주 하는 작업
 
 | 작업 | 수정 파일 |
@@ -40,6 +48,7 @@
 | 몬스터 외형 | `MonsterVisualData.csv`. replay는 `stand/move/hit/die`만 사용하므로 `attackRuid` 열을 추가하지 않는다 |
 | 몬스터별 애니메이션 기준 배속 | 스킬 시연 → 아트 보정 → 선택 몬스터 외형 / 배속 → 애니메이션 기준 배속. `CombatVisualPresetData.csv`의 `ACTOR:<monsterId>` payload에 `playRate`(0.1~5)를 저장한다. 누락은 1, 크림슨 발록 보스·엘리트의 초기값은 0.6. 실제 재생은 여기에 모든 몬스터 공통 배율 `UIPresentationRuleData`의 `COMBAT_MONSTER_CLIP_BASE_RATE`(0.5)가 곱해진다. 기존 위치·크기와 유저 DB는 유지하며 프로젝트 저장 후 Refresh·출시한다. 사용법: `Docs/Operations/Art_Simulator.md` |
 | 캐릭터 본체·헤어·얼굴·옷 | `AvatarVisualData.csv` |
+| 시작 대원 3명 고정 코디(팔라딘·썬콜·보우마스터) | `StarterAppearanceData.csv`의 `char-*` 3행. 본체 파츠는 `AvatarPartPoolData.csv`에 등록하고 `starterCostumeId`·`oneHandRuid`가 코디 무기를 지정한다. 신규 계정 최초 지급에만 적용하며 기존 계정은 보존한다. `preview-*`는 비교 전용으로 유지(2026-10-19) |
 | 랜덤 생성 아바타 후보 | `AvatarPartPoolData.csv` |
 | 캐시 날개 상품명·소유 상품 | `ShopProductData.csv` |
 | 캐시 날개 실제 RUID | `PresentationAssetData.csv`의 `COSMETIC.<cosmeticId>` |

@@ -1,10 +1,47 @@
 """Account bundle conversion and cold recovery through the authored bootstrap."""
 import json
+import copy
 import unittest
 from account_layout_lifecycle_regression import AccountLayoutFixture, bootstrap_case, load_once
 
 
 class AccountLayoutMigrationRegression(AccountLayoutFixture):
+    def test_returning_account_keeps_custom_appearance_growth_and_missing_starter_after_cold_save(self):
+        from pathlib import Path
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
+        from tools.msw.balance.power_host import PowerHost
+        host = PowerHost(Path(__file__).resolve().parents[4], verify_each_snapshot=False, gates={})
+        generation = host.load("CharacterGenerationCatalogLogic")
+        characters = json.loads(self.initial['_logical']['Characters'])
+        for index, row in enumerate(characters['characters']):
+            # The pre-feature format has saved random/custom RUIDs and earned stats, no starter marker.
+            row['appearance'] = host.plain(generation.BuildAppearance(generation, 917 + index, None, None, None))
+            row['stats'] = {key: value + 2 for key, value in row['stats'].items()}
+            row['ability'] = sum(row['stats'].values())
+            row['level'] = 9
+            row['exp'] = 11
+            row['baseName'] = 'saved-' + str(index)
+            row['nameSource'] = 'CUSTOM'
+            row['displayName'] = 'saved-' + str(index)
+        # A sold/retired starter is absent; an independently recruited member occupies that roster slot.
+        characters['characters'][2]['characterId'] = 'recruit-existing'
+        legacy = self.legacy_stores()
+        for key, raw in self.initial['_domains'].items():
+            legacy[self.namespace][key] = raw.replace('char-mage', 'recruit-existing')
+        legacy[self.namespace]['Characters'] = json.dumps(characters, ensure_ascii=False)
+        case, loaded = self.loaded(legacy)
+        actual = json.loads(loaded['_logical']['Characters'])
+        self.assertEqual(actual, characters)
+        self.assertNotIn('char-mage', {row['characterId'] for row in actual['characters']})
+        # A confirmed save and a genuinely cold reconnect use the same production codecs and bootstrap.
+        case.lua.execute("assert(coordinator:SaveDirtyAndWait('PERIODIC_5M_SERIALIZED'))")
+        from account_layout_lifecycle_regression import plain
+        _, cold = self.loaded(plain(case, case.lua.globals().bootStores))
+        self.assertEqual(json.loads(cold['_logical']['Characters']), characters)
+        for key in ('Inventory', 'PendingJobs', 'ActiveRun'):
+            self.assertEqual(json.loads(cold['_logical'][key]), json.loads(loaded['_logical'][key]))
+
     def test_legacy_migration_preserves_exact_originals_before_one_transaction(self):
         legacy = self.legacy_stores()
         case, result = self.loaded(legacy)

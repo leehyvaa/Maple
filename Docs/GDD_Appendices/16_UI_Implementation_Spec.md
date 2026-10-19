@@ -1503,7 +1503,7 @@ UIBuilder로 UI 41개를 열어 채움·슬라이더·진행률 컴포넌트와 
 
 ### 새 대원 계약 연출 (2026-10-03)
 
-새 대원이 들어오면 화면과 무관하게 같은 계약 연출을 띄운다. `ui/RecruitRevealUI.ui`(GroupOrder 43, `tools/msw/builders/build_recruit_reveal_ui.cjs`)는 `RecruitRevealUILogic`(`Character/UI`, `UI`)이 소유한다. 서류봉투 도입부 프레임은 `RecruitRevealIntroPresenterLogic`, 계약서·정보 패널 채우기는 `RecruitRevealContentPresenterLogic`(둘 다 `Character/Presentation`, `PRESENTATION`)이 그린다. 연출은 표시만 한다. 영입·가져오기 저장은 서버 요청이 이미 끝낸 뒤다. 아바타는 `reveal.renderAppearance`(빈손 기본 외형 + 지급·장착된 기본 무기)를 우선 쓰고 없으면 기본 외형을 쓴다. 즉시 영입 응답은 `CharacterMetaApplicationLogic.BuildResponse`가, 완료 수령 조회는 `PlayerClientSnapshotProjectorLogic.ProjectScoutRevealAppearances`가 저장된 작업 결과의 사본에 붙인다(2026-10-10).
+새 대원이 들어오면 화면과 무관하게 같은 계약 연출을 띄운다. `ui/RecruitRevealUI.ui`(GroupOrder 43, `tools/msw/builders/build_recruit_reveal_ui.cjs`)는 `RecruitRevealUILogic`(`Character/UI`, `UI`)이 소유한다. 서류봉투 도입부 프레임은 `RecruitRevealIntroPresenterLogic`, 계약서·정보 패널 채우기는 `RecruitRevealContentPresenterLogic`(둘 다 `Character/Presentation`, `PRESENTATION`)이 그린다. 연출은 표시만 한다. 영입·가져오기 저장은 서버 요청이 이미 끝낸 뒤다. 아바타는 `reveal.renderAppearance`(저장된 기본 외형 + 장착 무기, 시작 코디 표식이 있으면 코디 무기 우선)를 우선 쓰고 없으면 기본 외형을 쓴다. 즉시 영입 응답은 `CharacterMetaApplicationLogic.BuildResponse`가, 완료 수령 조회는 `PlayerClientSnapshotProjectorLogic.ProjectScoutRevealAppearances`가 저장된 작업 결과의 사본에 붙인다(2026-10-10).
 
 | 진입 경로 | 시점 | 넘기는 내용 |
 |---|---|---|

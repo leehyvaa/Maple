@@ -26,6 +26,7 @@ from credit_capacity_scenario import PRODUCER_MANIFEST_KIND, producer_hashes
 
 ACCOUNT_CLASSES = (
     'CharacterProgressionRepositoryLogic', 'CharacterTemplateCatalogLogic',
+    'StarterAppearanceCatalogLogic',
     'SquadRuleCatalogLogic', 'SpecialFormationRulesLogic',
     'CharacterDomainLogic', 'CharacterPersistencePolicyLogic',
     'CharacterMetaDomainLogic', 'EquipmentOptionContractLogic', 'EquipmentCatalogLogic',
@@ -63,7 +64,7 @@ def account_case(existing_case: Any = None) -> Any:
     _restore_authored_scheduler(case)
     for name in ACCOUNT_CLASSES:
         _reload(case, name)
-    # This producer only needs authored roster construction, not the unrelated
+    # This producer needs authored new-account roster construction, not the unrelated
     # snapshot methods whose multiline compound assignments are outside the shared
     # host loader grammar. No fake snapshot implementation is installed here.
     _reload(case, 'CharacterDataSupportLogic', {

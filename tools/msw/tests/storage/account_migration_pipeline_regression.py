@@ -101,6 +101,16 @@ class AccountMigrationPipelineRegression(unittest.TestCase):
             for _,message in ipairs(security_error_logs)do assert(not string.find(message,'fixture conversion failure',1,true))end
         ''')
 
+    def test_existing_account_never_enters_starter_creation_or_rebase(self):
+        self.h.lua.execute('''
+            local function forbidden() error('returning account must keep saved starters') end
+            _CharacterDataSupportLogic={BuildStarterRoster=forbidden,
+                ApplyStarterRosterRevision=forbidden,ApplyStarterStatsRevision=forbidden}
+            local owner,payloads=migrationFixture(0,false)
+            local result=_AccountMigrationLogic:MigrateDomainPayloads(owner,payloads)
+            assert(result.ok and result.changedCount==0)
+        ''')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
