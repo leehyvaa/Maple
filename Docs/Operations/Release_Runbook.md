@@ -187,6 +187,27 @@ C 주입 장치는 설계상 서버 전용·Maker 코드 gate와 전용 flag gat
 
 ## 저장 장애
 
+2026-10-20 설계 승인 후 격리 브랜치 `fix/live-resilience-design-20261020`에서 구현 중이다. 아래 DRAFT 표기는 리허설 전 절차를 구별하기 위해 유지하며, 설계 재승인을 기다린다는 뜻이 아니다. 단계별 커밋을 모두 완료한 뒤 **한 번만 배포**한다. 라이브 배포·운영 DB 변경은 여전히 별도 승인 대상이다.
+
+### 최종 통합 후 Maker 검증 고정 순서
+
+Maker 작업 폴더는 `C:/DungeonExplorers`로 유지한다. 격리 폴더에서는 구현과 호스트 회귀만 수행한다. `feature/live4`의 무관한 미커밋 변경을 분리해 clean HEAD로 만든 뒤 후보를 합치고, **그 통합 SHA**를 아래 모든 결과의 기준으로 사용한다. 무관한 가격·보상·UI 변경을 장애 패치 커밋에 섞지 않는다.
+
+현재 커밋끼리의 `git merge-tree --write-tree <후보HEAD> feature/live4` 사전 점검에서는 `Docs/GDD_Appendices/02_DB_Table_Spec.md`, `tools/msw/tests/test_catalog.json` 두 파일이 충돌했다. 비교 대상에는 `0bf5bfa5`, `cb478401`, `e2ac2768`이 포함된다. 작업 중 변경은 포함하지 않은 결과이므로 실제 합치기 전에 다시 검사하며, `PlayerInventorySupportLogic`, `PlayerRunStateSupportLogic`, `PlayerRunStateClientProjectionSupportLogic`은 의미 충돌도 검토한다.
+
+- [ ] **호스트 게이트:** `node tools/msw/live_resilience_gate.cjs --live-base a23a64a6 --snapshot "<승인된 로컬 계정 사본>" --summary "<프로젝트 밖 임시 결과.json>"`. 종료 코드 0과 모든 B3/C 상태를 확인한다. `--scan-only`, SKIP, NOT_RUN은 배포 통과가 아니다.
+- [ ] **Maker 등록·빌드:** 신규 `.mlua`의 메타데이터를 Refresh로 생성한다. 실제 통합 소스와 build Error/Warning·normal 변환 오류를 확인한다. 기존 미저장 Maker 편집과 혼합하지 않는다.
+- [ ] **정상 플레이:** 기존 대표 계정·신규 계정의 로그인→요청→저장→재접속, 이전 미수령 보상·진행 작업·결제/중복 처리 영수증을 대조한다. 화면은 `Navigate`와 `TRANSITION_DONE`/OWNER로 검증한다.
+- [ ] **대표 장애 6916:** `LEAGUE_REWARD_CHEST` 쓰기1000001+확인읽기1000006을 주입한다. 실제 미저장/ACK 유실/늦은 완료를 나누어 kick0, 사용자 최초 비차단 응답≤2초, 중복 지급0, 수동 재확인 없이 자동 정산, 다음 로그인 저널 일치를 확인한다.
+- [ ] **C 전체:** 데이터/인프라, 저장 전/native 중/확정 ACK 후/표시 예외, 이전 deferred 진행, 복수 독립 pending, 유료 callback·운영 actor/target, 3·10·30초 지연·late 결과·timer 실패·화면 종료를 포함한다. 한 차례의 통합 Play 안에서 재현하고 각 시나리오의 실제 로그를 남긴다.
+- [ ] **시장:** 화면을 열지 않아도 마감 후 한 주기 안에 낙찰/환불 배지, 2서버 동시 CAS·구버전 혼합에서 1회 정산, 일시 실패 다음 주기 회복, 사용자0명/무변경 write0, BuildCountsJson 시장 Get0, 실제 UI/입찰/수령 fresh read를 확인한다.
+- [ ] **19개 스위치 교차:** ON 저장→OFF 로드·플레이·저장→ON 재로드, 원문/영수증·in-flight 보존. 운영 오버라이드 OFF 전파와 새 ON의 검증 읽기, stale revision 거절·반영 로그를 서버 간 확인한다.
+- [ ] **Maker 롤백 리허설:** 신규 빌드로 설정 보정·quarantine 포함 대표 사본 생성→`a23a64a6` 로드·저장·재로드→신규 빌드 재로드. raw·경제 값·진행·receipt·새 키를 비교한다. 구버전 거부는 정상 플레이 PASS로 치환하지 않는다. 실제 운영 계정은 사용하지 않는다.
+- [ ] **현재 크레딧:** 통합 SHA·source hash·시나리오를 고정하고 C11 20분을 실행한다. 시작/종료 스냅샷 차이에서 Get/Set/List/Delete별 native calls, 값 UTF-8 bytes/4,000-byte tier, 크레딧/분, 1000005, 누락·in-flight를 보고한다. 정상 추가 크레딧0 조건과 장애 시 추가 G/2G를 별도 검증한다. 퇴장 저장은 별도 창에서 측정한다. 9/28의 7.7 및 10/20의 다른 workload 결과는 동일 조건 비교가 아님을 명시한다.
+- [ ] **플레이북 1~10:** Maker 전용 경보 수신→해당 스위치→해소 확인을 실제 수행하고 아래 표에 PASS/FAIL·messageId·전파시간·런북과의 차이를 기록한다. Published 채널로 테스트 경보를 보내지 않는다.
+
+하나라도 미실행/실패하면 배포 준비 완료로 보고하지 않는다. 반복 로그·중간 diff·측정 원문은 프로젝트 밖 임시 폴더, 재사용 회귀 입력과 테스트만 fixtures/tests에 둔다.
+
 - 부분 성공이면 성공 key를 재기록하지 않고 dirty generation을 유지한다.
 - schema가 없거나 손상된 payload는 기본값으로 덮어쓰지 않고 save를 차단한다.
 - settlement는 operation ID로 마지막 미완료 단계부터 재개한다.
@@ -200,7 +221,7 @@ C 주입 장치는 설계상 서버 전용·Maker 코드 gate와 전용 flag gat
 
 ### 기능별 킬 스위치 — DRAFT / 미구현
 
-아래 이름과 기본값은 승인안이다. 아직 `OperationalFlagData.csv`에 등록되지 않았으므로 **지금 메뉴에서 찾거나 변경할 수 없다.** OFF가 기존 원문·reader·영수증·진행 중 거래의 무결성 보호를 끄거나 kick으로 되돌아가면 안 된다. ON에서 저장한 데이터는 OFF에서도 읽어야 한다.
+아래 19개 이름과 기본값은 승인된 구현 계약이며 후보의 `OperationalFlagData.csv`에 등록되어 있다. 아직 라이브에 배포하지 않았으며 각 동작의 구현·Maker 교차 검증은 별도로 진행 중이다. `_ResiliencePolicyLogic` 조회는 메모리만 읽고 cold/stale 상태에서는 OFF다. 검증된 최신 override만 ON으로 허용하며, 알려진 OFF revision은 즉시 latch한다. OFF가 원문·reader·영수증·진행 중 거래의 무결성 보호를 끄거나 kick으로 되돌아가면 안 된다.
 
 | 제안 flagId | 기본값 | OFF 동작 | 데이터 영향 |
 |---|---|---|---|
@@ -222,6 +243,9 @@ C 주입 장치는 설계상 서버 전용·Maker 코드 gate와 전용 flag gat
 | `RESILIENCE_REQUEST_FAILURE_SUPPRESSION_ENABLED` | true | 신규 반복 실패 억제 판정 중지; 이미 제한한 기능은 검증 뒤 별도 해제 | 공유 DB/전역 flag 자동 변경 없음; receipt·원문 불변 |
 | `RESILIENCE_CLIENT_WAIT_RECOVERY_ENABLED` | true | 새 자동 화면 재조회 중지; 소유 UI의 유한 timeout·비차단 안내 유지 | 표시 timeout은 서버 거래 취소가 아님; late 결과·서버 정산 보호 유지 |
 | `RESILIENCE_FAULT_INJECTION_ENABLED` | false | 새 주입 거절·기존 주입 정리 | 코드도 Maker를 요구, Published에서는 ON이어도 거절 |
+| `RESILIENCE_MARKET_PERIODIC_ENABLED` | true | 새 서버 주기 REFRESH 중지; 기존 화면 진입 정산·in-flight 수습 유지 | 메모리 배지 snapshot 유지, 공유 schema/key 변경 없음 |
+
+19개 플래그를 포함한 all-false 공유 상태의 호스트 직렬화 크기는 761→1,593 bytes로, 4,000-byte Set tier는 1→1이다. 기존 출시20개 legacy key 조회 목록은 고정되어 플래그 추가로 정상 읽기가 늘지 않는다. Maker 전파/실제 크레딧은 위 체크리스트에서 확인한다.
 
 스위치 조합 규칙: ROLLFORWARD OFF는 재전송만 중단하며 RECHECK ON인 동안 기존 UNKNOWN 확인은 계속한다. RECHECK OFF는 예정된 확인도 정지하므로 자동 해제가 일시 중단되는 긴급 운영 상태다. pending이 있는 OFF는 SEV2로 계속 표시하고 운영자가 원인을 해결한 뒤 RECHECK/LIVE_RELOAD를 다시 켜야 한다. 재활성화 책임을 유저 재시도/재접속으로 넘기지 않는다. 이를 정상 해소나 무중단 계약 PASS로 기록하지 않는다. 두 플래그가 OFF여도 동결 거래·원문·지급 영수증·경제 barrier는 남으며 이미 시작한 native 응답은 안전하게 수습한다.
 
@@ -434,6 +458,10 @@ a23이 원래 거부하던 손상 데이터를 후보가 격리해 받아 준 �
 - 필드·보존·이관 순서는 [부록 02 §4.3~4.7](../GDD_Appendices/02_DB_Table_Spec.md#43-영구-결제-증거와-저장-확장), 실결제·응답 유실 시험은 [Private Release 매트릭스](Private_Release_Verification.md)를 따른다.
 
 ### 이적시장 미완료 거래 복구
+
+`TransferMarketPeriodicLogic`는 서버 인스턴스마다 한 작업으로 `MARKET_SETTLEMENT_INTERVAL_SECONDS`(기본90초,30~600초)를 사용한다. 시작 시각만 무작위로 분산한다. 접속자0명·스위치OFF는 I/O0, 변경 없는 REFRESH는 write0, CAS 충돌은 같은 주기에서 재시도하지 않는다. 성공한 정산 상태와 이 서버의 입찰/수령/방출 CAS 결과는 메모리 snapshot을 교체한다. 배지 요청은 이를 읽고 변경된 접속자에게만 push한다. 시장·우편함 열기/닫기의 기존 정산과 실제 시장 UI/입찰/수령의 fresh read는 유지한다.
+
+**승인된 실패 경보:** 일시 코드1000001/1000004/1000006은 연속3회 실패 시 경보한다. 디코드 실패·조각 누락, `MARKET_STORAGE_CAPACITY`, `MARKET_CATALOG_INVALID`, 1000005는 첫 발생 즉시 경보한다. CAS 충돌·접속자0명의 skip은 실패에 합산하지 않는다. 수집기는 world+environment+alert code를 기준으로30분 동안 같은 Discord 경보 한 건을 갱신하고, 발생 횟수·서로 다른 서버 수를 누적한다. server/build별로 중복 경보를 만들지 않는다. 1000005는 플레이북4, 카탈로그 오류는 플레이북5, 나머지 정산 실패는 플레이북7로 이어간다. 조치·경보 누적은 로컬 fake transport 검증이며 실제 채널 리허설은 미실행이다.
 
 - UI의 실패 응답만으로 환불하지 않는다. 로컬 `DEBITED` 금융 의도와 전역 operation의 매물·금액·소유권 지문, COMMITTED/COMPENSATED 결정을 대조한다. 판단이 불확실하면 미완료 상태를 유지하고 로그인/시장/우편 복구 경로로 재확인한다.
 - 전역 결정을 확인하고 로컬 결과를 저장한 뒤 ACK한다. 미확정 입찰·ACK 전 기록·환불 영수증·방출 outbox는 일반 이력 정리 대상에서 제외한다. 로컬 저장이 확인되지 않은 방출은 활성화하지 않고, 다른 계정의 예약을 임의 정리하지 않는다. 방출은 실제 대원 제거를 확인해야 보상/outbox를 쓰며 공용 lastActionId를 방출 중복 증거로 사용하지 않는다.
