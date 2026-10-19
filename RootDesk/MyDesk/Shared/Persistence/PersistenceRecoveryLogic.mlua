@@ -10,6 +10,29 @@ script PersistenceRecoveryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table CollectRootReferences(table context, table physical, table logicalKeys, table opaqueDomains)
+		-- Copy unavailable roots as bytes; never claim their uninspectable dependency graph is complete.
+		local readableKeys, unknown = {}, false
+		for _, key in ipairs(logicalKeys) do
+			local anchor = _PersistenceAccountLayoutLogic:Anchor(key)
+			if (opaqueDomains or {})[key] == true or (opaqueDomains or {})[anchor] == true then
+				unknown = true
+			else table.insert(readableKeys, key) end
+		end
+		local expandedOk, expanded = pcall(function() return _PersistenceAccountLayoutLogic:Expand(physical, readableKeys) end)
+		if not expandedOk or not expanded.ok then return { ok = false, code = "BACKUP_DECODE_FAILED" } end
+		local decodedOk, decoded = pcall(function() return _PersistenceDomainRegistryLogic:DecodePayloads(expanded.values, readableKeys) end)
+		if not decodedOk or not decoded.ok then return { ok = false, code = "BACKUP_DECODE_FAILED" } end
+		for _, key in ipairs(readableKeys) do
+			local parsed, value = pcall(function() return _HttpService:JSONDecode(decoded.values[key]) end)
+			if not parsed or type(value) ~= "table" then return { ok = false, code = "BACKUP_DECODE_FAILED" } end
+			local checked = self:CollectReferences(context, value, 0)
+			if not checked.ok then return checked end
+		end
+		return { ok = true, expanded = expanded.values, dependencyCompleteness = unknown and "UNKNOWN" or "COMPLETE" }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ReadSnapshot(table context, table manifest)
 			if type(manifest) ~= "table" or manifest.schemaVersion ~= 1 or manifest.complete ~= true
 				or manifest.releaseId ~= self.ReleaseId or type(manifest.entries) ~= "table"
@@ -40,23 +63,29 @@ script PersistenceRecoveryLogic extends Logic
 				if values[key] == nil then return { ok = false, code = "BACKUP_ROOT_MISSING" } end
 			end
 			local logicalKeys = _PersistenceDomainRegistryLogic:GetStorageKeys()
-			local expanded = _PersistenceAccountLayoutLogic:Expand(values, logicalKeys)
-			if not expanded.ok then return { ok = false, code = "BACKUP_DECODE_FAILED" } end
-			for _, key in ipairs(required) do
-				if expanded.values[key] == nil then return { ok = false, code = "BACKUP_ROOT_MISSING" } end
-			end
-			local decoded = _PersistenceDomainRegistryLogic:DecodePayloads(expanded.values, logicalKeys)
-			if not decoded.ok then return { ok = false, code = "BACKUP_DECODE_FAILED" } end
 			local graph = { values = values, keys = {}, visited = {}, snapshotOnly = true }
-			for _, key in ipairs(logicalKeys) do
-				local parsed, value = pcall(function() return _HttpService:JSONDecode(decoded.values[key]) end)
-				if not parsed or type(value) ~= "table" then return { ok = false, code = "BACKUP_DECODE_FAILED" } end
-				local checked = self:CollectReferences(graph, value, 0)
-				if not checked.ok then return checked end
+			local opaque = manifest.opaqueDomains or {}
+			if type(opaque) ~= "table" then return { ok = false, code = "BACKUP_MANIFEST_INVALID" } end
+			local known = {}
+			for _, key in ipairs(logicalKeys) do known[key] = true end
+			for key, value in pairs(opaque) do
+				if not known[key] or value ~= true then return { ok = false, code = "BACKUP_MANIFEST_INVALID" } end
+			end
+			local checked = self:CollectRootReferences(graph, values, logicalKeys, opaque)
+			if not checked.ok then return checked end
+			for _, key in ipairs(required) do
+				local anchor = _PersistenceAccountLayoutLogic:Anchor(key)
+				if checked.expanded[key] == nil and not (opaque[key] or opaque[anchor]) then
+					return { ok = false, code = "BACKUP_ROOT_MISSING" }
+				end
+				if (opaque[key] or opaque[anchor]) and values[key] == nil and values[anchor] == nil then
+					return { ok = false, code = "BACKUP_ROOT_MISSING" }
+				end
 			end
 		-- This is a review candidate only. Paid receipt and shared market/mail evidence must be
 		-- reconciled before a separate, offline repair writes any account root.
-		return { ok = true, values = values, requiresExternalReconciliation = true }
+		return { ok = true, values = values, requiresExternalReconciliation = true,
+			dependencyCompleteness = checked.dependencyCompleteness, opaqueDomains = opaque }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -258,21 +287,20 @@ script PersistenceRecoveryLogic extends Logic
 			table.insert(context.keys, key)
 		end
 		local logicalKeys = _PersistenceDomainRegistryLogic:GetStorageKeys()
-		local expanded = _PersistenceAccountLayoutLogic:Expand(originals, logicalKeys)
-		if not expanded.ok then return { ok = false, code = "BACKUP_DECODE_FAILED" } end
-		local decoded = _PersistenceDomainRegistryLogic:DecodePayloads(expanded.values, logicalKeys)
+		local opaque = {}
+		for key, _ in pairs(storageContext.recoveryIsolatedDomains or {}) do opaque[key] = true end
+		local checked = self:CollectRootReferences(context, originals, logicalKeys, opaque)
 		if not Environment:IsPublishedPlay() then log("DE-SAFETY BACKUP_STAGE roots-decoded") end
-		if not decoded.ok then return { ok = false, code = "BACKUP_DECODE_FAILED" } end
-		for _, key in ipairs(logicalKeys) do
-			local value = _HttpService:JSONDecode(decoded.values[key])
-			local result = self:CollectReferences(context, value, 0)
-			if not result.ok then return result end
-		end
+		if not checked.ok then return checked end
 		local prefix = "recovery-data:" .. _UtilLogic:NewGuid() .. ":"
 		if not Environment:IsPublishedPlay() then log("DE-SAFETY BACKUP_STAGE references-collected keys=" .. tostring(#context.keys)) end
 		local manifest = { schemaVersion = 1, releaseId = self.ReleaseId, complete = true,
 			createdAtUtcMs = DateTime.UtcNow.Elapsed, roots = rootKeys, entries = {},
 			requiresExternalReconciliation = true }
+		if next(opaque) ~= nil then
+			manifest.opaqueDomains = opaque
+			manifest.dependencyCompleteness = checked.dependencyCompleteness
+		end
 		for index, key in ipairs(context.keys) do
 			local backupKey = prefix .. tostring(index)
 			local raw = context.values[key]
@@ -298,6 +326,14 @@ script PersistenceRecoveryLogic extends Logic
 		local saved = storage:SetAndWait(manifestKey, manifestRaw)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(publishObservation, saved, "") end)
 		if saved ~= 0 then return { ok = false, code = "BACKUP_MANIFEST_COMMIT_FAILED" } end
+		if next(opaque) ~= nil then
+			pcall(function() _ResilienceReportLogic:Record(storageContext.owner, { eventType = "DOMAIN_ISOLATED",
+				code = "BACKUP_OPAQUE_ROOT_PRESERVED", classificationRow = 71,
+				ruleId = "PERSIST.BACKUP.OPAQUE_ROOT", domain = "ACCOUNT_BACKUP",
+				requestKind = "LOGIN_BOOTSTRAP", requestOperation = "Preserve",
+				backupKey = manifestKey, userVisible = "NONE" }) end)
+			log("[VRF] RECOVERY_OPAQUE_ROOT_PRESERVED dependencyCompleteness=UNKNOWN")
+		end
 		log("DE-PERSIST RECOVERY_SNAPSHOT_READY release=" .. self.ReleaseId .. " keys=" .. tostring(#context.keys))
 		return { ok = true }
 	end

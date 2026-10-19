@@ -21,7 +21,7 @@ class SettlementDraftBackupReferenceRegression(unittest.TestCase):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.inputs = {}
         sources = {
-            SOURCE: {"ReadSnapshot", "Preserve", "CollectReferences", "ReadSource", "Fingerprint"},
+            SOURCE: {"ReadSnapshot", "Preserve", "CollectRootReferences", "CollectReferences", "ReadSource", "Fingerprint"},
             "RootDesk/MyDesk/Exploration/State/PlayerRunStateComponent.mlua":
                 {"BuildEphemeralHeader", "IsEphemeralHeader", "PrepareRunClaim"},
             "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua":
@@ -389,6 +389,52 @@ class SettlementDraftBackupReferenceRegression(unittest.TestCase):
             assert(not result.ok and result.code=='BACKUP_COPY_FAILED')
             assert(#writes==0 and db['recovery:'..backup.ReleaseId]==nil)
             assert(db[mk]~=nil and db[ak]~=nil and storageContext.originalPayloads.ActiveRun==roots.ActiveRun)
+        """)
+
+    def test_isolated_mail_is_copied_without_decoding_other_drafts_still_checked(self):
+        self.lua.execute("""
+            mk,ak=records()
+            _PersistenceDomainRegistryLogic.GetStorageKeys=function()
+                return {'ActiveRun','PendingJobs','GeneralMail'} end
+            roots.GeneralMail='malformed mail with original bytes'
+            storageContext.recoveryIsolatedDomains={GeneralMail='DECODE_FAILED'}
+            local result=backup:Preserve(storageContext,{'ActiveRun','PendingJobs','GeneralMail'})
+            assert(result.ok)
+            local manifest=_HttpService:JSONDecode(db['recovery:'..backup.ReleaseId])
+            assert(manifest.opaqueDomains.GeneralMail and manifest.dependencyCompleteness=='UNKNOWN')
+            local restored=backup:ReadSnapshot({storage=storage},manifest)
+            assert(restored.ok and restored.dependencyCompleteness=='UNKNOWN')
+            assert(restored.requiresExternalReconciliation)
+            assert(restored.values.GeneralMail==roots.GeneralMail)
+            assert(restored.values[mk]==db[mk] and restored.values[ak]==db[ak])
+            local count=#writes
+            assert(backup:Preserve(storageContext,{'ActiveRun','PendingJobs','GeneralMail'}).retained)
+            assert(#writes==count,'retained raw backup must not write again')
+            assert(roots.GeneralMail=='malformed mail with original bytes')
+        """)
+
+    def test_opaque_root_does_not_waive_valid_roots_missing_reward_draft(self):
+        self.lua.execute("""
+            mk,ak=records()
+            _PersistenceDomainRegistryLogic.GetStorageKeys=function()
+                return {'ActiveRun','PendingJobs','GeneralMail'} end
+            roots.GeneralMail='broken'
+            storageContext.recoveryIsolatedDomains={GeneralMail='DECODE_FAILED'}
+            db[mk]=nil
+            local result=backup:Preserve(storageContext,{'ActiveRun','PendingJobs','GeneralMail'})
+            assert(not result.ok and result.code=='BACKUP_SOURCE_MISSING')
+            assert(#writes==0,'cannot announce a complete readable reward graph')
+        """)
+
+    def test_unisolated_malformed_root_is_not_silently_treated_as_opaque(self):
+        self.lua.execute("""
+            records()
+            _PersistenceDomainRegistryLogic.GetStorageKeys=function()
+                return {'ActiveRun','PendingJobs','GeneralMail'} end
+            roots.GeneralMail='broken'
+            local result=backup:Preserve(storageContext,{'ActiveRun','PendingJobs','GeneralMail'})
+            assert(not result.ok and result.code=='BACKUP_DECODE_FAILED')
+            assert(#writes==0)
         """)
 
 
