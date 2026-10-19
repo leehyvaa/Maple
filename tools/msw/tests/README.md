@@ -12,6 +12,7 @@
 | core | test_catalog.json에 등록된 핵심 분류의 넓은 호환 묶음. 일상 필수 실행이 아니다 |
 | all | 전체 호스트 검사를 명시적으로 요청했을 때만 |
 | maker --list | 수동 Maker 자료 목록. 이 실행기는 Maker를 구동하지 않는다 |
+| resilience | 배포 게이트·메모리 장애 포트와 복원력 회귀. 이 그룹 통과만으로 전체 B3 통과를 뜻하지 않는다 |
 
 ~~~powershell
 # 인자가 없으면 안내만 출력
@@ -53,6 +54,10 @@ node tools/msw/gate_report.cjs <saved-report.json> [failure-filter]
 종합 감사의 규칙과 실패 판정은 유지한다. 크기 예산·역할 목록·과거 이행 지표를 일상 수정마다 모두 재실행하지 않는다. 감사 결과를 확인하려고 gate_report를 열어도 새 감사가 시작되지 않는다.
 
 ## 보관
+
+라이브 복원력 B3는 `node tools/msw/live_resilience_gate.cjs --live-base a23a64a6 --summary <프로젝트 밖 JSON 경로>`로 실행한다. `--scan-only`는 실행 없는 커버리지 조사이며 NOT_RUN을 포함하므로 배포 통과가 아니다. `--snapshot <이미 로컬에 있는 계정 사본>`은 운영 DB 접근 없이 승인된 사본을 읽는 기존 롤백 회귀에 전달된다. 이 게이트는 Maker·네트워크·운영 DB를 호출하지 않는다.
+
+`fixtures/resilience/`의 77행·handler·scenario 목록에서 미매핑, 변경된 소스 근거, 미구현, skip, expected failure, 실패는 모두 통과로 인정하지 않는다. CSV 위험 변경은 기준 커밋과 실행된 호환 회귀에 연결된 검토가 필요하다. 호스트 전체 통과 뒤에도 Maker의 실제 UI·구버전 왕복·보고 도착·현재 비용 측정은 별도 증거가 필요하다. 현재 목록의 NOT_RUN은 제품 복원력 구현과 함께 실제 fixture/test로 채워야 하며 빈 assertion으로 통과시키지 않는다.
 
 - 재사용 입력: tools/msw/fixtures/
 - 재사용 조사 도구: tools/msw/probes/
