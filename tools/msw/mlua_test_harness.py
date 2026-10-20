@@ -610,7 +610,7 @@ def create_harness():
     if source_inventory.matches('ResiliencePolicyLogic'):
         for name in ('LiveOpsCatalogLogic', 'OperationalFlagLogic', 'ResiliencePolicyLogic'):
             load_class(name)
-    for name in ('UIRequestWaitLogic', 'ManualRequestRecoveryLogic', 'FacilityRequestRecoveryLogic', 'HeadquartersLeagueRequestLogic', 'ResilienceRequestDomainPolicyLogic', 'AccountAvailabilityPresentationLogic', 'LegacyTerminalReferenceStorageLogic', 'LegacyTerminalMigrationLogic',
+    for name in ('UIRequestWaitLogic', 'ManualRequestRecoveryLogic', 'FacilityRequestRecoveryLogic', 'HeadquartersLeagueRequestLogic', 'CharacterAppearanceRequestRecoveryLogic', 'ExpeditionDispatchRequestRecoveryLogic', 'EphemeralTakeoverRecoveryLogic', 'ResilienceRequestDomainPolicyLogic', 'AccountAvailabilityPresentationLogic', 'LegacyTerminalReferenceStorageLogic', 'LegacyTerminalMigrationLogic',
                  'PersistenceRecoverySupportLogic', 'PersistenceWritePipelineLogic'):
         if source_inventory.matches(name):
             load_class(name)

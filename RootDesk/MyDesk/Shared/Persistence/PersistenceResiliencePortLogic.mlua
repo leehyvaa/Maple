@@ -101,4 +101,13 @@ script PersistenceResiliencePortLogic extends Logic
 		return ports.ownedRead(owner)
 	end
 
+	@ExecSpace("ServerOnly")
+	method table FinalizeRuntimeContinuation(Entity owner, table metadata)
+		-- The frozen storage outcome authorizes only the exact prepared runtime capability registered by composition.
+		if metadata==nil then return {ok=true} end
+		local ports=self.ResilienceRecoveryPort
+		if ports==nil or ports.runtime==nil then return {ok=false,code="RUNTIME_CONTINUATION_UNWIRED",requiresRepair=true} end
+		return ports.runtime(owner,metadata)
+	end
+
 end

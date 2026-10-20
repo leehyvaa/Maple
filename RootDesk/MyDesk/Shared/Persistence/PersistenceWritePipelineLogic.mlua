@@ -22,6 +22,15 @@ script PersistenceWritePipelineLogic extends Logic
 			incidentId = _UtilLogic:NewGuid(), nativeCompleted = false, storageMode = storageMode,
 			physical = physical, domainKeys = keys, generations = generations,
 			inlinePreparation = inlinePreparation, journal = journal }
+		for _,unit in ipairs(context.memory.requestUnits or {}) do
+			if unit.owner==context.owner and not unit.committed and unit.runtimeContinuation~=nil
+				and unit.runtimeContinuation.storageOperation==reason then
+				assert(attempt.runtimeContinuation==nil,"RUNTIME_CONTINUATION_CONFLICT")
+				attempt.runtimeContinuation=_MasterDataValueLogic:CopyValue(unit.runtimeContinuation)
+				attempt.runtimeUnit=unit
+				unit.runtimeSubmissionState="SUBMITTED"
+			end
+		end
 		context.memory.activeWriteAttempt = attempt
 		local manager = context.owner:GetComponent("script.PlayerDBManagerComponent")
 		if manager ~= nil then
@@ -240,6 +249,9 @@ script PersistenceWritePipelineLogic extends Logic
 		attempt.code, attempt.nativeCompleted = code, true
 		if code == 0 and _MasterDataValueLogic:ContainsEveryKey(successKeys, committedKeys) then
 			attempt.confirmed = { ok = true, code = 0, keys = successKeys, resolution = "COMMITTED", reads = 0, retries = 0 }
+			if attempt.runtimeUnit~=nil then attempt.runtimeUnit.runtimeSubmissionState="CONFIRMED" end
+		elseif (code==1000005 or code==1000003 or code==1000002) and successKeys~=nil and #successKeys==0 then
+			if attempt.runtimeUnit~=nil then attempt.runtimeUnit.runtimeSubmissionState="REJECTED" end
 		end
 		return self:CompleteAtomicSubmission(context,{keys=keys,reason=reason,values=values,physical=physical,
 			code=code,successKeys=successKeys,committedKeys=committedKeys,receipt=receipt,operatorReceipt=operatorReceipt,
@@ -428,6 +440,13 @@ script PersistenceWritePipelineLogic extends Logic
 		context.acknowledge(logicalSuccess, savedGenerations)
 		context.confirmExploration(inlinePreparation, logicalSuccess, savedGenerations)
 		context.memory.liveOpsBalances=journal.balances
+		local attempt=context.memory.activeWriteAttempt
+		local runtimeResult=_PersistenceResiliencePortLogic:FinalizeRuntimeContinuation(context.owner,
+			attempt~=nil and attempt.runtimeContinuation or nil)
+		if not runtimeResult.ok then
+			if attempt~=nil and runtimeResult.requiresRepair then attempt.requiresRepair=true end
+			error("RUNTIME_CONTINUATION_PENDING")
+		end
 		pcall(function() _PersistenceHooksLogic:NoteAccountChanged(context.owner) end)
 		log("DE-PH3 ATOMIC_SAVE_OK reason="
 			.. reason

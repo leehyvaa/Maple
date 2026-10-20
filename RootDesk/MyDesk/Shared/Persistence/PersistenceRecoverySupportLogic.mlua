@@ -15,6 +15,10 @@ script PersistenceRecoverySupportLogic extends Logic
 			payloads[key] = target.PayloadJson
 		end
 		confirmation.physical, confirmation.generations = physical, generations
+		local attempt=context.memory.activeWriteAttempt
+		if confirmation.runtimeContinuation==nil and attempt~=nil then
+			confirmation.runtimeContinuation=attempt.runtimeContinuation
+		end
 		confirmation.payloads, confirmation.inlinePreparation = payloads, inlinePreparation
 		confirmation.blockedDomains = context.closure(keys)
 		local identity=_PersistenceResiliencePortLogic:ReadRequestIdentity(context.owner)
@@ -428,6 +432,11 @@ script PersistenceRecoverySupportLogic extends Logic
 			local logical = _PersistenceAccountLayoutLogic:Acknowledge(context.memory.accountLayout, pending.physical, result.keys)
 			context.acknowledge(logical, pending.generations)
 			context.confirmExploration(pending.inlinePreparation, logical, pending.generations)
+			local runtimeResult=_PersistenceResiliencePortLogic:FinalizeRuntimeContinuation(owner,pending.runtimeContinuation)
+			if not runtimeResult.ok then
+				if runtimeResult.requiresRepair then pending.requiresRepair=true end
+				error("RUNTIME_CONTINUATION_PENDING")
+			end
 			-- Preserve independent domains whose saves completed while this claim was pending.
 			for path, amount in pairs(pending.journal ~= nil and pending.journal.balances or {}) do
 				if pending.payloads[string.match(path, "^([^.]+)")] ~= nil then context.memory.liveOpsBalances[path] = amount end

@@ -1,0 +1,83 @@
+@Logic
+script EphemeralTakeoverRecoveryLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Stage(Entity owner, table prepared, table runtime, string operationId)
+		-- Keep existing game-runtime tokens on their owning component; only primitive capability metadata travels with the write.
+		local runState=owner:GetComponent("script.PlayerRunStateComponent")
+		local draft=runState~=nil and (runState._T.ephemeralDrafts or {})[prepared.runId] or nil
+		if draft==nil or draft.token~=prepared.token or type(runtime)~="table" or type(runtime.job)~="table"
+			or runtime.job.jobId~=prepared.runId or operationId=="" then return {ok=false,code="TAKEOVER_DRAFT_INVALID"} end
+		local previous=runState._T.takeoverRecovery
+		if previous~=nil and not previous.done then return {ok=false,code="TAKEOVER_RECOVERY_BUSY"} end
+		local metadata={family="AUTO_TAKEOVER",operationId=operationId,runId=prepared.runId,
+			headerJson=prepared.headerJson,storageOperation="AUTO_TAKEOVER"}
+		runState._T.takeoverRecovery={owner=owner,metadata=_MasterDataValueLogic:CopyValue(metadata),token=prepared.token,
+			draft=draft,draftSnapshot=_MasterDataValueLogic:CopyValue(draft),sourceRuntime=runtime,
+			sourceToken=runtime.token,sourceSnapshot=_MasterDataValueLogic:CopyValue(runtime)}
+		return {ok=true,metadata=metadata}
+	end
+
+	method boolean SameValue(any first, any second)
+		-- Compare an acyclic runtime snapshot losslessly, including empty tables that JSON pruning would remove.
+		if type(first)~=type(second) then return false end
+		if type(first)~="table" then return first==second end
+		for key,value in pairs(first) do if not self:SameValue(value,second[key]) then return false end end
+		for key,_ in pairs(second) do if first[key]==nil then return false end end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Finalize(Entity owner, table metadata)
+		-- Publish the exact prepared RAM only after its frozen header is confirmed; retrying this phase performs no storage IO.
+		if not isvalid(owner) or type(metadata)~="table" or metadata.family~="AUTO_TAKEOVER" then return self:Blocked(owner,"TAKEOVER_CAPABILITY_INVALID") end
+		local runState=owner:GetComponent("script.PlayerRunStateComponent")
+		local pending=owner:GetComponent("script.PendingJobComponent")
+		local manager=owner:GetComponent("script.PlayerDBManagerComponent")
+		local save=_PersistenceHooksLogic:SaveCoordinatorState(owner)
+		local record=runState~=nil and runState._T.takeoverRecovery or nil
+		if record==nil or record.owner~=owner or manager==nil or not manager.RequestReady or manager.IsLoading
+			or save.closing or pending==nil then return {ok=false,code="TAKEOVER_OWNER_UNAVAILABLE"} end
+		if not self:SameValue(record.metadata,metadata) then return self:Blocked(owner,"TAKEOVER_CAPABILITY_CHANGED") end
+		if record.done then return {ok=true,duplicate=true} end
+		if runState.PayloadJson~=metadata.headerJson then return self:Blocked(owner,"TAKEOVER_HEADER_CHANGED") end
+		local handle=pending:BuildSupportHandle()
+		local source=_PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(handle,metadata.runId)
+		if source~=nil and (source~=record.sourceRuntime or source.token~=record.sourceToken
+			or not self:SameValue(source,record.sourceSnapshot)) then return self:Blocked(owner,"TAKEOVER_SOURCE_CHANGED") end
+		local state=runState:EnsureEphemeralRuntimeState()
+		local published=state.ephemeralRuns[metadata.runId]
+		if published~=nil and published.token==record.token then record.published=true end
+		if not record.published then
+			local draft=state.ephemeralDrafts[metadata.runId]
+			if source==nil or draft~=record.draft or draft.token~=record.token
+				or not self:SameValue(draft,record.draftSnapshot) then return self:Blocked(owner,"TAKEOVER_DRAFT_CHANGED") end
+			if not runState:PublishEphemeralRuntime(metadata.runId,record.token) then return {ok=false,code="TAKEOVER_PUBLISH_FAILED"} end
+			record.published=true
+		elseif published==nil or published.token~=record.token then return self:Blocked(owner,"TAKEOVER_RUNTIME_REPLACED") end
+		if source~=nil then _PendingJobSupportLogic:SupportRemoveEphemeralAutoRuntime(handle,metadata.runId) end
+		record.done=true
+		record.draft,record.draftSnapshot,record.sourceRuntime,record.sourceToken,record.sourceSnapshot=nil,nil,nil,nil,nil
+		pcall(function()_ResilienceReportLogic:Record(owner,{eventType="REPAIRED",ruleId="PERSIST.AUTO_TAKEOVER.RUNTIME",
+			code="TAKEOVER_RUNTIME_PUBLISHED",action="RAM_CONTINUATION",requestOperation="AUTO_TAKEOVER"})end)
+		return {ok=true,duplicate=false}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DiscardUnsubmitted(Entity owner, table metadata)
+		-- Only a never-submitted or explicitly rejected attempt may abandon its unpublished prepared draft.
+		local runState=owner~=nil and owner:GetComponent("script.PlayerRunStateComponent") or nil
+		local record=runState~=nil and runState._T.takeoverRecovery or nil
+		if record==nil or record.done or record.published or not self:SameValue(record.metadata,metadata) then return end
+		runState:DiscardEphemeralRuntimeDraft(metadata.runId,record.token)
+		runState._T.takeoverRecovery=nil
+	end
+	@ExecSpace("ServerOnly")
+	method table Blocked(Entity owner, string code)
+		-- A deterministic runtime/source conflict preserves this operation and stops polling without guessing a replacement.
+		pcall(function()_ResilienceReportLogic:Record(owner,{eventType="DOMAIN_ISOLATED",ruleId="PERSIST.AUTO_TAKEOVER.SOURCE",
+			code=code,action="RUNTIME_READ_ONLY",requestOperation="AUTO_TAKEOVER"})end)
+		return {ok=false,code=code,requiresRepair=true}
+	end
+
+end

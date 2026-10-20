@@ -91,6 +91,10 @@ script PersistenceCompositionLogic extends Logic
 		_PersistenceResiliencePortLogic:RegisterResilienceRecoveryPort({
 			ownedWrite=function(key,previous,nextRaw)return _ReleasedOwnedWritePolicyLogic:ValidateRawChange(key,previous,nextRaw)end,
 			ownedRead=function(owner)return _ReleasedOwnedReadRecoveryLogic:TryRecover(owner)end,
+			runtime=function(owner,metadata)
+				if metadata.family=="AUTO_TAKEOVER" then return _EphemeralTakeoverRecoveryLogic:Finalize(owner,metadata) end
+				return {ok=false,code="RUNTIME_CONTINUATION_UNKNOWN"}
+			end,
 			trackUnit=function(owner,unit)
 				local save=isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
 				if save~=nil and save._T.requestUnits~=nil then table.insert(save._T.requestUnits,unit) end

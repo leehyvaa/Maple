@@ -18,7 +18,7 @@ script ReleasedOwnedWritePolicyLogic extends Logic
 
 	method boolean Characters(table before, table after)
 		-- Compare stable character/skill identities against request-before or last-confirmed ownership.
-		local masteryMax=_SkillGrowthRuleCatalogLogic:GetMasteryMaxLevel()
+		local masteryMax=nil
 		local owned={}
 		for _,row in ipairs(before.characters or {}) do owned[row.characterId]=row end
 		for _,row in ipairs(after.characters or {}) do
@@ -37,8 +37,10 @@ script ReleasedOwnedWritePolicyLogic extends Logic
 				end
 			end
 			for slot,meta in pairs(row.skillSlotMetadata or {}) do
-				if type(meta)=="table" and type(meta.masteryLevel)=="number"
-					and not self:WithinWriteLimit(meta.masteryLevel,mastery[meta.skillId] or 0,masteryMax) then return false end
+				if type(meta)=="table" and type(meta.masteryLevel)=="number" then
+					if masteryMax==nil then masteryMax=_SkillGrowthRuleCatalogLogic:GetMasteryMaxLevel() end
+					if not self:WithinWriteLimit(meta.masteryLevel,mastery[meta.skillId] or 0,masteryMax) then return false end
+				end
 			end
 		end
 		return true
