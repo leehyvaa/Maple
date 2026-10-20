@@ -6726,15 +6726,71 @@
         "methodSha256": "e987bfa208b051536a8a1b8089ba98a7ca273942ad16222b233f39a428695957",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "participants": {
+        "reads": [
+          "operator roster authorization",
+          "existing account inspection keys for Begin; actor-bound cached export part for Part"
+        ],
+        "writes": [],
+        "authority": "Actual caller/role checks before access and before private response; no economic mutation capability."
+      },
+      "physicalKeyPolicy": "Existing inspection reader only. No key/schema/receipt writes; all native writes and UnitOfWork entry poisoned by the executable fixture.",
+      "storageMode": "READ_ONLY_EXPLICIT_STORAGE_PORTS",
+      "receiptPolicy": "No economic completion or NOT_STARTED inference. Actor-bound expiring RAM export ID and exact part; no durable intent or rollback data is produced.",
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "B3_B_EXPORT_FOREIGN_INVALID_AND_REVOKED_REQUESTS_NEVER_REACH_ACCOUNT_READ",
+            "B3_B_EXPORT_ACTUAL_TWO_READ_RPCS_EXECUTE_WITH_ZERO_WRITE_AND_BOTH_FLAG_STATES"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "B3_B_EXPORT_READ_AND_RESPONSE_EXCEPTIONS_RELEASE_QUEUE_WITHOUT_LOSING_OLDER_PROGRESS"
+          ]
+        },
+        "partial_ack": {
+          "notApplicable": true,
+          "reason": "These two RPCs execute reads only. The test poisons every native storage access outside explicit read ports and every UoW entry; no Batch/Transact write ACK can exist.",
+          "evidenceCase": "B3_B_EXPORT_ACTUAL_TWO_READ_RPCS_EXECUTE_WITH_ZERO_WRITE_AND_BOTH_FLAG_STATES"
+        },
+        "committed_postprocess": {
+          "notApplicable": true,
+          "reason": "These two RPCs create only actor-bound RAM export state. No durable commit or economic effect; executable write/UoW poison asserts the boundary.",
+          "evidenceCase": "B3_B_EXPORT_ACTUAL_TWO_READ_RPCS_EXECUTE_WITH_ZERO_WRITE_AND_BOTH_FLAG_STATES"
+        },
+        "response": {
+          "caseIds": [
+            "B3_B_EXPORT_READ_AND_RESPONSE_EXCEPTIONS_RELEASE_QUEUE_WITHOUT_LOSING_OLDER_PROGRESS",
+            "B3_B_EXPORT_LOST_AND_DELAYED_REPLY_DOES_NOT_RETRY_OR_PUBLISH_FALSE_ECONOMIC_CONFIRMATION",
+            "B3_B_EXPORT_ACTUAL_TWO_READ_RPCS_EXECUTE_WITH_ZERO_WRITE_AND_BOTH_FLAG_STATES"
+          ]
+        }
+      },
+      "flagCases": [
+        "B3_B_EXPORT_ACTUAL_TWO_READ_RPCS_EXECUTE_WITH_ZERO_WRITE_AND_BOTH_FLAG_STATES"
+      ],
+      "rollbackCases": {
+        "notApplicable": true,
+        "reason": "These two read endpoints produce no durable data. Executable native write/UoW poison and preservation of older dirty payload prove no stored format is introduced; no full account rollback claim.",
+        "evidenceCase": "B3_B_EXPORT_ACTUAL_TWO_READ_RPCS_EXECUTE_WITH_ZERO_WRITE_AND_BOTH_FLAG_STATES"
+      },
+      "creditCase": "UNREVIEWED",
+      "testIds": [
+        "B3_B_EXPORT_ACTUAL_TWO_READ_RPCS_EXECUTE_WITH_ZERO_WRITE_AND_BOTH_FLAG_STATES",
+        "B3_B_EXPORT_FOREIGN_INVALID_AND_REVOKED_REQUESTS_NEVER_REACH_ACCOUNT_READ",
+        "B3_B_EXPORT_READ_AND_RESPONSE_EXCEPTIONS_RELEASE_QUEUE_WITHOUT_LOSING_OLDER_PROGRESS",
+        "B3_B_EXPORT_LOST_AND_DELAYED_REPLY_DOES_NOT_RETRY_OR_PUBLISH_FALSE_ECONOMIC_CONFIRMATION"
+      ],
+      "reviewStatus": "HOST_READ_RPC_PHASE_EVIDENCE_CREDIT_UNREVIEWED",
+      "limitations": [
+        "Native account/roster reads are synthetic ports, not Maker/live storage.",
+        "native_pending fault means an authored read-port exception; not an economic pending write.",
+        "flag test covers normal reads with resilience switches OFF/ON; fault cleanup is tested with exception protection ON.",
+        "rollback evidence is no persistent writes/schema change, not a23 private export rendering or full account rollback.",
+        "Credit evidence counts one account inspection read-port call per Begin and zero additional account reads for cached Part; native Batch key count/bytes, roster read costs and real billing are not measured.",
+        "Does not cover console account export which may audit or transmit records."
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeFeatureLogic.mlua#RequestGetOperatorAccountExportPart",
@@ -6751,15 +6807,71 @@
         "methodSha256": "dab13e703008fc8bbe920d4fb42c6a61b53833d8c04987de239638c3a682bc82",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "participants": {
+        "reads": [
+          "operator roster authorization",
+          "existing account inspection keys for Begin; actor-bound cached export part for Part"
+        ],
+        "writes": [],
+        "authority": "Actual caller/role checks before access and before private response; no economic mutation capability."
+      },
+      "physicalKeyPolicy": "Existing inspection reader only. No key/schema/receipt writes; all native writes and UnitOfWork entry poisoned by the executable fixture.",
+      "storageMode": "READ_ONLY_EXPLICIT_STORAGE_PORTS",
+      "receiptPolicy": "No economic completion or NOT_STARTED inference. Actor-bound expiring RAM export ID and exact part; no durable intent or rollback data is produced.",
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "B3_B_EXPORT_FOREIGN_INVALID_AND_REVOKED_REQUESTS_NEVER_REACH_ACCOUNT_READ",
+            "B3_B_EXPORT_ACTUAL_TWO_READ_RPCS_EXECUTE_WITH_ZERO_WRITE_AND_BOTH_FLAG_STATES"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "B3_B_EXPORT_READ_AND_RESPONSE_EXCEPTIONS_RELEASE_QUEUE_WITHOUT_LOSING_OLDER_PROGRESS"
+          ]
+        },
+        "partial_ack": {
+          "notApplicable": true,
+          "reason": "These two RPCs execute reads only. The test poisons every native storage access outside explicit read ports and every UoW entry; no Batch/Transact write ACK can exist.",
+          "evidenceCase": "B3_B_EXPORT_ACTUAL_TWO_READ_RPCS_EXECUTE_WITH_ZERO_WRITE_AND_BOTH_FLAG_STATES"
+        },
+        "committed_postprocess": {
+          "notApplicable": true,
+          "reason": "These two RPCs create only actor-bound RAM export state. No durable commit or economic effect; executable write/UoW poison asserts the boundary.",
+          "evidenceCase": "B3_B_EXPORT_ACTUAL_TWO_READ_RPCS_EXECUTE_WITH_ZERO_WRITE_AND_BOTH_FLAG_STATES"
+        },
+        "response": {
+          "caseIds": [
+            "B3_B_EXPORT_READ_AND_RESPONSE_EXCEPTIONS_RELEASE_QUEUE_WITHOUT_LOSING_OLDER_PROGRESS",
+            "B3_B_EXPORT_LOST_AND_DELAYED_REPLY_DOES_NOT_RETRY_OR_PUBLISH_FALSE_ECONOMIC_CONFIRMATION",
+            "B3_B_EXPORT_ACTUAL_TWO_READ_RPCS_EXECUTE_WITH_ZERO_WRITE_AND_BOTH_FLAG_STATES"
+          ]
+        }
+      },
+      "flagCases": [
+        "B3_B_EXPORT_ACTUAL_TWO_READ_RPCS_EXECUTE_WITH_ZERO_WRITE_AND_BOTH_FLAG_STATES"
+      ],
+      "rollbackCases": {
+        "notApplicable": true,
+        "reason": "These two read endpoints produce no durable data. Executable native write/UoW poison and preservation of older dirty payload prove no stored format is introduced; no full account rollback claim.",
+        "evidenceCase": "B3_B_EXPORT_ACTUAL_TWO_READ_RPCS_EXECUTE_WITH_ZERO_WRITE_AND_BOTH_FLAG_STATES"
+      },
+      "creditCase": "UNREVIEWED",
+      "testIds": [
+        "B3_B_EXPORT_ACTUAL_TWO_READ_RPCS_EXECUTE_WITH_ZERO_WRITE_AND_BOTH_FLAG_STATES",
+        "B3_B_EXPORT_FOREIGN_INVALID_AND_REVOKED_REQUESTS_NEVER_REACH_ACCOUNT_READ",
+        "B3_B_EXPORT_READ_AND_RESPONSE_EXCEPTIONS_RELEASE_QUEUE_WITHOUT_LOSING_OLDER_PROGRESS",
+        "B3_B_EXPORT_LOST_AND_DELAYED_REPLY_DOES_NOT_RETRY_OR_PUBLISH_FALSE_ECONOMIC_CONFIRMATION"
+      ],
+      "reviewStatus": "HOST_READ_RPC_PHASE_EVIDENCE_CREDIT_UNREVIEWED",
+      "limitations": [
+        "Native account/roster reads are synthetic ports, not Maker/live storage.",
+        "native_pending fault means an authored read-port exception; not an economic pending write.",
+        "flag test covers normal reads with resilience switches OFF/ON; fault cleanup is tested with exception protection ON.",
+        "rollback evidence is no persistent writes/schema change, not a23 private export rendering or full account rollback.",
+        "Credit evidence counts one account inspection read-port call per Begin and zero additional account reads for cached Part; native Batch key count/bytes, roster read costs and real billing are not measured.",
+        "Does not cover console account export which may audit or transmit records."
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeFeatureLogic.mlua#RequestTrackQuest",
