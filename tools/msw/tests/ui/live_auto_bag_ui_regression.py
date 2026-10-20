@@ -82,6 +82,8 @@ class LiveAutoBagUIRegression(unittest.TestCase):
         context_methods = set(re.findall(r"method void (Populate\w+)\(", context_source))
         cls.view = cls.h.load_class("ManualExplorationUILogic", {"Render", "GetPlayerParty", "RefreshInventory", "BuildFacadeContext"} | context_methods)
         cls.live_ui = cls.h.load_class("LiveAutoExplorationUILogic")
+        cls.h.load_class("LiveAutoRequestRecoveryLogic")
+        cls.h.load_class("LiveAutoExplorationHandoffLogic")
         cls.h.load_class("GrowthItemCatalogLogic", {
             "ReadRow", "IsRowValid", "EnsureLoaded", "GetSnapshot", "Resolve",
             "ItemIconRuid", "ItemName", "ItemDescription", "IsPlainRuid", "LevelGrade", "ResolveItemGrade",
@@ -99,7 +101,13 @@ class LiveAutoBagUIRegression(unittest.TestCase):
         # the actual opaque Inset and its authored order relative to Icon and Quantity.
         template = subprocess.run(
             ["node"], cwd=ROOT, text=True, capture_output=True, check=True, input=r'''
-            const {UIBuilder}=require('./.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+            const fs=require('node:fs'),path=require('node:path');
+            let skillRoot=path.resolve('.agents/skills');
+            if(!fs.existsSync(skillRoot)) {
+                const common=require('node:child_process').execFileSync('git',['rev-parse','--git-common-dir'],{encoding:'utf8'}).trim();
+                skillRoot=path.resolve(common,'../.agents/skills');
+            }
+            const {UIBuilder}=require(path.join(skillRoot,'msw-ui-system/scripts/msw_ui_builder.cjs'));
             const b=UIBuilder.read('ui/ManualExplorationUI.ui');
             const base='ScreenRoot/Window/InventoryRoot/ItemTemplate';
             const names=['Inset','Icon','Label','ExplorationGradeStrip','Quantity'];
@@ -119,7 +127,8 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             ButtonClickEvent = 'click'
             UITouchDownEvent, UITouchDragEvent = 'touch_down', 'touch_drag'
             UITouchUpEvent, UITouchEndDragEvent = 'touch_up', 'touch_end_drag'
-            Color = { FromHexCode=function(hex) return {hex=hex} end }
+            Color = setmetatable({FromHexCode=function(hex)return {hex=hex,r=1,g=.8,b=.3,a=1}end},{__call=function(_,r,g,b,a)return {r=r,g=g,b=b,a=a}end})
+            function Vector2(x,y)return {x=x,y=y}end
             function DataRef(ruid) return {DataId=ruid, __type='DataRef'} end
             _ItemGradePresentationLogic = {
                 ApplyItemStripe=function(_,icon,id,kind) icon.gradeId=id;icon.gradeKind=kind end,
@@ -153,9 +162,21 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             }
             function bagCell()
                 local e={Enable=true,ButtonComponent={Enable=true},callbacks={},children={},siblings={}}
+                e.UITransformComponent={Entity=e,RectSize=Vector2(96,96)}
                 for _,name in ipairs(authoredBagLayerOrder) do
                     local child={Name=name,Parent=e,Enable=true,TextGUIRendererComponent={Text=''},SpriteGUIRendererComponent={}}
                     child.UITransformComponent={Entity=child}
+                    function child:Clone(cloneName)
+                        local clone={Name=cloneName,Id=cloneName,Parent=e,Enable=true,SpriteGUIRendererComponent={}}
+                        clone.UITransformComponent={Entity=clone,RectSize=Vector2(96,96)}
+                        clone.RemoveComponent=function(self,key)self[key]=nil end
+                        clone.AddComponent=function(self,key)self[key]={ResetWithColors=function()end}end
+                        clone.GetChildByName=function()return nil end
+                        clone.ConnectEvent=function(_,event,callback)return callback end
+                        clone.DisconnectEvent=function()end
+                        e.children[cloneName]=clone;table.insert(e.siblings,clone)
+                        return clone
+                    end
                     e.children[name]=child
                     table.insert(e.siblings,child)
                 end
@@ -329,6 +350,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             view.GetMapWindow = function() return { Enable = true } end
             view.GetBridge = function() return {} end
             view.EnsureNodeHandlers = function() end
+            view.GetPartyMarkerAvatar = function()return nil end
             view.RenderContextActions = function() end
             view.RenderRivalParties = function() end
             view.RenderTraceIntel = function() end
@@ -360,7 +382,8 @@ class LiveAutoBagUIRegression(unittest.TestCase):
                 end
             }
             _ExplorationJournalPresenterLogic = { Render=function() end, SetDungeonName=function() end }
-            _ExplorationResourceDeltaPresenterLogic = { Observe=function() end }
+            _BattleTransitionOverlayLogic={BeginIntro=function()return false end}
+            _ExplorationResourceDeltaPresenterLogic = { Observe=function() end,ObserveClock=function()end,RebaseClock=function()end }
             _ManualExplorationFogPresenterLogic = { IsShowing=function() return true end, Sync=function() end }
             _ManualExplorationBrawlPresenterLogic = { Sync=function() end, Hide=function() end, Release=function() end, ApplyCamera=function() end }
             _ManualExplorationMapPresenterLogic = { ApplyHeader=function() end }
@@ -378,6 +401,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             }
 
             local live = _LiveAutoExplorationUILogic
+            live._T={}
             live.JobId = 'auto-1'
             live.SquadId = 'S01'
             live.PlayingBattleId = ''

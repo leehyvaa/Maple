@@ -78,15 +78,19 @@ script LiveAutoExplorationUILogic extends Logic
 		end
 		self.ButtonHandlers = {}
 		self:ResetSession()
+		_LiveAutoRequestRecoveryLogic:Leave(self:RecoveryState(),true)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
-		-- Clears all run-owned handoff/recovery state before a new manual/auto session can reuse this UI logic.
+		-- Reset presentation without discarding an uncertain original command.
+		_LiveAutoRequestRecoveryLogic:Leave(self:RecoveryState(),false)
+		self._T.recoveryVisit=(self._T.recoveryVisit or 0)+1
 		self:CloseNodePresentation("default")
 		self:RestoreAutomaticChoiceMarks()
 		self._T.holdStartedAt = nil
 		self._T.heldResult = nil
+		self._T.rewardRoute = nil
 		self._T.exitRequested = false
 		self:StopGatheringMotion()
 		self._T.approachedBattleId = nil
@@ -115,6 +119,78 @@ script LiveAutoExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table RecoveryState()
+		-- Retain per-job correlation independently from shared-map display fields.
+		if self._T.recovery==nil then
+			self._T.recovery={jobs={}}
+			_LiveAutoRequestRecoveryLogic:Install(self._T.recovery,self:RecoveryPorts())
+		end
+		return self._T.recovery
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean TrackLiveRequest(string sessionKey, string operation, string command)
+		-- Capture the original action before sending it; UI navigation cannot create a replacement.
+		local c=self:GetContext(sessionKey)
+		if c==nil then return false end
+		return _LiveAutoRequestRecoveryLogic:Track(self:RecoveryState(),{
+			id=c.GetPendingRequestId(),operation=operation,command=command,sessionKey=sessionKey,
+			jobId=self.JobId,squadId=self.SquadId,visit=self._T.recoveryVisit or 0,readOnly=command=="AUTO_LOAD"},self:RecoveryPorts())
+	end
+
+	@ExecSpace("ClientOnly")
+	method table RecoveryPorts()
+		-- Recovery uses metadata and a detached RAM view, with no simulation or native storage calls.
+		return {pollReward=function()
+			if self._T.rewardRoute~=nil then self:PollRewardPresentation("default",_UtilLogic.ElapsedSeconds) end
+		end,current=function(owner)
+			local c=self:GetContext(owner.sessionKey)
+			return owner.active~=false and owner.visit==(self._T.recoveryVisit or 0) and owner.jobId==self.JobId
+				and c~=nil and c.GetSessionActive() and _UIScreenStateLogic.CurrentScreen=="MANUAL_DUNGEON"
+		end,release=function(owner)self:ReleaseLiveWait(owner)end,
+		proof=function(owner)
+			local c=self:GetContext(owner.sessionKey)
+			local bridge=c~=nil and c.GetBridge() or nil
+			if bridge~=nil then _GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge,owner.operation,owner.id,owner.queryId) end
+		end,read=function(owner)
+			local c=self:GetContext(owner.sessionKey)
+			local bridge=c~=nil and c.GetBridge() or nil
+			if bridge~=nil then _GameRequestBridgeExplorationLogic:RequestObserveLiveAuto(bridge,owner.squadId,owner.jobId,owner.readId) end
+		end,decode=function(raw)return _UIPresentationEventBusLogic:DecodeObject(raw,"LiveAutoState")end,
+		cancelled=function(owner)self:HandleExitResult(owner.sessionKey,{ok=true})end,
+		apply=function(owner,result,raw)
+			local c=self:GetContext(owner.sessionKey)
+			c.SetRequestPhase("IDLE");c.SetPendingRequestId("");c.SetRequestDeadline(0)
+			self.StepPaused=false
+			self:ApplyLiveResult(owner.sessionKey,"COMMAND:AUTO_LOAD",result)
+		end}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseLiveWait(table owner)
+		-- Drop input covers and allow leaving; freeze only the unconfirmed run commands.
+		local c=self:GetContext(owner.sessionKey)
+		if c==nil then return end
+		self.StepPaused=true
+		self._T.exitRequested=false
+		self._T.heldResult=nil
+		self.DeferredNodeResult=nil
+		self.DeferredNodeCommand=""
+		self.PresentationPhase=""
+		self.PresentationPausedAt=0
+		self:CloseNodePresentation(owner.sessionKey)
+		self:RestoreAutomaticChoiceMarks()
+		c.SetRequestPhase("RECOVERING");c.SetPendingRequestId("");c.SetRequestDeadline(0)
+		_SupplyBlackoutOverlayLogic:CancelEscapeWait("REQUEST_PENDING")
+		_SupplyBlackoutOverlayLogic:CancelPredictedBlackout("REQUEST_PENDING")
+		local ticket=c.GetLoadingTicket()
+		if ticket~="" and _IllustratedLoadingLogic.Mode=="MANUAL" and _IllustratedLoadingLogic.Ticket==ticket then
+			_IllustratedLoadingLogic:Cancel("REQUEST_PENDING");c.SetLoadingTicket("")
+		end
+		self:RenderControls()
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Configure(table selection)
 		-- A live-job selection opens the shared map without starting a second manual run.
 		self:ResetSession()
@@ -138,7 +214,7 @@ script LiveAutoExplorationUILogic extends Logic
 		for _, entity in ipairs({ self.MapTakeoverButton }) do
 			if isvalid(entity) then
 				entity.Enable = self.JobId ~= ""
-				entity.ButtonComponent.Enable = not self.TakeoverRequested or self.StepPaused
+				entity.ButtonComponent.Enable = not self.TakeoverRequested and not self.StepPaused
 				entity.TextGUIRendererComponent.Text = self.TakeoverRequested and "ui.auto.takeover_pending" or "ui.auto.takeover"
 			end
 		end
@@ -171,15 +247,15 @@ script LiveAutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestTakeover(string sessionKey)
-		-- An explicit click can retry the same stopped run after bounded recovery, without new dispatch or charge.
-		if self.JobId == "" then return end
-		if self.StepPaused then
-			self.DeferredTakeover = true
-			self.RecoveryAttempts = 0
-			self.RecoveryAt = _UtilLogic.ElapsedSeconds + 1
+		-- A pending original request cannot gain new read or mutation attempts through a button.
+		if self.JobId=="" then return end
+		local owner=self:RecoveryState().jobs[self.JobId]
+		if owner~=nil then
+			if not owner.background and not owner.expired then self.DeferredTakeover=true end
 			return
 		end
-		self:Send(sessionKey, "AUTO_TAKEOVER", "")
+		if self.StepPaused then return end
+		self:Send(sessionKey,"AUTO_TAKEOVER","")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -257,7 +333,7 @@ script LiveAutoExplorationUILogic extends Logic
 	method void RequestExit(string sessionKey)
 		-- 탐험 포기 [예] during a live run ends it like the headquarters 탐험 종료: the unsettled job is
 		-- cancelled server-side without rewards. The hold stays on until the server answers.
-		if self.JobId == "" or self._T.exitRequested == true then return end
+		if self.JobId == "" or self._T.exitRequested == true or self:RecoveryState().jobs[self.JobId]~=nil then return end
 		self._T.exitRequested = true
 		self:RenderControls()
 		local c = self:GetContext(sessionKey)
@@ -276,7 +352,8 @@ script LiveAutoExplorationUILogic extends Logic
 		end
 		c.SetRequestPhase("COMMAND:AUTO_EXIT")
 		c.SetPendingRequestId("live-auto-exit-" .. _UtilLogic:NewGuid())
-		c.SetRequestDeadline(_UtilLogic.ElapsedSeconds + c.GetRequestTimeoutSeconds())
+		c.SetRequestDeadline(0)
+		if not self:TrackLiveRequest(sessionKey,"CancelAuto","AUTO_EXIT") then return end
 		_GameRequestBridgeExplorationLogic:RequestCancelAutoExploration(bridge, self.SquadId, self.JobId,
 			_SupportDiagnosticLogic:BeginRequest("CancelAuto", c.GetPendingRequestId(), "JOB", self.JobId))
 		log("[VRF] DE-AUTO EXIT_REQUESTED job=" .. self.JobId)
@@ -344,7 +421,8 @@ script LiveAutoExplorationUILogic extends Logic
 		if bridge == nil then return end
 		c.SetRequestPhase("COMMAND:" .. command)
 		c.SetPendingRequestId("live-auto-" .. _UtilLogic:NewGuid())
-		c.SetRequestDeadline(_UtilLogic.ElapsedSeconds + c.GetRequestTimeoutSeconds())
+		c.SetRequestDeadline(0)
+		if not self:TrackLiveRequest(sessionKey,"ManualCommand",command) then return end
 		local version = c.GetRun() ~= nil and (c.GetRun().version or 0) or 0
 		_GameRequestBridgeExplorationLogic:RequestManualCommand(bridge, self.JobId, command,
 			_HttpService:JSONEncode({ squadId = self.SquadId, battleId = battleId or "" }), version, _SupportDiagnosticLogic:BeginRequest("ManualCommand", c.GetPendingRequestId(), "JOB", self.JobId))
@@ -352,44 +430,22 @@ script LiveAutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ScheduleRecovery(string sessionKey, string code)
-		-- Keeps a completed playback's acknowledgement across failures and bounds automatic retries.
-		local c = self:GetContext(sessionKey)
-		if c == nil then return end
-		c.StatusText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError(code)
-		self.StepPaused = true
-		self.RecoveryAttempts += 1
-		self.RecoveryAt = self.RecoveryAttempts <= 3 and (_UtilLogic.ElapsedSeconds + 2 ^ self.RecoveryAttempts) or 0
-		self:RenderControls()
-		log_warning("DE-AUTO UI_RECOVERY code=" .. code .. " attempt=" .. tostring(self.RecoveryAttempts))
-	end
-
-	@ExecSpace("ClientOnly")
-	method boolean ExpireRequestIfOverdue(string sessionKey, number now)
-		-- Transport keeps its deadline even under a confirmation or animation. Invalidate the old owner before
-		-- a queued exit can send; a lost exit reply reloads authority instead of continuing a possibly cancelled run.
-		local c = self:GetContext(sessionKey)
-		if c == nil or c.GetRequestPhase() == "IDLE" or c.GetRequestDeadline() <= 0
-			or now < c.GetRequestDeadline() then return false end
-		local phase = c.GetRequestPhase()
-		c.SetRequestPhase("IDLE")
-		c.SetPendingRequestId("")
-		c.SetRequestDeadline(0)
-		if phase == "COMMAND:AUTO_EXIT" then
-			-- Pre-cancel answers cannot prove that the job still exists. Discard both held and in-progress
-			-- presentation results before releasing HOLD; either could otherwise clear the recovery pause.
-			self._T.exitRequested = false
-			self._T.heldResult = nil
-			self.DeferredNodeResult = nil
-			self.DeferredNodeCommand = ""
-			self.PresentationPhase = ""
-			self.PresentationPausedAt = 0
-			self:RestoreAutomaticChoiceMarks()
-			self:CloseNodePresentation(sessionKey)
-			log("[VRF] DE-AUTO EXIT_RECOVERY resultsDiscarded=true awaitingAuthority=true")
+		-- Rebuild presentation from a bounded RAM observation, never from another simulation command.
+		local c=self:GetContext(sessionKey)
+		if c==nil or self.JobId=="" then return end
+		local state=self:RecoveryState()
+		local owner=state.jobs[self.JobId]
+		if owner==nil then
+			c.SetPendingRequestId("live-auto-recovery-" .. _UtilLogic:NewGuid())
+			self:TrackLiveRequest(sessionKey,"ManualCommand","AUTO_LOAD")
+			owner=state.jobs[self.JobId]
 		end
-		self:ScheduleRecovery(sessionKey, "REQUEST_TIMEOUT")
-		log_warning("[VRF] DE-AUTO REQUEST_EXPIRED phase=" .. phase .. " exitQueued=" .. tostring(self._T.exitRequested == true))
-		return true
+		if owner~=nil then
+			owner.background=true
+			self:ReleaseLiveWait(owner)
+			_LiveAutoRequestRecoveryLogic:Schedule(state,owner,self:RecoveryPorts())
+		end
+		c.StatusText.Text=_ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError(code)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -398,7 +454,7 @@ script LiveAutoExplorationUILogic extends Logic
 		local c = self:GetContext(sessionKey)
 		if c == nil or self.JobId == "" then return false end
 		local now = _UtilLogic.ElapsedSeconds
-		local expired = self:ExpireRequestIfOverdue(sessionKey, now)
+		local expired = self:RecoveryState().jobs[self.JobId]~=nil and self.StepPaused
 		if self:UpdateHold(sessionKey, now) then return true end
 		if expired then return true end
 		if not c.ScreenRoot.Enable or _UIScreenStateLogic.CurrentScreen ~= "MANUAL_DUNGEON" then
@@ -407,10 +463,8 @@ script LiveAutoExplorationUILogic extends Logic
 		end
 		if self:PollNodePresentation(sessionKey) then return true end
 		if c.GetRequestPhase() == "IDLE" and self.StepPaused then
-			if self.RecoveryAt > 0 and now >= self.RecoveryAt then
-				self.RecoveryAt = 0
-				self:Send(sessionKey, "AUTO_LOAD", "")
-			end
+			local owner=self:RecoveryState().jobs[self.JobId]
+			if owner~=nil then _LiveAutoRequestRecoveryLogic:Schedule(self:RecoveryState(),owner,self:RecoveryPorts()) end
 		elseif c.GetRequestPhase() == "IDLE" and self.DeferredTakeover and not self.TakeoverRequested then
 			self:Send(sessionKey, "AUTO_TAKEOVER", "")
 		elseif c.GetRequestPhase() == "IDLE" and self.DeferredAcknowledgement ~= "" then
@@ -449,6 +503,7 @@ script LiveAutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean HandleResult(string sessionKey, string operation, table envelope)
 		-- Owns only the matching in-flight live request and preserves battle playback on takeover responses.
+		if _LiveAutoRequestRecoveryLogic:Consume(self:RecoveryState(),operation,envelope,self:RecoveryPorts()) then return true end
 		local c = self:GetContext(sessionKey)
 		if c == nil or self.JobId == "" or envelope == nil or c.GetPendingRequestId() == ""
 			or envelope.clientActionId ~= c.GetPendingRequestId() then return false end
@@ -580,7 +635,8 @@ script LiveAutoExplorationUILogic extends Logic
 			local bridge = c.GetBridge()
 			c.SetRequestPhase("COMMAND:AUTO_CLAIM")
 			c.SetPendingRequestId("live-auto-claim-" .. _UtilLogic:NewGuid())
-			c.SetRequestDeadline(_UtilLogic.ElapsedSeconds + c.GetRequestTimeoutSeconds())
+			c.SetRequestDeadline(0)
+			if not self:TrackLiveRequest(sessionKey,"ClaimAuto","AUTO_CLAIM") then return true end
 			_GameRequestBridgeExplorationLogic:RequestClaimAutoExploration(bridge, self.SquadId, self.JobId, _SupportDiagnosticLogic:BeginRequest("ClaimAuto", c.GetPendingRequestId(), "JOB", self.JobId))
 			return true
 		end
@@ -1038,26 +1094,33 @@ script LiveAutoExplorationUILogic extends Logic
 		self.DeferredNodeResult = result
 		self.DeferredNodeCommand = command
 		self.PresentationPhase = watched.sourceKind == "RIVAL" and watched.outcome == "LOSS" and "OUTCOME" or "REWARD_OPENING"
-		self.PresentationUntil = _UtilLogic.ElapsedSeconds + c.GetRequestTimeoutSeconds()
+		self.PresentationUntil = _UtilLogic.ElapsedSeconds + 2
+		self._T.rewardRoute={hardAt=_UtilLogic.ElapsedSeconds+10,returnAt=0,resumed=false}
 		return true
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean PollRewardPresentation(string sessionKey, number now)
-		-- Waits for actual loot-screen ownership and its confirmation before replay, takeover or settlement.
+		-- Bound missing routes separately from an intentional reward/help screen; never replay a route forever.
 		local c = self:GetContext(sessionKey)
 		local screen = _UIScreenStateLogic.CurrentScreen
 		if c == nil then return true end
+		local route=self._T.rewardRoute
+		if route==nil then route={hardAt=now+10,returnAt=0,resumed=false};self._T.rewardRoute=route end
 		-- Help is an intentional suspension, not a failed reward transition.
 		if screen == "RULE_CODEX" then
-			self.PresentationUntil = now + c.GetRequestTimeoutSeconds()
+			self.PresentationUntil = now + 2
+			route.hardAt=now+10
 			return true
 		end
 		if self.PresentationPhase == "OUTCOME" and c ~= nil and c.HasPendingCombatOutcome() then
 			if now >= self.PresentationUntil and (not c.ScreenRoot.Enable or screen ~= "MANUAL_DUNGEON") then
-				self.PresentationUntil = now + c.GetRequestTimeoutSeconds()
-				_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
+				if not route.resumed then
+					route.resumed=true
+					_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
+				end
 			end
+			if now>=route.hardAt then self:RecoverRewardRoute(sessionKey) end
 			return true
 		end
 		if self.PresentationPhase == "REWARD_OPENING" then
@@ -1066,10 +1129,16 @@ script LiveAutoExplorationUILogic extends Logic
 			self:RecoverRewardRoute(sessionKey)
 			return true
 		end
-		if c == nil or not c.ScreenRoot.Enable or screen ~= "MANUAL_DUNGEON" then return true end
+		if screen=="REWARD_SUMMARY" then route.returnAt=0;return true end
+		if not c.ScreenRoot.Enable or screen ~= "MANUAL_DUNGEON" then
+			if route.returnAt==0 then route.returnAt=now+2 end
+			if now>=route.returnAt then self:RecoverRewardRoute(sessionKey) end
+			return true
+		end
 		local result, command = self.DeferredNodeResult, self.DeferredNodeCommand
 		self.DeferredNodeResult = nil
 		self.PresentationPhase = ""
+		self._T.rewardRoute=nil
 		self.NextStepAt = now
 		self:ApplyLiveResult(sessionKey, command, result)
 		return true
@@ -1077,18 +1146,20 @@ script LiveAutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RecoverRewardRoute(string sessionKey)
-		-- A lost UI route must not keep the takeover button behind an endless deferred result.
+		-- Drop only presentation waiting; a missing result route never acknowledges an unseen battle.
 		local c = self:GetContext(sessionKey)
 		if c == nil or self.DeferredNodeResult == nil then return end
 		local result, command = self.DeferredNodeResult, self.DeferredNodeCommand
+		local route=self._T.rewardRoute
+		self._T.rewardRoute=nil
 		self.DeferredNodeResult = nil
 		self.PresentationPhase = ""
-		self:ApplyLiveResult(sessionKey, command, result)
 		if self.JobId ~= "" then
 			self.StepPaused = true
 			self.RecoveryAt = 0
 			self:RenderControls()
-			_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
+			if route==nil or not route.resumed then _UIScreenStateLogic:Navigate("RESUME_MANUAL", "") end
+			self:ScheduleRecovery(sessionKey,"REQUEST_TIMEOUT")
 			c.StatusText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError("REQUEST_TIMEOUT")
 		end
 		log_warning("[VRF] DE-AUTO NODE_REWARD_ROUTE_RECOVERED action=" .. self.PresentedRewardActionId)

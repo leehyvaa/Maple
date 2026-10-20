@@ -248,6 +248,19 @@ script GameRequestBridgeExplorationLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestObserveLiveAuto(GameRequestBridgeComponent bridge, string squadId, string jobId, string requestId)
+		-- Read already-loaded authority without executing an AUTO_LOAD command or cargo migration.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge,senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({squadId,jobId,requestId}) then return end
+		local callerUserId=senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge,callerUserId,"RequestObserveLiveAuto",function()
+			_GameRequestBridgeSupportLogic:DispatchRead(bridge,"LiveAutoState",callerUserId,requestId,function()
+				return _LiveAutoExplorationApplicationLogic:Observe(bridge.Entity,squadId,jobId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestObserveAutoExploration(GameRequestBridgeComponent bridge, string squadId, string requestId)
 		-- Authenticate the player before returning a pure in-memory snapshot for bounded recovery.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge,senderUserId) then return end

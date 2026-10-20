@@ -199,9 +199,10 @@ Maker 작업 폴더는 `C:/DungeonExplorers`로 유지한다. 격리 폴더에�
 - [ ] **Maker 등록·빌드:** 신규 `.mlua`의 메타데이터를 Refresh로 생성한다. 실제 통합 소스와 build Error/Warning·normal 변환 오류를 확인한다. 기존 미저장 Maker 편집과 혼합하지 않는다.
 - [ ] **정상 플레이:** 기존 대표 계정·신규 계정의 로그인→요청→저장→재접속, 이전 미수령 보상·진행 작업·결제/중복 처리 영수증을 대조한다. 화면은 `Navigate`와 `TRANSITION_DONE`/OWNER로 검증한다.
 - [ ] **대표 장애 6916:** `LEAGUE_REWARD_CHEST` 쓰기1000001+확인읽기1000006을 주입한다. 실제 미저장/ACK 유실/늦은 완료를 나누어 kick0, 사용자 최초 비차단 응답≤2초, 중복 지급0, 수동 재확인 없이 자동 정산, 다음 로그인 저널 일치를 확인한다.
+- [ ] **탐험 요청·표시 분리:** 수동/자동 출발·정산·종료·실시간 수동 전환에서 원 응답 유실, 2초 전후 ACK, 10초 이후 확정, 화면 닫기/재방문, 타이머 등록 실패와 플래그 OFF→ON을 재현한다. 원 ID·jobId 유지, 새 차감/지급0, 관측 RPC의 native Get/Set0, 다른 run 적용0을 확인한다. 실시간 보상/전투 결과 화면은 실제 소유권을 확인하고, 진입/복귀 누락의 자동 Navigate는 최대1회인지 기록한다. 도움말이나 실제 보상 화면에 머무는 시간은 전송 장애 시간과 분리한다.
 - [ ] **C 전체:** 데이터/인프라, 저장 전/native 중/확정 ACK 후/표시 예외, 이전 deferred 진행, 복수 독립 pending, 유료 callback·운영 actor/target, 3·10·30초 지연·late 결과·timer 실패·화면 종료를 포함한다. 한 차례의 통합 Play 안에서 재현하고 각 시나리오의 실제 로그를 남긴다.
 - [ ] **시장:** 화면을 열지 않아도 마감 후 한 주기 안에 낙찰/환불 배지, 2서버 동시 CAS·구버전 혼합에서 1회 정산, 일시 실패 다음 주기 회복, 사용자0명/무변경 write0, BuildCountsJson 시장 Get0, 실제 UI/입찰/수령 fresh read를 확인한다.
-- [ ] **19개 스위치 교차:** ON 저장→OFF 로드·플레이·저장→ON 재로드, 원문/영수증·in-flight 보존. 운영 오버라이드 OFF 전파와 새 ON의 검증 읽기, stale revision 거절·반영 로그를 서버 간 확인한다.
+- [ ] **현재 스위치 전체 교차:** `OperationalFlagData`의 이번 변경 플래그 목록을 통합 SHA에서 고정한다. ON 저장→OFF 로드·플레이·저장→ON 재로드, 원문/영수증·in-flight 보존. 운영 오버라이드 OFF 전파와 새 ON의 검증 읽기, stale revision 거절·반영 로그를 서버 간 확인한다. 출시 데이터 호환 reader는 자동 복구 스위치 OFF에서도 유지한다.
 - [ ] **Maker 롤백 리허설:** 신규 빌드로 설정 보정·quarantine 포함 대표 사본 생성→`a23a64a6` 로드·저장·재로드→신규 빌드 재로드. raw·경제 값·진행·receipt·새 키를 비교한다. 구버전 거부는 정상 플레이 PASS로 치환하지 않는다. 실제 운영 계정은 사용하지 않는다.
 - [ ] **현재 크레딧:** 통합 SHA·source hash·시나리오를 고정하고 C11 20분을 실행한다. 시작/종료 스냅샷 차이에서 Get/Set/List/Delete별 native calls, 값 UTF-8 bytes/4,000-byte tier, 크레딧/분, 1000005, 누락·in-flight를 보고한다. 정상 추가 크레딧0 조건과 장애 시 추가 G/2G를 별도 검증한다. 퇴장 저장은 별도 창에서 측정한다. 9/28의 7.7 및 10/20의 다른 workload 결과는 동일 조건 비교가 아님을 명시한다.
 - [ ] **플레이북 1~10:** Maker 전용 경보 수신→해당 스위치→해소 확인을 실제 수행하고 아래 표에 PASS/FAIL·messageId·전파시간·런북과의 차이를 기록한다. Published 채널로 테스트 경보를 보내지 않는다.
@@ -212,7 +213,7 @@ Maker 작업 폴더는 `C:/DungeonExplorers`로 유지한다. 격리 폴더에�
 - schema가 없거나 손상된 payload는 기본값으로 덮어쓰지 않고 save를 차단한다.
 - settlement는 operation ID로 마지막 미완료 단계부터 재개한다.
 - 신규 자동 탐험은 시작 시 작은 `EPHEMERAL_RUN_V1` 헤더만 durable하게 저장하고 진행은 Player Entity RAM이 권위다. `AUTO_STEP`은 RAM에서 행동별로 진행하며 DataStorage 진행 저장을 하지 않는다. 미확인 전투는 같은 기록을 재생·확인한 뒤 진행하며, 종료·모든 전투 확인 후 `CLAIMABLE` 정산은 RAM 런타임 결과만 사용한다. 화면 이탈·접속 종료 중에는 진행하지 않는다. 기존 비-live 작업의 일괄 계산·정산 재개와 스카우트·치료·승급의 deadline 작업을 구분한다.
-- 접속 종료 시 ACTIVE 판은 0보상·입장비 미환불로 정리하고 재접속에서 복구하지 않는다. 로그인 시 남은 `liveCheckpoint` 등 pre-ephemeral 저장본과 non-ephemeral AUTO_EXPLORATION job은 `LEGACY_RUN_DISCARD`로 폐기하며 관련 lock을 해제한다(보상 없음). 같은 접속의 자동→수동 인계(리그 포함)는 기존 Run과 잠금을 인계하며 인계 응답 유실은 `AUTO_LOAD`로 복구한다. 이미 terminal인 정산만 draft로 fence해 재개한다.
+- 접속 종료 시 ACTIVE 판은 0보상·입장비 미환불로 정리하고 재접속에서 복구하지 않는다. 로그인 시 남은 `liveCheckpoint` 등 pre-ephemeral 저장본과 non-ephemeral AUTO_EXPLORATION job은 `LEGACY_RUN_DISCARD`로 폐기하며 관련 lock을 해제한다(보상 없음). 같은 접속의 자동→수동 인계(리그 포함)는 기존 Run과 잠금을 인계한다. 인계 응답 유실은 원 요청 확정 증거와 `RequestObserveLiveAuto`의 RAM 관측으로 확인하며 인계 명령을 재전송하지 않는다. 이미 terminal인 정산만 draft로 fence해 재개한다.
 - 큰 자동 정산의 `auto-snapshot:*` 값은 schemaVersion=3 manifest일 수 있다. `AutoSnapshotRetentionLogic.LoadArchive/DeleteArchive` 경로를 사용해 상세를 복원·정리한다. 청크 삭제 실패 시 manifest를 보존하여 다시 정리할 수 있게 한다. 비정상 종료 후 참조 없는 임시 레코드의 자동 청소는 미구현이며, 저장 키 접두사만 보고 진행 중 기록을 일괄 삭제하지 않는다. 키·형식은 [저장 명세](../GDD_Appendices/02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
 - 이전 UserId 저장은 첫 로그인에서 ProfileCode 저장소로 복사하고 원본은 자동 삭제하지 않는다.
 - 로그인 write 예산은 bootstrap 1회 + 선택적 run-lock reconcile 1회, dirty autosave는 batch 1회다.

@@ -1,0 +1,201 @@
+@Logic
+script LiveAutoRequestRecoveryLogic extends Logic
+	property table State = nil
+	property table Ports = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(table state, table ports)
+		-- The facade supplies explicit capabilities; no raw UI object or implicit writable proxy is passed.
+		self.State,self.Ports=state,ports
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Independent frame fallback keeps observations and route deadlines alive without the map timer.
+		if self.State==nil or self.Ports==nil then return end
+		for _,owner in pairs(self.State.jobs or {}) do
+			if owner.background or owner.confirmed or owner.rejected then self:Schedule(self.State,owner,self.Ports) end
+		end
+		if self.Ports.pollReward~=nil then self.Ports.pollReward() end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnObservedResult(PersistenceObservedResultEvent event)
+		-- Preserve exact original RPC identity across an expired display deadline.
+		if self.State==nil or self.Ports==nil then return end
+		self:Observed(self.State,{requestId=event.RequestId,operation=event.Operation,
+			queryId=event.QueryId,known=event.Known,ok=event.Ok},self.Ports)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		-- The original transaction may complete while the facade is hidden.
+		if self.State==nil or self.Ports==nil then return end
+		self:AccountProof(self.State,event.RequestId,event.RequestOperation,self.Ports)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- End only client observation; never modify a server transaction or session.
+		if self.State~=nil then self:Leave(self.State,true) end
+		self.State,self.Ports=nil,nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Track(table state, table owner, table ports)
+		-- One immutable command owns each job even after its presentation has closed.
+		state.jobs=state.jobs or {}
+		local pending=state.jobs[owner.jobId]
+		if pending~=nil then
+			pending.active,pending.visit=true,owner.visit
+			ports.release(pending)
+			self:Schedule(state,pending,ports)
+			return false
+		end
+		owner.active=true
+		owner.observer={active=true}
+		state.jobs[owner.jobId]=owner
+		_UIRequestWaitLogic:Track(owner,"LiveAuto_" .. owner.command,owner.id,{
+			visual=function()
+				owner.background=true
+				if ports.current(owner) then ports.release(owner) end
+				self:Schedule(state,owner,ports)
+			end,
+			expired=function()
+				owner.expired=true
+				if ports.current(owner) then ports.release(owner) end
+				self:Schedule(state,owner,ports)
+			end})
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Schedule(table state, table owner, table ports)
+		-- At most one metadata inquiry and one detached RAM snapshot; no mutation retry.
+		if owner==nil or state.jobs[owner.jobId]~=owner or owner.invalid then return end
+		local proof=not owner.readOnly and not owner.confirmed and not owner.rejected
+		if proof and owner.queryId~=nil then return end
+		if not proof and (not ports.current(owner) or owner.readId~=nil) then return end
+		_UIRequestWaitLogic:DeferRead(owner.observer,{current=function()
+			return state.jobs[owner.jobId]==owner and (proof or ports.current(owner))
+		end,read=function()
+			if proof then
+				owner.queryId="live-auto-proof-" .. _UtilLogic:NewGuid()
+				ports.proof(owner)
+			else
+				owner.readId="live-auto-observe-" .. _UtilLogic:NewGuid()
+				ports.read(owner)
+			end
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Finish(table state, table owner)
+		-- Completion releases only the matching job; a late reply cannot release its successor.
+		_UIRequestWaitLogic:Resolve(owner,owner.id)
+		_UIRequestWaitLogic:Close(owner.observer)
+		if state.jobs[owner.jobId]==owner then state.jobs[owner.jobId]=nil end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Confirm(table state, table owner, boolean ok, table ports)
+		-- An exact cancellation acknowledgement is sufficient; other commands read current authority.
+		if state.jobs[owner.jobId]~=owner or (owner.confirmed and not ok) then return end
+		_UIRequestWaitLogic:CancelRead(owner.observer)
+		owner.confirmed,owner.rejected=ok,not ok
+		if ok and owner.operation=="CancelAuto" then
+			local current=ports.current(owner)
+			self:Finish(state,owner)
+			if current then ports.cancelled(owner) end
+			return
+		end
+		self:Schedule(state,owner,ports)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Consume(table state, string operation, table envelope, table ports)
+		-- Preserve normal fast responses; late responses only reconcile the original job and visit.
+		if envelope==nil then return false end
+		for _,owner in pairs(state.jobs or {}) do
+			if operation=="LiveAutoState" and envelope.clientActionId==owner.readId then
+				self:Snapshot(state,owner,envelope,ports)
+				return true
+			end
+			if operation==owner.operation and envelope.clientActionId==owner.id then
+				if owner.background or owner.expired or not ports.current(owner) then
+					if envelope.ok then self:Confirm(state,owner,true,ports)
+					elseif not _AutoRequestRecoveryLogic:Uncertain(envelope.code) then self:Confirm(state,owner,false,ports) end
+					return true
+				end
+				if not envelope.ok and _AutoRequestRecoveryLogic:Uncertain(envelope.code) then
+					owner.background=true
+					ports.release(owner)
+					self:Schedule(state,owner,ports)
+					return true
+				end
+				if not envelope.ok then
+					owner.background=true
+					ports.release(owner)
+					self:Confirm(state,owner,false,ports)
+					return true
+				end
+				self:Finish(state,owner)
+				return false
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Snapshot(table state, table owner, table envelope, table ports)
+		-- Unknown/missing/malformed state never becomes an empty run or a fabricated successful claim.
+		if not ports.current(owner) then return end
+		if not envelope.ok then
+			ports.release(owner)
+			owner.invalid=true
+			return
+		end
+		local result=ports.decode(envelope.payloadJson)
+		if result==nil or result.run==nil or result.run.runId~=owner.jobId then
+			owner.invalid=true
+			ports.release(owner)
+			return
+		end
+		if not owner.readOnly and not owner.confirmed and not owner.rejected then return end
+		self:Finish(state,owner)
+		ports.apply(owner,result,envelope.payloadJson)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Observed(table state, table event, table ports)
+		-- Metadata has no reward payload and must match query, operation and original action ID.
+		for _,owner in pairs(state.jobs or {}) do
+			if owner.id==event.requestId and owner.operation==event.operation and owner.queryId==event.queryId and event.known then
+				self:Confirm(state,owner,event.ok,ports)
+				return
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AccountProof(table state, string requestId, string operation, table ports)
+		-- Account commit completion permits a state observation, never a new command or inferred receipt.
+		local rpc={ManualCommand="RequestManualCommand",ClaimAuto="RequestClaimAutoExploration",CancelAuto="RequestCancelAutoExploration"}
+		for _,owner in pairs(state.jobs or {}) do
+			if owner.id==requestId and rpc[owner.operation]==operation then self:Confirm(state,owner,true,ports);return end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Leave(table state, boolean ended)
+		-- Navigation retires display callbacks; client teardown also retires metadata observers.
+		for _,owner in pairs(state.jobs or {}) do
+			owner.background=true
+			_UIRequestWaitLogic:Close(owner)
+			if ended then _UIRequestWaitLogic:Close(owner.observer) end
+		end
+		if ended then state.jobs={} end
+	end
+end

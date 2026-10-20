@@ -137,7 +137,8 @@ class LiveAutoPacingTests(unittest.TestCase):
         ''')
 
     def test_client_uses_remaining_delay_and_does_not_rearm_npc_or_load(self):
-        self.h.load_class('LiveAutoExplorationUILogic', {'HandleResult', 'Install', 'GetContext'})
+        self.h.load_class('LiveAutoExplorationUILogic', {'HandleResult', 'Install', 'GetContext','RecoveryState','RecoveryPorts'})
+        self.h.load_class('LiveAutoRequestRecoveryLogic')
         self.h.lua.execute('''
             live=_LiveAutoExplorationUILogic;live.JobId='job'
             local request='request';local phase='COMMAND:AUTO_STEP'

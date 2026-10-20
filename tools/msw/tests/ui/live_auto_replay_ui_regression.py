@@ -13,27 +13,33 @@ class LiveReplayUIRegression(unittest.TestCase):
         self.h.load_class('SupportInquiryPolicyLogic')
         self.h.load_class('SupportDiagnosticLogic')
         self.h.load_class('LiveAutoExplorationUILogic')
+        for name in ('UIRequestWaitLogic','AutoRequestRecoveryLogic','LiveAutoRequestRecoveryLogic'):self.h.load_class(name)
         self.h.load_class('MasterDataValueLogic')
         self.h.load_class('ManualExplorationMapViewPolicyLogic', {'CaptureBossObservation'})
         self.lua.execute('''
             live=_LiveAutoExplorationUILogic
             live._T={};live.JobId='job';live.PlayingBattleId='job:1'
+            _UIRequestWaitLogic:RegisterPolicyPort({enabled=function()return true end})
+            proofs={};observations={}
+            _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,b,op,id,q)table.insert(proofs,{op=op,id=id,q=q})end}
             live.DeferredAcknowledgement='';live.StepPaused=false
             live.DeferredTakeover=false;live.RecoveryAttempts=0;live.RecoveryAt=0
             live.RenderControls=function()end
             _HiddenBossAltarPresenterLogic={Hide=function()end}
             -- Run-end presentation port (2026-10-18): plain endings route at once.
             runEnds={}
-            _SupplyBlackoutOverlayLogic={PresentRunEnd=function(_,action,payload,hooks)
+            _SupplyBlackoutOverlayLogic={CancelEscapeWait=function()end,CancelPredictedBlackout=function()end,PresentRunEnd=function(_,action,payload,hooks)
                 table.insert(runEnds,{action=action,payload=payload,hooks=hooks});return false end}
             requests={};routes={};completions={}
             _UtilLogic.ElapsedSeconds=10
             _GameRequestBridgeExplorationLogic={RequestManualCommand=function(_,bridge,job,command,arg,version,id)
-                table.insert(requests,{command=command,arg=arg,id=id}) end}
+                table.insert(requests,{command=command,arg=arg,id=id}) end,
+                RequestObserveLiveAuto=function(_,b,s,j,id)table.insert(observations,{job=j,id=id})end}
             _UIScreenStateLogic={CurrentScreen='MANUAL_DUNGEON',Navigate=function(_,action,payload)
                 table.insert(routes,{action=action,payload=payload}) end}
             _IllustratedLoadingLogic={Complete=function(_,mode,ticket,action,payload)
                 table.insert(completions,{action=action,payload=payload});return true end}
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
             _ManualExplorationRequestViewPolicyLogic={FormatAutoRequestError=function(_,code)return code end}
             _UIPresentationEventBusLogic={DecodeObject=function(_,raw)return _HttpService:JSONDecode(raw) end}
             -- Shared presentation ports (2026-10-16): manual battle intro, pressed-choice motion, motion-tick timers.
@@ -49,17 +55,21 @@ class LiveReplayUIRegression(unittest.TestCase):
                 if not monsterChoiceAvailable then return false end
                 monsterChoices=monsterChoices+1;return true end}
             -- The real motion timer fires between polls; run every live tick before each poll.
+            local previousPollAt=10
             local poll=live.Poll
             live.Poll=function(self,key)
+                local delta=math.max(0,_UtilLogic.ElapsedSeconds-previousPollAt);previousPollAt=_UtilLogic.ElapsedSeconds
+                _UIRequestWaitLogic:Advance(delta);self:RecoveryState();_LiveAutoRequestRecoveryLogic:OnUpdate(delta)
                 for _,fn in ipairs(motionTimers) do if fn then fn() end end
                 return poll(self,key)
             end
-            view={RequestPhase='COMMAND:AUTO_TAKEOVER',RequestTimeoutSeconds=12,ScreenRoot={Enable=false},
+            view={SessionActive=true,RequestPhase='COMMAND:AUTO_TAKEOVER',RequestTimeoutSeconds=12,ScreenRoot={Enable=false},
                 Run={runId='job',version=3,pendingBattleId='job:1'},GetBridge=function()return {} end,
                 StatusText={Text=''},PendingRequestId='request',RequestDeadline=20,
                 Render=function()end}
             -- Install the explicit-closure context so LiveAuto methods read the fake view through it.
             live:Install('default', {
+                GetLoadingTicket=function()return ''end,SetLoadingTicket=function()end,
                 GetRequestPhase=function() return view.RequestPhase end,
                 SetRequestPhase=function(value) view.RequestPhase=value end,
                 GetRequestTimeoutSeconds=function() return view.RequestTimeoutSeconds end,
@@ -78,7 +88,7 @@ class LiveReplayUIRegression(unittest.TestCase):
                 GetMapWindow=function() return view.MapWindow end,
                 ScreenRoot=view.ScreenRoot, StatusText=view.StatusText,
                 Render=function() view:Render() end,
-                ClearPollTimer=function() end,
+                ClearPollTimer=function() end,ClearPresentationTimers=function()end,
                 SetRunInteractionEnabled=function() end,
                 SetIsShowingEventResult=function()end,
                 SetPendingEventRewardSummary=function()end,
@@ -110,41 +120,38 @@ class LiveReplayUIRegression(unittest.TestCase):
     def test_exit_after_lost_step_expires_old_owner_and_sends_cancel_once(self):
         self.prepare_exit_hold()
         self.lua.execute('''
+            live:TrackLiveRequest('default','ManualCommand','AUTO_STEP')
             live:RequestExit('default');live:Poll('default');assert(#requests==0)
             _UtilLogic.ElapsedSeconds=12;live:Poll('default')
-            assert(#requests==1 and requests[1].command=='AUTO_EXIT')
-            local exitId=view.PendingRequestId
-            assert(exitId~='old-step' and view.RequestPhase=='COMMAND:AUTO_EXIT')
-            assert(not live:HandleResult('default','ManualCommand',{ok=true,clientActionId='old-step'}))
-            _UtilLogic.ElapsedSeconds=13;live:Poll('default')
-            assert(#requests==1 and view.PendingRequestId==exitId)
-            assert(live:HandleResult('default','CancelAuto',{ok=false,code='REFUSED',clientActionId=exitId}))
-            live:Poll('default');_UtilLogic.ElapsedSeconds=14;live:Poll('default')
-            assert(not live:IsPresentationHeld() and requests[2].command=='AUTO_LOAD')
+            assert(#requests==0 and view.RequestPhase=='RECOVERING' and live.StepPaused)
+            assert(live:RecoveryState().jobs.job.id=='old-step')
+            _UtilLogic.ElapsedSeconds=14;live:Poll('default');assert(#proofs==1 and #requests==0)
+            -- Timeout is not evidence that cancellation is safe to send.
+            live:RequestExit('default');live:RequestTakeover('default');assert(#requests==0)
         ''')
 
     def test_lost_exit_reply_releases_hold_and_reloads_before_any_step(self):
         self.prepare_exit_hold()
         self.lua.execute('''
             view.RequestPhase='IDLE';view.PendingRequestId='';view.RequestDeadline=0
-            live:RequestExit('default');live:Poll('default')
-            local exitId=view.PendingRequestId
-            _UtilLogic.ElapsedSeconds=22;live:Poll('default')
+            live:RequestExit('default');local id=view.PendingRequestId
+            _UtilLogic.ElapsedSeconds=12;live:Poll('default')
             assert(not live:IsPresentationHeld() and live.StepPaused and view.PendingRequestId=='')
-            assert(not live:HandleResult('default','CancelAuto',{ok=true,clientActionId=exitId}))
-            _UtilLogic.ElapsedSeconds=24;live:Poll('default')
-            assert(#requests==2 and requests[2].command=='AUTO_LOAD')
+            _UtilLogic.ElapsedSeconds=14;live:Poll('default')
+            assert(#requests==1 and #proofs==1 and #observations==0)
+            assert(live:HandleResult('default','CancelAuto',{ok=true,clientActionId=id}))
+            assert(#routes==1 and routes[1].action=='OPEN_PRODUCT_HOME' and #requests==1)
         ''')
 
     def test_confirmation_pauses_presentation_but_not_transport_deadline(self):
         self.prepare_exit_hold()
         self.lua.execute('''
+            live:TrackLiveRequest('default','ManualCommand','AUTO_STEP')
             view.confirmOpen=true;live:Poll('default')
             _UtilLogic.ElapsedSeconds=12;live:Poll('default')
-            assert(view.RequestPhase=='IDLE' and live.StepPaused and #requests==0)
-            _UtilLogic.ElapsedSeconds=100;live:Poll('default');assert(#requests==0)
-            view.confirmOpen=false;live:Poll('default')
-            assert(#requests==1 and requests[1].command=='AUTO_LOAD')
+            assert(view.RequestPhase=='RECOVERING' and live.StepPaused and #requests==0)
+            _UtilLogic.ElapsedSeconds=100;live:Poll('default');assert(#requests==0 and #proofs==1)
+            view.confirmOpen=false;live:Poll('default');assert(#requests==0)
         ''')
 
     def test_exit_timeout_discards_held_step_until_authority_reload_succeeds(self):
@@ -154,36 +161,26 @@ class LiveReplayUIRegression(unittest.TestCase):
             view.confirmOpen=true;live:Poll('default')
             assert(reply(true,'OK',{liveAuto=true,run={runId='job',version=4,pendingBattleId=''}}))
             assert(live._T.heldResult~=nil and view.Run.version==3)
-            view.confirmOpen=false;live:RequestExit('default')
-            local exitId=view.PendingRequestId
-            _UtilLogic.ElapsedSeconds=22;live:Poll('default')
-            assert(live.StepPaused and live.RecoveryAt==24 and live._T.heldResult==nil)
-            assert(view.Run.version==3 and #requests==1)
-            assert(not live:HandleResult('default','CancelAuto',{ok=true,clientActionId=exitId}))
-            _UtilLogic.ElapsedSeconds=24;live:Poll('default')
-            assert(#requests==2 and requests[2].command=='AUTO_LOAD')
-            assert(reply(true,'OK',{liveAuto=true,run={runId='job',version=5,pendingBattleId=''}}))
-            assert(not live.StepPaused and view.Run.version==5)
-            _UtilLogic.ElapsedSeconds=26;live:Poll('default')
-            assert(#requests==3 and requests[3].command=='AUTO_STEP')
+            view.confirmOpen=false;live:RequestExit('default');local id=view.PendingRequestId
+            _UtilLogic.ElapsedSeconds=12;live:Poll('default')
+            assert(live.StepPaused and live._T.heldResult==nil and view.Run.version==3 and #requests==1)
+            _UtilLogic.ElapsedSeconds=14;live:Poll('default')
+            assert(#proofs==1 and #observations==0)
+            assert(live:HandleResult('default','CancelAuto',{ok=true,clientActionId=id}))
+            assert(live.JobId=='' and #requests==1 and #routes==1)
         ''')
 
     def test_exit_timeout_discards_deferred_node_result_before_reload(self):
         self.prepare_exit_hold()
-        self.prepare_node_presentation()
         self.lua.execute('''
-            view.Run.pendingBattleId=''
-            assert(live:ApplyLiveResult('default','COMMAND:AUTO_STEP',nodeResult('N01',1)))
-            assert(live.DeferredNodeResult~=nil and #shown==1)
-            live:RequestExit('default');live:Poll('default')
-            _UtilLogic.ElapsedSeconds=22;live:Poll('default')
+            view.RequestPhase='IDLE'
+            live.DeferredNodeResult={run={runId='job'}};live.PresentationPhase='EVENT'
+            live:RequestExit('default')
+            _UtilLogic.ElapsedSeconds=12;live:Poll('default')
             assert(live.StepPaused and live.DeferredNodeResult==nil and live.PresentationPhase=='')
-            assert(not live:GetContext('default').EventRoot.Enable and #shown==1)
-            _UtilLogic.ElapsedSeconds=24;live:Poll('default')
-            assert(#requests==2 and requests[2].command=='AUTO_LOAD' and #shown==1)
-            assert(reply(false,'JOB_NOT_FOUND'))
-            _UtilLogic.ElapsedSeconds=28;live:Poll('default')
-            assert(live.StepPaused and requests[3].command=='AUTO_LOAD')
+            _UtilLogic.ElapsedSeconds=14;live:Poll('default')
+            assert(#requests==1 and #proofs==1 and #observations==0)
+            _UtilLogic.ElapsedSeconds=100;live:Poll('default');assert(#requests==1)
         ''')
 
     def test_rejected_exit_still_applies_the_held_step(self):
@@ -193,26 +190,26 @@ class LiveReplayUIRegression(unittest.TestCase):
             view.confirmOpen=true;live:Poll('default')
             assert(reply(true,'OK',{liveAuto=true,run={runId='job',version=4,pendingBattleId=''}}))
             view.confirmOpen=false;live:RequestExit('default')
-            assert(live:HandleResult('default','CancelAuto',{ok=false,code='REFUSED',
-                clientActionId=view.PendingRequestId}))
-            live:Poll('default')
-            assert(view.Run.version==4 and not live.StepPaused and live._T.heldResult==nil)
+            assert(live:HandleResult('default','CancelAuto',{ok=false,code='REFUSED',clientActionId=view.PendingRequestId}))
+            assert(live._T.heldResult==nil and live.StepPaused and view.Run.version==3)
             _UtilLogic.ElapsedSeconds=12;live:Poll('default')
-            assert(#requests==2 and requests[2].command=='AUTO_STEP')
+            assert(#observations==1 and #requests==1)
+            live:HandleResult('default','LiveAutoState',{ok=true,clientActionId=observations[1].id,
+                payloadJson=_HttpService:JSONEncode({liveAuto=true,run={runId='job',version=4,pendingBattleId=''}})})
+            assert(view.Run.version==4 and not live.StepPaused and #requests==1)
         ''')
 
     def test_exit_recovery_blocks_replay_completion_and_direct_command_callbacks(self):
         self.prepare_exit_hold()
         self.lua.execute('''
             view.RequestPhase='IDLE';view.PendingRequestId='';view.RequestDeadline=0
-            live:RequestExit('default');live:Poll('default')
-            _UtilLogic.ElapsedSeconds=22;live:Poll('default')
+            live:RequestExit('default')
+            _UtilLogic.ElapsedSeconds=12;live:Poll('default')
             live.PlayingBattleId='job:1';live:Resume('default')
             live:Send('default','AUTO_STEP','');live:Send('default','AUTO_TAKEOVER','')
-            assert(#requests==1 and view.RequestPhase=='IDLE' and live.StepPaused)
+            assert(#requests==1 and view.RequestPhase=='RECOVERING' and live.StepPaused)
             assert(live.DeferredAcknowledgement=='job:1' and live.DeferredTakeover)
-            _UtilLogic.ElapsedSeconds=24;live:Poll('default')
-            assert(#requests==2 and requests[2].command=='AUTO_LOAD')
+            _UtilLogic.ElapsedSeconds=14;live:Poll('default');assert(#requests==1 and #proofs==1)
         ''')
 
     def test_request_dispatch_records_real_diagnostic_without_capture_failure(self):
@@ -308,17 +305,17 @@ class LiveReplayUIRegression(unittest.TestCase):
         ''')
 
     def test_failed_ack_reloads_then_retries_without_replaying_or_advancing(self):
+        self.prepare_exit_hold()
         self.lua.execute('''
-            live.DeferredAcknowledgement='job:1';view.RequestPhase='COMMAND:AUTO_ACK_REPLAY'
-            assert(reply(false,'SAVE_FAILED'))
-            assert(live.DeferredAcknowledgement=='job:1')
-            live:Poll('default');assert(#requests==0)
-            _UtilLogic.ElapsedSeconds=12;live:Poll('default')
-            assert(requests[1].command=='AUTO_LOAD')
-            assert(reply(true,'OK',{liveAuto=true,run={runId='job',version=3,pendingBattleId='job:1'},
-                replay={cues={{kind='END'}}}}))
-            assert(#requests==2 and requests[2].command=='AUTO_ACK_REPLAY')
-            assert(#routes==0)
+            view.RequestPhase='IDLE';live.DeferredAcknowledgement='job:1'
+            live:Send('default','AUTO_ACK_REPLAY','job:1');local id=view.PendingRequestId
+            assert(reply(false,'SAVE_FAILED'));assert(live.DeferredAcknowledgement=='job:1')
+            _UtilLogic.ElapsedSeconds=12;live:Poll('default');assert(#proofs==1 and #requests==1)
+            _LiveAutoRequestRecoveryLogic:AccountProof(live:RecoveryState(),id,'RequestManualCommand',live:RecoveryPorts())
+            _UtilLogic.ElapsedSeconds=14;live:Poll('default');assert(#observations==1 and #requests==1)
+            live:HandleResult('default','LiveAutoState',{ok=true,clientActionId=observations[1].id,
+                payloadJson=_HttpService:JSONEncode({liveAuto=true,run={runId='job',version=4,pendingBattleId=''}})})
+            assert(live.DeferredAcknowledgement=='' and #routes==0 and #requests==1)
         ''')
 
     def test_takeover_click_during_request_is_preserved(self):
@@ -332,29 +329,19 @@ class LiveReplayUIRegression(unittest.TestCase):
         ''')
 
     def test_recovery_is_bounded_and_loading_does_not_reset_failure_count(self):
+        self.prepare_exit_hold()
         self.lua.execute('''
-            for i=1,4 do
-                view.RequestPhase='COMMAND:AUTO_ACK_REPLAY';view.PendingRequestId='retry-'..i
-                assert(reply(false,'SAVE_FAILED'))
-                if i<=3 then
-                    assert(live.RecoveryAt>_UtilLogic.ElapsedSeconds)
-                    _UtilLogic.ElapsedSeconds=live.RecoveryAt;live:Poll('default')
-                    assert(requests[#requests].command=='AUTO_LOAD')
-                    live.DeferredAcknowledgement='job:1'
-                    assert(reply(true,'OK',{liveAuto=true,run={runId='job',version=3,pendingBattleId='job:1'},
-                        replay={cues={{kind='END'}}}}))
-                    assert(live.RecoveryAttempts==i)
-                end
-            end
-            local count=#requests
-            _UtilLogic.ElapsedSeconds=100;live:Poll('default')
-            assert(live.RecoveryAt==0 and #requests==count and live.StepPaused)
+            view.RequestPhase='IDLE';live:Send('default','AUTO_ACK_REPLAY','job:1')
+            assert(reply(false,'SAVE_FAILED'))
+            for i=1,20 do _UtilLogic.ElapsedSeconds=12+i*20;live:Poll('default');live:RequestTakeover('default')end
+            assert(#requests==1 and #proofs==1 and #observations==0 and live.StepPaused)
+            assert(next(_UIRequestWaitLogic.Entries)==nil)
         ''')
 
     def test_invalid_success_payload_stops_automatic_steps(self):
         self.lua.execute('''
             assert(reply(true,'OK',{wrong=true}))
-            assert(live.StepPaused and live.RecoveryAt>0)
+            assert(live.StepPaused and live:RecoveryState().jobs.job~=nil)
             live:Poll('default');assert(#requests==0)
         ''')
 
@@ -377,19 +364,8 @@ class LiveReplayUIRegression(unittest.TestCase):
             assert(plan.request.kind=='DETAIL' and state.pendingRequestId=='')
         ''')
 
-    def test_explicit_takeover_click_can_recover_after_reserved_handoff_retry_budget(self):
-        self.lua.execute('''
-            live.StepPaused=true;live.TakeoverRequested=true;live.RecoveryAttempts=4;live.RecoveryAt=0
-            live.DeferredAcknowledgement='job:1';view.RequestPhase='IDLE'
-            live:RequestTakeover('default')
-            assert(live.DeferredTakeover and live.RecoveryAttempts==0 and #requests==0)
-            _UtilLogic.ElapsedSeconds=11;live:Poll('default')
-            assert(#requests==1 and requests[1].command=='AUTO_LOAD')
-            assert(reply(true,'OK',{liveAuto=true,takeoverRequested=true,
-                run={runId='job',version=3,pendingBattleId='job:1'},replay={cues={{kind='END'}}}}))
-            assert(#requests==2 and requests[2].command=='AUTO_ACK_REPLAY')
-            assert(live.JobId=='job' and #routes==0)
-        ''')
+    def test_explicit_takeover_click_does_not_reset_uncertain_request_budget(self):
+        self.lua.execute("view.RequestPhase='IDLE';live:Send('default','AUTO_TAKEOVER','');local id=view.PendingRequestId;reply(false,'SAVE_FAILED');_UtilLogic.ElapsedSeconds=12;live:Poll('default');for i=1,20 do live:RequestTakeover('default');_UtilLogic.ElapsedSeconds=20+i*20;live:Poll('default')end;assert(#requests==1 and #proofs==1 and #observations==0 and live:RecoveryState().jobs.job.id==id)")
 
     def prepare_node_presentation(self):
         self.lua.execute('''

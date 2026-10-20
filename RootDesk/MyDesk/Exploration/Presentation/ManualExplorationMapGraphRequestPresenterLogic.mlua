@@ -32,11 +32,11 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 
 		-- Recovery consumes only late/uncertain owned results before ordinary presentation.
 		if _ManualRequestRecoveryLogic:Consume(operation,resultEnvelope) then return end
+		if _LiveAutoExplorationHandoffLogic:HandleResult(sessionKey, operation, resultEnvelope) then return end
 		-- The facade owns request identity and timeout clocks; the leaf plans only an owned result.
 		if not c.GetSessionActive() or resultEnvelope == nil then
 			return
 		end
-		if _LiveAutoExplorationHandoffLogic:HandleResult(sessionKey, operation, resultEnvelope) then return end
 		local bridge = c.GetBridge()
 		if bridge == nil then
 			return
