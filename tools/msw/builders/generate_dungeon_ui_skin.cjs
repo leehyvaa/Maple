@@ -43,6 +43,9 @@ const BINDINGS = [
   // Tactical menu (전술행동) row authored by patch_tactical_menu_ui.cjs.
   [`${MANUAL}/CommandPanel/TacticalAmbushBtn`, "BTN_SECONDARY", "TEXT_ON_SECONDARY"],
   [`${MANUAL}/CommandPanel/TacticalTraceBtn`, "BTN_SECONDARY", "TEXT_ON_SECONDARY"],
+  // 보급하기 and the map landmark toggle panel, authored by patch_manual_map_landmarks_ui.cjs.
+  [`${MANUAL}/CommandPanel/TacticalSupplyBtn`, "BTN_SECONDARY", "TEXT_ON_SECONDARY"],
+  [`${MANUAL}/MapPanel/LandmarkToggles`, "PANEL"],
   [`${MANUAL}/CommandPanel/EscapeButton`, "BTN_PRIMARY", "TEXT_ON_PRIMARY"],
   [`${MANUAL}/CommandPanel/TakeoverButton`, "BTN_SECONDARY", "TEXT_ON_SECONDARY"],
   [`${MANUAL}/CommandPanel/InventoryButton`, "BTN_SECONDARY", "TEXT_ON_SECONDARY"],

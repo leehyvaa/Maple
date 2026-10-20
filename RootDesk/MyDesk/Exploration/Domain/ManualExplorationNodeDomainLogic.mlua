@@ -25,10 +25,9 @@ script ManualExplorationNodeDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string HandlePlayerArrivalNode(table runIn, table partyIn)
-		-- Player arrival entry: MONSTER/FARMING nodes present a yes/no choice popup instead of
-		-- firing immediately; monster arrivals may require an ambush acknowledgement instead.
-		-- EVENT nodes and everything else behave as before. Cooldown/BUSY
-		-- arrivals produce no choice state at all.
+		-- Player arrival entry: a monster node ambushes behind a single acknowledgement unless the squad may
+		-- evade (then 회피/전투), ruins and rest ask yes/no, ore is mined at once (2026-10-19). EVENT nodes and
+		-- everything else behave as before. Cooldown/BUSY arrivals produce no choice state at all.
 		local nodeId = partyIn.nodeId or ""
 		local stop = self:SupportHandleNode(runIn, partyIn, "PLAYER_ARRIVAL")
 		_ManualExplorationRandomNodeSupportLogic:FinishRandomNodeHandling(runIn, partyIn, nodeId)
@@ -128,11 +127,25 @@ script ManualExplorationNodeDomainLogic extends Logic
 		local playerArrival = mode == "PLAYER_ARRIVAL"
 			and run.autoMode ~= true
 			and party.partyId == run.playerPartyId
-		local isArrivalChoice = playerArrival
+		-- Ore is always mined on arrival (2026-10-19); only the ruins (sealed chest) still ask.
+		local forcedOre = functionStatus.kind == "FARMING" and functionStatus.siteKind ~= "SEALED_CHEST"
+		local isArrivalChoice = playerArrival and not forcedOre
 			and _ManualExplorationNodeFunctionLedgerSupportLogic:IsArrivalChoiceNodeFunctionKind(functionStatus.kind)
 		if functionStatus.kind == "REST" then
-			-- Every physical arrival maintains immediately; repeated resolution of it is idempotent in ApplyRest.
-			-- Clear old saved choices/waits without consulting their legacy cooldowns.
+			-- A squad supplies at each rest node once (2026-10-19). The manual player is asked on every arrival
+			-- until it has; declining leaves 보급하기 in the tactical menu. AI squads supply on arrival.
+			if functionStatus.available ~= true then
+				_ManualExplorationNodeFunctionLedgerSupportLogic:SupportClearDeferredNodeFunction(party)
+				return functionStatus.statusCode
+			end
+			if playerArrival then
+				if party.deferredNodeFunction == true and party.deferredNodeReason == "NODE_FUNCTION_CHOICE"
+					and party.deferredNodeId == party.nodeId then return "USER_CHOICE" end
+				_ManualExplorationNodeFunctionLedgerSupportLogic:SupportSetNodeFunctionChoice(party, party.nodeId)
+				if not Environment:IsPublishedPlay() then log("DE-MANUAL NODE_FUNCTION_CHOICE_OPENED party=" .. tostring(party.partyId)
+					.. " node=" .. tostring(party.nodeId) .. " kind=REST") end
+				return "USER_CHOICE"
+			end
 			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportClearDeferredNodeFunction(party)
 			return self:SupportDispatchNodeHandler(run, party, node, encounter, nodeState)
 		end
@@ -146,15 +159,16 @@ script ManualExplorationNodeDomainLogic extends Logic
 				-- fires the function.
 				_ManualExplorationNodeFunctionLedgerSupportLogic:SupportSetNodeFunctionChoice(party, party.nodeId)
 				if functionStatus.kind == "MONSTER" then
-					local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
-					local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed,
-						"MONSTER_ARRIVAL_AMBUSH:" .. party.nodeId .. ":" .. party.partyId
-						.. ":" .. tostring(run.turn) .. ":" .. tostring(party.commandIndex or 0)) % bpFull
-					if roll < _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_ARRIVAL_AMBUSH_CHANCE_BP") then
+					-- Monsters ambush by default (2026-10-19): a forced fight behind a single 확인. A squad that
+					-- senses them first, or outruns them, may evade instead.
+					local evade = self:ResolveMonsterEvade(run, party)
+					if evade == "" then
 						party.nodeFunctionAmbush = true
-						log("DE-MANUAL MONSTER_ARRIVAL_AMBUSH party=" .. tostring(party.partyId)
-							.. " node=" .. tostring(party.nodeId))
+					else
+						party.nodeFunctionEvade = evade
 					end
+					log("DE-MANUAL MONSTER_ARRIVAL party=" .. tostring(party.partyId) .. " node=" .. tostring(party.nodeId)
+						.. " evade=" .. (evade == "" and "NONE" or evade))
 				end
 				if not Environment:IsPublishedPlay() then log("DE-MANUAL NODE_FUNCTION_CHOICE_OPENED party=" .. tostring(party.partyId)
 					.. " node=" .. tostring(party.nodeId) .. " kind=" .. tostring(functionStatus.kind)) end
@@ -189,6 +203,31 @@ script ManualExplorationNodeDomainLogic extends Logic
 			return functionStatus.statusCode
 		end
 		return self:SupportDispatchNodeHandler(run, party, node, encounter, nodeState)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveMonsterEvade(table run, table party)
+		-- Whether the manual squad may avoid a monster node's fight (2026-10-19), against an average squad of this
+		-- dungeon (ExplorationMobilityPolicyLogic.GetReferenceStat from its recommended power): "SENSE" when one
+		-- member's sense reaches MANUAL_MONSTER_EVADE_SENSE_BP of the average (the trace is found before the
+		-- ambush), else "MOBILITY" when the squad's mobility reaches MANUAL_MONSTER_EVADE_MOBILITY_BP of the
+		-- average squad's, else "" (ambushed, forced fight).
+		local dungeon = _DungeonCatalogLogic:GetDungeon(run.dungeonId or "")
+		local recommendedPower = dungeon ~= nil and (dungeon.recommendedPower or 0) or 0
+		if recommendedPower <= 0 then return "" end
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local referenceStat = _ExplorationMobilityPolicyLogic:GetReferenceStat(recommendedPower)
+		local sense = _ExplorationRunQueryLogic:GetBestSense(party)
+		if sense * bpFull >= referenceStat * _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_EVADE_SENSE_BP") then
+			return "SENSE"
+		end
+		local referenceMobility = _ExplorationMobilityPolicyLogic:GetReferenceMobility(referenceStat, run.dungeonTheme or "")
+		local mobility = party.mobility
+			or _ExplorationMobilityPolicyLogic:GetPartyMobility(party.snapshots or {}, run.dungeonTheme or "")
+		if mobility * bpFull >= referenceMobility * _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_EVADE_MOBILITY_BP") then
+			return "MOBILITY"
+		end
+		return ""
 	end
 
 	@ExecSpace("ServerOnly")

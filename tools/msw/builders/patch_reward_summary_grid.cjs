@@ -64,6 +64,7 @@ module.exports = { applyRewardSummaryGrid };
 
 if (require.main === module) {
   const b = applyRewardSummaryGrid(UIBuilder.read(FILE));
+  require("./patch_skill_stone_icons.cjs").applySkillStoneIcons(b);
   b.write(FILE, { lint: true, strict: true });
   console.log(JSON.stringify({ output: "ui/RewardSummaryUI", columns: COLUMNS, slot: SLOT, gap: GAP }));
 }

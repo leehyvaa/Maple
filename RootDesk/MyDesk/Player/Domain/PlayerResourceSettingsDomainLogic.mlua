@@ -20,15 +20,38 @@ script PlayerResourceSettingsDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SetDisplaySettings(table data, boolean reducedMotion)
-		-- Change only the owned accessibility field and retain the rest of the saved structure.
+	method table NormalizeMapLandmarks(table raw)
+		-- Map landmark toggles (2026-10-20): boss on, chest and altar off unless the player saved otherwise.
+		-- Saves made before the field existed read as these defaults.
+		local source = type(raw) == "table" and raw or {}
+		local result = {}
+		for kind, default in pairs({ BOSS = true, TREASURE = false, ALTAR = false }) do
+			if type(source[kind]) == "boolean" then result[kind] = source[kind] else result[kind] = default end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetDisplaySettings(table data, boolean reducedMotion, table mapLandmarks)
+		-- Change only the owned display fields and retain the rest of the saved structure. mapLandmarks is
+		-- optional; nil keeps the saved toggles. It lives inside displaySettings (schemaVersion 1), which older
+		-- builds already copy through untouched.
 		if data == nil or data.displaySettings == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
 		local current = data.displaySettings
-		if current.reducedMotion == reducedMotion then
+		local landmarks = mapLandmarks ~= nil and self:NormalizeMapLandmarks(mapLandmarks) or nil
+		local sameLandmarks = true
+		if landmarks ~= nil then
+			local saved = self:NormalizeMapLandmarks(current.mapLandmarks)
+			for kind, shown in pairs(landmarks) do
+				if saved[kind] ~= shown then sameLandmarks = false end
+			end
+		end
+		if current.reducedMotion == reducedMotion and sameLandmarks then
 			return { ok = true, code = "OK", mutated = false, displaySettings = current }
 		end
 		current.schemaVersion = 1
 		current.reducedMotion = reducedMotion == true
+		if not sameLandmarks then current.mapLandmarks = landmarks end
 		data.dataVersion = (data.dataVersion or 1) + 1
 		return { ok = true, code = "OK", mutated = true, displaySettings = data.displaySettings,
 			payloadJson = _HttpService:JSONEncode(data) }

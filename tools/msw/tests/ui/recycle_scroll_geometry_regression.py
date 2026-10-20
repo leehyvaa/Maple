@@ -142,7 +142,7 @@ class RecycleScrollGeometry(unittest.TestCase):
         # Playtest 2026-10-11: cards took the pointer, so the roster wheel worked only between cards, and engine
         # ScrollLayoutGroup/GridView lists never reacted to the wheel. ScrollLogic routes every notch to the list whose
         # rectangle holds the cursor (highest UIGroup, then the smallest list), UI_WHEEL_SCROLL_STEP units per notch.
-        self.h.load_class('ScrollLogic', {'ScrollAt', 'RegisterWheelRecycler'})
+        self.h.load_class('ScrollLogic', {'WheelTargetAt', 'ScrollAt', 'RegisterWheelRecycler'})
         self.h.lua.execute('''
             local s=_ScrollLogic
             s.WheelRecyclers=nil

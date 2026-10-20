@@ -196,6 +196,8 @@ script ManualExplorationUILogic extends Logic
 	property UITransformComponent AutoProgressIcon = "9a776587-0097-4ed7-8b10-f1de39aca6d2"
 	property number AutoProgressAngle = 0
 	property Entity AutoProgressMap = "d8fe8d87-6531-4a20-b8a6-5deddaf422f5"
+	-- Gap between the portrait rail's bottom and the escape card under it (PlaceEscapeUnderPartyRail).
+	property number EscapeRailGap = 24
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Shows map progress only while the automatic observer owns a visible map; rotates only the icon.
@@ -766,7 +768,8 @@ script ManualExplorationUILogic extends Logic
 				end
 			elseif manual ~= nil and party ~= nil and ((manual.currentNodeType or "") == "BOSS"
 				or (manual.currentNodeType or "") == "BOSS_GATE")
-				and manual.environment ~= nil and manual.environment.centralGateOpen == true then
+				and manual.environment ~= nil and manual.environment.centralGateOpen == true
+				and manual.environment.centralGateUsed ~= true then
 				-- The opened central gate shares the rest-port escape slot (2026-10-11).
 				self:SendCommand("USE_CENTRAL_GATE", "")
 			end
@@ -1092,9 +1095,12 @@ script ManualExplorationUILogic extends Logic
 	method void ApplyMapCamera(Vector2 focusPosition)
 		-- Slides the authored graph beneath the clipped MapPanel viewport while the party stays centered.
 		local offset = Vector2(-focusPosition.x, -focusPosition.y)
+		-- Before the landmarks, which keep their border indicators clear of the escape card.
+		self:PlaceEscapeUnderPartyRail()
 		_ManualExplorationMapPresenterLogic:ApplyTerrainCamera(focusPosition)
 		_ManualExplorationFogPresenterLogic:ApplyCamera(focusPosition)
 		_ManualExplorationBrawlPresenterLogic:ApplyCamera(offset)
+		_ManualExplorationLandmarkPresenterLogic:ApplyCamera(focusPosition)
 		_ExplorationJournalPresenterLogic:ApplyCamera(offset)
 		if not isvalid(self.CachedEdgeLayer)
 			or not isvalid(self.CachedNodeLayer)
@@ -1112,6 +1118,31 @@ script ManualExplorationUILogic extends Logic
 		end
 		if isvalid(self.PartyMarker) then
 			self.PartyMarker.UITransformComponent.anchoredPosition = Vector2(0, 0)
+		end
+	end
+	@ExecSpace("ClientOnly")
+	method void PlaceEscapeUnderPartyRail()
+		-- The escape card sits at the map's bottom-left under the portrait rail (2026-10-19; the bottom-right is left
+		-- open for landmark indicators). The rail is pinned to the screen's top-left while this window stays centred,
+		-- so the card follows the measured rail instead of its authored 1920x1080 offset. Only the rail's map layout
+		-- (PartyStatusHudUILogic.ApplyExplorationLayout, background on) is followed.
+		if not isvalid(self.EscapeButton) or not isvalid(self.EscapeButton.Entity) then return end
+		local rail = _PartyStatusHudUILogic.PlayerPartyRoot
+		local hudRoot = _PartyStatusHudUILogic.ScreenRoot
+		if not isvalid(rail) or not isvalid(hudRoot) or rail.SpriteGUIRendererComponent == nil
+			or not rail.SpriteGUIRendererComponent.Enable then return end
+		local t = rail.UITransformComponent
+		if t.AnchorsMin.x ~= 0 or t.AnchorsMax.x ~= 0 or t.AnchorsMin.y ~= 1 or t.AnchorsMax.y ~= 1 then return end
+		-- Screen-centre units; the card's parent CommandPanel is the window-sized layer centred on the screen.
+		local screen = hudRoot.UITransformComponent.RectSize
+		local railLeft = -screen.x / 2 + t.anchoredPosition.x - t.Pivot.x * t.RectSize.x
+		local railBottom = screen.y / 2 + t.anchoredPosition.y - t.Pivot.y * t.RectSize.y
+		local card = self.EscapeButton.Entity.UITransformComponent
+		local x = railLeft + card.Pivot.x * card.RectSize.x
+		local y = railBottom - self.EscapeRailGap - (1 - card.Pivot.y) * card.RectSize.y
+		if math.abs(card.anchoredPosition.x - x) > 0.5 or math.abs(card.anchoredPosition.y - y) > 0.5 then
+			card.anchoredPosition = Vector2(x, y)
+			log("[VRF] DE-MANUAL ESCAPE_UNDER_RAIL pos=" .. tostring(card.anchoredPosition) .. " screen=" .. tostring(screen))
 		end
 	end
 	@ExecSpace("ClientOnly")
@@ -1286,10 +1317,21 @@ script ManualExplorationUILogic extends Logic
 		_ManualExplorationMapPresenterLogic:ApplyContextActions(dto, self.Action1Button, self.Action2Button, self.EscapeButton, self.Action1CooldownText, self.Action2CooldownText)
 	end
 	@ExecSpace("ClientOnly")
+	method table TacticalMenuConfigs()
+		-- The authored tactical buttons beside Action2Button and the command each one sends.
+		return {
+			{ name = "TacticalSupplyBtn", label = "ui.manual.tactical_supply", cmd = "REST" },
+			{ name = "TacticalAmbushBtn", label = "ui.manual.tactical_ambush", cmd = "AMBUSH" },
+			{ name = "TacticalTraceBtn", label = "ui.manual.tactical_trace", cmd = "REMOVE_TRACE" },
+		}
+	end
+
+	@ExecSpace("ClientOnly")
 	method void EnsureTacticalMenu()
 		-- Bind once; rebinding live buttons would stack duplicate click handlers.
-		if self.TacticalEntities ~= nil and #self.TacticalEntities == 2
-			and self.TacticalBindings ~= nil and #self.TacticalBindings == 2 then
+		local configs = self:TacticalMenuConfigs()
+		if self.TacticalEntities ~= nil and #self.TacticalEntities == #configs
+			and self.TacticalBindings ~= nil and #self.TacticalBindings == #configs then
 			local allValid = true
 			for _, ent in ipairs(self.TacticalEntities) do
 				if not isvalid(ent) or not isvalid(ent.ButtonComponent) then allValid = false break end
@@ -1303,13 +1345,9 @@ script ManualExplorationUILogic extends Logic
 
 		-- The row is authored beside Action2Button (patch_tactical_menu_ui.cjs: size, icons, dungeon skin);
 		-- this only binds the labels and commands once. 야영하기 moved to Action1Button (2026-10-11).
+		-- 보급하기 (2026-10-19, patch_manual_map_landmarks_ui.cjs) shows only while a declined rest supply is on offer.
 		self.TacticalEntities = {}
 		self.TacticalBindings = {}
-		local configs = {
-				{ name = "TacticalAmbushBtn", label = "ui.manual.tactical_ambush", cmd = "AMBUSH" },
-				{ name = "TacticalTraceBtn", label = "ui.manual.tactical_trace", cmd = "REMOVE_TRACE" },
-		}
-
 		for _, cfg in ipairs(configs) do
 			local button = parent:GetChildByName(cfg.name, false)
 			if isvalid(button) then
@@ -1356,10 +1394,14 @@ script ManualExplorationUILogic extends Logic
 		self:EnsureTacticalMenu()
 		if self.TacticalEntities == nil or #self.TacticalEntities == 0 then return end
 		self.TacticalMenuOpen = not self.TacticalMenuOpen
+		local supplyOffered = self.TacticalMenuOpen and _ManualExplorationMapViewPolicyLogic:IsRestSupplyOffered(self.Manual)
 		for _, ent in ipairs(self.TacticalEntities) do
 			if isvalid(ent) then
-				ent.Enable = self.TacticalMenuOpen
+				ent.Enable = self.TacticalMenuOpen and (ent.Name ~= "TacticalSupplyBtn" or supplyOffered)
 			end
+		end
+		if self.TacticalMenuOpen then
+			log("[VRF] DE-MANUAL TACTICAL_MENU_OPEN supply=" .. tostring(supplyOffered))
 		end
 		-- The first time the menu opens, a film explains its actions (2026-10-09).
 		if self.TacticalMenuOpen then

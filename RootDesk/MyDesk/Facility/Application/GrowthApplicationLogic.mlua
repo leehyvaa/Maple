@@ -386,11 +386,11 @@ script GrowthApplicationLogic extends Logic
 		end
 		local result = _GrowthChoiceLogic:RejectSkillChoice(character, offerId, rejectedSkillId)
 		if result.ok and not result.duplicate then
-			local fragmentId = result.fragmentId or ""
-			local fragmentAmount = result.fragmentAmount or 0
-			if fragmentId ~= "" and fragmentAmount > 0 then
+			local rewardItemId = result.rewardItemId or result.fragmentId or ""
+			local masteryStoneAmount = result.masteryStoneAmount or result.fragmentAmount or 0
+			if rewardItemId ~= "" and masteryStoneAmount > 0 then
 				local grant = self:GrantPendingChoiceReward(inventory,
-					"reject-fragment:" .. clientActionId, fragmentId, fragmentAmount)
+					"reject-fragment:" .. clientActionId, rewardItemId, masteryStoneAmount) -- Persisted receipt prefix stays unchanged.
 				if not grant.ok then
 					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 					log_error("DE-APP GROWTH_SKILL_REJECT_INVENTORY_FAILED character=" .. characterId
@@ -403,7 +403,7 @@ script GrowthApplicationLogic extends Logic
 				log_error("DE-APP GROWTH_SKILL_REJECT_SAVE_FAILED character=" .. characterId)
 			else
 				log("DE-SKILL REJECT_MASTERY_GRANT character=" .. characterId
-					.. " fragmentId=" .. fragmentId .. " amount=" .. tostring(fragmentAmount))
+					.. " rewardItemId=" .. rewardItemId .. " amount=" .. tostring(masteryStoneAmount))
 			end
 		end
 		return self:Result(owner, result, result.version or data.dataVersion)

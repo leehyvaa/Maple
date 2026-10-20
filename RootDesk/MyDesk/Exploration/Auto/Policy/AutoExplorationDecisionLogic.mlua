@@ -40,19 +40,32 @@ script AutoExplorationDecisionLogic extends Logic
 		if consumed or handlerKind == "FARMING" and stage >= depletedStage then
 			return { kind = "DEPLETED", stage = stage, consumed = true }
 		end
+		-- Each squad supplies at a rest node once (2026-10-19): a rest this squad already took holds nothing
+		-- more for it, so the AI moves on to the next one instead of circling back.
+		local restSpent = party.restSupplyClaimed ~= nil and party.restSupplyClaimed[nodeId] == true
 		if knownType == "PORT" or handlerKind == "PORT" then
 			-- Each port exits one squad; once spent it only offers rest, like a REST node.
 			local used = run.environment.portsUsed ~= nil and run.environment.portsUsed[nodeId] == true
+			if used and restSpent then
+				return { kind = "DEPLETED", stage = stage, consumed = true }
+			end
 			return { kind = used and "REST" or "PORT", stage = stage, consumed = false }
 		end
 		if knownType == "BOSS"
 			or knownType == "BOSS_GATE"
 			or handlerKind == "BOSS" then
+			-- A spent gate (2026-10-19) leaves nothing there: no boss to fight and no exit.
+			if run.environment.centralGateOpen == true and run.environment.centralGateUsed == true then
+				return { kind = "DEPLETED", stage = stage, consumed = true }
+			end
 			return { kind = run.environment.centralGateOpen == true and "CENTRAL_GATE" or "BOSS",
 				stage = stage,
 				consumed = false }
 		end
 		if knownType == "REST" or handlerKind == "REST" then
+			if restSpent then
+				return { kind = "DEPLETED", stage = stage, consumed = true }
+			end
 			return { kind = "REST", stage = stage, consumed = false }
 		end
 		if handlerKind == "TREASURE" or knownType == "TREASURE" then
@@ -206,7 +219,9 @@ script AutoExplorationDecisionLogic extends Logic
 		local portUsable = kind == "PORT" and self:IsPortOpened(run)
 		local value = 0
 		local defaultHp = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_HP_PERCENT")
-		if kind == "REST" or kind == "PORT" and not portUsable then
+		-- A rest node this squad already supplied at gives nothing on the next arrival (one supply per squad).
+		local restSpent = party.restSupplyClaimed ~= nil and party.restSupplyClaimed[nodeId] == true
+		if (kind == "REST" or kind == "PORT" and not portUsable) and not restSpent then
 			local hpDeficit = math.max(0,
 				_AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_HP_TARGET")
 					- (party.averageMemberHpPercent or party.hpPercent or defaultHp))
@@ -452,7 +467,7 @@ script AutoExplorationDecisionLogic extends Logic
 		local portOpened = self:IsPortOpened(run)
 		if authored ~= nil and evaluation.kind == "PORT" and portOpened then
 			escapeTicks = 0
-		elseif evaluation.kind == "CENTRAL_GATE" and run.environment.centralGateOpen == true then
+		elseif evaluation.kind == "CENTRAL_GATE" and (run.environment.centralGateOpen == true and run.environment.centralGateUsed ~= true) then
 			escapeTicks = 0
 		elseif run.cachedEscapeIndex ~= nil then
 			local indexed = run.cachedEscapeIndex.eta[nodeId]
@@ -612,7 +627,7 @@ script AutoExplorationDecisionLogic extends Logic
 			return camp
 		end
 		-- Retreat before exhaustion: every strategy walks to the nearest known port while the supply left
-		-- on arrival still covers the margin, then rests there (REST once, WAIT costs no supply) until the
+		-- on arrival still covers the margin, then rests there (REST once; each WAIT costs a little supply) until the
 		-- port opens. Without this, strategies spend supply until the exhaustion rout above.
 		local retreatMargin = _AutoExplorationPolicyCatalogLogic:GetInteger("SUPPLY_RETREAT_MARGIN")
 		local retreatHp = _AutoExplorationPolicyCatalogLogic:GetInteger("SUPPLY_RETREAT_HP_PERCENT")
@@ -684,7 +699,7 @@ script AutoExplorationDecisionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetCampRecoveryDecision(table run, table party)
-		-- Camp in place like a player between fights: WAIT heals every member without supply or ambush.
+		-- Camp in place like a player between fights: WAIT heals every member for a small supply cost, without ambush.
 		-- Starts below the strategy's threshold, keeps waiting to the target, and stops if HP stops rising.
 		local plan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(party.strategyPlan)
 		local state = party.autoStrategyState
@@ -702,7 +717,10 @@ script AutoExplorationDecisionLogic extends Logic
 			or _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_HP_PERCENT")
 		local camping = state.camping == true
 		local stalled = camping and hp <= (state.campLastHp or -1)
-		if startHp <= 0 or targetHp <= 0 or hp >= targetHp or (not camping and hp >= startHp) or stalled
+		-- Each camp turn spends supply (2026-10-20): stop before paying it would dip into the retreat reserve.
+		local unaffordable = (party.supply or 0) - _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TACTICAL_ACTION_SUPPLY_COST")
+			< math.max(0, _AutoExplorationPolicyCatalogLogic:GetInteger("SUPPLY_RETREAT_MARGIN"))
+		if startHp <= 0 or targetHp <= 0 or hp >= targetHp or (not camping and hp >= startHp) or stalled or unaffordable
 			or _AutoExplorationPathfindingLogic:GetRemainingClosureTicks(run)
 				<= _AutoExplorationPolicyCatalogLogic:GetInteger("CAMP_CLOSURE_MARGIN_TICKS") then
 			state.camping = false
@@ -1529,7 +1547,7 @@ script AutoExplorationDecisionLogic extends Logic
 		local bestCost = 0
 		for nodeId, nodeType in pairs(party.discoveredNodeTypes or {}) do
 			if nodeId ~= "schemaVersion" and nodeId ~= party.nodeId and party.visited ~= nil
-				and party.visited[nodeId] == true and self:IsRevisitKind(run, plan, nodeType) then
+				and party.visited[nodeId] == true and self:IsRevisitKind(run, plan, nodeType, nodeId) then
 				local ready = false
 				if adjacent[nodeId] == true then
 					ready = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, nodeId).available == true
@@ -1554,15 +1572,22 @@ script AutoExplorationDecisionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean IsRevisitKind(table run, table plan, string nodeType)
-		-- Remembered node kinds worth walking back to: RANDOM seats on the folded layout, otherwise the
-		-- persona's own node kinds.
-		if _ExplorationRunQueryLogic:HasRandomNodes(run) then
-			return nodeType == "RANDOM"
-		end
+	method boolean IsRevisitKind(table run, table plan, string nodeType, string nodeId)
+		-- Remembered node kinds worth walking back to: the persona's own node kinds, plus RANDOM seats on a
+		-- folded layout. Folded layouts keep explicit monster and ore seats since v5 (2026-10-19); their ruins
+		-- stay out, as on the all-RANDOM v4 layout.
 		local strategyId = plan ~= nil and (plan.strategyId or "") or ""
 		local monster = nodeType == "MONSTER" or nodeType == "ELITE"
 		local farm = nodeType == "FARMING" or nodeType == "RESOURCE" or nodeType == "TRAP"
+		if _ExplorationRunQueryLogic:HasRandomNodes(run) then
+			if nodeType == "RANDOM" then return true end
+			local node = nodeType == "FARMING" and _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId) or nil
+			farm = nodeType == "FARMING" and node ~= nil
+				and (_ExplorationRunQueryLogic:GetResourceSiteKind(run, node) or "NONE") ~= "SEALED_CHEST"
+			if strategyId == "MONSTER_HUNT" then return monster end
+			if strategyId == "TREASURE" then return farm end
+			return monster or farm
+		end
 		if strategyId == "MONSTER_HUNT" then
 			return monster
 		end
@@ -1730,7 +1755,9 @@ script AutoExplorationDecisionLogic extends Logic
 			head += 1
 			if safeNode(nodeId) then
 				if safeFallback == "" then safeFallback = nodeId end
-				if discovered[nodeId] == "REST" or discovered[nodeId] == "PORT" then
+				-- A rest this squad already supplied at is only a safe spot now (one supply per squad, 2026-10-19).
+				if (discovered[nodeId] == "REST" or discovered[nodeId] == "PORT")
+					and not (party.restSupplyClaimed ~= nil and party.restSupplyClaimed[nodeId] == true) then
 					restTarget = nodeId break
 				end
 			end

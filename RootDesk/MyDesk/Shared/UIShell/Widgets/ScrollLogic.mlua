@@ -108,9 +108,8 @@ script ScrollLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string ScrollAt(Vector2 screenPoint, number delta)
-		-- Scrolls the topmost scrollable list under the point; returns its path ("" when none takes the wheel).
-		if delta == 0 then return "" end
+	method Entity WheelTargetAt(Vector2 screenPoint)
+		-- The topmost scrollable list under the point, or nil; other wheel users (map zoom) yield to it.
 		if self.WheelNatives == nil then self.WheelNatives = self:CollectWheelNatives() end
 		---@type Entity
 		local best = nil
@@ -136,6 +135,14 @@ script ScrollLogic extends Logic
 			-- A list driven by RecycleScrollView is routed through the recycler, never twice.
 			consider(entity, function(e) return e.RecycleScrollView == nil and self:NativeOverflow(e) > 0 end)
 		end
+		return best
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ScrollAt(Vector2 screenPoint, number delta)
+		-- Scrolls the topmost scrollable list under the point; returns its path ("" when none takes the wheel).
+		if delta == 0 then return "" end
+		local best = self:WheelTargetAt(screenPoint)
 		if best == nil then return "" end
 		local step = _UIPresentationRuleCatalogLogic:GetNumber("UI_WHEEL_SCROLL_STEP")
 		local recycler = best.RecycleScrollView

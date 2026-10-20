@@ -569,9 +569,16 @@ script ManualProgressionCargoSupportLogic extends Logic
 			if appended ~= true then return { ok = false, code = "PENDING_SKILL_STONE_REWARD_GENERATION_FAILED" } end
 		end
 		for index = 1, math.max(0, party.pendingEventSkillStoneRewards or 0) do
+			-- Exact normal-monster-grade promises from event choices and newly opened treasure chests.
 			local appended = _SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
 				retainedBp = basisPoints, salt = sourceKey .. ":event-skill:" .. tostring(index), isBossDrop = false,
 				gradeSource = "DUNGEON_NORMAL_MONSTER" })
+			if appended ~= true then return { ok = false, code = "PENDING_SKILL_STONE_REWARD_GENERATION_FAILED" } end
+		end
+		for index = 1, math.max(0, party.pendingTreasureBonusSkillStoneRewards or 0) do
+			local appended = _SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
+				retainedBp = basisPoints, salt = sourceKey .. ":treasure-bonus:" .. tostring(index),
+				gradeSource = "DUNGEON_NORMAL_MONSTER_UPGRADE" })
 			if appended ~= true then return { ok = false, code = "PENDING_SKILL_STONE_REWARD_GENERATION_FAILED" } end
 		end
 		local equipment = self:AppendPendingEventEquipment(items, run, party, grade, basisPoints, sourceKey)
@@ -593,6 +600,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 		if not storedOk then return { ok = false, code = "PENDING_REWARD_STORAGE_FAILED" } end
 		if not stored.ok then return stored end
 		party.pendingSkillStoneRewards = 0; party.pendingEventSkillStoneRewards = 0
+		party.pendingTreasureBonusSkillStoneRewards = nil
 		party.pendingEquipmentRewardRolls = 0; party.keepHighestEquipmentRoll = false
 		party.pendingBestEquipmentRolls = nil
 		return stored

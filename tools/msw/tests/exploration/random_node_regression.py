@@ -40,7 +40,15 @@ def server_harness():
         query.GetBossNodeId=function() return 'BOSS' end
         query.AreAdjacentForRun=function() return true end
         query.IsAvailableMove=function() return true end
-        _ManualExplorationActivityDomainLogic = {ResolveObstacleGate=function() return {ok=true,stop=''} end}
+        -- Monster evasion (2026-10-19) against a fixed average squad: stat 10, mobility 10. Squads default to
+        -- sense 0 and mobility 10, so a monster arrival is a forced ambush unless a test raises one of them.
+        query.GetBestSense=function(_,p) return p.testSense or 0 end
+        _DungeonCatalogLogic = {GetDungeon=function() return {recommendedPower=1900} end}
+        _ExplorationMobilityPolicyLogic = {GetReferenceStat=function() return 10 end,
+            GetReferenceMobility=function() return 10 end, GetPartyMobility=function() return 10 end}
+        _ManualExplorationActivityDomainLogic = {ResolveObstacleGate=function() return {ok=true,stop=''} end,
+            -- Ore is mined on arrival (2026-10-19): the activity opens without a choice.
+            CreateFarmingActivity=function(_,r,p,node) return {kind='FARMING',nodeId=node.nodeId} end}
         _DungeonEventLogic = {CreateActivity=function(_,r,p,nodeId) return {kind='EVENT',nodeId=nodeId,eventId='evt'} end}
         _ManualExplorationRunDomainLogic = {EnsureGraphSchema=function() return true end,
             PrepareActionGauge=function() error('validation fixtures never consume an action') end}
@@ -98,12 +106,21 @@ class RandomNodeArrivalTests(unittest.TestCase):
                 r.frozenNodeLayout.N1={nodeId='N1',nodeType='PORT',encounterId='rest'}
                 local p=r.parties.P;p.supply=1;p.restNodeCooldowns={N1={readyTick=99999}}
                 local before=rests
-                assert(arrive(r)=='USER_CHOICE' and rests==before+1 and p.supply==100)
-                assert(p.restNodeCooldowns.N1.readyTick==99999 and status(r).remainingTicks==0)
-                p.supply=40;p.deferredNodeFunction=true;p.deferredNodeId='N1';p.deferredNodeReason='ARRIVAL_WINDOW'
-                assert(arrive(r)=='USER_CHOICE' and rests==before+1 and p.supply==40)
-                assert(not p.deferredNodeFunction,'resolved arrival kept an automatic squad waiting')
-                assert(arrive(r,'Q')=='USER_CHOICE' and rests==before+2,'rest cooldown leaked to another squad')
+                if automatic then
+                    assert(arrive(r)=='USER_CHOICE' and rests==before+1 and p.supply==100)
+                    assert(p.restNodeCooldowns.N1.readyTick==99999 and status(r).remainingTicks==0)
+                    p.supply=40;p.deferredNodeFunction=true;p.deferredNodeId='N1';p.deferredNodeReason='ARRIVAL_WINDOW'
+                    -- Supplied once at this node: the next arrival reports the spent node instead of supplying again.
+                    assert(arrive(r)=='NODE_CONSUMED' and rests==before+1 and p.supply==40)
+                    assert(not p.deferredNodeFunction,'resolved arrival kept an automatic squad waiting')
+                else
+                    -- The manual player is asked first (2026-10-19); the legacy cooldown still does not block it.
+                    assert(arrive(r)=='USER_CHOICE' and rests==before and p.supply==1)
+                    assert(p.deferredNodeFunction==true and p.deferredNodeReason=='NODE_FUNCTION_CHOICE' and p.deferredNodeId=='N1')
+                    assert(p.restNodeCooldowns.N1.readyTick==99999 and status(r).remainingTicks==0 and status(r).available==true)
+                    assert(arrive(r)=='USER_CHOICE' and rests==before,'a repeated arrival must keep the open choice')
+                end
+                assert(arrive(r,'Q')=='USER_CHOICE' and rests==before+(automatic and 2 or 1),'rest cooldown leaked to another squad')
             end
         ''')
 
@@ -149,8 +166,12 @@ class RandomNodeArrivalTests(unittest.TestCase):
                     -- Events fire at once; the open activity keeps the drawn role readable.
                     assert(stop=='EVENT_PRESENTATION' and r.parties.P.pendingActivity.nodeId=='N1')
                     assert(_ExplorationRunQueryLogic:GetNodeForRun(r,'N1').nodeType=='EVENT')
+                elseif drawn=='FARMING' then
+                    -- Ore is mined at once (2026-10-19): the open activity keeps the drawn role readable.
+                    assert(stop=='MINIGAME' and r.parties.P.pendingActivity.kind=='FARMING' and status(r).kind=='FARMING')
                 else
-                    assert(stop=='USER_CHOICE' and status(r).kind==expected[roll+1])
+                    -- A drawn monster ambushes behind a single 확인 (no evasion at the default stats).
+                    assert(stop=='USER_CHOICE' and status(r).kind==expected[roll+1] and r.parties.P.nodeFunctionAmbush==true)
                 end
                 assert(_ExplorationRunQueryLogic:GetDiscoveryNodeType(r,'N1')=='RANDOM')
             end
@@ -168,7 +189,9 @@ class RandomNodeArrivalTests(unittest.TestCase):
         h = server_harness()
         h.lua.execute('''
             local r=newRun();randomRoll=0
-            assert(arrive(r)=='USER_CHOICE')
+            -- A forced ambush refuses 회피; a squad that senses the monster first may evade (2026-10-19).
+            r.parties.P.testSense=18
+            assert(arrive(r)=='USER_CHOICE' and r.parties.P.nodeFunctionEvade=='SENSE' and r.parties.P.nodeFunctionAmbush==nil)
             local skipped=command(r,'NODE_FUNCTION_CHOICE','SKIP')
             assert(skipped.ok, tostring(skipped.code))
             local p=r.parties.P
@@ -184,11 +207,19 @@ class RandomNodeArrivalTests(unittest.TestCase):
             r.elapsedTicks=30+monsterCooldown
             rejected=command(r,'USE_NODE')
             assert(not rejected.ok and rejected.code=='RANDOM_NODE_ARRIVAL_ONLY', tostring(rejected.code))
+            assert(p.nodeFunctionEvade==nil,'the evade marker outlived its choice')
+            -- A saved ore choice from before 2026-10-19 still answers 아니오 and spends the seat the same way.
             p.commandIndex=9;randomRoll=3
-            assert(arrive(r)=='USER_CHOICE' and #randomKeys==draws+1)
-            assert(r.randomNodeReveals.N1.kind=='FARMING' and status(r).kind=='FARMING')
+            r.randomNodeReveals={schemaVersion=1,N1={schemaVersion=1,partyId='P',kind='FARMING',encounterId='ore',
+                resourceSiteKind='ORE',resolving=false}}
+            p.deferredNodeFunction=true;p.deferredNodeId='N1';p.deferredNodeReason='NODE_FUNCTION_CHOICE'
+            assert(status(r).kind=='FARMING')
             assert(command(r,'NODE_FUNCTION_CHOICE','SKIP').ok)
             assert(r.nodeStates.N1.cooldownReadyTick==30+monsterCooldown+oreCooldown)
+            -- Ready again, a fresh arrival that draws ore starts mining without asking.
+            r.elapsedTicks=30+monsterCooldown+oreCooldown;p.commandIndex=11
+            local mined=arrive(r)
+            assert(mined=='MINIGAME' and #randomKeys==draws+1 and r.parties.P.pendingActivity.kind=='FARMING', mined)
         ''')
 
     def test_accepted_monster_draw_fires_the_ordinary_hunt(self):
@@ -224,12 +255,13 @@ class RandomNodeArrivalTests(unittest.TestCase):
     def test_saved_open_choice_survives_json_and_does_not_redraw(self):
         h = server_harness()
         h.lua.execute('''
-            local r=newRun();randomRoll=3
-            assert(arrive(r)=='USER_CHOICE')
+            local r=newRun();randomRoll=0;r.parties.P.mobility=15
+            -- Mobility evasion (15 against the average squad's 10): the open 회피/전투 choice is saved.
+            assert(arrive(r)=='USER_CHOICE' and r.parties.P.nodeFunctionEvade=='MOBILITY')
             r=_HttpService:JSONDecode(_HttpService:JSONEncode(r))
-            randomRoll=0
-            assert(arrive(r)=='USER_CHOICE' and #randomKeys==1)
-            assert(r.randomNodeReveals.N1.kind=='FARMING' and status(r).kind=='FARMING')
+            randomRoll=3
+            assert(arrive(r)=='USER_CHOICE' and #randomKeys==1 and r.parties.P.nodeFunctionEvade=='MOBILITY')
+            assert(r.randomNodeReveals.N1.kind=='MONSTER' and status(r).kind=='MONSTER')
         ''')
 
     def test_held_arrival_may_use_node_and_event_decline_is_party_scoped(self):
@@ -293,7 +325,7 @@ class RandomNodeArrivalTests(unittest.TestCase):
             assert(layout.N3.nodeType=='RANDOM' and not layout.N3.randomReady, 'distant seat must not be marked')
             assert(layout.S.nodeType=='START' and not layout.S.randomReady)
             -- The player's own live roll surfaces on its current node; another squad's roll never does.
-            p.nodeId='N2';randomRoll=3;assert(arrive(r)=='USER_CHOICE')
+            p.nodeId='N2';randomRoll=3;assert(arrive(r)=='MINIGAME')
             layout=support:BuildClientGraphProjection(r,p).graph.nodeLayout
             assert(layout.N2.nodeType=='FARMING' and layout.N2.randomNode)
             local q=r.parties.Q;q.nodeId='S';q.visited={S=true,N2=true}

@@ -454,6 +454,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	method table BuildNodeDTOs(table manual, table party, table moveSet)
 		-- Builds node dt os from validated input without changing authority.
 		local result = {}
+		local restSupplied = party.restSuppliedNodes or {}
 		for _, presentation in ipairs(self:GetPresentationNodes(manual)) do
 			local nodeId = presentation.nodeId
 			local active = manual.graph ~= nil and manual.graph.activeNodes ~= nil and manual.graph.activeNodes[nodeId] == true
@@ -486,10 +487,14 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				local trapText = _PresentationCopyCatalogLogic:Text("ui.manual.075")
 				typeLabel = typeLabel == "" and trapText or (typeLabel .. " · " .. trapText)
 			end
+			local eroded = _DimensionalInvasionDomainLogic:IsEroded(manual, nodeId)
 			table.insert(result, { nodeId = nodeId, key = presentation.presentationKey or nodeId, active = active,
 				position = self:GetNodePosition(manual, nodeId), isCurrent = isCurrent, canMove = canMove,
 				wasVisited = wasVisited, discoveredType = discoveredType, fogTier = fogTier,
-				eroded = _DimensionalInvasionDomainLogic:IsEroded(manual, nodeId),
+				eroded = eroded,
+				-- Oasis mark (2026-10-19): a known rest node this squad has not supplied at yet, even only remembered.
+				restMark = active and not eroded and (discoveredType == "REST" or discoveredType == "PORT")
+					and restSupplied[nodeId] ~= true,
 				typeLabel = typeLabel,
 				-- Server-decided "!" (adjacent known RANDOM seat that would fire on arrival right now).
 				randomReady = active and not isCurrent and not rememberedOnly and layoutNode ~= nil and layoutNode.randomReady == true,
@@ -768,9 +773,20 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		dto.title = ""
 		if dto.kind == "MONSTER" then
 			dto.singleConfirm = playerParty.nodeFunctionAmbush == true
-			dto.variant = dto.singleConfirm and "AMBUSH" or "MONSTER"
-			dto.body = _PresentationCopyCatalogLogic:Text(dto.singleConfirm and "ui.manual.monster_ambush"
-				or "ui.manual.node_function_choice_monster")
+			local evade = dto.singleConfirm and "" or tostring(playerParty.nodeFunctionEvade or "")
+			if evade == "MOBILITY" or evade == "SENSE" then
+				-- 2026-10-19: an ambush the squad can outrun, or a trace it found first; 전투한다 fights, 회피한다 leaves.
+				dto.variant = evade == "MOBILITY" and "EVADE_MOBILITY" or "EVADE_SENSE"
+				dto.body = _PresentationCopyCatalogLogic:Text(evade == "MOBILITY" and "ui.manual.monster_evade_mobility"
+					or "ui.manual.monster_evade_sense")
+				dto.yesLabel = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_fight")
+				dto.noLabel = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_evade")
+			else
+				-- An old saved yes/no hunt choice without a marker still reads as before.
+				dto.variant = dto.singleConfirm and "AMBUSH" or "MONSTER"
+				dto.body = _PresentationCopyCatalogLogic:Text(dto.singleConfirm and "ui.manual.monster_ambush"
+					or "ui.manual.node_function_choice_monster")
+			end
 		elseif dto.kind == "FARMING" then
 			if functionStatus ~= nil and functionStatus.siteKind == "SEALED_CHEST" then
 				dto.variant = "RUINS"
@@ -780,10 +796,9 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_farming")
 			end
 		elseif dto.kind == "REST" then
-			-- Rest maintains itself on arrival, so a rest choice saved by an older build has only 확인 (USE).
+			-- A squad supplies at each rest node once (2026-10-19); 아니오 keeps 보급하기 in the tactical menu.
 			dto.variant = "REST"
-			dto.singleConfirm = true
-			dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_rest")
+			dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_rest_supply")
 		else
 			dto.variant = "FALLBACK"
 			dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_fallback")
@@ -804,9 +819,48 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsRestSupplyOffered(table manual)
+		-- 보급하기 in the tactical menu: standing on a rest node this squad has not supplied at, with no popup,
+		-- activity or boss session holding the squad.
+		local party = self:GetPlayerParty(manual)
+		if party == nil or party.bossEngaged == true then return false end
+		if party.deferredNodeFunction == true and party.deferredNodeReason == "NODE_FUNCTION_CHOICE" then return false end
+		if party.pendingActivity ~= nil and party.pendingActivity.kind ~= nil and party.pendingActivity.kind ~= "NONE" then
+			return false
+		end
+		local status = party.currentNodeFunction
+		return status ~= nil and status.kind == "REST" and status.available == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildLandmarkDTOs(table manual, table shownKinds)
+		-- Map landmarks (2026-10-19): the boss, chest and altar the player switched on, and every open escape port,
+		-- at their graph positions whether or not the node has been found. A used (closed) port goes dark like a
+		-- light switched off: its gate shows only while the node is in the squad's bright sight (on it or next to
+		-- it, NodeFogTier BRIGHT) and disappears again into the fog once the squad moves on. The boss toggle also
+		-- shows the awakened hidden boss with the same icon and border arrow; it roams, so its marker keeps one key.
+		local result = {}
+		local party = manual ~= nil and manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
+		for _, row in ipairs(manual ~= nil and manual.mapLandmarks or {}) do
+			local kind = row.kind or ""
+			local toggle = kind == "HIDDEN_BOSS" and "BOSS" or kind
+			local shown = kind == "PORT" or (shownKinds ~= nil and shownKinds[toggle] == true)
+			if shown and kind == "PORT" and row.state == "CLOSED" then
+				shown = party ~= nil and self:NodeFogTier(manual, party, row.nodeId or "", nil, nil) == "BRIGHT"
+			end
+			if shown and (row.nodeId or "") ~= "" then
+				local visual = kind == "PORT" and ("PORT_" .. (row.state == "CLOSED" and "CLOSED" or "OPEN")) or toggle
+				table.insert(result, { key = kind == "HIDDEN_BOSS" and kind or (kind .. ":" .. row.nodeId), kind = kind,
+					visual = visual, nodeId = row.nodeId, edge = kind ~= "PORT", position = Vector2(row.x or 0, row.y or 0) })
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildRestArrivalNotice()
-		-- The rest node arrival notice (2026-10-11): rest runs on arrival without a server choice, so this
-		-- client-only notice reuses the node-function popup with one 확인, the rest copy and the camp scene.
+		-- The rest node arrival notice (2026-10-11), now only for a watched automatic run (2026-10-19): it reuses
+		-- the node-function popup with one 확인, the rest copy and the camp scene.
 		local dto = { visible = true, titleVisible = false, title = "", kind = "REST", singleConfirm = true,
 			variant = "REST", kicker = "", illustrationKey = "",
 			body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_rest") }
@@ -821,6 +875,8 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		local look = ({
 			MONSTER = { "ui.manual.node_function_choice_kicker_monster", "EVENT.evt_predator_tracks.ILLUSTRATION" },
 			AMBUSH = { "ui.manual.node_function_choice_kicker_ambush", "EVENT.evt_predator_tracks.ILLUSTRATION" },
+			EVADE_MOBILITY = { "ui.manual.node_function_choice_kicker_ambush", "EVENT.evt_predator_tracks.ILLUSTRATION" },
+			EVADE_SENSE = { "ui.manual.node_function_choice_kicker_monster", "EVENT.evt_predator_tracks.ILLUSTRATION" },
 			FARMING = { "ui.manual.node_function_choice_kicker_farming", "EVENT.evt_collapsed_mine.ILLUSTRATION" },
 			RUINS = { "ui.manual.node_function_choice_kicker_ruins", "EVENT.evt_sealed_chest.ILLUSTRATION" },
 			REST = { "ui.manual.node_function_choice_kicker_rest", "EVENT.evt_forgotten_camp.ILLUSTRATION" },
@@ -887,9 +943,16 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		elseif nodeType == "BOSS_GATE" or nodeType == "BOSS" then
 			if manual.environment ~= nil and manual.environment.centralGateOpen == true then
 				portEscapeVisible = true
-				portEscapeText = _PresentationCopyCatalogLogic:Text("ui.manual.096")
-				portEscapeStyle = "PORT_ESCAPE"
-				portEscapeEnabled = true
+				if manual.environment.centralGateUsed == true then
+					-- Single-use like a rest port (2026-10-19): the spent gate stays disabled.
+					portEscapeText = _PresentationCopyCatalogLogic:Text("ui.manual.central_gate_used")
+					portEscapeStyle = "DEFAULT"
+					portEscapeEnabled = false
+				else
+					portEscapeText = _PresentationCopyCatalogLogic:Text("ui.manual.096")
+					portEscapeStyle = "PORT_ESCAPE"
+					portEscapeEnabled = true
+				end
 			end
 		end
 

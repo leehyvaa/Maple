@@ -137,7 +137,10 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 				.. ":" .. tostring(playerParty ~= nil and playerParty.eventRevealedTraps ~= nil
 					and playerParty.eventRevealedTraps[nodeId] == true)
 				.. ":" .. tostring(playerParty ~= nil and playerParty.discoveredNodeTypes ~= nil
-					and (playerParty.discoveredNodeTypes[nodeId] or "") or ""))
+					and (playerParty.discoveredNodeTypes[nodeId] or "") or "")
+				-- Supplying at a rest node drops its oasis mark without any other node change.
+				.. ":" .. tostring(playerParty ~= nil and playerParty.restSuppliedNodes ~= nil
+					and playerParty.restSuppliedNodes[nodeId] == true))
 		end
 		table.insert(parts, "#")
 		for _, edge in ipairs(graph ~= nil and (graph.edgeOrder or {}) or {}) do
@@ -313,6 +316,8 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		end
 		-- Brawl clouds follow rival clashes and boss engagement, which neither render signature tracks.
 		_ManualExplorationBrawlPresenterLogic:Sync(view.GetManual(), party)
+		-- Landmarks follow the server's landmark list and the player's toggles, not the node disclosure.
+		_ManualExplorationLandmarkPresenterLogic:Sync(view.GetManual())
 		local detailSignature = self:BuildDetailRenderSignature(view.GetManual(), party,
 			view.GetRun() ~= nil and (view.GetRun().runId or "") or "")
 		local detailDirty = detailSignature ~= view.GetMapDetailRenderSignature()

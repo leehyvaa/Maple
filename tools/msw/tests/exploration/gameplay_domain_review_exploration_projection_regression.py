@@ -45,7 +45,7 @@ class ResourceSiteFogProjectionRegression(unittest.TestCase):
 
     def setUp(self):
         self.h = create_harness()
-        self.h.load_class("ExplorationRunQueryLogic", {"GetNodeForRun", "IsRandomNode", "GetRandomNodeReveal"})
+        self.h.load_class("ExplorationRunQueryLogic", {"GetNodeForRun", "IsRandomNode", "GetRandomNodeReveal", "GetBossNodeId"})
         self.h.load_class("PlayerRunStateClientProjectionSupportLogic", {"ProjectClientManual"})
         self.h.load_class("PlayerRunStateComponent", {"BuildClientRun"})
         self.h.load_class("MasterDataValueLogic", {"CopyJsonSafe"})

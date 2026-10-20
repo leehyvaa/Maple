@@ -68,6 +68,8 @@ function standardizeInfoTooltip(b, path) {
   applyInfoTooltipSkin(b, path);
   b.patchComponent(path+'/Icon',S,{Type:0,Color:{r:1,g:1,b:1,a:1},PreserveSprite:0,LocalPosition:{x:0,y:0},LocalScale:{x:1,y:1},RaycastTarget:false});
   b.patchComponent(path+'/Divider',S,{ImageRUID:{DataId:SOLID_RUID},Type:1,Color:{r:106/255,g:111/255,b:124/255,a:1},RaycastTarget:false});
+  // Item cards show skill stones too; without the inset a stone renders as its empty shell (2026-10-19).
+  require('../patch_skill_stone_icons.cjs').authorSkillStoneIcon(b, path+'/Icon');
   for (const [name,y,h,size,color] of [['Title',12,38,28,'#20334F'],['Grade',50,27,22,'#38475D'],['Level',77,27,22,'#38475D'],['Description',124,80,26,'#202B3B']]) {
     const rgb=color.match(/[a-f0-9]{2}/gi).map(v=>parseInt(v,16)/255);
     b.patch(path+'/'+name,{anchor:'top-left',pivot:[0,1],pos:[name==='Description'?16:100,-y],rect_size:[name==='Description'?388:306,h]});

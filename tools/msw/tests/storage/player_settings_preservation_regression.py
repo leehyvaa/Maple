@@ -63,6 +63,33 @@ class PlayerSettingsPreservationRegression(unittest.TestCase):
             assert(result.ok and not result.mutated and resources.PayloadJson==saved)
         ''')
 
+    def test_map_landmark_toggles_save_beside_legacy_display_fields(self):
+        # 2026-10-20: map toggles live in displaySettings.mapLandmarks; saves without them read boss-on defaults.
+        self.lua.execute('''
+            local domain=_PlayerResourceSettingsDomainLogic
+            local defaults=domain:NormalizeMapLandmarks(nil)
+            assert(defaults.BOSS==true and defaults.TREASURE==false and defaults.ALTAR==false)
+            local result=resources:SetDisplaySettings(false,{BOSS=true,TREASURE=false,ALTAR=false})
+            assert(result.ok and not result.mutated, 'defaults on a legacy save are not a change')
+            local before=resources.PayloadJson
+            result=resources:SetDisplaySettings(false,{BOSS=false,TREASURE=true,ALTAR=false})
+            assert(result.ok and result.mutated and resources.PayloadJson~=before)
+            resources:RestorePayload(resources.PayloadJson)
+            local data=assertRights()
+            local saved=data.displaySettings.mapLandmarks
+            assert(saved.BOSS==false and saved.TREASURE==true and saved.ALTAR==false)
+            assert(data.displaySettings.schemaVersion==1 and data.displaySettings.contrastPreset.id=='legacy-contrast')
+            -- A reduced-motion edit without toggles keeps the saved toggles.
+            result=resources:SetDisplaySettings(true)
+            assert(result.ok and result.mutated)
+            resources:RestorePayload(resources.PayloadJson)
+            saved=assertRights().displaySettings.mapLandmarks
+            assert(saved.BOSS==false and saved.TREASURE==true and saved.ALTAR==false)
+            -- Malformed entries fall back to the defaults instead of failing.
+            local odd=domain:NormalizeMapLandmarks({BOSS='yes',ALTAR=true})
+            assert(odd.BOSS==true and odd.TREASURE==false and odd.ALTAR==true)
+        ''')
+
 
 if __name__ == '__main__':
     unittest.main()

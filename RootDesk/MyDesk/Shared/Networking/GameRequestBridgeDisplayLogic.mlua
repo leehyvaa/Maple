@@ -3,17 +3,22 @@ script GameRequestBridgeDisplayLogic extends Logic
 
 	@ExecSpace("Server")
 	method void RequestSetDisplaySettings(GameRequestBridgeComponent bridge, boolean reducedMotion,
-		string requestId)
-		-- Verify caller ownership before reading the supplied component.
+		string requestId, boolean showBoss, boolean showTreasure, boolean showAltar)
+		-- Verify caller ownership before reading the supplied component. The three map landmark toggles
+		-- (2026-10-20) trail the original arguments; a call without them keeps the saved toggles.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ reducedMotion, requestId }) then return end
+		local mapLandmarks = nil
+		if type(showBoss) == "boolean" and type(showTreasure) == "boolean" and type(showAltar) == "boolean" then
+			mapLandmarks = { BOSS = showBoss, TREASURE = showTreasure, ALTAR = showAltar }
+		end
 		local callerUserId = senderUserId
 		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestSetDisplaySettings", function()
 			-- Authorizes one tracked display-settings mutation and returns the application result to its caller.
 			-- Authorization and the result envelope are owned by DispatchTrackedMutation.
 			_GameRequestBridgeSupportLogic:DispatchTrackedMutation(bridge, "SetDisplaySettings", callerUserId,
 				requestId, function()
-					return _DisplaySettingsApplicationLogic:SetDisplaySettings(bridge.Entity, reducedMotion)
+					return _DisplaySettingsApplicationLogic:SetDisplaySettings(bridge.Entity, reducedMotion, mapLandmarks)
 				end)
 		end)
 	end

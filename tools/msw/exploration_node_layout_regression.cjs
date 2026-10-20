@@ -70,7 +70,11 @@ marker(altar, "_DeterministicRandomLogic:HashV1(seed, \"ALTAR_ROLE\") % #candida
 marker(altar, "node.nodeType == \"EVENT\" then table.insert(candidates, nodeId)", "ALTAR_EVENT_CANDIDATES");
 // The mirrored RANDOM fold (convertRandomNodes below) must match the owner's role rule and run after the altar.
 marker(support, "return nodeType == \"FARMING\" and (node.resourceSiteKind or \"\") ~= \"SEALED_CHEST\"", "RANDOM_FOLD_ROLES");
-marker(support, "self:ConvertLayoutRandomNodes(frozenGraph, nodeLayout, roleCounts)", "RANDOM_FOLD_AFTER_ALTAR");
+marker(support, "self:ConvertLayoutRandomNodes(frozenGraph, nodeLayout, roleCounts,", "RANDOM_FOLD_AFTER_ALTAR");
+// v5: the explicit half (selectExplicitSeats below) mirrors the owner's quota and seat draw.
+marker(support, "self:SelectExplicitLayoutSeats(frozenGraph, nodeLayout, layoutSeed)", "EXPLICIT_HALF_SELECTION");
+marker(support, "local keep = math.min(combat, math.floor(total / 2))", "EXPLICIT_HALF_KEEP");
+marker(support, "_DeterministicRandomLogic:HashV1(seed, \"EXPLICIT_ROLE:\" .. kind)", "EXPLICIT_ROLE_SHUFFLE");
 
 // Negative markers for removed procedural generators
 assertThat(!parser.includes("AddRuntimeExplorationNodes"), "NO_PARSER_ADD_RUNTIME_NODES");
@@ -250,16 +254,54 @@ function placeAltar(graph, nodeLayout, layoutSeed) {
   return id;
 }
 
+function foldsToRandom(node) {
+  const role = node.nodeType;
+  return role === "MONSTER" || role === "ELITE" || role === "EVENT"
+    || (role === "FARMING" && node.resourceSiteKind !== "SEALED_CHEST");
+}
+
+// Mirrors DungeonExplorationRulesSupportLogic:SelectExplicitLayoutSeats (v5): floor(half) of the fold seats stay
+// explicit MONSTER/FARMING/ELITE nodes by largest-remainder quota (ties MONSTER, FARMING, ELITE), seats drawn by
+// a seeded shuffle per role; events always fold.
+function selectExplicitSeats(graph, nodeLayout, layoutSeed) {
+  const order = ["MONSTER", "FARMING", "ELITE"];
+  const byKind = { MONSTER: [], FARMING: [], ELITE: [] };
+  let total = 0;
+  let combat = 0;
+  for (const id of graph.nodeOrder) {
+    if (!foldsToRandom(nodeLayout[id])) continue;
+    total += 1;
+    const seats = byKind[nodeLayout[id].nodeType];
+    if (seats) { seats.push(id); combat += 1; }
+  }
+  const explicit = new Set();
+  const keep = Math.min(combat, Math.floor(total / 2));
+  if (keep <= 0) return explicit;
+  const quota = {};
+  let assigned = 0;
+  const remainders = order.map((kind, index) => {
+    const exact = keep * byKind[kind].length;
+    quota[kind] = Math.floor(exact / combat);
+    assigned += quota[kind];
+    return { kind, rest: exact % combat, index };
+  });
+  remainders.sort((a, b) => (a.rest !== b.rest ? b.rest - a.rest : a.index - b.index));
+  for (let index = 0; index < keep - assigned; index += 1) quota[remainders[index].kind] += 1;
+  for (const kind of order) {
+    const seats = shuffle(byKind[kind], layoutSeed, `EXPLICIT_ROLE:${kind}`);
+    seats.slice(0, quota[kind]).forEach(id => explicit.add(id));
+  }
+  return explicit;
+}
+
 // Mirrors DungeonExplorationRulesSupportLogic:ConvertLayoutRandomNodes: after the altar exchange every
-// MONSTER/ELITE/EVENT seat and every non-ruins FARMING seat (fixed N20/N59 included) becomes RANDOM and
-// keeps the landed role as randomOrigin; ruins, rest, boss, altar and the chest keep their seats.
-function convertRandomNodes(graph, nodeLayout) {
+// MONSTER/ELITE/EVENT seat and every non-ruins FARMING seat (fixed N20/N59 included) outside the explicit half
+// becomes RANDOM and keeps the landed role as randomOrigin; ruins, rest, boss, altar and the chest keep their seats.
+function convertRandomNodes(graph, nodeLayout, explicit) {
   for (const id of graph.nodeOrder) {
     const node = nodeLayout[id];
     const role = node.nodeType;
-    const folds = role === "MONSTER" || role === "ELITE" || role === "EVENT"
-      || (role === "FARMING" && node.resourceSiteKind !== "SEALED_CHEST");
-    if (!folds) continue;
+    if (!foldsToRandom(node) || explicit.has(id)) continue;
     node.randomOrigin = { kind: role, encounterId: node.encounterId, resourceSiteKind: node.resourceSiteKind };
     node.nodeType = "RANDOM";
     node.encounterId = "";
@@ -289,8 +331,9 @@ function buildLayout(graph, identity, seed) {
   portIds.forEach((id, index) => Object.assign(nodeLayout[id], portBundles[index % portBundles.length]));
   remaining.forEach((id, index) => Object.assign(nodeLayout[id], shuffledBundles[index]));
   const altarNodeId = placeAltar(graph, nodeLayout, layoutSeed);
-  convertRandomNodes(graph, nodeLayout);
-  return { starts, nodeLayout, altarNodeId };
+  const explicit = selectExplicitSeats(graph, nodeLayout, layoutSeed);
+  convertRandomNodes(graph, nodeLayout, explicit);
+  return { starts, nodeLayout, altarNodeId, explicit: [...explicit].sort() };
 }
 
 const graphIdMap = {
@@ -314,13 +357,19 @@ for (const [count, roleCounts] of Object.entries(expected.counts)) {
   assertThat(Object.keys(roleCounts).every(role => actual[role] === roleCounts[role])
     && Object.keys(actual).every(role => roleCounts[role] === actual[role]), `ROLE_COUNTS_${count}`);
   // N20 is excluded from the role shuffle; the altar exchange may still pick it, otherwise it folds to RANDOM.
-  assertThat(["RANDOM", "ALTAR"].includes(layoutA.nodeLayout.N20.nodeType), `FIXED_N20_${count}`);
+  // v5 may also keep it as one of the explicit monster/ore seats.
+  assertThat(["RANDOM", "ALTAR", "MONSTER", "ELITE", "FARMING"].includes(layoutA.nodeLayout.N20.nodeType), `FIXED_N20_${count}`);
+  // Explicit seats carry no draw origin; the fold seats' origins keep every role's run-wide count.
+  assertThat(Object.values(layoutA.nodeLayout).every(node => node.nodeType === "RANDOM" || !node.randomOrigin), `EXPLICIT_NO_ORIGIN_${count}`);
+  const randomSeats = Object.values(layoutA.nodeLayout).filter(node => node.nodeType === "RANDOM").length;
+  const foldTotal = randomSeats + (layoutA.explicit || []).length;
+  assertThat((layoutA.explicit || []).length === Math.floor(foldTotal / 2), `EXPLICIT_HALF_${count}`);
   assertThat(Object.values(layoutA.nodeLayout).every(node => node.nodeType !== "RANDOM"
     || (node.encounterId === "" && node.randomOrigin && node.randomOrigin.encounterId !== "")), `RANDOM_ORIGIN_${count}`);
   assertThat(layoutA.altarNodeId !== "" && actual.ALTAR === 1, `SINGLE_ALTAR_${count}`);
   assertThat(layoutA.nodeLayout.N21.nodeType === "BOSS", `FIXED_N21_${count}`);
-  if (numericCount >= 59) assertThat(layoutA.nodeLayout.N59.nodeType === "RANDOM"
-    && layoutA.nodeLayout.N59.randomOrigin.kind === "FARMING", "FIXED_N59_59");
+  if (numericCount >= 59) assertThat((layoutA.nodeLayout.N59.nodeType === "RANDOM"
+    && layoutA.nodeLayout.N59.randomOrigin.kind === "FARMING") || layoutA.nodeLayout.N59.nodeType === "FARMING", "FIXED_N59_59");
   const restIds = Object.entries(layoutA.nodeLayout).filter(([, node]) => node.nodeType === "PORT").map(([id]) => id);
   const portDistances = restIds.map(source => distances(graph, source));
   for (let i = 0; i < portDistances.length; i += 1) {

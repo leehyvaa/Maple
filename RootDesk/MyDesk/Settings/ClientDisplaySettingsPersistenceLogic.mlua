@@ -4,6 +4,7 @@ script ClientDisplaySettingsPersistenceLogic extends Logic
 	property integer SaveTimerId = 0
 	property boolean SettingsLoaded = false
 	property boolean PendingReducedMotion = false
+	property table PendingMapLandmarks = nil
 	property boolean BootstrapAccepted = false
 	property string PendingSaveRequestId = ""
 	property integer SaveRetryCount = 0
@@ -123,7 +124,9 @@ script ClientDisplaySettingsPersistenceLogic extends Logic
 		self.PendingSaveRequestId = "display-settings-" .. _UtilLogic:NewGuid()
 		self:TrackSettingsSave(self.PendingSaveRequestId)
 		local sent = pcall(function()
-			_GameRequestBridgeDisplayLogic:RequestSetDisplaySettings(bridge, self.PendingReducedMotion, self.PendingSaveRequestId)
+			local landmarks = _ClientDisplaySettingsLogic:NormalizeMapLandmarks(self.PendingMapLandmarks)
+			_GameRequestBridgeDisplayLogic:RequestSetDisplaySettings(bridge, self.PendingReducedMotion, self.PendingSaveRequestId,
+				landmarks.BOSS, landmarks.TREASURE, landmarks.ALTAR)
 		end)
 		-- A transport exception is not proof of rejection; the existing deadline keeps this exact intent.
 		if not sent then log_warning("DE-DISPLAY SETTINGS_SEND_UNCONFIRMED") end
@@ -167,6 +170,7 @@ script ClientDisplaySettingsPersistenceLogic extends Logic
 				return
 			end
 			self.PendingReducedMotion = settings.reducedMotion == true
+			self.PendingMapLandmarks = settings.mapLandmarks
 			if event.Action == "LOADED" then
 				self.SettingsLoaded = true
 			end

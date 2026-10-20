@@ -478,13 +478,17 @@ script AutoExplorationPathfindingLogic extends Logic
 				-- A used port is spent for everyone; it can still be rested at but never exited through.
 				local used = run.environment.portsUsed ~= nil and run.environment.portsUsed[nodeId] == true
 				local usable = portOpened and not used
-				if usable or includeRestPorts then
+				-- A used port this squad already supplied at shelters nothing: no exit and no second supply
+				-- (2026-10-19), so the retreat looks for the next rest instead of circling back to it.
+				local spent = used and party ~= nil and party.restSupplyClaimed ~= nil
+					and party.restSupplyClaimed[nodeId] == true
+				if usable or (includeRestPorts and not spent) then
 					table.insert(result, { nodeId = nodeId, exitKind = "FORMAL_PORT",
 						usable = usable, restOnly = not usable })
 				end
 			end
 		end
-		if run.environment.centralGateOpen == true then
+		if run.environment.centralGateOpen == true and run.environment.centralGateUsed ~= true then
 			local bossNodeId = self:GetDiscoveredBossNodeId(party)
 			if bossNodeId ~= nil and bossNodeId ~= "" then
 				table.insert(result, { nodeId = bossNodeId, exitKind = "CENTRAL_GATE", usable = true, restOnly = false })
@@ -968,7 +972,7 @@ script AutoExplorationPathfindingLogic extends Logic
 		if hasPort then
 			score -= _AutoExplorationPolicyCatalogLogic:GetInteger("RISK_USABLE_PORT_REDUCTION")
 		end
-		if run.environment.centralGateOpen == true then
+		if run.environment.centralGateOpen == true and run.environment.centralGateUsed ~= true then
 			score -= _AutoExplorationPolicyCatalogLogic:GetInteger("RISK_CENTRAL_GATE_REDUCTION")
 		end
 		return math.max(_AutoExplorationPolicyCatalogLogic:GetInteger("RISK_SCORE_MIN"),

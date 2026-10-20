@@ -228,9 +228,7 @@ class OwnedItemVisibility(unittest.TestCase):
         h.lua.execute("""
             _SkillStoneIconPresentationLogic={Clear=function() end, Apply=function() return false end}
             local policy = _ExpeditionMaintenanceGrowthItemPolicyLogic
-            policy.FindFragmentExchange = function() return nil end
             policy.FindAwakeningTier = function() return "" end
-            policy.AppendGrowthFragmentSlots = function() end
             policy.AppendGrowthAwakeningSlots = function() end
             policy.GradeLabel = function() return "" end
             _PresentationCopyCatalogLogic = { Text = function(_, key) return key end }

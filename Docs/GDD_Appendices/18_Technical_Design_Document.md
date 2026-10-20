@@ -798,9 +798,9 @@ SETTLING → SETTLEMENT_BLOCKED | COMPLETED
 | MOVE_PARTY | 연결 edge, 행동권, 보급 | 위치·보급·흔적·인텔 |
 | USE_NODE | 현재 node 기능 | node behavior |
 | REST | rest node, 이용 가능 | 회복·보급·port |
-| WAIT | 행동권 | gauge·환경 |
-| AMBUSH | 행동권 | 체력 5 회복·공격/방어 20% 버프 |
-| REMOVE_TRACE | trace 존재 | 은폐 판정 |
+| WAIT | 행동권 | gauge·환경·보급 −4 |
+| AMBUSH | 행동권 | 체력 5 회복·공격/방어 20% 버프·보급 −4 |
+| REMOVE_TRACE | trace 존재 | 은폐 판정·보급 −4 |
 | ENCOUNTER_CHOICE | pending encounter | 공격·협력·후퇴 |
 | EVENT_CHOICE | pending event | 선택 결과 |
 | EMERGENCY_ESCAPE | 탈출 조건 | 보전율·retire |

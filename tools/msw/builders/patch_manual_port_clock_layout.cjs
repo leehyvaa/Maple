@@ -3,7 +3,8 @@
 // - The dungeon closure clock (HeaderStatus/ClosureChip: dark chip, clock icon, remaining ticks) moves to the
 //   top center of the map, on the help "?" button's row. Hovering (or tapping) it shows a one-line tooltip
 //   "던전 폐쇄까지 남은 시간" (ManualExplorationUILogic.WireClosureTip).
-// - The escape-port countdown leaves the header for the map's bottom-right escape button: EscapeButton/PortStatus
+// - The escape-port countdown leaves the header for the map's escape button (bottom-right then; bottom-left under
+//   the portrait rail since 2026-10-19, patch_manual_map_landmarks_ui.cjs): EscapeButton/PortStatus
 //   shows "탈출 포트" over the clock icon + remaining ticks, or "개방" once the ports open
 //   (ManualExplorationMapPresenterLogic.ApplyPortStatus). The old PortStatusBadge stays off.
 // - The top-right status panel keeps only the incident line and is 30% shorter (bottom edge up); the bag panel

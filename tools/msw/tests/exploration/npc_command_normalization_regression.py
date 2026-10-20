@@ -153,6 +153,24 @@ def build_harness():
 
 
 class NpcCommandNormalizationRegression(unittest.TestCase):
+    def test_central_gate_exits_one_squad_then_stays_closed(self):
+        # 2026-10-19: the boss-node gate is single-use like a rest port; the next squad neither picks it nor passes.
+        h = build_harness()
+        h.lua.execute("""
+        local r=npcRun('CENTRAL')
+        advanceNpc(r)
+        assert(r.selectedCommand=='USE_CENTRAL_GATE' and r.parties.R.state=='FINISHED_CENTRAL_GATE')
+        assert(r.environment.centralGateUsed==true and r.environment.centralGateOpen==true)
+        local spent=npcRun('CENTRAL');spent.environment.centralGateUsed=true
+        for _,exit in ipairs(_AutoExplorationPathfindingLogic:GetKnownEscapeNodes(spent,spent.parties.R,false)) do
+            assert(exit.exitKind~='CENTRAL_GATE', 'a spent gate is still offered as an exit')
+        end
+        local direct=_ManualExplorationCommandDomainLogic:ApplyCommand(spent,'R','USE_CENTRAL_GATE','',1,'','')
+        assert(not direct.ok and _HttpService:JSONEncode(direct):find('CENTRAL_GATE_USED',1,true),
+            'a spent gate let a squad through')
+        assert(spent.parties.R.state=='ACTIVE')
+        """)
+
     def test_forced_exit_decisions_reach_party_local_terminal_states(self):
         h = build_harness()
         for kind, command, state, turn_delta in (

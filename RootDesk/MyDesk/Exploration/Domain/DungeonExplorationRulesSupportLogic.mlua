@@ -474,14 +474,64 @@ script DungeonExplorationRulesSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer ConvertLayoutRandomNodes(table graph, table nodes, table counts)
-		-- Turns every shuffled monster/elite/event/ore seat into a RANDOM node. The role that landed on the
-		-- seat is kept as randomOrigin: the set of origins is the frozen draw weight table, so a frozen run
-		-- never re-reads the mutable catalog to know the original role ratio.
-		local converted = 0
+	method table SelectExplicitLayoutSeats(table graph, table nodes, integer seed)
+		-- v5 layouts (2026-10-19): half of the seats that would fold (rounded down) stay explicit monster, elite
+		-- and ore nodes; events always fold. Each role keeps its share of the explicit half (largest remainder,
+		-- ties in MONSTER/FARMING/ELITE order) and a seeded shuffle picks its seats. The RANDOM draw table is
+		-- built from the folded seats only, so the run-wide monster/ore/event ratio stays the same while the
+		-- RANDOM seats lean to events.
+		local total, combat = 0, 0
+		local byKind = { MONSTER = {}, FARMING = {}, ELITE = {} }
 		for _, nodeId in ipairs(graph.nodeOrder or {}) do
 			local node = nodes[nodeId]
 			if self:IsRandomNodeOriginRole(node) then
+				total += 1
+				local seats = byKind[node.nodeType]
+				if seats ~= nil then
+					table.insert(seats, nodeId)
+					combat += 1
+				end
+			end
+		end
+		local explicit = {}
+		local keep = math.min(combat, math.floor(total / 2))
+		if keep <= 0 then return explicit end
+		local order = { "MONSTER", "FARMING", "ELITE" }
+		local quota, remainders, assigned = {}, {}, 0
+		for index, kind in ipairs(order) do
+			local exact = keep * #byKind[kind]
+			quota[kind] = math.floor(exact / combat)
+			assigned += quota[kind]
+			table.insert(remainders, { kind = kind, rest = exact % combat, index = index })
+		end
+		table.sort(remainders, function(a, b)
+			if a.rest ~= b.rest then return a.rest > b.rest end
+			return a.index < b.index
+		end)
+		for index = 1, keep - assigned do quota[remainders[index].kind] += 1 end
+		for _, kind in ipairs(order) do
+			local seats = byKind[kind]
+			local state = _DeterministicRandomLogic:HashV1(seed, "EXPLICIT_ROLE:" .. kind)
+			for index = #seats, 2, -1 do
+				state = _DeterministicRandomLogic:NextV1(state, index)
+				local swapIndex = 1 + (state % index)
+				seats[index], seats[swapIndex] = seats[swapIndex], seats[index]
+			end
+			for index = 1, quota[kind] do explicit[seats[index]] = true end
+		end
+		return explicit
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ConvertLayoutRandomNodes(table graph, table nodes, table counts, table explicitSeats)
+		-- Turns every shuffled monster/elite/event/ore seat outside explicitSeats into a RANDOM node. The role
+		-- that landed on the seat is kept as randomOrigin: the set of origins is the frozen draw weight table, so
+		-- a frozen run never re-reads the mutable catalog to know the original role ratio. Explicit seats keep
+		-- their role and carry no origin.
+		local converted = 0
+		for _, nodeId in ipairs(graph.nodeOrder or {}) do
+			local node = nodes[nodeId]
+			if self:IsRandomNodeOriginRole(node) and (explicitSeats == nil or explicitSeats[nodeId] ~= true) then
 				node.randomOrigin = { schemaVersion = 1, kind = node.nodeType, encounterId = node.encounterId or "",
 					resourceSiteKind = node.resourceSiteKind or "NONE" }
 				if counts ~= nil then
@@ -546,7 +596,8 @@ script DungeonExplorationRulesSupportLogic extends Logic
 		for index, nodeId in ipairs(ports.nodeIds) do for key, value in pairs(portBundles[((index - 1) % #portBundles) + 1]) do nodeLayout[nodeId][key] = value end end
 		for index, nodeId in ipairs(remainingIds) do for key, value in pairs(movableBundles[index]) do nodeLayout[nodeId][key] = value end end
 		self:PlaceLayoutAltar(frozenGraph, nodeLayout, roleCounts, layoutSeed)
-		self:ConvertLayoutRandomNodes(frozenGraph, nodeLayout, roleCounts)
+		self:ConvertLayoutRandomNodes(frozenGraph, nodeLayout, roleCounts,
+			self:SelectExplicitLayoutSeats(frozenGraph, nodeLayout, layoutSeed))
 		local metadata = { nodeLayoutVersion = _ExplorationRunVersionLogic.NodeLayoutVersion,
 			nodeLayoutAlgorithmVersion = _ExplorationRunVersionLogic.NodeLayoutAlgorithmVersion,
 			layoutSeed = layoutSeed, selectedStartNodeId = frozenGraph.startOrder[1], roleCounts = roleCounts,
@@ -558,8 +609,10 @@ script DungeonExplorationRulesSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string PlaceRestNearStart(table generated, integer maxHops)
 		-- The guided first run must meet a rest node early: swap one PORT role onto a movable node within
-		-- `maxHops` of the player start (farthest band first, so the very first step still shows something
-		-- else), then refresh the fingerprint over the adjusted frozen layout. Returns the rest node id.
+		-- `maxHops` of the player start, then refresh the fingerprint over the adjusted frozen layout. Returns
+		-- the rest node id. The moved rest keeps the requested PORT spacing from the other rests when any
+		-- target allows it (2026-10-20: moving the first PORT blindly put two rests side by side in about a
+		-- quarter of first runs); ties prefer the farthest band, so the very first step still shows something else.
 		local graph = generated.graph
 		local nodeLayout = generated.nodeLayout
 		local startId = graph.startOrder ~= nil and graph.startOrder[1] or ""
@@ -580,13 +633,26 @@ script DungeonExplorationRulesSupportLogic extends Logic
 			end
 		end
 		if #portIds == 0 then return "" end
-		local targetId = ""
+		local requested = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_REST_MIN_GRAPH_DISTANCE")
+		local portDistances = self:BuildNodeLayoutDistanceIndex(graph, portIds)
+		local targetId, portId, bestSpacing = "", "", -1
 		for hops = maxHops, 1, -1 do
-			local band = candidatesByHop[hops]
-			if targetId == "" and band ~= nil and #band > 0 then targetId = band[1] end
+			for _, candidateId in ipairs(candidatesByHop[hops] or {}) do
+				for _, movedId in ipairs(portIds) do
+					-- Spacing to the rests that stay; capped so a farther band wins once the request is met.
+					local spacing = requested
+					for _, otherId in ipairs(portIds) do
+						if otherId ~= movedId then
+							spacing = math.min(spacing, (portDistances[otherId] or {})[candidateId] or requested)
+						end
+					end
+					if spacing > bestSpacing then
+						targetId, portId, bestSpacing = candidateId, movedId, spacing
+					end
+				end
+			end
 		end
 		if targetId == "" then return "" end
-		local portId = portIds[1]
 		for _, key in ipairs({ "nodeType", "encounterId", "resourceSiteKind", "restDistance", "randomOrigin" }) do
 			nodeLayout[portId][key], nodeLayout[targetId][key] = nodeLayout[targetId][key], nodeLayout[portId][key]
 		end

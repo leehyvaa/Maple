@@ -125,6 +125,21 @@ class RivalDefeatRecoveryRegression(unittest.TestCase):
         assert(d.command=='WAIT','boxed-in rival must heal, not enter known monster X')
         """)
 
+    def test_spent_rest_is_only_a_safe_spot_and_no_longer_a_target(self):
+        # 2026-10-19: one supply per squad, so a rest the squad already took is just the nearest safe spot (C),
+        # and target scoring treats it as depleted instead of drawing the squad back.
+        self.h.lua.execute("""
+        local r,p=recoveryRun()
+        p.restSupplyClaimed={schemaVersion=1,D=true}
+        local d=_AutoExplorationDecisionLogic:BtDefeatRecovery(r,p)
+        assert(d.command=='MOVE_PARTY' and d.argument=='C' and d.targetNodeId=='C', tostring(d.targetNodeId))
+        local kind=_AutoExplorationDecisionLogic:GetNodeEvaluationKind(r,p,'D')
+        assert(kind.kind=='DEPLETED' and kind.consumed==true)
+        p.restSupplyClaimed=nil
+        assert(_AutoExplorationDecisionLogic:GetNodeEvaluationKind(r,p,'D').kind=='REST')
+        assert(_AutoExplorationDecisionLogic:BtDefeatRecovery(r,p).targetNodeId=='D')
+        """)
+
     def test_retreat_beats_hunt_and_player_or_healthy_squads_are_unchanged(self):
         self.h.lua.execute("""
         local r,p=recoveryRun()

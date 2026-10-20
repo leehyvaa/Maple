@@ -1,4 +1,4 @@
-"""Saved starter costumes override weapon visuals; unmarked members retain equipped-weapon behavior."""
+"""Every member, including saved starter costumes, shows only the currently equipped weapon."""
 import sys
 import unittest
 from pathlib import Path
@@ -60,17 +60,15 @@ class EquipmentAppearanceTests(unittest.TestCase):
             assert(base.oneHandRuid=='stale' and base.coatRuid=='own-coat')
         ''')
 
-    def test_new_starter_weapon_survives_equipment_changes_and_snapshot_projection(self):
+    def test_starter_costume_marker_never_replaces_the_equipped_weapon(self):
         self.lua.execute('''
             base.starterCostumeId='starter-bowmaster-202610'
-            for _,w in ipairs({'wp_sword','wp_bow',''}) do
-                local inv=inventory(w,'ar_mail','ac_ring')
-                local a=logic:Build(base,'hero',inv,'')
-                assert(a.oneHandRuid=='cosmetic-bow' and a.twoHandRuid=='' and a.subWeaponRuid=='')
-                assert(a.coatRuid=='own-coat' and inv.items.w.templateId==w, 'rendering never changes gear')
-                local b=logic:ResolveAppearance({appearance=base,weaponTemplateId=w})
-                assert(b.oneHandRuid=='cosmetic-bow' and b.twoHandRuid=='')
-            end
+            local a=logic:Build(base,'hero',inventory('wp_sword','ar_mail','ac_ring'),'')
+            assert(a.oneHandRuid=='sword' and a.twoHandRuid=='' and a.coatRuid=='own-coat')
+            local b=logic:ResolveAppearance({appearance=base,weaponTemplateId='wp_bow'})
+            assert(b.twoHandRuid=='bow' and b.oneHandRuid=='')
+            local c=logic:ResolveAppearance({appearance=base,weaponTemplateId=''})
+            assert(c.oneHandRuid=='' and c.twoHandRuid=='', 'no cosmetic weapon without equipment')
         ''')
 
     def test_missing_or_unknown_marker_keeps_legacy_equipped_weapon(self):

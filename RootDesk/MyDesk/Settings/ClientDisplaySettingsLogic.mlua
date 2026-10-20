@@ -11,6 +11,8 @@ script ClientDisplaySettingsLogic extends Logic
 	property boolean AudioSettingsLoaded = false
 	property boolean DisplaySettingsLoaded = false
 	property boolean ReducedMotion = false
+	-- Map landmark toggles (boss/chest/altar), saved per account inside displaySettings.mapLandmarks.
+	property table MapLandmarks = nil
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -134,9 +136,11 @@ script ClientDisplaySettingsLogic extends Logic
 			return
 		end
 		self.ReducedMotion = settings.reducedMotion == true
+		self.MapLandmarks = self:NormalizeMapLandmarks(settings.mapLandmarks)
 		self.DisplaySettingsLoaded = true
 		self:PublishDisplaySettingsChanged("LOADED")
-		log("DE-DISPLAY SETTINGS_APPLIED reducedMotion=" .. tostring(self.ReducedMotion))
+		log("DE-DISPLAY SETTINGS_APPLIED reducedMotion=" .. tostring(self.ReducedMotion)
+			.. " landmarks=" .. self:MapLandmarkSignature())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -145,8 +149,46 @@ script ClientDisplaySettingsLogic extends Logic
 		_UIPresentationEventBusLogic:Publish("DISPLAY_SETTINGS", action, _HttpService:JSONEncode({
 			schemaVersion = 1,
 			reducedMotion = self.ReducedMotion,
+			mapLandmarks = self:GetMapLandmarks(),
 			loaded = self.DisplaySettingsLoaded
 		}))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table NormalizeMapLandmarks(table raw)
+		-- Boss on, chest and altar off (2026-10-20) unless the account saved its own choice.
+		local source = type(raw) == "table" and raw or {}
+		local result = {}
+		for kind, default in pairs({ BOSS = true, TREASURE = false, ALTAR = false }) do
+			if type(source[kind]) == "boolean" then result[kind] = source[kind] else result[kind] = default end
+		end
+		return result
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetMapLandmarks()
+		-- A detached copy of the toggles the map shows; defaults until the account settings arrive.
+		return self:NormalizeMapLandmarks(self.MapLandmarks)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetMapLandmarkShown(string kind, boolean shown)
+		-- Applies one map toggle edit and saves it with the rest of the display settings.
+		local landmarks = self:GetMapLandmarks()
+		if landmarks[kind] == nil or landmarks[kind] == shown then return end
+		landmarks[kind] = shown
+		self.MapLandmarks = landmarks
+		self.DisplaySettingsLoaded = true
+		self:PublishDisplaySettingsChanged("LOCAL_CHANGED")
+		log("DE-SETTINGS mapLandmarks=" .. self:MapLandmarkSignature())
+	end
+
+	@ExecSpace("ClientOnly")
+	method string MapLandmarkSignature()
+		-- Fixed-order log form of the map toggles.
+		local landmarks = self:GetMapLandmarks()
+		return "BOSS:" .. tostring(landmarks.BOSS) .. ",TREASURE:" .. tostring(landmarks.TREASURE)
+			.. ",ALTAR:" .. tostring(landmarks.ALTAR)
 	end
 
 	@ExecSpace("ClientOnly")

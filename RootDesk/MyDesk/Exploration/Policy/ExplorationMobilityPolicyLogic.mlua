@@ -76,5 +76,39 @@ script ExplorationMobilityPolicyLogic extends Logic
 			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MAX"))
 	end
 
+	@ExecSpace("ServerOnly")
+	method number GetReferenceStat(integer recommendedPower)
+		-- The base stat an average member of a squad at this recommended power holds (2026-10-19 monster
+		-- evasion): the member's share of the squad power, the part of it spent on base stats, spread evenly over
+		-- the six stats at their power-score cost (main offense and VIT at the main rate, the other four minor).
+		local members = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_EVADE_REFERENCE_MEMBERS"))
+		local statScore = math.max(0, recommendedPower) / members
+			* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_EVADE_REFERENCE_STAT_SHARE_BP")
+			/ _ExplorationModifierPolicyLogic:BasisPoints()
+		local perPoint = _SkillGrowthRuleCatalogLogic:ComputeStatPowerScore(
+			{ str = 1, int = 1, vit = 1, agi = 1, sense = 1, luck = 1 })
+		if perPoint <= 0 then return 1 end
+		return math.max(1, statScore / perPoint)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetReferenceMobility(number referenceAgi, string themeId)
+		-- The mobility of that average squad: the party formula on its AGI with this theme's ratio, without
+		-- personality, equipment or run bonuses.
+		local baseMobility = _ExplorationModifierPolicyLogic:ClampInteger(
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_BASE")
+				+ math.floor((referenceAgi - _ExplorationRuleCatalogLogic:GetInteger("MOBILITY_AGI_OFFSET"))
+					/ _ExplorationRuleCatalogLogic:GetInteger("MOBILITY_AGI_STEP"))
+					* _ExplorationRuleCatalogLogic:GetInteger("MOBILITY_STEP_GAIN"),
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_BASE_MIN"),
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_BASE_MAX"))
+		local ratioBp = _ExplorationModifierPolicyLogic:ClampInteger(self:GetThemeRules(themeId).mobilityBp,
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_RATIO_MIN_BP"),
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_RATIO_MAX_BP"))
+		return _ExplorationModifierPolicyLogic:ClampInteger(self:MultiplyBasisPointsHalfUp(baseMobility, ratioBp),
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MIN"),
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MAX"))
+	end
+
 
 end

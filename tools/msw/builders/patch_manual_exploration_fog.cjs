@@ -53,10 +53,12 @@ b.sprite(`${LIGHT}/Right`, { pos: [(R + FAR) / 2, 0], rect_size: [FAR - R, 2 * F
 b.sprite(`${LIGHT}/Top`, { pos: [0, (R + FAR) / 2], rect_size: [2 * R, FAR - R], image_ruid: ART.Solid, color: SHADOW, sprite_type: 0, raycast: false });
 b.sprite(`${LIGHT}/Bottom`, { pos: [0, -(R + FAR) / 2], rect_size: [2 * R, FAR - R], image_ruid: ART.Solid, color: SHADOW, sprite_type: 0, raycast: false });
 
-// BrawlLayer (patch_manual_exploration_brawl.cjs) keeps its slot above the rivals when it exists.
-const hasBrawl = b.listEntities().some((e) => e.path.endsWith("/GraphHost/BrawlLayer"));
-["FogLayer", "LightLayer", "EdgeLayer", "NodeLayer", "RivalLayer", ...(hasBrawl ? ["BrawlLayer"] : []), "PartyMarker",
-  "FootprintLayer"].forEach((name, index) => b.patch(`${HOST}/${name}`, { display_order: index }));
+// LandmarkLayer (patch_manual_map_landmarks_ui.cjs) and BrawlLayer (patch_manual_exploration_brawl.cjs) keep
+// their slots around the rivals when they exist.
+const hasLayer = (name) => b.listEntities().some((e) => e.path.endsWith(`/GraphHost/${name}`));
+["FogLayer", "LightLayer", "EdgeLayer", "NodeLayer", ...(hasLayer("LandmarkLayer") ? ["LandmarkLayer"] : []), "RivalLayer",
+  ...(hasLayer("BrawlLayer") ? ["BrawlLayer"] : []), "PartyMarker", "FootprintLayer"]
+  .forEach((name, index) => b.patch(`${HOST}/${name}`, { display_order: index }));
 
 const PREFAB = `${HOST}/NodeLayer/NodePrefab`;
 if (!b.hasComponent(PREFAB, "MOD.Core.CanvasGroupComponent")) {
