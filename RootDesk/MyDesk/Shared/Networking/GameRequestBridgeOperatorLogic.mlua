@@ -330,4 +330,23 @@ script GameRequestBridgeOperatorLogic extends Logic
 		bridge:SendTrackedResult("GetOperatorAccountExportPart", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, requestId, userId)
 	end
 
+	@ExecSpace("ServerOnly")
+	method void TypedRepair(GameRequestBridgeComponent bridge, string userId, string operation, string payloadJson, string requestId)
+		-- Fixed preview/commit/status dispatch accepts no raw account payload or economic replacement.
+		local authCode="ARGUMENT_INVALID"
+		if operation=="CommitOperatorRepair" then authCode=_GameRequestBridgeSupportLogic:AuthorizeMutation(bridge,userId,requestId)
+		elseif operation=="PreviewOperatorRepair" or operation=="GetOperatorRepairStatus" then
+			authCode=_GameRequestBridgeSupportLogic:AuthorizeRead(bridge,userId,requestId)
+		end
+		if authCode~="OK" then bridge:SendTrackedResult(operation,false,authCode,"","",0,requestId,userId);return end
+		local request=_GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request==nil then bridge:SendTrackedResult(operation,false,"ARGUMENT_INVALID","","",0,requestId,userId);return end
+		local result=nil
+		if operation=="PreviewOperatorRepair" then result=_OperatorTypedRepairLogic:Preview(userId,request)
+		elseif operation=="CommitOperatorRepair" then request.clientActionId=requestId;result=_OperatorTypedRepairLogic:Commit(userId,request)
+		else result=_OperatorTypedRepairLogic:Status(userId,request) end
+		if not isvalid(bridge) or not isvalid(bridge.Entity) then return end
+		bridge:SendTrackedResult(operation,result.ok==true,result.code or "UNKNOWN","",bridge:EncodeJsonSafe(result),1,requestId,userId)
+	end
+
 end

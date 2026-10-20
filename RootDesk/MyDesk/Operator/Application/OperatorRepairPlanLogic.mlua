@@ -1,0 +1,72 @@
+@Logic
+script OperatorRepairPlanLogic extends Logic
+	property table ApplicationPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterApplicationPort(table port)
+		-- Composition provides approval and audit callbacks without reversing the persistence dependency.
+		self.ApplicationPort=port
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildInner(Entity owner, string recipeId)
+		-- Recipes change representation or presentation only; economic corrections require separate proven rules.
+		if recipeId == "PRESENTATION_SETTINGS_V1" then return _ResilienceScopedRepairLogic:BuildPlan(owner) end
+		if recipeId == "LEGACY_TERMINAL_V1" then return _LegacyTerminalMigrationLogic:BuildScopedPlan(owner) end
+		return {ok=false,code="REPAIR_RECIPE_UNKNOWN"}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateInner(Entity owner, table inner, boolean requireFlags)
+		-- Keep the original recipe's exact-source, schema, revision and feature-switch checks.
+		if inner.ruleId == "PRESENTATION_SETTINGS_V1" then return _ResilienceScopedRepairLogic:ValidatePlan(owner,inner,requireFlags) end
+		if inner.ruleId == "PERSIST.LEGACY_TERMINAL" then return _LegacyTerminalMigrationLogic:ValidateScopedPlan(owner,inner,requireFlags) end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Wrap(table inner, table metadata)
+		-- The target receipt and exact original copies commit atomically with the selected replacement.
+		local receipt = _OperatorOperationReceiptLogic:Build(metadata.targetProfileCode,metadata.operationId,"REPAIR",metadata)
+		if not receipt.ok then return receipt end
+		local physical = _MasterDataValueLogic:CopyValue(inner.physical)
+		if #physical.keys >= 20 or physical.values[receipt.key] ~= nil then return {ok=false,code="REPAIR_CAPACITY_EXCEEDED"} end
+		physical.values[receipt.key]=receipt.raw; table.insert(physical.keys,receipt.key)
+		local absent = _MasterDataValueLogic:CopyValue(inner.absentBefore)
+		absent[receipt.key]=true
+		return {ok=true,plan={ruleId="OPERATOR_TYPED_REPAIR",operation="OPERATOR_TYPED_REPAIR",
+			flagId="RESILIENCE_OPERATOR_REPAIR_ENABLED",domainKey=inner.domainKey,
+			domainKeys=inner.domainKeys or {inner.domainKey},inner=inner,metadata=metadata,
+			physical=physical,before=_MasterDataValueLogic:CopyValue(inner.before),absentBefore=absent,
+			receiptKey=receipt.key,receiptRaw=receipt.raw}}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Validate(Entity owner, table plan, boolean requireFlags)
+		-- Reconstruct the wrapper instead of accepting extra physical writes from an operator request.
+		if type(plan)~="table" or plan.ruleId~="OPERATOR_TYPED_REPAIR" or type(plan.inner)~="table"
+			or type(plan.metadata)~="table" or not isvalid(owner) or owner.PlayerComponent==nil
+			or owner.PlayerComponent.ProfileCode~=plan.metadata.targetProfileCode then return false end
+		local core=owner:GetComponent("script.PlayerCoreDataComponent")
+		if core==nil then return false end
+		local decodedOk,data=pcall(function()return _HttpService:JSONDecode(core.PayloadJson)end)
+		if not decodedOk or type(data)~="table" or data.resetEpoch~=plan.metadata.resetEpoch then return false end
+		if requireFlags and (self.ApplicationPort==nil or not self.ApplicationPort.canSubmit(plan.metadata)) then return false end
+		if not self:ValidateInner(owner,plan.inner,requireFlags) then return false end
+		local wrapped=self:Wrap(plan.inner,_MasterDataValueLogic:CopyValue(plan.metadata))
+		return wrapped.ok and _LegacyTerminalMigrationLogic:SameTable(wrapped.plan,plan)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyConfirmed(Entity owner, table plan)
+		-- Durable confirmation may finish after OFF; recipe finalizers retain their idempotent markers.
+		local result=nil
+		if plan.inner.ruleId=="PRESENTATION_SETTINGS_V1" then result=_ResilienceScopedRepairLogic:ApplyConfirmed(owner,plan.inner)
+		elseif plan.inner.ruleId=="PERSIST.LEGACY_TERMINAL" then result=_LegacyTerminalMigrationLogic:ApplyScopedConfirmed(owner,plan.inner)
+		else return {ok=false,code="REPAIR_RECIPE_UNKNOWN"} end
+		if result.ok and result.alreadyApplied~=true then
+			pcall(function() if self.ApplicationPort~=nil then self.ApplicationPort.confirmed(plan.metadata) end end)
+		end
+		return result
+	end
+end

@@ -98,24 +98,7 @@ script LegacyTerminalMigrationLogic extends Logic
 		end
 		if #keys==0 then return {ok=true,values={}} end
 		if #keys>8 then return {ok=false,code="LEGACY_TERMINAL_REFERENCE_LIMIT"} end
-		local storage=context.sourceStorage or context.storage
-		local observation=nil
-		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation(
-			"LEGACY_TERMINAL_READ","BatchGetAndWait",nil,#keys,"LEGACY_TERMINAL_MIGRATION",1) end)
-		local called,code,pages=pcall(function() return storage:BatchGetAndWait(keys) end)
-		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,called and code or -1,"") end)
-		if not called then return {ok=false,code="LEGACY_TERMINAL_READ_EXCEPTION",transient=true} end
-		if code~=0 or pages==nil then
-			return {ok=false,code="LEGACY_TERMINAL_READ_"..tostring(code),
-				transient=code==0 or code==1000001 or code==1000004 or code==1000005 or code==1000006}
-		end
-		local drained,result=pcall(function() return _MasterDataValueLogic:ReadStoragePages(pages,observation) end)
-		if not drained then return {ok=false,code="LEGACY_TERMINAL_READ_EXCEPTION",transient=true} end
-		if not result.ok then return {ok=false,code="LEGACY_TERMINAL_READ_"..tostring(result.code),
-			transient=result.code==1000001 or result.code==1000004 or result.code==1000005 or result.code==1000006} end
-		local values={}
-		for _,key in ipairs(keys) do values[key]=result.values[key] end
-		return {ok=true,values=values}
+		return _LegacyTerminalReferenceStorageLogic:Read(context,keys)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -355,7 +338,7 @@ script LegacyTerminalMigrationLogic extends Logic
 			else
 				local cached=component._T.legacyTerminalDraftCache
 				if cached==nil or cached.raw~=raw or cached.revision~=revision then
-					local read=self:ReadPendingDrafts({storage=_DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode)},raw)
+					local read=self:ReadPendingDrafts({profileCode=owner.PlayerComponent.ProfileCode},raw)
 					if not read.ok then
 						if read.transient then read.retryAfterSeconds=string.find(read.code,"1000005",1,true) and 60 or 10 end
 						return read
