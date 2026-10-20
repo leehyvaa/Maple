@@ -225,6 +225,165 @@ class FacilityRequestRecoveryTests(unittest.TestCase):
             assert(view:RecoveryState().intent==nil and #mutations==2)
         ''')
 
+    def test_scout_success_decode_failure_preserves_confirmed_original_and_never_replays_or_reveals(self):
+        for kind in ('START','CLAIM','INSTANT'):
+            with self.subTest(kind=kind):
+                self.setUp()
+                self.lua.globals().scenarioKind=kind
+                self.lua.execute('''
+                    nativeAttempts=0
+                    _DataStorageService=setmetatable({},{__index=function()nativeAttempts=nativeAttempts+1;error('NO_CLIENT_DB')end})
+                    if scenarioKind=='START'then view:StartJob('SCOUT','1')
+                    elseif scenarioKind=='CLAIM'then
+                        view.ScoutJobsBySlot[1]={jobId='job-original',state='READY'}
+                        view:HandleScoutSlotAction(1)
+                    else
+                        view.ScoutJobsBySlot[1]={jobId='job-original',state='RUNNING',completeAtUtcMs=90000}
+                        view:HandleScoutSlotInstant(1)
+                    end
+                    local intent=view:RecoveryState().intent;local decoder=_UIPresentationEventBusLogic.DecodeObject
+                    clinic.Busy=true;enabled=false
+                    _UIPresentationEventBusLogic.DecodeObject=function()error('FACILITY_PAYLOAD_DECODE')end
+                    pcall(function()
+                        if scenarioKind=='INSTANT'then
+                            view:ApplyFacilityCharacterMetaEnvelope('InstantScout',{ok=true,clientActionId=intent.requestId,payloadJson='{}'})
+                        else response(intent.operation,intent.requestId,true,{})end
+                    end)
+                    advance(2);advance(8)
+                    assert(not clinic.Busy and intent.confirmed and intent.nonblocking,'confirmed decode failure must retire display')
+                    assert(view:RecoveryState().intent==intent and #mutations==1 and #proofs==0 and #reads==0)
+                    assert(view.Snapshot==initial and reveals==0)
+                    _UIPresentationEventBusLogic.DecodeObject=decoder
+                    enabled=true;view:OnUpdate(0);advance(2)
+                    assert(#reads==1 and #mutations==1)
+                    response('GetLifecycle',reads[1].id,true,{scoutOnly=true,characters={},lifecycle={jobs={},facilities={}}})
+                    assert(view:RecoveryState().intent==nil and #mutations==1 and reveals==0 and nativeAttempts==0)
+                ''')
+
+    def test_clinic_confirmed_decode_failure_waits_for_owned_snapshot_before_dispatching_next_member(self):
+        self.prepare_clinic_batch()
+        self.lua.execute('''
+            local first=view:RecoveryState().intent;local decoder=_UIPresentationEventBusLogic.DecodeObject
+            enabled=false;_UIPresentationEventBusLogic.DecodeObject=function()error('CLINIC_PAYLOAD_DECODE')end
+            pcall(function()response('StartLifecycleJob',first.requestId,true,{})end)
+            advance(2);advance(8)
+            assert(not clinic.Busy and first.confirmed and #mutations==1 and #clinic._T.batch==1)
+            assert(view.Snapshot==initial and clinic._T.recoveryRequest.requestId==first.requestId)
+            clinic:Confirm();assert(#mutations==1)
+            _UIPresentationEventBusLogic.DecodeObject=decoder;enabled=true;view:OnUpdate(0);advance(2)
+            assert(#reads==1 and #mutations==1)
+            response('GetLifecycle',reads[1].id,true,{characters=view.Snapshot.characters,facilityRules={clinicSlots=2},
+                lifecycle={jobs={first={characterId='member1',clinicSlotIndex=1,state='RUNNING'}},facilities={clinic=1}}})
+            assert(#mutations==2 and mutations[2].target=='member2' and mutations[2].id~=first.requestId)
+        ''')
+
+    def test_actual_facility_endplay_detaches_pending_owner_before_timer_error_and_late_response(self):
+        self.lua.execute('''
+            view:StartJob('SCOUT','1');local intent=view:RecoveryState().intent
+            advance(10);assert(next(_UIRequestWaitLogic.PendingReads)~=nil)
+            view.ScoutClockTimerId=99;view.Handlers={}
+            _UIScreenStateLogic={UnbindAll=function()return 0 end}
+            _TimerService={ClearTimer=function()error('FACILITY_TIMER_CLEAR')end}
+            local ended=pcall(function()view:OnEndPlay()end)
+            assert(ended and not intent.active and view.ScoutClockTimerId==0,'native teardown must detach the owner first')
+            assert(view:RecoveryState().intent==nil and next(_UIRequestWaitLogic.PendingReads)==nil)
+            response('StartLifecycleJob',intent.requestId,true,{gold=999,scoutOnly=true,lifecycle={jobs={}}})
+            advance(100)
+            assert(view.Snapshot==initial and #mutations==1 and #reads==0 and #proofs==0 and reveals==0)
+        ''')
+
+    def test_actual_scout_start_claim_instant_transport_throw_off_has_exact_two_ten_deadlines(self):
+        for kind in ('START','CLAIM','INSTANT'):
+            with self.subTest(kind=kind):
+                self.setUp()
+                self.lua.globals().scenarioKind=kind
+                self.lua.execute('''
+                    for _,key in ipairs({'RequestStartLifecycleJob','RequestClaimLifecycleJob'})do
+                        local original=_GameRequestBridgeFacilityLogic[key]
+                        _GameRequestBridgeFacilityLogic[key]=function(...)original(...);error('SCOUT_TRANSPORT')end
+                    end
+                    local instant=_GameRequestBridgeCharacterLogic.RequestCharacterMetaInstantScout
+                    _GameRequestBridgeCharacterLogic.RequestCharacterMetaInstantScout=function(...)instant(...);error('INSTANT_TRANSPORT')end
+                    assert(not pcall(function()
+                        if scenarioKind=='START'then view:StartJob('SCOUT','1')
+                        elseif scenarioKind=='CLAIM'then
+                            view.ScoutJobsBySlot[1]={jobId='job-original',state='READY'};view:HandleScoutSlotAction(1)
+                        else
+                            view.ScoutJobsBySlot[1]={jobId='job-original',state='RUNNING',completeAtUtcMs=90000};view:HandleScoutSlotInstant(1)
+                        end
+                    end))
+                    local intent=view:RecoveryState().intent;local original=intent.requestId
+                    enabled=false;advance(1.99);assert(not intent.nonblocking)
+                    advance(.01);assert(intent.nonblocking and not clinic.Busy)
+                    advance(8);assert(_UIRequestWaitLogic.Entries[intent.waitToken]==nil)
+                    assert(intent.expired and not intent.confirmed and #mutations==1 and mutations[1].id==original)
+                    view:ResetSession();view.ScreenRoot.Enable=false
+                    advance(100);assert(#mutations==1 and #proofs==0 and #reads==0 and view.Snapshot==initial)
+                ''')
+
+    def test_actual_clinic_claim_instant_cancel_transport_throw_off_preserves_treatment_identity(self):
+        for mode in ('CLAIM','INSTANT','CANCEL'):
+            with self.subTest(mode=mode):
+                self.setUp()
+                self.lua.globals().clinicMode=mode
+                self.lua.execute('''
+                    view.OpenMode='ALL';clinic.SelectedJob='treatment-original'
+                    view.Snapshot.facilityRules.clinicSlots=1
+                    _SupportDiagnosticLogic={BeginRequest=function(_,operation,id)return id end}
+                    _ClinicSlotPolicyLogic={BuildSlots=function()return {{jobId='treatment-original',state='READY'}}end}
+                    local claim=_GameRequestBridgeFacilityLogic.RequestClaimLifecycleJob
+                    _GameRequestBridgeFacilityLogic.RequestClaimLifecycleJob=function(...)claim(...);error('CLINIC_CLAIM_TRANSPORT')end
+                    _GameRequestBridgeFacilityLogic.RequestInstantCompleteClinicJob=function(_,bridge,job,id)
+                        mutations[#mutations+1]={operation='InstantCompleteClinicJob',target=job,id=id};error('CLINIC_INSTANT_TRANSPORT')end
+                    _GameRequestBridgeFacilityLogic.RequestCancelLifecycleJob=function(_,bridge,job,id)
+                        mutations[#mutations+1]={operation='CancelLifecycleJob',target=job,id=id};error('CLINIC_CANCEL_TRANSPORT')end
+                    assert(not pcall(function()
+                        if clinicMode=='CLAIM'then clinic:SlotAction(1)
+                        else clinic.DialogMode=clinicMode;clinic:Confirm()end
+                    end))
+                    local intent=view:RecoveryState().intent
+                    assert(intent~=nil and clinic.Busy and #mutations==1 and mutations[1].target=='treatment-original')
+                    enabled=false;advance(1.99);assert(clinic.Busy)
+                    advance(.01);assert(not clinic.Busy and intent.nonblocking)
+                    advance(8);assert(_UIRequestWaitLogic.Entries[intent.waitToken]==nil and intent.expired)
+                    clinic:CloseDialog();assert(clinic._T.recoveryRequest.requestId==intent.requestId)
+                    clinic:Confirm();clinic:SlotAction(1);advance(100)
+                    assert(#mutations==1 and #proofs==0 and #reads==0)
+                    _UIScreenStateLogic={UnbindAll=function()return 0 end}
+                    view:OnEndPlay()
+                    assert(view:RecoveryState().intent==nil and clinic.PendingActionId=='' and clinic._T.recoveryRequest==nil)
+                ''')
+
+    def test_confirmed_scout_claim_reveal_exception_cannot_reopen_or_reclaim_same_job(self):
+        self.lua.execute('''
+            view.ScoutJobsBySlot[1]={jobId='job-original',state='READY'}
+            view:HandleScoutSlotAction(1);local intent=view:RecoveryState().intent
+            view.ShowScoutReveal=function()reveals=reveals+1;error('SCOUT_REVEAL_CONSUMER')end
+            local payload={scoutOnly=true,characters={},lifecycle={facilities={},jobs={
+                ['job-original']={kind='SCOUT',state='CLAIMED',result={characterId='known-recruit'}}}}}
+            assert(not pcall(function()response('ClaimLifecycleJob',intent.requestId,true,payload)end))
+            assert(view:RecoveryState().intent==nil and view.PendingScoutClaimJobId=='')
+            assert(view.Snapshot.lifecycle.jobs['job-original'].state=='CLAIMED' and reveals==1)
+            response('ClaimLifecycleJob',intent.requestId,true,payload)
+            advance(2);advance(8);advance(100)
+            assert(reveals==1 and #mutations==1 and #proofs==0 and #reads==0)
+        ''')
+
+    def test_clinic_confirmed_batch_render_failure_keeps_next_original_request_without_duplicate_assignment(self):
+        self.prepare_clinic_batch()
+        self.lua.execute('''
+            local first=view:RecoveryState().intent
+            clinic.RenderPickerButton=function()error('CLINIC_BATCH_RENDER_CONSUMER')end
+            local payload={characters=view.Snapshot.characters,facilityRules={clinicSlots=2},
+                lifecycle={jobs={first={characterId='member1',clinicSlotIndex=1,state='RUNNING'}},facilities={clinic=1}}}
+            assert(not pcall(function()response('StartLifecycleJob',first.requestId,true,payload)end))
+            local second=view:RecoveryState().intent
+            assert(second~=nil and second~=first and mutations[2].target=='member2' and #mutations==2)
+            enabled=false;advance(2);advance(8);assert(not clinic.Busy and second.expired)
+            response('StartLifecycleJob',first.requestId,true,payload)
+            advance(100);assert(#mutations==2 and #reads==0 and #proofs==0 and view:RecoveryState().intent==second)
+        ''')
+
 
 if __name__ == '__main__':
     unittest.main()

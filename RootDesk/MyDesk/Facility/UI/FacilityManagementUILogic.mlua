@@ -702,9 +702,12 @@ script FacilityManagementUILogic extends Logic
 		if not _FacilityRequestRecoveryLogic:Accept(self:RecoveryState(),owner,envelope,self:RecoveryPorts()) then return end
 		if envelope.ok ~= true then self:CompleteFacilityIntent(owner,false) end
 		if envelope.ok == true then
-			local instantSnapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, action)
+			local decoded, instantSnapshot = pcall(function()
+				return _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, action)
+			end)
+			if not decoded then instantSnapshot = nil end
 			if instantSnapshot == nil then
-				self.PendingInstantScoutJobId = ""
+				self:DeferConfirmedFacilityProjection(owner)
 				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.044") .. "INVALID_PAYLOAD"
 				return
 			end
@@ -799,10 +802,17 @@ script FacilityManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Clears client timers and disconnects every facility handler at session end.
-		if self.ScoutClockTimerId > 0 then
-			_TimerService:ClearTimer(self.ScoutClockTimerId)
-			self.ScoutClockTimerId = 0
-		end
+		local state = self:RecoveryState()
+		_FacilityRequestRecoveryLogic:Leave(state)
+		state.intent = nil
+		self._T.facilityRequests = state.requests
+		self._T.scoutStarts = {}
+		self.PendingScoutClaimJobId, self.PendingInstantScoutJobId, self.PendingUpgradeId = "", "", ""
+		_FacilityClinicUILogic:ClearRequestOwnership()
+		_FacilityClinicUILogic._T.batch = nil
+		local timerId = self.ScoutClockTimerId
+		self.ScoutClockTimerId = 0
+		if timerId > 0 then pcall(function() _TimerService:ClearTimer(timerId) end) end
 		if self.Handlers == nil then
 			return
 		end
@@ -891,11 +901,12 @@ script FacilityManagementUILogic extends Logic
 			end
 			return
 		end
-		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		local decoded, payload = pcall(function()
+			return _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		end)
+		if not decoded then payload = nil end
 		if payload == nil then
-			state.requests[operation]=owner
-			owner.expired=true
-			_FacilityRequestRecoveryLogic:Schedule(state,owner,self:RecoveryPorts())
+			self:DeferConfirmedFacilityProjection(owner)
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. "INVALID_PAYLOAD"
 			if clinicOwnsResult then
 				_FacilityClinicUILogic:ShowDialogMessage(self.StatusText.Text)
@@ -964,6 +975,21 @@ script FacilityManagementUILogic extends Logic
 	method table RecoveryState()
 		if self._T.facilityRecovery == nil then self._T.facilityRecovery = {requests={}} end
 		return self._T.facilityRecovery
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DeferConfirmedFacilityProjection(table owner)
+		-- Called only after the exact owned success envelope: preserve its completion, never repeat the mutation.
+		local state, ports = self:RecoveryState(), self:RecoveryPorts()
+		state.requests[owner.operation] = owner
+		self._T.facilityRequests = state.requests
+		owner.expired, owner.nonblocking = true, true
+		ports.release(owner, true)
+		if owner.operation == "GetLifecycle" then
+			_FacilityRequestRecoveryLogic:Schedule(state, owner, ports)
+		else
+			_FacilityRequestRecoveryLogic:Confirm(state, owner.requestId, ports)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
