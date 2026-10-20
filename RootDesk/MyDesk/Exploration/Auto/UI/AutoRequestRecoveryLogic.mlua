@@ -98,7 +98,12 @@ script AutoRequestRecoveryLogic extends Logic
 		local intent=state.intent
 		if intent~=nil and intent.operation==operation and intent.requestId==envelope.clientActionId then owner=intent end
 		if owner==nil or owner.requestId~=envelope.clientActionId then return false end
-		if operation=="GetAuto" and envelope.ok and ports.decode(envelope.payloadJson,operation)==nil then
+		local payload=nil
+		if envelope.ok then
+			local decoded,value=pcall(function() return ports.decode(envelope.payloadJson,operation) end)
+			if decoded then payload=value end
+		end
+		if operation=="GetAuto" and envelope.ok and payload==nil then
 			owner.invalid=true
 			_UIRequestWaitLogic:Resolve(owner,owner.waitToken or "")
 			if ports.current(owner) then ports.unavailable(owner) end
@@ -108,7 +113,7 @@ script AutoRequestRecoveryLogic extends Logic
 			self:RejectAcknowledgement(state,owner,envelope.code or "",ports)
 			return true
 		end
-		if operation~="GetAuto" and envelope.ok and ports.decode(envelope.payloadJson,operation)==nil then
+		if operation~="GetAuto" and envelope.ok and payload==nil then
 			owner.background=true
 			if ports.current(owner) then ports.release(owner,true) end
 			self:Confirm(state,owner,ports)
@@ -130,7 +135,6 @@ script AutoRequestRecoveryLogic extends Logic
 			local original=owner.recovery
 			if not original.confirmed and not original.rejected then return true end
 			if not envelope.ok then return true end
-			local payload=ports.decode(envelope.payloadJson,operation)
 			local job=payload~=nil and payload.job or nil
 			if job==nil or (job.state~="NONE" and original.jobId~="" and job.jobId~=original.jobId) then return true end
 			self:Finish(state,original,ports)
@@ -139,6 +143,26 @@ script AutoRequestRecoveryLogic extends Logic
 		if state.intent==owner then state.intent=nil end
 		state.requests[operation]=nil
 		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DeliveryFailed(table state, table owner, boolean acknowledged, table ports)
+		-- Preserve the same consumed intent and read budget when a client consumer fails.
+		if owner==nil or not ports.current(owner) then return end
+		local retained=owner.recovery or owner.readRoot or owner
+		if state.intent~=nil and state.intent~=retained then return end
+		local active=(state.requests or {})[owner.operation]
+		if active~=nil and active~=owner then return end
+		retained.active,retained.background,retained.expired=true,true,true
+		if retained.observer~=nil then retained.observer.active=true end
+		if retained.operation~="GetAuto" then
+			state.intent=retained
+			if acknowledged then retained.confirmed=true end
+		end
+		state.requests=state.requests or {}
+		state.requests[retained.operation]=retained
+		ports.release(retained,true)
+		self:Schedule(state,retained,ports)
 	end
 
 	@ExecSpace("ClientOnly")

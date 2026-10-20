@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[4]
 sys.path.insert(0,str(ROOT/'.builder-work/ui-review-deps'))
 sys.path.insert(0,str(ROOT/'tools/msw'))
-from mlua_test_harness import create_harness
+from mlua_test_harness import create_harness, method_bodies, lower_compound_assignments, lower_continue
 
 class AutoRequestRecoveryTests(unittest.TestCase):
     @classmethod
@@ -14,7 +14,12 @@ class AutoRequestRecoveryTests(unittest.TestCase):
         cls.h.load_class('UIRequestWaitLogic')
         cls.h.load_class('AutoRequestRecoveryLogic')
         cls.h.load_class('FacilityJobApplicationLogic', {'ObserveAutoExploration'})
-        cls.h.load_class('AutoExplorationUILogic',{'TrackAutoRequest','RecoveryPorts','ReleaseAutoWait','FinishAutoRecovery','Refresh','RequestAutomaticRecovery','OnUpdate','ResetSession','Close','OwnsFinalSettlement','IsPresentationActive','IsLeagueStageScreen'})
+        cls.h.load_class('AutoExplorationUILogic',{'TrackAutoRequest','RecoveryPorts','ReleaseAutoWait','FinishAutoRecovery','Refresh','RequestAutomaticRecovery','OnUpdate','OnEndPlay','ResetSession','Close','OwnsFinalSettlement','IsPresentationActive','IsLeagueStageScreen','RouteOwnedAutoResult'})
+        source=(ROOT/'RootDesk/MyDesk/Exploration/Auto/UI/AutoExplorationUILogic.mlua').read_text(encoding='utf-8-sig')
+        converted=source.replace('handler OnAutoExplorationRequestResult(', 'method void OnAutoExplorationRequestResult(',1)
+        body=next(b for n,_,b in method_bodies(converted)if n=='OnAutoExplorationRequestResult')
+        cls.lua.globals()._AutoExplorationUILogic.OnAutoExplorationRequestResult=cls.lua.eval(
+            'function(self,event)\n'+lower_continue(lower_compound_assignments(body))+'\nend')
 
     def setUp(self):
         self.lua.execute('''
@@ -129,6 +134,66 @@ class AutoRequestRecoveryTests(unittest.TestCase):
 
     def test_wrong_runtime_proof_and_late_closed_proof_never_reopens(self):
         self.check("view:TrackAutoRequest('StartAuto','start','');helper:RuntimeProof(state(),'start','RequestClaimAutoExploration','AUTO_DISPATCH_RUNTIME','AUTO_RUNTIME',view:RecoveryPorts());assert(not state().intent.confirmed);tick(2);view:Close();local n=#routes;helper:RuntimeProof(state(),'start','RequestStartPracticeAutoExploration','AUTO_DISPATCH_RUNTIME','AUTO_RUNTIME',view:RecoveryPorts());tick(2);assert(#routes==n and #reads==0 and state().intent.confirmed)")
+
+    def test_actual_loading_cancel_exception_does_not_skip_off_deadline_controls(self):
+        self.check('''
+            policy=false;view:TrackAutoRequest('StartAuto','original','')
+            _IllustratedLoadingLogic.Cancel=function()error('loading cancel')end
+            tick(1.99);assert(not view.CloseButton.Enable);tick(.01);assert(view.CloseButton.Enable)
+            tick(8);assert(next(waits.Entries)==nil and state().intent.requestId=='original')
+            assert(not view.StartRequestInFlight and #proofs==0 and #reads==0)
+        ''')
+
+    def test_actual_decoder_exception_keeps_acknowledged_start_and_claim_without_replay(self):
+        for operation in ('StartAuto','ClaimAuto'):
+            with self.subTest(operation=operation):
+                self.setUp();self.check(f"op='{operation}'")
+                self.check('''
+                    view:TrackAutoRequest(op,'original','job-1')
+                    _UIPresentationEventBusLogic.DecodeObject=function()error('payload decode')end
+                    assert(pcall(function()consume(op,'original',true)end))
+                    assert(state().intent.requestId=='original' and state().intent.confirmed and view.CloseButton.Enable)
+                    tick(2);assert(#reads==1 and #proofs==0 and #ackRetries==0)
+                    view:OnEndPlay();tick(20);assert(view._T.autoResilience==nil and #reads==1)
+                ''')
+
+    def test_actual_response_render_failure_retains_read_budget_after_sdk_consumption(self):
+        self.check('''
+            view:Refresh();local original=reads[1].id;renderCalls=0
+            decoded={job={jobId='job-1',state='RUNNING',squadId='squad-1'}}
+            _UIPresentationEventBusLogic.DecodePresentationEnvelope=function()return {clientActionId=original,ok=true,payloadJson='fixture'}end
+            view.Render=function()renderCalls=renderCalls+1 end
+            view:OnAutoExplorationRequestResult({Topic='REQUEST_RESULT',Action='GetAuto',PayloadJson='fixture'})
+            tick(20);assert(renderCalls==1 and #reads==1 and #proofs==0 and next(state().requests)==nil)
+        ''')
+        self.setUp()
+        self.check('''
+            view:Refresh();local original=reads[1].id
+            decoded={job={jobId='job-1',state='RUNNING',squadId='squad-1'}}
+            _UIPresentationEventBusLogic.DecodePresentationEnvelope=function()return {clientActionId=original,ok=true,payloadJson='fixture'}end
+            view.Render=function()error('actual response render')end
+            assert(pcall(function()view:OnAutoExplorationRequestResult({Topic='REQUEST_RESULT',Action='GetAuto',PayloadJson='fixture'})end))
+            assert(view.CloseButton.Enable and state().requests.GetAuto.requestId==original)
+            for i=1,15 do tick(20)end
+            assert(#reads==3 and #proofs==0 and #ackRetries==0,'one normal read plus two bounded observations')
+            view:OnEndPlay();local n=#reads;tick(20);assert(#reads==n)
+        ''')
+
+    def test_actual_confirmed_route_failure_preserves_original_and_never_replays_start(self):
+        self.check('''
+            view:TrackAutoRequest('StartAuto','original','')
+            decoded={job={jobId='job-1',state='SETTLEMENT',squadId='squad-1',result={replay={}}}}
+            _UIPresentationEventBusLogic.DecodePresentationEnvelope=function()return {clientActionId='original',ok=true,payloadJson='fixture'}end
+            _IllustratedLoadingLogic.Complete=function()error('actual handoff')end
+            assert(pcall(function()view:OnAutoExplorationRequestResult({Topic='REQUEST_RESULT',Action='StartAuto',PayloadJson='fixture'})end))
+            assert(state().intent.requestId=='original' and state().intent.confirmed and view.CloseButton.Enable)
+            assert(not view:TrackAutoRequest('StartAuto','another',''))
+            tick(2);assert(#reads==1 and #proofs==0 and #ackRetries==0)
+            local old=state().intent;view:Close();local n=#routes
+            decoded={job={jobId='job-1',state='SETTLEMENT',squadId='squad-1'}}
+            consume('GetAuto',reads[1].id,true);tick(20)
+            assert(#routes==n and #reads==1 and old.requestId=='original')
+        ''')
 
 if __name__=='__main__':unittest.main()
 

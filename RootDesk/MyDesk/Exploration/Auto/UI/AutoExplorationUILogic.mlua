@@ -473,12 +473,14 @@ script AutoExplorationUILogic extends Logic
 		-- Return display control in two seconds while retaining the submitted job/entry intent.
 		if owner.operation~="GetAuto" then self._T.autoRecovery=owner end
 		self.StartRequestInFlight=false
-		if _IllustratedLoadingLogic.Mode=="AUTO" and _IllustratedLoadingLogic.Ticket==owner.ticket then
-			_IllustratedLoadingLogic:Cancel("REQUEST_PENDING")
-		end
 		self.CloseButton.Enable=true
+		if _IllustratedLoadingLogic.Mode=="AUTO" and _IllustratedLoadingLogic.Ticket==owner.ticket then
+			pcall(function() _IllustratedLoadingLogic:Cancel("REQUEST_PENDING") end)
+		end
+		pcall(function()
 		self.DirectiveText.Text=_PresentationCopyCatalogLogic:Text("ui.support.loading")
 		self.WaitingText.Text=self.DirectiveText.Text
+		end)
 		if owner.operation=="AcknowledgeAuto" and self:OwnsFinalSettlement() then
 			-- The receipt was already shown; only its slot-release acknowledgement is pending.
 			self.ScreenRoot.Enable=false
@@ -1244,6 +1246,8 @@ script AutoExplorationUILogic extends Logic
 		if _IllustratedLoadingLogic.Mode ~= "" and (_IllustratedLoadingLogic.Mode ~= "AUTO"
 			or _IllustratedLoadingLogic.Ticket ~= owner.ticket) then return end
 		if operation == "StartAuto" and _IllustratedLoadingLogic.Mode == "" then return end
+		local responseScreen=_UIScreenStateLogic.CurrentScreen
+		local delivered=pcall(function()
 		self._T.autoRequests[operation] = nil
 		if operation == "StartAuto" then
 			self.StartRequestInFlight = false
@@ -1428,6 +1432,13 @@ script AutoExplorationUILogic extends Logic
 			return
 		end
 		self:Render()
+		end)
+		if not delivered and owner.visit==(self._T.autoVisit or 0)
+			and _UIScreenStateLogic.CurrentScreen==responseScreen then
+			-- Restore only this visit's presentation; a newer request retains its own owner.
+			if responseScreen=="AUTO" then self.ScreenRoot.Enable=true end
+			_AutoRequestRecoveryLogic:DeliveryFailed(self._T.autoResilience,owner,envelope.ok==true,self:RecoveryPorts())
+		end
 	end
 
 
