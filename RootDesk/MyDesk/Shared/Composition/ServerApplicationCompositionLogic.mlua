@@ -82,6 +82,8 @@ script ServerApplicationCompositionLogic extends Logic
 						_ResilienceReportLogic:RecordCounter(metric, operation, amount)
 					end, response=function(operation, elapsedMs, failed)
 						_ResilienceReportLogic:ObserveResponse(operation, elapsedMs, failed)
+					end, exception=function(event)
+						_ResilienceReportLogic:Record(owner, event)
 					end})
 				end
 				return ready
