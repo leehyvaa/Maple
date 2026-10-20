@@ -243,7 +243,8 @@ script OperatorCommandConsoleUILogic extends Logic
 				if metadata then
 					-- This proof acknowledges processing only; no report, grant, cursor or authorization is reconstructed.
 					self.CollectPaused=true
-					if current() then self.ResultText.Text=tostring(code);self.NextReportCommand="";self.CollectNext="" end
+					self.NextReportCommand="";self.CollectNext=""
+					if current() then self.ResultText.Text=tostring(code) end
 				end
 			end})
 	end
@@ -357,12 +358,19 @@ script OperatorCommandConsoleUILogic extends Logic
 			if _OperatorCommandWaitLogic:Current(self._T,"command")~=nil then
 				self.CollectPaused=true;self.ResultText.Text=self:ResolveLocalized("ui.p2.command.result_timeout","");return
 			end
-			self.ResultText.Text = tostring(envelope.code) .. "\naudit=" .. tostring(payload ~= nil and payload.auditId or "")
-				.. " [" .. tostring(payload ~= nil and payload.auditState or "UNKNOWN") .. "]"
-			if not envelope.ok and self.Collecting then
-				self.CollectPaused=true
-				if payload~=nil and payload.report~=nil and payload.report.kind=="DE_ACCOUNT_SCAN" then self:ShowReport(payload) end
-			else self:ShowReport(payload or {}) end
+			local displayed=pcall(function()
+				self.ResultText.Text = tostring(envelope.code) .. "\naudit=" .. tostring(payload ~= nil and payload.auditId or "")
+					.. " [" .. tostring(payload ~= nil and payload.auditState or "UNKNOWN") .. "]"
+				if not envelope.ok and self.Collecting then
+					self.CollectPaused=true
+					if payload~=nil and payload.report~=nil and payload.report.kind=="DE_ACCOUNT_SCAN" then self:ShowReport(payload) end
+				else self:ShowReport(payload or {}) end
+			end)
+			if not displayed then
+				-- An accepted command is finished even if rendering fails; never repeat an older collection step.
+				self.CollectPaused=true;self.CollectNext="";self.NextReportCommand=""
+				log_warning("DE-OPS COMMAND_REPORT_DISPLAY_FAILED")
+			end
 		else self.ResultText.Text = envelope ~= nil and tostring(envelope.code) or "INVALID_RESPONSE" end
 	end
 

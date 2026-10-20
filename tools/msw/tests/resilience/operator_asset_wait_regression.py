@@ -121,5 +121,19 @@ class OperatorAssetWaitTests(unittest.TestCase):
           waiters:Advance(100);assert(#queries==0 and mutations==0)
         ''')
 
+    def test_timeout_and_confirmed_status_consumer_exceptions_preserve_exact_economic_intent(self):
+        self.lua.execute('''
+          local id=begin('RECLAIM',{operationId='operation-original'})
+          _UIPresentationEventBusLogic.Publish=function()error('ASSET_CONSUMER_FAILURE')end
+          waiters:Advance(2);waiters:Advance(2)
+          assert(intent.CurrentActionId==id and intent:HasInFlight() and #queries==1)
+          assert(pcall(function()
+            proof(queries[1],{effectState='COMMITTED',targetProfileCode='PROFILE01',operationId='operation-original'})
+          end))
+          assert(not intent:HasInFlight() and intent.CurrentState=='ACKNOWLEDGED')
+          assert(intent.OperationId=='operation-original' and intent.LastResult.effectState=='COMMITTED')
+          waiters:Advance(100);assert(#queries==1 and mutations==0)
+        ''')
+
 
 if __name__=='__main__':unittest.main()

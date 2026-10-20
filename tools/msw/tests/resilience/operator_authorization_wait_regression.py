@@ -90,5 +90,40 @@ class OperatorAuthorizationWaitTests(unittest.TestCase):
           assert(v._T.authorizationWait==nil and navigated==1)
         ''')
 
+    def install_failing_role_control(self):
+        support = self.h.load_class('OperatorWorkspaceViewSupportLogic', {'SetOwnRole', 'SetOwnRoleState'})
+        self.lua.globals()._OperatorWorkspaceViewSupportLogic = support
+        self.lua.execute('''
+          -- Actual SetOwnRole/RenderOwnRole/SetText; native Text assignment alone fails.
+          _OperatorWorkspaceViewSupportLogic.Control=function()
+            return {TextGUIRendererComponent=setmetatable({},{__newindex=function()error('ROLE_TEXT_FAILURE')end})}
+          end
+        ''')
+
+    def test_role_consumer_exception_does_not_skip_bounded_authorization_read_or_grant(self):
+        self.install_failing_role_control()
+        self.lua.execute('''
+          v:Open();advance(2);assert(v.ScreenRoot.Enable and not v.CanInspectAccount)
+          advance(8);advance(2)
+          assert(#wire==2,'unavailable display consumer suppressed authorization recheck')
+          assert(not v.CanInspectAccount and v.AuthorizationRequestId==wire[2])
+          assert(pcall(function()authReply(wire[2])end))
+          assert(v.CanInspectAccount and v.AuthorizationRequestId=='' and v._T.authorizationWait==nil)
+          advance(100);assert(#wire==2)
+        ''')
+
+    def test_denial_clears_privilege_even_when_actual_audit_grid_cleanup_throws(self):
+        self.lua.execute('''
+          v:Open();authReply(wire[1]);assert(v.CanInspectAccount)
+          v:RefreshSnapshot();v.CurrentTab='AUDIT'
+          local before=evictions
+          v.GridRecyclerEntity.RecycleScrollView.SetTotalCount=function()error('GRID_CLEANUP_FAILURE')end
+          assert(pcall(function()authReply(wire[2],false,'OPERATOR_FORBIDDEN')end))
+          assert(not v.CanInspectAccount and not _FeatureClientLogic.AdminAuthorized)
+          assert(v._T.authorizationWait==nil and v._T.adminAuditRows==nil and #v.GridRows==0)
+          assert(evictions==before+1 and navigated==1)
+          advance(100);assert(#wire==2)
+        ''')
+
 
 if __name__=='__main__':unittest.main()

@@ -105,5 +105,21 @@ class OperatorWorkspaceMutationWaitTests(unittest.TestCase):
           assert(_OperatorCommandWaitLogic:Current(workspace._T,'cancelRequest').id==id)
         ''')
 
+    def test_actual_mutation_display_exception_still_observes_original_and_completes_once(self):
+        self.lua.execute('''
+          workspace:SubmitForm('notice',{message='synthetic'});local id=workspace._T.formRequest
+          _OperatorWorkspaceViewSupportLogic.SetText=function()error('NATIVE_TEXT_FAILURE')end
+          waiters:Advance(2);waiters:Advance(2)
+          assert(#queries==1 and queries[1].id==id,'view consumer suppressed proof observation')
+          waiters:Advance(6);assert(workspace._T.formRequest=='')
+          local q=queries[1]
+          assert(pcall(function()
+            workspace:OnMutationObserved({QueryId=q.queryId,Operation='ExecuteOperatorForm',RequestId=id,Known=true,Ok=true,Code='OK'})
+          end))
+          assert(_OperatorCommandWaitLogic:Current(workspace._T,'formRequest')==nil)
+          assert(workspace._T.formRequest=='' and #mutations==1)
+          waiters:Advance(100);assert(#mutations==1 and #queries==1)
+        ''')
+
 
 if __name__=='__main__':unittest.main()

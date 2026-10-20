@@ -601,18 +601,21 @@ script OperationsAdminUILogic extends Logic
 		self.AuthorizationRequestAge = 0
 		self.SnapshotRefresh = false
 		self._T.authUnavailable = true
-		if not self.ScreenRoot.Enable then
-			self.ScreenRoot.Enable = true
-			_OperatorWorkspaceUILogic:Enter()
-		end
-		local page = _OperatorWorkspaceUILogic.PageId
-		if page == "EVENTS" or page == "ANNOUNCEMENTS" or page == "FLAGS" or page == "GLOBAL_MAIL" then
-			-- ShowCatalog hid this content while waiting. A failed refresh must reveal the retained snapshot again.
-			_OperatorWorkspaceUILogic:Show(page)
-		end
-		_OperatorWorkspaceViewSupportLogic:SetOwnRoleState("unavailable")
-		_OperatorWorkspaceViewSupportLogic:SetText("PageHint", _PresentationCopyCatalogLogic:Text("ui.p2.admin2.own_role.retry_hint"))
 		self:ScheduleAuthorizationRead()
+		local displayed=pcall(function()
+			if not self.ScreenRoot.Enable then
+				self.ScreenRoot.Enable = true
+				_OperatorWorkspaceUILogic:Enter()
+			end
+			local page = _OperatorWorkspaceUILogic.PageId
+			if page == "EVENTS" or page == "ANNOUNCEMENTS" or page == "FLAGS" or page == "GLOBAL_MAIL" then
+				-- ShowCatalog hid this content while waiting. A failed refresh retains its verified snapshot.
+				_OperatorWorkspaceUILogic:Show(page)
+			end
+			_OperatorWorkspaceViewSupportLogic:SetOwnRoleState("unavailable")
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHint", _PresentationCopyCatalogLogic:Text("ui.p2.admin2.own_role.retry_hint"))
+		end)
+		if not displayed then log_warning("DE-OPS AUTH_STATUS_DISPLAY_FAILED") end
 		log_warning("DE-OPS AUTH_READ_UNAVAILABLE retained=true")
 	end
 
@@ -636,10 +639,12 @@ script OperationsAdminUILogic extends Logic
 			if envelope.code == "FORBIDDEN" or envelope.code == "OPERATOR_FORBIDDEN" or envelope.code == "FEATURE_DISABLED" then
 				self:EndAuthorizationWait()
 				self.CanInspectAccount=false;self.AuthorizedCommandCandidates={}
-				self:ClearAdminAudit()
-				_OperatorWorkspaceUILogic:RevokeReadAccess()
 				_FeatureClientLogic.AdminAuthorized = false
-				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+				-- A failed grid cleanup cannot keep authority or suppress private-data revocation.
+				local auditCleared=pcall(function() self:ClearAdminAudit() end)
+				local accessRevoked=pcall(function() _OperatorWorkspaceUILogic:RevokeReadAccess() end)
+				local navigated=pcall(function() _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") end)
+				if not auditCleared or not accessRevoked or not navigated then log_warning("DE-OPS AUTH_DENIED_DISPLAY_FAILED") end
 			else self:AuthorizationUnavailable() end
 			return
 		end
@@ -650,26 +655,29 @@ script OperationsAdminUILogic extends Logic
 		self.AuthorizationRetryDelay = 0
 		self.AuthorizationRetryCount = 0
 		self:ApplyAdminSnapshot(payload.admin, payload.candidates or {})
-		_OperatorWorkspaceViewSupportLogic:SetOwnRole(payload.admin.ownRole)
-		if self._T.authUnavailable then
-			self._T.authUnavailable = false
-			_OperatorWorkspaceViewSupportLogic:SetText("PageHint", _PresentationCopyCatalogLogic:Text("ui.p2.admin2.own_role.recovered_hint"))
-		end
+		local recovered=self._T.authUnavailable
+		self._T.authUnavailable = false
 		self.AuthorizedCommandCandidates = payload.candidates or {}
 		local allowed = {}
 		for _, candidate in ipairs(self.AuthorizedCommandCandidates) do allowed[candidate.keyword] = true end
 		self.CanInspectAccount = allowed.accountinspect == true
 		if not self.CanInspectAccount then _OperatorWorkspaceUILogic:RevokeReadAccess() end
-		self.ScreenRoot.Enable = true
-		if self.SnapshotRefresh then
-			self.SnapshotRefresh = false
-			-- Applying a response must not issue another refresh or replace an unrelated form.
-			local page = _OperatorWorkspaceUILogic.PageId
-			if page == "EVENTS" or page == "ANNOUNCEMENTS" or page == "FLAGS" or page == "GLOBAL_MAIL" then
-				_OperatorWorkspaceUILogic:Show(page)
-			end
-		else _OperatorWorkspaceUILogic:Enter() end
-		if self.AdminSnapshot.auditState == "UNAVAILABLE" then self.StatusText.Text = self:AdminAuditWarning() end
+		local refresh=self.SnapshotRefresh
+		self.SnapshotRefresh = false
+		local displayed=pcall(function()
+			self.ScreenRoot.Enable = true
+			_OperatorWorkspaceViewSupportLogic:SetOwnRole(payload.admin.ownRole)
+			if recovered then _OperatorWorkspaceViewSupportLogic:SetText("PageHint", _PresentationCopyCatalogLogic:Text("ui.p2.admin2.own_role.recovered_hint")) end
+			if refresh then
+				-- Applying a response must not issue another refresh or replace an unrelated form.
+				local page = _OperatorWorkspaceUILogic.PageId
+				if page == "EVENTS" or page == "ANNOUNCEMENTS" or page == "FLAGS" or page == "GLOBAL_MAIL" then
+					_OperatorWorkspaceUILogic:Show(page)
+				end
+			else _OperatorWorkspaceUILogic:Enter() end
+			if self.AdminSnapshot.auditState == "UNAVAILABLE" then self.StatusText.Text = self:AdminAuditWarning() end
+		end)
+		if not displayed then log_warning("DE-OPS AUTH_READY_DISPLAY_FAILED") end
 		log("DE-OPS READY page=" .. _OperatorWorkspaceUILogic.PageId)
 	end
 

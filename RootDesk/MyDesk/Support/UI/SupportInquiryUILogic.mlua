@@ -58,7 +58,9 @@ script SupportInquiryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Status(string key)
-		self:Control("Status").TextGUIRendererComponent.Text=self:Copy(key)
+		-- Status is optional presentation; it cannot prevent the already-owned submission or read dispatch.
+		local displayed=pcall(function() self:Control("Status").TextGUIRendererComponent.Text=self:Copy(key) end)
+		if not displayed then log_warning("DE-SUPPORT STATUS_DISPLAY_FAILED") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -421,16 +423,19 @@ script SupportInquiryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderRows()
-		for i=1,5 do
-			local entity=self:Control("Inbox/Row"..tostring(i))
-			local row=self.Rows[i]
-			entity.Enable=row ~= nil
-			if row ~= nil then entity.TextGUIRendererComponent.Text=self:Copy(row.category).."\n".._OperationsAdminUILogic:FormatDate(row.createdAtUtcMs).." KST" end
-		end
-		self:Control("Inbox/Inspect").ButtonComponent.Enable=self.SelectedTicket ~= nil
-		self:Control("Inbox/CaseExport").ButtonComponent.Enable=self.SelectedTicket ~= nil
-		self:Control("Inbox/Next").ButtonComponent.Enable=self.Cursor ~= ""
-		if self.SelectedTicket==nil then self:SetDetails("Inbox/Details/Text",self:Copy("select"),1) end
+		local displayed=pcall(function()
+			for i=1,5 do
+				local entity=self:Control("Inbox/Row"..tostring(i))
+				local row=self.Rows[i]
+				entity.Enable=row ~= nil
+				if row ~= nil then entity.TextGUIRendererComponent.Text=self:Copy(row.category).."\n".._OperationsAdminUILogic:FormatDate(row.createdAtUtcMs).." KST" end
+			end
+			self:Control("Inbox/Inspect").ButtonComponent.Enable=self.SelectedTicket ~= nil
+			self:Control("Inbox/CaseExport").ButtonComponent.Enable=self.SelectedTicket ~= nil
+			self:Control("Inbox/Next").ButtonComponent.Enable=self.Cursor ~= ""
+			if self.SelectedTicket==nil then self:SetDetails("Inbox/Details/Text",self:Copy("select"),1) end
+		end)
+		if not displayed then log_warning("DE-SUPPORT LIST_DISPLAY_FAILED") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -593,7 +598,8 @@ script SupportInquiryUILogic extends Logic
 				self._T.pendingReceipt=nil self._T.receiptOwner=nil
 			elseif self:IsSubmissionOwnerCurrent(self._T.receiptOwner) and _UITransitionStatusLogic:IsIdle()
 				and not self.ScreenRoot.Enable and _UIScreenStateLogic.CurrentScreen=="PRODUCT_HOME" then
-				if _NoticePopupLogic:ShowNotice(self._T.pendingReceipt) then
+				local displayed,accepted=pcall(function() return _NoticePopupLogic:ShowNotice(self._T.pendingReceipt) end)
+				if displayed and accepted then
 					self._T.pendingReceipt=nil self._T.receiptOwner=nil
 					log("[VRF] DE-SUPPORT RECEIPT_SAFE_HOME")
 				end

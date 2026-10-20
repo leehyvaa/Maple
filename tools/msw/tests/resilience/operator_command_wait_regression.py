@@ -249,5 +249,47 @@ class OperatorCommandWaitTests(unittest.TestCase):
             flag=true;waiter:Advance(100);assert(#proofs==0 and #commands==1)
         ''')
 
+    def test_connection_status_consumer_failure_cannot_skip_same_id_proof_or_release(self):
+        self.lua.execute('''
+            authorize_connection();connection:Request('SAVE');local id=connection.RequestId
+            inputs[connection.Root..'Token']=''
+            _OperatorWorkspaceViewSupportLogic.SetText=function()error('NATIVE_TEXT_FAILURE')end
+            waiter:Advance(2);waiter:Advance(2)
+            assert(#proofs==1 and proofs[1].id==id,'display exception skipped the bounded original proof')
+            assert(#forms==2 and connection.RequestId==id)
+            assert(pcall(function()observed(connection,proofs[1],true,true,'CONNECTION_SAVED')end))
+            assert(connection.RequestId=='' and _OperatorCommandWaitLogic:Current(connection._T,'connection')==nil)
+            assert(inputs[connection.Root..'Token']=='')
+            waiter:Advance(100);assert(#forms==2 and #proofs==1)
+        ''')
+
+    def test_console_actual_report_consumer_failure_pauses_collection_and_never_replays_command(self):
+        self.lua.execute('''
+            authorize_console();console:Execute();local id=console.CommandRequestId
+            console.Collecting=true;console.CollectPaused=false;console.CollectDelay=0
+            console.CollectNext='accounts scan-next original';console.NextReportCommand='accounts next stale'
+            -- Execute actual ShowReport; only native output assignment fails.
+            console.ReportOutput=setmetatable({},{__newindex=function()error('NATIVE_REPORT_FAILURE')end})
+            assert(pcall(function()
+                console_reply('ExecuteOperatorCommand',id,true,'OK',{report={kind='DE_ACCOUNT_DIRECTORY',cursor='next'}})
+            end),'report consumer exception escaped')
+            assert(console.CommandRequestId=='' and _OperatorCommandWaitLogic:Current(console._T,'command')==nil)
+            assert(console.CollectPaused and console.CollectNext=='' and console.NextReportCommand=='')
+            console:OnUpdate(100);waiter:Advance(100)
+            assert(#commands==1 and #proofs==0)
+        ''')
+
+    def test_console_metadata_text_exception_clears_next_steps_before_presentation(self):
+        self.lua.execute('''
+            authorize_console();console:Execute();local id=console.CommandRequestId
+            console.Collecting=true;console.CollectPaused=false
+            console.CollectNext='accounts part original';console.NextReportCommand='accounts next stale'
+            console.ResultText=setmetatable({},{__newindex=function()error('NATIVE_TEXT_FAILURE')end})
+            waiter:Advance(2);waiter:Advance(2);assert(#proofs==1 and console.CollectPaused)
+            assert(pcall(function()observed(console,proofs[1],true,true,'OK')end))
+            assert(console.CommandRequestId=='' and console.CollectNext=='' and console.NextReportCommand=='')
+            console:OnUpdate(100);assert(#commands==1 and #proofs==1)
+        ''')
+
 
 if __name__=='__main__':unittest.main()

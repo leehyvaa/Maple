@@ -49,16 +49,19 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderOwnRole()
-		local prefix = "ui.p2.admin2.own_role."
-		local names = {}
-		local allowed = { SECURITY_ADMIN = true, OPERATIONS = true, PLAYER_OPS = true, SUPPORT = true, AUDITOR = true, READ = true, LEGACY = true }
-		if self.OwnRoleState == "ready" then
-			for _, role in ipairs(self.OwnRole.roles or {}) do
-				if allowed[role] then table.insert(names, _PresentationCopyCatalogLogic:Text(prefix .. role)) end
+		local displayed=pcall(function()
+			local prefix = "ui.p2.admin2.own_role."
+			local names = {}
+			local allowed = { SECURITY_ADMIN = true, OPERATIONS = true, PLAYER_OPS = true, SUPPORT = true, AUDITOR = true, READ = true, LEGACY = true }
+			if self.OwnRoleState == "ready" then
+				for _, role in ipairs(self.OwnRole.roles or {}) do
+					if allowed[role] then table.insert(names, _PresentationCopyCatalogLogic:Text(prefix .. role)) end
+				end
 			end
-		end
-		local value = #names > 0 and table.concat(names, " / ") or _PresentationCopyCatalogLogic:Text(prefix .. (self.OwnRoleState == "loading" and "loading" or "unavailable"))
-		self:SetText("CategoryBar/OwnRole", _PresentationCopyCatalogLogic:Text(prefix .. "label") .. value)
+			local value = #names > 0 and table.concat(names, " / ") or _PresentationCopyCatalogLogic:Text(prefix .. (self.OwnRoleState == "loading" and "loading" or "unavailable"))
+			self:SetText("CategoryBar/OwnRole", _PresentationCopyCatalogLogic:Text(prefix .. "label") .. value)
+		end)
+		if not displayed then log_warning("DE-OPS ROLE_DISPLAY_FAILED") end
 	end
 
 	@ExecSpace("ClientOnly")

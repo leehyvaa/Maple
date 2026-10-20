@@ -91,7 +91,10 @@ script OperatorAssetActionUILogic extends Logic
 		local first = not self.TimedOut
 		self.TimedOut = true
 		self.CurrentState = "UNCONFIRMED"
-		if first then _UIPresentationEventBusLogic:Publish("OPERATOR_ASSET_TIMEOUT", pending.actionId, "") end
+		if first then
+			local published=pcall(function() _UIPresentationEventBusLogic:Publish("OPERATOR_ASSET_TIMEOUT", pending.actionId, "") end)
+			if not published then log_warning("DE-OPS ASSET_TIMEOUT_DISPLAY_FAILED") end
+		end
 		self:ScheduleObservation(pending)
 	end
 
@@ -153,7 +156,8 @@ script OperatorAssetActionUILogic extends Logic
 		end
 		local actionId = pending.actionId
 		self:RecordResult(actionId,true,"EFFECT_CONFIRMED",payload)
-		_UIPresentationEventBusLogic:Publish("OPERATOR_ASSET_STATUS",actionId,_HttpService:JSONEncode(payload))
+		local published=pcall(function() _UIPresentationEventBusLogic:Publish("OPERATOR_ASSET_STATUS",actionId,_HttpService:JSONEncode(payload)) end)
+		if not published then log_warning("DE-OPS ASSET_STATUS_DISPLAY_FAILED") end
 	end
 
 	@ExecSpace("ClientOnly")

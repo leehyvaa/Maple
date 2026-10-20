@@ -23,11 +23,13 @@ script OperatorCommandWaitLogic extends Logic
 		scope.operatorIntents[slot]=record
 		_UIRequestWaitLogic:Track(record,operation,requestId,{visual=function()
 			if self:Current(scope,slot)~=record then return end
-			ports.release(record,false)
+			local released=pcall(function() ports.release(record,false) end)
+			if not released then log_warning("DE-OPS WAIT_DISPLAY_FAILED") end
 			self:Observe(scope,slot,record)
 		end,expired=function()
 			if self:Current(scope,slot)~=record then return end
-			ports.release(record,true)
+			local released=pcall(function() ports.release(record,true) end)
+			if not released then log_warning("DE-OPS WAIT_DISPLAY_FAILED") end
 			self:Observe(scope,slot,record)
 		end})
 		return true
@@ -68,7 +70,11 @@ script OperatorCommandWaitLogic extends Logic
 		local unknown=code=="OPERATION_OUTCOME_UNKNOWN" or code=="OPERATOR_RESULT_UNCONFIRMED"
 			or state=="UNKNOWN" or state=="UNCONFIRMED" or state=="EXECUTION_RESERVED"
 		if not unknown and (ok or self:CanCompleteFailure(record,code,payload)) then self:Complete(scope,slot,record,ok,code,false)
-		else record.ports.release(record,true);self:Observe(scope,slot,record) end
+		else
+			local released=pcall(function() record.ports.release(record,true) end)
+			if not released then log_warning("DE-OPS WAIT_DISPLAY_FAILED") end
+			self:Observe(scope,slot,record)
+		end
 		return true
 	end
 
@@ -94,7 +100,8 @@ script OperatorCommandWaitLogic extends Logic
 		_UIRequestWaitLogic:Close(record);_UIRequestWaitLogic:Close(record.observer)
 		if record.queryOwner~=nil then _UIRequestWaitLogic:Close(record.queryOwner) end
 		scope.operatorIntents[slot]=nil
-		record.ports.complete(record,ok,code,metadata)
+		local presented=pcall(function() record.ports.complete(record,ok,code,metadata) end)
+		if not presented then log_warning("DE-OPS WAIT_COMPLETION_DISPLAY_FAILED") end
 	end
 
 	@ExecSpace("ClientOnly")

@@ -5,6 +5,7 @@ import unittest
 ROOT=Path(__file__).resolve().parents[4]
 sys.path.insert(0,str(ROOT/'tools/msw/tests/ui'))
 import support_submission_nonblocking_regression as fixture
+from mlua_test_harness import method_bodies, lower_compound_assignments
 
 
 class SupportInquiryWaitTests(unittest.TestCase):
@@ -116,6 +117,53 @@ class SupportInquiryWaitTests(unittest.TestCase):
           readReply('READ',sent[1].id,{},false)
           assert(view._T.caseExport.id=='export:original');advance(35);assert(#sent==2)
           advance(10);advance(100);assert(#sent==2 and view._T.caseExport.id=='export:original')
+        ''')
+
+    def restore_authored_method(self, name):
+        source = (ROOT/'RootDesk/MyDesk/Support/UI/SupportInquiryUILogic.mlua').read_text(encoding='utf-8')
+        _, params, body = next(row for row in method_bodies(source) if row[0] == name)
+        args = ','.join(['self'] + [p.strip().split()[-1] for p in params.split(',') if p.strip()])
+        self.lua.globals().view[name] = self.lua.eval('function('+args+')\n'+lower_compound_assignments(body)+'\nend')
+
+    def test_actual_status_consumer_exception_cannot_skip_original_submission_or_fake_completion(self):
+        self.restore_authored_method('Status')
+        self.lua.execute('''
+          recoveryEnabled=false
+          _SupportDiagnosticLogic.Capture=function()return {compact='',rows={}}end
+          view:Control('Status').TextGUIRendererComponent=setmetatable({},{__newindex=function()error('STATUS_TEXT_FAILURE')end})
+          assert(pcall(function()view:Submit()end),'status presentation suppressed original submission')
+          assert(#sent==1);local original=sent[1].id;local frozen=view.SubmissionJson
+          advance(2);advance(8);view:Submit();advance(100)
+          assert(#sent==1 and view.SubmissionJson==frozen and view._T.submitWait.id==original)
+          assert(pcall(function()reply(original,{ticketId='ticket:confirmed'})end))
+          assert(view.SubmissionJson=='' and view._T.submitWait==nil and view._T.pendingReceipt.dedupKey=='ticket:confirmed')
+          assert(#sent==1)
+        ''')
+
+    def test_actual_list_render_exception_clears_reader_and_keeps_authoritative_rows(self):
+        self.restore_authored_method('RenderRows')
+        self.lua.execute('''
+          view.InboxMode=true;recoveryEnabled=false
+          controls['Inbox/Row1']=setmetatable({TextGUIRendererComponent={}},{__newindex=function()error('ROW_ENABLE_FAILURE')end})
+          assert(pcall(function()view:Request('LIST','')end),'old-list rendering suppressed read')
+          assert(#sent==1);local id=sent[1].id
+          assert(pcall(function()readReply('LIST',id,{rows={{ticketId='confirmed',category='BUG',createdAtUtcMs=1}},cursor=''})end))
+          assert(view.RequestId=='' and view._T.inquiryRead==nil and view.Rows[1].ticketId=='confirmed')
+          advance(100);assert(#sent==1 and next(waiters.PendingReads)==nil)
+        ''')
+
+    def test_confirmed_receipt_popup_exception_retains_receipt_without_submission_replay(self):
+        self.lua.execute('''
+          view:Submit();local id=sent[1].id
+          hide();reply(id,{ticketId='ticket:confirmed'})
+          _UIScreenStateLogic.CurrentScreen='PRODUCT_HOME'
+          local original=_NoticePopupLogic.ShowNotice
+          _NoticePopupLogic.ShowNotice=function()error('RECEIPT_CONSUMER_FAILURE')end
+          assert(pcall(function()advance(1)end))
+          assert(view._T.pendingReceipt.dedupKey=='ticket:confirmed' and view.SubmissionJson=='')
+          assert(#sent==1 and #notices==0)
+          _NoticePopupLogic.ShowNotice=original;advance(1);advance(100)
+          assert(view._T.pendingReceipt==nil and #notices==1 and #sent==1)
         ''')
 
 
