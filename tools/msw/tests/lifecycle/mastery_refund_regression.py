@@ -58,7 +58,7 @@ class MasteryRefundRegression(unittest.TestCase):
                 masteryStoneExp=values.MASTERY_STONE_EXP,probabilityBpScale=10000,maxSkillSlots=5}
             Vector2=function(x,y) return {x=x,y=y} end
             _UIScreenRequestSessionLogic={GetOperationsPolicy=function() return {UI_REQUEST_TIMEOUT_SECONDS=12} end}
-            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end}
+            _UniqueSkillEvolutionCatalogLogic={GetOwned=function(self,...) return self:Get(...) end,Get=function() return nil end}
         ''')
 
     def handler(self, name, script, handler):
@@ -92,7 +92,7 @@ class MasteryRefundRegression(unittest.TestCase):
         self.h.load_class('GrowthChoiceLogic', {'ResolveSkillChoice', 'IsOfferedCandidate', 'EnsureSkillSlotMetadata'})
         self.lua.execute('''
             _FacilityTrainingDomainLogic={NormalizeCharacter=function(_,c) return c end}
-            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end,
+            _UniqueSkillEvolutionCatalogLogic={GetOwned=function(self,...) return self:Get(...) end,Get=function() return nil end,
                 GetEquipped=function() return nil end}
             local canonicalAtLevel=_SkillDefinitionCatalogLogic.CanonicalUniqueSkillIdAtLevel
             _SkillDefinitionCatalogLogic={CanonicalSkillId=function(_,id)
@@ -242,7 +242,7 @@ class MasteryRefundRegression(unittest.TestCase):
     def test_loadout_distinguishes_replacement_same_unique_and_duplicate_book(self):
         self.h.load_class('SkillLoadoutUILogic', {'MasteryRefundConfirmation', 'Apply'})
         self.lua.execute('''
-            _UniqueSkillEvolutionCatalogLogic={Get=function(_,id) return id=='unique' and {} or nil end}
+            _UniqueSkillEvolutionCatalogLogic={GetOwned=function(self,...) return self:Get(...) end,Get=function(_,id) return id=='unique' and {} or nil end}
             _PresentationAssetCatalogLogic={GetSkillDisplayName=function(_,id) return id end}
             local view=_SkillLoadoutUILogic
             view.Snapshot={skillRules=rules} view.Character={skillSlots={slot5='old',slot1='monster'}}

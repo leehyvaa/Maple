@@ -312,7 +312,7 @@ script SkillLoadoutUILogic extends Logic
 		-- Mirrors the existing run lock; server validation remains authoritative.
 		if self.PendingIntent ~= nil then return false end
 		local entry = self.Entries[self.SelectedSlot]
-		local ownedUnique = _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1)
+		local ownedUnique = _UniqueSkillEvolutionCatalogLogic:GetOwned(self.SelectedSkillId, 1)
 		if self.SelectedSlot == 5 and ownedUnique ~= nil then
 			return entry ~= nil and not entry.locked and self:IsHeadquartersSkillEditParent()
 				and _UniqueSkillEvolutionCatalogLogic:ValidateFifthSlotSelection(self.Character,
@@ -422,7 +422,7 @@ script SkillLoadoutUILogic extends Logic
 					.. _PresentationAssetCatalogLogic:GetSkillDisplayName(self.SelectedSkillId)
 				.. "\n" .. _SkillDescriptionPresenterLogic:BuildDescription(rule, 0)
 		end
-		if self.SelectedSkillId ~= "" and _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil then
+		if self.SelectedSkillId ~= "" and _UniqueSkillEvolutionCatalogLogic:GetOwned(self.SelectedSkillId, 1) ~= nil then
 			detail = _UniqueSkillEvolutionCatalogLogic:Describe(self.SelectedSkillId, 1)
 		end
 		if self.SelectedSlot == 6 and (not self:IsHeadquartersSkillEditParent() or self:HasActiveJob()) then
@@ -430,7 +430,7 @@ script SkillLoadoutUILogic extends Logic
 		end
 		if self.Confirming and self.SelectedSlot ~= 6 then
 			detail = self:MasteryRefundConfirmation()
-			if _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId,1) == nil then
+			if _UniqueSkillEvolutionCatalogLogic:GetOwned(self.SelectedSkillId,1) == nil then
 				detail = _PresentationCopyCatalogLogic:Text("ui.skillstone.use_notice") .. "\n" .. detail
 			end
 		end
@@ -467,7 +467,7 @@ script SkillLoadoutUILogic extends Logic
 		apply.ButtonComponent.Enable = self:CanChange() and self.SelectedSkillId ~= "" and self.PendingId == ""
 			apply.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(self.PendingRetryReady
 				and "ui.skillchoice.retry_request" or self.Confirming
-				and ((self.SelectedSlot == 6 or _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil)
+				and ((self.SelectedSlot == 6 or _UniqueSkillEvolutionCatalogLogic:GetOwned(self.SelectedSkillId, 1) ~= nil)
 					and "ui.skillchoice.loadout.confirm_unique" or "ui.skillchoice.loadout.confirm_stone")
 				or "ui.skillchoice.loadout.review")
 	end
@@ -477,7 +477,7 @@ script SkillLoadoutUILogic extends Logic
 		-- Same owned skill preserves mastery; duplicate books convert by grade without replacing a slot.
 		if self.SelectedSlot == 6 then return "" end
 		local entry = self.Entries[self.SelectedSlot] or {}
-		local ownedUnique = _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil
+		local ownedUnique = _UniqueSkillEvolutionCatalogLogic:GetOwned(self.SelectedSkillId, 1) ~= nil
 		if ownedUnique and _SkillRulePresentationLogic:SameProjectedSkillAtLevels(self.Snapshot.skillRules,
 			entry.skillId, entry.level or 1, self.SelectedSkillId, 1) then
 			return _PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill")
@@ -510,7 +510,7 @@ script SkillLoadoutUILogic extends Logic
 					.. ": " .. self.Entries[self.SelectedSlot].name .. " → "
 					.. _PresentationAssetCatalogLogic:GetSkillDisplayName(self.SelectedSkillId)
 					.. "\n" .. _PresentationCopyCatalogLogic:Text(self.SelectedSlot == 5
-						and (_UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil
+						and (_UniqueSkillEvolutionCatalogLogic:GetOwned(self.SelectedSkillId, 1) ~= nil
 							and "ui.skillchoice.loadout.confirm_fifth_unique_body" or "ui.skillchoice.loadout.confirm_fifth_stone_body")
 						or self.SelectedSlot == 6 and "ui.skillchoice.loadout.confirm_unique_body" or "ui.skillchoice.loadout.confirm_stone_body")
 					.. (amountLine ~= "" and (" · " .. amountLine) or ""))
@@ -522,7 +522,7 @@ script SkillLoadoutUILogic extends Logic
 		if not isvalid(bridge) then return end
 		self.PendingId = "skill-loadout-change-" .. _UtilLogic:NewGuid()
 		self.PendingOperation = self.SelectedSlot == 6 and "EquipUniqueSkill"
-			or self.SelectedSlot == 5 and _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil
+			or self.SelectedSlot == 5 and _UniqueSkillEvolutionCatalogLogic:GetOwned(self.SelectedSkillId, 1) ~= nil
 			and "EquipFifthSlotUniqueSkill" or "UseSkillStone"
 		self._T.pendingSkillRequest = { characterId = self.CharacterId, skillId = self.SelectedSkillId,
 			slot = "slot" .. tostring(self.SelectedSlot), inventoryVersion = self.Snapshot.inventory.dataVersion,

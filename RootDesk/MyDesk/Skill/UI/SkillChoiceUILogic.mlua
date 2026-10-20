@@ -443,7 +443,7 @@ script SkillChoiceUILogic extends Logic
 				end
 			end
 		end
-		local unique = _UniqueSkillEvolutionCatalogLogic:Get(skillId, level)
+		local unique = _UniqueSkillEvolutionCatalogLogic:GetOwned(skillId, level)
 		return unique ~= nil and (unique.activationMode == "PASSIVE" and "PASSIVE" or "ACTIVE") or ""
 	end
 
@@ -485,7 +485,7 @@ script SkillChoiceUILogic extends Logic
 		local rule = self:FindProjectedSkillRule(skillId)
 		if rule ~= nil then return rule.kind or "" end
 		local metadata = (self.CharacterSkillMastery or {})[slot] or {}
-		local unique = _UniqueSkillEvolutionCatalogLogic:Get(
+		local unique = _UniqueSkillEvolutionCatalogLogic:GetOwned(
 			_SkillRulePresentationLogic:ProjectedSkillId(self.SkillRules, skillId), metadata.inheritedLevel or 1)
 		return unique ~= nil and (unique.activationMode == "PASSIVE" and "PASSIVE" or "ACTIVE") or ""
 	end
@@ -595,7 +595,7 @@ script SkillChoiceUILogic extends Logic
 				self.SkillConfirmTitle.Text = "ui.skillchoice.066"
 			end
 			local mastery = (self.CharacterSkillMastery or {})[self.PendingReplaceSlot] or {}
-			local outgoing = _UniqueSkillEvolutionCatalogLogic:Get(self.PendingReplaceOldSkillId, mastery.inheritedLevel or 1)
+			local outgoing = _UniqueSkillEvolutionCatalogLogic:GetOwned(self.PendingReplaceOldSkillId, mastery.inheritedLevel or 1)
 			local oldName = self:DisplaySkillName(outgoing ~= nil and outgoing.stageSkillId or self.PendingReplaceOldSkillId)
 			local newName = self:DisplaySkillName(self.PendingReplaceNewSkillId)
 			local msg = oldName .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.067") .. newName .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.068")
@@ -646,7 +646,7 @@ script SkillChoiceUILogic extends Logic
 		if not isvalid(self.SkillConfirmMessage) then return end
 		local panel = self.SkillConfirmMessage.Entity.Parent
 		local mastery = (self.CharacterSkillMastery or {})[self.PendingReplaceSlot] or {}
-		local outgoing = replace and _UniqueSkillEvolutionCatalogLogic:Get(self.PendingReplaceOldSkillId, mastery.inheritedLevel or 1) or nil
+		local outgoing = replace and _UniqueSkillEvolutionCatalogLogic:GetOwned(self.PendingReplaceOldSkillId, mastery.inheritedLevel or 1) or nil
 		self:RenderSkillIcon(panel:GetChildByName("OldIcon", false), not replace and ""
 			or outgoing ~= nil and outgoing.stageSkillId or self.PendingReplaceOldSkillId)
 		self:RenderSkillIcon(panel:GetChildByName("NewIcon", false), replace and self:StageSkillId(self.PendingReplaceNewSkillId) or "")
@@ -670,7 +670,7 @@ script SkillChoiceUILogic extends Logic
 		-- Exact stage id for icons; candidates use the offered inherited stage like DisplaySkillName.
 		if skillId == nil or skillId == "" then return "" end
 		local level = skillId == self.InheritedSkillId and (self._T.inheritedSkillLevel or 1) or 1
-		local unique = _UniqueSkillEvolutionCatalogLogic:Get(skillId, level)
+		local unique = _UniqueSkillEvolutionCatalogLogic:GetOwned(skillId, level)
 		return unique ~= nil and unique.stageSkillId or skillId
 	end
 
@@ -680,7 +680,7 @@ script SkillChoiceUILogic extends Logic
 		local skillId = self.CharacterSkillSlots ~= nil and (self.CharacterSkillSlots["slot" .. tostring(index)] or "") or ""
 		if skillId == "" then return "" end
 		local mastery = (self.CharacterSkillMastery or {})["slot" .. tostring(index)] or {}
-		local unique = _UniqueSkillEvolutionCatalogLogic:Get(skillId, mastery.inheritedLevel or 1)
+		local unique = _UniqueSkillEvolutionCatalogLogic:GetOwned(skillId, mastery.inheritedLevel or 1)
 		return unique ~= nil and unique.stageSkillId or skillId
 	end
 
@@ -767,7 +767,7 @@ script SkillChoiceUILogic extends Logic
 			return _PresentationCopyCatalogLogic:Text("ui.skillchoice.001")
 		end
 		local level = skillId == self.InheritedSkillId and (self._T.inheritedSkillLevel or 1) or 1
-		local unique = _UniqueSkillEvolutionCatalogLogic:Get(skillId, level)
+		local unique = _UniqueSkillEvolutionCatalogLogic:GetOwned(skillId, level)
 		local displayName = _PresentationAssetCatalogLogic:GetSkillDisplayName(unique ~= nil and unique.stageSkillId or skillId)
 		return displayName ~= "" and displayName or _PresentationCopyCatalogLogic:Text("ui.skillchoice.002")
 	end
@@ -780,7 +780,7 @@ script SkillChoiceUILogic extends Logic
 			return _PresentationCopyCatalogLogic:Text("ui.skillchoice.051")
 		end
 		local mastery = (self.CharacterSkillMastery or {})["slot" .. tostring(index)] or {}
-		local unique = _UniqueSkillEvolutionCatalogLogic:Get(skillId, mastery.inheritedLevel or 1)
+		local unique = _UniqueSkillEvolutionCatalogLogic:GetOwned(skillId, mastery.inheritedLevel or 1)
 		return self:DisplaySkillName(unique ~= nil and unique.stageSkillId or skillId)
 	end
 

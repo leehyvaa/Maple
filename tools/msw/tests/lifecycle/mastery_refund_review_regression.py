@@ -60,7 +60,7 @@ class MasteryRefundReview(unittest.TestCase):
             for _,id in pairs(aliases) do catalog.UniqueSkills[id]={id=id} end
             catalog.Skills={} catalog.SlotAliasToSkillId={}
             catalog.EnsureLoaded=function() return true end
-            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end,
+            _UniqueSkillEvolutionCatalogLogic={GetOwned=function(self,...) return self:Get(...) end,Get=function() return nil end,
                 GetEquipped=function(_,character)
                     -- This alias fixture has no dedicated equipped unique skill.
                     assert(character.equippedUniqueSkillId==nil); return nil
@@ -185,7 +185,7 @@ class MasteryRefundReview(unittest.TestCase):
             v:TrySubmitSkillMode('slot1') assert(submitted==1 and confirmed==nil)
             v.SelectedSkillId='unique_v2_vitality_s2' v:TrySubmitSkillMode('slot1') assert(confirmed==1)
             local load=_SkillLoadoutUILogic
-            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end}
+            _UniqueSkillEvolutionCatalogLogic={GetOwned=function(self,...) return self:Get(...) end,Get=function() return nil end}
             load.SelectedSlot=1 load.SelectedSkillId='monster' load.Snapshot={skillRules=rules}
             load.Character={skillSlots={slot1='MONSTER_OLD'}} load.Entries={{skillId='MONSTER_OLD',masteryLevel=7,masteryExp=90}}
             assert(load:MasteryRefundConfirmation()==_PresentationCopyCatalogLogic:Text('ui.skillmastery.duplicate_book'))
@@ -250,7 +250,7 @@ class MasteryRefundReview(unittest.TestCase):
             v.SelectedSlot=5 v.Confirming=true v.CanChange=function() return true end
             v.Snapshot={inventory={dataVersion=8},characterDataVersion=11} v.Status=function() end v.Render=function() end
             v.AcceptSnapshot=function() accepted=(accepted or 0)+1 return true end
-            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end}
+            _UniqueSkillEvolutionCatalogLogic={GetOwned=function(self,...) return self:Get(...) end,Get=function() return nil end}
             _ExpeditionMaintenanceUILogic={TrackChildSkillMutation=function() tracked=(tracked or 0)+1 end}
             local bridge={RequestLoadCached=function(_,id,force) table.insert(reads,{id,force}) end}
             _UserService={LocalPlayer={GetComponent=function() return bridge end}}
@@ -518,7 +518,7 @@ class MasteryRefundReview(unittest.TestCase):
                 GetSkill=function(_,id) return id=='new' and skill or nil end,
                 GetOwnedSkill=function(_,id) return id=='new' and skill or nil end,
                 LegacyAlias=function(_,id) return id end}
-            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end}
+            _UniqueSkillEvolutionCatalogLogic={GetOwned=function(self,...) return self:Get(...) end,Get=function() return nil end}
             policy.MeetsRequirements=function() return {ok=true,skill=skill} end
             local function check(slot,valid)
                 local c={promotion=4,skillSlots={slot1='',slot2='',slot3='',slot4='',slot5=''},skillSlotMetadata={schemaVersion=1}}
