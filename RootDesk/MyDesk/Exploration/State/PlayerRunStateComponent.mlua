@@ -1091,7 +1091,9 @@ script PlayerRunStateComponent extends Component
 						or type(restored.run) ~= "table" or restored.run.schemaVersion ~= 1 or restored.run.runId ~= runId
 						or restored.run.ownerProfileCode ~= ownerProfileCode then
 						log_warning("DE-MANUAL SETTLEMENT_DRAFT_REJECTED run=" .. tostring(runId))
-						return { ok = false, code = "SETTLEMENT_DRAFT_INVALID", version = persisted.version or 0 }
+						return { ok = false, code = "SETTLEMENT_DRAFT_INVALID", version = persisted.version or 0,
+							nativeCode=loaded.nativeCode,detailCode=loaded.code,
+							failureStage=loaded.failureStage=="USER_JSON_READ" and "SETTLEMENT_DRAFT_READ" or "SETTLEMENT_DRAFT_VALIDATE" }
 					end
 					data = restored
 				elseif persisted.state ~= "CLAIMED" then

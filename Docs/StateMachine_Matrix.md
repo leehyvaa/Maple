@@ -721,6 +721,7 @@ Maker 침략 예약은 `미예약 → invasion → Resources.nextExplorationInva
 | Stage3 수동 전투 실행 | 서버 계산 및 메모리 반영 성공 | 피해·가방·pendingBattle·replay를 현재 Player Entity RAM에 함께 반영 후 재생. 일반 진행 저장 0. terminal 정산만 durable 경계 사용 |
 | legacy 수동 미확인 전투 | 일반 재접속 | 저장된 같은 battleId와 기록을 처음부터 재생 |
 | Stage3 ACTIVE 탐험 | 접속 종료 / 새 Player Entity 로그인 | terminal이면 exact settlement draft를 먼저 보존·정산하고, 그 외 ACTIVE는 미정산 보상 0·입장비 미환불로 작은 헤더/잠금을 정리. 같은 판 진행은 복원하지 않음 |
+| Stage3 로그인 정산 | 원 draft 일시 읽기 실패 / 정산 쓰기 UNKNOWN | 해당 run/job와 물리 의존 영역 보호·hook deferred → 독립 로그인/플레이 계속 → 기존 recovery tick으로 같은 draft/거래만 재확인 → 확정된 후속 처리 후 보호 해제. 부재·형식 오류·식별자 교체는 보호 유지이며 포기·신규 보상으로 우회하지 않음 |
 | 수동 미확인 전투 | 다른 행동·정산·취소 | BATTLE_REPLAY_PENDING, 상태 유지 |
 | 미확인 전투 | ACK_BATTLE_REPLAY / AUTO_ACK_REPLAY | 일치 ID만 확인 처리, 피해·보상 재적용 없음 |
 | RUNNING 자동 작업 | AUTO_STEP | 서버 메모리의 다음 행동·가방·버전·공개 노드 연출을 함께 반영. 미확인 전투가 있으면 대기. 정상 도착 이동 → 활동 선택지(2초) → 이벤트 결과(최소 3초) 순으로 감상. 패배 후 후퇴·이벤트 강제 이동을 전투·이벤트보다 먼저 걷기 연출로 보여주지 않음 |

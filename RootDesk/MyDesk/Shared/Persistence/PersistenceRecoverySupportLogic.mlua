@@ -8,8 +8,12 @@ script PersistenceRecoverySupportLogic extends Logic
 		local bootstrapRunLock = manager ~= nil and manager._T.bootstrapRunLockActive == true
 			and confirmation ~= nil and confirmation.reason == "LOAD_RUN_LOCK_RECONCILE"
 			and manager.LoadComplete and manager.LoadSucceeded
+		local bootstrapSettlement=manager~=nil and manager.LoadComplete and manager.LoadSucceeded
+			and manager._T.bootstrapMigrationStage=="LOGIN_HOOKS" and confirmation~=nil
+			and (confirmation.reason=="SETTLEMENT_ACK" or confirmation.reason=="AUTO_SETTLEMENT"
+				or confirmation.reason=="AUTO_LAZY_READY" or confirmation.reason=="EPHEMERAL_LOGIN_ABANDON")
 		if confirmation == nil or confirmation.incidentId == ""
-			or context.closing() or manager == nil or (not manager.RequestReady and not bootstrapRunLock) then return false end
+			or context.closing() or manager == nil or (not manager.RequestReady and not bootstrapRunLock and not bootstrapSettlement) then return false end
 		local payloads = {}
 		for _, key in ipairs(keys) do
 			local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
@@ -24,6 +28,7 @@ script PersistenceRecoverySupportLogic extends Logic
 		end
 		confirmation.payloads, confirmation.inlinePreparation = payloads, inlinePreparation
 		confirmation.blockedDomains = context.closure(keys)
+		confirmation.bootstrapSettlement=bootstrapSettlement
 		if bootstrapRunLock then
 			confirmation.bootstrapRunLock = true
 			-- The submitted document is Characters only; its consumers must not clean up the
@@ -331,6 +336,69 @@ script PersistenceRecoverySupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table DeferLoginSettlement(table context, table detail)
+		-- A failed draft read or a retained write defers only the original claim; no reward/default is reconstructed.
+		if not isvalid(context.owner) or context.closing() then return {ok=false,code="OWNER_GONE"} end
+		local native=tonumber(detail.nativeCode) or -1
+		local read=detail.failureStage=="SETTLEMENT_DRAFT_READ"
+		local transient=read and (native==1000001 or native==1000004 or native==1000005 or native==1000006)
+		local write=context.memory.pendingWriteRecovery~=nil or next(context.memory.pendingWriteRecoveries or {})~=nil
+		context.memory.pendingBusinessContinuations=context.memory.pendingBusinessContinuations or {}
+		local pending=context.memory.pendingBusinessContinuations.BOOTSTRAP_HOOKS
+		if pending==nil then
+			local keys={"Characters","ActiveRun","PendingJobs"}
+			pending={family="BOOTSTRAP_HOOKS",keys=keys,reason="RequestBootstrapHooksRecovery",owner=context.owner,
+				blockedDomains=context.closure(keys),requests={},rounds=0,nextCheckAt=_UtilLogic.ElapsedSeconds+(native==1000005 and 60 or 10)}
+			context.memory.pendingBusinessContinuations.BOOTSTRAP_HOOKS=pending
+		end
+		if pending.owner~=nil and pending.owner~=context.owner then return {ok=false,code="OWNER_CHANGED"} end
+		pending.owner=context.owner
+		pending.settlementClaims=pending.settlementClaims or {}
+		local key=tostring(detail.kind)..":"..tostring(detail.runId)
+		local previous=pending.settlementClaims[key]
+		if previous~=nil and (previous.draftKey~=detail.draftKey or previous.version~=detail.version) then
+			pending.requiresRepair=true
+			return {ok=true,deferred=true,code="LOGIN_SETTLEMENT_WITNESS_CHANGED"}
+		end
+		pending.settlementClaims[key]=detail
+		pending.settlementDeferred=true
+		pending.requiresRepair=pending.requiresRepair==true or not (transient or write)
+		if native==1000005 then pending.nextCheckAt=math.max(pending.nextCheckAt,_UtilLogic.ElapsedSeconds+60) end
+		local eventType=write and "WRITE_UNCERTAIN" or (transient and "LOAD_FAILED" or "DOMAIN_ISOLATED")
+		pcall(function() _ResilienceReportLogic:Record(context.owner,{eventType=eventType,code=detail.code or "LOGIN_SETTLEMENT_PENDING",
+			causeCode=detail.detailCode or "",confirmationReadCode=read and native or nil,domain=detail.kind=="MANUAL" and "ActiveRun" or "PendingJobs",
+			ruleId="PERSIST.LOGIN.SETTLEMENT",requestKind="LOGIN_BOOTSTRAP",requestOperation="EPHEMERAL_EXPLORATION",
+			requestPhase=detail.failureStage or "SETTLEMENT",action="DEFER_LOGIN_SETTLEMENT",userVisible="FEATURE_UNAVAILABLE"}) end)
+		self:ScheduleWriteRecovery(context)
+		return {ok=true,deferred=true,code=detail.code}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AcceptLoginSettlementProof(table context, table write, table proof)
+		-- A proven lazy-ready write may advance only the exact waiting job version, never a replacement run or draft.
+		if write.reason~="AUTO_LAZY_READY" or proof.PendingJobs==nil then return end
+		local hooks=(context.memory.pendingBusinessContinuations or {}).BOOTSTRAP_HOOKS
+		if hooks==nil or hooks.owner~=context.owner or hooks.settlementClaims==nil then return end
+		local entry=proof.PendingJobs
+		if entry.target.PayloadJson~=entry.after then return end
+		local beforeOk,before=pcall(function()return _HttpService:JSONDecode(entry.before)end)
+		local afterOk,after=pcall(function()return _HttpService:JSONDecode(entry.after)end)
+		if not beforeOk or not afterOk or type(before)~="table" or type(after)~="table" then return end
+		for _,witness in pairs(hooks.settlementClaims) do
+			if witness.kind~="AUTO" then continue end
+			for key,prior in pairs(before.jobs or {}) do
+				local current=(after.jobs or {})[key]
+				if type(prior)=="table" and prior.jobId==witness.runId and prior.version==witness.version
+					and prior.settlementDraftStorageKey==witness.draftKey and type(current)=="table"
+					and current.jobId==witness.runId and current.settlementDraftStorageKey==witness.draftKey
+					and current.state=="CLAIMABLE" and type(current.version)=="number" and current.version>=prior.version then
+					witness.version=current.version
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
 	method void QueueBusinessContinuation(table context, table write)
 		-- Shared effects resume from the proven account outbox/receipts; normal successful writes add no work.
 		if write==nil then return end
@@ -339,7 +407,7 @@ script PersistenceRecoverySupportLogic extends Logic
 		local shared=write.kind=="SHARED" and write.submitted==true and write.reason=="CHAMPIONS_SHARED_WRITE"
 		if not runtime and not shared and (write.confirmed==nil or write.confirmed.ok~=true) then return end
 		local family, keys = nil, nil
-		if write.bootstrapRunLock then family,keys="BOOTSTRAP_HOOKS",{"Characters","ActiveRun","PendingJobs"}
+		if write.bootstrapRunLock or write.bootstrapSettlement then family,keys="BOOTSTRAP_HOOKS",{"Characters","ActiveRun","PendingJobs"}
 		elseif shared then family,keys="CHAMPIONS_SEASON",{}
 		elseif runtime then
 			family,keys="MANUAL_RUNTIME",{"ActiveRun"}
@@ -367,7 +435,7 @@ script PersistenceRecoverySupportLogic extends Logic
 			end
 			context.memory.pendingBusinessContinuations[family]=pending
 		else
-			pending.nextCheckAt=math.min(pending.nextCheckAt,_UtilLogic.ElapsedSeconds+10)
+			if not pending.settlementDeferred then pending.nextCheckAt=math.min(pending.nextCheckAt,_UtilLogic.ElapsedSeconds+10) end
 		end
 		if (write.requestId or "")~="" then
 			pending.requests=pending.requests or {}
@@ -380,6 +448,7 @@ script PersistenceRecoverySupportLogic extends Logic
 		-- A single bounded scheduling round serializes the existing idempotent shared continuation.
 		local pending = (context.memory.pendingBusinessContinuations or {})[family]
 		if pending == nil or pending.requiresRepair or context.closing() then return end
+		if pending.owner~=nil and pending.owner~=context.owner then pending.requiresRepair=true;return end
 		pending.nextCheckAt = _UtilLogic.ElapsedSeconds + 300
 		if context.operationBusy() or context.writeBusy() then return end
 		if _ResiliencePolicyLogic == nil or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_ROLLFORWARD_ENABLED") then return end
@@ -396,6 +465,18 @@ script PersistenceRecoverySupportLogic extends Logic
 		context.memory.bootstrapHooksExecuting = nil
 		if ran and type(result) == "table" and result.ok then
 			context.memory.pendingBusinessContinuations[family] = nil
+			if pending.settlementDeferred then
+				local seen={}
+				for _,claim in pairs(pending.settlementClaims or {}) do
+					local domain=claim.kind=="MANUAL" and "ActiveRun" or "PendingJobs"
+					if not seen[domain] then
+						seen[domain]=true
+						pcall(function() _ResilienceReportLogic:Record(context.owner,{eventType="ISOLATION_RELEASED",
+							code="LOGIN_SETTLEMENT_RECONCILED",ruleId="PERSIST.LOGIN.SETTLEMENT",domain=domain,
+							requestKind="BACKGROUND_RECOVERY",requestOperation="EPHEMERAL_EXPLORATION",action="RESUME_ORIGINAL_SETTLEMENT"}) end)
+					end
+				end
+			end
 			pcall(function()
 				for requestId,request in pairs(pending.requests or {}) do
 					_PersistenceResiliencePortLogic:NotifyRecovery(context.owner,"BUSINESS",{requestId=requestId,
@@ -441,6 +522,7 @@ script PersistenceRecoverySupportLogic extends Logic
 		local owner,incidentId=context.owner,pending.incidentId
 		local manager=owner:GetComponent("script.PlayerDBManagerComponent")
 		local resetProof={}
+		local loginProof={}
 		-- A foreign mutation or replaced participant cannot be silently overwritten on resume.
 		for key, raw in pairs(pending.payloads) do
 			assert(context.generations[key] == pending.generations[key], "RECOVERY_GENERATION_CHANGED")
@@ -449,6 +531,9 @@ script PersistenceRecoverySupportLogic extends Logic
 			assert(target ~= nil and target.RestorePayload ~= nil, "RECOVERY_PARTICIPANT_MISSING")
 			if manager._T.pendingResetLogin~=nil then resetProof[key]={target=target,before=target.PayloadJson,
 				after=raw,generation=context.generations[key],confirmedGeneration=pending.generations[key]} end
+			if key=="PendingJobs" and pending.reason=="AUTO_LAZY_READY" then
+				loginProof[key]={target=target,before=target.PayloadJson,after=raw}
+			end
 		end
 		if result.ok then
 			for key, raw in pairs(pending.payloads) do
@@ -463,6 +548,7 @@ script PersistenceRecoverySupportLogic extends Logic
 				error("RUNTIME_CONTINUATION_PENDING")
 			end
 			if next(resetProof)~=nil then pcall(function() _PersistenceBootstrapPortLogic:AcceptResetLoginWriteProof(owner,resetProof) end) end
+			if next(loginProof)~=nil then self:AcceptLoginSettlementProof(context,pending,loginProof) end
 			-- Preserve independent domains whose saves completed while this claim was pending.
 			for path, amount in pairs(pending.journal ~= nil and pending.journal.balances or {}) do
 				if pending.payloads[string.match(path, "^([^.]+)")] ~= nil then context.memory.liveOpsBalances[path] = amount end

@@ -408,6 +408,7 @@ script PlayerBootstrapWorkflowSupportLogic extends Logic
 		if not canContinue() then return {ok=false,code="LOGIN_NOT_READY"} end
 		local completed=_AccountLoginHookRegistryLogic:RunLoginWithProgress(owner,{canContinue=canContinue},progress)
 		if not completed then return {ok=false,code="LOGIN_HOOK_RECOVERY_FAILED",requiresRepair=next(progress.failed or {})~=nil} end
+		if progress.deferred.EPHEMERAL_EXPLORATION then return {ok=false,code="LOGIN_SETTLEMENT_PENDING"} end
 		-- Any still-unavailable hook is held by a separate domain barrier: this continuation's
 		-- own barrier is excluded only inside its serialized callback. Do not extend a mail
 		-- isolation into a permanent Characters barrier after the run-lock cleanup completed.

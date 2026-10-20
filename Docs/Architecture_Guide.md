@@ -1948,6 +1948,8 @@ V2 공통 치유의 `CombatSkillPrimitiveLogic.Heal`도 명시된 `ctx.skill`, `
 
 R047 정산 복구: 로그인은 durable 초안의 `INVENTORY_FULL`과 `BLOCKED_USER_CHOICE`를 복구 가능한 대기로 유지한다. 사용자 선택 대기는 현재 서버 선택 상태를 `CREATE_LEVELUP_OFFERS`에서 다시 검사하며 앞선 지급 단계는 반복하지 않는다. 수동 정산 대기 초안은 새 revision 키로 저장하고 계정 커밋 성공 뒤 RAM을 공개한다. 계정 저장 실패·불명 시 이전 초안 참조와 RAM을 보존하며 기존 저장 차단 정책은 유지한다.
 
+로그인 정산의 일시적인 draft 읽기 실패는 `LoadUserJson` → `PrepareRunClaim`/자동 정산 → 응답 봉투까지 native code와 단계를 보존한다. `EPHEMERAL_EXPLORATION`은 원 run/job·version·draft 참조를 메모리 복구 항목에 묶고 명시적 deferred 결과를 반환한다. 기존 `BOOTSTRAP_HOOKS` 복구 tick은 Characters·ActiveRun·PendingJobs의 물리 의존 영역만 보호하고 독립 로그인 훅과 플레이를 허용한다. 같은 접속에서 원 정산만 재개하며, 앞서 완료한 수동 정산이나 로그인 지급은 반복하지 않는다. hydrated `LOGIN_HOOKS`의 정산/cleanup 저장 결과가 불명이면 같은 frozen transaction을 보관하고 확정 후 후속 처리한다. `AUTO_LAZY_READY`의 확정된 이전/이후 payload는 같은 job·draft의 version만 전진시킬 수 있다. 부재·해독/형식 오류·run 교체는 재시도나 포기로 처리하지 않고 원문·잠금을 유지한다. 정상 추가 Get/Set·새 DB 키/형식은 없고, 단일 초안의 실패 확인은 회당 기존 Get 1회(바이트 tier 적용)이며 성공 정산의 본래 비용은 별도다. 첫 재개는 일반10초/quota60초 이후, 계속 실패하면 기존300초 tick을 쓰므로 세션 총비용에 유한 상한을 주장하지 않는다.
+
 R047 성장 큐 응답 복구: 조회·성장 확정 대기는 방문 소유 요청 ID와 15초 기한을 사용한다. 무응답은 캐시를 우회한 최신 snapshot 조회로 복구한다. 확정 응답 유실은 원래 offer의 서버 상태를 먼저 확인하고, 여전히 PENDING일 때만 동일 요청 ID로 재전송한다. 처리된 offer는 요약·선택·다음 단계로 진행하며 새 유료 성장 요청을 만들지 않는다. 늦은 조회는 교체된 요청 ID로 거절한다.
 
 R047 로그인 정산 접근: 공개 snapshot에는 private 초안 키 대신 `settlementRecoveryState`만 포함한다. 최초 HOME 진입은 기존 탐험 슬롯 정리 소유자가 최신 상태를 조회해 끝난 정산을 재청구한다. 인벤토리 부족은 공통 안내에서 창고로 진입하고 HOME에서 같은 정산을 재시도한다. 사용자 선택 부족은 최신 전체 snapshot으로 기존 성장 요약·스킬 선택 큐를 진행하고, 완료 콜백은 최신 버전 조회 후 원래 run/job의 정산만 다시 청구한다. 실행 중 탐험 이어하기나 신규 입장은 하지 않는다.

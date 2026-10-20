@@ -9,7 +9,8 @@ script ExplorationSettlementServiceLogic extends Logic
 	method table AutoEnvelope(table result, string payloadJson)
 		-- Projects the auto-settlement response without exposing its persistence unit of work.
 		return { ok = result.ok, code = result.code, payloadJson = payloadJson or "",
-			version = result.job ~= nil and (result.job.version or 0) or 0 }
+			version = result.job ~= nil and (result.job.version or 0) or 0,
+			nativeCode=result.nativeCode,failureStage=result.failureStage,detailCode=result.detailCode }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -341,7 +342,11 @@ script ExplorationSettlementServiceLogic extends Logic
 			})
 		if not unitOfWork.ok then return runState:Failure(unitOfWork.code, expectedVersion) end
 		local prepared = runState:PrepareRunClaim(ownerProfileCode, runId, expectedVersion)
-		if not prepared.ok then return runState:Failure(prepared.code, prepared.version or expectedVersion) end
+		if not prepared.ok then
+			local failure=runState:Failure(prepared.code,prepared.version or expectedVersion)
+			failure.nativeCode,failure.failureStage,failure.detailCode=prepared.nativeCode,prepared.failureStage,prepared.detailCode
+			return failure
+		end
 		local data = prepared.data
 		if data.run.pendingBattle ~= nil then return runState:Failure("BATTLE_REPLAY_PENDING", data.version) end
 		local result = nil
@@ -632,7 +637,9 @@ script ExplorationSettlementServiceLogic extends Logic
 						and type(loaded.value.simulation) == "table" then durableDraft = loaded.value end
 					if durableDraft == nil then
 						self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
-						return { ok = false, result = { ok = false, code = "SETTLEMENT_DRAFT_LOAD_FAILED", mutated = false, job = job } }
+						return { ok = false, result = { ok = false, code = "SETTLEMENT_DRAFT_LOAD_FAILED", mutated = false, job = job,
+							nativeCode=loaded.nativeCode,detailCode=loaded.code,
+							failureStage=loaded.failureStage=="USER_JSON_READ" and "SETTLEMENT_DRAFT_READ" or "SETTLEMENT_DRAFT_VALIDATE" } }
 					end
 				end
 				if runtime == nil and durableDraft == nil then

@@ -200,6 +200,27 @@ class ResilienceCollectorTests(unittest.TestCase):
         self.assertTrue(all('PB1' not in value for value in contents))
         self.assertEqual([value['eventType'] for value in stored].count('LOAD_FAILED'),2)
 
+    def test_deferred_login_settlement_titles_do_not_manufacture_login_failure_counters(self):
+        event=dict(self.event(event_type='LOAD_FAILED'),ruleId='PERSIST.LOGIN.SETTLEMENT',domain='ActiveRun',
+                   code='SETTLEMENT_DRAFT_INVALID',confirmationReadCode=1000004,requestOperation='EPHEMERAL_EXPLORATION')
+        window=self.window(counters=[self.counter('login_attempted',1),self.counter('login_succeeded',1)])
+        self.archive.ingest(self.doc(events=[event],window=window))
+        self.archive.ingest(self.doc('quota',events=[dict(event,eventId='quota',confirmationReadCode=1000005)]))
+        self.archive.ingest(self.doc('recovered',events=[dict(event,eventId='recovered',eventType='ISOLATION_RELEASED',
+            confirmationReadCode=0,code='LOGIN_SETTLEMENT_RECONCILED')]))
+        self.archive.ingest(self.doc('uncertain',events=[dict(event,eventId='write',eventType='WRITE_UNCERTAIN',
+            confirmationReadCode=0,nativeWriteCode=1000001,code='SAVE_FAILED')]))
+        with self.archive.connect() as db:
+            contents=[json.loads(row[0])['content'] for row in db.execute('SELECT body FROM alerts')]
+            windows=[json.loads(row[0]) for row in db.execute('SELECT body FROM resilience_windows')]
+        self.assertTrue(any('SEV2 PB6 경제 데이터 격리 로그인 정산 확인 지연' in value for value in contents))
+        self.assertTrue(any('SEV1 PB4 크레딧 소진 로그인 정산 확인 지연' in value for value in contents))
+        self.assertTrue(any('로그인 정산 확인 복구' in value for value in contents))
+        self.assertTrue(any('PB1 로그인 정산 저장 결과 불명' in value for value in contents))
+        self.assertTrue(all('LOAD_FAILED rule=' not in value for value in contents))
+        self.assertEqual(sum(counter['value'] for item in windows for counter in item['counters']
+                             if counter['metric']=='login_failed'),0)
+
     def test_patch_without_traffic_cannot_verify_and_recurrence_regresses(self):
         self.archive.ingest(self.doc(events=[self.event()]))
         root = self.engine.status(self.archive)['rules'][0]['rootFingerprint']

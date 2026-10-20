@@ -268,6 +268,7 @@ class ResilienceEngine:
             playbook = 'PB2' if terminal else ('PB1' if event['eventType'] in ('WRITE_UNCERTAIN', 'WRITE_ROLLFORWARD') else 'PB3')
             display_type = event['eventType']
             shared_mail_quota = False
+            settlement_quota = False
             if event['eventType'] == 'CATALOG_INVALID':
                 playbook = 'PB5 카탈로그 기능 차단'
             elif event['eventType'] == 'WRITE_BUDGET_EXCEEDED':
@@ -282,6 +283,16 @@ class ResilienceEngine:
                 if event.get('confirmationReadCode') == 1000005:
                     severity, playbook = 'SEV1', 'PB4 크레딧 소진'
                     shared_mail_quota = True
+            elif event['ruleId'] == 'PERSIST.LOGIN.SETTLEMENT':
+                # A deferred original settlement does not turn a successful account login into a failure.
+                playbook = 'PB1' if event['eventType'] == 'WRITE_UNCERTAIN' else 'PB6 경제 데이터 격리'
+                display_type = {'LOAD_FAILED': '로그인 정산 확인 지연',
+                                'WRITE_UNCERTAIN': '로그인 정산 저장 결과 불명',
+                                'DOMAIN_ISOLATED': '로그인 정산 보호',
+                                'ISOLATION_RELEASED': '로그인 정산 확인 복구'}.get(event['eventType'], event['eventType'])
+                if event.get('confirmationReadCode') == 1000005 or event.get('nativeWriteCode') == 1000005:
+                    severity, playbook = 'SEV1', 'PB4 크레딧 소진'
+                    settlement_quota = True
             detail = (f"{severity} {playbook} {'REGRESSION ' if regression else ''}{display_type} "
                       f"rule={event['ruleId']} code={event['code']} build={event['build']}\n"
                       f"root={root[:16]} fingerprint={fingerprint[:16]} incident={event.get('incidentId', '')}\n"
@@ -292,7 +303,8 @@ class ResilienceEngine:
                 self.market_notice(db, scope, event, at)
             else:
                 # A prior timeout has the same wrapper code. It must not consume the first quota alert.
-                kind = 'SHARED_MAIL_QUOTA' if shared_mail_quota else ('REGRESSION' if regression else 'FIRST_EVENT')
+                kind = ('SHARED_MAIL_QUOTA' if shared_mail_quota else 'LOGIN_SETTLEMENT_QUOTA' if settlement_quota
+                        else 'REGRESSION' if regression else 'FIRST_EVENT')
                 self.notice(db, scope, kind, fingerprint, detail, at)
         window = doc.get('resilienceWindow')
         if window:

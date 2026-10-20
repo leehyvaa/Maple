@@ -305,6 +305,16 @@ script PersistenceCompositionLogic extends Logic
 	method void InstallBootstrapWorkflowPorts()
 		-- This root alone resolves the typed player component and concrete bootstrap phase implementation.
 		_PersistenceBootstrapPortLogic:RegisterWorkflowPort({
+			deferLoginSettlement=function(owner,detail)
+				local save=isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
+				if save==nil then return {ok=false,code="OWNER_GONE"} end
+				return _PersistenceRecoverySupportLogic:DeferLoginSettlement(save:BuildPersistenceContext(),detail)
+			end,
+			readLoginSettlement=function(owner)
+				local save=isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
+				local pending=save~=nil and (save._T.pendingBusinessContinuations or {}).BOOTSTRAP_HOOKS or nil
+				return pending~=nil and pending.owner==owner and pending.settlementClaims or {}
+			end,
 			commit=function(owner,context,batch) return _PlayerBootstrapCommitSupportLogic:Commit(owner:GetComponent("script.PlayerDBManagerComponent"),context,batch) end,
 			resumeCommit=function(owner) _PlayerBootstrapCommitSupportLogic:Resume(owner:GetComponent("script.PlayerDBManagerComponent")) end,
 			backupBarrier=function(owner,pending,enabled) return _PlayerBootstrapCommitSupportLogic:SetBarrier(owner:GetComponent("script.PlayerDBManagerComponent"),owner:GetComponent("script.PlayerSaveCoordinatorComponent"),pending,enabled) end,

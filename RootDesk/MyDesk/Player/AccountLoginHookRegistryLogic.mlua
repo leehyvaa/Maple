@@ -55,11 +55,17 @@ script AccountLoginHookRegistryLogic extends Logic
 				log("[VRF] ACCOUNT_HOOK_DEFERRED id=" .. hook.id)
 				continue
 			end
-			local executed = pcall(function() hook.callback(owner) end)
+			local executed,result = pcall(function() return hook.callback(owner) end)
 			if not executed then
 				progress.failed[hook.id] = true
 				log_error("DE-ACCOUNT LOGIN_HOOK_FAILED id=" .. hook.id)
 				return false
+			end
+			if type(result)=="table" and result.deferred==true then
+				-- The application installed its own dependency barrier before explicitly deferring this hook.
+				progress.completed[hook.id],progress.deferred[hook.id]=nil,true
+				if not canContinue() then return false end
+				continue
 			end
 			if hook.id=="OPERATOR_ACCOUNT_RESET" and not canContinue() then
 				-- A read failure returned normally after protecting the account; it did not finish this mandatory hook.
