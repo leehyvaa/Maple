@@ -17,6 +17,7 @@ class AncillaryClientWaitTests(unittest.TestCase):
         cls.lua = cls.h.lua
         for name in ('UIRequestWaitLogic', 'EquipmentSpecPresenterLogic', 'NotificationBadgeLogic', 'PowerChangeFeedbackLogic'):
             cls.h.load_class(name)
+        cls.h.load_class('ClientDisplaySettingsLogic', {'NormalizeMapLandmarks'})
         for kind in ('Audio', 'Display'):
             name = f'Client{kind}SettingsPersistenceLogic'
             cls.h.load_class(name)
@@ -54,11 +55,84 @@ class AncillaryClientWaitTests(unittest.TestCase):
           _PowerChangeFeedbackSupportLogic={ResolveScope=function()return {power=10,breakdown={}}end}
           toasts=0;_ToastPresenterLogic={ShowLocalized=function()toasts=toasts+1 end}
           _GameRequestBridgeAudioLogic={RequestSetAudioSettings=function(_,owner,m,b,s,id)table.insert(calls,{operation='SetAudioSettings',id=id,master=m})end}
-          _GameRequestBridgeDisplayLogic={RequestSetDisplaySettings=function(_,owner,reduced,id)table.insert(calls,{operation='SetDisplaySettings',id=id,reduced=reduced})end}
+          _GameRequestBridgeDisplayLogic={RequestSetDisplaySettings=function(_,owner,reduced,id,boss,treasure,altar)
+            table.insert(calls,{operation='SetDisplaySettings',id=id,reduced=reduced,boss=boss,treasure=treasure,altar=altar})end}
           _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,owner,op,original,id)table.insert(calls,{operation='ObservedResult',id=id,original=original,originalOperation=op})end}
           audio=_ClientAudioSettingsPersistenceLogic;audio:OnEndPlay();audio.SettingsLoaded=true;audio.PendingMasterVolume=.5
-          display=_ClientDisplaySettingsPersistenceLogic;display:OnEndPlay();display.SettingsLoaded=true;display.PendingReducedMotion=true
+          display=_ClientDisplaySettingsPersistenceLogic;display:OnEndPlay();display.SettingsLoaded=true;display.PendingReducedMotion=true;display.PendingMapLandmarks=nil
         ''')
+
+    def test_display_landmark_six_argument_send_and_legacy_nil_preserve_same_request(self):
+        # Actual client, RPC, application and domain setters; caller admission/UoW are
+        # explicit in-memory ports. This does not claim native RPC omitted-argument behavior.
+        self.lua.execute('''
+          display:OnDisplaySettingsEvent({Topic='DISPLAY_SETTINGS',Action='LOCAL_CHANGED',PayloadJson={
+            reducedMotion=true,mapLandmarks={BOSS=false,TREASURE=true,ALTAR=true}}})
+          display:OnUpdate(.35);local sent=calls[1]
+          assert(#calls==1 and sent.operation=='SetDisplaySettings' and sent.id==display.PendingSaveRequestId)
+          assert(sent.reduced==true and sent.boss==false and sent.treasure==true and sent.altar==true)
+          display:OnDisplaySettingsEvent({Topic='REQUEST_RESULT',Action='SetDisplaySettings',
+            PayloadJson={clientActionId=sent.id,ok=false,code='SAVE_FAILED'}})
+          waiters:Advance(2);display:OnUpdate(20)
+          assert(display.PendingSaveRequestId==sent.id and display.PendingMapLandmarks.BOSS==false)
+          local writes=0;for _,call in ipairs(calls)do if call.operation=='SetDisplaySettings'then writes=writes+1 end end
+          assert(writes==1,'unknown result must not resend map toggles')
+          sentDisplay=sent
+        ''')
+        saved_support=self.lua.globals()._GameRequestBridgeSupportLogic
+        saved_uow=self.lua.globals()._PersistenceUnitOfWorkLogic
+        saved_bridge=self.lua.globals()._GameRequestBridgeDisplayLogic
+        try:
+            self.lua.globals()._GameRequestBridgeDisplayLogic=self.h.load_class('GameRequestBridgeDisplayLogic')
+            self.lua.globals()._DisplaySettingsApplicationLogic=self.h.load_class('DisplaySettingsApplicationLogic')
+            self.lua.globals()._PlayerResourceSettingsDomainLogic=self.h.load_class('PlayerResourceSettingsDomainLogic')
+            self.lua.globals()._PlayerResourceComponent=self.h.load_class('PlayerResourceComponent', {
+                'CreateWorkingCopy','RestorePayload','ApplySupportPayload','SetDisplaySettings'})
+            self.lua.execute('''
+              local resources=setmetatable({PayloadJson=_HttpService:JSONEncode({schemaVersion=4,dataVersion=17,
+                gold=500,wallet={held=3},appliedOps={kept=true},displaySettings={schemaVersion=1,reducedMotion=false,
+                extension={keep='saved'},mapLandmarks={BOSS=false,TREASURE=true,ALTAR=false}}})},
+                {__index=_PlayerResourceComponent})
+              local manager={LoadComplete=true}
+              local owner={};owner.GetComponent=function(_,name)
+                if name=='script.PlayerDBManagerComponent'then return manager end
+                if name=='script.PlayerResourceComponent'then return resources end
+              end
+              resources.Entity=owner
+              local serverBridge={Entity=owner};senderUserId='settings-fixture';local commits=0;local ids={}
+              _GameRequestBridgeSupportLogic={
+                IsCallerBridge=function(_,candidate,user)return candidate==serverBridge and user==senderUserId end,
+                IsRequestEnvelope=function(_,values)return type(values[1])=='boolean' and type(values[2])=='string' end,
+                RunRequest=function(_,candidate,user,operation,fn)
+                  assert(candidate==serverBridge and user==senderUserId and operation=='RequestSetDisplaySettings');return fn()end,
+                DispatchTrackedMutation=function(_,candidate,operation,user,id,fn)
+                  assert(candidate==serverBridge and operation=='SetDisplaySettings' and user==senderUserId)
+                  table.insert(ids,id);local result=fn();assert(result.ok);return result end}
+              _PersistenceUnitOfWorkLogic={
+                Begin=function(_,target,participants)
+                  assert(target==owner and participants[1].target==resources and participants[1].domainKey=='Resources')
+                  return {ok=true}end,
+                Commit=function(_,unit,options)
+                  assert(options.reason=='DISPLAY_SETTINGS' and options.forceSave==false);commits=commits+1;return {ok=true}end}
+              _GameRequestBridgeDisplayLogic:RequestSetDisplaySettings(serverBridge,true,'legacy-settings')
+              local legacy=resources:CreateWorkingCopy()
+              assert(not legacy.displaySettings.mapLandmarks.BOSS and legacy.displaySettings.mapLandmarks.TREASURE)
+              assert(not legacy.displaySettings.mapLandmarks.ALTAR and commits==1)
+              local original=resources.PayloadJson
+              _GameRequestBridgeDisplayLogic:RequestSetDisplaySettings(serverBridge,true,'legacy-settings')
+              assert(resources.PayloadJson==original and commits==1)
+              local sent=sentDisplay
+              _GameRequestBridgeDisplayLogic:RequestSetDisplaySettings(serverBridge,sent.reduced,sent.id,sent.boss,sent.treasure,sent.altar)
+              local result=resources:CreateWorkingCopy()
+              assert(not result.displaySettings.mapLandmarks.BOSS and result.displaySettings.mapLandmarks.TREASURE
+                and result.displaySettings.mapLandmarks.ALTAR and result.displaySettings.reducedMotion)
+              assert(result.gold==500 and result.wallet.held==3 and result.appliedOps.kept
+                and result.displaySettings.extension.keep=='saved' and commits==2 and ids[3]==sent.id)
+            ''')
+        finally:
+            self.lua.globals()._GameRequestBridgeSupportLogic=saved_support
+            self.lua.globals()._PersistenceUnitOfWorkLogic=saved_uow
+            self.lua.globals()._GameRequestBridgeDisplayLogic=saved_bridge
 
     def test_equipment_timer_failure_batches_normally_and_silence_recovers_without_hover(self):
         self.lua.execute('''
