@@ -482,12 +482,17 @@
     {
       "id": "LOAD_ROW_19",
       "requirement": "Classification row 19: 과거 허용 크기는 안정된 reader envelope로 지원; 신규 write budget과 분리. 초과 항목은 읽기 가능한 경우 열람하면서 추가 쓰기/성장만 차단.",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED",
+      "test": {
+        "file": "tools/msw/tests/storage/bundle_read_budget_regression.py"
+      },
       "coverage": {
         "loadFailureRows": [
           19
         ]
+      },
+      "evidenceScope": {
+        "actual": "Actual bounded bundle reader, strict writer, returning-account bootstrap domain/physical barriers and independent inventory save ON/OFF. Actual a23 layout reader/writer roundtrip for healthy produced wires. Existing 280000 wire/expanded cap unchanged.",
+        "notClaimed": "Maker, actual latency/billing and full final-release rollback are NOT_RUN."
       }
     },
     {
@@ -541,45 +546,78 @@
     {
       "id": "LOAD_ROW_23",
       "requirement": "Classification row 23: 모르는 alias token은 값으로 추정하지 않고 원문 보존; correct frozen dictionary reader 적용 가능 여부 확인. 데이터 손상만 운영 수리, 코드 불변식은 패치.",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED",
+      "test": {
+        "file": "tools/msw/tests/resilience/codec_load_rows_regression.py",
+        "method": "CodecLoadRowsRegression.test_alias_unknown_token_and_inner_schema_isolate_without_guessing"
+      },
       "coverage": {
         "loadFailureRows": [
           23
         ]
-      }
+      },
+      "evidenceScope": {
+        "actual": "Actual codecs and returning-account bootstrap on corrupted local-copy domain values, optional flags ON/OFF, no retries/writes/kicks, raw receipts and unrelated domains preserved. Native JSON/storage and unrelated gameplay validators remain explicit host ports. Prefix case explicitly injects an internal escape invariant failure; it is not an ordinarily constructible stored prefix.",
+        "notClaimed": "Maker, actual latency/billing and full final-release rollback are NOT_RUN."
+      },
+      "supplementalCasePrefixes": [
+        "LOAD_ROW_23_EVIDENCE_"
+      ]
     },
     {
       "id": "LOAD_ROW_24",
       "requirement": "Classification row 24: checksum/stream 손상은 immutable raw 격리 및 검증 가능한 원본 복원; known format 확장은 별도 reader; 과거 크기는 bounded compatibility reader.",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED",
+      "test": {
+        "file": "tools/msw/tests/resilience/codec_load_rows_regression.py",
+        "method": "CodecLoadRowsRegression.test_packed_damage_checksum_stream_envelope_and_expansion_are_domain_isolated"
+      },
       "coverage": {
         "loadFailureRows": [
           24
         ]
-      }
+      },
+      "evidenceScope": {
+        "actual": "Actual codecs and returning-account bootstrap on corrupted local-copy domain values, optional flags ON/OFF, no retries/writes/kicks, raw receipts and unrelated domains preserved. Native JSON/storage and unrelated gameplay validators remain explicit host ports. Codec leaf suite also tests old v3/v4/v5 inner wires and checksum against independent libraries.",
+        "notClaimed": "Maker, actual latency/billing and full final-release rollback are NOT_RUN."
+      },
+      "supplementalCasePrefixes": [
+        "LOAD_ROW_24_EVIDENCE_"
+      ]
     },
     {
       "id": "LOAD_ROW_25",
       "requirement": "Classification row 25: account ActiveRun로 허용된 wire인지와 archive record wire인지 명시 경계 유지; 알려진 fixture만 통과. 실패 원문/외부 참조 보존하고 해당 run만 보류.",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED",
+      "test": {
+        "file": "tools/msw/tests/resilience/codec_load_rows_regression.py",
+        "method": "CodecLoadRowsRegression.test_record_shape_faults_preserve_active_run_and_never_guess_a_record_as_run"
+      },
       "coverage": {
         "loadFailureRows": [
           25
         ]
-      }
+      },
+      "evidenceScope": {
+        "actual": "Actual codecs and returning-account bootstrap on corrupted local-copy domain values, optional flags ON/OFF, no retries/writes/kicks, raw receipts and unrelated domains preserved. Native JSON/storage and unrelated gameplay validators remain explicit host ports. Archive decode success is separately rejected by actual PlayerRunState.ValidateData; no archive-to-run conversion is inferred.",
+        "notClaimed": "Maker, actual latency/billing and full final-release rollback are NOT_RUN."
+      },
+      "supplementalCasePrefixes": [
+        "LOAD_ROW_25_EVIDENCE_"
+      ]
     },
     {
       "id": "LOAD_ROW_26",
       "requirement": "Classification row 26: 기록 단위 격리가 정확한 경계를 복원할 때만 해당 기록 제한, 그렇지 않으면 RunHistory 전체 read-only; 정산 receipt 종속성 유지.",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED",
+      "test": {
+        "file": "tools/msw/tests/resilience/codec_load_rows_regression.py",
+        "method": "CodecLoadRowsRegression.test_history_row_format_references_and_expanded_size_preserve_all_raw_receipts"
+      },
       "coverage": {
         "loadFailureRows": [
           26
         ]
+      },
+      "evidenceScope": {
+        "actual": "Actual codecs and returning-account bootstrap on corrupted local-copy domain values, optional flags ON/OFF, no retries/writes/kicks, raw receipts and unrelated domains preserved. Native JSON/storage and unrelated gameplay validators remain explicit host ports. The 1MiB history guard is exercised with a deliberately lower bound for the rowFormat0 size branch; malformed rowFormat1 includes an explicit 1048577 logicalBytes value. This does not claim the older produced-history settlement fixture passed.",
+        "notClaimed": "Maker, actual latency/billing and full final-release rollback are NOT_RUN."
       }
     },
     {
@@ -9403,6 +9441,43 @@
         ]
       },
       "evidenceScope": "Authored RPC, metadata cache, native owner authentication and composition; native storage poisoned; response and elapsed clock are explicit host ports."
+    },
+    {
+      "id": "LOAD_ROW_23_EVIDENCE_01",
+      "requirement": "Additional actual-path evidence for LOAD_ROW_23",
+      "test": {
+        "file": "tools/msw/tests/resilience/codec_load_rows_regression.py",
+        "method": "CodecLoadRowsRegression.test_alias_prefix_internal_escape_fault_preserves_source_and_does_not_poll"
+      },
+      "coverage": {
+        "loadFailureRows": [
+          23
+        ]
+      }
+    },
+    {
+      "id": "LOAD_ROW_24_EVIDENCE_01",
+      "requirement": "Additional actual-path evidence for LOAD_ROW_24",
+      "test": {
+        "file": "tools/msw/tests/storage/active_run_packed_credit_regression.py"
+      },
+      "coverage": {
+        "loadFailureRows": [
+          24
+        ]
+      }
+    },
+    {
+      "id": "LOAD_ROW_25_EVIDENCE_01",
+      "requirement": "Additional actual-path evidence for LOAD_ROW_25",
+      "test": {
+        "file": "tools/msw/tests/storage/record_shape_codec_regression.py"
+      },
+      "coverage": {
+        "loadFailureRows": [
+          25
+        ]
+      }
     }
   ],
   "currentReleasePolicy": {
