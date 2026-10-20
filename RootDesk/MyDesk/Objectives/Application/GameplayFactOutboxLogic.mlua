@@ -38,7 +38,7 @@ script GameplayFactOutboxLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean Stage(Entity owner, string factId, string factType, integer amount, string payloadJson)
 		-- Preserve unavailable input and external receipts before any side effects.
-		if _PersistenceDomainRegistryLogic:IsLoadIsolated(owner, "GameplayFactOutbox") then return false end
+		if _PersistenceDomainRegistryLogic:IsOperationUnavailable(owner, "OnAccountLogin") then return false end
 		-- Stages a deduplicated fact in memory. The caller must include the outbox
 		-- component in the same persistence UoW as the source-domain mutation.
 		local outbox = owner ~= nil and owner:GetComponent("script.PlayerGameplayFactOutboxComponent") or nil
@@ -76,7 +76,7 @@ script GameplayFactOutboxLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void Drain(Entity owner)
 		-- Preserve unavailable input and external receipts before any side effects.
-		if _PersistenceDomainRegistryLogic:IsLoadIsolated(owner, "GameplayFactOutbox") then return  end
+		if _PersistenceDomainRegistryLogic:IsOperationUnavailable(owner, "OnAccountLogin") then return end
 		-- Applies pending facts once and retains a bounded dedupe receipt ledger.
 		local outbox = owner ~= nil and owner:GetComponent("script.PlayerGameplayFactOutboxComponent") or nil
 		local quests = owner ~= nil and owner:GetComponent("script.PlayerQuestProgressComponent") or nil
@@ -209,7 +209,7 @@ script GameplayFactOutboxLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnAccountLogin(Entity owner)
 		-- Preserve unavailable input and external receipts before any side effects.
-		if _PersistenceDomainRegistryLogic:IsLoadIsolated(owner, "GameplayFactOutbox") then return  end
+		if _PersistenceDomainRegistryLogic:IsOperationUnavailable(owner, "OnAccountLogin") then return end
 		-- Runs only after the account has completed storage recovery.
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
 		local loginDay = _UtcSchedulePolicyLogic:GetGameDayIndex(now)

@@ -20,7 +20,7 @@ class CampaignRevokeRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         # Keep authored domain identifiers used by the current save dependency expansion.
-        self.h.load_class("PersistenceDomainRegistryLogic", set())
+        self.h.load_class("PersistenceDomainRegistryLogic", {"IsLoadIsolated", "IsOperationUnavailable", "IsLoginHookUnavailable"})
         self.h.load_class("MailCatalogLogic", {"FindInvalidEquipmentAttachment"})
         for name in ("GeneralMailLogic", "PlayerGeneralMailComponent", "GlobalMailCampaignLogic",
                      "SharedStorageLogic", "UtcSchedulePolicyLogic", "ResourceLedgerCatalogLogic",
@@ -32,7 +32,9 @@ class CampaignRevokeRegression(unittest.TestCase):
         self.h.load_class("OperatorOperationReceiptLogic", {"Normalize"})
         self.h.load_class("PlayerDBManagerComponent", {
             "SupportFinalizeBootstrapSuccess", "EnsureAutosaveTimer", "SaveDomainsAtomicAndWait",
-            "BlockUnsafeSaves", "FailLoad", "HandleTerminalLoadFailure", "MarkDomainsDirty"})
+            "BlockUnsafeSaves", "FailLoad", "HandleTerminalLoadFailure", "MarkDomainsDirty", "HoldUnconfirmedWrite"})
+        self.h.load_class("PersistenceCompositionLogic", {"InstallLoadIsolationPorts", "InstallResilienceRecoveryPorts"})
+        self.h.lua.execute('_PersistenceCompositionLogic:InstallLoadIsolationPorts();_PersistenceCompositionLogic:InstallResilienceRecoveryPorts()')
         self.h.load_class("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe", "ContainsEveryKey"})
         self.h.load_class("PersistenceBootstrapWriteBatchLogic", {
             "EvaluateLoginWriteBudget", "ReportLoginWriteBudget"})
@@ -53,10 +55,11 @@ class CampaignRevokeRegression(unittest.TestCase):
         self.lua.globals().descriptors = self.lua.table_from(descriptors, recursive=True)
         self.lua.execute("""
             now = 1800000000000
+            _UtilLogic.ElapsedSeconds = 0
             DateTime.UtcNow.Elapsed = now + _UtcSchedulePolicyLogic.UnixEpochOffsetMs
             enabled, readCode, accountCode, casConflict = true, 0, 0, false
             accountWrites, globalReads, casCalls, notifications, timers, personalHooks = 0, 0, 0, 0, 0, 0
-            _OperationalFlagLogic = { IsFeatureEnabled = function() return enabled end }
+            _OperationalFlagLogic = setmetatable({ IsFeatureEnabled = function() return enabled end },{__index=_OperationalFlagLogic})
             _MailCatalogLogic = { FindInvalidEquipmentAttachment = _MailCatalogLogic.FindInvalidEquipmentAttachment,
                 EnsureLoaded = function() return true end, Revision = 1, MailTemplates = {
                 TEST = { enabled = true, title = "Campaign", message = "Original", sender = "System",
@@ -145,6 +148,10 @@ class CampaignRevokeRegression(unittest.TestCase):
             function storedMail() return _HttpService:JSONDecode(persisted.GeneralMail) end
             function balance() return resources:GetData().gold end
             function finishLogin()
+                -- A new engine-owned account component has no prior volatile recovery descriptor.
+                manager._T = {}
+                coordinator._T = {}
+                coordinator:Initialize()
                 mail:Hydrate(persisted.GeneralMail)
                 resources:Hydrate(persisted.Resources)
                 manager.RequestReady = false
@@ -156,7 +163,8 @@ class CampaignRevokeRegression(unittest.TestCase):
                 assert(_HttpService:JSONDecode(globalRaw).campaigns[1].revoked)
                 assert(mail:GetData().mails["mail:campaign:first"].revoked)
                 assert(not storedMail().mails["mail:campaign:first"].revoked)
-                assert(not manager.RequestReady and coordinator:IsDirty())
+                assert(manager.RequestReady and coordinator:IsDirty())
+                assert(coordinator:GetBlockedDomains().GeneralMail ~= nil)
                 assert(accountWrites == 1 and notifications == 0)
                 accountCode = 0
             end
