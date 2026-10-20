@@ -167,14 +167,26 @@
     {
       "id": "C_SAME_DOMAIN_DIRTY",
       "requirement": "Previous same-domain and unrelated deferred progress survive failed request",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED"
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_before_write_exception_restores_request_memory_and_prior_dirty_progress"
+      },
+      "supplementalCasePrefixes": [
+        "HANDLER_D2_REQUEST_EXCEPTION_FLAGS"
+      ],
+      "scope": "Common RunAccountOperation guard ON: prior same-domain Resources and unrelated RunHistory deferred progress; two complementary executions, not arbitrary feature RPCs or guard-OFF memory restoration."
     },
     {
       "id": "C_BATCH_PARTIAL_GENERATION",
       "requirement": "Partial key ACK and later generation never lost or cleared",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED"
+      "test": {
+        "file": "tools/msw/tests/resilience/persistence_common_entry_regression.py",
+        "method": "PersistenceCommonEntryRegression.test_actual_autosave_partial_ack_preserves_unsaved_generation_for_next_tick"
+      },
+      "supplementalCasePrefixes": [
+        "HANDLER_D2_LATE_GENERATION"
+      ],
+      "scope": "Actual common autosave/PDB/coordinator/pipeline with byte-bucket payload/domain ports; per-key ACK and generation semantics, not every gameplay mutation."
     },
     {
       "id": "C_LATE_AFTER_NEW_GENERATION",
@@ -202,8 +214,25 @@
     {
       "id": "C_MAIL_CONTINUATION",
       "requirement": "Account claim/delivery and shared ACK resume without regrant",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED"
+      "test": {
+        "file": "tools/msw/tests/resilience/shared_mail_continuation_regression.py",
+        "method": "SharedMailContinuationTests.test_unknown_delivery_then_claim_recover_in_same_session_without_regrant"
+      },
+      "scope": "HOST_AUTHORED_MAIL_AND_NATIVE_BOUNDARY_RECOVERY",
+      "executionScope": {
+        "actual": "GeneralMailLogic, PersonalMailDeliveryLogic/QueueStorage, UoW, PlayerSaveCoordinator, actual request-domain policy, write pipeline/recovery and confirmed target receipt/journal; native-boundary account transaction/confirmation and exact shared CAS",
+        "ports": "Public synthetic mailbox/wallet; MSW JSON/clock/entity/catalog/codec collection ports; counted RAM native storage. Operator audit returns a local result, not a remote write.",
+        "notRun": [
+          "Maker/engine scheduling and persistence",
+          "live DB/server/Discord",
+          "all attachment types or all RPC/B3 handlers",
+          "native billing or 20-minute C11",
+          "new complete old-reader rollback for this mail fixture"
+        ]
+      },
+      "supplementalCasePrefixes": [
+        "C_MAIL_NATIVE_"
+      ]
     },
     {
       "id": "C_REPORT_TRANSPORT",
@@ -255,8 +284,25 @@
     {
       "id": "C_SHARED_MAIL_INBOX",
       "requirement": "Global campaign/inbox unavailable affects minimum feature only",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED"
+      "test": {
+        "file": "tools/msw/tests/resilience/shared_mail_continuation_regression.py",
+        "method": "SharedMailContinuationTests.test_shared_inbox_failure_preserves_raw_and_recovers_by_existing_online_poll"
+      },
+      "scope": "HOST_SHARED_CAMPAIGN_PERSONAL_INBOX_AND_REQUIRED_RESET_INBOX",
+      "executionScope": {
+        "actual": "Primary: personal queue load/online poll with account pipeline. Supplements: global campaign/shared adapters/fresh payout guard and actual bootstrap/RESET inbox/job/receipt readers.",
+        "ports": "Global fixture catalog/clock/entity/native RAM; RESET Finish is an explicit receipt-finalization port, other hooks are counted callbacks.",
+        "notRun": [
+          "Maker/native reconnect",
+          "remote shared storage",
+          "full RESET Finish cleanup matrix (separately tested)",
+          "all mail RPC/B3 phases"
+        ]
+      },
+      "boundary": "Global/personal shared failures preserve login and block affected mail. A mandatory RESET inbox with unknown authority retains the approved economic protected shell; it is never bypassed as an optional mail failure.",
+      "supplementalCasePrefixes": [
+        "C_SHARED_MAIL_REUSED_"
+      ]
     },
     {
       "id": "C_NEW_ACCOUNT_REJECT_PARTIAL",
@@ -11511,7 +11557,8 @@
         "handlers": [
           "RootDesk/MyDesk/Shared/Persistence/PersistenceWritePipelineLogic.mlua#WriteDirtyAndWait",
           "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#EnsureAutosaveTimer",
-          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#SaveDirtySerialized"
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#SaveDirtySerialized",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#RunSerializedSave"
         ],
         "phases": [
           "prewrite"
@@ -11650,8 +11697,10 @@
       },
       "coverage": {
         "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceWritePipelineLogic.mlua#WriteDirtyAndWait",
           "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#EnsureAutosaveTimer",
-          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#SaveDirtySerialized"
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#SaveDirtySerialized",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#RunSerializedSave"
         ],
         "phases": [
           "partial_ack"
@@ -11762,7 +11811,9 @@
       },
       "coverage": {
         "handlers": [
-          "RootDesk/MyDesk/Shared/Persistence/PersistenceRecoverySupportLogic.mlua#ScheduleWriteRecovery"
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceRecoverySupportLogic.mlua#ScheduleWriteRecovery",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#RunSerializedSave",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#WriteAtomicKeysAndWait"
         ],
         "phases": [
           "native_pending"
@@ -11790,7 +11841,9 @@
       },
       "coverage": {
         "handlers": [
-          "RootDesk/MyDesk/Shared/Persistence/PersistenceRecoverySupportLogic.mlua#ScheduleWriteRecovery"
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceRecoverySupportLogic.mlua#ScheduleWriteRecovery",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#RunSerializedSave",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#WriteAtomicKeysAndWait"
         ],
         "phases": [
           "native_pending"
@@ -14489,6 +14542,497 @@
           "Arbitrary 4KB boundary accounts",
           "Maker and native billing"
         ]
+      }
+    },
+    {
+      "id": "HANDLER_D2_LATE_GENERATION",
+      "requirement": "Actual autosave callback preserves the newer generation changed inside the native BatchSet port; next tick writes only the still-dirty key.",
+      "test": {
+        "file": "tools/msw/tests/resilience/persistence_common_entry_regression.py",
+        "method": "PersistenceCommonEntryRegression.test_actual_autosave_late_generation_keeps_newer_memory_dirty"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#EnsureAutosaveTimer",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#SaveDirtySerialized",
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceWritePipelineLogic.mlua#WriteDirtyAndWait",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#RunSerializedSave"
+        ],
+        "phases": [
+          "native_pending",
+          "committed_postprocess",
+          "response"
+        ]
+      },
+      "scope": "HOST_COMMON_ENTRY_WITH_ENGINE_AND_EXPLICIT_GAMEPLAY_PORTS"
+    },
+    {
+      "id": "HANDLER_D2_A23_NORMAL_CREDIT",
+      "requirement": "Same representative old/current PlayerCore-only autosave, request atomic commit and UserLeave workload: identical calls/key bytes/4000B costs with candidate flags OFF and ON; no full-release credit claim.",
+      "test": {
+        "file": "tools/msw/tests/resilience/persistence_common_entry_regression.py",
+        "method": "PersistenceCommonReleasedEntryRegression.test_a23_same_autosave_request_and_userleave_workload_credit_is_unchanged"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Player/Application/PlayerBootstrapLogic.mlua#OnUserLeave",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#EnsureAutosaveTimer",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#SaveDirtySerialized",
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceWritePipelineLogic.mlua#WriteDirtyAndWait",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#RunSerializedSave",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#WriteAtomicKeysAndWait"
+        ],
+        "phases": [
+          "response"
+        ]
+      },
+      "scope": "HOST_COMMON_ENTRY_WITH_ENGINE_AND_EXPLICIT_GAMEPLAY_PORTS"
+    },
+    {
+      "id": "HANDLER_D2_A23_SAVE_RELOAD",
+      "requirement": "Actual new normal save, a23 read/save and new read preserve semantic data and opaque unrelated records including the journal; gameplay-validator ports explicitly remain.",
+      "test": {
+        "file": "tools/msw/tests/resilience/persistence_common_entry_regression.py",
+        "method": "PersistenceCommonReleasedEntryRegression.test_new_autosave_and_leave_saved_copy_survives_a23_save_then_new_reload"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Player/Application/PlayerBootstrapLogic.mlua#OnUserLeave",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#EnsureAutosaveTimer",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#SaveDirtySerialized",
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceWritePipelineLogic.mlua#WriteDirtyAndWait",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#RunSerializedSave",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#WriteAtomicKeysAndWait"
+        ],
+        "phases": [
+          "response"
+        ]
+      },
+      "scope": "HOST_COMMON_ENTRY_WITH_ENGINE_AND_EXPLICIT_GAMEPLAY_PORTS"
+    },
+    {
+      "id": "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS",
+      "requirement": "Actual autosave ACK loss: RECHECK OFF retains source/barrier, RECHECK ON confirms once, LIVE_RELOAD ON releases without another write; independent RunHistory dirty generation survives.",
+      "test": {
+        "file": "tools/msw/tests/resilience/persistence_common_entry_regression.py",
+        "method": "PersistenceCommonReleasedEntryRegression.test_actual_autosave_lost_ack_switches_resume_without_rewrite_or_losing_other_dirty"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#EnsureAutosaveTimer",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#SaveDirtySerialized",
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceWritePipelineLogic.mlua#WriteDirtyAndWait",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#RunSerializedSave"
+        ],
+        "phases": [
+          "native_pending",
+          "committed_postprocess",
+          "response"
+        ]
+      },
+      "scope": "HOST_COMMON_ENTRY_WITH_ENGINE_AND_EXPLICIT_GAMEPLAY_PORTS"
+    },
+    {
+      "id": "HANDLER_D2_AUTOSAVE_POST_ACK",
+      "requirement": "Actual autosave complete ACK followed by finalization exception keeps the confirmed witness; finalization retry performs no native I/O.",
+      "test": {
+        "file": "tools/msw/tests/resilience/persistence_common_entry_regression.py",
+        "method": "PersistenceCommonReleasedEntryRegression.test_actual_autosave_confirmed_postprocess_exception_retries_without_native_io"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#EnsureAutosaveTimer",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#SaveDirtySerialized",
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceWritePipelineLogic.mlua#WriteDirtyAndWait",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#RunSerializedSave"
+        ],
+        "phases": [
+          "committed_postprocess",
+          "response"
+        ]
+      },
+      "scope": "HOST_COMMON_ENTRY_WITH_ENGINE_AND_EXPLICIT_GAMEPLAY_PORTS"
+    },
+    {
+      "id": "HANDLER_D2_REQUEST_EXCEPTION_FLAGS",
+      "requirement": "Actual non-scanned RunAccountOperation: prewrite exception with guard ON restores request-before memory and prior dirty progress; OFF preserves durable source and blocks unsafe writes. Not an arbitrary feature RPC execution.",
+      "test": {
+        "file": "tools/msw/tests/resilience/persistence_common_entry_regression.py",
+        "method": "PersistenceCommonReleasedEntryRegression.test_actual_request_exception_flag_preserves_prior_dirty_and_durable_source"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": [
+          "prewrite",
+          "response"
+        ]
+      },
+      "scope": "HOST_COMMON_ENTRY_WITH_ENGINE_AND_EXPLICIT_GAMEPLAY_PORTS"
+    },
+    {
+      "id": "HANDLER_D2_ATOMIC_PREWRITE",
+      "requirement": "Actual RunAccountOperation to atomic save prewrite rejection: no native I/O, source and previous dirty generation preserved, busy guards released.",
+      "test": {
+        "file": "tools/msw/tests/resilience/persistence_common_entry_regression.py",
+        "method": "PersistenceCommonReleasedEntryRegression.test_actual_request_atomic_prewrite_rejection_keeps_prior_dirty_and_source"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#RunSerializedSave",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#WriteAtomicKeysAndWait"
+        ],
+        "phases": [
+          "prewrite",
+          "response"
+        ]
+      },
+      "scope": "HOST_COMMON_ENTRY_WITH_ENGINE_AND_EXPLICIT_GAMEPLAY_PORTS"
+    },
+    {
+      "id": "HANDLER_D2_LEAVE_UNCERTAIN",
+      "requirement": "Actual OnUserLeave while an earlier autosave remains uncertain preserves frozen source; the late recovery callback cannot read, write or reopen a closing account.",
+      "test": {
+        "file": "tools/msw/tests/resilience/persistence_common_entry_regression.py",
+        "method": "PersistenceCommonReleasedEntryRegression.test_actual_userleave_keeps_unconfirmed_source_and_late_timer_cannot_write"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Player/Application/PlayerBootstrapLogic.mlua#OnUserLeave",
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceWritePipelineLogic.mlua#WriteDirtyAndWait",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#RunSerializedSave"
+        ],
+        "phases": [
+          "prewrite",
+          "response"
+        ]
+      },
+      "scope": "HOST_COMMON_ENTRY_WITH_ENGINE_AND_EXPLICIT_GAMEPLAY_PORTS"
+    },
+    {
+      "id": "HANDLER_D2_LEAVE_PARTIAL",
+      "requirement": "Actual OnUserLeave native BatchSet blocks reentrant new work; partial ACK advances only the confirmed key and leaves the failed key original and its memory generation dirty. Eventual persistence of the unsaved key is not claimed.",
+      "test": {
+        "file": "tools/msw/tests/resilience/persistence_common_entry_regression.py",
+        "method": "PersistenceCommonReleasedEntryRegression.test_actual_userleave_partial_ack_keeps_unacknowledged_durable_record_and_generation"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Player/Application/PlayerBootstrapLogic.mlua#OnUserLeave",
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceWritePipelineLogic.mlua#WriteDirtyAndWait",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#RunSerializedSave"
+        ],
+        "phases": [
+          "native_pending",
+          "partial_ack",
+          "response"
+        ]
+      },
+      "scope": "HOST_COMMON_ENTRY_WITH_ENGINE_AND_EXPLICIT_GAMEPLAY_PORTS"
+    },
+    {
+      "id": "HANDLER_D2_LEAVE_PREWRITE",
+      "requirement": "Actual OnUserLeave prewrite rejection submits nothing and retains source bytes and dirty generation.",
+      "test": {
+        "file": "tools/msw/tests/resilience/persistence_common_entry_regression.py",
+        "method": "PersistenceCommonReleasedEntryRegression.test_actual_userleave_prewrite_rejection_preserves_every_durable_value"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Player/Application/PlayerBootstrapLogic.mlua#OnUserLeave",
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceWritePipelineLogic.mlua#WriteDirtyAndWait",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#RunSerializedSave"
+        ],
+        "phases": [
+          "prewrite",
+          "response"
+        ]
+      },
+      "scope": "HOST_COMMON_ENTRY_WITH_ENGINE_AND_EXPLICIT_GAMEPLAY_PORTS"
+    },
+    {
+      "id": "HANDLER_D2_LEAVE_POST_ACK",
+      "requirement": "Actual OnUserLeave complete write followed by acknowledgement exception preserves the durable commit; a new cold load reads it without rewriting.",
+      "test": {
+        "file": "tools/msw/tests/resilience/persistence_common_entry_regression.py",
+        "method": "PersistenceCommonReleasedEntryRegression.test_actual_userleave_post_ack_exception_keeps_commit_for_cold_reload"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Player/Application/PlayerBootstrapLogic.mlua#OnUserLeave",
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceWritePipelineLogic.mlua#WriteDirtyAndWait",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#RunSerializedSave"
+        ],
+        "phases": [
+          "committed_postprocess",
+          "response"
+        ]
+      },
+      "scope": "HOST_COMMON_ENTRY_WITH_ENGINE_AND_EXPLICIT_GAMEPLAY_PORTS"
+    },
+    {
+      "id": "C_MAIL_NATIVE_UNCOMMITTED_DELIVERY_REPLAYS_SAME_BYTES_AND_LOST_SHARED_ACK_NEVER_REDELIVERS",
+      "requirement": "uncommitted delivery replays same bytes and lost shared ack never redelivers",
+      "test": {
+        "file": "tools/msw/tests/resilience/shared_mail_continuation_regression.py",
+        "method": "SharedMailContinuationTests.test_uncommitted_delivery_replays_same_bytes_and_lost_shared_ack_never_redelivers"
+      },
+      "scope": "HOST_AUTHORED_MAIL_AND_NATIVE_BOUNDARY_RECOVERY",
+      "executionScope": {
+        "actual": "GeneralMailLogic, PersonalMailDeliveryLogic/QueueStorage, UoW, PlayerSaveCoordinator, actual request-domain policy, write pipeline/recovery and confirmed target receipt/journal; native-boundary account transaction/confirmation and exact shared CAS",
+        "ports": "Public synthetic mailbox/wallet; MSW JSON/clock/entity/catalog/codec collection ports; counted RAM native storage. Operator audit returns a local result, not a remote write.",
+        "notRun": [
+          "Maker/engine scheduling and persistence",
+          "live DB/server/Discord",
+          "all attachment types or all RPC/B3 handlers",
+          "native billing or 20-minute C11",
+          "new complete old-reader rollback for this mail fixture"
+        ]
+      }
+    },
+    {
+      "id": "C_MAIL_NATIVE_UNKNOWN_CLAIM_NOT_COMMITTED_OR_INCOMPLETE_ACK_PRESERVES_FROZEN_REWARD",
+      "requirement": "unknown claim not committed or incomplete ack preserves frozen reward",
+      "test": {
+        "file": "tools/msw/tests/resilience/shared_mail_continuation_regression.py",
+        "method": "SharedMailContinuationTests.test_unknown_claim_not_committed_or_incomplete_ack_preserves_frozen_reward"
+      },
+      "scope": "HOST_AUTHORED_MAIL_AND_NATIVE_BOUNDARY_RECOVERY",
+      "executionScope": {
+        "actual": "GeneralMailLogic, PersonalMailDeliveryLogic/QueueStorage, UoW, PlayerSaveCoordinator, actual request-domain policy, write pipeline/recovery and confirmed target receipt/journal; native-boundary account transaction/confirmation and exact shared CAS",
+        "ports": "Public synthetic mailbox/wallet; MSW JSON/clock/entity/catalog/codec collection ports; counted RAM native storage. Operator audit returns a local result, not a remote write.",
+        "notRun": [
+          "Maker/engine scheduling and persistence",
+          "live DB/server/Discord",
+          "all attachment types or all RPC/B3 handlers",
+          "native billing or 20-minute C11",
+          "new complete old-reader rollback for this mail fixture"
+        ]
+      }
+    },
+    {
+      "id": "C_MAIL_NATIVE_SHARED_INBOX_FAILURE_PRESERVES_RAW_AND_RECOVERS_BY_EXISTING_ONLINE_POLL",
+      "requirement": "shared inbox failure preserves raw and recovers by existing online poll",
+      "test": {
+        "file": "tools/msw/tests/resilience/shared_mail_continuation_regression.py",
+        "method": "SharedMailContinuationTests.test_shared_inbox_failure_preserves_raw_and_recovers_by_existing_online_poll"
+      },
+      "scope": "HOST_AUTHORED_MAIL_AND_NATIVE_BOUNDARY_RECOVERY",
+      "executionScope": {
+        "actual": "GeneralMailLogic, PersonalMailDeliveryLogic/QueueStorage, UoW, PlayerSaveCoordinator, actual request-domain policy, write pipeline/recovery and confirmed target receipt/journal; native-boundary account transaction/confirmation and exact shared CAS",
+        "ports": "Public synthetic mailbox/wallet; MSW JSON/clock/entity/catalog/codec collection ports; counted RAM native storage. Operator audit returns a local result, not a remote write.",
+        "notRun": [
+          "Maker/engine scheduling and persistence",
+          "live DB/server/Discord",
+          "all attachment types or all RPC/B3 handlers",
+          "native billing or 20-minute C11",
+          "new complete old-reader rollback for this mail fixture"
+        ]
+      }
+    },
+    {
+      "id": "C_MAIL_NATIVE_OFF_PENDING_CONFIRMATION_KEEPS_BARRIER_AND_RESUMES_WITHOUT_ANOTHER_GRANT",
+      "requirement": "off pending confirmation keeps barrier and resumes without another grant",
+      "test": {
+        "file": "tools/msw/tests/resilience/shared_mail_continuation_regression.py",
+        "method": "SharedMailContinuationTests.test_off_pending_confirmation_keeps_barrier_and_resumes_without_another_grant"
+      },
+      "scope": "HOST_AUTHORED_MAIL_AND_NATIVE_BOUNDARY_RECOVERY",
+      "executionScope": {
+        "actual": "GeneralMailLogic, PersonalMailDeliveryLogic/QueueStorage, UoW, PlayerSaveCoordinator, actual request-domain policy, write pipeline/recovery and confirmed target receipt/journal; native-boundary account transaction/confirmation and exact shared CAS",
+        "ports": "Public synthetic mailbox/wallet; MSW JSON/clock/entity/catalog/codec collection ports; counted RAM native storage. Operator audit returns a local result, not a remote write.",
+        "notRun": [
+          "Maker/engine scheduling and persistence",
+          "live DB/server/Discord",
+          "all attachment types or all RPC/B3 handlers",
+          "native billing or 20-minute C11",
+          "new complete old-reader rollback for this mail fixture"
+        ]
+      }
+    },
+    {
+      "id": "C_MAIL_NATIVE_FAILED_CONFIRMATION_AND_CLOSING_NEVER_ACK_OR_REPLACE_THE_PENDING_DELIVERY",
+      "requirement": "failed confirmation and closing never ack or replace the pending delivery",
+      "test": {
+        "file": "tools/msw/tests/resilience/shared_mail_continuation_regression.py",
+        "method": "SharedMailContinuationTests.test_failed_confirmation_and_closing_never_ack_or_replace_the_pending_delivery"
+      },
+      "scope": "HOST_AUTHORED_MAIL_AND_NATIVE_BOUNDARY_RECOVERY",
+      "executionScope": {
+        "actual": "GeneralMailLogic, PersonalMailDeliveryLogic/QueueStorage, UoW, PlayerSaveCoordinator, actual request-domain policy, write pipeline/recovery and confirmed target receipt/journal; native-boundary account transaction/confirmation and exact shared CAS",
+        "ports": "Public synthetic mailbox/wallet; MSW JSON/clock/entity/catalog/codec collection ports; counted RAM native storage. Operator audit returns a local result, not a remote write.",
+        "notRun": [
+          "Maker/engine scheduling and persistence",
+          "live DB/server/Discord",
+          "all attachment types or all RPC/B3 handlers",
+          "native billing or 20-minute C11",
+          "new complete old-reader rollback for this mail fixture"
+        ]
+      }
+    },
+    {
+      "id": "C_MAIL_NATIVE_FROZEN_OPERATOR_DELIVERY_AND_CLAIM_KEEP_NATIVE_TARGET_RECEIPTS_THROUGH_UNKNOWN",
+      "requirement": "frozen operator delivery and claim keep native target receipts through unknown",
+      "test": {
+        "file": "tools/msw/tests/resilience/shared_mail_continuation_regression.py",
+        "method": "SharedMailContinuationTests.test_frozen_operator_delivery_and_claim_keep_native_target_receipts_through_unknown"
+      },
+      "scope": "HOST_AUTHORED_MAIL_AND_NATIVE_BOUNDARY_RECOVERY",
+      "executionScope": {
+        "actual": "GeneralMailLogic, PersonalMailDeliveryLogic/QueueStorage, UoW, PlayerSaveCoordinator, actual request-domain policy, write pipeline/recovery and confirmed target receipt/journal; native-boundary account transaction/confirmation and exact shared CAS",
+        "ports": "Public synthetic mailbox/wallet; MSW JSON/clock/entity/catalog/codec collection ports; counted RAM native storage. Operator audit returns a local result, not a remote write.",
+        "notRun": [
+          "Maker/engine scheduling and persistence",
+          "live DB/server/Discord",
+          "all attachment types or all RPC/B3 handlers",
+          "native billing or 20-minute C11",
+          "new complete old-reader rollback for this mail fixture"
+        ]
+      }
+    },
+    {
+      "id": "C_SHARED_MAIL_REUSED_UNCACHED_READ_FAILURE_CANNOT_REOPEN_CLAIMS",
+      "requirement": "uncached read failure cannot reopen claims",
+      "test": {
+        "file": "tools/msw/tests/economy/campaign_revoke_regression.py",
+        "method": "CampaignRevokeRegression.test_uncached_read_failure_cannot_reopen_claims"
+      },
+      "scope": "HOST_EXISTING_EXACT_METHOD_ONLY"
+    },
+    {
+      "id": "C_SHARED_MAIL_REUSED_STALE_PRE_REVOKE_CACHE_CANNOT_REOPEN_CLAIMS",
+      "requirement": "stale pre revoke cache cannot reopen claims",
+      "test": {
+        "file": "tools/msw/tests/economy/campaign_revoke_regression.py",
+        "method": "CampaignRevokeRegression.test_stale_pre_revoke_cache_cannot_reopen_claims"
+      },
+      "scope": "HOST_EXISTING_EXACT_METHOD_ONLY"
+    },
+    {
+      "id": "C_SHARED_MAIL_REUSED_CORRUPT_SHARED_REGISTRY_WAITS_FOR_VERIFIED_HEALTH_THEN_RECONCILES_SAME_REVISION",
+      "requirement": "corrupt shared registry waits for verified health then reconciles same revision",
+      "test": {
+        "file": "tools/msw/tests/economy/campaign_revoke_regression.py",
+        "method": "CampaignRevokeRegression.test_corrupt_shared_registry_waits_for_verified_health_then_reconciles_same_revision"
+      },
+      "scope": "HOST_EXISTING_EXACT_METHOD_ONLY"
+    },
+    {
+      "id": "C_SHARED_MAIL_REUSED_REGISTRY_RECOVERY_RECONCILES_ONLINE_ONCE_WITHOUT_RECONNECT_OR_REGRANT",
+      "requirement": "registry recovery reconciles online once without reconnect or regrant",
+      "test": {
+        "file": "tools/msw/tests/economy/campaign_revoke_regression.py",
+        "method": "CampaignRevokeRegression.test_registry_recovery_reconciles_online_once_without_reconnect_or_regrant"
+      },
+      "scope": "HOST_EXISTING_EXACT_METHOD_ONLY"
+    },
+    {
+      "id": "C_SHARED_MAIL_REUSED_QUOTA_AND_REPORT_FAILURE_KEEP_LOGIN_AND_EXISTING_MAIL_RECEIPTS",
+      "requirement": "quota and report failure keep login and existing mail receipts",
+      "test": {
+        "file": "tools/msw/tests/economy/campaign_revoke_regression.py",
+        "method": "CampaignRevokeRegression.test_quota_and_report_failure_keep_login_and_existing_mail_receipts"
+      },
+      "scope": "HOST_EXISTING_EXACT_METHOD_ONLY"
+    },
+    {
+      "id": "C_SHARED_MAIL_REUSED_CAMPAIGN_CLAIM_READ_FAILURE_BLOCKS_PAYOUT_BEFORE_ACCOUNT_WRITE",
+      "requirement": "campaign claim read failure blocks payout before account write",
+      "test": {
+        "file": "tools/msw/tests/economy/campaign_revoke_regression.py",
+        "method": "CampaignRevokeRegression.test_campaign_claim_read_failure_blocks_payout_before_account_write"
+      },
+      "scope": "HOST_EXISTING_EXACT_METHOD_ONLY"
+    },
+    {
+      "id": "C_SHARED_MAIL_REUSED_CLAIMED_CAMPAIGN_KEEPS_PAID_REWARD_AND_HISTORY",
+      "requirement": "claimed campaign keeps paid reward and history",
+      "test": {
+        "file": "tools/msw/tests/economy/campaign_revoke_regression.py",
+        "method": "CampaignRevokeRegression.test_claimed_campaign_keeps_paid_reward_and_history"
+      },
+      "scope": "HOST_EXISTING_EXACT_METHOD_ONLY"
+    },
+    {
+      "id": "C_SHARED_MAIL_REUSED_TRANSIENT_INBOX_READ_RECHECKS_WITHOUT_RELOADING_ACCOUNT_OR_REPEATING_PRIOR_REWARD",
+      "requirement": "transient inbox read rechecks without reloading account or repeating prior reward",
+      "test": {
+        "file": "tools/msw/tests/resilience/operator_reset_login_recovery_regression.py",
+        "method": "OperatorResetLoginRecoveryTests.test_transient_inbox_read_rechecks_without_reloading_account_or_repeating_prior_reward"
+      },
+      "scope": "HOST_EXISTING_EXACT_METHOD_ONLY"
+    },
+    {
+      "id": "C_SHARED_MAIL_REUSED_JOB_AND_RECEIPT_READ_RECOVER_ONLY_THE_SAME_DURABLE_JOB",
+      "requirement": "job and receipt read recover only the same durable job",
+      "test": {
+        "file": "tools/msw/tests/resilience/operator_reset_login_recovery_regression.py",
+        "method": "OperatorResetLoginRecoveryTests.test_job_and_receipt_read_recover_only_the_same_durable_job"
+      },
+      "scope": "HOST_EXISTING_EXACT_METHOD_ONLY"
+    },
+    {
+      "id": "C_SHARED_MAIL_REUSED_DETERMINISTIC_INBOX_JOB_AND_RECEIPT_CONFLICTS_PRESERVE_PROTECTION_WITHOUT_POLLING",
+      "requirement": "deterministic inbox job and receipt conflicts preserve protection without polling",
+      "test": {
+        "file": "tools/msw/tests/resilience/operator_reset_login_recovery_regression.py",
+        "method": "OperatorResetLoginRecoveryTests.test_deterministic_inbox_job_and_receipt_conflicts_preserve_protection_without_polling"
+      },
+      "scope": "HOST_EXISTING_EXACT_METHOD_ONLY"
+    },
+    {
+      "id": "RESILIENCE_REPORT_TIMER_RESERVE",
+      "requirement": "Reporting timer lifecycle is isolated from native storage and stale callbacks; host timer ports only",
+      "test": {
+        "file": "tools/msw/tests/resilience/resilience_reporting_regression.py",
+        "method": "ResilienceProducerTests.test_timer_reservation_failure_preserves_queue_until_the_next_five_second_tick"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/LiveOps/Application/ResilienceReportLogic.mlua#OnUpdate"
+        ],
+        "phases": []
+      }
+    },
+    {
+      "id": "RESILIENCE_REPORT_TIMER_CANCEL",
+      "requirement": "Reporting timer lifecycle is isolated from native storage and stale callbacks; host timer ports only",
+      "test": {
+        "file": "tools/msw/tests/resilience/resilience_reporting_regression.py",
+        "method": "ResilienceProducerTests.test_timer_cancel_exception_cannot_keep_a_departed_report_generation_alive"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/LiveOps/Application/ResilienceReportLogic.mlua#OnUpdate"
+        ],
+        "phases": []
+      }
+    },
+    {
+      "id": "RESILIENCE_REPORT_TIMER_CALLBACK",
+      "requirement": "Reporting timer lifecycle is isolated from native storage and stale callbacks; host timer ports only",
+      "test": {
+        "file": "tools/msw/tests/resilience/resilience_reporting_regression.py",
+        "method": "ResilienceProducerTests.test_timer_callback_exception_releases_busy_without_losing_queued_events"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/LiveOps/Application/ResilienceReportLogic.mlua#OnUpdate"
+        ],
+        "phases": []
+      }
+    },
+    {
+      "id": "RESILIENCE_REPORT_TIMER_FLAGS",
+      "requirement": "Reporting timer lifecycle is isolated from native storage and stale callbacks; host timer ports only",
+      "test": {
+        "file": "tools/msw/tests/resilience/resilience_reporting_regression.py",
+        "method": "ResilienceProducerTests.test_periodic_callback_flags_drop_unsent_then_send_only_the_new_enabled_event"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/LiveOps/Application/ResilienceReportLogic.mlua#OnUpdate"
+        ],
+        "phases": []
       }
     }
   ],

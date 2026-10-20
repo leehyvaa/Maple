@@ -1139,29 +1139,78 @@
       "testIds": []
     },
     {
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": [],
+      "participants": {
+        "reads": [
+          "Bounded volatile diagnostic queue",
+          "Verified in-memory flag snapshot"
+        ],
+        "writes": [],
+        "authority": "Actual OnUpdate and scheduled Flush; native storage handles are poisoned and attempted access is counted even when pcall swallows an error."
+      },
+      "physicalKeyPolicy": "No game DataStorage key is created, read, or written; HTTP reporting uses existing cached transport.",
+      "storageMode": "VOLATILE_TELEMETRY_HTTP_ONLY",
+      "receiptPolicy": "No economic receipt or reward is modified. Collector delivery identities and acknowledgement retry remain separately verified by C_REPORT_TRANSPORT.",
+      "stageCases": {
+        "prewrite": {
+          "notApplicable": true,
+          "reason": "This timer schedules bounded HTTP telemetry only and has no account/native DataStorage write stage. Its actual scheduled callback and OFF/ON execution assert zero attempted storage access.",
+          "evidenceCase": "RESILIENCE_REPORT_TIMER_FLAGS"
+        },
+        "native_pending": {
+          "notApplicable": true,
+          "reason": "This timer schedules bounded HTTP telemetry only and has no account/native DataStorage write stage. Its actual scheduled callback and OFF/ON execution assert zero attempted storage access.",
+          "evidenceCase": "RESILIENCE_REPORT_TIMER_FLAGS"
+        },
+        "partial_ack": {
+          "notApplicable": true,
+          "reason": "This timer schedules bounded HTTP telemetry only and has no account/native DataStorage write stage. Its actual scheduled callback and OFF/ON execution assert zero attempted storage access.",
+          "evidenceCase": "RESILIENCE_REPORT_TIMER_FLAGS"
+        },
+        "committed_postprocess": {
+          "notApplicable": true,
+          "reason": "This timer schedules bounded HTTP telemetry only and has no account/native DataStorage write stage. Its actual scheduled callback and OFF/ON execution assert zero attempted storage access.",
+          "evidenceCase": "RESILIENCE_REPORT_TIMER_FLAGS"
+        },
+        "response": {
+          "notApplicable": true,
+          "reason": "This timer schedules bounded HTTP telemetry only and has no account/native DataStorage write stage. Its actual scheduled callback and OFF/ON execution assert zero attempted storage access.",
+          "evidenceCase": "RESILIENCE_REPORT_TIMER_FLAGS"
+        }
+      },
+      "flagCases": [
+        "RESILIENCE_REPORT_TIMER_FLAGS"
+      ],
+      "rollbackCases": {
+        "notApplicable": true,
+        "reason": "Actual scheduled reporting produces no game DataStorage write or saved account shape for an old reader; collector schema compatibility is separate.",
+        "evidenceCase": "RESILIENCE_REPORT_TIMER_FLAGS"
+      },
+      "creditCase": "RESILIENCE_REPORT_TIMER_FLAGS",
+      "testIds": [
+        "RESILIENCE_REPORT_TIMER_RESERVE",
+        "RESILIENCE_REPORT_TIMER_CANCEL",
+        "RESILIENCE_REPORT_TIMER_CALLBACK",
+        "RESILIENCE_REPORT_TIMER_FLAGS"
+      ],
       "id": "RootDesk/MyDesk/LiveOps/Application/ResilienceReportLogic.mlua#OnUpdate",
       "entryKind": [
         "timer_registration"
       ],
       "handlerFile": "RootDesk/MyDesk/LiveOps/Application/ResilienceReportLogic.mlua",
       "handlerMethod": "OnUpdate",
-      "requestKind": "DIRECT_CALLBACK_OR_WRITE",
+      "requestKind": "BACKGROUND_REPORT",
       "reason": [],
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/LiveOps/Application/ResilienceReportLogic.mlua",
-        "line": 355,
-        "methodSha256": "c85bc2e0258cf996508185bafbf43df68002c4dbe3f45e0a36632cc0770f5072",
+        "line": 409,
+        "methodSha256": "b11bff6d69e149061016a4cf38fe5a1e93ca8ee9c820939fe70fabf893cc39fc",
         "execSpace": "ServerOnly"
-      }
+      },
+      "reviewStatus": "HOST_REPORT_TIMER_ONLY_NOT_ACCOUNT_WRITER_OR_MAKER",
+      "limitations": [
+        "Native Maker timer scheduling and latency are not executed.",
+        "The local HTTP collector end-to-end contract is tested separately; this entry does not claim every reporting event source."
+      ]
     },
     {
       "id": "RootDesk/MyDesk/LiveOps/Catalog/LiveOpsCatalogLogic.mlua#OnBeginPlay",
@@ -2141,31 +2190,67 @@
         "policy": "MSW supplied owner lookup, audit/query cleanup and synchronous FlushOnLeave call with existing league hooks.",
         "authority": "Runtime UoW/descriptor and existing component ownership; the manifest grants no writes."
       },
-      "physicalKeyPolicy": "Executed leave event test substitutes FlushOnLeave; native terminal fence/settlement/flush stages are not established.",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "Preserve existing operation/receipt identity and exact frozen bytes; endpoint-specific unexecuted branches remain unreviewed.",
+      "physicalKeyPolicy": "Runtime collected keys and actual layout remain authority. Normal comparison selects PlayerCore; ordinary dirty Batch acknowledges explicit keys/generations, atomic request includes its existing journal. No new key/schema or write permission is introduced.",
+      "storageMode": "BATCH_DIRTY_OR_EXISTING_ATOMIC_JOURNAL; REPRESENTATIVE_COMMON_ENTRY_PATHS",
+      "receiptPolicy": "Existing account/opaque records are preserved through actual a23/current codecs and normal save/reload. The common atomic request retains its journal. No new reward grant or receipt synthesis is introduced.",
       "stageCases": {
         "prewrite": {
           "caseIds": [
+            "HANDLER_D2_LEAVE_PREWRITE",
+            "HANDLER_D2_LEAVE_UNCERTAIN",
             "HANDLER_D_LEAVE_USER_LEAVE_CLEANS_ALL_QUERIES_AND_STILL_FLUSHES"
           ]
         },
         "response": {
           "caseIds": [
+            "HANDLER_D2_A23_NORMAL_CREDIT",
+            "HANDLER_D2_A23_SAVE_RELOAD",
+            "HANDLER_D2_LEAVE_PARTIAL",
+            "HANDLER_D2_LEAVE_POST_ACK",
+            "HANDLER_D2_LEAVE_PREWRITE",
+            "HANDLER_D2_LEAVE_UNCERTAIN",
             "HANDLER_D_LEAVE_USER_LEAVE_CLEANS_ALL_QUERIES_AND_STILL_FLUSHES"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_D2_LEAVE_PARTIAL"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_D2_LEAVE_PARTIAL"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "HANDLER_D2_LEAVE_POST_ACK"
           ]
         }
       },
-      "flagCases": "UNREVIEWED",
-      "rollbackCases": "UNREVIEWED",
-      "creditCase": "UNREVIEWED",
+      "flagCases": [
+        "HANDLER_D2_A23_NORMAL_CREDIT"
+      ],
+      "rollbackCases": [
+        "HANDLER_D2_A23_SAVE_RELOAD"
+      ],
+      "creditCase": "HANDLER_D2_A23_NORMAL_CREDIT",
       "testIds": [
+        "HANDLER_D2_A23_NORMAL_CREDIT",
+        "HANDLER_D2_A23_SAVE_RELOAD",
+        "HANDLER_D2_LEAVE_PARTIAL",
+        "HANDLER_D2_LEAVE_POST_ACK",
+        "HANDLER_D2_LEAVE_PREWRITE",
+        "HANDLER_D2_LEAVE_UNCERTAIN",
         "HANDLER_D_LEAVE_USER_LEAVE_CLEANS_ALL_QUERIES_AND_STILL_FLUSHES"
       ],
-      "reviewStatus": "SOURCE_REVIEWED_EXECUTABLE_EVIDENCE_PARTIAL",
+      "reviewStatus": "HOST_COMMON_CORE_REPRESENTATIVE_PATHS_VERIFIED_NOT_ALL_FEATURES",
       "limitations": [
-        "Host ports only; no Maker/live DB/engine scheduling.",
-        "All missing phases and UNREVIEWED policy fields remain gate failures."
+        "No Maker, SDK timing, live DB, platform session ownership or multi-instance evidence.",
+        "Normal credit comparison is one already-local representative account and PlayerCore-only mutations; whole-release additional credit zero is not inferred.",
+        "Old/current persistence/codec bodies are actual. Unrelated gameplay validators, login hooks and engine services remain the released harness ports; no full thirteen-domain gameplay validation claim.",
+        "Leave fixtures have no active/terminal exploration to settle. Active abandonment, terminal rewards, paid/operator receipts and explicit full-account snapshots retain their separate evidence requirements.",
+        "Partial leave ACK preserves original unacknowledged storage and dirty memory; eventual persistence after MSW removes that entity is not proven."
       ]
     },
     {
@@ -8971,43 +9056,85 @@
         "policy": "Dirty keys filtered by current physical-domain barriers; balance changes select atomic journal branch.",
         "authority": "Runtime UoW/descriptor and existing component ownership; the manifest grants no writes."
       },
-      "physicalKeyPolicy": "Plain dirty batch ACKs only explicit successful keys/generations; ambiguous outcome holds frozen physical values.",
-      "storageMode": "BATCH_UNLESS_BALANCE_JOURNAL_REQUIRES_ATOMIC",
-      "receiptPolicy": "Preserve existing operation/receipt identity and exact frozen bytes; endpoint-specific unexecuted branches remain unreviewed.",
+      "physicalKeyPolicy": "Runtime collected keys and actual layout remain authority. Normal comparison selects PlayerCore; ordinary dirty Batch acknowledges explicit keys/generations, atomic request includes its existing journal. No new key/schema or write permission is introduced.",
+      "storageMode": "BATCH_DIRTY_OR_EXISTING_ATOMIC_JOURNAL; REPRESENTATIVE_COMMON_ENTRY_PATHS",
+      "receiptPolicy": "Existing account/opaque records are preserved through actual a23/current codecs and normal save/reload. The common atomic request retains its journal. No new reward grant or receipt synthesis is introduced.",
       "stageCases": {
         "prewrite": {
           "caseIds": [
+            "HANDLER_D2_LEAVE_PREWRITE",
+            "HANDLER_D2_LEAVE_UNCERTAIN",
             "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_PREWRITE_REJECTION_DOES_NOT_SUBMIT_OR_CLEAR_DIRTY"
           ]
         },
         "native_pending": {
           "caseIds": [
+            "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS",
+            "HANDLER_D2_LATE_GENERATION",
+            "HANDLER_D2_LEAVE_PARTIAL",
             "HANDLER_D_CREDIT_DIRTY_AMBIGUOUS_CODES_DO_NOT_ACKNOWLEDGE_EVEN_WHEN_SUCCESS_KEYS_ARE_RETURNED"
           ]
         },
         "partial_ack": {
           "caseIds": [
+            "HANDLER_D2_LEAVE_PARTIAL",
+            "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_PARTIAL_ACK_PRESERVES_UNSAVED_GENERATION_FOR_NEXT_TICK",
             "HANDLER_D_CREDIT_CLEAN_FLUSH_IS_FREE_AND_PARTIAL_BATCH_PRESERVES_GENERATIONS"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS",
+            "HANDLER_D2_AUTOSAVE_POST_ACK",
+            "HANDLER_D2_LATE_GENERATION",
+            "HANDLER_D2_LEAVE_POST_ACK"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_D2_A23_NORMAL_CREDIT",
+            "HANDLER_D2_A23_SAVE_RELOAD",
+            "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS",
+            "HANDLER_D2_AUTOSAVE_POST_ACK",
+            "HANDLER_D2_LATE_GENERATION",
+            "HANDLER_D2_LEAVE_PARTIAL",
+            "HANDLER_D2_LEAVE_POST_ACK",
+            "HANDLER_D2_LEAVE_PREWRITE",
+            "HANDLER_D2_LEAVE_UNCERTAIN"
           ]
         }
       },
-      "flagCases": "UNREVIEWED",
-      "rollbackCases": "UNREVIEWED",
-      "creditCase": "UNREVIEWED",
+      "flagCases": [
+        "HANDLER_D2_A23_NORMAL_CREDIT",
+        "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS"
+      ],
+      "rollbackCases": [
+        "HANDLER_D2_A23_SAVE_RELOAD"
+      ],
+      "creditCase": "HANDLER_D2_A23_NORMAL_CREDIT",
       "testIds": [
+        "HANDLER_D2_A23_NORMAL_CREDIT",
+        "HANDLER_D2_A23_SAVE_RELOAD",
+        "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS",
+        "HANDLER_D2_AUTOSAVE_POST_ACK",
+        "HANDLER_D2_LATE_GENERATION",
+        "HANDLER_D2_LEAVE_PARTIAL",
+        "HANDLER_D2_LEAVE_POST_ACK",
+        "HANDLER_D2_LEAVE_PREWRITE",
+        "HANDLER_D2_LEAVE_UNCERTAIN",
         "HANDLER_D_BACKGROUND_DIRTY_FLUSH_EXCLUDES_PROTECTED_PHYSICAL_DOMAINS",
+        "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_PARTIAL_ACK_PRESERVES_UNSAVED_GENERATION_FOR_NEXT_TICK",
         "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_PREWRITE_REJECTION_DOES_NOT_SUBMIT_OR_CLEAR_DIRTY",
         "HANDLER_D_CREDIT_CLEAN_FLUSH_IS_FREE_AND_PARTIAL_BATCH_PRESERVES_GENERATIONS",
         "HANDLER_D_CREDIT_DIRTY_AMBIGUOUS_CODES_DO_NOT_ACKNOWLEDGE_EVEN_WHEN_SUCCESS_KEYS_ARE_RETURNED"
       ],
-      "reviewStatus": "SOURCE_REVIEWED_EXECUTABLE_EVIDENCE_PARTIAL",
+      "reviewStatus": "HOST_COMMON_CORE_REPRESENTATIVE_PATHS_VERIFIED_NOT_ALL_FEATURES",
       "limitations": [
-        "Host ports only; no Maker/live DB/engine scheduling.",
-        "All missing phases and UNREVIEWED policy fields remain gate failures.",
-        "Current clean callback0/dirty1 writes is measured; not full-release versus a23 additional-credit proof."
-      ],
-      "currentCreditCaseIds": [
-        "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_TIMER_AND_HOOKS_SKIP_CLEAN_AND_FLUSH_DIRTY_ONCE"
+        "No Maker, SDK timing, live DB, platform session ownership or multi-instance evidence.",
+        "Normal credit comparison is one already-local representative account and PlayerCore-only mutations; whole-release additional credit zero is not inferred.",
+        "Old/current persistence/codec bodies are actual. Unrelated gameplay validators, login hooks and engine services remain the released harness ports; no full thirteen-domain gameplay validation claim.",
+        "Leave fixtures have no active/terminal exploration to settle. Active abandonment, terminal rewards, paid/operator receipts and explicit full-account snapshots retain their separate evidence requirements.",
+        "Partial leave ACK preserves original unacknowledged storage and dirty memory; eventual persistence after MSW removes that entity is not proven."
       ]
     },
     {
@@ -9065,9 +9192,9 @@
         "policy": "Current 600-second timer; loaded/success and dirty checks delegate existing PDB save hook.",
         "authority": "Runtime UoW/descriptor and existing component ownership; the manifest grants no writes."
       },
-      "physicalKeyPolicy": "Actual dirty pipeline determines filtered keys; no account I/O for clean callback.",
-      "storageMode": "BATCH_UNLESS_BALANCE_JOURNAL_REQUIRES_ATOMIC",
-      "receiptPolicy": "Preserve existing operation/receipt identity and exact frozen bytes; endpoint-specific unexecuted branches remain unreviewed.",
+      "physicalKeyPolicy": "Runtime collected keys and actual layout remain authority. Normal comparison selects PlayerCore; ordinary dirty Batch acknowledges explicit keys/generations, atomic request includes its existing journal. No new key/schema or write permission is introduced.",
+      "storageMode": "BATCH_DIRTY_OR_EXISTING_ATOMIC_JOURNAL; REPRESENTATIVE_COMMON_ENTRY_PATHS",
+      "receiptPolicy": "Existing account/opaque records are preserved through actual a23/current codecs and normal save/reload. The common atomic request retains its journal. No new reward grant or receipt synthesis is introduced.",
       "stageCases": {
         "prewrite": {
           "caseIds": [
@@ -9078,24 +9205,55 @@
           "caseIds": [
             "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_PARTIAL_ACK_PRESERVES_UNSAVED_GENERATION_FOR_NEXT_TICK"
           ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS",
+            "HANDLER_D2_LATE_GENERATION"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS",
+            "HANDLER_D2_AUTOSAVE_POST_ACK",
+            "HANDLER_D2_LATE_GENERATION"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_D2_A23_NORMAL_CREDIT",
+            "HANDLER_D2_A23_SAVE_RELOAD",
+            "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS",
+            "HANDLER_D2_AUTOSAVE_POST_ACK",
+            "HANDLER_D2_LATE_GENERATION"
+          ]
         }
       },
-      "flagCases": "UNREVIEWED",
-      "rollbackCases": "UNREVIEWED",
-      "creditCase": "UNREVIEWED",
+      "flagCases": [
+        "HANDLER_D2_A23_NORMAL_CREDIT",
+        "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS"
+      ],
+      "rollbackCases": [
+        "HANDLER_D2_A23_SAVE_RELOAD"
+      ],
+      "creditCase": "HANDLER_D2_A23_NORMAL_CREDIT",
       "testIds": [
+        "HANDLER_D2_A23_NORMAL_CREDIT",
+        "HANDLER_D2_A23_SAVE_RELOAD",
+        "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS",
+        "HANDLER_D2_AUTOSAVE_POST_ACK",
+        "HANDLER_D2_LATE_GENERATION",
         "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_PARTIAL_ACK_PRESERVES_UNSAVED_GENERATION_FOR_NEXT_TICK",
         "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_PREWRITE_REJECTION_DOES_NOT_SUBMIT_OR_CLEAR_DIRTY",
         "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_TIMER_AND_HOOKS_SKIP_CLEAN_AND_FLUSH_DIRTY_ONCE"
       ],
-      "reviewStatus": "SOURCE_REVIEWED_EXECUTABLE_EVIDENCE_PARTIAL",
+      "reviewStatus": "HOST_COMMON_CORE_REPRESENTATIVE_PATHS_VERIFIED_NOT_ALL_FEATURES",
       "limitations": [
-        "Host ports only; no Maker/live DB/engine scheduling.",
-        "All missing phases and UNREVIEWED policy fields remain gate failures.",
-        "Current clean callback0/dirty1 writes is measured; not full-release versus a23 additional-credit proof."
-      ],
-      "currentCreditCaseIds": [
-        "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_TIMER_AND_HOOKS_SKIP_CLEAN_AND_FLUSH_DIRTY_ONCE"
+        "No Maker, SDK timing, live DB, platform session ownership or multi-instance evidence.",
+        "Normal credit comparison is one already-local representative account and PlayerCore-only mutations; whole-release additional credit zero is not inferred.",
+        "Old/current persistence/codec bodies are actual. Unrelated gameplay validators, login hooks and engine services remain the released harness ports; no full thirteen-domain gameplay validation claim.",
+        "Leave fixtures have no active/terminal exploration to settle. Active abandonment, terminal rewards, paid/operator receipts and explicit full-account snapshots retain their separate evidence requirements.",
+        "Partial leave ACK preserves original unacknowledged storage and dirty memory; eventual persistence after MSW removes that entity is not proven."
       ]
     },
     {
@@ -9117,9 +9275,9 @@
         "policy": "Loaded/success gate delegates to existing coordinator save port.",
         "authority": "Runtime UoW/descriptor and existing component ownership; the manifest grants no writes."
       },
-      "physicalKeyPolicy": "Actual current dirty pipeline; logs unsuccessful result without becoming an asynchronous independent save.",
-      "storageMode": "BATCH_UNLESS_BALANCE_JOURNAL_REQUIRES_ATOMIC",
-      "receiptPolicy": "Preserve existing operation/receipt identity and exact frozen bytes; endpoint-specific unexecuted branches remain unreviewed.",
+      "physicalKeyPolicy": "Runtime collected keys and actual layout remain authority. Normal comparison selects PlayerCore; ordinary dirty Batch acknowledges explicit keys/generations, atomic request includes its existing journal. No new key/schema or write permission is introduced.",
+      "storageMode": "BATCH_DIRTY_OR_EXISTING_ATOMIC_JOURNAL; REPRESENTATIVE_COMMON_ENTRY_PATHS",
+      "receiptPolicy": "Existing account/opaque records are preserved through actual a23/current codecs and normal save/reload. The common atomic request retains its journal. No new reward grant or receipt synthesis is introduced.",
       "stageCases": {
         "prewrite": {
           "caseIds": [
@@ -9130,24 +9288,55 @@
           "caseIds": [
             "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_PARTIAL_ACK_PRESERVES_UNSAVED_GENERATION_FOR_NEXT_TICK"
           ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS",
+            "HANDLER_D2_LATE_GENERATION"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS",
+            "HANDLER_D2_AUTOSAVE_POST_ACK",
+            "HANDLER_D2_LATE_GENERATION"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_D2_A23_NORMAL_CREDIT",
+            "HANDLER_D2_A23_SAVE_RELOAD",
+            "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS",
+            "HANDLER_D2_AUTOSAVE_POST_ACK",
+            "HANDLER_D2_LATE_GENERATION"
+          ]
         }
       },
-      "flagCases": "UNREVIEWED",
-      "rollbackCases": "UNREVIEWED",
-      "creditCase": "UNREVIEWED",
+      "flagCases": [
+        "HANDLER_D2_A23_NORMAL_CREDIT",
+        "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS"
+      ],
+      "rollbackCases": [
+        "HANDLER_D2_A23_SAVE_RELOAD"
+      ],
+      "creditCase": "HANDLER_D2_A23_NORMAL_CREDIT",
       "testIds": [
+        "HANDLER_D2_A23_NORMAL_CREDIT",
+        "HANDLER_D2_A23_SAVE_RELOAD",
+        "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS",
+        "HANDLER_D2_AUTOSAVE_POST_ACK",
+        "HANDLER_D2_LATE_GENERATION",
         "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_PARTIAL_ACK_PRESERVES_UNSAVED_GENERATION_FOR_NEXT_TICK",
         "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_PREWRITE_REJECTION_DOES_NOT_SUBMIT_OR_CLEAR_DIRTY",
         "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_TIMER_AND_HOOKS_SKIP_CLEAN_AND_FLUSH_DIRTY_ONCE"
       ],
-      "reviewStatus": "SOURCE_REVIEWED_EXECUTABLE_EVIDENCE_PARTIAL",
+      "reviewStatus": "HOST_COMMON_CORE_REPRESENTATIVE_PATHS_VERIFIED_NOT_ALL_FEATURES",
       "limitations": [
-        "Host ports only; no Maker/live DB/engine scheduling.",
-        "All missing phases and UNREVIEWED policy fields remain gate failures.",
-        "Current clean callback0/dirty1 writes is measured; not full-release versus a23 additional-credit proof."
-      ],
-      "currentCreditCaseIds": [
-        "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_TIMER_AND_HOOKS_SKIP_CLEAN_AND_FLUSH_DIRTY_ONCE"
+        "No Maker, SDK timing, live DB, platform session ownership or multi-instance evidence.",
+        "Normal credit comparison is one already-local representative account and PlayerCore-only mutations; whole-release additional credit zero is not inferred.",
+        "Old/current persistence/codec bodies are actual. Unrelated gameplay validators, login hooks and engine services remain the released harness ports; no full thirteen-domain gameplay validation claim.",
+        "Leave fixtures have no active/terminal exploration to settle. Active abandonment, terminal rewards, paid/operator receipts and explicit full-account snapshots retain their separate evidence requirements.",
+        "Partial leave ACK preserves original unacknowledged storage and dirty memory; eventual persistence after MSW removes that entity is not proven."
       ]
     },
     {
@@ -9518,51 +9707,99 @@
         "policy": "Owner/load gate and WriteInProgress serialize attempt; actual descriptor retains unknown result.",
         "authority": "Runtime UoW/descriptor and existing component ownership; the manifest grants no writes."
       },
-      "physicalKeyPolicy": "Atomic participants may include buffered exploration except reviewed chest/run-lock exceptions; dirty path uses separate batch pipeline.",
-      "storageMode": "ATOMIC_OR_REVIEWED_DEFER_NOOP; SUPPORTED_BRANCH_ONLY",
-      "receiptPolicy": "Preserve existing operation/receipt identity and exact frozen bytes; endpoint-specific unexecuted branches remain unreviewed.",
+      "physicalKeyPolicy": "Runtime collected keys and actual layout remain authority. Normal comparison selects PlayerCore; ordinary dirty Batch acknowledges explicit keys/generations, atomic request includes its existing journal. No new key/schema or write permission is introduced.",
+      "storageMode": "BATCH_DIRTY_OR_EXISTING_ATOMIC_JOURNAL; REPRESENTATIVE_COMMON_ENTRY_PATHS",
+      "receiptPolicy": "Existing account/opaque records are preserved through actual a23/current codecs and normal save/reload. The common atomic request retains its journal. No new reward grant or receipt synthesis is introduced.",
       "stageCases": {
         "prewrite": {
           "caseIds": [
+            "HANDLER_D2_ATOMIC_PREWRITE",
+            "HANDLER_D2_LEAVE_PREWRITE",
+            "HANDLER_D2_LEAVE_UNCERTAIN",
+            "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_PREWRITE_REJECTION_DOES_NOT_SUBMIT_OR_CLEAR_DIRTY",
             "HANDLER_D_LIFE_SAVE_EXCEPTION_DOES_NOT_STRINGIFY_ERROR_OBJECTS_OR_LEAK_PAYLOADS"
           ]
         },
         "native_pending": {
           "caseIds": [
-            "HANDLER_D_CREDIT_NATIVE_ERROR_AND_EXCEPTION_KEEP_UNSAFE_SAVE_GATE"
+            "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS",
+            "HANDLER_D2_LATE_GENERATION",
+            "HANDLER_D2_LEAVE_PARTIAL",
+            "HANDLER_D_CREDIT_NATIVE_ERROR_AND_EXCEPTION_KEEP_UNSAFE_SAVE_GATE",
+            "HANDLER_D_REQ_NATIVE_EXCEPTION_AFTER_COMMIT_RECONCILES_WITHOUT_SECOND_SUBMISSION",
+            "HANDLER_D_REQ_RECHECK_ROLLFORWARD_AND_LIVE_RELOAD_SWITCHES_PRESERVE_PENDING_DATA"
           ]
         },
         "partial_ack": {
           "caseIds": [
+            "HANDLER_D2_LEAVE_PARTIAL",
+            "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_PARTIAL_ACK_PRESERVES_UNSAVED_GENERATION_FOR_NEXT_TICK",
             "HANDLER_D_CREDIT_MISSING_JOURNAL_ACK_BLOCKS_SUCCESS_EVEN_WHEN_GAME_DOMAIN_ACK_EXISTS"
           ]
         },
         "committed_postprocess": {
           "caseIds": [
+            "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS",
+            "HANDLER_D2_AUTOSAVE_POST_ACK",
+            "HANDLER_D2_LATE_GENERATION",
+            "HANDLER_D2_LEAVE_POST_ACK",
             "HANDLER_D_REQ_EXCEPTION_AFTER_COMPLETE_ACK_USES_CONFIRMATION_WITHOUT_EXTRA_IO"
           ]
         },
         "response": {
           "caseIds": [
+            "HANDLER_D2_A23_NORMAL_CREDIT",
+            "HANDLER_D2_A23_SAVE_RELOAD",
+            "HANDLER_D2_ATOMIC_PREWRITE",
+            "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS",
+            "HANDLER_D2_AUTOSAVE_POST_ACK",
+            "HANDLER_D2_LATE_GENERATION",
+            "HANDLER_D2_LEAVE_PARTIAL",
+            "HANDLER_D2_LEAVE_POST_ACK",
+            "HANDLER_D2_LEAVE_PREWRITE",
+            "HANDLER_D2_LEAVE_UNCERTAIN",
             "HANDLER_D_REQ_AFTER_COMMIT_RESPONSE_EXCEPTION_KEEPS_CONFIRMED_REWARD_AND_RECEIPT"
           ]
         }
       },
-      "flagCases": "UNREVIEWED",
-      "rollbackCases": "UNREVIEWED",
-      "creditCase": "UNREVIEWED",
+      "flagCases": [
+        "HANDLER_D2_A23_NORMAL_CREDIT",
+        "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS",
+        "HANDLER_D_REQ_RECHECK_ROLLFORWARD_AND_LIVE_RELOAD_SWITCHES_PRESERVE_PENDING_DATA"
+      ],
+      "rollbackCases": [
+        "HANDLER_D2_A23_SAVE_RELOAD"
+      ],
+      "creditCase": "HANDLER_D2_A23_NORMAL_CREDIT",
       "testIds": [
+        "HANDLER_D2_A23_NORMAL_CREDIT",
+        "HANDLER_D2_A23_SAVE_RELOAD",
+        "HANDLER_D2_ATOMIC_PREWRITE",
+        "HANDLER_D2_AUTOSAVE_ACKLOST_FLAGS",
+        "HANDLER_D2_AUTOSAVE_POST_ACK",
+        "HANDLER_D2_LATE_GENERATION",
+        "HANDLER_D2_LEAVE_PARTIAL",
+        "HANDLER_D2_LEAVE_POST_ACK",
+        "HANDLER_D2_LEAVE_PREWRITE",
+        "HANDLER_D2_LEAVE_UNCERTAIN",
+        "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_PARTIAL_ACK_PRESERVES_UNSAVED_GENERATION_FOR_NEXT_TICK",
+        "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_PREWRITE_REJECTION_DOES_NOT_SUBMIT_OR_CLEAR_DIRTY",
         "HANDLER_D_CREDIT_MISSING_JOURNAL_ACK_BLOCKS_SUCCESS_EVEN_WHEN_GAME_DOMAIN_ACK_EXISTS",
         "HANDLER_D_CREDIT_NATIVE_ERROR_AND_EXCEPTION_KEEP_UNSAFE_SAVE_GATE",
         "HANDLER_D_CREDIT_UNREVIEWED_WRONG_KEY_MULTIPLE_KEYS_AND_PAID_RECEIPT_STAY_TRANSACTIONAL",
         "HANDLER_D_LIFE_SAVE_EXCEPTION_DOES_NOT_STRINGIFY_ERROR_OBJECTS_OR_LEAK_PAYLOADS",
         "HANDLER_D_REQ_AFTER_COMMIT_RESPONSE_EXCEPTION_KEEPS_CONFIRMED_REWARD_AND_RECEIPT",
-        "HANDLER_D_REQ_EXCEPTION_AFTER_COMPLETE_ACK_USES_CONFIRMATION_WITHOUT_EXTRA_IO"
+        "HANDLER_D_REQ_EXCEPTION_AFTER_COMPLETE_ACK_USES_CONFIRMATION_WITHOUT_EXTRA_IO",
+        "HANDLER_D_REQ_NATIVE_EXCEPTION_AFTER_COMMIT_RECONCILES_WITHOUT_SECOND_SUBMISSION",
+        "HANDLER_D_REQ_RECHECK_ROLLFORWARD_AND_LIVE_RELOAD_SWITCHES_PRESERVE_PENDING_DATA"
       ],
-      "reviewStatus": "SOURCE_REVIEWED_EXECUTABLE_EVIDENCE_PARTIAL",
+      "reviewStatus": "HOST_COMMON_CORE_REPRESENTATIVE_PATHS_VERIFIED_NOT_ALL_FEATURES",
       "limitations": [
-        "Host ports only; no Maker/live DB/engine scheduling.",
-        "All missing phases and UNREVIEWED policy fields remain gate failures."
+        "No Maker, SDK timing, live DB, platform session ownership or multi-instance evidence.",
+        "Normal credit comparison is one already-local representative account and PlayerCore-only mutations; whole-release additional credit zero is not inferred.",
+        "Old/current persistence/codec bodies are actual. Unrelated gameplay validators, login hooks and engine services remain the released harness ports; no full thirteen-domain gameplay validation claim.",
+        "Leave fixtures have no active/terminal exploration to settle. Active abandonment, terminal rewards, paid/operator receipts and explicit full-account snapshots retain their separate evidence requirements.",
+        "Partial leave ACK preserves original unacknowledged storage and dirty memory; eventual persistence after MSW removes that entity is not proven."
       ]
     },
     {
@@ -9584,13 +9821,15 @@
         "policy": "Delegates actual captured coordinator context and requested participant/receipt/archive values.",
         "authority": "Runtime UoW/descriptor and existing component ownership; the manifest grants no writes."
       },
-      "physicalKeyPolicy": "Actual Pipeline atomic preparation and native journal adapter; no static manifest write authority.",
-      "storageMode": "ATOMIC_OR_REVIEWED_DEFER_NOOP; SUPPORTED_BRANCH_ONLY",
-      "receiptPolicy": "Preserve existing operation/receipt identity and exact frozen bytes; endpoint-specific unexecuted branches remain unreviewed.",
+      "physicalKeyPolicy": "Runtime collected keys and actual layout remain authority. Normal comparison selects PlayerCore; ordinary dirty Batch acknowledges explicit keys/generations, atomic request includes its existing journal. No new key/schema or write permission is introduced.",
+      "storageMode": "BATCH_DIRTY_OR_EXISTING_ATOMIC_JOURNAL; REPRESENTATIVE_COMMON_ENTRY_PATHS",
+      "receiptPolicy": "Existing account/opaque records are preserved through actual a23/current codecs and normal save/reload. The common atomic request retains its journal. No new reward grant or receipt synthesis is introduced.",
       "stageCases": {
         "native_pending": {
           "caseIds": [
-            "HANDLER_D_CREDIT_NATIVE_ERROR_AND_EXCEPTION_KEEP_UNSAFE_SAVE_GATE"
+            "HANDLER_D_CREDIT_NATIVE_ERROR_AND_EXCEPTION_KEEP_UNSAFE_SAVE_GATE",
+            "HANDLER_D_REQ_NATIVE_EXCEPTION_AFTER_COMMIT_RECONCILES_WITHOUT_SECOND_SUBMISSION",
+            "HANDLER_D_REQ_RECHECK_ROLLFORWARD_AND_LIVE_RELOAD_SWITCHES_PRESERVE_PENDING_DATA"
           ]
         },
         "partial_ack": {
@@ -9605,25 +9844,46 @@
         },
         "response": {
           "caseIds": [
+            "HANDLER_D2_A23_NORMAL_CREDIT",
+            "HANDLER_D2_A23_SAVE_RELOAD",
+            "HANDLER_D2_ATOMIC_PREWRITE",
             "HANDLER_D_REQ_AFTER_COMMIT_RESPONSE_EXCEPTION_KEEPS_CONFIRMED_REWARD_AND_RECEIPT"
+          ]
+        },
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_D2_ATOMIC_PREWRITE"
           ]
         }
       },
-      "flagCases": "UNREVIEWED",
-      "rollbackCases": "UNREVIEWED",
-      "creditCase": "UNREVIEWED",
+      "flagCases": [
+        "HANDLER_D2_A23_NORMAL_CREDIT",
+        "HANDLER_D_REQ_RECHECK_ROLLFORWARD_AND_LIVE_RELOAD_SWITCHES_PRESERVE_PENDING_DATA"
+      ],
+      "rollbackCases": [
+        "HANDLER_D2_A23_SAVE_RELOAD"
+      ],
+      "creditCase": "HANDLER_D2_A23_NORMAL_CREDIT",
       "testIds": [
+        "HANDLER_D2_A23_NORMAL_CREDIT",
+        "HANDLER_D2_A23_SAVE_RELOAD",
+        "HANDLER_D2_ATOMIC_PREWRITE",
         "HANDLER_D_CREDIT_NATIVE_ERROR_AND_EXCEPTION_KEEP_UNSAFE_SAVE_GATE",
         "HANDLER_D_CREDIT_REAL_PAID_SAVE_MODELS_FINAL_RECEIPT_ARGUMENTS_AND_PRESERVES_ATOMIC_CALL",
         "HANDLER_D_CREDIT_UNREVIEWED_WRONG_KEY_MULTIPLE_KEYS_AND_PAID_RECEIPT_STAY_TRANSACTIONAL",
         "HANDLER_D_EQUIPMENT_REFINE_NATIVE_UNCERTAINTY_RECONCILES_EXACT_PAYLOADS_WITHOUT_REROLL",
         "HANDLER_D_REQ_AFTER_COMMIT_RESPONSE_EXCEPTION_KEEPS_CONFIRMED_REWARD_AND_RECEIPT",
-        "HANDLER_D_REQ_EXCEPTION_AFTER_COMPLETE_ACK_USES_CONFIRMATION_WITHOUT_EXTRA_IO"
+        "HANDLER_D_REQ_EXCEPTION_AFTER_COMPLETE_ACK_USES_CONFIRMATION_WITHOUT_EXTRA_IO",
+        "HANDLER_D_REQ_NATIVE_EXCEPTION_AFTER_COMMIT_RECONCILES_WITHOUT_SECOND_SUBMISSION",
+        "HANDLER_D_REQ_RECHECK_ROLLFORWARD_AND_LIVE_RELOAD_SWITCHES_PRESERVE_PENDING_DATA"
       ],
-      "reviewStatus": "SOURCE_REVIEWED_EXECUTABLE_EVIDENCE_PARTIAL",
+      "reviewStatus": "HOST_COMMON_CORE_REPRESENTATIVE_PATHS_VERIFIED_NOT_ALL_FEATURES",
       "limitations": [
-        "Host ports only; no Maker/live DB/engine scheduling.",
-        "All missing phases and UNREVIEWED policy fields remain gate failures."
+        "No Maker, SDK timing, live DB, platform session ownership or multi-instance evidence.",
+        "Normal credit comparison is one already-local representative account and PlayerCore-only mutations; whole-release additional credit zero is not inferred.",
+        "Old/current persistence/codec bodies are actual. Unrelated gameplay validators, login hooks and engine services remain the released harness ports; no full thirteen-domain gameplay validation claim.",
+        "Leave fixtures have no active/terminal exploration to settle. Active abandonment, terminal rewards, paid/operator receipts and explicit full-account snapshots retain their separate evidence requirements.",
+        "Partial leave ACK preserves original unacknowledged storage and dirty memory; eventual persistence after MSW removes that entity is not proven."
       ]
     },
     {
