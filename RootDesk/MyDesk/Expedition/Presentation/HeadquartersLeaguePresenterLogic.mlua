@@ -14,6 +14,11 @@ script HeadquartersLeaguePresenterLogic extends Logic
 			self.RegisteredContexts = {}
 		end
 		self.RegisteredContexts[sessionKey or ""] = context
+		_HeadquartersLeagueRequestLogic:Install({context=context,refresh=function()self:RefreshLeague(sessionKey)end,
+			render=function(result,announce)
+				self:RenderLeague(context,result.league)
+				if announce then context.ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.009")) end
+			end})
 		self:RenderButtons(context, context.GetLatestLeague())
 	end
 
@@ -112,6 +117,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		temp.hqReadScreens = temp.hqReadScreens or {}
 		temp.hqReadIds.GetLeague = requestId
 		temp.hqReadScreens.GetLeague = "HOME"
+		_HeadquartersLeagueRequestLogic:TrackRead(requestId)
 		_GameRequestBridgeLeagueLogic:RequestGetLeague(bridge, requestId)
 	end
 
@@ -283,29 +289,13 @@ script HeadquartersLeaguePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Reconcile a missing recharge acknowledgement by bounded serialized reads, never by charging again.
-		-- The league welcome film's continuation to entry is followed first (no-op unless it is pending).
 		self:UpdateLeagueWelcome(delta)
-		local context = self:GetContext("default")
-		if context == nil or not isvalid(context.ScreenRoot) or not context.ScreenRoot.Enable
-			or context.GetCurrentScreen() ~= "HOME" then return end
-		local temp = context.GetTemp()
-		if (temp.hqMutationIds or {}).RechargeLeagueTicket == nil or temp.leagueRechargePaused then return end
-		temp.leagueRechargeAge = (temp.leagueRechargeAge or 0) + math.max(0, delta)
-		if temp.leagueRechargeAge < _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS then return end
-		temp.leagueRechargeAge = 0
-		temp.leagueRechargeBudget = temp.leagueRechargeBudget or {}
-		if _UIScreenRequestSessionLogic:TakeAutomaticRecoveryRead(temp.leagueRechargeBudget) then
-			self:RefreshLeague("default")
-		else
-			temp.leagueRechargePaused = true
-			context.SetState("ERROR", _PresentationCopyCatalogLogic:Text("ui.skillchoice.request_timeout"))
-			log_warning("DE-LEAGUE TICKET_ACK_TIMEOUT")
-		end
+		_HeadquartersLeagueRequestLogic:Update()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RechargeTicket(string sessionKey)
+		if _HeadquartersLeagueRequestLogic:HasPending() then return end
 		-- Explains recharge limits on click; otherwise asks for confirmation in the purchase popup first.
 		local context = self:GetContext(sessionKey)
 		if context == nil then
@@ -343,6 +333,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SubmitTicketRecharge(string sessionKey)
+		if _HeadquartersLeagueRequestLogic:HasPending() then return end
 		-- Sends the confirmed recharge; the latest snapshot is re-checked and only one request may be pending.
 		local context = self:GetContext(sessionKey)
 		if context == nil then
@@ -366,6 +357,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		temp.leagueRechargeBudget = {}
 		temp.hqMutationIds.RechargeLeagueTicket = requestId
 		temp.hqMutationScreens.RechargeLeagueTicket = "HOME"
+		_HeadquartersLeagueRequestLogic:TrackPurchase(requestId)
 		_GameRequestBridgeLeagueLogic:RequestRechargeLeagueTicket(bridge, requestId)
 	end
 
@@ -746,14 +738,6 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		local context = self:GetContext(sessionKey)
 		if context == nil or result == nil then
 			return
-		end
-		if operation == "GetLeague" and type(result.league) == "table" then
-			local temp = context.GetTemp()
-			if (temp.hqMutationIds or {}).RechargeLeagueTicket ~= nil and (temp.leagueRechargeBudget or {}).automaticRecoveryReads ~= nil then
-				temp.hqMutationIds.RechargeLeagueTicket = nil
-				temp.leagueRechargeBudget = nil
-				context.SetState("CONTENT", "")
-			end
 		end
 		self:RenderLeague(context, result.league)
 		if operation == "RechargeLeagueTicket" then

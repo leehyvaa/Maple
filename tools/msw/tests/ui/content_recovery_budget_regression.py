@@ -171,7 +171,7 @@ class ContentRecoveryBudgetRegression(unittest.TestCase):
             assert(reads==2 and not v.Active and routes==1)
         ''')
 
-    def test_league_recharge_lost_ack_has_bounded_reads_and_authoritative_unlock(self):
+    def test_league_snapshot_without_original_proof_never_unlocks_recharge(self):
         self.lua.execute('''
             local v=_HeadquartersLeaguePresenterLogic;v.RegisteredContexts={}
             local temp={hqMutationIds={RechargeLeagueTicket='original'}}
@@ -181,9 +181,9 @@ class ContentRecoveryBudgetRegression(unittest.TestCase):
                 SetState=function(_,message)leagueMessage=message end}
             _GameRequestBridgeLeagueLogic={RequestGetLeague=function()reads=reads+1 end}
             v.RenderLeague=function()end;v:Install('default',ctx);repeatTick(v)
-            assert(reads==2 and temp.hqMutationIds.RechargeLeagueTicket=='original' and temp.leagueRechargePaused)
+            assert(reads==0 and temp.hqMutationIds.RechargeLeagueTicket=='original')
             v:RenderLeagueResult('default','GetLeague',{league={}})
-            assert(temp.hqMutationIds.RechargeLeagueTicket==nil and leagueMessage=='')
+            assert(temp.hqMutationIds.RechargeLeagueTicket=='original')
         ''')
 
     def test_growth_incomplete_success_cannot_become_empty_roster_completion(self):

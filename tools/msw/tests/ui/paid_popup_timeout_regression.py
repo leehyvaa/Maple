@@ -13,6 +13,7 @@ class PaidPopupTimeoutRegression(unittest.TestCase):
         self.h = create_harness()
         self.h.load_class('ExpeditionProfileUILogic')
         self.h.load_class('HeadquartersEnergyPurchaseUILogic')
+        self.h.load_class('UIRequestWaitLogic')
         for cls, name in [('ExpeditionProfileUILogic', 'OnProfileRequestResult'),
                           ('HeadquartersEnergyPurchaseUILogic', 'OnPurchaseResult')]:
             p = next((ROOT / 'RootDesk/MyDesk').rglob(cls + '.mlua'))
@@ -45,7 +46,7 @@ class PaidPopupTimeoutRegression(unittest.TestCase):
             e.ConfirmButton={Enable=true,Entity={}};e.CancelButton={Enable=true,Entity={}};e.StatusText={Text=''}
             e.MinusButton={};e.PlusButton={};e.Bundles=2;e.BundleAmount=10;e.CrystalCost=5
             e.EnergyCurrent=10;e.HoldMax=100;e.Crystals=100;e.PurchaseMaxBundles=10
-            function tick(ui,seconds)if ui.OnUpdate then ui:OnUpdate(seconds)end end
+            function tick(ui,seconds)_UIRequestWaitLogic:Advance(seconds);if ui.OnUpdate then ui:OnUpdate(seconds)end end
             function profileReply(id,ok,payload)
                 p:OnProfileRequestResult({Topic='REQUEST_RESULT',Action='SetExpeditionProfile',
                     PayloadJson={clientActionId=id,ok=ok,code='FAIL',payloadJson=payload}})
@@ -103,20 +104,20 @@ class PaidPopupTimeoutRegression(unittest.TestCase):
             assert(navigations==2)
         ''')
 
-    def test_energy_lost_reply_rechecks_captured_quantity_even_after_popup_reset(self):
+    def test_energy_lost_reply_preserves_captured_quantity_without_manual_replay(self):
         self.lua.execute('''
             e:Confirm();local id=calls[1].id;e:ResetSession();e:Open();tick(e,11)
-            assert(e.ConfirmButton.Enable,'energy remains permanently disabled')
-            e.Bundles=1;e:Confirm();assert(#calls==2 and calls[2].id==id and calls[2].n==2)
+            assert(not e.PopupRoot.Enable and e.PendingActionId==id)
+            e.Bundles=1;e:Confirm();assert(#calls==1 and e._T.energyRequest.bundles==2)
             for i=1,100 do tick(e,11)end
-            assert(#calls==2,'timeout automatically purchased again')
+            assert(#calls==1,'timeout automatically purchased again')
         ''')
 
     def test_energy_invalid_success_and_foreign_reply_preserve_pending(self):
         self.lua.execute('''
             e:Confirm();local id=calls[1].id;energyReply('foreign',true,{})
             assert(e.PendingActionId==id);energyReply(id,true,nil)
-            assert(e.PendingActionId==id);e:Confirm();assert(calls[2].id==id)
+            assert(e.PendingActionId==id);e:Confirm();assert(#calls==1)
         ''')
 
     def test_energy_late_result_does_not_dismiss_league_confirmation(self):

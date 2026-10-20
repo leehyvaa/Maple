@@ -196,6 +196,7 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 		self.LeagueTicket = nil
 		self.Bundles = self._T.energyRequest ~= nil and self._T.energyRequest.bundles or 1
 		self.StatusKey = self.PendingActionId ~= "" and "SUBMITTING" or ""
+		if self._T.energyRequest~=nil and self._T.energyRequest.nonblocking then return end
 		-- Fill the content while still hidden so the popup appears with its final texts and mode set.
 		self:Render()
 		self.PopupRoot.Enable = true
@@ -211,6 +212,7 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 			log_warning("DE-UI LEAGUE_TICKET_PURCHASE_OPEN_UNAVAILABLE")
 			return
 		end
+		if self._T.energyRequest~=nil then self._T.energyRequest.nonblocking=true end
 		self.Mode = "LEAGUE_TICKET"
 		self.LeagueTicket = ticket
 		self.StatusKey = ""
@@ -239,6 +241,7 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 		-- Hiding is safe while a request is in flight; its result still repaints the HUD.
 		if not isvalid(self.PopupRoot) or not self.PopupRoot.Enable then return end
 		self.PopupRoot.Enable = false
+		if self._T.energyRequest~=nil then self._T.energyRequest.nonblocking=true end
 		log("DE-UI ENERGY_PURCHASE_CLOSE reason=" .. tostring(reason))
 	end
 
@@ -281,7 +284,6 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 			return
 		end
 		if self.PendingActionId ~= "" then
-			if self._T.energyRequest ~= nil and self._T.energyRequest.retryReady then self:DispatchEnergyRequest() end
 			return
 		end
 		if self:RoomBundles() <= 0 then self.StatusKey = "FULL" self:Render() return end
@@ -293,34 +295,103 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 			return
 		end
 		self.PendingActionId = "energy-purchase-" .. _UtilLogic:NewGuid()
-		self._T.energyRequest = { bundles = self.Bundles }
+		self._T.energySequence=(self._T.energySequence or 0)+1
+		self._T.energyRequest = {bundles=self.Bundles,requestId=self.PendingActionId,sequence=self._T.energySequence}
 		self:DispatchEnergyRequest()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void DispatchEnergyRequest()
-		-- Reuses the original receipt ID and quantity, including after the popup was dismissed.
-		local pending = self._T.energyRequest
-		local player = _UserService.LocalPlayer
-		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
-		if pending == nil or bridge == nil or self.PendingActionId == "" then return end
-		pending.remaining = _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS
-		pending.retryReady = false
-		self.StatusKey = "SUBMITTING"
+		local pending=self._T.energyRequest
+		local player=_UserService.LocalPlayer
+		local bridge=isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if pending==nil or pending.sent or bridge==nil or self.PendingActionId=="" then return end
+		pending.sent=true
+		self.StatusKey="SUBMITTING"
 		self:Render()
-		_GameRequestBridgeSessionLogic:RequestPurchaseEnergy(bridge, pending.bundles, self.PendingActionId)
+		_UIRequestWaitLogic:Track(pending,"PurchaseEnergy",pending.requestId,{
+			visual=function() if self:IsOpen() and not self:IsLeagueMode() then self:Close("PENDING") end end,
+			expired=function() self.StatusKey=""; self:RecoverEnergy() end})
+		_GameRequestBridgeSessionLogic:RequestPurchaseEnergy(bridge,pending.bundles,pending.requestId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Expiry enables an explicit receipt recheck; it never purchases automatically.
-		local pending = self._T.energyRequest
-		if pending == nil or pending.retryReady then return end
-		pending.remaining = (pending.remaining or 0) - math.max(0, delta)
-		if pending.remaining > 0 then return end
-		pending.retryReady = true
-		if self:IsOpen() and not self:IsLeagueMode() then self.StatusKey = "RETRY" self:Render() end
-		log_warning("DE-UI ENERGY_PURCHASE_RECHECK_READY")
+		local pending=self._T.energyRequest or self._T.energyRefresh
+		if pending~=nil and (pending.nonblocking or pending.confirmed) then self:RecoverEnergy() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RecoverEnergy()
+		local pending=self._T.energyRequest or self._T.energyRefresh
+		if pending==nil or pending.sequence~=self._T.energySequence then return end
+		if not pending.confirmed and (pending.proofId~=nil or (pending.waitReads or 0)>=1) then return end
+		if pending.confirmed and pending.hudReadId~=nil then return end
+		_UIRequestWaitLogic:DeferRead(pending,{current=function()
+			return pending.sequence==self._T.energySequence and (self._T.energyRequest==pending or self._T.energyRefresh==pending)
+		end,read=function()
+			local player=_UserService.LocalPlayer
+			local bridge=isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+			if bridge==nil then return end
+			if pending.confirmed then
+				pending.hudReadId="energy-hud-".._UtilLogic:NewGuid()
+				_GameRequestBridgeSessionLogic:RequestScreenData(bridge,"RESOURCE_HUD",pending.hudReadId)
+			else
+				pending.proofId="energy-proof-".._UtilLogic:NewGuid()
+				_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge,"PurchaseEnergy",pending.requestId,pending.proofId)
+			end
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishEnergy(string requestId)
+		local pending=self._T.energyRequest
+		if pending==nil or pending.requestId~=requestId then return end
+		_UIRequestWaitLogic:Resolve(pending,requestId)
+		self.PendingActionId=""; self._T.energyRequest=nil; self.StatusKey=""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfirmEnergy(string requestId)
+		local pending=self._T.energyRequest
+		if pending==nil or pending.requestId~=requestId then return end
+		pending.confirmed=true
+		self:FinishEnergy(requestId)
+		self._T.energyRefresh=pending
+		self:RecoverEnergy()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnEnergyObserved(PersistenceObservedResultEvent event)
+		local pending=self._T.energyRequest
+		if pending==nil or event.Operation~="PurchaseEnergy" or pending.requestId~=event.RequestId
+			or pending.proofId~=event.QueryId or not event.Known then return end
+		if event.Ok then self:ConfirmEnergy(event.RequestId) else self:FinishEnergy(event.RequestId) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnEnergyWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		if event.StorageOperation~="ENERGY_PURCHASE" or
+			(event.RequestOperation~="RequestPurchaseEnergy" and event.RequestOperation~="PurchaseEnergy") then return end
+		self:ConfirmEnergy(event.RequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnEnergyRecoveryHud(UIPresentationEvent event)
+		local pending=self._T.energyRefresh
+		if event.Action~="GetResourceHud" or pending==nil or pending.sequence~=self._T.energySequence then return end
+		local envelope=_UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,event.Action,event.PayloadJson,"REQUEST_RESULT")
+		if envelope==nil or tostring(envelope.clientActionId or "")~=pending.hudReadId or not envelope.ok then return end
+		local result=_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,"GetResourceHud")
+		local hud=type(result)=="table" and (result.hud or result) or nil
+		if type(hud)~="table" or type(hud.energy)~="table" or type(hud.wallet)~="table" then return end
+		self._T.energyRefresh=nil
+		self:ApplyRule(hud.energyPurchase)
+		local context=self:GetContext("default")
+		if context~=nil then context.ApplyResourceHud(hud.gold,hud.energy,hud.wallet) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -350,18 +421,29 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 			event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or self.PendingActionId == "" then return end
 		if tostring(envelope.clientActionId or "") ~= self.PendingActionId then return end
+		local pending=self._T.energyRequest
+		if pending==nil then return end
+		local uncertain={SAVE_FAILED=true,ATOMIC_COMMIT_UNCERTAIN=true,PERSISTENCE_DOMAIN_UNAVAILABLE=true,
+			ENERGY_PURCHASE_SAVE_FAILED=true,ENERGY_PURCHASE_SAVE_UNAVAILABLE=true,REQUEST_EXCEPTION=true,WRITE_UNCONFIRMED=true}
+		if envelope.ok~=true and uncertain[envelope.code or ""] then
+			pending.nonblocking=true; self:Close("PENDING"); self:RecoverEnergy(); return
+		end
+		if pending.nonblocking then
+			if envelope.ok==true then self:ConfirmEnergy(pending.requestId)
+			else self:FinishEnergy(pending.requestId) end
+			return
+		end
 		local result = nil
 		if (envelope.payloadJson or "") ~= "" then
 			result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "PurchaseEnergy")
 		end
 		if envelope.ok == true and type(result) ~= "table" then
-			if self._T.energyRequest ~= nil then self._T.energyRequest.retryReady = true end
+			pending.nonblocking=true; self:RecoverEnergy()
 			if not self:IsLeagueMode() then self.StatusKey = "RETRY" self:Render() end
 			log_warning("DE-UI ENERGY_PURCHASE_RESPONSE_INVALID")
 			return
 		end
-		self.PendingActionId = ""
-		self._T.energyRequest = nil
+		self:FinishEnergy(pending.requestId)
 		local hud = result ~= nil and result.hud or nil
 		if type(hud) == "table" then
 			self:ApplyRule(hud.energyPurchase)
@@ -471,11 +553,10 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 		self:SetButtonLabel(self.ConfirmButton, copy:Text("ui.headquarters.energy_purchase.confirm"))
 		self:SetButtonLabel(self.CancelButton, copy:Text("ui.headquarters.energy_purchase.cancel"))
 		local idle = self.PendingActionId == ""
-		local retry = not idle and self._T.energyRequest ~= nil and self._T.energyRequest.retryReady == true
 		local maximum = self:MaxBundles()
 		if isvalid(self.MinusButton) then self.MinusButton.Enable = idle and self.Bundles > 1 end
 		if isvalid(self.PlusButton) then self.PlusButton.Enable = idle and self.Bundles < maximum end
-		if isvalid(self.ConfirmButton) then self.ConfirmButton.Enable = retry or (idle and maximum >= self.Bundles) end
+		if isvalid(self.ConfirmButton) then self.ConfirmButton.Enable = idle and maximum >= self.Bundles end
 		if isvalid(self.CancelButton) then self.CancelButton.Enable = true end
 	end
 
@@ -511,7 +592,7 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 			return self:Fill(copy:Text("ui.headquarters.energy_purchase.full"), tostring(self.HoldMax), "")
 		elseif key == "CRYSTAL_LOW" then
 			return copy:Text("ui.headquarters.energy_purchase.crystal_low")
-		elseif key == "RETRY" or (self.PendingActionId ~= "" and self._T.energyRequest ~= nil and self._T.energyRequest.retryReady) then
+		elseif key == "RETRY" then
 			return copy:Text("ui.skillchoice.request_timeout")
 		elseif key == "SUBMITTING" then
 			return copy:Text("ui.headquarters.energy_purchase.submitting")

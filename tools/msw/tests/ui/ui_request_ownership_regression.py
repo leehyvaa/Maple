@@ -457,7 +457,7 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             _UIScreenStateLogic = {
                 Navigate = function(self,action,payload) _test_navigation_calls=_test_navigation_calls+1 end
             }
-            _HeadquartersLeaguePresenterLogic.RenderLeagueResult = function()
+            _HeadquartersLeaguePresenterLogic.RenderLeague = function()
                 _test_render_calls=_test_render_calls+1
                 _UIScreenStateLogic:Navigate('OPEN_EXPEDITION_PROFILE','')
             end
