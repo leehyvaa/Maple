@@ -410,6 +410,24 @@ List의 사용자 증가분은 별도 **2/분**이다. Get 절감을 Set 절감�
 
 이 비교는 고정된 공개 합성 계정/단일 상품의 정상 추가0 근거다. 엔진·시간·GUID·JSON은 호스트 포트이고 collection의 다른 도메인 검증은 header 포트다. cold bootstrap의 Resources 전체 validator는 각 버전 실제 코드로 실행하지만, 모든 도메인 validator·다른 SKU/유료 플랫폼 결제·현재 표본 밖4KB 경계·전체 사용자 자료·Maker 과금/C11을 포괄하지 않는다. 원시 수치만 시스템 임시 `reviews/shop-release-credit.json`에 보관하며 테스트 실행 시 `DE_SHOP_COMPAT_REPORT`로 같은 형식의 보고서를 남길 수 있다. 제품 저장 키·형식·상품/보상 데이터 변경은 없다.
 
+### 공통 저장 진입점의 a23 비용·왕복 비교 — 호스트 모델
+
+[persistence_common_entry_regression.py](../../tools/msw/tests/resilience/persistence_common_entry_regression.py) **15개 PASS / 60.076초**와 기존 요청 예외 회귀 4개 **PASS / 8.905초**를 확인했다. 승인된 기존 로컬 사본 하나에서 실제 a23·후보의 자동 저장 타이머→PDB→coordinator→writer, `RunAccountOperation`의 원자 저장, `OnUserLeave`→`FlushOnLeave`를 실행했다. 같은 `PlayerCore.dataVersion` 변경을 적용했으며 후보의 복원력 플래그를 cold load 전부터 OFF 또는 ON으로 공급한 두 경우 모두 아래 native 포트 관찰값이 a23과 같았다. 초기 로드·사본 준비는 표의 비용 밖이다.
+
+| 정상 업무 | native 호출 | 요청한 키 / 값 합계 | Set 모델 a23 → 후보 |
+|---|---|---:|---:|
+| clean 자동 저장·변경 없는 요청 | 0 | 0 / 0 B | 0 → 0 |
+| dirty 자동 저장 | BatchSet 1 | 1 / 592 B | 1 → 1 |
+| 계정 요청 안의 원자 저장 | TransactSetByInfo 1 | 2 / 927 B, 기존 저널 포함 | 4 → 4 |
+| 실제 UserLeave 저장 | BatchSet 1 | 1 / 592 B | 1 → 1 |
+| 위 세 저장 합계 | **3** | **4개 키 요청 / 2,111 B** | **6 → 6**, Get 0 → 0 |
+
+각 키의 4,000 B 계층과 Transact 2배를 각각 계산했다. 이 대표 경로의 추가 비용은 0이며 **현재 호출 수만 보고 추가 0으로 판정한 것이 아니다.** 새 저장→a23 로드·저장→현재 재로드에서 다른 물리 기록과 저널을 보존했고, 별도 Lua VM의 JSON 객체 순서는 논리 동등성으로 비교했다. 미확정 거래의 frozen 문자열을 재작성해도 된다는 뜻은 아니다.
+
+장애 주입에서는 ACK 유실 후 재확인을 OFF로 두면 원본과 차단을 유지하고, ON으로 전환하면 **BatchGet 1 / Get 모델 1 추가**, **복구 재쓰기 0**으로 확인했다. 이때 별도로 변경한 RunHistory의 정상 flush 1회는 복구 추가 비용에서 제외하고 원래 dirty 진행이 유지되는지도 검사했다. 확정 ACK 뒤 후처리 예외는 **추가 Get/Set 0**으로 재개했다. 퇴장 partial ACK는 **2개 키 요청의 BatchSet 1 / Set 모델 2**만 실행하고 미확인 키의 기존 저장값과 dirty 세대를 유지했다. MSW가 해당 Entity를 제거한 뒤 미저장 변경까지 결국 저장된다고 주장하지 않는다. 저장 직전 거절은 I/O 0, 이미 확정된 퇴장 저장의 후처리 예외는 cold reload에서 읽혔으며 늦은 타이머가 종료 중인 계정에 추가 I/O를 만들지 않았다.
+
+실제 a23/current 저장·코덱 본문과 Resources/RunHistory 검증을 사용했지만, 다른 도메인의 gameplay validator·login hook·엔진 서비스는 기존 롤백 fixture의 포트다. ACTIVE 포기·terminal 보상 정산·결제/운영 영수증·전체 계정 snapshot·다른 크기의 계정·시장 주기 비용은 이 비교에 포함하지 않았다. **전체 `B_NORMAL_CREDIT_ZERO`, Maker P7, SDK 청구·타이밍은 미검증**이며 시장 예산 예외를 승인한 근거도 아니다. `DE_RELEASED_SNAPSHOT`이 없으면 사본 관련 시험은 SKIP/NOT_RUN이다. 값 없는 계측 근거는 프로젝트 밖 `de-resilience-design-e0jilyt4/reviews/common-entry-{normal-credit,fault-credit}.json` 및 `common-entry-final-test.log`에 보관했다. 제품 변경은 없다.
+
 ### 역사적 자료: 09-25 마지막 고정 BOSS 표본의 Set 구성
 
 | 구간 | Set | 전체 65에서 비중 |
