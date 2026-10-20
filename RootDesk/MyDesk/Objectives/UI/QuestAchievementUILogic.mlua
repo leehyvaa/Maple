@@ -83,13 +83,20 @@ script QuestAchievementUILogic extends Logic
 		-- Called only by the registered OPEN_OBJECTIVES screen route.
 		self.Kind = kind == "ACHIEVEMENT" and "ACHIEVEMENT" or "QUEST"
 		self.ScreenRoot.Enable = true
-		self.PendingRequestId, self.PendingClaimId = "", ""
+		self.PendingRequestId = ""
+		self.PendingClaimId = self._T.objectiveClaim~=nil and self._T.objectiveClaim.id or ""
 		self.ChoiceIndexes = {}
 		_UIScreenRequestSessionLogic:Close(self.RequestSession)
 		self.RequestSession = _UIScreenRequestSessionLogic:Begin()
-		self.Rows = {}
+		self.Rows = self.Rows or {}
 		self:FilterRows(true)
-		self:Refresh()
+		self._T.objectivePostProofRead=nil
+		local pending=self._T.objectiveClaim or self._T.objectiveRecovery
+		if pending~=nil then
+			pending.readOwner={active=true,waitReads=(pending.readOwner or {}).waitReads or 0}
+			if self._T.objectiveClaim~=nil then self.RequestSession.recovering=true end
+			self:RecoverObjectiveClaim()
+		else self:Refresh() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -122,8 +129,19 @@ script QuestAchievementUILogic extends Logic
 		-- Refresh an open screen across daily reset; never poll storage per frame.
 		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then return end
 		self.RefreshElapsed += delta
+		local claim=self._T.objectiveClaim
+		if claim~=nil and (claim.nonblocking or (claim.session or {}).nonblocking or (claim.session or {}).recovering) then
+			self.StatusText.Text=""
+			self:RecoverObjectiveClaim()
+			return
+		end
+		if self._T.objectiveRecovery~=nil then self:RecoverObjectiveClaim(); return end
+		if self._T.objectivePostProofRead and self.RequestSession~=nil and self.RequestSession.recovering then
+			self.PendingRequestId=""; self.StatusText.Text=""; return
+		end
 		if _UIScreenRequestSessionLogic:AdvanceTimeout(self.RequestSession, delta) then
-			self.PendingRequestId, self.PendingClaimId = "", ""
+			self.PendingRequestId = ""
+			self.PendingClaimId = self._T.objectiveClaim~=nil and self._T.objectiveClaim.id or ""
 			self.StatusText.Text = self:Copy("retry")
 			self:FilterRows(false)
 		end
@@ -442,6 +460,7 @@ script QuestAchievementUILogic extends Logic
 		local selected = self:CurrentChoice(row)
 		local action = selected ~= nil and "ClaimObjectiveChoice" or "ClaimObjective"
 		if not _UIScreenRequestSessionLogic:Track(self.RequestSession, action, self.PendingClaimId) then self.PendingClaimId = "" return end
+		self:BeginObjectiveClaim(action)
 		self.RequestElapsed = 0
 		self:FilterRows(false)
 		if selected ~= nil then
@@ -468,6 +487,7 @@ script QuestAchievementUILogic extends Logic
 			end
 		end
 		if not _UIScreenRequestSessionLogic:Track(self.RequestSession, "ClaimAllObjectives", self.PendingClaimId) then self.PendingClaimId = "" return end
+		self:BeginObjectiveClaim("ClaimAllObjectives")
 		self.RequestElapsed = 0
 		self:FilterRows(false)
 		_GameRequestBridgeFeatureLogic:RequestClaimAllObjectives(bridge, self.Kind, self.PendingClaimId)
@@ -477,8 +497,11 @@ script QuestAchievementUILogic extends Logic
 	method void ResetSession()
 		-- Invalidate pending responses after the popup loses ownership.
 		_UIScreenRequestSessionLogic:Close(self.RequestSession)
+		local pending=self._T.objectiveClaim or self._T.objectiveRecovery
+		if pending~=nil then pending.nonblocking=true; _UIRequestWaitLogic:Close(pending.readOwner) end
 		self.ScreenRoot.Enable = false
-		self.PendingRequestId, self.PendingClaimId = "", ""
+		self.PendingRequestId = ""
+		self.PendingClaimId = self._T.objectiveClaim~=nil and self._T.objectiveClaim.id or ""
 		self.PendingClaimObjectiveId = ""
 		self.PendingClaimRewards, self.PendingRewardDiff = nil, nil
 	end
@@ -506,11 +529,13 @@ script QuestAchievementUILogic extends Logic
 	@EventSender("LocalPlayer")
 	handler OnRequestResult(UIPresentationEvent event)
 		-- Ignore responses from older popup sessions and refresh after any claim outcome.
-		if event.Topic ~= "REQUEST_RESULT" or not self.ScreenRoot.Enable then return end
+		if event.Topic ~= "REQUEST_RESULT" then return end
 		if event.Action ~= "GetObjectives" and event.Action ~= "ClaimObjective"
 			and event.Action ~= "ClaimObjectiveChoice" and event.Action ~= "ClaimAllObjectives" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil then return end
+		if event.Action~="GetObjectives" and not self:AcceptObjectiveClaim(event.Action,envelope) then return end
+		if event.Action=="GetObjectives" and not self.ScreenRoot.Enable then return end
 		local expected = event.Action == "GetObjectives" and self.PendingRequestId or self.PendingClaimId
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 		local responseId = type(payload) == "table" and payload.requestId or envelope.clientActionId
@@ -530,6 +555,7 @@ script QuestAchievementUILogic extends Logic
 					self:ShowAcquired(diff, changed)
 				end
 				self.Rows = payload.objectives
+				self._T.objectivePostProofRead=nil
 				_UIScreenRequestSessionLogic:ConfirmRecovery(self.RequestSession)
 				self.StatusText.Text = self:Copy("reset_hint")
 			else
@@ -538,6 +564,8 @@ script QuestAchievementUILogic extends Logic
 			end
 			self:FilterRows(false)
 		else
+			if self._T.objectiveClaim~=nil then _UIRequestWaitLogic:Resolve(self._T.objectiveClaim.session,self.PendingClaimId) end
+			self._T.objectiveClaim=nil
 			self.PendingClaimId = ""
 			local claimedObjectiveId = self.PendingClaimObjectiveId
 			self.PendingClaimObjectiveId = ""
@@ -556,6 +584,87 @@ script QuestAchievementUILogic extends Logic
 			end
 			self:Refresh()
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginObjectiveClaim(string operation)
+		self._T.objectiveClaim={id=self.PendingClaimId,operation=operation,session=self.RequestSession,
+			objectiveId=self.PendingClaimObjectiveId,readOwner={active=true}}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RecoverObjectiveClaim()
+		local pending=self._T.objectiveClaim or self._T.objectiveRecovery
+		if pending==nil or not self.ScreenRoot.Enable or pending.readOwner.active==false then return end
+		if pending.confirmed and pending.refreshed then return end
+		if not pending.confirmed and (pending.proofId~=nil or (pending.readOwner.waitReads or 0)>=1) then return end
+		_UIRequestWaitLogic:DeferRead(pending.readOwner,{current=function()
+			return self.ScreenRoot.Enable and (self._T.objectiveClaim==pending or self._T.objectiveRecovery==pending)
+		end,read=function()
+			local bridge=self:GetBridge()
+			if bridge==nil then return end
+			if pending.confirmed then
+				pending.refreshed=true; self._T.objectiveRecovery=nil
+				self._T.objectivePostProofRead=true
+				self:Refresh()
+			else
+				pending.proofId="objective-proof-".._UtilLogic:NewGuid()
+				_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge,pending.operation,pending.id,pending.proofId)
+			end
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean AcceptObjectiveClaim(string operation, table envelope)
+		local pending=self._T.objectiveClaim
+		if pending==nil or pending.operation~=operation or tostring(envelope.clientActionId or "")~=pending.id then return false end
+		local unknown={SAVE_FAILED=true,ATOMIC_COMMIT_UNCERTAIN=true,PERSISTENCE_DOMAIN_UNAVAILABLE=true,
+			REQUEST_EXCEPTION=true,WRITE_UNCONFIRMED=true}
+		if not envelope.ok and unknown[envelope.code or ""] then
+			pending.nonblocking=true; self:RecoverObjectiveClaim(); return false
+		end
+		if pending.nonblocking or pending.session~=self.RequestSession or (pending.session or {}).nonblocking or not self.ScreenRoot.Enable then
+			self:CompleteObjectiveClaim(pending.id,envelope.ok==true)
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CompleteObjectiveClaim(string requestId, boolean success)
+		local pending=self._T.objectiveClaim
+		if pending==nil or pending.id~=requestId then return end
+		_UIRequestWaitLogic:Resolve(pending.session,pending.id)
+		self._T.objectiveClaim=nil; pending.confirmed=true; self._T.objectiveRecovery=pending
+		self.PendingClaimId=""; self.PendingClaimObjectiveId=""
+		self.PendingClaimRewards=nil; self.PendingRewardDiff=nil
+		_UIScreenRequestSessionLogic:Close(self.RequestSession)
+		self.RequestSession=_UIScreenRequestSessionLogic:Begin()
+		if not self.ScreenRoot.Enable then self.RequestSession.active=false end
+		if success and pending.objectiveId~="" and self.ScreenRoot.Enable then
+			_UIPresentationEventBusLogic:Publish("TUTORIAL","SIGNAL","OBJECTIVE_CLAIMED:"..pending.objectiveId)
+		end
+		self:RecoverObjectiveClaim()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnObjectiveObserved(PersistenceObservedResultEvent event)
+		local pending=self._T.objectiveClaim
+		if pending==nil or pending.id~=event.RequestId or pending.operation~=event.Operation
+			or pending.proofId~=event.QueryId or not event.Known then return end
+		self:CompleteObjectiveClaim(event.RequestId,event.Ok)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnObjectiveWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		local pending=self._T.objectiveClaim
+		if pending==nil or pending.id~=event.RequestId then return end
+		local reason=pending.operation=="ClaimAllObjectives" and "OBJECTIVE_CLAIM_ALL" or "OBJECTIVE_CLAIM"
+		if event.StorageOperation~=reason or
+			(event.RequestOperation~="Request"..pending.operation and event.RequestOperation~=pending.operation) then return end
+		self:CompleteObjectiveClaim(event.RequestId,true)
 	end
 
 	@ExecSpace("ClientOnly")
