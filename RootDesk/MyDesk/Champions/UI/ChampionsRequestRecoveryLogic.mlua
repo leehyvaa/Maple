@@ -106,7 +106,35 @@ script ChampionsRequestRecoveryLogic extends Logic
 		if self.Intent~=owner then return end
 		_UIRequestWaitLogic:Resolve(owner,owner.id);_UIRequestWaitLogic:Close(owner.observer);self.Intent=nil
 		self.Context.ClearMutation(owner.operation,owner.id)
-		if self:Current(owner) then self.Context.Render() end
+		if self:Current(owner) then
+			local rendered=pcall(self.Context.Render)
+			if not rendered then log_warning("DE-UI CHAMPIONS_FINISH_RENDER_FAILED") end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table DecodeResult(string operation, table envelope)
+		-- A projection decoder failure is unreadable display data, never shared-command failure proof.
+		if not envelope.ok then return nil end
+		local decoded,result=pcall(function() return _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,operation) end)
+		if not decoded then log_warning("DE-UI CHAMPIONS_RESULT_DECODE_FAILED");return nil end
+		return type(result)=="table" and result or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyView(string operation, table result, table owner)
+		-- Complete the economic observation before rendering; failed display consumes only its remaining read budget.
+		local applied=pcall(function() self.Context.Apply(operation,result) end)
+		if applied then return end
+		log_warning("DE-UI CHAMPIONS_RESULT_DISPLAY_FAILED")
+		if not self:Current(owner) then return end
+		self.ViewUnavailable=true
+		pcall(function() self.Context.State("CONTENT","") end)
+		if self.Intent~=nil or self.ReadOwner~=nil then return end
+		local spent=owner.observer~=nil and owner.observer.waitReads or owner.waitReads or 0
+		local pending={id=owner.readId or owner.id,visit=owner.visit,active=true,waitReads=spent,background=true}
+		self.ReadOwner=pending
+		self:RetryRead(pending)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -116,10 +144,10 @@ script ChampionsRequestRecoveryLogic extends Logic
 		local owner=self.Intent
 		if operation=="ObserveSeason" and owner~=nil and owner.readId==envelope.clientActionId then
 			local current=self:Current(owner)
-			local result=envelope.ok and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,operation) or nil
+			local result=self:DecodeResult(operation,envelope)
 			self:Finish(owner)
 			if current and type(result)=="table" and type(result.season)=="table" then
-				self.ViewUnavailable=false;self.Context.Apply("ObserveSeason",result)
+				self.ViewUnavailable=false;self:ApplyView("ObserveSeason",result,owner)
 			elseif current then
 				self.ViewUnavailable=true
 				self.ReadOwner={id=owner.readId,visit=owner.visit,active=true,waitReads=2,background=true}
@@ -129,11 +157,11 @@ script ChampionsRequestRecoveryLogic extends Logic
 		end
 		if operation=="GetSeason" or operation=="ObserveSeason" then self:ApplyRead(envelope);return end
 		if owner==nil or owner.operation~=operation or owner.id~=envelope.clientActionId then return end
-		local result=envelope.ok and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,operation) or nil
+		local result=self:DecodeResult(operation,envelope)
 		if envelope.ok and type(result)=="table" and type(result.season)=="table" then
 			local current=self:Current(owner);local fast=not owner.background
 			self:Finish(owner)
-			if current then self.Context.Apply(fast and operation or "ObserveSeason",result) end
+			if current then self:ApplyView(fast and operation or "ObserveSeason",result,owner) end
 			return
 		end
 		local code=tostring(envelope.code or "")
@@ -150,11 +178,11 @@ script ChampionsRequestRecoveryLogic extends Logic
 		-- Any authoritative season projection updates display only; it does not prove a mutation outcome.
 		local owner=self.ReadOwner
 		if owner==nil or owner.id~=envelope.clientActionId or not self:Current(owner) then return end
-		local result=envelope.ok and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,"GetSeason") or nil
+		local result=self:DecodeResult("GetSeason",envelope)
 		if type(result)~="table" or type(result.season)~="table" then self:Release(owner);self:RetryRead(owner);return end
 		_UIRequestWaitLogic:Resolve(owner,owner.id);_UIRequestWaitLogic:CancelRead(owner);self.ReadOwner=nil
 		self.ViewUnavailable=false
-		if self.Intent==nil then self.Context.Apply(owner.background and "ObserveSeason" or "GetSeason",result) end
+		if self.Intent==nil then self:ApplyView(owner.background and "ObserveSeason" or "GetSeason",result,owner) end
 	end
 
 	@ExecSpace("ClientOnly")

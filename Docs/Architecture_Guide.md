@@ -603,6 +603,8 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 
 응답 복구는 `ChampionsRequestRecoveryLogic`과 `HeadquartersUILogic`의 명령 시작·조회 콜백이 소유한다. 프레젠터는 컨텍스트의 명령 시작 콜백을 사용하며 시각·요청 ID를 별도로 보관하지 않는다. 화면 종료는 표시 소유권만 해제하고 미확정 원 명령 ID를 보존한다. 전체 요청 metadata 또는 정확한 `CHAMPIONS_SEASON` 업무 완료 증거 뒤 pure 조회 한 번으로 표시를 갱신하며 원 명령을 재전송하지 않는다. 시즌 최초 생성은 실패할 수 있는 부재 조회를 마친 뒤 생성 카운터를 증가시킨다.
 
+챔피언십 응답 해독·확정 후 버튼 렌더·투영 소비의 예외는 원 명령의 완료와 분리한다. `Finish`의 렌더 예외가 확정 projection 적용을 건너뛰지 않으며, `ApplyView` 실패는 비차단 CONTENT로 정리하고 의존 명령을 보호한다. 화면 복구에 쓰는 pure 조회는 기존 남은2회 예산만 사용한다. 이미 metadata1회+확정 조회1회를 사용했다면 새 조회를 만들지 않는다. 빠른 확정 응답 뒤 표시 실패에는 metadata를 다시 요청하지 않는다. 정상 추가 IO0이며, 현재 합성 시즌의 pure 조회당 Get3·Set0 모델에서 남은2회는 최대 추가 Get6·Set0이다. 실제 조각 수/크기·Maker 과금은 별도로 검증한다.
+
 공유 쓰기 미확정은 `ChampionsCommandRecoveryLogic`이 기존 계정 업무 큐에 맡긴다. `ChampionsFrozenWriteStorageLogic`은 최초 조각 키·문자열·manifest·expected token을 유지한다. 확인된 동일 manifest는 완료이며, 아직 원 token인 CAS만 같은 조건과 같은 문자열로 재전송한다. 다른 writer의 갱신은 덮어쓰지 않고 등록·큐 영수증·원 라운드 plan 또는 아카이브 증거를 확인한다. 정상 경로 추가 DB 호출은 0이다. ACK 유실 후 이미 반영된 manifest의 호스트 추가 비용 모형은 Get 1·Set 0이며, 조각·리플레이 확인은 해당 키 수와 값 크기에 따라 달라진다. 실제 플랫폼 잔액이나 Maker 분당 비용을 이 모형으로 대신하지 않는다.
 
 정상 CAS ACK 뒤 화면용 투영이나 응답 전송이 예외로 끝나도 공유 거래 증거는 보존한다. `RetainAcknowledgedRequest`는 실제 명령 종류와 원 RPC·요청 ID를 대조하고 상위 composition 포트로 기존 bounded metadata cache에 `CHAMPIONS_SHARED_CONFIRMED`를 남긴다. 이 코드는 공유 시즌 명령만 확정하며 별도 개인 보상 완료를 뜻하지 않는다. 전체 요청이 정상 반환한 경우에만 기존 `OK` metadata로 승격한다. metadata 저장 예외에는 원 증거를 유지하고 기존 조회에서 메모리 발행만 다시 시도한다. 클라이언트는 pure `ObserveSeason`으로 표시만 갱신하며 개인 보상·원 명령을 재실행하지 않는다. 정상 추가 DB 호출은 0이며 호스트 검증과 Maker 전송·시간 검증을 구분한다.

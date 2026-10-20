@@ -84,6 +84,85 @@ class ChampionsRequestWaitTests(unittest.TestCase):
     def test_duplicate_metadata_does_not_delay_query_and_navigation_cancels_queued_read(self):
         self.lua.execute("begin();tick(2);tick(2);proof(true,true);tick(1);proof(true,true);tick(1);assert(#reads==1);r:Leave();assert(r.Intent==nil and #applied==0)")
 
+    def test_all_four_commands_and_initial_read_keep_exact_off_deadlines(self):
+        for operation in ('RegisterSeason','JoinChampionsQueue','SubmitChampionsRound','LeaveChampionsQueue','GetSeason'):
+            with self.subTest(operation=operation):
+                self.setUp();self.lua.globals().operation=operation
+                self.lua.execute('''
+                    enabled=false
+                    if operation=='GetSeason'then v:RequestSeasonRefresh(false)else begin(operation)end
+                    local owner=operation=='GetSeason' and r.ReadOwner or r.Intent
+                    tick(1.99);assert(_UIRequestWaitLogic.Entries[owner.id] and not owner.background)
+                    tick(.01);assert(v._T.state=='CONTENT' and owner.background)
+                    tick(7.99);assert(_UIRequestWaitLogic.Entries[owner.id])
+                    tick(.01);assert(_UIRequestWaitLogic.Entries[owner.id]==nil)
+                    assert(_UIRequestWaitLogic.Retired[owner.id].owner==owner)
+                    tick(30);assert(#proofs==0 and #reads==(operation=='GetSeason' and 1 or 0))
+                    if operation~='GetSeason'then begin(operation,'replacement');assert(submitted==1 and r.Intent==owner)end
+                    r:OnEndPlay();tick(30);assert(r.Intent==nil and r.ReadOwner==nil)
+                ''')
+
+    def test_finish_button_render_exception_does_not_drop_confirmed_season_projection(self):
+        self.lua.execute('''
+            begin('SubmitChampionsRound')
+            v.RefreshChampionsActionButtons=function()error('champions button rendering failed')end
+            assert(pcall(function()reply('SubmitChampionsRound','original',true,{season={seasonId='season1'}})end))
+            assert(r.Intent==nil and #applied==1 and v._T.state=='CONTENT')
+            assert(v._T.hqMutationIds.SubmitChampionsRound==nil)
+            tick(30);assert(submitted==1 and #reads==0 and #proofs==0)
+        ''')
+
+    def test_read_decoder_exception_is_bounded_and_never_unlocks_stale_mutations(self):
+        self.lua.execute('''
+            v:RequestSeasonRefresh(false);local id=reads[1].id
+            _UIPresentationEventBusLogic.DecodeObject=function()error('champions projection decoder')end
+            assert(pcall(function()reply('GetSeason',id,true,{})end))
+            assert(r.ViewUnavailable and v._T.state=='CONTENT')
+            begin('RegisterSeason','new');assert(submitted==0)
+            for i=1,5 do tick(2);local latest=reads[#reads];reply('ObserveSeason',latest.id,true,{});tick(10)end
+            assert(#reads==3 and #applied==0 and r.ViewUnavailable)
+        ''')
+
+    def test_consumed_projection_exception_releases_loading_and_uses_existing_read_budget(self):
+        self.lua.execute('''
+            v:RequestSeasonRefresh(false);local id=reads[1].id
+            local apply=v.HandleHeadquartersSeasonResult
+            v.HandleHeadquartersSeasonResult=function()error('champions projection consumer')end
+            assert(pcall(function()reply('GetSeason',id,true,{season={seasonId='season1'}})end))
+            assert(v._T.state=='CONTENT' and r.ViewUnavailable and #applied==0)
+            begin('RegisterSeason','new');assert(submitted==0)
+            v.HandleHeadquartersSeasonResult=apply;tick(2)
+            assert(#reads==2 and not reads[2].legacy)
+            reply('ObserveSeason',reads[2].id,true,{season={seasonId='season1'}})
+            assert(not r.ViewUnavailable and r.ReadOwner==nil and #applied==1 and #proofs==0)
+        ''')
+
+    def test_confirmed_command_display_failure_preserves_off_pause_without_replaying_shared_mutation(self):
+        self.lua.execute('''
+            begin('SubmitChampionsRound');enabled=false
+            local apply=v.HandleHeadquartersSeasonResult
+            v.HandleHeadquartersSeasonResult=function()error('confirmed command display failure')end
+            reply('SubmitChampionsRound','original',true,{season={seasonId='season1'}})
+            assert(r.Intent==nil and r.ViewUnavailable and v._T.state=='CONTENT')
+            tick(30);assert(#reads==0 and #proofs==0 and submitted==1)
+            enabled=true;tick(1);tick(2);assert(#reads==1 and not reads[1].legacy)
+            v.HandleHeadquartersSeasonResult=apply
+            reply('ObserveSeason',reads[1].id,true,{season={seasonId='season1'}})
+            assert(not r.ViewUnavailable and #applied==1 and submitted==1)
+        ''')
+
+    def test_display_failure_after_metadata_and_confirmed_read_cannot_reset_two_read_budget(self):
+        self.lua.execute('''
+            begin('SubmitChampionsRound');tick(2);tick(2);proof(true,true);tick(2)
+            assert(#proofs==1 and #reads==1 and r.Intent.observer.waitReads==2)
+            v.HandleHeadquartersSeasonResult=function()error('confirmed season display failure')end
+            reply('ObserveSeason',reads[1].id,true,{season={seasonId='season1'}})
+            assert(r.Intent==nil and r.ViewUnavailable and r.ReadOwner.waitReads==2 and v._T.state=='CONTENT')
+            for i=1,10 do tick(10);v:RequestSeasonRefresh(true);begin('SubmitChampionsRound','new')end
+            assert(#proofs==1 and #reads==1 and submitted==1 and #applied==0)
+            r:Leave();tick(30);assert(r.ReadOwner==nil and #reads==1)
+        ''')
+
     def test_definitive_failure_releases_only_matching_original(self):
         self.lua.execute("begin();reply('RegisterSeason','foreign',false,nil,'CHAMPIONS_ROSTER_INVALID');assert(r.Intent~=nil);reply('RegisterSeason','original',false,nil,'CHAMPIONS_ROSTER_INVALID');assert(r.Intent==nil and v._T.failure=='CHAMPIONS_ROSTER_INVALID');begin('RegisterSeason','next');assert(submitted==2)")
 
