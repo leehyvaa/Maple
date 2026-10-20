@@ -98,23 +98,89 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Advance display-only reads and action controls; mutations are never retried here.
+		-- Request lifetime belongs to the common observer; refresh never resubmits a mutation.
 		self:PollDataRefresh(delta)
 		self:RenderDraftActions()
-		if self._T.readTimeouts == nil then self._T.readTimeouts = {} end
-		for _, key in ipairs({ "formRequest", "resumeRequest", "cancelRequest" }) do
-			if _OperatorWorkspaceViewSupportLogic:AdvanceRequestTimeout(self._T.readTimeouts, key, self._T[key] or "", delta, self:GetPolicy().OPS_UI_COMMAND_TIMEOUT_SECONDS) then
-				-- A timeout is an unknown result. Keep its identity for a late reply, never resend it here.
-				local actions = { formRequest = "ExecuteOperatorForm", resumeRequest = "ResumeOperatorOperation", cancelRequest = "CancelOperatorOperation" }
-				self:TrackLateReply(self._T[key], actions[key])
-				self._T[key] = ""
-				_OperatorWorkspaceViewSupportLogic:SetText("StatusText", _PresentationCopyCatalogLogic:Text("ui.p2.command.result_timeout"))
-				if self.PageId == "OPERATION_RESULT" then
-					_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/Body", _PresentationCopyCatalogLogic:Text("ui.p2.command.result_timeout"))
-				end
+		for _,slot in ipairs({"formRequest","resumeRequest","cancelRequest"}) do
+			local pending=_OperatorCommandWaitLogic:Current(self._T,slot)
+			if pending~=nil and not pending.ports.currentActor() then _OperatorCommandWaitLogic:Discard(self._T);break end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TrackMutation(string slot, string operation, string requestId)
+		-- Frozen page ownership controls display only; the private original mutation ID outlives navigation.
+		local visit,version,page=self.VisitId,self._T.pageVersion or 0,self.PageId
+		local actor=_UserService.LocalPlayer
+		local businessId=self._T.operationId or ""
+		local businessProfile=self._T.resultProfile or ""
+		local current=function()
+			return self.VisitId==visit and (self._T.pageVersion or 0)==version and self.PageId==page
+				and isvalid(actor) and actor==_UserService.LocalPlayer
+				and self.AdminContext~=nil and self.AdminContext.ReadVisible()
+		end
+		_OperatorCommandWaitLogic:Begin(self._T,slot,operation,requestId,{
+			current=current,
+			businessId=businessId,businessProfile=businessProfile,
+			currentActor=function()return isvalid(actor) and actor==_UserService.LocalPlayer end,
+			canCompleteFailure=function(code,payload)return type(payload)=="table" and payload.effectState=="NOT_STARTED" end,
+			release=function(record,hard)
+				if hard and self._T[slot]==requestId then self._T[slot]="" end
+				if not current() then return end
+				local text=_PresentationCopyCatalogLogic:Text("ui.p2.command.result_timeout")
+				_OperatorWorkspaceViewSupportLogic:SetText("StatusText",text)
+				if page=="OPERATION_RESULT" then _OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/Body",text) end
+			end,
+			read=function(action,originalId,queryId)
+				if not isvalid(actor) or actor~=_UserService.LocalPlayer then return end
+				---@type GameRequestBridgeComponent
+				local bridge=actor:GetComponent("script.GameRequestBridgeComponent")
+				if not isvalid(bridge) then return end
+				if slot~="formRequest" and businessId~="" then
+					_GameRequestBridgeFeatureLogic:RequestGetOperatorOperation(bridge,businessId,queryId)
+				else _GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge,action,originalId,queryId) end
+			end,
+			complete=function(record,ok,code,metadata)
+				if self._T[slot]==requestId then self._T[slot]="" end
+				if not metadata or not current() then return end
+				local text=_PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter.generic_ok")
+				_OperatorWorkspaceViewSupportLogic:SetText("StatusText",text)
+				if page=="OPERATION_RESULT" then _OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/Body",text) end
+			end})
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnMutationObserved(PersistenceObservedResultEvent event)
+		-- Metadata proves only an original request acknowledgement, never a reconstructed report or asset grant.
+		for _,slot in ipairs({"formRequest","resumeRequest","cancelRequest"}) do
+			_OperatorCommandWaitLogic:Observed(self._T,slot,event.QueryId,event.Operation,event.RequestId,event.Known,event.Ok,event.Code)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnMutationStatus(UIPresentationEvent event)
+		-- A terminal state of the exact existing job proves its business outcome, without Resume/Cancel replay.
+		if event.Topic~="REQUEST_RESULT" or event.Action~="GetOperatorOperation" then return end
+		local envelope=_UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,event.Action,event.PayloadJson,"REQUEST_RESULT")
+		if envelope==nil or not envelope.ok then return end
+		for _,slot in ipairs({"resumeRequest","cancelRequest"}) do
+			local pending=_OperatorCommandWaitLogic:Current(self._T,slot)
+			if pending~=nil and pending.queries[envelope.clientActionId] and pending.ports.currentActor() then
+				local payload=_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,event.Action)
+				local job=type(payload)=="table" and payload.operation or nil
+				if type(job)~="table" or job.id~=pending.ports.businessId
+					or (pending.ports.businessProfile~="" and job.targetProfileCode~=pending.ports.businessProfile) then return end
+				local terminal=job.state=="CANCELED" or (slot=="resumeRequest" and (job.state=="COMPLETED" or job.state=="COMMITTED"))
+				if not terminal then return end
+				local visible=pending.ports.current()
+				_OperatorCommandWaitLogic:Response(self._T,slot,pending.id,true,"OK",payload)
+				if visible then self:ApplyCommit({operationId=job.id,effectState=job.state,auditState=job.auditState,
+					targetProfileCode=job.targetProfileCode},true,"OK") end
+				return
 			end
 		end
-
 	end
 
 	@ExecSpace("ClientOnly")
@@ -133,6 +199,7 @@ script OperatorWorkspaceUILogic extends Logic
 	method void OnEndPlay()
 		-- End display read callbacks for the discarded workspace visit.
 		_OperatorReadWaitLogic:CloseAll(self._T)
+		_OperatorCommandWaitLogic:Discard(self._T)
 		-- Evict protected display data at the client session boundary.
 		self:ClearReadCache()
 		-- Release input listeners and grid callbacks along with the existing button listeners.
@@ -200,6 +267,7 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorReadWaitLogic:Close(self._T,"mailRequest");_OperatorReadWaitLogic:Close(self._T,"restorePreviewRequest")
 		-- A reviewed server plan authorizes one draft, not the next form using these controls.
 		self._T.previewId = "" self._T.highRisk = false
+		self._T.previewDeliveryId = nil
 		self._T.approvedKind = "" self._T.approvedTarget = ""
 		self._T.mailRequest = "" self._T.restorePreviewRequest = ""
 		if _OperatorPlayerManagementUILogic ~= nil and _OperatorPlayerManagementUILogic.ClearApproval ~= nil then
@@ -1639,8 +1707,7 @@ script OperatorWorkspaceUILogic extends Logic
 	method void CommitCompensation()
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil or (self._T.mailActionId ~= nil and self._T.mailRequestInFlight == true) then return end
-		if _OperatorAssetActionUILogic ~= nil and _OperatorAssetActionUILogic:HasInFlight()
-			and _OperatorAssetActionUILogic.CurrentActionId ~= self._T.mailActionId then return end
+		if _OperatorAssetActionUILogic ~= nil and _OperatorAssetActionUILogic:HasInFlight() then return end
 		local actionId = ""
 		if _OperatorAssetActionUILogic ~= nil then
 			actionId = _OperatorAssetActionUILogic:PrepareActionId("COMPENSATION", self.ProfileCode, self._T.previewId)
@@ -1656,6 +1723,7 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.mailRequestInFlight = true
 		local payload = _HttpService:JSONEncode({ previewId = self._T.previewId })
 		if _OperatorAssetActionUILogic ~= nil then
+			_OperatorAssetActionUILogic:BindReference({deliveryId=self._T.previewDeliveryId})
 			_OperatorAssetActionUILogic:MarkInFlight(actionId, payload)
 		end
 		_GameRequestBridgeFeatureLogic:RequestCommitOperatorCompensation(bridge, payload, self._T.mailActionId)
@@ -1664,7 +1732,7 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SubmitForm(string actionId, table fields)
 		-- Omit empty fields: native JSONEncode cannot infer an empty Lua table's JSON type.
-		if self._T.formRequest ~= nil and self._T.formRequest ~= "" then return end
+		if (self._T.formRequest or "")~="" or _OperatorCommandWaitLogic:Current(self._T,"formRequest")~=nil then return end
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		local action = "form-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
@@ -1672,6 +1740,7 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.formAction = actionId
 		self:NavigatePage("OPERATION_RESULT")
 		self._T.formRequestVersion = self._T.pageVersion or 0
+		self:TrackMutation("formRequest","ExecuteOperatorForm",action)
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/Body", _OperatorWorkspaceViewSupportLogic:W("processing_response"))
 		local payload = { actionId = actionId }
 		if fields ~= nil and next(fields) ~= nil then payload.fields = fields end
@@ -1700,8 +1769,7 @@ script OperatorWorkspaceUILogic extends Logic
 	method void CommitRestore()
 		-- Prevents repeated clicks while retaining the same idempotency key after a response.
 		if self._T.restoreInFlight == true then return end
-		if _OperatorAssetActionUILogic ~= nil and _OperatorAssetActionUILogic:HasInFlight()
-			and _OperatorAssetActionUILogic.CurrentActionId ~= self._T.restoreActionId then return end
+		if _OperatorAssetActionUILogic ~= nil and _OperatorAssetActionUILogic:HasInFlight() then return end
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		local actionId = ""
@@ -1719,6 +1787,7 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.restoreInFlight = true
 		local payload = _HttpService:JSONEncode({ previewId = self._T.previewId })
 		if _OperatorAssetActionUILogic ~= nil then
+			_OperatorAssetActionUILogic:BindReference({sourceOperationId=self._T.restoreSource})
 			_OperatorAssetActionUILogic:MarkInFlight(actionId, payload)
 		end
 		_GameRequestBridgeFeatureLogic:RequestCommitOperatorRestore(bridge, payload, self._T.restoreActionId)
@@ -2146,6 +2215,16 @@ script OperatorWorkspaceUILogic extends Logic
 	@EventSender("LocalPlayer")
 	handler OnWorkspaceResult(UIPresentationEvent event)
 		-- Timeout presentation belongs to this subscriber; stale identities cannot repaint another request.
+		if event.Topic == "OPERATOR_ASSET_STATUS" then
+			local intent=_OperatorAssetActionUILogic
+			if event.Action~=intent.CurrentActionId or intent.CurrentState~="ACKNOWLEDGED" then return end
+			if self._T.restoreActionId==event.Action then self._T.restoreInFlight=false end
+			if self._T.mailActionId==event.Action then self._T.mailRequestInFlight=false end
+			if _OperatorPlayerManagementUILogic.CommitRequestId==event.Action then _OperatorPlayerManagementUILogic.CommitRequestId="" end
+			if _OperatorPlayerManagementUILogic.RestoreRequestId==event.Action then _OperatorPlayerManagementUILogic.RestoreRequestId="" end
+			self:ApplyAssetCommit(intent.LastResult,true,"EFFECT_CONFIRMED")
+			return
+		end
 		if event.Topic == "OPERATOR_ASSET_TIMEOUT" then
 			local intent = _OperatorAssetActionUILogic
 			if event.Action == intent.CurrentActionId and intent:HasInFlight() and intent.TimedOut then
@@ -2170,6 +2249,8 @@ script OperatorWorkspaceUILogic extends Logic
 		for _, field in ipairs(fields) do
 			local id = self._T[field]
 			if type(id) == "string" and id ~= "" then expected[id] = true end
+			local pending=_OperatorCommandWaitLogic:Current(self._T,field)
+			if pending~=nil and pending.operation==event.Action and pending.ports.currentActor() then expected[pending.id]=true end
 		end
 		for id, action in pairs(self._T.lateReplies or {}) do
 			if action == event.Action then expected[id] = true end
@@ -2191,6 +2272,19 @@ script OperatorWorkspaceUILogic extends Logic
 		local payload = nil
 		if envelope.ok == true or (envelope.payloadJson ~= nil and envelope.payloadJson ~= "") then
 			payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		end
+		local mutationSlots={ExecuteOperatorForm="formRequest",ResumeOperatorOperation="resumeRequest",CancelOperatorOperation="cancelRequest"}
+		local mutationSlot=mutationSlots[event.Action]
+		local pending=mutationSlot~=nil and _OperatorCommandWaitLogic:Current(self._T,mutationSlot) or nil
+		if pending~=nil and pending.id==envelope.clientActionId then
+			local visible=pending.ports.current()
+			_OperatorCommandWaitLogic:Response(self._T,mutationSlot,envelope.clientActionId,envelope.ok,envelope.code,payload)
+			if not visible then
+				self._T.lastLateResult={action=event.Action,requestId=envelope.clientActionId,payload=payload,ok=envelope.ok,code=envelope.code}
+				return
+			end
+			-- Current late replies use their original handler; a closed visit never navigates or paints.
+			self._T[mutationSlot]=envelope.clientActionId
 		end
 		if (self._T.lateReplies or {})[envelope.clientActionId] == event.Action then
 			self._T.lateReplies[envelope.clientActionId] = nil
@@ -2271,6 +2365,7 @@ script OperatorWorkspaceUILogic extends Logic
 				if payload.targetProfileCode ~= self.ProfileCode then return end
 				self._T.previewId = payload.previewId
 				self._T.approvedKind = "COMPENSATION"
+				self._T.previewDeliveryId = payload.deliveryId
 				self._T.approvedTarget = self.ProfileCode
 				self._T.mailActionId = ""
 				self.DraftKind = "COMPENSATION"
@@ -2453,11 +2548,12 @@ script OperatorWorkspaceUILogic extends Logic
 		-- The server permits cancellation only for this actor's not-yet-executed operation.
 		if self.PageId ~= "OPERATION_RESULT" or (self._T.operationId or "") == "" then return end
 		if self._T.resultEffect ~= "WAITING_TARGET" and self._T.resultEffect ~= "READY" then return end
-		if (self._T.cancelRequest or "") ~= "" then return end
+		if (self._T.cancelRequest or "") ~= "" or _OperatorCommandWaitLogic:Current(self._T,"cancelRequest")~=nil then return end
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		self._T.cancelRequest = "cancel-" .. _UtilLogic:NewGuid()
 		self._T.cancelRequestVersion = self._T.pageVersion or 0
+		self:TrackMutation("cancelRequest","CancelOperatorOperation",self._T.cancelRequest)
 		_GameRequestBridgeFeatureLogic:RequestCancelOperatorOperation(bridge, self._T.operationId,
 			_OperatorWorkspaceViewSupportLogic:W("cancel_pending_reason"), self._T.cancelRequest)
 	end
@@ -2477,11 +2573,13 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResumeOperation()
 		-- Uncertain jobs only reconcile receipts; the server never repeats their effect.
-		if self.PageId ~= "OPERATION_RESULT" or self._T.operationResumeVisible ~= true or (self._T.resumeRequest or "") ~= "" then return end
+		if self.PageId ~= "OPERATION_RESULT" or self._T.operationResumeVisible ~= true or (self._T.resumeRequest or "") ~= ""
+			or _OperatorCommandWaitLogic:Current(self._T,"resumeRequest")~=nil then return end
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		self._T.resumeRequest = "resume-" .. _UtilLogic:NewGuid()
 		self._T.resumeRequestVersion = self._T.pageVersion or 0
+		self:TrackMutation("resumeRequest","ResumeOperatorOperation",self._T.resumeRequest)
 		_GameRequestBridgeFeatureLogic:RequestResumeOperatorOperation(bridge, self._T.operationId, self._T.resumeRequest)
 	end
 

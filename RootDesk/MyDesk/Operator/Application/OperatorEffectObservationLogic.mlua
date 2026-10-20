@@ -1,0 +1,74 @@
+@Logic
+script OperatorEffectObservationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table DecodeAudit(table loaded)
+		-- Existing actor-ledger bytes are evidence only; malformed or missing records remain unconfirmed.
+		if type(loaded)~="table" or not loaded.ok or loaded.missing or type(loaded.value)~="string" then return nil end
+		local decoded,value=pcall(function() return _HttpService:JSONDecode(loaded.value) end)
+		if not decoded or type(value)~="table" or value.kind~="DE_OPERATOR_AUDIT" or value.schemaVersion~=1 then return nil end
+		return value
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Observe(string userId, table request)
+		-- Observe a frozen reclaim/restore business reference without executing it or writing its audit.
+		if type(request)~="table" or (request.kind~="OBSERVE_RESTORE" and request.kind~="OBSERVE_RECLAIM")
+			or type(request.targetProfileCode)~="string" or not _OperatorProfileCodeLogic:IsValid(request.targetProfileCode) then return {ok=false,code="ARGUMENT_INVALID"} end
+		local source=request.kind=="OBSERVE_RESTORE" and request.sourceOperationId or request.operationId
+		if type(source)~="string" or not _OperatorAccountFieldCatalogLogic:IsOperationId(source) then return {ok=false,code="ARGUMENT_INVALID"} end
+		local operations=_OperatorOperationLogic
+		local access=operations:ResolveAuditRead(userId,true)
+		if not access.ok then return access end
+		local actor=_OperatorActorIdentitySupportLogic:ResolveActor(userId)
+		if not actor.ok then return actor end
+		local target=request.targetProfileCode
+		local result={ok=true,code="OPERATOR_RESULT_UNCONFIRMED",effectState="UNCONFIRMED",auditState="UNOBSERVED",
+			referenceKind=request.kind=="OBSERVE_RESTORE" and "RESTORE" or "RECLAIM",targetProfileCode=target,
+			sourceOperationId=request.kind=="OBSERVE_RESTORE" and source or nil}
+		local read=function()
+			local audit=_OperatorAccountAuditStorageLogic
+			local sourceIntent=self:DecodeAudit(audit:ReadKey(actor.profileCode,audit:EventKey(source,"INTENT","")))
+			if sourceIntent==nil or sourceIntent.phase~="INTENT" or sourceIntent.operationId~=source
+				or sourceIntent.action~="RECLAIM_ASSETS" or type(sourceIntent.target)~="table" or sourceIntent.target.profileCode~=target
+				or type(sourceIntent.actor)~="table" or sourceIntent.actor.profileCode~=actor.profileCode then return end
+			local operationId=source
+			local kind="RECLAIM"
+			local sourceReceipt=operations:ReadRestoreReceipt(userId,target,source)
+			if not sourceReceipt.ok or sourceReceipt.missing then return end
+			if request.kind=="OBSERVE_RESTORE" then
+				local binding=self:DecodeAudit(audit:ReadKey(actor.profileCode,audit:EventKey("","BIND","restore-"..source)))
+				if binding==nil or binding.phase~="BIND" or binding.correctionOf~=source or binding.clientActionId~="restore-"..source
+					or type(binding.operationId)~="string" or not _OperatorAccountFieldCatalogLogic:IsOperationId(binding.operationId) then return end
+				operationId=binding.operationId;kind="RESTORE"
+				local intent=self:DecodeAudit(audit:ReadKey(actor.profileCode,audit:EventKey(operationId,"INTENT","")))
+				if intent==nil or intent.phase~="INTENT" or intent.operationId~=operationId or intent.action~="RESTORE_ASSETS"
+					or intent.correctionOf~=source or type(intent.target)~="table" or intent.target.profileCode~=target
+					or type(intent.actor)~="table" or intent.actor.profileCode~=actor.profileCode then return end
+			end
+			result.operationId=operationId
+			local receipt=kind=="RECLAIM" and sourceReceipt or operations:ReadEffectReceipt(target,operationId,kind,actor.profileCode)
+			if not receipt.ok or receipt.missing then return end
+			if kind=="RESTORE" then
+				local equal=nil
+				equal=function(left,right)
+					if type(left)~=type(right) then return false end
+					if type(left)~="table" then return left==right end
+					for key,value in pairs(left) do if not equal(value,right[key]) then return false end end
+					for key,value in pairs(right) do if left[key]==nil then return false end end
+					return true
+				end
+				if not equal(receipt.data.changes,sourceReceipt.changes) then return end
+			end
+			result.code="EFFECT_CONFIRMED";result.effectState="COMMITTED"
+		end
+		local ran=pcall(read)
+		access=operations:ResolveAuditRead(userId,true)
+		local current=_OperatorActorIdentitySupportLogic:ResolveActor(userId)
+		if not access.ok then return access end
+		if not current.ok or current.profileCode~=actor.profileCode then return {ok=false,code="OPERATOR_FORBIDDEN"} end
+		if not ran then result.code="OPERATOR_RESULT_UNCONFIRMED";result.effectState="UNCONFIRMED" end
+		return result
+	end
+
+end

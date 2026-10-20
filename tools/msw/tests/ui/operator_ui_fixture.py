@@ -34,7 +34,7 @@ def bind_handlers(harness, name):
 class OperatorUIFixture(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
-        for name in ['UIRequestWaitLogic', 'OperatorReadWaitLogic', 'OperatorAccountFieldCatalogLogic', 'OperatorInspectionPolicyLogic',
+        for name in ['UIRequestWaitLogic', 'OperatorReadWaitLogic', 'OperatorCommandWaitLogic', 'OperatorAssetActionUILogic', 'OperatorAccountFieldCatalogLogic', 'OperatorInspectionPolicyLogic',
                      'OperatorPlayerDirectoryLogic', 'OperatorPlayerDetailLogic',
                      'OperatorAccountPresenterLogic', 'OperatorPlayerManagementUILogic',
                      'OperatorWorkspaceUILogic', 'OperatorWorkspaceViewSupportLogic']:

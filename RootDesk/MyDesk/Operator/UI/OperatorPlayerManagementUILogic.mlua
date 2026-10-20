@@ -104,6 +104,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		_OperatorReadWaitLogic:Close(self._T,"preview")
 		self.PreviewRequestId = ""
 		self._T.previewId = ""
+		self._T.previewOperationId = nil
 		self._T.highRisk = false
 	end
 
@@ -293,14 +294,16 @@ script OperatorPlayerManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestRestore(string sourceOperationId, string reasonText)
-		-- Requests an asset restore for a prior committed operation.
+		-- Submit a legacy restore once; its source and original request survive a missing reply.
 		local ctx = self.Context
 		local bridge = self:Bridge()
-		if bridge == nil then return end
-		self.RestoreRequestId = "player-restore:" .. _UtilLogic:NewGuid()
+		if bridge == nil or self.RestoreRequestId ~= "" or _OperatorAssetActionUILogic:HasInFlight() then return end
+		self.RestoreRequestId = _OperatorAssetActionUILogic:PrepareActionId("RESTORE",ctx ~= nil and ctx.ProfileCode() or "",sourceOperationId)
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
-		_GameRequestBridgeFeatureLogic:RequestRestoreOperatorAssets(bridge, self:Encode({
-			sourceOperationId = sourceOperationId, reason = reasonText }), self.RestoreRequestId)
+		local payload=self:Encode({sourceOperationId=sourceOperationId,reason=reasonText})
+		_OperatorAssetActionUILogic:BindReference({sourceOperationId=sourceOperationId})
+		_OperatorAssetActionUILogic:MarkInFlight(self.RestoreRequestId,payload)
+		_GameRequestBridgeFeatureLogic:RequestRestoreOperatorAssets(bridge,payload,self.RestoreRequestId)
 		if ctx ~= nil then ctx.SetStatus(ctx.Copy("account_loading")) end
 	end
 
@@ -311,8 +314,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		local bridge = self:Bridge()
 		if bridge == nil or previewId == nil or previewId == "" then return end
 		if self.CommitRequestId ~= "" then return end
-		if _OperatorAssetActionUILogic ~= nil and _OperatorAssetActionUILogic:HasInFlight()
-			and _OperatorAssetActionUILogic.CurrentActionId ~= self._T.commitActionId then return end
+		if _OperatorAssetActionUILogic ~= nil and _OperatorAssetActionUILogic:HasInFlight() then return end
 		local target = ctx ~= nil and ctx.ProfileCode() or ""
 		local actionId = ""
 		if _OperatorAssetActionUILogic ~= nil then
@@ -327,6 +329,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
 		local payload = self:Encode({ previewId = previewId, acknowledgeHighRisk = acknowledgeHighRisk })
 		if _OperatorAssetActionUILogic ~= nil then
+			_OperatorAssetActionUILogic:BindReference({operationId=self._T.previewOperationId})
 			_OperatorAssetActionUILogic:MarkInFlight(actionId, payload)
 		end
 		_GameRequestBridgeFeatureLogic:RequestCommitOperatorAction(bridge, payload, self.CommitRequestId)
@@ -569,6 +572,7 @@ script OperatorPlayerManagementUILogic extends Logic
 			return
 		end
 		self._T.previewId = payload.previewId
+		self._T.previewOperationId = payload.operationId
 		self._T.highRisk = payload.highRisk == true
 		ctx.ApplyPreview(payload, true, "OK")
 		log("DE-OPS RECLAIM_PREVIEW_READY id=" .. tostring(payload.previewId))
@@ -583,6 +587,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		if envelope == nil or envelope.clientActionId ~= self.RestoreRequestId then return end
 		self.RestoreRequestId = ""
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		_OperatorAssetActionUILogic:RecordResult(envelope.clientActionId,envelope.ok,envelope.code,payload)
 		ctx.SetStatus(tostring(envelope.code) .. " / " .. tostring(payload and payload.effectState or "")
 			.. " / " .. tostring(payload and payload.operationId or ""))
 		log("DE-OPS RESTORE_READY code=" .. tostring(envelope.code))

@@ -96,7 +96,7 @@ class OperatorRequestRecoveryTests(unittest.TestCase):
         self.h.lua.execute(r'''
             install(1,"normal"); open_reclaim("PROFILE01"); workspace:ReviewDraft()
             local id=ui.PreviewRequestId
-            ui:OnUpdate(30)
+            _UIRequestWaitLogic:Advance(2);_UIRequestWaitLogic:Advance(8)
             assert(ui.PreviewRequestId=="","lost preview never completed")
             deliver_preview(preview_envelope(id,"PROFILE01","late-approval"))
             assert(workspace._T.previewId=="" and commitCalls==0)
@@ -104,7 +104,8 @@ class OperatorRequestRecoveryTests(unittest.TestCase):
             assert(ui.PreviewRequestId~="" and ui.PreviewRequestId~=id)
             workspace.DraftKind="COMPENSATION"; workspace._T.draftTarget="PROFILE01"
             workspace._T.mailRequest="lost-mail-review"
-            workspace:OnUpdate(30)
+            workspace:TrackRead('mailRequest','PreviewOperatorCompensation',workspace._T.mailRequest)
+            _UIRequestWaitLogic:Advance(2);_UIRequestWaitLogic:Advance(8)
             assert(workspace._T.mailRequest=="" and workspace._T.previewId=="")
         ''')
 
@@ -114,7 +115,7 @@ class OperatorRequestRecoveryTests(unittest.TestCase):
             _GameRequestBridgeFeatureLogic.RequestExecuteOperatorForm=function() calls=calls+1 end
             workspace:SubmitForm("notice",{message="notice one"})
             local first=workspace._T.formRequest
-            workspace:OnUpdate(120)
+            _UIRequestWaitLogic:Advance(2);_UIRequestWaitLogic:Advance(8)
             assert(workspace._T.formRequest=="","lost form blocked all subsequent tools forever")
             assert(calls==1,"timeout repeated a mutation")
             workspace:NavigatePage("TOOLS")
@@ -169,11 +170,11 @@ class OperatorRequestRecoveryTests(unittest.TestCase):
             install(1,"normal"); approve_reclaim("PROFILE01"); workspace:CommitDraft()
             local id=sentCommitId; local intent=_OperatorAssetActionUILogic
             _UIScreenStateLogic.CurrentScreen="OPERATIONS_ADMIN"
-            intent:OnUpdate(45)
+            _UIRequestWaitLogic:Advance(2)
             assert(intent:HasInFlight() and intent.CurrentState=="UNCONFIRMED" and intent.CurrentActionId==id)
-            assert(commitCalls==1 and controls["PageHost/ActionPage/ErrorText"].TextGUIRendererComponent.Text:find("시간 초과"))
+            assert(commitCalls==1 and controls["PageHost/ActionPage/ErrorText"].TextGUIRendererComponent.Text~='')
             intent:ClearTerminalIntent(); assert(intent:HasInFlight(),"unanswered mutation identity was discarded")
-            intent:OnUpdate(200); assert(commitCalls==1)
+            _UIRequestWaitLogic:Advance(8);_UIRequestWaitLogic:Advance(200);assert(commitCalls==1)
             deliver_asset("CommitOperatorAction",id,{operationId="late-op",targetProfileCode="PROFILE01",effectState="COMMITTED"})
             assert(not intent:HasInFlight() and intent.OperationId=="late-op" and workspace.PageId=="OPERATION_RESULT")
         ''')

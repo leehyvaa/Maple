@@ -188,9 +188,14 @@ script GameRequestBridgeOperatorLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void GetOperation(GameRequestBridgeComponent bridge, string userId, string operationId, string requestId)
+		-- Plain operation IDs retain their released contract; typed observations never create or resume work.
 		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
 		if authCode ~= "OK" then bridge:SendTrackedResult("GetOperatorOperation", false, authCode, "", "", 0, requestId, userId) return end
-		local result = _OperatorOperationLogic:GetOperation(userId, operationId)
+		local result=nil
+		if #operationId<=1024 and string.sub(operationId,1,1)=="{" then
+			local request=_GameRequestBridgeSupportLogic:DecodeRequestJson(operationId)
+			result=_OperatorEffectObservationLogic:Observe(userId,request)
+		else result=_OperatorOperationLogic:GetOperation(userId, operationId) end
 		bridge:SendTrackedResult("GetOperatorOperation", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, requestId, userId)
 	end
 
