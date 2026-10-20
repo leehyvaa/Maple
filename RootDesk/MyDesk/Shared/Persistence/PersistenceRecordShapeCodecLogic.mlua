@@ -51,21 +51,22 @@ script PersistenceRecordShapeCodecLogic extends Logic
 			maximumDepth = math.max(maximumDepth, depth)
 			if failed or depth > 64 or nodes > 80000 then failed = true return nil end
 			skip()
+			local start = cursor
 			local first = string.sub(raw, cursor, cursor)
-			if first == '"' then return { kind = 0, raw = quoted() } end
+			if first == '"' then local token = quoted(); return { kind = 0, raw = token, start = start, finish = cursor - 1 } end
 			if first ~= "[" and first ~= "{" then
 				local last = (string.find(raw, "[,}%]%s]", cursor) or (#raw + 1)) - 1
 				if last < cursor then failed = true return nil end
 				local token = string.sub(raw, cursor, last)
 				cursor = last + 1
-				return { kind = 0, raw = token }
+				return { kind = 0, raw = token, start = start, finish = last }
 			end
 			local object = first == "{"
 			local close = object and "}" or "]"
-			local node = { kind = object and 2 or 1, items = {} }
+			local node = { kind = object and 2 or 1, items = {}, start = start }
 			cursor = cursor + 1
 			skip()
-			if string.sub(raw, cursor, cursor) == close then cursor = cursor + 1 return node end
+			if string.sub(raw, cursor, cursor) == close then node.finish = cursor; cursor = cursor + 1 return node end
 			while not failed do
 				local key = nil
 				if object then
@@ -82,7 +83,7 @@ script PersistenceRecordShapeCodecLogic extends Logic
 				skip()
 				local separator = string.sub(raw, cursor, cursor)
 				cursor = cursor + 1
-				if separator == close then return node end
+				if separator == close then node.finish = cursor - 1; return node end
 				if separator ~= "," then failed = true break end
 				skip()
 			end

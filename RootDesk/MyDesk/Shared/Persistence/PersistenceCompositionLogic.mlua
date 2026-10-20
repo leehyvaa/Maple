@@ -89,6 +89,10 @@ script PersistenceCompositionLogic extends Logic
 	method void InstallResilienceRecoveryPorts()
 		-- One-way wiring keeps account state, shared business continuation, and client RPC ownership distinct.
 		_PersistenceResiliencePortLogic:RegisterResilienceRecoveryPort({
+			itemPrepare=function(owner,domain,raw)return _PersistenceItemIsolationLogic:Prepare(owner,domain,raw)end,
+			itemRead=function(owner,domain,raw,working)return _PersistenceItemIsolationLogic:Read(owner,domain,raw,working)end,
+			itemMerge=function(owner,domain,currentRaw,proposedRaw,captured)return _PersistenceItemIsolationLogic:Merge(owner,domain,currentRaw,proposedRaw,captured)end,
+			itemCanWrite=function(owner,keys,newMutation)return _PersistenceItemIsolationLogic:CanWrite(owner,keys,newMutation)end,
 			ownedWrite=function(key,previous,nextRaw)return _ReleasedOwnedWritePolicyLogic:ValidateRawChange(key,previous,nextRaw)end,
 			ownedRead=function(owner)return _ReleasedOwnedReadRecoveryLogic:TryRecover(owner)end,
 			runtime=function(owner,metadata)

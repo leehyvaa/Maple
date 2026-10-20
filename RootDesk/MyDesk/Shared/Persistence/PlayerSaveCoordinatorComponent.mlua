@@ -228,7 +228,10 @@ script PlayerSaveCoordinatorComponent extends Component
 		local restored = pcall(function()
 			for key, entry in pairs(snapshot.entries) do
 				if not committed[key] then
-					if entry.target.PayloadJson ~= entry.payload then entry.target:RestorePayload(entry.payload) end
+					if entry.target.PayloadJson ~= entry.payload then
+						if entry.target.RestoreCapturedPayload~=nil then entry.target:RestoreCapturedPayload(entry.payload)
+						else entry.target:RestorePayload(entry.payload) end
+					end
 					if blocked[key] == nil then
 						self.DomainGenerations[key] = entry.generation
 						self.SavedDomainGenerations[key] = entry.savedGeneration

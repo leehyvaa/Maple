@@ -1,0 +1,160 @@
+@Logic
+script PersistenceItemIsolationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Target(Entity owner, string domain)
+		-- Resolve only the registered aggregate; this is not a separate owner/session registry.
+		local descriptor=_PersistenceDomainRegistryLogic:GetDescriptor(domain)
+		return descriptor~=nil and {component=owner:GetComponent(descriptor.componentType)} or {}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Prepare(Entity owner, string domain, string raw)
+		-- Called only after the existing migration/validator rejected the original loaded document.
+		if not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_ITEM_ISOLATION_ENABLED") then return {ok=false,code="ITEM_ISOLATION_DISABLED"} end
+		if domain~="Characters" then return {ok=false,code="ITEM_ISOLATION_NOT_REVIEWED"} end
+		---@type CharacterDataComponent
+		local characters=owner:GetComponent("script.CharacterDataComponent")
+		if characters==nil then return {ok=false,code="ITEM_ISOLATION_COMPONENT_MISSING"} end
+		local built=self:PrepareCharacters(owner,characters,raw)
+		if not built.ok then return built end
+		local state=built.state
+		state.revision=(characters._T.itemIsolation~=nil and characters._T.itemIsolation.revision or 0)+1
+		characters._T.itemIsolation=state
+		characters._T.loadIsolation=nil
+		self:ReportPrepared(owner,domain,state)
+		return {ok=true}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReportPrepared(Entity owner, string domain, table state)
+		-- Report only evaluated counts and structural paths, never protected values or IDs.
+		pcall(function()
+			_ResilienceReportLogic:RecordRuleEvaluation("PERSIST.ITEM.CHARACTERS",state.totalCount)
+			_ResilienceReportLogic:Record(owner,{eventType="ITEM_ISOLATED",ruleId="PERSIST.ITEM.CHARACTERS",
+			domain=domain,code="INVALID_ITEM_PRESERVED",action="PARTIAL_WRITE",evaluatedCount=state.totalCount,
+			isolatedCount=state.protectedCount,itemPath="characters[*]"})end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareCharacters(Entity owner, CharacterDataComponent characters, string raw)
+		-- Stable v2 identities, receipt headers and idle dependencies are prerequisites; no defaults or economic repair.
+		local overlay=_PersistenceItemOverlayLogic
+		local parsed=overlay:Parse(raw)
+		if not parsed.ok or parsed.root.kind~=2 then return {ok=false,code="ITEM_ISOLATION_JSON_INVALID"} end
+		local collection=parsed.root.fields.characters
+		if collection==nil or collection.value.kind~=1 then return {ok=false,code="ITEM_ISOLATION_COLLECTION_INVALID"} end
+		local data=_HttpService:JSONDecode(raw)
+		if data.schemaVersion~=2 or type(data.dataVersion)~="number" or data.dataVersion<1
+			or data.dataVersion~=math.floor(data.dataVersion) then return {ok=false,code="ITEM_ISOLATION_HEADER_INVALID"} end
+		local indexed,entries=pcall(function()return overlay:CollectionIndex(collection.value,{kind=1,identity="characterId"})end)
+		if not indexed then return {ok=false,code="ITEM_ISOLATION_ID_INVALID"} end
+		local protected,protectedRaw,healthy,hiddenActive={},{},{},0
+		for _,row in ipairs(data.characters)do
+			local checked,preflight=pcall(function()return _CharacterDomainLogic:PreflightCharacterSkills(row)end)
+			if not checked or preflight.code=="CATALOG_NOT_READY" then return {ok=false,code="ITEM_ISOLATION_CATALOG_UNAVAILABLE"} end
+			local checked,valid=pcall(function()return characters:ValidateCharacter(row) and preflight.ok end)
+			if not checked then return {ok=false,code="ITEM_ISOLATION_VALIDATOR_EXCEPTION"} end
+			if valid then table.insert(healthy,row)
+			else
+				if row.runLockId~="" or row.instructorId~="" or type(row.retired)~="boolean" then
+					return {ok=false,code="ITEM_ISOLATION_DEPENDENCY_UNCERTAIN"}
+				end
+				protected[row.characterId]=true
+				protectedRaw[row.characterId]=overlay:Slice(raw,entries.entries[row.characterId].value)
+				if not row.retired then hiddenActive+=1 end
+			end
+		end
+		local protectedCount=#data.characters-#healthy
+		if protectedCount==0 or #healthy==0 then return {ok=false,code="ITEM_ISOLATION_NO_SAFE_ROWS"} end
+		if not self:IdleCharacterReferences(owner,protected) then return {ok=false,code="ITEM_ISOLATION_DEPENDENCY_UNCERTAIN"} end
+		data.characters=healthy
+		if not characters:ValidateData(data) then return {ok=false,code="ITEM_ISOLATION_HEADER_INVALID"} end
+		local state={domain="Characters",sourceRaw=raw,viewRaw=_HttpService:JSONEncode(data),view=data,
+			protectedIds=protected,protectedRaw=protectedRaw,protectedCount=protectedCount,totalCount=#entries.order,
+			facts={Characters=hiddenActive},witnesses=setmetatable({},{__mode="k"})}
+		return {ok=true,state=state}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IdleCharacterReferences(Entity owner, table ids)
+		-- Unknown work could still own a hidden member, so partial writes require absence of any such textual reference.
+		for _,name in ipairs({"script.PlayerRunStateComponent","script.PendingJobComponent"})do
+			local component=owner:GetComponent(name)
+			local raw=component~=nil and component.PayloadJson or nil
+			if type(raw)~="string" or #raw<1 or #raw>280000 then return false end
+			local parsed=_PersistenceItemOverlayLogic:Parse(raw)
+			if not parsed.ok then return false end
+			if _PersistenceItemOverlayLogic:ReferencesIdentity(parsed.root,ids)then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Read(Entity owner, string domain, string raw, boolean working)
+		-- Views carry nonserialized count facts and a witness of the exact source/dirty generation they observed.
+		local component=self:Target(owner,domain).component
+		local state=component~=nil and component._T.itemIsolation or nil
+		if state==nil or state.sourceRaw~=raw then return nil end
+		local generation=(_PersistenceHooksLogic:SaveCoordinatorState(owner).domainGenerations or {})[domain] or 0
+		local view=working and _PersistenceItemOverlayLogic:CreateDraft(state,generation)
+			or _PersistenceItemOverlayLogic:RegisterDraft(state,state.view,generation)
+		_PersistenceItemOverlayLogic:RegisterViewFacts(view,state.facts)
+		return view
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Merge(Entity owner, string domain, string currentRaw, string proposedRaw, boolean capturedSnapshot)
+		-- A detached partial draft must match its full source, revision and dirty generation; never rebase it.
+		local component=self:Target(owner,domain).component
+		local state=component~=nil and component._T.itemIsolation or nil
+		if state==nil then return {ok=true,value=proposedRaw} end
+		if state.sourceRaw~=currentRaw or domain~="Characters" then return {ok=false,code="ITEM_OVERLAY_SOURCE_CHANGED"} end
+		if proposedRaw==currentRaw then return {ok=true,value=currentRaw} end
+		local overlay=_PersistenceItemOverlayLogic
+		local parsed=overlay:Parse(proposedRaw)
+		if not parsed.ok or parsed.root.kind~=2 then return {ok=false,code="ITEM_OVERLAY_JSON_INVALID"} end
+		local rows=parsed.root.fields.characters
+		local indexed,entries=pcall(function()return overlay:CollectionIndex(rows.value,{kind=1,identity="characterId"})end)
+		if not indexed then return {ok=false,code="ITEM_OVERLAY_ID_INVALID"} end
+		local full=true
+		for id,raw in pairs(state.protectedRaw)do
+			local entry=entries.entries[id]
+			if entry==nil then full=false
+			elseif overlay:Slice(proposedRaw,entry.value)~=raw then return {ok=false,code="ITEM_OVERLAY_PROTECTED_CHANGED"} end
+		end
+		local generation=(_PersistenceHooksLogic:SaveCoordinatorState(owner).domainGenerations or {})[domain] or 0
+		if capturedSnapshot and not full then return {ok=false,code="ITEM_OVERLAY_SNAPSHOT_INCOMPLETE"} end
+		if not full and (not self:CanWrite(owner,{domain},true) or not overlay:HasCurrentDraft(state,proposedRaw,generation))then
+			return {ok=false,code="ITEM_OVERLAY_STALE_DRAFT"}
+		end
+		local policy=_CharacterItemWritePolicyLogic:Build(state,proposedRaw,full)
+		if not policy.ok then return policy end
+		local merged=capturedSnapshot and {ok=true,value=proposedRaw,changed=proposedRaw~=currentRaw}
+			or overlay:Merge(currentRaw,state.viewRaw,proposedRaw,policy.policy)
+		if not merged.ok then return merged end
+		---@type CharacterDataComponent
+		local characters=component
+		local built=self:PrepareCharacters(owner,characters,merged.value)
+		if not built.ok then return built end
+		for id,raw in pairs(state.protectedRaw)do
+			if built.state.protectedRaw[id]~=raw then return {ok=false,code="ITEM_OVERLAY_PROTECTED_CHANGED"} end
+		end
+		if built.state.protectedCount~=state.protectedCount then return {ok=false,code="ITEM_OVERLAY_NEW_INVALID_ROW"} end
+		built.state.revision=state.revision+1
+		component._T.itemIsolation=built.state
+		return merged
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CanWrite(Entity owner, table keys, boolean newMutation)
+		-- OFF stops new partial mutations/deferrals; exact confirmed snapshots are finalized separately by Merge.
+		for _,domain in ipairs(keys)do
+			local component=self:Target(owner,domain).component
+			local state=component~=nil and component._T~=nil and component._T.itemIsolation or nil
+			if state~=nil and (state.sourceRaw~=component.PayloadJson
+				or (newMutation~=false and not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_ITEM_ISOLATION_ENABLED"))) then return false end
+		end
+		return true
+	end
+end

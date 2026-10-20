@@ -9,7 +9,7 @@
 | P0 분류표 확정 | 완료 | 77행 코드 대조와 대처 분류. 구현 변경에 따른 위치·회귀 연결 최종 갱신은 B/C에서 수행 |
 | P1 관측·보고 | 진행 중 | 구조화 이벤트, 원래 로드/준비 상태, 위치·업무 fingerprint, 무DB 전송, 로컬 collector 구현. producer14·collector18 호스트 PASS. 실제 Oracle 전달·Discord 수신·운영 리허설 미실행 |
 | P2 즉시 위험 제거 | 진행 중 | 격리 원문 백업, alias 준비 검사, last-good/cold fallback, 메일·bootstrap·로그인 대기 보완. 카탈로그 최소 범위와 전체 관련 장애 주입·Maker 검증 남음 |
-| P3 관대한 읽기·항목 격리 | 진행 중 | core7 안전 조회·물리 키/의존 영역 저장 차단 및 출시 보유 정의 호환 구현. 손상 항목 원문을 유지하면서 같은 문서의 정상 항목만 저장하는 lossless writer 미구현; 일부 권리·카탈로그 검증 호출 최종 정합 남음 |
+| P3 관대한 읽기·항목 격리 | 진행 중 | core7 안전 조회·물리 키/의존 영역 저장 차단 및 출시 보유 정의 호환 구현. Characters의 독립된 손상 행 원문과 영수증을 보존하는 제한된 부분 writer 구현·호스트 검증; 신규 행 삽입/삭제 및 나머지 영역 부분 writer, 전체 교차 참조·Maker 검증 남음 |
 | P4 쓰기 경로 2초화 | 진행 중 | 동결 payload·저널 기반 공통 복구, 리그 상자·유료·시장·우편 등 호스트 회귀. 실시간 인계 후 runtime 마무리 보강 중. 모든 업무 후속처리·UI51 경로·실제 p95 검증 미완료 |
 | P5 격리 해제·운영 수리 | 진행 중 | 권한·감사·원문/세대 대조·원자 수리·동일 세션 해제 및 운영 UI 구현. 허용 recipe는 설정·구형 terminal 등 고정 범위이며 임의 경제 금액 수리는 제공하지 않음. 수리 범위 정합과 Maker 리허설 남음 |
 | P6 Shadow 검증 장치 | 진행 중 | shadow/enforce 분리 플래그와 로그 전용 거부 회귀 구현. 새 검증 전체의 shadow 연결과 ON/OFF 교차·Maker 확인 남음 |
@@ -378,6 +378,8 @@ P6 자체 추가 DataStorage 호출은 정상/메모리 복구 모두 0, 계정 
 | PendingJobs | 다른 작업/시설 열람, 충돌 없는 신규 작업(공유 자원 검증 뒤) | 문제 job의 비용·보상·취소·재실행/참조 대원 이동 | lifecycle/비용 snapshot/지급·환급 영수증 대조 |
 
 item unavailable projection은 저장 원문과 분리한다. 나머지 항목 저장은 unknown subtree·null·배열/객체·수치 lexeme의 lossless 보존과 교차 참조 gate를 증명한 writer만 허용한다. 증명 전에는 domain/physical closure로 넓힌다. PlayerCore+Resources, Quest+Achievement+Outbox의 물리 묶음을 무시하고 논리 필드만 풀지 않는다.
+
+**현재 구현된 첫 범위:** `PersistenceItemIsolationLogic`의 Characters v2 adapter는 실제 기존 validator/skill preflight에서 실패한 행 중 고유 ID와 idle 참조가 입증된 행만 숨긴다. 루트/영수증 오류·중복 ID·카탈로그 미준비·작업 참조는 부분 쓰기를 열지 않는다. 정상 대원의 검토된 필드 변경, 원문 subtree/unknown 필드/영수증 유지, 숨긴 대원 정원 계산, stale 사본 거절, 초기 migration/validator 실패 진입, 접속 중 ON 자동 해제, OFF 뒤 기존 지연 저장·confirmed snapshot 복원을 호스트에서 검증한다. 신규 행 추가/삭제와 시장 보유권/미검토 메타 변경은 제한 상태다. 이미 a23이 거부하는 손상 행은 그대로 보존하므로 해당 입력의 a23 정상 플레이 PASS를 주장하지 않는다. 정상 대표 사본의 a23→후보 ON 저장→OFF 읽기→a23 재로드 검증과 이 손상 입력의 원문 보존 검증을 구분한다. 새 계정 키/DB 호출은 추가하지 않지만, span parser의 CPU/메모리와 최종 저장 바이트/크레딧은 통합 Maker/P7에서 다시 측정한다.
 
 ### 미확정 쓰기·백업·자동 해제
 

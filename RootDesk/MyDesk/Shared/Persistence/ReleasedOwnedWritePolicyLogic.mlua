@@ -23,6 +23,7 @@ script ReleasedOwnedWritePolicyLogic extends Logic
 		for _,row in ipairs(before.characters or {}) do owned[row.characterId]=row end
 		for _,row in ipairs(after.characters or {}) do
 			local old=owned[row.characterId] or {}
+			if _HttpService:JSONEncode(old)==_HttpService:JSONEncode(row) then continue end
 			if row.potential~=nil then
 				local rule=_CharacterLifecycleCatalogLogic:GetLifecycleRule()
 				if rule==nil or not self:WithinWriteLimit(row.potential,old.potential or 0,rule.promotionPotentialCap) then return false end

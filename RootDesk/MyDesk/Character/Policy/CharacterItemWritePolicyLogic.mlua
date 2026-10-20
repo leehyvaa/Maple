@@ -1,0 +1,89 @@
+@Logic
+script CharacterItemWritePolicyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Fields(string names)
+		-- A reviewed property inventory grants no operation authority; existing application and aggregate checks remain mandatory.
+		local result={}
+		for name in string.gmatch(names,"%S+")do result[name]=true end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CharacterSchema()
+		-- Existing character writers own these fields; unrecognized source subtrees stay immutable in a partial account.
+		local row=self:Fields("ability baseName displayName equipmentVersion equippedUniqueSkillId exp identityVersion instructorId level levelVersion nameSource overflowExp personalityTag potential promotion retired roleTag runLockId skillFailStreak skillFragments templateId uniqueSkillId uniqueSkillLevel")
+		row.stats=self:Fields("str agi int vit sense luck")
+		row.skillSlots=self:Fields("slot1 slot2 slot3 slot4 slot5")
+		row.uniqueSkillsByStage=self:Fields("schemaVersion stage1 stage2 stage3 stage4 stage5")
+		row.injury=self:Fields("severity healCompleteAtUtcMs sourceRunId cause occurredAtUtcMs")
+		row.growthPolicy=self:Fields("kind primary secondary")
+		local mastery=self:Fields("skillId source masteryLevel masteryExp inheritedLevel sourceCharacterId sourceUniqueSkillId")
+		row.skillSlotMetadata={schemaVersion=true,slot1=mastery,slot2=mastery,slot3=mastery,slot4=mastery,slot5=mastery}
+		local offer=self:Fields("offerId level state choices selectedPolicy selectedSkillId replaceSlot operationId parentOfferId splitIndex")
+		offer.result=self:Fields("kind code success gainedStats generalSkillId generalSkillId2 generalSkillCandidates inheritedSkillId inheritedSkillLevel selectedSkillId replacedSkillId masteryChanged skillFailStreak fragmentOther fragmentGain fragmentId fragments gainedAmount resultKind")
+		row.pendingLevelUps={schemaVersion=true,count=true,offersById={schemaVersion=true,dynamicEntry=offer}}
+		row.pendingPersonalityChoice=self:Fields("schemaVersion state currentTag candidateTag appliedCandidate operationId promotion resolutionReason choices")
+		-- Appearance/career history and economic import identities are not generic writable subtrees.
+		return row
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Build(table state, string proposedRaw, boolean fullSnapshot)
+		-- Generate exact structural paths; dynamic offer IDs are scoped to their one reviewed map.
+		local overlay=_PersistenceItemOverlayLogic
+		local before,after=overlay:Parse(state.sourceRaw),overlay:Parse(proposedRaw)
+		if not before.ok or not after.ok then return {ok=false,code="ITEM_POLICY_JSON_INVALID"} end
+		local policy={mutablePaths={},preservePaths={},collections={},retainedSequences={}}
+		local root={dataVersion=true,lastActionId=true,lastActionKind=true,
+			characters={identity="characterId",entry=self:CharacterSchema()},
+			appliedOps={retainedMap=true},appliedOpOrder={retainedSequence=true},resolvedOfferOrder={retainedSequence=true}}
+		local built=pcall(function()self:Walk(policy,root,before.root,after.root,"")end)
+		if not built then return {ok=false,code="ITEM_POLICY_SHAPE_INVALID"} end
+		policy.collections["/characters"]={kind=1,identity="characterId",protectedIds=state.protectedIds,
+			allowInsert=false,allowRemove=false}
+		if fullSnapshot then
+			-- Full protected-row bytes are unavailable to a command draft; only server rollback/confirmed snapshots carry them.
+			policy.collections["/appliedOps"]={kind=2,allowInsert=true,allowRemove=true}
+			policy.mutablePaths["/appliedOps/*"]=true
+			policy.retainedSequences={}
+		end
+		return {ok=true,policy=policy}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Walk(table policy, table schema, table original, table proposed, string path)
+		-- Schema absence freezes an original subtree; deleting a parent with unknown descendants also fails closed.
+		local overlay=_PersistenceItemOverlayLogic
+		if schema.retainedSequence then policy.retainedSequences[path]=true;policy.mutablePaths[path]=true;return end
+		if schema.retainedMap then
+			local ids={}
+			for key,_ in pairs(original~=nil and original.fields or {})do if key~="schemaVersion"then ids[key]=true end end
+			policy.collections[path]={kind=2,retainedIds=ids,allowInsert=true};return
+		end
+		if schema.identity~=nil then
+			local before=original~=nil and overlay:CollectionIndex(original,{kind=1,identity=schema.identity}) or {entries={}}
+			local after=proposed~=nil and overlay:CollectionIndex(proposed,{kind=1,identity=schema.identity}) or {entries={}}
+			for id,entry in pairs(before.entries)do self:Walk(policy,schema.entry,entry.value,
+				after.entries[id]~=nil and after.entries[id].value or nil,path.."/*")end
+			return
+		end
+		local fields={}
+		for key,_ in pairs(original~=nil and original.fields or {})do fields[key]=true end
+		for key,_ in pairs(proposed~=nil and proposed.fields or {})do fields[key]=true end
+		for key,_ in pairs(schema)do if key~="dynamicEntry"then fields[key]=true end end
+		for key,_ in pairs(fields)do
+			local old=original~=nil and original.fields~=nil and original.fields[key] or nil
+			local nextValue=proposed~=nil and proposed.fields~=nil and proposed.fields[key] or nil
+			local childPath=overlay:ChildPath(path,key)
+			local child=schema[key] or schema.dynamicEntry
+			if child==nil then
+				if old~=nil then policy.preservePaths[childPath]=true end
+			elseif child==true then policy.mutablePaths[childPath]=true
+			else
+				policy.mutablePaths[childPath]=true
+				self:Walk(policy,child,old~=nil and old.value or nil,nextValue~=nil and nextValue.value or nil,childPath)
+			end
+		end
+	end
+end

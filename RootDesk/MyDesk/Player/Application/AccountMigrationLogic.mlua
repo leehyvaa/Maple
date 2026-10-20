@@ -43,6 +43,13 @@ script AccountMigrationLogic extends Logic
 			pcall(function() _ResilienceReportLogic:RecordRuleEvaluation("PERSIST.LOAD.DOMAIN",1) end)
 			local executed, result = pcall(function() return entry.migrate() end)
 			if executed and type(result) ~= "table" then executed, result = false, "MIGRATION_RESULT_INVALID" end
+			if not executed or not result.ok then
+				local attempted,partial=pcall(function()
+					entry.target:Hydrate(type(entry.original)=="string" and entry.original or "")
+					return _PersistenceResiliencePortLogic:PrepareItemIsolation(owner,entry.key,entry.original or "")
+				end)
+				if attempted and partial.ok then executed,result=true,{ok=true,changed=false,itemIsolated=true} end
+			end
 			if not executed then
 				log_error("DE-PERSIST DOMAIN_MIGRATION_EXCEPTION key=" .. entry.key .. " errorType=" .. type(result))
 				if type(result) == "string" and not Environment:IsPublishedPlay() and Environment:IsMakerPlay() then
@@ -71,6 +78,7 @@ script AccountMigrationLogic extends Logic
 		local inventoryResult = inventoryMigration.result
 		local crossWritable = #_PersistenceDomainRegistryLogic:FilterLoadWritable(owner,
 			{ _PersistenceDomainRegistryLogic.CharactersKey, _PersistenceDomainRegistryLogic.InventoryKey }) == 2
+			and characters._T.itemIsolation==nil
 		local characterData = crossWritable and characters:CreateWorkingCopy() or nil
 		local inventoryData = crossWritable and inventory:CreateWorkingCopy() or nil
 		-- Starter appearance/template changes apply only in first-account creation. Returning accounts

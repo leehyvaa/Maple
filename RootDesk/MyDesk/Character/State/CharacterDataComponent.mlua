@@ -21,6 +21,7 @@ script CharacterDataComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
 		-- Loads validated persisted data into the owning component cache.
+		if self._T.itemIsolation~=nil and self._T.itemIsolation.sourceRaw~=payloadJson then self._T.itemIsolation=nil end
 		self.PayloadJson = payloadJson or ""
 		self.CachedJson, self.CachedData = "", nil
 		if self._T ~= nil then self._T.loadIsolationView = nil end
@@ -30,6 +31,9 @@ script CharacterDataComponent extends Component
 	method table GetData()
 		-- Decodes the authoritative character-domain payload, reusing the memo when it is unchanged.
 		if self._T ~= nil and self._T.loadIsolation then return nil end
+		if self._T.itemIsolation~=nil then
+			return _PersistenceResiliencePortLogic:ReadItemIsolation(self.Entity,"Characters",self.PayloadJson,false)
+		end
 		local payloadJson = self.PayloadJson
 		local resolved = _PersistencePayloadCacheLogic:Resolve("Characters", payloadJson,
 			self.CachedJson, self.CachedData)
@@ -174,6 +178,7 @@ script CharacterDataComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table MigrateToCurrent()
 		-- Performs migrate to current within the script's declared authority.
+		if self._T.itemIsolation~=nil then return {ok=true,changed=false,itemIsolated=true} end
 		local data = self:CreateWorkingCopy()
 		if data == nil or data.schemaVersion == nil then
 			return { ok = false, code = "CHAR_SCHEMA_MISSING" }
@@ -626,9 +631,24 @@ script CharacterDataComponent extends Component
 	method void RestorePayload(string payloadJson)
 		-- Restores exact persisted bytes and invalidates every decoded reference, even for identical bytes.
 		if self._T ~= nil and self._T.loadIsolation then error("PERSISTENCE_DOMAIN_UNAVAILABLE") end
+		if self._T.itemIsolation~=nil then
+			local merged=_PersistenceResiliencePortLogic:MergeItemIsolation(self.Entity,"Characters",self.PayloadJson,payloadJson or "")
+			if not merged.ok then error(merged.code) end
+			payloadJson=merged.value
+		end
 		self.PayloadJson = payloadJson or ""
 		self.CachedJson = ""
 		self.CachedData = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RestoreCapturedPayload(string payloadJson)
+		-- Persistence alone supplies its exact pre-attempt or storage-confirmed full document; commands use RestorePayload.
+		if self._T.itemIsolation==nil then self:RestorePayload(payloadJson);return end
+		local restored=_PersistenceResiliencePortLogic:RestoreCapturedItems(self.Entity,"Characters",self.PayloadJson,payloadJson)
+		if not restored.ok then error(restored.code) end
+		self.PayloadJson=restored.value
+		self.CachedJson,self.CachedData="",nil
 	end
 
 	@ExecSpace("ServerOnly")
@@ -641,6 +661,9 @@ script CharacterDataComponent extends Component
 	method table CreateWorkingCopy()
 		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
 		if self._T ~= nil and self._T.loadIsolation then return nil end
+		if self._T.itemIsolation~=nil then
+			return _PersistenceResiliencePortLogic:ReadItemIsolation(self.Entity,"Characters",self.PayloadJson,true)
+		end
 		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
 		return _HttpService:JSONDecode(self.PayloadJson)
 	end
