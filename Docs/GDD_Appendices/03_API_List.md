@@ -217,7 +217,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 ### 5.8 계정 오디오·표시 설정
 
 - `RequestSetAudioSettings(bridge, masterVolume, bgmVolume, sfxVolume, requestId)`: 세 음량을 `Resources.audioSettings`에 원자 저장한다. Client가 최종 믹스 결과를 보내지 않는다.
-- `RequestSetDisplaySettings(bridge, reducedMotion, requestId)`: 감소 모션만 `Resources.displaySettings`에 저장한다. 접근성 값을 `audioSettings`에 섞지 않는다.
+- `RequestSetDisplaySettings(bridge, reducedMotion, requestId, showBoss, showTreasure, showAltar)`: 감소 모션과 지도 랜드마크 토글(2026-10-20, 뒤 세 인자가 없으면 저장된 토글 유지)을 `Resources.displaySettings`에 저장한다. 접근성 값을 `audioSettings`에 섞지 않는다.
 - 두 요청 모두 sender/rate limit/tracked `requestId`를 거치며 실패 시 서버 snapshot으로 화면을 복구한다.
 
 ### 5.9 원정대 리그

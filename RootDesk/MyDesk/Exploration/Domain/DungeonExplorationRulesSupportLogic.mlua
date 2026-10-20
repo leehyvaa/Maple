@@ -609,8 +609,10 @@ script DungeonExplorationRulesSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string PlaceRestNearStart(table generated, integer maxHops)
 		-- The guided first run must meet a rest node early: swap one PORT role onto a movable node within
-		-- `maxHops` of the player start (farthest band first, so the very first step still shows something
-		-- else), then refresh the fingerprint over the adjusted frozen layout. Returns the rest node id.
+		-- `maxHops` of the player start, then refresh the fingerprint over the adjusted frozen layout. Returns
+		-- the rest node id. The moved rest keeps the requested PORT spacing from the other rests when any
+		-- target allows it (2026-10-20: moving the first PORT blindly put two rests side by side in about a
+		-- quarter of first runs); ties prefer the farthest band, so the very first step still shows something else.
 		local graph = generated.graph
 		local nodeLayout = generated.nodeLayout
 		local startId = graph.startOrder ~= nil and graph.startOrder[1] or ""
@@ -631,13 +633,26 @@ script DungeonExplorationRulesSupportLogic extends Logic
 			end
 		end
 		if #portIds == 0 then return "" end
-		local targetId = ""
+		local requested = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_REST_MIN_GRAPH_DISTANCE")
+		local portDistances = self:BuildNodeLayoutDistanceIndex(graph, portIds)
+		local targetId, portId, bestSpacing = "", "", -1
 		for hops = maxHops, 1, -1 do
-			local band = candidatesByHop[hops]
-			if targetId == "" and band ~= nil and #band > 0 then targetId = band[1] end
+			for _, candidateId in ipairs(candidatesByHop[hops] or {}) do
+				for _, movedId in ipairs(portIds) do
+					-- Spacing to the rests that stay; capped so a farther band wins once the request is met.
+					local spacing = requested
+					for _, otherId in ipairs(portIds) do
+						if otherId ~= movedId then
+							spacing = math.min(spacing, (portDistances[otherId] or {})[candidateId] or requested)
+						end
+					end
+					if spacing > bestSpacing then
+						targetId, portId, bestSpacing = candidateId, movedId, spacing
+					end
+				end
+			end
 		end
 		if targetId == "" then return "" end
-		local portId = portIds[1]
 		for _, key in ipairs({ "nodeType", "encounterId", "resourceSiteKind", "restDistance", "randomOrigin" }) do
 			nodeLayout[portId][key], nodeLayout[targetId][key] = nodeLayout[targetId][key], nodeLayout[portId][key]
 		end

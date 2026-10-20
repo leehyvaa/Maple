@@ -70,8 +70,9 @@ script ManualExplorationLandmarkPresenterLogic extends Logic
 		self.TogglesHome = self.Toggles.UITransformComponent.anchoredPosition
 		self.Markers = self.Markers or {}
 		self.Indicators = self.Indicators or {}
-		-- Toggles live for the whole world session (default off); a reopened screen keeps the player's choice.
-		self.Shown = self.Shown or { BOSS = false, TREASURE = false, ALTAR = false }
+		-- Toggles are the account's saved choice (2026-10-20: boss on, chest/altar off until changed);
+		-- ClientDisplaySettingsLogic owns and persists them.
+		self.Shown = _ClientDisplaySettingsLogic:GetMapLandmarks()
 		self:WireToggles()
 		return true
 	end
@@ -107,8 +108,9 @@ script ManualExplorationLandmarkPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Toggle(string kind)
-		-- Flips one landmark kind and redraws at once from the last snapshot.
-		self.Shown[kind] = not (self.Shown[kind] == true)
+		-- Flips one landmark kind, saves it for the account and redraws at once from the last snapshot.
+		_ClientDisplaySettingsLogic:SetMapLandmarkShown(kind, not (self.Shown[kind] == true))
+		self.Shown = _ClientDisplaySettingsLogic:GetMapLandmarks()
 		self:PaintToggles()
 		log("[VRF] DE-MANUAL LANDMARK_TOGGLE kind=" .. kind .. " on=" .. tostring(self.Shown[kind]))
 		if self.Manual ~= nil then self:Sync(self.Manual) end
@@ -145,6 +147,12 @@ script ManualExplorationLandmarkPresenterLogic extends Logic
 		-- Draws one marker per shown landmark and hides the rest; edge indicators follow from the camera.
 		if not self:Bind() then return end
 		self.Manual = manual
+		-- The saved toggles can arrive after the first bind; repaint the checks when they differ.
+		local saved = _ClientDisplaySettingsLogic:GetMapLandmarks()
+		if saved.BOSS ~= self.Shown.BOSS or saved.TREASURE ~= self.Shown.TREASURE or saved.ALTAR ~= self.Shown.ALTAR then
+			self.Shown = saved
+			self:PaintToggles()
+		end
 		self:PlaceToggles()
 		local rows = _ManualExplorationMapViewPolicyLogic:BuildLandmarkDTOs(manual, self.Shown)
 		local live, names = {}, {}

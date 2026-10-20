@@ -84,10 +84,11 @@ class StarterFixedAppearanceRegression(unittest.TestCase):
             self.assertEqual(restored["starterCostumeId"], costume_id)
             self.assertEqual(restored["gloveRuid"], "")
             self.assertTrue(codec["IsSelectionValid"](codec, restored))
-            self.assertTrue(equipment["ApplyStarterWeapon"](equipment, restored))
-            self.assertEqual(restored["oneHandRuid"], row["oneHandRuid"])
-            self.assertEqual(restored["twoHandRuid"], "")
-            self.assertEqual(restored["subWeaponRuid"], "")
+            # The saved marker is kept, but the avatar shows the equipped weapon (none here), not the costume one.
+            rendered = equipment["ResolveAppearance"](equipment, self.host.table({"appearance": restored}))
+            self.assertEqual(rendered["oneHandRuid"], "")
+            self.assertEqual(rendered["twoHandRuid"], "")
+            self.assertEqual(rendered["subWeaponRuid"], "")
 
     def test_existing_unmarked_appearance_is_not_upgraded_by_character_id(self):
         codec = self.host.load("AppearanceCodeLogic")

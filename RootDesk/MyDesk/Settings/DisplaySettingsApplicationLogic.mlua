@@ -2,8 +2,9 @@
 script DisplaySettingsApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method table SetDisplaySettings(Entity owner, boolean reducedMotion)
+	method table SetDisplaySettings(Entity owner, boolean reducedMotion, table mapLandmarks)
 		-- Persists one versioned account display snapshot through the shared unit-of-work boundary.
+		-- mapLandmarks (map toggle choices) is optional; nil keeps the saved ones.
 		if not isvalid(owner) then
 			return { ok = false, code = "OWNER_NOT_FOUND", payloadJson = "", version = 0 }
 		end
@@ -18,7 +19,7 @@ script DisplaySettingsApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = 0 }
 		end
-		local result = resources:SetDisplaySettings(reducedMotion)
+		local result = resources:SetDisplaySettings(reducedMotion, mapLandmarks)
 		if result.ok and result.mutated then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
 				{ reason = "DISPLAY_SETTINGS", forceSave = false })

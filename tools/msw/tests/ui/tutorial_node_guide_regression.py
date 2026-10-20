@@ -373,6 +373,23 @@ class TutorialRestRigRegression(unittest.TestCase):
             assert(generated.metadata.tutorialRestNodeId == nil)
         """)
 
+    def test_moved_rest_keeps_spacing_from_the_other_rests(self):
+        # S - A - B - Q and A - F - G - P. Moving the first PORT (P) onto B would sit beside Q;
+        # moving Q onto B keeps the two rests four steps apart.
+        self.lua.execute("""
+            _ExplorationRuleCatalogLogic = { GetInteger = function() return 3 end }
+            local graph = { startOrder = { "S" }, nodeOrder = { "S", "A", "B", "F", "G", "P", "Q" },
+                adjacency = { S = { "A" }, A = { "S", "B", "F" }, B = { "A", "Q" }, F = { "A", "G" },
+                    G = { "F", "P" }, P = { "G" }, Q = { "B" } } }
+            local layout = { S = { nodeType = "START" }, A = { nodeType = "MONSTER" }, B = { nodeType = "FARMING" },
+                F = { nodeType = "EVENT" }, G = { nodeType = "MONSTER" }, P = { nodeType = "PORT" }, Q = { nodeType = "PORT" } }
+            local generated = { graph = graph, nodeLayout = layout, metadata = { layoutFingerprint = "old" } }
+            local rest = _DungeonExplorationRulesSupportLogic:PlaceRestNearStart(generated, 2)
+            assert(rest == "B", rest)
+            assert(layout.B.nodeType == "PORT" and layout.P.nodeType == "PORT", "far rest stays")
+            assert(layout.Q.nodeType == "FARMING", "the rest beside the target is the one moved")
+        """)
+
     def test_no_candidate_or_no_rest_returns_empty(self):
         self.lua.execute("""
             local generated = chain()
