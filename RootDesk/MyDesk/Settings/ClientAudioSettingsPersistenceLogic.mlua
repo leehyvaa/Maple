@@ -10,23 +10,129 @@ script ClientAudioSettingsPersistenceLogic extends Logic
 	property string PendingSaveRequestId = ""
 	property integer SaveRetryCount = 0
 	property integer MaxSaveRetries = 2
+	property string SaveState = "IDLE"
+
+	@ExecSpace("ClientOnly")
+	method void TrackSettingsSave(string requestId)
+		-- A local preference stays effective while its exact server request is observed without replay.
+		if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.waitOwner) end
+		local owner = {active=true, requestId=requestId, queryId=""}
+		self._T.waitOwner = owner
+		self.SaveState = "PENDING"
+		_UIRequestWaitLogic:Track(owner, "SetAudioSettings", requestId, {visual=function()
+			if self._T.waitOwner ~= owner or self.PendingSaveRequestId ~= requestId then return end
+			self.SaveState = "UNCONFIRMED"
+			_ToastPresenterLogic:ShowLocalized("ui.settings.save_pending", {}, "INFO", "SETTINGS_SAVE_DELAY")
+		end, expired=function()
+			if self._T.waitOwner == owner and self.PendingSaveRequestId == requestId then self:ScheduleConfirmationRead() end
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleConfirmationRead()
+		-- Query the bounded memory evidence for the original request; absence never means failed or safe to replay.
+		local owner = self._T.waitOwner
+		if owner == nil or owner.requestId ~= self.PendingSaveRequestId or owner.queryId ~= "" then return end
+		_UIRequestWaitLogic:DeferRead(owner, {current=function()
+			return self._T.waitOwner == owner and self.PendingSaveRequestId == owner.requestId
+		end, read=function()
+			local player = _UserService.LocalPlayer
+			local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+			if bridge == nil then return end
+			owner.queryId = "settings-proof-" .. _UtilLogic:NewGuid()
+			local queryId = owner.queryId
+			_UIRequestWaitLogic:Track(owner, "ObservedResult", queryId, {expired=function()
+				if self._T.waitOwner ~= owner or owner.queryId ~= queryId then return end
+				owner.queryId = ""
+				self:ScheduleConfirmationRead()
+			end})
+			_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge, "SetAudioSettings", owner.requestId, queryId)
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CompleteSettingsSave(string requestId)
+		-- A response or exact write proof changes only save status, never the current local preference.
+		if requestId == "" or requestId ~= self.PendingSaveRequestId then return end
+		if self._T.waitOwner ~= nil then
+			_UIRequestWaitLogic:Resolve(self._T.waitOwner, requestId)
+			if self._T.waitOwner.queryId ~= "" then _UIRequestWaitLogic:Resolve(self._T.waitOwner, self._T.waitOwner.queryId) end
+		end
+		self.SaveRetryCount = 0
+		self.PendingSaveRequestId = ""
+		self.SaveState = "SAVED"
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnSettingsObserved(PersistenceObservedResultEvent event)
+		-- Correlate proof independently from ordinary snapshots so an old response cannot reset a newer edit.
+		local owner = self._T.waitOwner
+		if owner == nil or event.Operation ~= "SetAudioSettings" or event.RequestId ~= self.PendingSaveRequestId
+			or event.QueryId ~= owner.queryId or owner.queryId == "" then return end
+		_UIRequestWaitLogic:Resolve(owner, owner.queryId)
+		-- Keep UNKNOWN's observer identity for a later authoritative push; no polling loop is started.
+		if event.Known and event.Ok then self:CompleteSettingsSave(event.RequestId) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnSettingsWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		-- Only the original settings write can complete this pending preference generation.
+		if event.RequestOperation == "RequestSetAudioSettings" and event.StorageOperation == "AUDIO_SETTINGS" then
+			self:CompleteSettingsSave(event.RequestId)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HandleSaveFailure(string code)
+		-- Only explicit pre-admission transient rejections may reissue the latest preference.
+		if code == "RATE_LIMITED" or code == "REQUEST_QUEUE_FULL" or code == "LOAD_NOT_READY" then
+			if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.waitOwner, self.PendingSaveRequestId) end
+			self.PendingSaveRequestId = ""
+			self:RetryLatestSave()
+			return
+		end
+		self.SaveState = "UNCONFIRMED"
+		-- Result-unknown writes are completed by the server. This client does not repeat the mutation.
+		self:ScheduleConfirmationRead()
+	end
+
 
 	@ExecSpace("ClientOnly")
 	method void ScheduleSave()
-		-- Debounces local edits and persists only the newest client-owned audio snapshot.
+		-- Debounce current preferences; the frame fallback and timer share one epoch and one submission.
 		if self.SettingsLoaded ~= true then return end
-		if self.SaveTimerId > 0 then _TimerService:ClearTimer(self.SaveTimerId) end
-		self.SaveTimerId = _TimerService:SetTimerOnce(function()
-			self.SaveTimerId = 0
-			local player = _UserService.LocalPlayer
-			local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
-			if bridge ~= nil then
-				self.PendingSaveRequestId = "audio-settings-" .. _UtilLogic:NewGuid()
-				_GameRequestBridgeAudioLogic:RequestSetAudioSettings(bridge,
-					self.PendingMasterVolume, self.PendingBGMVolume, self.PendingSFXVolume,
-					self.PendingSaveRequestId)
-			end
-		end, 0.35)
+		if self.SaveTimerId > 0 then pcall(function() _TimerService:ClearTimer(self.SaveTimerId) end) end
+		self._T.saveEpoch = (self._T.saveEpoch or 0) + 1
+		local epoch = self._T.saveEpoch
+		self._T.saveCountdown = 0.35
+		local ok, timerId = pcall(function() return _TimerService:SetTimerOnce(function()
+			if self._T.saveEpoch == epoch and self._T.saveCountdown ~= nil then self:SendLatestSave() end
+		end, 0.35) end)
+		self.SaveTimerId = ok and (timerId or 0) or 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendLatestSave()
+		-- Submission happens once per edit generation; a confirmation timeout never invokes this method.
+		self._T.saveCountdown = nil
+		if self.SaveTimerId > 0 then pcall(function() _TimerService:ClearTimer(self.SaveTimerId) end) end
+		self.SaveTimerId = 0
+		local player = _UserService.LocalPlayer
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge == nil then return end
+		self.PendingSaveRequestId = "audio-settings-" .. _UtilLogic:NewGuid()
+		self:TrackSettingsSave(self.PendingSaveRequestId)
+		_GameRequestBridgeAudioLogic:RequestSetAudioSettings(bridge, self.PendingMasterVolume, self.PendingBGMVolume, self.PendingSFXVolume, self.PendingSaveRequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- A missing timer cannot lose a user's latest preference; no network work runs when clean.
+		if self._T.saveCountdown == nil then return end
+		self._T.saveCountdown -= math.max(0, delta)
+		if self._T.saveCountdown <= 0 then self:SendLatestSave() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -79,15 +185,11 @@ script ClientAudioSettingsPersistenceLogic extends Logic
 		elseif event.Action == "SetAudioSettings" and envelope ~= nil
 			and tostring(envelope.clientActionId or "") == self.PendingSaveRequestId then
 			if envelope.ok == true then
-				self.SaveRetryCount = 0
-				self.PendingSaveRequestId = ""
+				self:CompleteSettingsSave(self.PendingSaveRequestId)
 				log("DE-AUDIO SETTINGS_SAVED")
 			else
 				log_warning("DE-AUDIO SETTINGS_SAVE_FAILED code=" .. tostring(envelope.code))
-				-- Consume this response before scheduling a retry so duplicate delivery cannot
-				-- spend retry budget multiple times for the same request generation.
-				self.PendingSaveRequestId = ""
-				self:RetryLatestSave()
+				self:HandleSaveFailure(tostring(envelope.code or "UNKNOWN"))
 			end
 		end
 	end
@@ -95,7 +197,12 @@ script ClientAudioSettingsPersistenceLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases pending persistence work and clears session request ownership.
-		if self.SaveTimerId > 0 then _TimerService:ClearTimer(self.SaveTimerId) end
+		self._T.saveEpoch = (self._T.saveEpoch or 0) + 1
+		self._T.saveCountdown = nil
+		if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.waitOwner) end
+		self._T.waitOwner = nil
+		self.SaveState = "IDLE"
+		if self.SaveTimerId > 0 then pcall(function() _TimerService:ClearTimer(self.SaveTimerId) end) end
 		self.SaveTimerId = 0
 		self.SettingsLoaded = false
 		self.BootstrapAccepted = false

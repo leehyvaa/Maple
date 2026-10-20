@@ -103,6 +103,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.harness = create_harness()
+        cls.harness.load_class("UIRequestWaitLogic")
         cls.harness.load_class("HeadquartersAlliancePresenterLogic", {"IsAllianceOperation"})
         cls.lua = cls.harness.lua
         cls.maintenance = cls.harness.load_class("ExpeditionMaintenanceUILogic", {"OnUpdate"})
@@ -127,13 +128,13 @@ class UIArchitectureRegressionTests(unittest.TestCase):
             "RuleCodexUILogic", {"ResetSession", "CloseContext"}
         )
         cls.audio_persistence = cls.harness.load_class(
-            "ClientAudioSettingsPersistenceLogic", set()
+            "ClientAudioSettingsPersistenceLogic"
         )
         load_authored_handler(
             cls.harness, "ClientAudioSettingsPersistenceLogic", "OnAudioSettingsEvent"
         )
         cls.display_persistence = cls.harness.load_class(
-            "ClientDisplaySettingsPersistenceLogic", set()
+            "ClientDisplaySettingsPersistenceLogic"
         )
         load_authored_handler(
             cls.harness, "ClientDisplaySettingsPersistenceLogic", "OnDisplaySettingsEvent"
@@ -157,6 +158,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
             _test_sfx_reconcile_calls = 0
             _test_sink_release_calls = 0
             _test_sink_last_handlers = 'unset'
+            _UIRequestWaitLogic:OnEndPlay()
             _PresentationCopyCatalogLogic = { Text = function(self, key) return key end }
             _IllustratedLoadingLogic = { Complete = function() end }
             _HeadquartersExplorationEntryLogic = { ResetSession = function() end }
@@ -413,7 +415,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
             """
             _UIPresentationEventBusLogic = {
                 DecodePresentationEnvelope = function()
-                    return { ok = false, code = 'TEMPORARY', clientActionId = 'audio-current' }
+                    return { ok = false, code = 'RATE_LIMITED', clientActionId = 'audio-current' }
                 end
             }
             """
@@ -444,7 +446,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
             """
             _UIPresentationEventBusLogic = {
                 DecodePresentationEnvelope = function()
-                    return { ok = false, code = 'TEMPORARY', clientActionId = 'display-current' }
+                    return { ok = false, code = 'RATE_LIMITED', clientActionId = 'display-current' }
                 end
             }
             """

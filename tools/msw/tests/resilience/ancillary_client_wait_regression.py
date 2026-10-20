@@ -1,0 +1,200 @@
+"""Actual ancillary UI owners with detached native transport/control ports; no Maker claim."""
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+from mlua_test_harness import create_harness
+sys.path.insert(0, str(ROOT / 'tools/msw/tests/ui'))
+from ui_request_ownership_regression import load_authored_handler
+
+
+class AncillaryClientWaitTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.h = create_harness()
+        cls.lua = cls.h.lua
+        for name in ('UIRequestWaitLogic', 'EquipmentSpecPresenterLogic', 'NotificationBadgeLogic', 'PowerChangeFeedbackLogic'):
+            cls.h.load_class(name)
+        for kind in ('Audio', 'Display'):
+            name = f'Client{kind}SettingsPersistenceLogic'
+            cls.h.load_class(name)
+            for event in (f'On{kind}SettingsEvent', 'OnSettingsObserved', 'OnSettingsWriteConfirmed'):
+                load_authored_handler(cls.h, name, event)
+        for name, event in (('EquipmentSpecPresenterLogic', 'OnEquipmentSpecsResult'),
+                            ('NotificationBadgeLogic', 'OnBadgeRequestResult'),
+                            ('PowerChangeFeedbackLogic', 'OnRequestResult')):
+            load_authored_handler(cls.h, name, event)
+
+    def setUp(self):
+        self.lua.execute('''
+          isvalid=function(value)return type(value)=='table'end
+          log=function()end;log_warning=function()end;log_error=function()end
+          _DataStorageService=setmetatable({},{__index=function()error('NO_CLIENT_DB')end})
+          _UIPresentationEventBusLogic={Publish=function()end,DecodePresentationEnvelope=function(_,topic,action,raw)return raw end,
+            DecodeObject=function(_,raw)return raw end}
+          Environment={IsPublishedPlay=function()return true end}
+          local serial=0;_UtilLogic={ElapsedSeconds=0,NewGuid=function()serial=serial+1 return 'id'..serial end}
+          _TimerService={SetTimerOnce=function()error('TIMER_UNAVAILABLE')end,ClearTimer=function()end}
+          enabled=true;calls={};bridge={RequestLoadCached=function(_,id)table.insert(calls,{operation='Load',id=id})end}
+          _UserService={LocalPlayer={GetComponent=function()return bridge end}}
+          _GameRequestBridgeCharacterLogic={RequestGetEquipmentSpecs=function(_,owner,ids,id)table.insert(calls,{operation='GetEquipmentSpecs',ids=ids,id=id})end}
+          _GameRequestBridgeNotificationLogic={RequestSummary=function(_,owner,id)table.insert(calls,{operation='NotificationBadgeSummary',id=id})end}
+          waiters=_UIRequestWaitLogic;waiters:OnEndPlay();waiters:RegisterPolicyPort({enabled=function()return enabled end})
+          specs=_EquipmentSpecPresenterLogic;specs:OnEndPlay()
+          badges=_NotificationBadgeLogic;badges:OnEndPlay();badges.Ready=true;badges.PlayerDataReady=true
+          badges.Definitions={MAIL_UNCLAIMED={},MARKET_ACTIVITY={},SAMPLE={}};badges.SourceCounts={MAIL_UNCLAIMED={},MARKET_ACTIVITY={},SAMPLE={}}
+          badges.ParentBindings={};badges.MailRevision=3;badges.MarketRevision=3;badges.RequestGeneration=0
+          badges.SourceCounts.MAIL_UNCLAIMED.SERVER_SUMMARY=7
+          _AudioCueLogic={Play=function()end}
+          power=_PowerChangeFeedbackLogic;power:OnEndPlay();presented=0
+          power.PresentDelta=function(_,id,snapshot)presented=presented+1;power.Pending=nil end
+          _PowerChangeFeedbackSupportLogic={ResolveScope=function()return {power=10,breakdown={}}end}
+          toasts=0;_ToastPresenterLogic={ShowLocalized=function()toasts=toasts+1 end}
+          _GameRequestBridgeAudioLogic={RequestSetAudioSettings=function(_,owner,m,b,s,id)table.insert(calls,{operation='SetAudioSettings',id=id,master=m})end}
+          _GameRequestBridgeDisplayLogic={RequestSetDisplaySettings=function(_,owner,reduced,id)table.insert(calls,{operation='SetDisplaySettings',id=id,reduced=reduced})end}
+          _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,owner,op,original,id)table.insert(calls,{operation='ObservedResult',id=id,original=original,originalOperation=op})end}
+          audio=_ClientAudioSettingsPersistenceLogic;audio:OnEndPlay();audio.SettingsLoaded=true;audio.PendingMasterVolume=.5
+          display=_ClientDisplaySettingsPersistenceLogic;display:OnEndPlay();display.SettingsLoaded=true;display.PendingReducedMotion=true
+        ''')
+
+    def test_equipment_timer_failure_batches_normally_and_silence_recovers_without_hover(self):
+        self.lua.execute('''
+          specs:Prefetch('sword');specs:Prefetch('sword');specs:OnUpdate(.05)
+          assert(#calls==1);local old=calls[1].id
+          waiters:Advance(10);assert(next(specs.RequestBatches)==nil and specs.PendingIds.sword==nil)
+          waiters:Advance(2);specs:OnUpdate(.05);assert(#calls==2)
+          specs:OnEquipmentSpecsResult({Topic='REQUEST_RESULT',Action='GetEquipmentSpecs',PayloadJson={clientActionId=old,ok=true,payloadJson={specs={sword={slot='WEAPON',bonuses={}}}}}})
+          assert(specs:Get('sword')==nil,'retired response overwrote newer request')
+          waiters:Advance(10);waiters:Advance(100);specs:OnUpdate(100);specs:Prefetch('sword')
+          assert(#calls==2 and specs.FailureCounts.sword==2 and next(specs.RequestBatches)==nil)
+        ''')
+
+    def test_equipment_success_stays_cached_and_off_or_leave_cannot_start_retry(self):
+        self.lua.execute('''
+          specs:Prefetch('armor');specs:OnUpdate(.05);local id=calls[1].id
+          specs:OnEquipmentSpecsResult({Topic='REQUEST_RESULT',Action='GetEquipmentSpecs',PayloadJson={clientActionId=id,ok=true,payloadJson={specs={armor={slot='ARMOR',bonuses={hp=1}}}}}})
+          waiters:Advance(100);specs:Prefetch('armor');specs:OnUpdate(100)
+          assert(#calls==1 and specs:Get('armor').slot=='ARMOR')
+          specs:Prefetch('sword');specs:OnUpdate(.05);enabled=false;waiters:Advance(10);waiters:Advance(100)
+          assert(#calls==2 and specs.PendingIds.sword==nil)
+          enabled=true;specs:Prefetch('bow');specs:OnUpdate(.05);waiters:Advance(10)
+          specs:OnEndPlay();waiters:Advance(100);specs:OnUpdate(100)
+          assert(#calls==3 and next(specs.RequestBatches)==nil)
+        ''')
+
+    def test_equipment_malformed_response_ends_observation_without_retrying_data_error(self):
+        self.lua.execute('''
+          specs:Prefetch('sword');specs:OnUpdate(.05)
+          specs:OnEquipmentSpecsResult({Topic='REQUEST_RESULT',Action='GetEquipmentSpecs',PayloadJson={clientActionId=calls[1].id,ok=true,payloadJson={specs='invalid'}}})
+          waiters:Advance(100);specs:OnUpdate(100)
+          assert(#calls==1 and next(specs.RequestBatches)==nil and specs:Get('sword')==nil)
+        ''')
+
+    def test_badge_summary_coalesces_and_bounds_silent_recovery_preserving_counts(self):
+        self.lua.execute('''
+          badges:RequestRefresh('LOAD');badges:RequestRefresh('NAVIGATION');assert(#calls==1)
+          for i=1,3 do waiters:Advance(10);waiters:Advance(2) end
+          waiters:Advance(100)
+          assert(#calls==3 and badges.LatestSummaryRequestId=='')
+          assert(badges.SourceCounts.MAIL_UNCLAIMED.SERVER_SUMMARY==7)
+        ''')
+
+    def test_badge_response_retains_newer_push_and_teardown_releases_recovery(self):
+        self.lua.execute('''
+          badges:RequestRefresh('LOAD');local id=calls[1].id
+          badges:ApplyMailCount(9,12)
+          badges:OnBadgeRequestResult({Topic='REQUEST_RESULT',Action='NotificationBadgeSummary',PayloadJson={clientActionId=id,ok=true,payloadJson={mailRevision=4,MAIL_UNCLAIMED=0,marketRevision=3,MARKET_ACTIVITY=0}}})
+          waiters:Advance(100);assert(#calls==1 and badges.SourceCounts.MAIL_UNCLAIMED.SERVER_SUMMARY==12)
+          badges:RequestRefresh('NEW_VISIT');waiters:Advance(10);badges:OnEndPlay();waiters:Advance(100)
+          assert(#calls==2 and badges.LatestSummaryRequestId=='')
+        ''')
+
+    def test_power_feedback_accepts_real_prefix_but_drops_silent_cosmetic_capture(self):
+        self.lua.execute('''
+          local id=power:CaptureMutation({},'TEST','','test-');power:RequestFreshSnapshot(id)
+          power:OnRequestResult({Topic='REQUEST_RESULT',Action='Load',PayloadJson={clientActionId=calls[1].id,ok=true,payloadJson={}}})
+          assert(presented==1,'actual generated 15-character prefix failed to correlate')
+          local nextId=power:CaptureMutation({},'TEST','','test-');power:OnUpdate(10)
+          assert(power.Pending==nil and #calls==1)
+          power:OnRequestResult({Topic='REQUEST_RESULT',Action='SetSkill',PayloadJson={clientActionId=nextId,ok=true}})
+          assert(#calls==1 and presented==1)
+        ''')
+
+    def test_power_fresh_load_timeout_never_replays_economic_action_or_late_toast(self):
+        self.lua.execute('''
+          local id=power:CaptureMutation({},'TEST','','test-');power:RequestFreshSnapshot(id)
+          enabled=false;waiters:Advance(10);assert(power.Pending==nil and #calls==1)
+          power:OnRequestResult({Topic='REQUEST_RESULT',Action='Load',PayloadJson={clientActionId=calls[1].id,ok=true,payloadJson={}}})
+          assert(presented==0 and #calls==1)
+        ''')
+
+    def test_settings_debounce_keeps_latest_and_normal_response_adds_no_reads(self):
+        self.lua.execute('''
+          for _,settings in ipairs({audio,display})do
+            settings:ScheduleSave();settings:ScheduleSave();settings:OnUpdate(.35)
+            settings:CompleteSettingsSave(settings.PendingSaveRequestId)
+          end
+          waiters:Advance(100)
+          assert(#calls==2 and calls[1].master==.5 and calls[2].reduced==true and toasts==0)
+          assert(audio.SaveState=='SAVED' and display.SaveState=='SAVED')
+        ''')
+
+    def test_settings_silence_has_two_metadata_queries_and_no_write_replay(self):
+        self.lua.execute('''
+          audio:ScheduleSave();audio:OnUpdate(.35);local original=audio.PendingSaveRequestId
+          waiters:Advance(2);assert(toasts==1 and audio.SaveState=='UNCONFIRMED')
+          waiters:Advance(8);waiters:Advance(2);waiters:Advance(10);waiters:Advance(2);waiters:Advance(100)
+          assert(#calls==3 and calls[2].operation=='ObservedResult' and calls[3].original==original)
+          assert(audio.PendingSaveRequestId==original and audio.PendingMasterVolume==.5)
+          audio:OnEndPlay();waiters:Advance(100);assert(#calls==3)
+        ''')
+
+    def test_settings_unknown_proof_waits_for_exact_push_without_changing_local_value(self):
+        self.lua.execute('''
+          display:ScheduleSave();display:OnUpdate(.35);local original=display.PendingSaveRequestId
+          waiters:Advance(10);waiters:Advance(2)
+          local event={Operation='SetDisplaySettings',RequestId=original,QueryId=calls[2].id,Known=false,Ok=false}
+          display:OnSettingsObserved(event);waiters:Advance(100)
+          assert(#calls==2 and display.PendingSaveRequestId==original)
+          event.Known=true;event.Ok=true;display:OnSettingsObserved(event)
+          assert(display.PendingSaveRequestId=='' and display.PendingReducedMotion==true and display.SaveState=='SAVED')
+        ''')
+
+    def test_settings_unknown_write_reply_never_retries_mutation_and_late_old_proof_cannot_finish_new_edit(self):
+        self.lua.execute('''
+          audio:ScheduleSave();audio:OnUpdate(.35);local original=audio.PendingSaveRequestId
+          audio:OnAudioSettingsEvent({Topic='REQUEST_RESULT',Action='SetAudioSettings',PayloadJson={clientActionId=original,ok=false,code='SAVE_FAILED'}})
+          assert(audio.PendingSaveRequestId==original and audio.SaveRetryCount==0)
+          audio.PendingMasterVolume=.8;audio:ScheduleSave();audio:OnUpdate(.35);local latest=audio.PendingSaveRequestId
+          audio:OnSettingsWriteConfirmed({RequestId=original,RequestOperation='RequestSetAudioSettings',StorageOperation='AUDIO_SETTINGS'})
+          assert(audio.PendingSaveRequestId==latest and audio.PendingMasterVolume==.8 and #calls==2)
+          audio:OnSettingsWriteConfirmed({RequestId=latest,RequestOperation='RequestSetAudioSettings',StorageOperation='AUDIO_SETTINGS'})
+          waiters:Advance(100);assert(audio.SaveState=='SAVED' and #calls==2)
+        ''')
+
+    def test_settings_only_explicit_pre_admission_failure_has_bounded_retry(self):
+        self.lua.execute('''
+          display:ScheduleSave();display:OnUpdate(.35)
+          for i=1,3 do
+            local event={Topic='REQUEST_RESULT',Action='SetDisplaySettings',PayloadJson={clientActionId=display.PendingSaveRequestId,ok=false,code='RATE_LIMITED'}}
+            display:OnDisplaySettingsEvent(event);display:OnDisplaySettingsEvent(event);display:OnUpdate(.35)
+          end
+          assert(#calls==3 and display.SaveRetryCount==2 and display.PendingSaveRequestId=='')
+          waiters:Advance(100);assert(#calls==3)
+        ''')
+
+    def test_settings_stale_native_timer_and_off_never_replay_or_outlive_session(self):
+        self.lua.execute('''
+          local callbacks={};_TimerService.SetTimerOnce=function(_,fn)table.insert(callbacks,fn);return #callbacks end
+          audio:ScheduleSave();local old=callbacks[1];audio:OnEndPlay();audio.SettingsLoaded=true
+          audio:ScheduleSave();old();assert(#calls==0)
+          audio:OnUpdate(.35);callbacks[2]();assert(#calls==1)
+          enabled=false;waiters:Advance(100);assert(#calls==1 and audio.SaveState=='UNCONFIRMED')
+          audio:OnEndPlay();waiters:Advance(100);assert(#calls==1)
+        ''')
+
+
+if __name__ == '__main__':
+    unittest.main()
