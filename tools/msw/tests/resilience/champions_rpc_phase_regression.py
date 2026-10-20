@@ -6,11 +6,81 @@ This verifies these input shapes, not all reward or initial-counter uncertainty 
 import sys
 import unittest
 import subprocess
+import copy
+import json
+import math
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / 'tools/msw/tests/resilience'))
 import champions_shared_write_recovery_regression as shared
+from mlua_test_harness import method_bodies, lower_continue, lower_compound_assignments
+
+
+LIVE_BASE = 'a23a64a6a1805e506e95f4705924e4008c46e1fd'
+
+
+class NativeCreditTrace:
+    """Count at the RAM native boundary, including values inside batch/transaction calls.
+
+    A method/handle not explicitly modelled increments a poison counter before
+    throwing, so a production pcall cannot silently hide an uncounted access.
+    """
+    def __init__(self, fixture):
+        self.db, self.lua = fixture.db, fixture.lua
+        self.rows, self.unexpected = [], 0
+        service = self.lua.globals()._DataStorageService
+        native = service.GetGlobalDataStorage
+
+        def poison(*args):
+            self.unexpected += 1
+            raise AssertionError('unmodelled native storage capability')
+
+        def record(method, name, values, group, multiplier=1):
+            sizes = {str(key): len(str(value).encode('utf-8')) if value is not None else 0
+                     for key, value in values.items()}
+            self.rows.append({'method': method, 'storage': name, 'group': group,
+                              'values': sizes, 'bytes': sum(sizes.values()),
+                              'credits': multiplier * sum(max(1, math.ceil(n / 4000)) for n in sizes.values())})
+
+        def acquire(unused, name):
+            store = native(unused, name)
+            originals = {key: value for key, value in store.items()}
+            for method, function in originals.items():
+                def wrapped(subject, *args, method=method, function=function):
+                    if method == 'GetAndWait':
+                        result = function(subject, *args)
+                        record(method, name, {args[0]: result[1]}, 'Get')
+                        return result
+                    if method == 'BatchGetAndWait':
+                        values = {key: self.db.values.get((name, key)) for _, key in args[0].items()}
+                        record(method, name, values, 'Get')
+                    elif method in ('SetAndWait', 'UpdateAndWait'):
+                        record(method, name, {args[0]: args[-1]}, 'Set')
+                    elif method in ('BatchSetAndWait', 'TransactSetAndWait'):
+                        record(method, name, dict(args[0].items()), 'Set', 2 if method.startswith('Transact') else 1)
+                    else:
+                        return poison()
+                    return function(subject, *args)
+                store[method] = wrapped
+            self.lua.globals().creditStore = store
+            self.lua.globals().creditPoison = poison
+            self.lua.execute('setmetatable(creditStore,{__index=function()return creditPoison()end})')
+            return store
+
+        service.GetGlobalDataStorage = acquire
+        service.GetUserDataStorage = poison
+        service.GetSortableDataStorage = poison
+        self.lua.globals().creditPoison = poison
+        self.lua.execute('setmetatable(_DataStorageService,{__index=function()return creditPoison()end})')
+
+    def summary(self):
+        return {group: {'calls': sum(row['group'] == group for row in self.rows),
+                        'keys': sum(len(row['values']) for row in self.rows if row['group'] == group),
+                        'bytes': sum(row['bytes'] for row in self.rows if row['group'] == group),
+                        'credits': sum(row['credits'] for row in self.rows if row['group'] == group)}
+                for group in ('Get', 'Set')}
 
 
 class ChampionsRpcPhases(unittest.TestCase):
@@ -167,6 +237,222 @@ class ChampionsRpcPhases(unittest.TestCase):
             assert(client.Intent==nil and #clientApplied==1 and clientApplied[1].op=='ObserveSeason')
         ''')
         self.assertEqual(len(self.db.attempts), 1)
+
+    def released_credit_sources(self):
+        names = ('GameRequestBridgeSeasonLogic', 'EndgameApplicationLogic', 'ChampionsLeagueLogic',
+                 'ChampionsRegistrationDomainLogic', 'ChampionsMatchRosterDomainLogic', 'ChampionsBracketDomainLogic',
+                 'ChampionsMatchDomainLogic', 'ChampionsSeasonDomainLogic', 'SharedEndgameStorageLogic',
+                 'SharedEndgameStorageSupportLogic', 'ChampionsSeasonPartStorageLogic',
+                 'ChampionsReplayArchiveStorageLogic', 'SharedStorageBatchLogic')
+        cache = getattr(ChampionsRpcPhases, '_released_credit_sources', None)
+        if cache is None:
+            cache = {}
+            for name in (*names, 'EndgameApplicationSupportLogic'):
+                paths = list((ROOT / 'RootDesk/MyDesk').rglob(name + '.mlua'))
+                self.assertEqual(len(paths), 1)
+                relative = paths[0].relative_to(ROOT).as_posix()
+                cache[name] = subprocess.check_output(['git', 'show', f'{LIVE_BASE}:{relative}'], cwd=ROOT).decode('utf-8-sig')
+            ChampionsRpcPhases._released_credit_sources = cache
+        return cache, names
+
+    def install_credit_business(self, released):
+        sources, names = self.released_credit_sources()
+        if released:
+            for name in names:
+                for method, parameters, body in method_bodies(sources[name]):
+                    args = [part.strip().split()[-1] for part in parameters.split(',') if part.strip()]
+                    body = lower_continue(lower_compound_assignments(body))
+                    self.lua.execute(f'function _{name}:{method}({",".join(args)})\n{body}\nend')
+            # The same explicit roster/combat/calendar inputs serve both versions.
+            self.lua.execute("app.BuildSeasonRegistration=function()return {ok=true,ownerToken=actorId,registration=registration(actorId)}end")
+        current_support = next((ROOT / 'RootDesk/MyDesk').rglob('EndgameApplicationSupportLogic.mlua')).read_text(encoding='utf-8-sig')
+        old_reward = next(row for row in method_bodies(sources['EndgameApplicationSupportLogic']) if row[0] == 'SupportTryGrantChampionsReward')
+        current_reward = next(row for row in method_bodies(current_support) if row[0] == old_reward[0])
+        self.assertEqual(old_reward[2].strip(), current_reward[2].strip(), 'reward policy must not be silently mixed')
+        method, parameters, body = old_reward if released else current_reward
+        args = [part.strip().split()[-1] for part in parameters.split(',') if part.strip()]
+        self.lua.execute(f'function _EndgameApplicationSupportLogic:{method}({",".join(args)})\n' +
+                         lower_continue(lower_compound_assignments(body)) + '\nend')
+        self.h.load_class('PersistenceUnitOfWorkLogic', {'Begin'})
+        self.lua.execute('''
+            resource={PayloadJson='{"gold":1234,"diamonds":56,"appliedOps":{"existing-receipt":true}}',
+                RestorePayload=function(self,raw)self.PayloadJson=raw end}
+            local original=owner.GetComponent
+            owner.GetComponent=function(self,name)
+                if name=='script.PlayerResourceComponent' then return resource end
+                return original(self,name)
+            end
+            _PersistenceDomainRegistryLogic.GetDescriptor=function(_,key)
+                if key=='Resources' then return {componentType='script.PlayerResourceComponent'}end
+                assert(key=='Evidence');return {componentType='script.CEvidenceComponent'}end
+            _PersistenceHooksLogic.SaveCoordinatorStatePort=function(entity)
+                assert(entity==owner);return {present=true,writeInProgress=save.WriteInProgress,
+                    domainGenerations=save.DomainGenerations,savedDomainGenerations=save.SavedDomainGenerations}end
+            initialResource=resource.PayloadJson
+            rewardChecks=0;local reward=_EndgameApplicationSupportLogic.SupportTryGrantChampionsReward
+            _EndgameApplicationSupportLogic.SupportTryGrantChampionsReward=function(...)
+                rewardChecks=rewardChecks+1;local result=reward(...)
+                assert(result.ok and (result.code=='RESULTS_PENDING' or result.code=='NOT_REGISTERED'),result.code)
+                return result end
+        ''')
+
+    def credit_seed(self, kind, inline):
+        self.setUp()
+        self.install_credit_json_port()
+        self.lua.execute('creditGuid=0;_UtilLogic.NewGuid=function()creditGuid=creditGuid+1;return string.format("credit-seed-%020d",creditGuid)end')
+        command = self.prepare_command(kind)
+        if inline:
+            self.lua.execute('''
+                local value=_SharedEndgameStorageLogic:LoadSeasonRecord('TEST');assert(value.ok)
+                value.season.storageCodec=nil;value.season.seasonStorageLegacyRaw=nil
+                for id,row in pairs(value.season.registrations)do if id~='schemaVersion' then row.rosterStorageRef=nil end end
+                inlineSeed=_HttpService:JSONEncode(value.season)
+            ''')
+            name = self.lua.globals()._SharedEndgameStorageLogic.SeasonStorageName
+            self.db.values[name, 'season:TEST'] = self.lua.globals().inlineSeed
+        return {'values': copy.deepcopy(self.db.values), 'counters': copy.deepcopy(self.db.counters),
+                'plan': self.lua.globals().plan, 'now': self.lua.globals().DateTime.UtcNow.Elapsed,
+                'command': command, 'kind': kind, 'inline': inline}
+
+    def run_credit_seed(self, seed, released=False, flag=True, observe=False):
+        self.setUp()
+        self.install_credit_json_port()
+        self.db.values = copy.deepcopy(seed['values'])
+        self.db.counters = copy.deepcopy(seed['counters'])
+        self.lua.globals().plan = seed['plan']
+        self.lua.globals().DateTime.UtcNow.Elapsed = seed['now']
+        self.lua.globals().flag = flag
+        self.install_credit_business(released)
+        self.lua.execute('creditGuid=0;_UtilLogic.NewGuid=function()creditGuid=creditGuid+1;return string.format("credit-work-%020d",creditGuid)end')
+        trace = NativeCreditTrace(self)
+        counters = copy.deepcopy(self.db.counters)
+        if observe:
+            self.h.load_class('GameRequestBridgeSupportLogic', {'AuthorizeRead', 'DispatchJsonRead'})
+            if released:
+                command = "_GameRequestBridgeSeasonLogic:RequestGetSeason(bridge,'same-observation')"
+            else:
+                self.h.load_class('ChampionsSeasonObservationLogic')
+                command = "_GameRequestBridgeSeasonLogic:RequestObserveSeason(bridge,'TEST','same-observation')"
+        else:
+            command = seed['command']
+        self.lua.execute(command)
+        self.lua.execute('''
+            assertReleased();assert(#results==1 and results[1].ok,results[1] and results[1].code or 'no response')
+            assert(resource.PayloadJson==initialResource,'normal command must preserve existing wallet and receipt')
+        ''')
+        self.assertEqual(trace.unexpected, 0)
+        self.assertEqual(self.db.counters, counters, 'existing season never consumes an initialization ticket')
+        report = {'variant': 'a23' if released else 'candidate', 'flag': flag, 'kind': 'OBSERVE' if observe else seed['kind'],
+                  'inputLayout': 'LEGACY_INLINE' if seed['inline'] else 'CHAMPIONS_SEASON_PARTS_1',
+                  'cost': trace.summary(), 'rewardChecks': self.lua.globals().rewardChecks,
+                  'trace': copy.deepcopy(trace.rows)}
+        output = os.environ.get('DE_CHAMPIONS_CREDIT_REPORT')
+        if output:
+            with Path(output).open('a', encoding='utf-8') as stream:
+                stream.write(json.dumps({'liveBase': LIVE_BASE, **report}) + '\n')
+        if observe:
+            self.assertEqual(self.db.values, seed['values'])
+        final_values = copy.deepcopy(self.db.values)
+        # Verification reads are deliberately outside the measured operation.
+        self.lua.execute('''
+            local loaded=_SharedEndgameStorageLogic:LoadSeasonRecord('TEST');assert(loaded.ok,loaded.code)
+            for id,row in pairs(loaded.season.registrations)do
+                if id~='schemaVersion' then row.rosterStorageRef=nil end
+            end
+            creditLogical=_HttpService:JSONEncode(loaded.season)
+            local ref=_ChampionsMatchDomainLogic:ResolveOwnerReplayRef(loaded.season,actorId)
+            creditReplay=''
+            if ref~=nil then
+                local archive=_SharedEndgameStorageLogic:LoadChampionshipReplay(ref.cacheKey)
+                assert(archive.ok,archive.code);creditReplay=_HttpService:JSONEncode(archive.replay)
+            end
+        ''')
+        self.assertEqual(trace.unexpected, 0)
+        return report, {'values': final_values, 'logical': json.loads(self.lua.globals().creditLogical),
+                        'replay': self.lua.globals().creditReplay}
+
+    def install_credit_json_port(self):
+        # Isolated Lua VMs randomize table iteration. Use the SAME deterministic
+        # JSON native port for both versions, otherwise checksum digit lengths
+        # differ even for identical semantic input. This is not MSW wire billing.
+        encode = self.lua.globals()._HttpService.JSONEncode
+        self.lua.globals()._HttpService.JSONEncode = lambda _, value: json.dumps(
+            json.loads(encode(_, value)), ensure_ascii=False, separators=(',', ':'), allow_nan=False, sort_keys=True)
+
+    def compare_released_credit(self, kind):
+        for inline in (False, True):
+            seed = self.credit_seed(kind, inline)
+            old, old_values = self.run_credit_seed(seed, released=True)
+            for flag in (False, True):
+                current, current_values = self.run_credit_seed(seed, flag=flag)
+                with self.subTest(kind=kind, inline=inline, flag=flag):
+                    for group in ('Get', 'Set'):
+                        for metric in ('calls', 'keys', 'credits'):
+                            self.assertEqual(current['cost'][group][metric], old['cost'][group][metric])
+                        if kind != 'SUBMIT':
+                            self.assertEqual(current['cost'][group]['bytes'], old['cost'][group]['bytes'])
+                    self.assertEqual(current_values['logical'], old_values['logical'])
+                    self.assertEqual(current_values['replay'], old_values['replay'])
+                    if kind != 'SUBMIT':
+                        self.assertEqual(current_values['values'], old_values['values'])
+                    else:
+                        # The unchanged replay field-dictionary codec enumerates pairs;
+                        # two Lua VMs may assign different aliases to the same fields.
+                        # Checksum digit lengths may differ by a byte; retain measured
+                        # bytes in the report, compare actual value tiers, not byte equality.
+                        # Both actual readers validate the bytes before logical comparison.
+                        self.assertEqual(set(current_values['values']), set(old_values['values']))
+                    self.assertEqual(current['rewardChecks'], old['rewardChecks'])
+
+    def test_register_rpc_actual_released_credit_matches_inline_and_parts_with_recovery_off_on(self):
+        self.compare_released_credit('REGISTER')
+
+    def test_join_rpc_actual_released_credit_matches_inline_and_parts_with_recovery_off_on(self):
+        self.compare_released_credit('JOIN')
+
+    def test_submit_rpc_actual_released_credit_matches_inline_and_parts_with_recovery_off_on(self):
+        self.compare_released_credit('SUBMIT')
+
+    def test_leave_rpc_actual_released_credit_matches_inline_and_parts_with_recovery_off_on(self):
+        self.compare_released_credit('LEAVE')
+
+    def test_pure_observation_cost_matches_released_stable_query_without_wallet_or_shared_write(self):
+        # a23 has no ObserveSeason endpoint. Its stable GetSeason is the comparable
+        # read workload; schedule advancement and eligible reward claims are excluded.
+        for inline in (False, True):
+            seed = self.credit_seed('JOIN', inline)
+            seed['now'] = 1000  # Before the schedule boundary: compare a stable read, not advancement.
+            old, _ = self.run_credit_seed(seed, released=True, observe=True)
+            for flag in (False, True):
+                current, _ = self.run_credit_seed(seed, flag=flag, observe=True)
+                self.assertEqual(current['cost'], old['cost'])
+                self.assertEqual(current['cost']['Set']['calls'], 0)
+
+    def test_normal_success_client_does_not_add_observation_reads_to_released_mutation_workload(self):
+        for kind in self.COMMANDS:
+            with self.subTest(kind=kind):
+                self.setUp()
+                command = self.prepare_command(kind)
+                self.install_client_observer()
+                self.lua.execute('assert(client:Begin(operation_under_test,id_under_test))')
+                trace = NativeCreditTrace(self)
+                self.lua.execute(command)
+                original = copy.deepcopy(trace.rows)
+                self.lua.execute('''
+                    assert(client.Intent==nil and #clientProofs==0)
+                    for i=1,35 do tick(1)end
+                    assert(client.Intent==nil and #clientProofs==0 and #clientApplied==1)
+                    assertReleased()
+                ''')
+                self.assertEqual(trace.rows, original)
+                self.assertEqual(trace.unexpected, 0)
+
+    def test_native_credit_trace_detects_unmodelled_access_even_when_a_caller_swallows_it(self):
+        trace = NativeCreditTrace(self)
+        self.lua.execute("assert(not pcall(function()_DataStorageService:GetUserDataStorage('synthetic')end))")
+        self.assertEqual(trace.unexpected, 1)
+        self.lua.execute("assert(not pcall(function()_DataStorageService:GetGlobalDataStorage('synthetic'):DeleteAndWait('x')end))")
+        self.assertEqual(trace.unexpected, 2)
 
     def test_each_command_normal_has_no_confirmation_io_and_upgrades_scoped_proof_only_after_whole_return(self):
         for kind in self.COMMANDS:

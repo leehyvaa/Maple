@@ -373,6 +373,28 @@ List의 사용자 증가분은 별도 **2/분**이다. Get 절감을 Set 절감�
 
 바이트 모델은 각 읽기 값/`UpdateAndWait`의 새 값에 `max(1, ceil(UTF-8 bytes / 4000))`를 적용한다. 위 비용은 **호스트 호출 관찰 모델**이며 SDK 청구 잔액·Maker 지연·V2 fragment/page/정리 비용·새 daily 생성·릴리스 증빙 조회·오류 재시도·다중 인스턴스 경합·전체 계정 롤백은 측정하지 않았다. 예상하지 않은 계정/fragment/archive 쓰기는 시험을 실패시키며, 제품이나 주기·가격·보상 규칙은 변경하지 않았다. 원시 합성 수치와 실행 로그는 프로젝트 밖 `de-resilience-design-e0jilyt4/reviews/market-periodic-credit-window.jsonl`, `market-periodic-credit-test.log`에 보관한다. **후보 전체 P7와 Maker 20분 실측은 여전히 NOT_RUN**이며 09-28의 7.7/분 또는 앞의 Maker 표를 이 국소 결과로 대체하지 않는다.
 
+### 챔피언십 정상 요청의 a23 동일 입력 비교 — 호스트 모델
+
+`champions_rpc_phase_regression.py`는 `a23a64a6a1805e506e95f4705924e4008c46e1fd`의 실제 RPC·Endgame·Champions 도메인·공유 저장/리플레이 writer 본문과 후보를 같은 초기 RAM 문자열·카운터에서 실행한다. Get/BatchGet의 모든 값, BatchSet/CAS, 리플레이 Transact의 2배 비용을 native 포트 경계에서 합산한다. 현재 요청 직렬화·권한 및 엔진 서비스는 명시적인 공통 호스트 포트이며 구버전 전체 서버를 실행한 결과는 아니다. 서로 다른 Lua VM의 JSON 키 순서가 비교를 흐리지 않도록 동일한 결정적 JSON 인코더를 사용한다.
+
+아래 `Get / Set`는 **호출 수가 아닌 값별 모델 크레딧**이다. 각 표본의 a23·후보 OFF·후보 ON이 일치했다. 비교 중 복구 오류는 주입하지 않았다.
+
+| 정상 업무 | 기존 `CHAMPIONS_SEASON_PARTS_1` 입력: a23 = 후보 | legacy inline 입력: a23 = 후보 | 후보 추가 모델 크레딧 |
+|---|---:|---:|---:|
+| 명단 등록 | 2 / 3 | 1 / 4 | 0 / 0 |
+| 대기열 입장 | 3 / 2 | 1 / 4 | 0 / 0 |
+| 라운드 제출·리플레이 보관 | 8 / 43 | 3 / 52 | 0 / 0 |
+| 대기열 퇴장 | 3 / 2 | 1 / 4 | 0 / 0 |
+| 안정된 시즌 조회 | 3 / 0 | 1 / 0 | 0 / 0 |
+
+제출의 parts 표본은 Get 3호출·8키, Set 3호출·23키다. 기존 리플레이의 빈 청크를 포함한 20키 Transact가 Set 40 모델 크레딧을 차지하므로 이를 단순히 “CAS 1회”로 계산하지 않는다. legacy inline은 기존 원본 보관과 parts 변환까지 포함한다. 이 프로젝트의 챔피언십 표현명은 legacy inline과 `CHAMPIONS_SEASON_PARTS_1`이며 시장의 V1/V2 표본이나 임의의 대형·다중 페이지 입력 검증으로 확대하지 않는다.
+
+등록·입장·퇴장은 동일 결정적 GUID와 인코더에서 저장 문자열까지 같았다. 제출은 기존 replay field dictionary의 `pairs` 순서가 달라 별칭/체크섬 문자열이 달라질 수 있다. 실제 각 reader의 checksum·주소 검증 뒤 명단·점수·요청 영수증·리플레이 의미를 비교하고, 관찰한 바이트 차이는 보존하며 값별 4,000 B 비용 구간의 일치를 확인한다. checksum 자릿수 때문에 1 B 차이가 난 표본도 있었으며 이를 바이트 동일로 보고하지 않는다. 이는 별도 VM에서 독립적으로 계산한 정상 거래의 비교이며, 하나의 미확정 거래를 재전송할 때 원래 frozen bytes를 정확히 유지해야 한다는 계약은 그대로다.
+
+개인 보상은 실제 `SupportTryGrantChampionsReward`와 UoW Begin의 `RESULTS_PENDING` 분기를 실행했고 기존 재화·영수증 문자열은 변하지 않았다. 동일한 9인 명단 생성·전투 계산·이미 발급된 public owner ID는 공통 입력 포트다. 등록비 부과를 새로 추가하지 않았으며 실제 보상 수령·새 owner ID 발급·최초 시즌 생성 카운터·현재 표본 밖의 4,000 B 경계 비용은 이 결과에 포함하지 않는다. 정상 응답 후 실제 클라이언트 복구 SDK를 35초 진행해 4개 요청 모두 추가 metadata/Observe RPC·native I/O 0도 별도로 확인한다.
+
+`RequestObserveSeason`은 a23에 없으므로 안정된 동일 시즌의 기존 `RequestGetSeason`과 비교했다. 일정 경계에서 advance나 보상 수령이 생기는 GetSeason을 순수 조회와 동등한 업무로 취급하지 않는다. 원시 합성 측정은 시스템 임시 `reviews/champions-normal-credit-final.jsonl`과 제출 재검증 파일에 보관한다. 예상하지 않은 handle/method는 접근 횟수를 증가시킨 뒤 예외를 내며, 호출자가 예외를 삼켜도 최종 0회 검사가 실패한다. 전체 B3/C, Maker 과금·지연 및 C11 20분 측정은 별도다.
+
 ### 역사적 자료: 09-25 마지막 고정 BOSS 표본의 Set 구성
 
 | 구간 | Set | 전체 65에서 비중 |
