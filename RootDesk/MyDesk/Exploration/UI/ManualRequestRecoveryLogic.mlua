@@ -70,20 +70,41 @@ script ManualRequestRecoveryLogic extends Logic
 		-- Release covers and allow browsing/closing; the original command remains guarded.
 		if not self:Visible(c,owner) then return end
 		c.SetRequestDeadline(0)
-		_SupplyBlackoutOverlayLogic:CancelEscapeWait("REQUEST_PENDING")
-		_SupplyBlackoutOverlayLogic:CancelPredictedBlackout("REQUEST_PENDING")
-		local ticket=c.GetLoadingTicket()
-		if ticket~="" and _IllustratedLoadingLogic.Mode=="MANUAL" and _IllustratedLoadingLogic.Ticket==ticket then
-			_IllustratedLoadingLogic:Cancel("REQUEST_PENDING")
-			c.SetLoadingTicket("")
-		end
-		if isvalid(c.CloseButton) then c.CloseButton.Enable=true; c.CloseButton.Entity.Enable=true end
-		if isvalid(c.InventoryButton) then c.InventoryButton.Enable=c.GetRun()~=nil end
-		if isvalid(c.RuleCodexButton) then c.RuleCodexButton.Enable=true end
 		if hard and self:State(c).active==owner then
 			c.SetPendingRequestId("")
 			c.SetRequestPhase("RECOVERING")
 		end
+		if isvalid(c.CloseButton) then c.CloseButton.Enable=true; c.CloseButton.Entity.Enable=true end
+		if isvalid(c.InventoryButton) then c.InventoryButton.Enable=c.GetRun()~=nil end
+		if isvalid(c.RuleCodexButton) then c.RuleCodexButton.Enable=true end
+		pcall(function() _SupplyBlackoutOverlayLogic:CancelEscapeWait("REQUEST_PENDING") end)
+		pcall(function() _SupplyBlackoutOverlayLogic:CancelPredictedBlackout("REQUEST_PENDING") end)
+		local ticket=c.GetLoadingTicket()
+		if ticket~="" and _IllustratedLoadingLogic.Mode=="MANUAL" and _IllustratedLoadingLogic.Ticket==ticket then
+			c.SetLoadingTicket("")
+			pcall(function() _IllustratedLoadingLogic:Cancel("REQUEST_PENDING") end)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DeliveryFailed(table c, table owner, boolean acknowledged)
+		-- A client consumer failure cannot turn an acknowledged command into another command.
+		if owner==nil then return end
+		local state=self:State(c)
+		if owner.active==false or owner.epoch~=state.epoch or _UIScreenStateLogic.CurrentScreen~="MANUAL_DUNGEON" then return end
+		if state.active~=nil and state.active~=owner then return end
+		local retained=owner.parent or owner
+		if state.intent~=nil and state.intent~=retained then return end
+		if not retained.readOnly then
+			state.intent=retained
+			if acknowledged then retained.confirmed=true end
+		end
+		retained.expired=true
+		state.active=retained
+		c.SetSessionActive(true)
+		if isvalid(c.ScreenRoot) then c.ScreenRoot.Enable=true end
+		self:Release(c,retained,true)
+		self:Schedule(c,retained)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -153,7 +174,8 @@ script ManualRequestRecoveryLogic extends Logic
 			return true
 		end
 		if owner.parent~=nil and envelope.ok then
-			local payload=_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,operation)
+			local decoded,payload=pcall(function() return _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,operation) end)
+			if not decoded then payload=nil end
 			local run=payload~=nil and payload.activeRun~=nil and payload.activeRun.run or nil
 			if payload==nil or payload.activeRun==nil or (run~=nil and owner.runId~="" and run.runId~=owner.runId) then
 				self:Release(c,owner,true)

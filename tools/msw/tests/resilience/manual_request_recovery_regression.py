@@ -14,6 +14,7 @@ class ManualRequestRecoveryTests(unittest.TestCase):
         for name in ('UIRequestWaitLogic','ManualRequestRecoveryLogic','ManualExplorationRequestViewPolicyLogic'):
             cls.h.load_class(name)
         cls.h.load_class('ManualExplorationRequestPollSupportLogic',{'Install','SupportSendCommand','PredictsSupplyRout'})
+        cls.h.load_class('ManualExplorationMapGraphRequestPresenterLogic')
         source=(ROOT/'RootDesk/MyDesk/Exploration/UI/ManualRequestRecoveryLogic.mlua').read_text(encoding='utf-8-sig')
         for name in ('OnObservedResult','OnWriteConfirmed'):
             converted=source.replace('handler '+name+'(', 'method void '+name+'(',1)
@@ -100,5 +101,91 @@ class ManualRequestRecoveryTests(unittest.TestCase):
 
     def test_unrelated_runtime_or_closed_visit_never_takes_over_screen(self):
         self.check("track('StartRun','one');tick(10);recovery:ConfirmRuntime('other','RequestStartRun','MANUAL_DISPATCH_RUNTIME','MANUAL_RUNTIME');recovery:ConfirmRuntime('one','RequestStartLeagueMatch','LEAGUE_DISPATCH_RUNTIME','MANUAL_RUNTIME');recovery:ConfirmRuntime('one','RequestStartRun','OTHER','MANUAL_RUNTIME');assert(not temp.manualRequestRecovery.intent.confirmed);recovery:Leave(c,false);active=false;recovery:ConfirmRuntime('one','RequestStartRun','MANUAL_DISPATCH_RUNTIME','MANUAL_RUNTIME');tick(10);assert(#detailReads==0 and #commands==0)")
+
+    def install_presenter_context(self):
+        """Real presenter/policy; named facade state, renderer and native route are ports."""
+        self.check('''
+            presenter=_ManualExplorationMapGraphRequestPresenterLogic
+            _LiveAutoExplorationHandoffLogic={HandleResult=function()return false end}
+            _ManualRewardSummaryHandoffLogic={Reset=function()end}
+            projection={StartAttemptCount=0,MaxStartAttempts=1,PendingMoveFrom='',PendingMoveTo='',
+                MoveTargets={},SelectedDungeonId='dungeon',SelectedSquadId='squad'}
+            for _,name in ipairs({'StartAttemptCount','MaxStartAttempts','PendingMoveFrom','PendingMoveTo',
+                'PendingCommandResult','PendingRivalOrigins','MoveTargets','ActiveActivity','SelectedDungeonId','SelectedSquadId'}) do
+                c['Get'..name]=function()return projection[name]end
+                c['Set'..name]=function(value)projection[name]=value end
+            end
+            c.SetSessionActive=function(value)active=value end
+            c.SetRun=function(value)run=value end;c.SetManual=function(value)manual=value end
+            c.ScreenRoot={Enable=true};c.ClearPresentationTimers=function()end
+            renderCalls=0;navigationCalls=0
+            c.Render=function()renderCalls=renderCalls+1 end;c.PresentPendingActivityIfNeeded=function()end
+            _UIScreenStateLogic.Navigate=function()navigationCalls=navigationCalls+1 end
+            _IllustratedLoadingLogic.Complete=function()end
+            presenter:Install('default',c)
+            decoded={activeRun={state='RUNNING',version=7,run={runId='run-1',version=7,manual={}}}}
+        ''')
+
+    def test_actual_release_fault_cannot_skip_two_second_controls_or_hard_cleanup_off(self):
+        self.check('''
+            policy=false;track('ManualCommand','original')
+            _SupplyBlackoutOverlayLogic.CancelEscapeWait=function()error('cover consumer')end
+            _IllustratedLoadingLogic.Cancel=function()error('loading consumer')end
+            tick(1.99);assert(not c.CloseButton.Enable);tick(.01)
+            assert(c.CloseButton.Enable and c.InventoryButton.Enable and c.RuleCodexButton.Enable)
+            tick(8);assert(phase=='RECOVERING' and id=='' and deadline==0)
+            assert(temp.manualRequestRecovery.intent.id=='original' and #commands==0 and #proofReads==0)
+        ''')
+
+    def test_actual_presenter_decode_fault_retains_acknowledged_identity_without_replay(self):
+        self.install_presenter_context()
+        self.check('''
+            track('ManualCommand','original');local before=run
+            _UIPresentationEventBusLogic.DecodeObject=function()error('decode consumer')end
+            assert(pcall(function()presenter:SupportHandleRequestResult('default','ManualCommand',
+                {clientActionId='original',ok=true,payloadJson='invalid'})end))
+            assert(run==before and phase=='RECOVERING' and id=='' and c.CloseButton.Enable)
+            assert(temp.manualRequestRecovery.intent.id=='original' and temp.manualRequestRecovery.intent.confirmed)
+            tick(2);assert(#detailReads==1 and #proofReads==0 and #commands==0)
+            recovery:OnEndPlay();tick(20);assert(#detailReads==1 and recovery.Context==nil)
+        ''')
+
+    def test_actual_presenter_render_and_route_faults_preserve_bounded_read_owner(self):
+        for boundary in ('render', 'route'):
+            with self.subTest(boundary=boundary):
+                self.setUp();self.install_presenter_context()
+                self.check(f"boundary='{boundary}'")
+                self.check('''
+                    track('ManualRunDetail','read-original');phase='LOADING:DETAIL:TIMEOUT_RECOVERY'
+                    if boundary=='render' then c.Render=function()error('render consumer')end
+                    else
+                        decoded.activeRun.run.pendingBattleReplay={battleId='battle'}
+                        _UIScreenStateLogic.Navigate=function()navigationCalls=navigationCalls+1;error('route consumer')end
+                    end
+                    assert(pcall(function()presenter:SupportHandleRequestResult('default','ManualRunDetail',
+                        {clientActionId='read-original',ok=true,payloadJson='fixture'})end))
+                    assert(phase=='RECOVERING' and deadline==0 and c.CloseButton.Enable)
+                    assert(temp.manualRequestRecovery.active.id=='read-original' and #commands==0)
+                    for i=1,12 do tick(20)end
+                    assert(#detailReads==2 and #proofReads==0)
+                    recovery:Leave(c,false);active=false;_UIScreenStateLogic.CurrentScreen='PRODUCT_HOME'
+                    local before=navigationCalls;tick(20);assert(navigationCalls==before and #detailReads==2)
+                ''')
+
+    def test_confirmed_detail_decode_failure_keeps_parent_and_normal_presenter_has_no_extra_read(self):
+        self.install_presenter_context()
+        self.check('''
+            track('ManualRunDetail','normal');phase='LOADING:DETAIL:TIMEOUT_RECOVERY'
+            presenter:SupportHandleRequestResult('default','ManualRunDetail',
+                {clientActionId='normal',ok=true,payloadJson='fixture'})
+            tick(20);assert(renderCalls==1 and not recovery:Owns(c) and #detailReads==0 and #proofReads==0)
+            track('ManualCommand','unknown');tick(10);tick(2);prove(proofReads[1]);tick(2)
+            _UIPresentationEventBusLogic.DecodeObject=function()error('confirmed decode')end
+            assert(pcall(function()recovery:Consume('ManualRunDetail',
+                {clientActionId=detailReads[1],ok=true,payloadJson='fixture'})end))
+            assert(temp.manualRequestRecovery.intent.id=='unknown' and temp.manualRequestRecovery.intent.confirmed)
+            for i=1,10 do tick(20)end
+            assert(#detailReads==1 and #proofReads==1 and #commands==0 and phase=='RECOVERING')
+        ''')
 
 if __name__=='__main__':unittest.main()

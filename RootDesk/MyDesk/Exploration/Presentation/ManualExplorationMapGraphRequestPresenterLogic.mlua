@@ -31,6 +31,7 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 		if c == nil then return end
 
 		-- Recovery consumes only late/uncertain owned results before ordinary presentation.
+		local recoveryOwner = _ManualRequestRecoveryLogic:State(c).active
 		if _ManualRequestRecoveryLogic:Consume(operation,resultEnvelope) then return end
 		if _LiveAutoExplorationHandoffLogic:HandleResult(sessionKey, operation, resultEnvelope) then return end
 		-- The facade owns request identity and timeout clocks; the leaf plans only an owned result.
@@ -44,6 +45,7 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 		if not self:OwnsRequestResult(c, operation, resultEnvelope) then
 			return
 		end
+		local delivered = pcall(function()
 		_ManualRewardSummaryHandoffLogic:Reset("OWNED_REQUEST_RESULT")
 		local state = self:BuildOwnedResultState(c)
 		local plan = _ManualExplorationRequestViewPolicyLogic:ProcessOwnedResult(operation, resultEnvelope, state)
@@ -61,6 +63,10 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 		if c.GetRequestPhase() == "IDLE" and c.GetLoadingTicket() ~= "" then
 			_IllustratedLoadingLogic:Complete("MANUAL", c.GetLoadingTicket(), "", "")
 			c.SetLoadingTicket("")
+		end
+		end)
+		if not delivered then
+			_ManualRequestRecoveryLogic:DeliveryFailed(c,recoveryOwner,resultEnvelope.ok==true)
 		end
 	end
 
