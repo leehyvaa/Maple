@@ -331,6 +331,15 @@ script HeadquartersExplorationEntryLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table DecodeEntryProjection(string payloadJson, string operation)
+		-- Consumed transport ownership must not strand the HOME button if its read projection cannot decode.
+		local decoded, payload = pcall(function()
+			return _UIPresentationEventBusLogic:DecodeObject(payloadJson, operation)
+		end)
+		return decoded and type(payload) == "table" and payload or nil
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Navigation drops display ownership but retains an unconfirmed mutation until exact server proof.
 		if self.TimeoutId > 0 then pcall(function() _TimerService:ClearTimer(self.TimeoutId) end) end
@@ -392,7 +401,7 @@ script HeadquartersExplorationEntryLogic extends Logic
 		if self.Phase == "VERIFY_RECOVERY" then
 			self.Phase = "RECOVERING"
 			if envelope.ok ~= true or pending == nil then self:ScheduleEntryRecovery() return end
-			local overview = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+			local overview = self:DecodeEntryProjection(envelope.payloadJson, event.Action)
 			if overview == nil then self:ScheduleEntryRecovery() return end
 			local readOnly = pending.phase == "READ" or pending.phase == "VERIFY" or pending.phase == "RECOVERY_LOAD"
 			if not readOnly and not pending.confirmed then return end
@@ -441,7 +450,7 @@ script HeadquartersExplorationEntryLogic extends Logic
 			return
 		end
 		if self.Phase == "RECOVERY_LOAD" then
-			local snapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+			local snapshot = self:DecodeEntryProjection(envelope.payloadJson, event.Action)
 			if snapshot == nil then self:Fail("INVALID_RESPONSE"); return end
 			local runId, jobId = self._T.entryRunId or "", self._T.entryJobId or ""
 			local found = self:FindExploration(snapshot)
@@ -465,7 +474,7 @@ script HeadquartersExplorationEntryLogic extends Logic
 			return
 		end
 		if self.Phase == "READ" or self.Phase == "VERIFY" then
-			local overview = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+			local overview = self:DecodeEntryProjection(envelope.payloadJson, event.Action)
 			if overview == nil then self:Fail("INVALID_RESPONSE") return end
 			if self.Phase == "READ" then self:Present(overview) return end
 			local found = self:FindExploration(overview)

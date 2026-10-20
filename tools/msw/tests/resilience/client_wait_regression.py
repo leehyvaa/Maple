@@ -716,6 +716,183 @@ class ClientWaitTests(unittest.TestCase):
         ''')
 
 
+    def test_entry_consumed_read_decode_error_cannot_leave_home_button_or_phase_locked(self):
+        self.entry_fixture()
+        self.check('''
+          entry.RegisteredContexts.default.GetTemp=function()return {}end
+          entry:BeginEntry();local original=entry.RequestId
+          _UIPresentationEventBusLogic.DecodeObject=function()error('ENTRY_PAYLOAD_DECODE')end
+          pcall(function()entry:OnRequestResult({Topic='REQUEST_RESULT',Action='GetDispatchData',
+            PayloadJson={clientActionId=original,ok=true,payloadJson='broken-wire'}})end)
+          waiters:Advance(2);waiters:Advance(8)
+          assert(entryButton.Enable and entry.Phase=='IDLE' and entry.RequestId=='','read exception must release home entry')
+          assert(#entryRoutes==0 and #entryProofReads==0)
+          entry:BeginEntry();assert(entry.RequestId~='' and entry.RequestId~=original and #entryReads==2)
+        ''')
+
+    def test_entry_actual_cleanup_dispatch_off_transport_failure_and_endplay_never_replays(self):
+        variants=('ABANDON','ACK_REPLAY','CLAIM','ACK_AUTO','CLAIM_AUTO','CANCEL_AUTO','ACK_CLOSURE')
+        for variant in variants:
+            with self.subTest(variant=variant):
+                self.entry_fixture()
+                self.lua.globals().variant=variant
+                self.check('''
+                  waiters:OnEndPlay();_UIScreenCoordinatorLogic:InstallResilienceWaitPorts()
+                  enabled=false;nativeAttempts=0;sent={};entry.CleanupSteps=0
+                  _DataStorageService=setmetatable({},{__index=function()nativeAttempts=nativeAttempts+1;error('NO_CLIENT_DB')end})
+                  _SupportDiagnosticLogic={BeginRequest=function(_,operation,id)return id end}
+                  local send=function(_,...)table.insert(sent,{...});error('ENTRY_TRANSPORT')end
+                  _GameRequestBridgeExplorationLogic={RequestManualCommand=send,RequestClaimResult=send,
+                    RequestAcknowledgeAutoExploration=send,RequestClaimAutoExploration=send,
+                    RequestCancelAutoExploration=send,RequestAcknowledgeExplorationClosure=send}
+                  entry.Run=nil;entry.Job=nil;entry.Overview={}
+                  if variant=='ABANDON' or variant=='ACK_REPLAY' or variant=='CLAIM' then
+                    entry.Run={runId='old-run',version=4,pendingBattleId=variant=='ACK_REPLAY' and 'battle-original' or ''}
+                    entry.Overview.activeRun={version=4,state=variant=='CLAIM' and 'FINISHED_UNCLAIMED' or 'ACTIVE_WAITING_INPUT'}
+                  elseif variant~='ACK_CLOSURE' then
+                    entry.Job={jobId='old-job',snapshot={squadId='original-squad'},state=variant=='ACK_AUTO' and 'SETTLEMENT' or 'RUNNING'}
+                    if variant=='CLAIM_AUTO'then entry.Job.settlementRecoveryState={}end
+                  end
+                  assert(not pcall(function()
+                    if variant=='ACK_CLOSURE'then entry:AcknowledgeDisconnectNotice({manualToken='original-manual',autoToken='original-auto'})
+                    else entry:EndExploration()end
+                  end))
+                  local original=entry.RequestId
+                  assert(original~='' and #sent==1)
+                  waiters:Advance(1.99);assert(not entryButton.Enable)
+                  waiters:Advance(.01);assert(entryButton.Enable)
+                  waiters:Advance(8);assert(entry.RequestId=='' and entry._T.entryPending.id==original)
+                  assert(entry._T.entryPending.phase==variant and #entryProofReads==0 and #entryReads==0)
+                  entry:OnEndPlay();waiters:Advance(100)
+                  assert(entry.Phase=='IDLE' and entry._T.entryPending==nil and #sent==1 and nativeAttempts==0)
+                ''')
+
+    def test_entry_envelope_and_navigation_failures_do_not_retain_home_display_owner(self):
+        self.entry_fixture()
+        self.check('''
+          entry.RegisteredContexts.default.GetTemp=function()return {}end
+          entry:BeginEntry();local original=entry.RequestId
+          _UIPresentationEventBusLogic.DecodePresentationEnvelope=function()error('ENTRY_ENVELOPE')end
+          assert(not pcall(function()entry:OnRequestResult({})end))
+          enabled=false;waiters:Advance(2);waiters:Advance(8)
+          assert(entryButton.Enable and entry._T.entryPending.id==original and #entryReads==1)
+          entry:OnEndPlay();waiters:Advance(100);assert(next(waiters.PendingReads)==nil)
+          _UIPresentationEventBusLogic.DecodePresentationEnvelope=function(_,topic,action,value)return value end
+          _UIPresentationEventBusLogic.DecodeObject=function(_,value)return value end
+          _UIScreenStateLogic.Navigate=function()error('ENTRY_NAVIGATION_CONSUMER')end
+          entry:BeginEntry();local nextId=entry.RequestId
+          assert(not pcall(function()entry:OnRequestResult({Topic='REQUEST_RESULT',Action='GetDispatchData',
+            PayloadJson={clientActionId=nextId,ok=true,payloadJson={}}})end))
+          assert(entryButton.Enable and entry.Phase=='IDLE' and entry.RequestId=='')
+          waiters:Advance(10);assert(#entryProofReads==0 and #entryReads==2)
+        ''')
+
+    def test_donation_display_consumer_error_cannot_retain_busy_button_after_deadline(self):
+        self.alliance_donation_fixture()
+        self.check('''
+          local presenter=_HeadquartersAlliancePresenterLogic
+          presenter:DonateAlliance(donationView);local pending=donationData.donation
+          donationView.SetState=function()error('ALLIANCE_DISPLAY_CONSUMER')end
+          enabled=false;waiters:Advance(2)
+          assert(not pending.busy and donationData.button.Enable,'display error must not retain donation input lock')
+          waiters:Advance(8)
+          assert(donationData.requests.DonateAlliance.unresolved and donationData.mutations.DonateAlliance==nil)
+          assert(donationData.donation==pending and #donationData.sent==1 and donationData.queries==0)
+        ''')
+
+    def test_maintenance_copy_exception_cannot_retain_confirmation_or_pending_display_slot(self):
+        self.check('''
+          local view=_ExpeditionMaintenanceUILogic
+          view._T={waitOwner={active=true}};view.ScreenRoot={Enable=true};view.StatusText={Text=''}
+          view.ReleaseConfirm={Enable=true};view.PromotionConfirmPopup={Enable=true}
+          view.Bridge={RequestLoadCached=function()error('OFF_MUST_NOT_QUERY')end}
+          view.MaintenanceMutationContextStamp=function()return 'member-a'end
+          view:TrackMaintenanceMutation('EquipItem','frozen-equip')
+          _PresentationCopyCatalogLogic.Text=function()error('MAINTENANCE_COPY_CONSUMER')end
+          enabled=false;waiters:Advance(2)
+          assert(not view.ReleaseConfirm.Enable and not view.PromotionConfirmPopup.Enable,
+            'copy failure must not preserve the confirmation blocker')
+          waiters:Advance(8)
+          assert(view._T.maintenanceRequestIds.EquipItem==nil and view._T.maintenanceOutstanding.EquipItem=='frozen-equip')
+          assert(next(waiters.PendingReads)==nil)
+        ''')
+
+    def test_all_alliance_wait_owners_expire_off_and_actual_facade_endplay_cancels_queued_reads(self):
+        self.h.load_class('HeadquartersUILogic', {'OnEndPlay'})
+        operations=('CreateAlliance','GetAlliance','JoinAlliance','LeaveAlliance','TransferAllianceOwnership',
+                    'AttendAlliance','AllianceMission','AllianceShop','AllianceWarDispatch','AllianceWarClaim',
+                    'DonateAlliance','GetAllianceSocial','AllianceChatSend','AllianceNoticeSet','AllianceIdentity')
+        for operation in operations:
+            with self.subTest(operation=operation):
+                self.alliance_donation_fixture()
+                self.lua.globals().allianceOperation=operation
+                self.check('''
+                  waiters:OnEndPlay();_UIScreenCoordinatorLogic:InstallResilienceWaitPorts()
+                  enabled=false;nativeAttempts=0
+                  _DataStorageService=setmetatable({},{__index=function()nativeAttempts=nativeAttempts+1;error('NO_CLIENT_DB')end})
+                  local presenter=_HeadquartersAlliancePresenterLogic
+                  local id=presenter:BeginRequest(donationView,allianceOperation,'A','')
+                  donationData.state='SUBMITTING'
+                  waiters:Advance(1.99);assert(donationData.state=='SUBMITTING')
+                  waiters:Advance(.01);assert(donationData.state=='CONTENT')
+                  waiters:Advance(8);assert(waiters.Entries[id]==nil)
+                  assert(donationData.reads[allianceOperation]==nil and donationData.mutations[allianceOperation]==nil)
+                  assert(donationData.requests[allianceOperation].requestId==id and donationData.queries==0)
+                  enabled=true;donationData.requests[allianceOperation].recover()
+                  assert(next(waiters.PendingReads)~=nil)
+                  _HeadquartersLifecycleSupportLogic={SupportOnEndPlay=function()end}
+                  local facade=setmetatable({_T={allianceRequests=donationData.requests}}, {__index=_HeadquartersUILogic})
+                  facade:OnEndPlay();waiters:Advance(100)
+                  assert(not donationData.requests.waitOwner.active and next(waiters.PendingReads)==nil)
+                  assert(donationData.queries==0 and #donationData.sent==0 and nativeAttempts==0)
+                ''')
+
+    def test_donation_actual_transport_failure_preserves_amount_and_deadline_without_native_retry(self):
+        self.alliance_donation_fixture()
+        self.check('''
+          local presenter=_HeadquartersAlliancePresenterLogic;local originalSend=_GameRequestBridgeAllianceLogic.RequestDonateAlliance
+          _GameRequestBridgeAllianceLogic.RequestDonateAlliance=function(...)originalSend(...);error('DONATION_TRANSPORT')end
+          assert(not pcall(function()presenter:DonateAlliance(donationView)end))
+          local pending=donationData.donation
+          assert(#donationData.sent==1 and pending.amount==17 and pending.busy)
+          enabled=false;waiters:Advance(2);waiters:Advance(8)
+          assert(not pending.busy and donationData.button.Enable and donationData.donation==pending)
+          presenter:DonateAlliance(donationView)
+          assert(#donationData.sent==1 and donationData.queries==0 and pending.requestId==donationData.sent[1].request)
+        ''')
+
+    def test_maintenance_actual_read_and_mutation_owners_off_and_endplay_retire_only_display(self):
+        self.h.load_class('ExpeditionMaintenanceUILogic', {'OnEndPlay'})
+        for operation in ('Load','EquipItem','SetGrowthPolicy','StartLifecycleJob','ReleaseCharacter','OptimizeEquipment'):
+            with self.subTest(operation=operation):
+                self.lua.globals().maintenanceOperation=operation
+                self.check('''
+                  waiters:OnEndPlay();_UIScreenCoordinatorLogic:InstallResilienceWaitPorts()
+                  enabled=false;nativeAttempts=0;maintenanceReads=0
+                  local view=setmetatable({_T={waitOwner={active=true}},ScreenRoot={Enable=true},StatusText={Text=''},
+                    ReleaseConfirm={Enable=true},PromotionConfirmPopup={Enable=true}}, {__index=_ExpeditionMaintenanceUILogic})
+                  view.Bridge={RequestLoadCached=function()maintenanceReads=maintenanceReads+1;error('READ_TRANSPORT')end}
+                  view.MaintenanceMutationContextStamp=function()return 'member-original'end
+                  _DataStorageService=setmetatable({},{__index=function()nativeAttempts=nativeAttempts+1;error('NO_CLIENT_DB')end})
+                  local read=maintenanceOperation=='Load';local original='original-'..maintenanceOperation
+                  if read then
+                    view._T.maintenanceLoadId=original;view._T.maintenanceLoading=true
+                    view:TrackMaintenanceWait('Load',original,true)
+                  else view:TrackMaintenanceMutation(maintenanceOperation,original)end
+                  waiters:Advance(1.99);assert(view.StatusText.Text=='')
+                  waiters:Advance(.01);assert(view._T.waitOwner.nonblocking and view.StatusText.Text=='ui.support.loading')
+                  if not read then assert(not view.ReleaseConfirm.Enable and not view.PromotionConfirmPopup.Enable)end
+                  waiters:Advance(8);assert(waiters.Entries[original]==nil and maintenanceReads==0)
+                  if read then assert(view._T.maintenanceLoadId=='' and not view._T.maintenanceLoading)
+                  else assert(view._T.maintenanceRequestIds[maintenanceOperation]==nil
+                    and view._T.maintenanceOutstanding[maintenanceOperation]==original)end
+                  enabled=true;view:ScheduleMaintenanceRead();waiters:Advance(2)
+                  assert(maintenanceReads==1 and view._T.maintenanceLoadId~='')
+                  _ExpeditionMaintenanceInteractionSupportLogic={SupportOnEndPlay=function()end}
+                  view:OnEndPlay();waiters:Advance(100)
+                  assert(not view._T.waitOwner.active and next(waiters.PendingReads)==nil and maintenanceReads==1 and nativeAttempts==0)
+                ''')
+
     def level_notice_fixture(self):
         # Authored level callback, Notice completion and ACK owners; UI/transport are ports.
         self.lua.execute('Vector2=function(x,y)return {x=x,y=y}end;Vector3=function(x,y,z)return {x=x,y=y,z=z}end;Color=function(r,g,b,a)return {r=r,g=g,b=b,a=a}end')

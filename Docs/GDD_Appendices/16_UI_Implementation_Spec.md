@@ -361,7 +361,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 - `ExpeditionDispatchUILogic.OpenWithPurpose`의 nil/빈 payload는 일반 탐험 진입이며 JSON 디코더를 호출하지 않는다. 비어 있지 않은 전달값만 검사하고 유효한 `purpose=ALLIANCE_WAR`·allianceId가 있을 때 연맹전 모드를 설정한다. 일반 `Open`과 목적별 진입은 이전 목적·연맹 ID를 모두 지운 뒤 시작한다. 잘못된 비어 있지 않은 JSON의 오류 기록은 유지한다.
 - 이어하기 팝업(`ExplorationEntryUI` R1 S 팝업)과 본부 `진행중` 배지·`ResumeCard`는 모두 제거되었다. 세션 내 수동 이탈은 run 액션(포기/정산)으로만 하며 뒤로가기 버튼은 없다.
-- `HeadquartersExplorationEntryLogic`이 `DISPATCH_OVERVIEW`를 한 번 조회한다. 슬롯에 남은 세션 탐험이 있으면 자동으로 정리(대기 replay ACK / 완료 claim / 수동 `ABANDON_RUN` / 자동 ACK 또는 CANCEL)한 뒤 던전 선택을 연다. 없으면 곧바로 `OPEN_DUNGEON_EXPEDITION`으로 이동한다.
+- `HeadquartersExplorationEntryLogic`이 `DISPATCH_OVERVIEW`를 한 번 조회한다. 슬롯에 남은 세션 탐험이 있으면 자동으로 정리(대기 replay ACK / 완료 claim / 수동 `ABANDON_RUN` / 자동 ACK 또는 CANCEL)한 뒤 던전 선택을 연다. 없으면 곧바로 `OPEN_DUNGEON_EXPEDITION`으로 이동한다. 소유 응답을 받은 뒤 조회 payload 해독이 실패해도 본부 버튼과 읽기 단계를 기존 실패/초기화 경계로 돌려준다. 잘못된 조회를 빈 슬롯이나 취소 성공으로 간주하지 않는다.
 - 접속 종료로 폐기된 판이면 `DISCONNECT_ABANDON` 안내를 종료 건당 한 번 확인받고 서버 저장 성공 후 던전 선택으로 연결한다. 확인 상태는 재접속·Maker 재실행에도 유지하고, 새로운 접속 종료 건은 다시 안내한다. 저장 실패·시간 초과에는 확인 완료로 간주하지 않는다. 시작 시 대기 전투를 자동으로 다시 열지 않으며 시작 라벨은 `탐험 계속하기`로 표시하지 않는다.
 - 던전 미리보기는 흰색 틴트·불투명도 100%로 표시한다.
 
