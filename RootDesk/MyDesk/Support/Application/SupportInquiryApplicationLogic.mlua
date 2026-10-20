@@ -101,11 +101,39 @@ script SupportInquiryApplicationLogic extends Logic
 		local result=_SupportInquiryStorageLogic:Write(ticket)
 		if result.ok then
 			session.supportNextSubmitAt=now+self:GetPolicy().SUBMIT_COOLDOWN_MS
+			if session.supportPendingWitness~=nil and session.supportPendingWitness.submissionId==requestId then session.supportPendingWitness=nil end
 			pcall(function() _SupportDiscordStorageLogic:Queue(key) end)
 			pcall(function() _SupportInquiryArchiveStorageLogic:Queue(key) end)
+		elseif result.code=="DELIVERY_UNCONFIRMED" then
+			-- Only a failed native commit retains its exact sanitized witness; successful submissions add no DB work.
+			session.supportPendingWitness={submissionId=requestId,profileCode=profile,key=key,reads=0,at=now,
+				body=ticket.body,category=ticket.category,incidentTime=ticket.incidentTime,
+				clientCapturedAtUtcMs=ticket.clientCapturedAtUtcMs,attached=ticket.attached,noticeVersion=ticket.noticeVersion,
+				diagnosticFormat=ticket.diagnosticFormat,diagnosticsCompact=ticket.diagnosticsCompact}
 		end
 		result.ticketId=key
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ObserveUnconfirmedSubmission(Entity owner, table session, string submissionId)
+		-- Failure-only proof reads never call Submit/Write or treat absence as a permission to resubmit.
+		local witness=session.supportPendingWitness
+		if witness==nil or witness.submissionId~=submissionId or not isvalid(owner) or owner.PlayerComponent==nil
+			or owner.PlayerComponent.ProfileCode~=witness.profileCode or (witness.reads or 0)>=2
+			or _UtcSchedulePolicyLogic:NowUtcMs()-witness.at>300000 then return nil end
+		witness.reads=(witness.reads or 0)+1
+		local read=_SupportInquiryStorageLogic:Read(witness.key)
+		if not isvalid(owner) or owner.PlayerComponent==nil or owner.PlayerComponent.ProfileCode~=witness.profileCode
+			or session.supportPendingWitness~=witness or type(read)~="table" or not read.ok or type(read.ticket)~="table" then return nil end
+		local ticket=read.ticket
+		if ticket.ticketId~=witness.key or ticket.profileCode~=witness.profileCode then return nil end
+		for _,key in ipairs({"body","category","incidentTime","clientCapturedAtUtcMs","attached","noticeVersion","diagnosticFormat","diagnosticsCompact"}) do
+			if ticket[key]~=witness[key] then return nil end
+		end
+		-- Read reconstructs every immutable blob and verifies size/checksum. The native transaction includes its quota.
+		session.supportPendingWitness=nil
+		return {ticketId=witness.key}
 	end
 
 	@ExecSpace("ServerOnly")

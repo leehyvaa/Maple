@@ -152,8 +152,8 @@ script SupportInquiryUILogic extends Logic
 		self:Control("Form/Notice").TextGUIRendererComponent.Text=self:Copy("accept")
 		self:Control("Form/Notice/CheckBox/Mark").Enable=self.NoticeAccepted
 		self:Control("Form/Attach").TextGUIRendererComponent.Text=(self.AttachDiagnostics and "[✓] " or "[ ] ")..self:Copy("attach")
-		self:Control("Form/Submit").TextGUIRendererComponent.Text=self:Copy(self.SubmissionJson=="" and "send" or "retry")
-		self:Control("Form/Submit").ButtonComponent.Enable=self.SubmitRequestId=="" and self._T.uploadNextAt==nil
+		self:Control("Form/Submit").TextGUIRendererComponent.Text=self:Copy(self._T.submitWait~=nil and "loading" or "send")
+		self:Control("Form/Submit").ButtonComponent.Enable=self.SubmitRequestId=="" and self._T.uploadNextAt==nil and self._T.submitWait==nil
 		local details=self:Copy("notice_detail")
 		local label=self:Control("Form/NoticePopup/Card/Content/Text")
 		label.TextGUIRendererComponent.Text=details
@@ -193,6 +193,10 @@ script SupportInquiryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open(boolean inbox)
 		-- Opening a view never replaces an in-flight submission owned by this player.
+		if self._T.inquiryRead~=nil then _UIRequestWaitLogic:Close(self._T.inquiryRead.owner) end
+		self._T.inquiryRead=nil
+		self._T.inquiryVisit=(self._T.inquiryVisit or 0)+1
+		self.RequestId=""
 		if self.SubmissionJson~="" and self:SubmissionOwnerChanged(self._T.submissionOwner) then self:DropSubmissionOwner() end
 		self.NoticeExpanded=false
 		self.CategoryExpanded=false
@@ -272,9 +276,12 @@ script SupportInquiryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearSubmission()
 		-- Release only submission transport data after confirmation or a native owner change.
+		if self._T.submitWait~=nil then _UIRequestWaitLogic:Close(self._T.submitWait.owner) end
+		self._T.submitWait=nil
 		self.SubmitRequestId="" self.SubmitRequestStarted=0
 		self.SubmissionJson="" self.SubmissionId=""
 		self._T.submissionOwner=nil self._T.submissionUpload=nil
+		self._T.submissionStarted=nil self._T.submissionBackground=nil self._T.submissionOriginVisit=nil
 		self._T.uploadNextAt=nil self._T.uploadPart=nil
 	end
 
@@ -292,8 +299,8 @@ script SupportInquiryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Submit()
-		-- Freeze once and retry with the original identity independently of transient inbox requests.
-		if self.InboxMode or self.SubmitRequestId ~= "" or self._T.uploadNextAt~=nil then return end
+		-- Freeze once; uncertain delivery observes the same intent without submitting it again.
+		if self.InboxMode or self.SubmitRequestId ~= "" or self._T.uploadNextAt~=nil or self._T.submitWait~=nil then return end
 		local owner=self:LocalSubmissionOwner()
 		if owner==nil then self:SubmissionStatus("failed") return end
 		if self.SubmissionJson~="" and self:SubmissionOwnerChanged(self._T.submissionOwner) then self:DropSubmissionOwner() end
@@ -304,6 +311,9 @@ script SupportInquiryUILogic extends Logic
 			if not self.NoticeAccepted or #body>self:GetPolicy().BODY_BYTES or string.match(body,"%S")==nil then self:Status("invalid") return end
 			self.SubmissionId=_UtilLogic:NewGuid()
 			self._T.submissionOwner=owner
+			self._T.submissionStarted=_UtilLogic.ElapsedSeconds
+			self._T.submissionOriginVisit=self._T.inquiryVisit
+			self._T.submissionBackground=false
 			self.AttachDiagnostics=true
 			local capturedAt=_UtcSchedulePolicyLogic:NowUtcMs()
 			local capture=_SupportDiagnosticLogic:Capture()
@@ -322,7 +332,7 @@ script SupportInquiryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SendSubmissionPart()
 		-- Continue bounded parts after navigation, while the native player owner remains the same.
-		if self.SubmissionJson=="" or self.SubmitRequestId~="" then return end
+		if self.SubmissionJson=="" or self.SubmitRequestId~="" or self._T.submitWait~=nil then return end
 		if not self:IsSubmissionOwnerCurrent(self._T.submissionOwner) then
 			if self:SubmissionOwnerChanged(self._T.submissionOwner) then self:DropSubmissionOwner() end
 			return
@@ -344,7 +354,7 @@ script SupportInquiryUILogic extends Logic
 		local raw=_HttpService:JSONEncode(envelope)
 		if #raw>16384 then self:SubmissionStatus("invalid") return end
 		self:Request("SUBMIT",raw)
-		if self:VisibleSubmissionForm() then
+		if self:VisibleSubmissionForm() and not self._T.submissionBackground then
 			self:Control("Status").TextGUIRendererComponent.Text=self:Copy("loading").." "..tostring(part).." / "..tostring(envelope.total)
 		end
 	end
@@ -366,7 +376,20 @@ script SupportInquiryUILogic extends Logic
 			if self.SubmitRequestId~="" or not self:IsSubmissionOwnerCurrent(self._T.submissionOwner) then return end
 			if #self.SubmissionJson<=16384 then requestId=self.SubmissionId end
 			self.SubmitRequestId=requestId self.SubmitRequestStarted=_UtilLogic.ElapsedSeconds
-			self:SubmissionStatus("loading")
+			local state={id=requestId,submissionId=self.SubmissionId,part=#self.SubmissionJson<=16384 and 0 or self._T.uploadPart,
+				owner={active=true},queryId="",visit=self._T.submissionOriginVisit,background=self._T.submissionBackground}
+			self._T.submitWait=state
+			_UIRequestWaitLogic:Track(state.owner,"SupportInquirySUBMIT",requestId,{visual=function()
+				if self._T.submitWait~=state then return end
+				state.background=true;self._T.submissionBackground=true
+				self.NoticeExpanded=false;self.CategoryExpanded=false
+				if self:VisibleSubmissionForm() then self:RefreshForm();self:SubmissionStatus("unconfirmed") end
+			end,expired=function()
+				if self._T.submitWait~=state then return end
+				self.SubmitRequestId="";state.background=true
+				self:ScheduleSubmissionStatus()
+			end})
+			self:SubmissionStatus(self._T.submissionBackground and "unconfirmed" or "loading")
 			_GameRequestBridgeSupportInquiryLogic:RequestSubmitSupportInquiry(bridge,input,requestId)
 			log("[VRF] DE-SUPPORT SUBMIT_DISPATCH part="..tostring(self._T.uploadPart or 1).." hidden="..tostring(not self:VisibleSubmissionForm()))
 			return
@@ -374,12 +397,13 @@ script SupportInquiryUILogic extends Logic
 		self.RequestAction=action
 		self.RequestId=requestId
 		self.RequestStarted=_UtilLogic.ElapsedSeconds
+		self:TrackInquiryRead(action,input,requestId)
 		self:Status("loading")
 		log("DE-SUPPORT REQUEST action="..action.." idLength="..tostring(#requestId))
 		if action=="LIST" then
 			self._T.caseExport=nil
 			self.CasePage=nil self:Control("Inbox/Export").Enable=false
-			self.SelectedTicket=nil self.SelectedTicketId="" self.Rows={}
+			self.SelectedTicket=nil self.SelectedTicketId=""
 			self:RenderRows()
 			_GameRequestBridgeSupportInquiryLogic:RequestListSupportInquiries(bridge,input,requestId)
 		else
@@ -412,7 +436,10 @@ script SupportInquiryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnSubmissionResult(table envelope)
 		-- Consume this player's matching ACK even while hidden; never interrupt another screen.
-		if self.SubmitRequestId=="" or envelope.clientActionId~=self.SubmitRequestId then return end
+		local state=self._T.submitWait
+		local expected=state~=nil and state.id or self.SubmitRequestId
+		if expected=="" or envelope.clientActionId~=expected then return end
+		if state~=nil then _UIRequestWaitLogic:Resolve(state.owner,state.id) end
 		if not self:IsSubmissionOwnerCurrent(self._T.submissionOwner) then
 			if self:SubmissionOwnerChanged(self._T.submissionOwner) then self:DropSubmissionOwner() end
 			return
@@ -428,6 +455,7 @@ script SupportInquiryUILogic extends Logic
 		local payload=_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,"SupportInquirySUBMIT")
 		if not envelope.ok or payload==nil then
 			self._T.uploadNextAt=nil
+			if state~=nil then state.background=true;self:ScheduleSubmissionStatus() end
 			if self:VisibleSubmissionForm() then self:RefreshForm() end
 			self:SubmissionStatus(envelope.code=="FORBIDDEN" and "forbidden" or "unconfirmed")
 			return
@@ -435,14 +463,17 @@ script SupportInquiryUILogic extends Logic
 		if payload.upload~=nil then
 			if payload.upload.part~=self._T.uploadPart then
 				self._T.uploadNextAt=nil
+				if state~=nil then self:ScheduleSubmissionStatus() end
 				if self:VisibleSubmissionForm() then self:RefreshForm() end
 				self:SubmissionStatus("unconfirmed") return
 			end
+			if state~=nil then _UIRequestWaitLogic:Close(state.owner);self._T.submitWait=nil end
 			self._T.uploadPart=payload.upload.part+1
 			self._T.uploadNextAt=_UtilLogic.ElapsedSeconds+self:GetPolicy().UPLOAD_INTERVAL_SECONDS
 			return
 		end
 		if type(payload.ticketId)~="string" or payload.ticketId=="" then
+			if state~=nil then self:ScheduleSubmissionStatus() end
 			if self:VisibleSubmissionForm() then self:RefreshForm() end
 			self:SubmissionStatus("unconfirmed") return
 		end
@@ -455,7 +486,8 @@ script SupportInquiryUILogic extends Logic
 		self:Control("Form/Body").TextGUIRendererInputComponent.Text=""
 		self:Control("Form/IncidentTime").TextGUIRendererInputComponent.Text=""
 		self.AttachDiagnostics=false self.NoticeAccepted=false
-		local visible=self:VisibleSubmissionForm()
+		local visible=self:VisibleSubmissionForm() and (state==nil or (not state.background and state.visit==self._T.inquiryVisit))
+		if self:VisibleSubmissionForm() then self:RefreshForm();self:SubmissionStatus("receipt_title") end
 		if visible then
 			self:RefreshForm()
 			self:Control("Status").TextGUIRendererComponent.Text=""
@@ -469,28 +501,43 @@ script SupportInquiryUILogic extends Logic
 	handler OnResult(UIPresentationEvent event)
 		-- Submission responses are session-owned; operator reads remain visible-view-owned.
 		if event.Topic ~= "REQUEST_RESULT" then return end
+		if event.Action=="SupportInquiryREAD" and self._T.submitWait~=nil and self._T.submitWait.queryId~="" then
+			local statusEnvelope=_UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,event.Action,event.PayloadJson,"REQUEST_RESULT")
+			if statusEnvelope~=nil and statusEnvelope.clientActionId==self._T.submitWait.queryId then self:ConsumeSubmissionStatus(statusEnvelope);return end
+		end
 		if event.Action=="SupportInquirySUBMIT" then
-			if self.SubmitRequestId=="" then return end
+			if self.SubmitRequestId=="" and self._T.submitWait==nil then return end
 			local result=_UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,event.Action,event.PayloadJson,"REQUEST_RESULT")
 			if result~=nil then self:OnSubmissionResult(result) end
 			return
 		end
-		if not self.ScreenRoot.Enable or self.RequestId=="" or event.Action ~= "SupportInquiry"..self.RequestAction then return end
+		local state=self._T.inquiryRead
+		local expected=state~=nil and state.id or self.RequestId
+		if not self.ScreenRoot.Enable or expected=="" or event.Action ~= "SupportInquiry"..self.RequestAction then return end
+		if state~=nil and state.visit~=self._T.inquiryVisit then return end
 		local envelope=_UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,event.Action,event.PayloadJson,"REQUEST_RESULT")
-		if envelope==nil or envelope.clientActionId ~= self.RequestId then return end
+		if envelope==nil or envelope.clientActionId ~= expected then return end
+		if state~=nil then _UIRequestWaitLogic:Resolve(state.owner,expected);state.id="" end
 		self.RequestId=""
 		local payload=_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,event.Action)
 		if not envelope.ok or payload==nil then
 			self._T.caseParts=nil
 			if envelope.code=="FORBIDDEN" then self:ResetSession() self:Status("forbidden") return end
-			if self._T.caseExport~=nil or envelope.code=="ARCHIVE_NOT_CONFIGURED" or envelope.code=="EXPORT_SIZE_LIMIT" or envelope.code=="EXPORT_BUSY" then
+			if self._T.caseExport~=nil then
+				-- A failed status read cannot erase or recreate the already accepted external export.
+				self:Status("case_failed")
+				return
+			end
+			if envelope.code=="ARCHIVE_NOT_CONFIGURED" or envelope.code=="EXPORT_SIZE_LIMIT" or envelope.code=="EXPORT_BUSY" then
 				self._T.caseExport=nil
 				self:Status(envelope.code=="ARCHIVE_NOT_CONFIGURED" and "case_setup" or "case_failed")
 				return
 			end
 			self:Status("failed")
+			if state~=nil then self:ScheduleInquiryRead(state) end
 			return
 		end
+		if state~=nil then _UIRequestWaitLogic:Close(state.owner);self._T.inquiryRead=nil end
 		if self.RequestAction=="LIST" then
 			self.Rows=payload.rows or {} self.Cursor=payload.cursor or ""
 			self:RenderRows() self:Status(#self.Rows>0 and "select" or "empty")
@@ -553,28 +600,36 @@ script SupportInquiryUILogic extends Logic
 			end
 		end
 		-- Progress polling reuses READ authorization; the server serves this from memory only.
+		if self.SubmissionJson~="" and not self._T.submissionBackground and self._T.submissionStarted~=nil
+			and _UtilLogic.ElapsedSeconds-self._T.submissionStarted>=2 then
+			self._T.submissionBackground=true
+			if self._T.submitWait~=nil then self._T.submitWait.background=true end
+			self.NoticeExpanded=false;self.CategoryExpanded=false
+			if self:VisibleSubmissionForm() then self:RefreshForm();self:SubmissionStatus("unconfirmed") end
+		end
 		if self._T.uploadNextAt~=nil and self.SubmitRequestId=="" and self:IsSubmissionOwnerCurrent(self._T.submissionOwner)
 			and _UtilLogic.ElapsedSeconds>=self._T.uploadNextAt then self._T.uploadNextAt=nil self:SendSubmissionPart() end
-		if self.SubmitRequestId~="" and _UtilLogic.ElapsedSeconds-self.SubmitRequestStarted>self:GetPolicy().REQUEST_TIMEOUT_SECONDS then
-			self.SubmitRequestId="" self._T.uploadNextAt=nil
-			if self:VisibleSubmissionForm() then self:RefreshForm() end
-			self:SubmissionStatus("unconfirmed")
-		end
+		local submitting=self._T.submitWait
+		if submitting~=nil and submitting.statusWanted then self:ScheduleSubmissionStatus() end
+		local reading=self._T.inquiryRead
+		if reading~=nil and reading.retryWanted then self:ScheduleInquiryRead(reading) end
 		local export=self._T.caseExport
-		if export~=nil and self.ScreenRoot.Enable and self.RequestId=="" and export.ticketId==self.SelectedTicketId
-			and _UtilLogic.ElapsedSeconds>=(self._T.exportPollAt or 0) then
-			self._T.exportPollAt=_UtilLogic.ElapsedSeconds+self:GetPolicy().EXPORT_POLL_SECONDS
+		if export~=nil and _UIRequestWaitLogic:Enabled() and self.ScreenRoot.Enable and self.RequestId=="" and export.ticketId==self.SelectedTicketId
+			and (reading==nil or reading.id=="")
+			and _UtilLogic.ElapsedSeconds>=(self._T.exportPollAt or 0) and (self._T.caseExportPolls or 0)<2 then
+			self._T.caseExportPolls=(self._T.caseExportPolls or 0)+1
+			self._T.exportPollAt=_UtilLogic.ElapsedSeconds+math.max(self:GetPolicy().EXPORT_POLL_SECONDS,self:GetPolicy().REQUEST_TIMEOUT_SECONDS)
 			self:Request("READ",_HttpService:JSONEncode({kind="CASE",ticketId=export.ticketId,exportId=export.id}))
 		end
-		if self.RequestId ~= "" and _UtilLogic.ElapsedSeconds-self.RequestStarted>self:GetPolicy().REQUEST_TIMEOUT_SECONDS then
-			self.RequestId="" self._T.caseExport=nil
-			if self.ScreenRoot.Enable then self:Status("failed") end
-		end
+
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Navigation clears operator evidence, but an unchanged player keeps the frozen submission.
+		if self._T.inquiryRead~=nil then _UIRequestWaitLogic:Close(self._T.inquiryRead.owner) end
+		self._T.inquiryRead=nil
+		self._T.inquiryVisit=(self._T.inquiryVisit or 0)+1
 		self._T.caseParts=nil
 		if self.SubmissionJson~="" and self:SubmissionOwnerChanged(self._T.submissionOwner) then self:DropSubmissionOwner() end
 		if self._T.pendingReceipt~=nil and self:SubmissionOwnerChanged(self._T.receiptOwner) then
@@ -592,6 +647,8 @@ script SupportInquiryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- A world/client teardown always ends the submission owner and deferred receipt.
+		if self._T.inquiryRead~=nil then _UIRequestWaitLogic:Close(self._T.inquiryRead.owner) end
+		self._T.inquiryRead=nil
 		self:ClearSubmission()
 		self._T.pendingReceipt=nil self._T.receiptOwner=nil
 		self._T.caseParts=nil
@@ -629,9 +686,10 @@ script SupportInquiryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ShowCaseExport(table progress)
 		-- STORED acknowledges a durable Oracle commit; the PC copy remains an explicit download.
+		if self._T.caseExport==nil or self._T.caseExport.id~=progress.id then self._T.caseExportPolls=0 end
 		local pending=progress.state=="QUEUED" or progress.state=="SENDING"
 		self._T.caseExport=pending and progress or nil
-		self._T.exportPollAt=_UtilLogic.ElapsedSeconds+self:GetPolicy().EXPORT_POLL_SECONDS
+		self._T.exportPollAt=_UtilLogic.ElapsedSeconds+math.max(self:GetPolicy().EXPORT_POLL_SECONDS,self:GetPolicy().REQUEST_TIMEOUT_SECONDS)
 		local ready=progress.state=="STORED" and type(progress.downloadUrl)=="string" and progress.downloadUrl~=""
 		local key=pending and "case_sending" or (ready and "case_sent" or "case_failed")
 		self:Control("Inbox/Export").Enable=true
@@ -667,4 +725,92 @@ script SupportInquiryUILogic extends Logic
 		self:Status("loaded")
 		log("DE-SUPPORT CASE_ASSEMBLED bytes="..tostring(#raw).." pages="..tostring(page.total))
 	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleSubmissionStatus()
+		-- Query proof for the original frozen part; this path never sends any submission bytes again.
+		local state=self._T.submitWait
+		if state==nil or state.queryId~="" or state.exhausted then return end
+		if not self:IsSubmissionOwnerCurrent(self._T.submissionOwner) then return end
+		if (state.owner.waitReads or 0)>=2 then state.exhausted=true;self:SubmissionStatus("unconfirmed");return end
+		state.statusWanted=true
+		_UIRequestWaitLogic:DeferRead(state.owner,{current=function() return self._T.submitWait==state and self:IsSubmissionOwnerCurrent(self._T.submissionOwner) end,
+			read=function()
+				local player=_UserService.LocalPlayer
+				local bridge=isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+				if bridge==nil then return end
+				state.statusWanted=false
+				state.queryId="support-status-".._UtilLogic:NewGuid()
+				_UIRequestWaitLogic:Track(state.owner,"SupportInquirySubmissionStatus",state.queryId,{expired=function()
+					if self._T.submitWait~=state then return end
+					state.queryId="";self:ScheduleSubmissionStatus()
+				end})
+				_GameRequestBridgeSupportInquiryLogic:RequestReadSupportInquiry(bridge,_HttpService:JSONEncode({kind="SUBMISSION_STATUS",
+					submissionId=state.submissionId,requestId=state.id,part=state.part}),state.queryId)
+			end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConsumeSubmissionStatus(table envelope)
+		-- Only exact positive server proof enters the existing part/ticket handler; UNKNOWN never advances it.
+		local state=self._T.submitWait
+		if state==nil or state.queryId=="" or envelope.clientActionId~=state.queryId then return end
+		_UIRequestWaitLogic:Resolve(state.owner,state.queryId);state.queryId=""
+		local payload=_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,"SupportInquiryREAD")
+		local proof=type(payload)=="table" and payload.submissionStatus or nil
+		if envelope.ok and type(proof)=="table" and proof.known==true and proof.submissionId==state.submissionId
+			and proof.requestId==state.id and proof.part==state.part then
+			local result=nil
+			if type(proof.ticketId)=="string" and proof.ticketId~="" then result={ticketId=proof.ticketId}
+			elseif type(proof.upload)=="table" and proof.upload.part==state.part then result={upload=proof.upload} end
+			if result~=nil then
+				self:OnSubmissionResult({clientActionId=state.id,ok=true,code="OK",payloadJson=_HttpService:JSONEncode(result)})
+				return
+			end
+		end
+		self:ScheduleSubmissionStatus()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TrackInquiryRead(string action, string input, string requestId)
+		-- Reader display ownership ends by two seconds; private correlation survives only this visit and selection.
+		local state=self._T.inquiryReadRetry
+		if state==nil then
+			if self._T.inquiryRead~=nil then _UIRequestWaitLogic:Close(self._T.inquiryRead.owner) end
+			local retryable=true
+			if string.sub(input,1,1)=="{" then
+				local query=_UIPresentationEventBusLogic:DecodeObject(input,"SupportInquiryREAD")
+				retryable=type(query)=="table" and query.kind=="CASE" and query.token~=nil and query.exportId==nil
+			end
+			state={action=action,input=input,owner={active=true},visit=self._T.inquiryVisit,retryable=retryable}
+		end
+		state.id=requestId;state.retryWanted=false
+		self._T.inquiryRead=state
+		local current=function() return self._T.inquiryRead==state and state.visit==self._T.inquiryVisit and self.ScreenRoot.Enable end
+		_UIRequestWaitLogic:Track(state.owner,"SupportInquiry"..action,requestId,{visual=function()
+			if current() then self.RequestId="";self:Status("loading") end
+		end,expired=function()
+			if not current() or state.id~=requestId then return end
+			self.RequestId="";state.id="";self:ScheduleInquiryRead(state)
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleInquiryRead(table state)
+		-- Initial evidence export may create an external job; only its known token/status and ordinary reads repeat.
+		if self._T.inquiryRead~=state or state.id~="" or state.exhausted then return end
+		if not state.retryable or (state.owner.waitReads or 0)>=2 then
+			state.exhausted=true;self:Status("failed");return
+		end
+		state.retryWanted=true
+		_UIRequestWaitLogic:DeferRead(state.owner,{current=function()
+			return self._T.inquiryRead==state and state.visit==self._T.inquiryVisit and self.ScreenRoot.Enable
+		end,read=function()
+			self._T.inquiryReadRetry=state
+			local ran=pcall(function() self:Request(state.action,state.input) end)
+			self._T.inquiryReadRetry=nil
+			if not ran then state.exhausted=true;self.RequestId="";self:Status("failed") end
+		end})
+	end
+
 end
