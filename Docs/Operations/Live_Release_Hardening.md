@@ -1,5 +1,63 @@
 # 라이브 출시 보호 작업
 
+## 현재 진행 현황 — 범위 동결 후 중간 보고
+
+2026-10-20 사용자 현황 보고 요청 시점. 아래 상태는 원 지시의 P0~P7 명칭을 따른다. 보유 카탈로그 호환 보완을 내부 작업에서 P6라고 부른 기록은 원 지시의 **P6 Shadow 검증** 전체 완료를 뜻하지 않는다. 새 범위를 추가하지 않고 기존 분류표·업무군·51개 UI 소유자와 필수 검증만 마무리한다. **전체 배포 준비는 미완료**이며 Maker·라이브 배포·운영 DB 접근은 현재 수행하지 않는다.
+
+| 지시 | 상태 | 구현·근거 / 남은 일 |
+|---|---|---|
+| P0 분류표 확정 | 완료 | 77행 코드 대조와 대처 분류. 구현 변경에 따른 위치·회귀 연결 최종 갱신은 B/C에서 수행 |
+| P1 관측·보고 | 진행 중 | 구조화 이벤트, 원래 로드/준비 상태, 위치·업무 fingerprint, 무DB 전송, 로컬 collector 구현. producer14·collector18 호스트 PASS. 실제 Oracle 전달·Discord 수신·운영 리허설 미실행 |
+| P2 즉시 위험 제거 | 진행 중 | 격리 원문 백업, alias 준비 검사, last-good/cold fallback, 메일·bootstrap·로그인 대기 보완. 카탈로그 최소 범위와 전체 관련 장애 주입·Maker 검증 남음 |
+| P3 관대한 읽기·항목 격리 | 진행 중 | core7 안전 조회·물리 키/의존 영역 저장 차단 및 출시 보유 정의 호환 구현. 손상 항목 원문을 유지하면서 같은 문서의 정상 항목만 저장하는 lossless writer 미구현; 일부 권리·카탈로그 검증 호출 최종 정합 남음 |
+| P4 쓰기 경로 2초화 | 진행 중 | 동결 payload·저널 기반 공통 복구, 리그 상자·유료·시장·우편 등 호스트 회귀. 실시간 인계 후 runtime 마무리 보강 중. 모든 업무 후속처리·UI51 경로·실제 p95 검증 미완료 |
+| P5 격리 해제·운영 수리 | 진행 중 | 권한·감사·원문/세대 대조·원자 수리·동일 세션 해제 및 운영 UI 구현. 허용 recipe는 설정·구형 terminal 등 고정 범위이며 임의 경제 금액 수리는 제공하지 않음. 수리 범위 정합과 Maker 리허설 남음 |
+| P6 Shadow 검증 장치 | 진행 중 | shadow/enforce 분리 플래그와 로그 전용 거부 회귀 구현. 새 검증 전체의 shadow 연결과 ON/OFF 교차·Maker 확인 남음 |
+| P7 측정·문서 | 진행 중 | 변경 전 20분 계측·문서 갱신 있음. 최종 통합 SHA의 C11·주요 요청 p95·RLS Maker 비용 측정 미착수 |
+| 추가 A 비율 경보 | 진행 중 | 분모·비율·관측공백·시장 즉시/3회 경보·30분 집계 구현/호스트 확인. 승인 수치의 출처 최종 대조, 실제 전달·배포 후 2시간 감시 미실행 |
+| 추가 B 배포 게이트 | 진행 중 | 실행 명령·코퍼스·지문·카탈로그 diff·a23 호환 검사 기반 구현. 최종 전체 명령 성공 및 모든 요구 경로 증명 미완료 |
+| 추가 C 장애 주입 | 진행 중 | 입력·시나리오 등록 및 개별 실제 함수 회귀 확장 중. 등록 건수는 PASS 건수가 아니며 전 시나리오 일괄 실행·Maker 대표 재현 미완료 |
+| 추가2 런북·일괄 배포 | 진행 중 | 기존 Release_Runbook에 등급·플레이북10개·스위치·롤백·공지·체크리스트 확장. 일부 stale 문구 최종 교정, 실제 플레이북·새→a23→새 롤백 리허설 미착수 |
+| 추가3 플레이 중 강퇴·대기 | 진행 중 | terminal/예외 전수 표, 업무별 복구·UI51 조사, 대표6916 호스트 회귀. 일반화 후속처리와 잔여 UI·전체 C 실행 남음 |
+| 추가4 및 4-보완의 시장 주기정산·배지 | 진행 중 | 서버별90초·무접속skip·CAS충돌skip·메모리 배지·3회/즉시 경보·30분집계 구현과 호스트 회귀. 실제2서버/구버전 혼합·Maker 비용 측정 미착수 |
+
+남은 구현의 중심은 P3 항목 단위 보존 저장, P4 업무별 후속처리와 UI 소유자 잔여, 전체 B3/C·문서 정합이다. UI2 출정, UI23 성장 큐, UI30의 잔여 handoff는 진행 중이고, UI7 챔피언십·18/19 수동 정산·22 리그 입장·38 대화·41 소개 카드·45 Commerce·46~51 문의/운영 경계 등은 전용 마무리·회귀가 남는다. 공통 deadline이 들어갔다는 사실만으로 이 목록을 완료 처리하지 않는다. 기존 허용 범위 밖의 기능·최적화·전역 리팩터링은 추가하지 않는다.
+
+예상 소요는 확정 일정이 아닌 현재 잔여량 기준 순수 작업시간이다. 구현·호스트 통합 검증 약 **16~32시간**, clean feature/live4 통합 뒤 Maker 장애 주입·롤백·플레이북·크레딧 실측 약 **4~8시간**을 잠정 범위로 둔다. 통합 충돌·Maker 실패 시 수정 시간이 추가되며, 배포 직후 2시간 감시와 장기 fingerprint VERIFIED 관측 기간은 별도다. 최종 C11 자체는20분이나 준비·로그 대조·퇴장 저장 측정을 포함해야 한다.
+
+### RLS 사본 범위와 측정 한계
+
+현재 `CatalogReleaseIndexData`와 파일을 대조한 결과는 **RLS_ CSV206개 + userdataset206개 =206쌍**이다. CSV **6,024,712 bytes**, wrapper **109,281 bytes**, 합계 **6,133,993 bytes**(약5.85MiB), CSV41,561행이다. private145/public61이며 typed validator64개·cache owner78개를 생성 목록에서 관리한다. 사용자 언급208쌍과 현재 checkout의206쌍을 혼동하지 않는다.
+
+전체 복사는 잘못된 candidate를 채택하지 않고 같은 검증 리비전의 전체 카탈로그로 전환하려고 도입했다. 현 `GameDataRepositoryLogic`의 RELEASED 분기는 모든 lookup을 사본으로 보내므로 일부 파일만 지우면 nil이 생긴다. **모든206개가 저장 형식 해석에 필수인 것은 아니다.** 실제 a23 보유 정의 reader는 `ReleasedOwnedDefinitionData`466행657,445bytes를 직접 읽고, wire alias7종은 코드 고정 값이다. RLS 전체 집합은 이 호환 reader와 다른 목적이다. 저장 해석에 필요한 최소 충분 집합은 core7 validator의 간접 의존성까지 아직 증명하지 못했다.
+
+비교용으로 명백한 표시 계열12개(AudioCue/BGM/locale key/UI binding/asset/codex/motion/UI rule/focus/route)를 제외한 후보를 호스트에서 측정했다. 이는 **배포 가능한 최소 집합이 아니며 제품 파일은 제거하지 않았다.** 전체 CSV5.75MiB에서 이 후보는4.98MiB(−799,166bytes, −13.3%)이고, 다른 큰 테이블의 축소 가능성은 별도 의존성 검증이 필요하다.
+
+| 호스트 Lua, 실제 CSV 전량·5회 중앙값 | 현재206개 | 표시12개 제외 후보194개 |
+|---|---:|---:|
+| BeginCandidate 메모리 사본 생성 | 80.676ms | 71.129ms |
+| 최초 전체 셀 fingerprint 검증 | 786.051ms | 664.752ms |
+| 사본 생성 뒤 Lua heap 증가 | 11,110.925KiB | 9,778.222KiB |
+
+위 값은 실제 작성한 `BeginCandidate`/`VerifyAll` 함수를 호스트 Lua에서 실행한 값이다. native dataset 전달을 대역으로 두었고, 원래 native 데이터의 메모리·typed catalog 캐시·엔진 import 비용은 제외했다. **서버 시작 시간, MSW 서버 메모리, Maker Refresh 시간은 모두 미측정**이며 이 숫자로 대체하지 않는다. 단순 파일 bytes도 런타임 메모리로 환산하지 않는다. 정상 시작의 manifest 검증에서도 RLS 검증 비용이 생길 수 있으므로 fallback 장애 시에만 드는 비용이라고 주장하지 않는다. 원문은 프로젝트 밖 `reviews/rls-host-profile.json`과 임시 측정 스크립트에 보관했다.
+
+최소 집합을 확정할 때는 저장 decoder/validator에서의 의존성과 정상 플레이 projection 의존성을 분리하고, 축소 후 누락 lookup0·catalog rollback·a23 roundtrip을 통과시켜야 한다. Maker 실측은 사용자 지정 통합 시점에 동일 계정/맵/엔진 상태로 cold start·안정 상태 메모리·전체 Refresh·무변경 Refresh를 반복해 비교한다. 현재부터 임의의 대규모 RLS 재설계나 삭제를 추가하지 않는다.
+
+### 한 번의 배포에서 함께 묶을 것과 끌 수 있는 것
+
+| 묶음 | 반드시 함께 포함할 구성 | 재배포 없이 OFF할 수 있는 신규 동작 / OFF에서도 남길 보호 |
+|---|---|---|
+| 저장 보호 기반 | 원문 보존·request 단계·physical closure·journal/receipt·a23 reader·새 키 무시 호환 | 필수 reader·미확정 저장 차단·멱등 증거는 OFF 불가 |
+| 업무별 roll-forward | coordinator/pipeline/UoW 포트 + 각 업무 frozen intent/후속처리 + 결과 통지 | ROLLFORWARD/RECHECK/LIVE_RELOAD 신규 시작은 OFF 가능. 제출된 거래와 보호 장벽은 보존 |
+| 화면 복구 | 클라이언트 owner + metadata/관측 RPC + rate/domain 등록 + 이벤트 계약 | CLIENT_WAIT_RECOVERY로 자동 조회 OFF 가능. 이미 시작한2초/10초 표시 정리·원ID 중복 방지는 유지 |
+| 카탈로그 fallback | repository·index·RLS 집합·manifest·typed cache capture/restore | CATALOG_FALLBACK으로 신규 fallback OFF 가능. 필수 호환 reader와 이미 검증된 last-good를 삭제하지 않음; 배포 파일 크기는 줄지 않음 |
+| 자동 수리·동일 세션 해제 | 허용 recipe·원문 사본·revision 검사·audit·재로드 | REPAIR_AUDIO/DISPLAY, LEGACY_TERMINAL_MIGRATION, OWNED_CATALOG_RECOVERY, OPERATOR_REPAIR를 별도로 OFF 가능 |
+| 관측·Shadow | producer schema + collector 호환 parser/rules + fingerprint 상태/운영 조회 | SHAPE_CAPTURE/REPORTING/COUNTERS/SHADOW/ENFORCE 각각 OFF 가능. 보고 OFF가 저장 보호를 해제하지 않음 |
+| 시장 주기·배지 | ownerless REFRESH·CAS 결과 snapshot·badge projection·collector 경보 | MARKET_PERIODIC OFF 가능. 정산 결과·기존 수령 영수증은 보존; 실제 시장 조작의 fresh read 유지 |
+| 장애 주입·운영 도구 | Maker-only 경계·권한·감사·검증 입력 | FAULT_INJECTION은 기본OFF이며 Published에서는 코드로 차단 |
+
+표의 스위치 접두사는 `RESILIENCE_`, 접미사는 `_ENABLED`이다. 이는 코드 의존성에 따른 배포 묶음이며 분할 배포 제안이 아니다. **최종 배포는 사용자 지시대로 한 번**이고, 플래그 OFF를 코드·카탈로그 파일의 일부 누락과 혼동하지 않는다. 전체 ON/OFF 교차·운영 전파·롤백 리허설 통과 전에는 이 구분만으로 배포 안전을 확정하지 않는다.
+
 현재 구현 브랜치: `fix/live-resilience-design-20261020` (격리 작업 폴더). 사용자 승인한 P0~P7·추가 지시 A/B/C 및 일괄 배포 설계에 따라 구현·호스트 검증 중이다. 앞부분의 날짜별 기록은 당시 범위이며, 현재 상태는 아래 **라이브 복원력 확대 설계 — 승인 후 구현 중** 절을 따른다. 전체 B3/C, 신규 Maker 검증·롤백·플레이북 리허설·현재 통합 빌드 크레딧 재측정은 아직 완료되지 않았다.
 
 - [x] 운영 플래그 독립 갱신, 실패 시 차단, 신규 업무 차단과 정산 구분
@@ -571,7 +629,7 @@ PRS/PJC/PJS=`Exploration/State/PlayerRunStateComponent.mlua`/`PendingJobComponen
 | G7 `BATCH_COMMIT_UNCERTAIN` | SAVE:975~1041, 호출 :1031 | dirty batch에서 code=0+불완전ACK 또는 모호한 실패. code1000006은 명시 partial ACK 적용(:1025~1029), 1000005/3/2는 이 block 분기 제외. | UNKNOWN/partial/explicit rejection 구분 | 처음 제출된 exact physical values/세대·키별 ACK를 보존하고 각 key의 확정 여부를 확인. 미확정 key만 동결하고 독립 확정 세대는 유지. | Batch는 전체 원자성이 없음. 명시 partial의 성공 키까지 옛 payload로 rollback/재가산하면 안 됨. 현재값을 다시 직렬화해 전체 batch를 replay하지 말고 frozen 제출본/현재 세대 충돌 검증. |
 | G8 `EPHEMERAL_RUNTIME_PUBLISH_FAILED` | MANUAL:121~170, 호출 :167 | manual dispatch UoW Commit 성공 뒤 runtime publish가 false. 현재 전체 block. **Commit은 :151~153 deferKeys라 RAM dirty만 확정했을 수 있음.** | K/runtime publish 불변식, native UNKNOWN로 단정 불가 | same-token prepared RAM draft가 있으면 재생성/재추첨 없이 publish 완성. **해당 dispatch가 native 제출 전임이 증명**되면 UoW 직전 memory+dirty 상태만 복구. 그 밖에는 run/자원/대원 closure 보류. | PRS:201~204는 draft 없음/token 불일치에서 false. tiny header만으로 잃은 full RAM 진행을 임의 복원 불가. 앞선 PreserveClaimedRun 등 별도 확정 업무를 dispatch rollback에 섞지 않음. |
 | G9 `EPHEMERAL_AUTO_RUNTIME_PUBLISH_FAILED` | FAC:111~137, 호출 :132 | auto start의 FinalizeUnitOfWork 성공 뒤 SupportPublishEphemeralAutoRuntime false. **AUTO_DISPATCH는 PendingJobs/Resources deferKeys**(:125~128). | K/runtime ownership 불변식; local-deferred/confirmed 구분 | 해당 job의 frozen runtime draft publish를 완성하거나, native 미제출이 증명되면 요청 직전 PendingJobs/Resources만 복원. 나머지 작업/시설의 기존 dirty는 보존. | 같은 요청 전후 UoW·equipmentReservation·ephemeralDrafts 상태와 token을 추적. 새 seed/jobId로 재출발하거나 에너지를 추정 환급하지 않음. |
-| G10 `EPHEMERAL_TAKEOVER_RUNTIME_PUBLISH_FAILED` | AUTO:541~605, 호출 :600 | AUTO→MANUAL transfer의 **즉시 UoW commit**(:596) 성공 뒤 manual runtime publish 실패. old auto runtime 제거는 :603으로 아직 실행 전. | K/post-commit runtime publish; 이미 COMMITTED일 수 있음 | 완전 ACK 증거가 있으면 이전 auto mode로 경제 rollback 금지. 같은 prepared manual draft/transfer ID와 보존된 runtime을 사용해 전환 완성; publish 불가면 run/대원/league 관련 기능 보류 후 정확한 확인/수리. | ActiveRun/PendingJobs/Characters 및 league 참가 시 League가 원자 참여. “저장 후 예외=항상 UNKNOWN”은 부정확; 성공 ACK가 이미 증명됐다면 COMMITTED_POSTPROCESS_FAILED. |
+| G10 `EPHEMERAL_TAKEOVER_RUNTIME_PUBLISH_FAILED` | 조사 기준 AUTO:541~605, 호출 :600. 현재 `TakeOverEphemeral`·`EphemeralTakeoverRecoveryLogic.Finalize` | AUTO→MANUAL transfer의 즉시 UoW commit 뒤 runtime 게시/auto RAM 제거를 공통 write finalizer에 연결했다. 결과 불명은 exact prepared draft와 source RAM을 보존한다. | K/post-commit runtime publish; 이미 COMMITTED일 수 있음 | 완전 ACK면 DB 재전송/재계산 없이 같은 token으로 runtime 완성 후 barrier 해제. 미확정은 공통 frozen descriptor로 확인한다. source/draft/operation 불일치는 requiresRepair로 polling 중지, run 관련 영역만 보호. | ActiveRun/PendingJobs/Characters 및 league 참가 시 League가 원자 참여. 명시 거절만 미제출 draft를 폐기한다. 확정 후 예외는 COMMITTED 후처리 실패로 보존하며 퇴장 뒤 실행하지 않는다. host 회귀 PASS, Maker NOT_RUN. |
 | G11 `PAID_PURCHASE_EXCEPTION` | COM:316~340, 호출 :336 | 유료 구매 outer pcall 실패. paidPurchaseBusy는 :334에서 해제. 내부 RunAccountOperation invoke 실패는 대개 G2에서 먼저 처리되어 G11까지 exception으로 오지 않음. | K/paid callback wrapper; receipt read T 또는 write UNKNOWN 혼합 | 플랫폼 purchaseId/제품/owner의 immutable receipt를 기준으로 pending 상태 보존, 중복 callback은 같은 지급을 확인. pre-submit이면 request-local 변경만 복구하고 이미 승인된 결제를 취소 완료로 표시하지 않음. | paidReceipt+Resources+Core/physical sibling 포함. 증거 없는 unpaid 판단·재화 재차감·임의 환불 금지. 구매 시스템 승인/환불 자체는 범위 밖이며 전달/지급 멱등성은 보호. |
 
 ### HandleTerminalLoadFailure와 KickUser 경계
