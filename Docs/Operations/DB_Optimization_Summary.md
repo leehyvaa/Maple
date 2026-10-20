@@ -428,6 +428,22 @@ List의 사용자 증가분은 별도 **2/분**이다. Get 절감을 Set 절감�
 
 이 비교는 고정된 공개 합성 계정/단일 상품의 정상 추가0 근거다. 엔진·시간·GUID·JSON은 호스트 포트이고 collection의 다른 도메인 검증은 header 포트다. cold bootstrap의 Resources 전체 validator는 각 버전 실제 코드로 실행하지만, 모든 도메인 validator·다른 SKU/유료 플랫폼 결제·현재 표본 밖4KB 경계·전체 사용자 자료·Maker 과금/C11을 포괄하지 않는다. 원시 수치만 시스템 임시 `reviews/shop-release-credit.json`에 보관하며 테스트 실행 시 `DE_SHOP_COMPAT_REPORT`로 같은 형식의 보고서를 남길 수 있다. 제품 저장 키·형식·상품/보상 데이터 변경은 없다.
 
+### Tutorial 세 요청의 a23 비용·왕복 비교 — 호스트 모델
+
+`tutorial_handler_phase_regression.py`는 기존7개와 추가5개를 합쳐 **12개 PASS / 463.923초**를 확인했다. 실제 `a23a64a6a1805e506e95f4705924e4008c46e1fd`·후보 RPC→Tutorial 앱→`Resources`→`SaveAtomicKeysAndWait`→codec/layout/native RAM을 실행한다. 이 세 앱은 UoW를 사용하지 않으며, 시험에서는 `UoW.Begin` 접근을 실패시키고 접근0도 검사한다. 공개 합성13영역의 동일한 저장 문자열과 실제 양쪽 Tutorial/Intro CSV 파서를 사용했다. 대표 입력은 `FLOW_MAIN:CONFIRM_DUNGEON`→`SELECT_MEMBERS`, generation1의 starter 지급 표시, `CLINIC` 안내 확인이다.
+
+| 정상 요청 | split 값 합계: Resources + journal | bundle 값 합계: PlayerCore + journal | a23 = 후보 모델 |
+|---|---|---|---|
+| 진행도 `PROGRESS` | 1,694 + 325 = **2,019 B** | 2,282 + 325 = **2,607 B** | **4 Set / 0 Get** |
+| starter 표시 `GRANT` | 1,694 + 322 = **2,016 B** | 2,282 + 322 = **2,604 B** | **4 Set / 0 Get** |
+| 안내 확인 `INTRO` | 1,709 + 327 = **2,036 B** | 2,297 + 327 = **2,624 B** | **4 Set / 0 Get** |
+
+각 요청은 **Transact 1호출/2키, 조회0**이며 각 값이4,000B 이하라2키×1구간×Transact2배로 계산했다. `RECHECK`·`ROLLFORWARD`·`LIVE_RELOAD`의8개 ON/OFF 조합 ×3요청 ×2저장 형태, 총48개 후보 표본이 대응하는 a23 기준과 호출·값 크기·모델 크레딧 모두 같았다. 이 입력의 정상 추가 비용은 **0 Set / 0 Get**이고 동일 요청 재수신도 추가 I/O 0이다. 실제 공유 플래그 조회·전파는 별도 P1 근거이며, 여기서는 RAM 정책 결정값을 공급한다.
+
+별도12조합(2저장 형태×3요청×저장 당시 OFF/ON)에서 후보 저장→a23 cold bootstrap→중복 요청 무쓰기→a23 실제 coordinator의 설정 저장→반대 플래그 상태의 후보 cold bootstrap→중복 요청 무쓰기를 확인했다. 각 cold bootstrap은 조회1호출/쓰기0/강퇴0이고, 의도한 설정·dataVersion 변경 외13영역 논리 값과 원 journal 문자열을 보존했다. 조회1호출은13키의 호출 수이지1 Get 크레딧이 아니다. 실제 저장 ACK 뒤 앱의 응답 JSON 생성 예외도3분기에서 주입해 확정 상태 보존을 확인했다. 미확정 거래에서는 세 플래그가 각각 조회·동일 문자열 재전송·메모리 반영을 중지하고, ON 복귀 후 원 거래만 이어지는지 검증했다.
+
+모든 Tutorial 단계를 보존한다고 해석하지 않는다. 양쪽 소스의 기존 마이그레이션은 미완료 `SELECT_DUNGEON`을 `ENTER_EXPEDITION`으로 되돌린다. 실제 a23 cold load에서 이 변경과1회 쓰기를 확인했으므로 해당 입력을 위 보존 근거에서 제외했으며, 이 작업에서 수정하거나 면제하지 않았다. 엔진·JSON 순서·identity·시간·native 저장·최종 응답 전송과 일부 수집/정규화는 호스트 포트다. Resources의 실제 마이그레이션·전체 validator는 실행하지만 다른 영역의 모든 gameplay validator, 응답 metadata/client UI, 임의4KB 경계 계정, Maker 과금/C11 및 전체 P7를 포괄하지 않는다. 값 없는 비용 보고서는 임시 `reviews/tutorial-release-credit.json`, 실행 로그는 `reviews/tutorial-final-test.log`에 보관하며 `DE_TUTORIAL_COMPAT_REPORT`로 재생성한다. 제품 코드·스키마·재화/보상·카탈로그 변경은 없다.
+
 ### 공통 저장 진입점의 a23 비용·왕복 비교 — 호스트 모델
 
 [persistence_common_entry_regression.py](../../tools/msw/tests/resilience/persistence_common_entry_regression.py) **15개 PASS / 60.076초**와 기존 요청 예외 회귀 4개 **PASS / 8.905초**를 확인했다. 승인된 기존 로컬 사본 하나에서 실제 a23·후보의 자동 저장 타이머→PDB→coordinator→writer, `RunAccountOperation`의 원자 저장, `OnUserLeave`→`FlushOnLeave`를 실행했다. 같은 `PlayerCore.dataVersion` 변경을 적용했으며 후보의 복원력 플래그를 cold load 전부터 OFF 또는 ON으로 공급한 두 경우 모두 아래 native 포트 관찰값이 a23과 같았다. 초기 로드·사본 준비는 표의 비용 밖이다.
