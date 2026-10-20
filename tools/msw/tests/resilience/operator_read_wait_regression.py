@@ -109,5 +109,76 @@ class OperatorReadWaitTests(unittest.TestCase):
           waiters:Advance(8);assert(scope.operatorReadWait.read==nil and owner.active==false and #calls==0)
         ''')
 
+    def test_actual_sixteen_read_entries_keep_same_deadlines_and_zero_replay_with_flag_off_and_on(self):
+        for enabled in (False,True):
+            with self.subTest(recoveryEnabled=enabled):
+                self.setUp()
+                self.lua.globals().explicitRecoveryPolicy=enabled
+                self.lua.execute('''
+                  policyReads=0;nativeAttempts=0;dispatched=0
+                  _DataStorageService=setmetatable({},{__index=function()nativeAttempts=nativeAttempts+1;error('NO_CLIENT_DB')end})
+                  local reset=resetRead
+                  resetRead=function(page)
+                    reset(page)
+                    waiters:RegisterPolicyPort({enabled=function()policyReads=policyReads+1;return explicitRecoveryPolicy end})
+                  end
+                  for _,name in ipairs({'RequestExecuteOperatorForm','RequestPreviewOperatorRestore','RequestPreviewOperatorCompensation',
+                    'RequestGetOperatorAuditDetail','RequestBeginOperatorAccountExport','RequestGetOperatorAccountExportPart',
+                    'RequestGetOperatorOperation','RequestGetOperatorCompensationStatus','RequestListOperatorPlayers',
+                    'RequestGetOperatorPlayerDetail','RequestListOperatorAudit','RequestPreviewOperatorAssetAction','RequestOperatorPlayerPresence'})do
+                    local original=_GameRequestBridgeFeatureLogic[name]
+                    _GameRequestBridgeFeatureLogic[name]=function(...)dispatched=dispatched+1;return original(...)end
+                  end
+                ''')
+                # Reuse actual Workspace11 + Player5 entry assertions, not a shared SDK-only surrogate.
+                self.test_actual_case_bulk_audit_restriction_and_operation_reads_have_zero_replay()
+                self.test_actual_previews_and_export_queries_end_without_recreating_job_or_grant()
+                self.test_actual_player_list_detail_audit_preview_and_presence_share_finite_display_lifetime()
+                self.lua.execute('''
+                  assert(dispatched==16 and nativeAttempts==0)
+                  -- These owners have no optional recovery read: OFF never removes mandatory display expiry.
+                  assert(policyReads==0 and next(waiters.PendingReads)==nil)
+                ''')
+
+    def test_actual_workspace_read_consumers_throw_without_retaining_any_of_eleven_request_slots(self):
+        self.lua.execute('''
+          textFailures=0;nativeAttempts=0
+          _DataStorageService=setmetatable({},{__index=function()nativeAttempts=nativeAttempts+1;error('NO_CLIENT_DB')end})
+          local verify=verifyWorkspace
+          verifyWorkspace=function(key,run)
+            local original=_OperatorWorkspaceViewSupportLogic.SetText
+            verify(key,function()
+              run()
+              _OperatorWorkspaceViewSupportLogic.SetText=function()textFailures=textFailures+1;error('WORKSPACE_READ_DISPLAY')end
+            end)
+            _OperatorWorkspaceViewSupportLogic.SetText=original
+          end
+        ''')
+        self.test_actual_case_bulk_audit_restriction_and_operation_reads_have_zero_replay()
+        self.test_actual_previews_and_export_queries_end_without_recreating_job_or_grant()
+        self.lua.execute("assert(textFailures==11 and nativeAttempts==0)")
+
+    def test_actual_player_read_consumers_throw_without_retaining_any_of_five_request_slots(self):
+        self.lua.execute('''
+          nativeAttempts=0;consumerFailures=0
+          _DataStorageService=setmetatable({},{__index=function()nativeAttempts=nativeAttempts+1;error('NO_CLIENT_DB')end})
+          local function verify(kind,field,consumer,run)
+            resetRead('ACCOUNTS');run();local id=kind=='presence' and ui._T.presenceRequestId or ui[field]
+            local old=ui.Context[consumer];local rows=ui.LastRows
+            ui.Context[consumer]=function()consumerFailures=consumerFailures+1;error('PLAYER_READ_DISPLAY')end
+            waiters:Advance(2);assert(waiters.Entries[id].owner.nonblocking and ui.LastRows==rows)
+            waiters:Advance(8);assert((kind=='presence' and ui._T.presenceRequestId or ui[field])=='' and #calls==1)
+            waiters:Advance(100);assert(#calls==1 and next(waiters.PendingReads)==nil)
+            ui.Context[consumer]=old
+          end
+          verify('list','ListRequestId','ApplyList',function()ui:RequestDirectory('name','','',{},'profileCode','asc',workspace.VisitId)end)
+          verify('detail','DetailRequestId','ApplyDetail',function()ui:RequestDetailWithContext('PROFILE01','summary','',workspace.VisitId,'ACCOUNTS')end)
+          verify('audit','AuditRequestId','ApplyAudit',function()ui:RequestAudit('','')end)
+          verify('preview','PreviewRequestId','ApplyPreview',function()ui:RequestPreviewWithCase('PROFILE01','CURRENCY','gold','1','synthetic reason','case-original')end)
+          ui.Context.PresenceTargets=function()return {key='presence-original',profiles={'PROFILE01'}}end
+          verify('presence','','ApplyPresence',function()ui:PollPresence(30)end)
+          assert(consumerFailures==5 and nativeAttempts==0)
+        ''')
+
 
 if __name__=='__main__':unittest.main()
