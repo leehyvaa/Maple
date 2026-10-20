@@ -394,7 +394,7 @@ script ExpeditionPresentationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnResultClaim()
 		-- Handles the result claim lifecycle or interaction event.
-		if self.ClaimRequestPending then return end
+		if self.ClaimRequestPending or _ManualSettlementRequestRecoveryLogic:Blocked(self.CurrentRunId) then return end
 		if self.SettlementShown then
 			if self.LeagueSettlementFlowOwnsResult then
 				log("DE-PH6 SETTLEMENT_WAIT_LEAGUE_FLOW")
@@ -413,7 +413,9 @@ script ExpeditionPresentationUILogic extends Logic
 		self:PlayClick()
 		self.ClaimRequestId = _SupportDiagnosticLogic:BeginRequest("ClaimResult", "ui-claim-" .. _UtilLogic:NewGuid(), "RUN", self.CurrentRunId)
 		self.ClaimRequestPending = true
-		self.ClaimRequestRemaining = _ManualExplorationPresentationCatalogLogic:GetNumber("REQUEST_TIMEOUT_SECONDS")
+		self.ClaimRequestRemaining = 0
+		local view=_ExpeditionPresentationViewRegistryLogic:GetContext("default")
+		if view==nil or not _ManualSettlementRequestRecoveryLogic:Begin("default",view) then self.ClaimRequestPending=false;return end
 		if not _RewardSummaryUILogic:IsPendingSettlement(self.CurrentRunId) then self:SetUiState("SUBMITTING", "") end
 		_GameRequestBridgeExplorationLogic:RequestClaimResult(self:GetBridge(),
 			self.CurrentRunId,
@@ -422,14 +424,7 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- An unanswered automatic claim remains retryable; the server receipt still prevents double payment.
-		if not self.ClaimRequestPending then return end
-		self.ClaimRequestRemaining = math.max(0, self.ClaimRequestRemaining - delta)
-		if self.ClaimRequestRemaining > 0 then return end
-		self.ClaimRequestPending = false
-		if _RewardSummaryUILogic:IsPendingSettlement(self.CurrentRunId) then
-			_RewardSummaryUILogic:ShowSettlementFailure(self.CurrentRunId, "REQUEST_TIMEOUT")
-		else self:SetUiState("ERROR", "REQUEST_TIMEOUT") end
+		-- Shared frame deadlines and receipt proof are owned by ManualSettlementRequestRecoveryLogic.
 	end
 
 	@ExecSpace("ClientOnly")
@@ -561,6 +556,7 @@ script ExpeditionPresentationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases timers, combat actors, buttons, and the replay subscription.
+		_ManualSettlementRequestRecoveryLogic:OnEndPlay()
 		self.ClaimRequestId = ""
 		self.ClaimRequestPending = false
 		self.ClaimRequestRemaining = 0
@@ -583,7 +579,8 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ReleasePendingSettlementClaim(string runId)
-		-- Retains the request id so a late reply cannot reopen a dismissed or timed-out report.
+		-- Relinquish the report only; the original economic claim remains protected.
+		_ManualSettlementRequestRecoveryLogic:Close(runId)
 		if self.CurrentRunId ~= runId then return end
 		self.ClaimRequestPending = false
 		self.ClaimRequestRemaining = 0

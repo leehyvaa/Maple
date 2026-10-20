@@ -11,6 +11,8 @@ script ExpeditionPresentationSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportApplyExpeditionRequestEnvelope(string sessionKey, string operation, table envelope)
+		-- Reconcile the original claim before a closed screen can discard its proof.
+		if _ManualSettlementRequestRecoveryLogic:Consume(operation,envelope) then return end
 		local view = _ExpeditionPresentationViewRegistryLogic:GetContext(sessionKey)
 		if view == nil then return end
 

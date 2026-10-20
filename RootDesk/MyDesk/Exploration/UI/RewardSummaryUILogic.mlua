@@ -503,7 +503,7 @@ script RewardSummaryUILogic extends Logic
 		self.PendingSettlementRunId = payload.runId
 		self.PresentationMode = "SETTLEMENT_PENDING"
 		-- The screen owns a hard deadline even if claim dispatch or its event subscriber never starts.
-		self.PendingSettlementRemaining = 10
+		self.PendingSettlementRemaining = 2
 		self.RewardWindow.UITransformComponent.RectSize = Vector2(760, 840)
 		self.RewardWindow.UITransformComponent.UIScale = Vector3.one
 		self:SetWindowPresentation(false)
@@ -526,22 +526,22 @@ script RewardSummaryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean IsPendingSettlement(string runId)
 		-- Request replies may update only the modern wait/retry surface of this run.
-		return (self.PresentationMode == "SETTLEMENT_PENDING" or self.PresentationMode == "SETTLEMENT_RETRY")
+		return (self.PresentationMode == "SETTLEMENT_PENDING" or (self.PresentationMode == "SETTLEMENT_RECOVERING" or self.PresentationMode == "SETTLEMENT_RETRY"))
 			and self.PendingSettlementRunId == runId and isvalid(self.ScreenRoot) and self.ScreenRoot.Enable
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ShowSettlementFailure(string runId, string code)
-		-- Keep the same receipt screen usable after a rejected claim; retry repeats the existing route.
+		-- Release the cover and offer a safe exit; this button never resubmits a claim.
+		if self.PresentationMode=="SETTLEMENT_RECOVERING" then return end
 		if not self:IsPendingSettlement(runId) then return end
-		self.PresentationMode = "SETTLEMENT_RETRY"
+		self.PresentationMode = "SETTLEMENT_RECOVERING"
 		self.PendingSettlementRemaining = 0
 		_UITransitionStatusLogic:SetRevealHold("SETTLEMENT_CLAIM", false)
-		self._T.pendingReturnRemaining = 10
-		self._T.releaseSettlementClaim(runId)
-		self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.character.promotion_choice_retry")
-		self.EmptyText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.025") .. "\n" .. (code or "")
-		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.003")
+		self._T.pendingReturnRemaining = 8
+		self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.support.loading")
+		self.EmptyText.Text = _PresentationCopyCatalogLogic:Text("ui.support.loading")
+		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.profile.015")
 		self.ConfirmButton.Enable = true
 		if self.SettlementCloseButton ~= nil and isvalid(self.SettlementCloseButton.Entity) then
 			self.SettlementCloseButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.profile.015")
@@ -555,7 +555,7 @@ script RewardSummaryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClosePendingSettlement()
 		-- Dismiss only the client wait; the authoritative run and its settlement receipt stay recoverable.
-		if self.PresentationMode ~= "SETTLEMENT_RETRY" or not self:IsPendingSettlement(self.PendingSettlementRunId) then return end
+		if (self.PresentationMode ~= "SETTLEMENT_RECOVERING" and self.PresentationMode ~= "SETTLEMENT_RETRY") or not self:IsPendingSettlement(self.PendingSettlementRunId) then return end
 		local runId = self.PendingSettlementRunId
 		self._T.releaseSettlementClaim(runId)
 		_AudioCueLogic:Play("UI_CLICK_PRIMARY")
@@ -1583,7 +1583,7 @@ script RewardSummaryUILogic extends Logic
 		if self.PresentationMode == "SETTLEMENT_PENDING" and self:IsPendingSettlement(self.PendingSettlementRunId) then
 			self.PendingSettlementRemaining = math.max(0, self.PendingSettlementRemaining - math.max(0, delta))
 			if self.PendingSettlementRemaining <= 0 then self:ShowSettlementFailure(self.PendingSettlementRunId, "REQUEST_TIMEOUT") end
-		elseif self.PresentationMode == "SETTLEMENT_RETRY" and self._T.pendingReturnRemaining ~= nil then
+		elseif (self.PresentationMode == "SETTLEMENT_RECOVERING" or self.PresentationMode == "SETTLEMENT_RETRY") and self._T.pendingReturnRemaining ~= nil then
 			self._T.pendingReturnRemaining = math.max(0, self._T.pendingReturnRemaining - math.max(0, delta))
 			if self._T.pendingReturnRemaining <= 0 then
 				local runId = self.PendingSettlementRunId
@@ -1657,11 +1657,8 @@ script RewardSummaryUILogic extends Logic
 	method void Confirm()
 		-- First input settles the animation; a later input closes the readable final receipt.
 		if self.PresentationMode == "SETTLEMENT_PENDING" then return end
-		if self.PresentationMode == "SETTLEMENT_RETRY" then
-			self.ConfirmButton.Enable = false
-			self.PresentationMode = "SETTLEMENT_PENDING"
-			self:SetWindowPresentation(false)
-			_UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT", self.PendingSettlementPayload)
+		if (self.PresentationMode == "SETTLEMENT_RECOVERING" or self.PresentationMode == "SETTLEMENT_RETRY") then
+			self:ClosePendingSettlement()
 			return
 		end
 		if self.SettlementSequenceRunning then self:CompleteFinalSettlementPresentation() return end

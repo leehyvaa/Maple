@@ -248,6 +248,19 @@ script GameRequestBridgeExplorationLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestObserveManualClaim(GameRequestBridgeComponent bridge, string runId, string requestId)
+		-- A receipt observation never calls ClaimResult or re-enters its economic unit of work.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge,senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({runId,requestId}) then return end
+		local callerUserId=senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge,callerUserId,"RequestObserveManualClaim",function()
+			_GameRequestBridgeSupportLogic:DispatchRead(bridge,"ManualClaimState",callerUserId,requestId,function()
+				return _ExplorationSettlementObservationLogic:Observe(bridge.Entity,runId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestObserveLiveAuto(GameRequestBridgeComponent bridge, string squadId, string jobId, string requestId)
 		-- Read already-loaded authority without executing an AUTO_LOAD command or cargo migration.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge,senderUserId) then return end

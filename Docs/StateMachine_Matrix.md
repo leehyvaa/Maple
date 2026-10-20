@@ -463,7 +463,7 @@ Recovered resources use the shared validation and normalization boundary during 
 | 결산 ACK 타임아웃 | 늦은 성공 ACK | 최초 전송·재시도의 동일 요청 ID | 정상 완료 콜백·복귀 실행, 타이머 정리 | 결산 확인 완료 |
 | 미선택 리그 상자 | 닫기 또는 표시 실패 | 확정 선택 없음 | 1번 서버 선택 요청; 진행 중 선택 유지. 저장 성공 응답 뒤에만 진행 | 선택 대기 또는 2단계/ACK |
 | 리그 보상 연출 | ACK 성공 뒤 표시/완료 오류 | 서버 ACK 확정 | 단일 완료·본부 복구, 이전 flow의 늦은 완료 무시; 재지급/재ACK 없음 | 다음 화면 또는 PRODUCT_HOME |
-| 탐험 정산 처리 중 | 10초 무진행 | 미수령 run | 요청 해제·정산 계속하기 및 오른쪽 위 닫기 복구, 추가 10초 실패 유지 시 원본 보존·본부 복귀 | SETTLEMENT_RETRY 또는 PRODUCT_HOME |
+| 탐험 정산 처리 중 | 응답 대기 2초 | 원 run·claim ID 보존 | 가림·입력 대기 해제, 닫기/확인은 본부 이동만 수행. 원 결과 metadata 1회·확정 후 완료 영수증 RAM 관측 1회. 추가 8초 안에 본부 복귀, 새 claim 전송 없음 | SETTLEMENT_RECOVERING 또는 PRODUCT_HOME |
 | 순위 연출 대기/재생 | 건너뛰기 | 시작 대기 타이머 또는 애니메이터 RUNNING | 타이머·연출 취소 후 최종 순위 표시; 서버 ACK를 보내지 않음 | 최종 순위 확인 대기 |
 | 결산 ACK 대기 | SAVE_FAILED | 저장 1000005 + 성공 키 0개 + 영수증 없음 | 서버 UoW 복원, 접속 유지, 클라이언트 확인 버튼 재활성화; 자동 재저장 없음 | 확인 재시도 가능 |
 | 결산 ACK 완료 | 같은 결산 ID 재전송 | 활성 pendingSettlement 없음 + lastAcknowledgedSettlementId 일치 + 미지급 시즌 보상 outbox 없음 | duplicate 성공 응답, seasonRewards 빈 목록; 버전 증가·저장·재지급 없음 | 결산 ACK 완료 |

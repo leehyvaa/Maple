@@ -6,6 +6,8 @@ import reward_settlement_presentation_regression as receipts
 class ManualSettlementRoute(unittest.TestCase):
     def setUp(self):
         receipts.RewardSettlementRegression.setUp(self)
+        for name in ('UIRequestWaitLogic', 'AutoRequestRecoveryLogic', 'ManualSettlementRequestRecoveryLogic'):
+            self.h.load_class(name)
         self.h.load_class('ExpeditionPresentationUILogic', {'OnResultClaim', 'OnUpdate', 'ReleasePendingSettlementClaim', 'PopulateRegistryContext1', 'PopulateRegistryContext2', 'BuildPresentationContext', 'AddPresentationStateAccessors', 'RegisterManualRecoveryPort'})
         self.h.load_class('ExpeditionPresentationSupportLogic', {'SupportApplyManualSettlement', 'SupportApplyExpeditionRequestEnvelope'})
         self.h.load_class('UIScreenCoordinatorLogic', {'SupportRegisterReplayActionHandlers', 'InstallExplorationPresentationPorts'})
@@ -18,6 +20,7 @@ class ManualSettlementRoute(unittest.TestCase):
             e.SetUiState=function(_,state)uiState=state end
             c={};e:PopulateRegistryContext1(c);e:PopulateRegistryContext2(c)
             c.SetUiState=function(state,code)e:SetUiState(state,code)end
+            c.GetBridge=function()return e:GetBridge()end
             c.SetScreen=function()error('legacy RESULT must never be opened')end
             c.ApplyResourceHud=function()end
             _ExpeditionPresentationViewRegistryLogic={GetContext=function()return c end}
@@ -31,8 +34,15 @@ class ManualSettlementRoute(unittest.TestCase):
             _ManualExplorationPresentationCatalogLogic.GetNumber=function()return 10 end
             _SupportDiagnosticLogic={BeginRequest=function(_,op,id)return id end}
             requests={};owners={};routes={};growth=0
+            waits=_UIRequestWaitLogic;helper=_ManualSettlementRequestRecoveryLogic
+            waits:RegisterPolicyPort({enabled=function()return true end})
+            proofs={};reads={}
+            _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,b,op,id,q)
+                table.insert(proofs,{op=op,id=id,q=q})end}
             _GameRequestBridgeExplorationLogic={RequestClaimResult=function(_,bridge,run,version,id)
-                table.insert(requests,{run=run,version=version,id=id})end}
+                table.insert(requests,{run=run,version=version,id=id})end,
+                RequestObserveManualClaim=function(_,bridge,run,id)table.insert(reads,{run=run,id=id})end}
+            function waittick(dt)waits:Advance(dt);helper:OnUpdate(dt);v:OnUpdate(dt)end
             handlers={};coordinator=_UIScreenCoordinatorLogic
             coordinator:SupportRegisterReplayActionHandlers(coordinator,handlers)
             coordinator.RecoverRewardSummaryFailure=function()recovery=(recovery or 0)+1 end
@@ -57,7 +67,7 @@ class ManualSettlementRoute(unittest.TestCase):
                 _UIScreenStateLogic:Navigate('SHOW_MANUAL_SETTLEMENT',payload)
             end
             function reply(ok,cargo,id)
-                local body={snapshot={gold=55+(cargo and cargo.gold or 0),energy=0,wallet={}},cargo=cargo}
+                local body={run={runId='R',state='CLAIMED'},snapshot={gold=55+(cargo and cargo.gold or 0),energy=0,wallet={}},cargo=cargo}
                 s:SupportApplyExpeditionRequestEnvelope('default','ClaimResult',{ok=ok,code=ok and 'OK' or 'SAVE_FAILED',
                     clientActionId=id or requests[#requests].id,payloadJson=_HttpService:JSONEncode(body)})
             end
@@ -99,11 +109,9 @@ class ManualSettlementRoute(unittest.TestCase):
         self.lua.execute('''
             begin('SUCCESS','PORT');local first=requests[1].id
             e:OnResultClaim();assert(#requests==1)
-            reply(false,nil,first);assert(v.PresentationMode=='SETTLEMENT_RETRY' and v.ConfirmButton.Enable)
-            v:Confirm();local second=requests[2].id;assert(second~=first)
-            reply(true,{gold=99},first);assert(v.PresentationMode=='SETTLEMENT_PENDING' and e.ClaimRequestPending)
-            reply(true,{gold=10},second);assert(v.CurrentSummary.cargo.gold==10 and not e.ClaimRequestPending)
-            local n=#routes;reply(true,{gold=999},second)
+            reply(true,{gold=99},'unrelated');assert(v.PresentationMode=='SETTLEMENT_PENDING' and e.ClaimRequestPending)
+            reply(true,{gold=10},first);assert(v.CurrentSummary.cargo.gold==10 and not e.ClaimRequestPending)
+            local n=#routes;reply(true,{gold=999},first)
             assert(#routes==n and v.CurrentSummary.cargo.gold==10)
         ''')
 
@@ -114,14 +122,13 @@ class ManualSettlementRoute(unittest.TestCase):
             assert(recovery==1 and #requests==1)
         ''')
 
-    def test_unanswered_claim_times_out_into_retry_and_old_ack_stays_isolated(self):
+    def test_unanswered_claim_returns_control_without_replay_and_late_ack_stays_isolated(self):
         self.lua.execute('''
             begin('FAILED','SUPPLY_EXHAUSTION');local first=requests[1].id
-            e:OnUpdate(10.1)
-            assert(v.PresentationMode=='SETTLEMENT_RETRY' and not e.ClaimRequestPending)
-            reply(true,{gold=99},first);assert(v.PresentationMode=='SETTLEMENT_RETRY')
-            v:Confirm();assert(#requests==2 and e.ClaimRequestPending)
-            reply(true,{gold=0});assert(v.PresentationMode=='FINAL_SETTLEMENT' and #v.CurrentSummary.rows==0)
+            waittick(2)
+            assert(v.PresentationMode=='SETTLEMENT_RECOVERING' and not e.ClaimRequestPending)
+            v:Confirm();assert(#requests==1 and not e.ClaimRequestPending and routes[#routes]=='OPEN_PRODUCT_HOME')
+            reply(true,{gold=99},first);assert(v.CurrentSummary==nil and #reads==0 and #requests==1)
         ''')
 
     def test_retired_result_root_cannot_be_resolved_as_a_base_screen(self):
@@ -162,9 +169,9 @@ class ManualSettlementRoute(unittest.TestCase):
         self.lua.execute('''
             begin('SUCCESS','PORT');local first=requests[1].id
             v:ClosePendingSettlement();assert(v.ScreenRoot.Enable and #requests==1)
-            v:OnUpdate(9.9);assert(v.PresentationMode=='SETTLEMENT_PENDING' and not v.SettlementCloseButton.Enable)
-            v:OnUpdate(.2)
-            assert(v.PresentationMode=='SETTLEMENT_RETRY' and v.ConfirmButton.Enable)
+            waittick(1.99);assert(v.PresentationMode=='SETTLEMENT_PENDING' and not v.SettlementCloseButton.Enable)
+            waittick(.01)
+            assert(v.PresentationMode=='SETTLEMENT_RECOVERING' and v.ConfirmButton.Enable)
             assert(v.RewardWindow.CanvasGroupComponent.GroupAlpha==1 and v.RewardWindow.CanvasGroupComponent.Interactable)
             assert(v.SettlementCloseButton.Entity.Enable and not e.ClaimRequestPending)
             v:ClosePendingSettlement();assert(routes[#routes]=='OPEN_PRODUCT_HOME' and not v.ScreenRoot.Enable)
@@ -175,19 +182,20 @@ class ManualSettlementRoute(unittest.TestCase):
     def test_screen_deadline_works_when_claim_was_never_started(self):
         self.lua.execute('''
             v:OpenPendingSettlement(_HttpService:JSONEncode({runId='R',version=7,report={}}))
-            v:OnUpdate(10.1)
-            assert(#requests==0 and v.PresentationMode=='SETTLEMENT_RETRY' and v.SettlementCloseButton.Entity.Enable)
+            v:OnUpdate(2)
+            assert(#requests==0 and v.PresentationMode=='SETTLEMENT_RECOVERING' and v.SettlementCloseButton.Entity.Enable)
             v:ClosePendingSettlement();assert(routes[#routes]=='OPEN_PRODUCT_HOME')
         ''')
 
-    def test_retry_restarts_deadline_hides_close_and_ignores_previous_reply(self):
+    def test_confirmed_original_receipt_uses_one_fresh_read_and_keeps_claim_count(self):
         self.lua.execute('''
-            begin('SUCCESS','PORT');local first=requests[1].id;v:OnUpdate(10.1);v:Confirm()
-            assert(#requests==2 and e.ClaimRequestPending and v.PendingSettlementRemaining==10)
-            assert(v.RewardWindow.CanvasGroupComponent.GroupAlpha==0 and v.RewardWindow.CanvasGroupComponent.Interactable==false)
-            assert(not v.SettlementCloseButton.Entity.Enable)
-            reply(true,{gold=99},first);assert(v.PresentationMode=='SETTLEMENT_PENDING')
-            reply(true,{gold=10});assert(v.PresentationMode=='FINAL_SETTLEMENT')
+            begin('SUCCESS','PORT');local first=requests[1].id;waittick(2);waittick(2)
+            assert(#requests==1 and #proofs==1 and v.PendingSettlementRemaining==0)
+            local p=proofs[1];helper:Observed(p.op,p.id,p.q,true,true);waittick(2)
+            assert(#reads==1)
+            s:SupportApplyExpeditionRequestEnvelope('default','ManualClaimState',{ok=true,code='OK',clientActionId=reads[1].id,
+                payloadJson=_HttpService:JSONEncode({run={runId='R',state='CLAIMED'},cargo={gold=10},snapshot={gold=65}})})
+            assert(v.PresentationMode=='FINAL_SETTLEMENT' and #requests==1)
             assert(v.PendingSettlementRemaining==0 and not v.SettlementCloseButton.Entity.Enable)
             v:OnUpdate(20);assert(v.PresentationMode=='FINAL_SETTLEMENT')
         ''')
@@ -199,15 +207,15 @@ class ManualSettlementRoute(unittest.TestCase):
             s.SupportApplyManualSettlement=function()end
             begin('SUCCESS','PORT')
             assert(#requests==0 and v.PresentationMode=='SETTLEMENT_PENDING')
-            v:OnUpdate(10);assert(v.PresentationMode=='SETTLEMENT_RETRY' and v.ConfirmButton.Enable)
-            v:OnUpdate(10)
+            v:OnUpdate(2);assert(v.PresentationMode=='SETTLEMENT_RECOVERING' and v.ConfirmButton.Enable)
+            v:OnUpdate(8)
             assert(routes[#routes]=='OPEN_PRODUCT_HOME' and v.PendingSettlementRunId=='' and #requests==0)
         """)
 
     def test_automatic_return_rejects_late_reply_without_reopening_receipt(self):
         self.lua.execute("""
             begin('SUCCESS','PORT');local original=requests[1].id
-            v:OnUpdate(10);v:OnUpdate(10);local count=#routes
+            waittick(2);waittick(8);local count=#routes
             assert(not e.ClaimRequestPending and routes[count]=='OPEN_PRODUCT_HOME')
             reply(true,{gold=10},original)
             assert(#routes==count and v.CurrentSummary==nil and #requests==1)
@@ -269,16 +277,17 @@ class ManualSettlementRoute(unittest.TestCase):
         self.lua.execute("""
             begin('SUCCESS','PORT')
             e.CurrentRunId='OTHER';e.ClaimRequestId='other-request';e.ClaimRequestRemaining=8
-            v:OnUpdate(10);v:OnUpdate(10)
+            waittick(2);waittick(8)
             assert(e.ClaimRequestPending and e.ClaimRequestId=='other-request' and e.ClaimRequestRemaining==8)
+            helper:AccountProof(requests[1].id,'RequestClaimResult')
             e.ClaimRequestPending=false
             begin('SUCCESS','PORT');local id=e.ClaimRequestId
-            v:OnUpdate(10)
+            waittick(2)
             assert(not e.ClaimRequestPending and e.ClaimRequestId==id and e.ClaimRequestRemaining==0)
             v:ResetSession();local count=#routes;reply(true,{gold=999},id)
             assert(#routes==count and v.CurrentSummary==nil)
             begin('SUCCESS','PORT');assert(e.ClaimRequestId~=id)
-            v:OnUpdate(10);assert(not e.ClaimRequestPending)
+            waittick(2);assert(not e.ClaimRequestPending)
         """)
 
     def test_pending_route_rejects_missing_claim_release_capability(self):

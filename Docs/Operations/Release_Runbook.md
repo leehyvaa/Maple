@@ -436,6 +436,8 @@ a23이 원래 거부하던 손상 데이터를 후보가 격리해 받아 준 �
 
 ### 리허설 기록 — 새 확장 전체 NOT_RUN
 
+통합 후 수동 정산(UI18/19)은 `SHOW_MANUAL_SETTLEMENT`의 실제 진입과 `ClaimResult` 응답 유실을 재현한다. 2초 내 `SETTLEMENT_CLAIM` 가림 해제·닫기 가능, 원 claim 전송 1회, 10초 이내 본부 복귀를 로그로 확인한다. 정상 응답은 기존 보상 목록/연출·리그 결산·성장 선택으로 이어져야 한다. 늦은 확정 후에는 원 ID의 metadata와 `RequestObserveManualClaim`만 허용하고 이미 닫힌 화면의 재개방·중복 지급이 없어야 한다. 관측 switch OFF와 dispatch 누락에서도 화면 복귀를 확인한다. 호스트 전용14·기존 보상연출17 및 route19의 검증을 Maker 결과로 대신 기재하지 않는다.
+
 | 플레이북 | 결과 | 경보 수신→switch→해소 시간 | 실제와 런북 차이·근거 |
 |---|---|---|---|
 | 1 로그인 실패율 | NOT_RUN | 미측정 | clean feature/live4 통합 후 Maker |
