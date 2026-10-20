@@ -130,7 +130,7 @@
     },
     {
       "id": "B_NORMAL_CREDIT_ZERO",
-      "requirement": "Matched old/new normal operations Get/Set and 4KB tiers nonincrease",
+      "requirement": "Matched old/new normal per-user variable Get/Set cost and value-byte tiers do not increase. Separately approved per-server fixed market budget: one query per 90 seconds, unchanged-state Set 0; at 3 Get credits per query this is 2 Get credits/minute (180-second mode: 1/minute), with zero users disabled. An idle one-user total can increase from badge-event Get 0 to this fixed budget. Full normal-path verification remains pending.",
       "test": null,
       "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED"
     },
@@ -161,8 +161,23 @@
     {
       "id": "C_USER_LEAVE_PENDING",
       "requirement": "Pending UserLeave/new entity receipt reconciliation, no postleave worker",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED"
+      "test": {
+        "file": "tools/msw/tests/resilience/league_leave_recovery_regression.py"
+      },
+      "supplementalCasePrefixes": [
+        "HANDLER_LEAGUE_LEAVE_"
+      ],
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestPickLeagueRewardChest",
+          "RootDesk/MyDesk/Player/Application/PlayerBootstrapLogic.mlua#OnUserLeave"
+        ],
+        "phases": [
+          "native_pending",
+          "response"
+        ]
+      },
+      "scope": "HOST_REPRESENTATIVE_PRE_ROLLED_GOLD_CHEST_COMMITTED_AND_UNCOMMITTED_WITH_ACTUAL_13_DOMAIN_READERS"
     },
     {
       "id": "C_SAME_DOMAIN_DIRTY",
@@ -211,8 +226,26 @@
     {
       "id": "C_MARKET_CONTINUATION",
       "requirement": "Shared CAS continuation preserves concurrent other-player writes",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED"
+      "test": {
+        "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+        "method": "MarketContinuationContracts.test_released_a23_shared_writer_conflict_preserves_peer_right_during_current_refund_ack"
+      },
+      "scope": "HOST_ACTUAL_MARKET_ACCOUNT_SHARED_CONTINUATION",
+      "executionScope": {
+        "actual": "TransferMarketApplicationLogic application entries inside actual RunAccountOperation; market domain/storage/parts/CAS, account UoW/coordinator/write pipeline/recovery and scheduled callbacks; refund arithmetic, release removal/outbox, acquired-member ImportFromMarket/receipt; actual a23 shared storage writer.",
+        "ports": "Synthetic public released-shaped aggregates; JSON/time/native Entity/catalog/serialization collection; peripheral roster eligibility/market snapshot/inventory equipment/presentation. Native storage is counted RAM. Fresh-owner case explicitly hydrates saved strings in a new host harness.",
+        "notRun": [
+          "actual RPC authentication/rate-limit entry or all B3 handler phases",
+          "full new/current/a23 account bootstrap or Maker reconnect",
+          "published native concurrency/timing/billing",
+          "every attachment/character/item branch",
+          "90-second periodic runtime budget and operating interval change (root-owned separate work)"
+        ]
+      },
+      "supplementalCasePrefixes": [
+        "C_MARKET_RESILIENCE_",
+        "C_MARKET_REUSED_"
+      ]
     },
     {
       "id": "C_MAIL_CONTINUATION",
@@ -7728,10 +7761,10 @@
     },
     {
       "id": "RESILIENCE_POLICY_REMAINING_19_FLAGS_DEFAULTS_AND_NORMAL_STATE_BYTE_TIER",
-      "requirement": "Host authored scope: remaining 19 flags defaults and normal state byte tier",
+      "requirement": "Host authored scope: twenty flags defaults and normal shared-state byte tier",
       "test": {
         "file": "tools/msw/tests/storage/resilience_policy_regression.py",
-        "method": "ResiliencePolicyRegression.test_remaining_19_flags_defaults_and_normal_state_byte_tier"
+        "method": "ResiliencePolicyRegression.test_flags_defaults_and_normal_state_byte_tier"
       }
     },
     {
@@ -9418,6 +9451,11 @@
       "coverage": {
         "loadFailureRows": [
           3
+        ],
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#FailLoad",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#ScheduleProtectedReadRetry",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#HandleTerminalLoadFailure"
         ]
       }
     },
@@ -9431,6 +9469,11 @@
       "coverage": {
         "loadFailureRows": [
           3
+        ],
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#FailLoad",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#ScheduleProtectedReadRetry",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#HandleTerminalLoadFailure"
         ]
       }
     },
@@ -15521,7 +15564,8 @@
       "coverage": {
         "handlers": [
           "RootDesk/MyDesk/Season/Application/CommerceApplicationLogic.mlua#PurchaseShopProduct",
-          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestPurchaseShopProduct"
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestPurchaseShopProduct",
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua#Commit"
         ],
         "phases": [
           "response",
@@ -15549,7 +15593,8 @@
       "coverage": {
         "handlers": [
           "RootDesk/MyDesk/Season/Application/CommerceApplicationLogic.mlua#PurchaseShopProduct",
-          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestPurchaseShopProduct"
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestPurchaseShopProduct",
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua#Commit"
         ],
         "phases": [
           "response",
@@ -15577,7 +15622,8 @@
       "coverage": {
         "handlers": [
           "RootDesk/MyDesk/Season/Application/CommerceApplicationLogic.mlua#PurchaseShopProduct",
-          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestPurchaseShopProduct"
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestPurchaseShopProduct",
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua#Commit"
         ],
         "phases": [
           "response",
@@ -17075,6 +17121,568 @@
           "all51 completeness"
         ]
       }
+    },
+    {
+      "id": "HANDLER_LEAGUE_RPC_NORMAL_FLAGS",
+      "requirement": "Actual PICK/ACK RPC, source queue/auth/application/UoW/native RAM: normal and same-ID duplicate preserve prior receipts with four policy decisions OFF/ON. Candidate-only native counts, not an a23 delta.",
+      "test": {
+        "file": "tools/msw/tests/resilience/league_handler_phase_regression.py",
+        "method": "LeagueHandlerPhases.test_actual_rpc_normal_and_duplicate_preserve_receipts_with_flags_on_and_off"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestAcknowledgeLeagueSettlement",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestPickLeagueRewardChest",
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua#Commit"
+        ],
+        "phases": [
+          "response"
+        ]
+      },
+      "scope": "HOST_ACTUAL_RPC_QUEUE_APP_UOW_COORDINATOR_WITH_EXPLICIT_DOMAIN_NATIVE_PORTS"
+    },
+    {
+      "id": "HANDLER_LEAGUE_RPC_PREWRITE",
+      "requirement": "Foreign caller, feature/domain denial and actual collection preflight rejection preserve originals without native writes.",
+      "test": {
+        "file": "tools/msw/tests/resilience/league_handler_phase_regression.py",
+        "method": "LeagueHandlerPhases.test_actual_rpc_validation_and_prewrite_rejection_do_not_change_originals"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestAcknowledgeLeagueSettlement",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestPickLeagueRewardChest"
+        ],
+        "phases": [
+          "prewrite"
+        ]
+      },
+      "scope": "HOST_ACTUAL_RPC_QUEUE_APP_UOW_COORDINATOR_WITH_EXPLICIT_DOMAIN_NATIVE_PORTS"
+    },
+    {
+      "id": "HANDLER_LEAGUE_RPC_REJECT_DIRTY",
+      "requirement": "Explicit 1000005 rejection preserves pre-request League dirty memory and generations; retry of the same intent succeeds without losing prior progress.",
+      "test": {
+        "file": "tools/msw/tests/resilience/league_handler_phase_regression.py",
+        "method": "LeagueHandlerPhases.test_actual_rpc_explicit_native_rejection_preserves_prior_same_domain_dirty"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestAcknowledgeLeagueSettlement",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestPickLeagueRewardChest"
+        ],
+        "phases": [
+          "native_pending",
+          "response"
+        ]
+      },
+      "scope": "HOST_ACTUAL_RPC_QUEUE_APP_UOW_COORDINATOR_WITH_EXPLICIT_DOMAIN_NATIVE_PORTS"
+    },
+    {
+      "id": "HANDLER_LEAGUE_RPC_UNKNOWN",
+      "requirement": "Actual RPC LOST_ACK, noncommitted UNKNOWN and throw-after-commit retain exact intent; one confirmation and, only for known noncommit, identical frozen-value replay. Business grant is not rerun.",
+      "test": {
+        "file": "tools/msw/tests/resilience/league_handler_phase_regression.py",
+        "method": "LeagueHandlerPhases.test_actual_rpc_unknown_reconciles_frozen_transaction_without_business_replay"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestAcknowledgeLeagueSettlement",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestPickLeagueRewardChest"
+        ],
+        "phases": [
+          "native_pending",
+          "committed_postprocess",
+          "response"
+        ]
+      },
+      "scope": "HOST_ACTUAL_RPC_QUEUE_APP_UOW_COORDINATOR_WITH_EXPLICIT_DOMAIN_NATIVE_PORTS"
+    },
+    {
+      "id": "HANDLER_LEAGUE_RPC_PARTIAL_ACK",
+      "requirement": "Defensive inconsistent/partial native result: PICK mixed durable values remains protected with no half-grant view or replay; single-key ACK confirms by reading and then releases.",
+      "test": {
+        "file": "tools/msw/tests/resilience/league_handler_phase_regression.py",
+        "method": "LeagueHandlerPhases.test_actual_rpc_partial_ack_never_exposes_half_grant_or_replays_business"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestAcknowledgeLeagueSettlement",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestPickLeagueRewardChest"
+        ],
+        "phases": [
+          "native_pending",
+          "partial_ack",
+          "response"
+        ]
+      },
+      "scope": "HOST_ACTUAL_RPC_QUEUE_APP_UOW_COORDINATOR_WITH_EXPLICIT_DOMAIN_NATIVE_PORTS"
+    },
+    {
+      "id": "HANDLER_LEAGUE_RPC_RECHECK_SWITCH",
+      "requirement": "Memory policy port OFF suppresses new rechecks; ON resumes one read and reconciles existing committed intent. Flag DB verification itself is outside this fixture.",
+      "test": {
+        "file": "tools/msw/tests/resilience/league_handler_phase_regression.py",
+        "method": "LeagueHandlerPhases.test_actual_rpc_kill_switch_stops_new_rechecks_and_releases_after_verified_on"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestAcknowledgeLeagueSettlement",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestPickLeagueRewardChest"
+        ],
+        "phases": [
+          "native_pending",
+          "response"
+        ]
+      },
+      "scope": "HOST_ACTUAL_RPC_QUEUE_APP_UOW_COORDINATOR_WITH_EXPLICIT_DOMAIN_NATIVE_PORTS"
+    },
+    {
+      "id": "HANDLER_LEAGUE_RPC_REPLY_FAULT",
+      "requirement": "Actual tracked sender after durable commit with final transport THROW/DROP/30s delay: original request identity and data persist; exception does not publish optimistic completion proof, duplicate does not regrant.",
+      "test": {
+        "file": "tools/msw/tests/resilience/league_handler_phase_regression.py",
+        "method": "LeagueHandlerPhases.test_actual_rpc_post_commit_reply_exception_drop_and_delay_never_regrant"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestAcknowledgeLeagueSettlement",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestPickLeagueRewardChest"
+        ],
+        "phases": [
+          "committed_postprocess",
+          "response"
+        ]
+      },
+      "scope": "HOST_ACTUAL_RPC_QUEUE_APP_UOW_COORDINATOR_WITH_EXPLICIT_DOMAIN_NATIVE_PORTS"
+    },
+    {
+      "id": "HANDLER_LEAGUE_RPC_YIELD_QUEUE",
+      "requirement": "Reentrant same-ID RPC queues behind source account guard during native port; foreign sender ignored and duplicate yields one durable write.",
+      "test": {
+        "file": "tools/msw/tests/resilience/league_handler_phase_regression.py",
+        "method": "LeagueHandlerPhases.test_actual_rpc_native_yield_queues_same_id_and_foreign_caller_is_ignored"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestAcknowledgeLeagueSettlement",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestPickLeagueRewardChest"
+        ],
+        "phases": [
+          "native_pending",
+          "response"
+        ]
+      },
+      "scope": "HOST_ACTUAL_RPC_QUEUE_APP_UOW_COORDINATOR_WITH_EXPLICIT_DOMAIN_NATIVE_PORTS"
+    },
+    {
+      "id": "HANDLER_LEAGUE_RPC_PRECOMMIT_THROW",
+      "requirement": "PICK explicit grant boundary exception before/after memory mutation restores earlier Resources and Inventory dirty state; no native writes or completion proof.",
+      "test": {
+        "file": "tools/msw/tests/resilience/league_handler_phase_regression.py",
+        "method": "LeagueHandlerPhases.test_actual_rpc_business_exception_restores_pre_request_dirty_memory_without_write"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestPickLeagueRewardChest"
+        ],
+        "phases": [
+          "prewrite"
+        ]
+      },
+      "scope": "HOST_ACTUAL_RPC_QUEUE_APP_UOW_COORDINATOR_WITH_EXPLICIT_DOMAIN_NATIVE_PORTS"
+    },
+    {
+      "id": "HANDLER_LEAGUE_RPC_LEAGUE_A23_READER",
+      "requirement": "Actual a23 PlayerLeagueComponent Hydrate/Store then current Hydrate/Store preserves exact logical fields except expected dataVersion increments. This covers League component only, not Resources/full-account rollback.",
+      "test": {
+        "file": "tools/msw/tests/resilience/league_handler_phase_regression.py",
+        "method": "LeagueHandlerPhases.test_rpc_saved_league_record_survives_actual_a23_component_read_store_and_new_read"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestAcknowledgeLeagueSettlement",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestPickLeagueRewardChest"
+        ],
+        "phases": [
+          "response"
+        ]
+      },
+      "scope": "HOST_ACTUAL_RPC_QUEUE_APP_UOW_COORDINATOR_WITH_EXPLICIT_DOMAIN_NATIVE_PORTS"
+    },
+    {
+      "id": "HANDLER_LEAGUE_RPC_LEAVE_PENDING",
+      "requirement": "Actual RPC pending followed by actual coordinator FlushOnLeave and bridge ReleaseRequestState preserves committed originals and ignores late callback/foreign departed retransmission; new-login bootstrap/journal settlement remains unproved.",
+      "test": {
+        "file": "tools/msw/tests/resilience/league_handler_phase_regression.py",
+        "method": "LeagueHandlerPhases.test_actual_rpc_pending_then_flush_on_leave_blocks_late_recovery_and_retransmission"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestAcknowledgeLeagueSettlement",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestPickLeagueRewardChest"
+        ],
+        "phases": [
+          "native_pending",
+          "response"
+        ]
+      },
+      "scope": "HOST_ACTUAL_RPC_QUEUE_APP_UOW_COORDINATOR_WITH_EXPLICIT_DOMAIN_NATIVE_PORTS"
+    },
+    {
+      "id": "HANDLER_LEAGUE_LEAVE_COMMITTED",
+      "requirement": "Published-code host flow: committed/lost ACK actual PICK RPC -> actual OnUserLeave -> fresh VM/entity actual 13-domain LoadAndBootstrap -> real registered ReconcileLoadedChest JOURNAL_CONFIRMED -> PICK duplicate and another cold reload, one grant/receipt/journal; old callbacks and departed requests cause no I/O.",
+      "test": {
+        "file": "tools/msw/tests/resilience/league_leave_recovery_regression.py",
+        "method": "LeagueLeaveRecoveryRegression.test_committed_pending_userleave_new_entity_bootstrap_preserves_receipt_and_never_regrants"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestPickLeagueRewardChest",
+          "RootDesk/MyDesk/Player/Application/PlayerBootstrapLogic.mlua#OnUserLeave"
+        ],
+        "phases": [
+          "native_pending",
+          "response"
+        ]
+      },
+      "scope": "HOST_PUBLIC_SYNTHETIC_13DOMAIN_ACTUAL_RPC_USERLEAVE_FRESH_BOOTSTRAP"
+    },
+    {
+      "id": "HANDLER_LEAGUE_LEAVE_UNCOMMITTED",
+      "requirement": "Same real RPC/UserLeave/new-owner pipeline with no native commit: exact unopened entitlement/receipts survive, login hook reads absent journal but trusts fresh account, new PICK grants once, subsequent RPC and cold reload never duplicate.",
+      "test": {
+        "file": "tools/msw/tests/resilience/league_leave_recovery_regression.py",
+        "method": "LeagueLeaveRecoveryRegression.test_uncommitted_pending_userleave_new_entity_bootstrap_preserves_unopened_chest_then_grants_once"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestPickLeagueRewardChest",
+          "RootDesk/MyDesk/Player/Application/PlayerBootstrapLogic.mlua#OnUserLeave"
+        ],
+        "phases": [
+          "native_pending",
+          "response"
+        ]
+      },
+      "scope": "HOST_PUBLIC_SYNTHETIC_13DOMAIN_ACTUAL_RPC_USERLEAVE_FRESH_BOOTSTRAP"
+    },
+    {
+      "id": "C_MARKET_RESILIENCE_UNKNOWN_BID_DEBIT_RESUMES_ACCOUNT_AND_SHARED_RECEIPT_WITHOUT_SECOND_DEBIT",
+      "requirement": "unknown bid debit resumes account and shared receipt without second debit",
+      "test": {
+        "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+        "method": "MarketContinuationContracts.test_unknown_bid_debit_resumes_account_and_shared_receipt_without_second_debit"
+      },
+      "scope": "HOST_ACTUAL_MARKET_ACCOUNT_SHARED_CONTINUATION",
+      "executionScope": {
+        "actual": "TransferMarketApplicationLogic application entries inside actual RunAccountOperation; market domain/storage/parts/CAS, account UoW/coordinator/write pipeline/recovery and scheduled callbacks; refund arithmetic, release removal/outbox, acquired-member ImportFromMarket/receipt; actual a23 shared storage writer.",
+        "ports": "Synthetic public released-shaped aggregates; JSON/time/native Entity/catalog/serialization collection; peripheral roster eligibility/market snapshot/inventory equipment/presentation. Native storage is counted RAM. Fresh-owner case explicitly hydrates saved strings in a new host harness.",
+        "notRun": [
+          "actual RPC authentication/rate-limit entry or all B3 handler phases",
+          "full new/current/a23 account bootstrap or Maker reconnect",
+          "published native concurrency/timing/billing",
+          "every attachment/character/item branch",
+          "90-second periodic runtime budget and operating interval change (root-owned separate work)"
+        ]
+      }
+    },
+    {
+      "id": "C_MARKET_RESILIENCE_UNKNOWN_REFUND_RESUMES_ONLY_ACK_AFTER_EXACT_ACCOUNT_CONFIRMATION",
+      "requirement": "unknown refund resumes only ack after exact account confirmation",
+      "test": {
+        "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+        "method": "MarketContinuationContracts.test_unknown_refund_resumes_only_ack_after_exact_account_confirmation"
+      },
+      "scope": "HOST_ACTUAL_MARKET_ACCOUNT_SHARED_CONTINUATION",
+      "executionScope": {
+        "actual": "TransferMarketApplicationLogic application entries inside actual RunAccountOperation; market domain/storage/parts/CAS, account UoW/coordinator/write pipeline/recovery and scheduled callbacks; refund arithmetic, release removal/outbox, acquired-member ImportFromMarket/receipt; actual a23 shared storage writer.",
+        "ports": "Synthetic public released-shaped aggregates; JSON/time/native Entity/catalog/serialization collection; peripheral roster eligibility/market snapshot/inventory equipment/presentation. Native storage is counted RAM. Fresh-owner case explicitly hydrates saved strings in a new host harness.",
+        "notRun": [
+          "actual RPC authentication/rate-limit entry or all B3 handler phases",
+          "full new/current/a23 account bootstrap or Maker reconnect",
+          "published native concurrency/timing/billing",
+          "every attachment/character/item branch",
+          "90-second periodic runtime budget and operating interval change (root-owned separate work)"
+        ]
+      }
+    },
+    {
+      "id": "C_MARKET_RESILIENCE_ACKNOWLEDGED_REFUND_WITH_SHARED_FAILURE_REGISTERS_AUTOMATIC_CONTINUATION",
+      "requirement": "acknowledged refund with shared failure registers automatic continuation",
+      "test": {
+        "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+        "method": "MarketContinuationContracts.test_acknowledged_refund_with_shared_failure_registers_automatic_continuation"
+      },
+      "scope": "HOST_ACTUAL_MARKET_ACCOUNT_SHARED_CONTINUATION",
+      "executionScope": {
+        "actual": "TransferMarketApplicationLogic application entries inside actual RunAccountOperation; market domain/storage/parts/CAS, account UoW/coordinator/write pipeline/recovery and scheduled callbacks; refund arithmetic, release removal/outbox, acquired-member ImportFromMarket/receipt; actual a23 shared storage writer.",
+        "ports": "Synthetic public released-shaped aggregates; JSON/time/native Entity/catalog/serialization collection; peripheral roster eligibility/market snapshot/inventory equipment/presentation. Native storage is counted RAM. Fresh-owner case explicitly hydrates saved strings in a new host harness.",
+        "notRun": [
+          "actual RPC authentication/rate-limit entry or all B3 handler phases",
+          "full new/current/a23 account bootstrap or Maker reconnect",
+          "published native concurrency/timing/billing",
+          "every attachment/character/item branch",
+          "90-second periodic runtime budget and operating interval change (root-owned separate work)"
+        ]
+      }
+    },
+    {
+      "id": "C_MARKET_RESILIENCE_ACKNOWLEDGED_BID_THEN_SHARED_OUTAGE_RESUMES_ORIGINAL_BID_AUTOMATICALLY",
+      "requirement": "acknowledged bid then shared outage resumes original bid automatically",
+      "test": {
+        "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+        "method": "MarketContinuationContracts.test_acknowledged_bid_then_shared_outage_resumes_original_bid_automatically"
+      },
+      "scope": "HOST_ACTUAL_MARKET_ACCOUNT_SHARED_CONTINUATION",
+      "executionScope": {
+        "actual": "TransferMarketApplicationLogic application entries inside actual RunAccountOperation; market domain/storage/parts/CAS, account UoW/coordinator/write pipeline/recovery and scheduled callbacks; refund arithmetic, release removal/outbox, acquired-member ImportFromMarket/receipt; actual a23 shared storage writer.",
+        "ports": "Synthetic public released-shaped aggregates; JSON/time/native Entity/catalog/serialization collection; peripheral roster eligibility/market snapshot/inventory equipment/presentation. Native storage is counted RAM. Fresh-owner case explicitly hydrates saved strings in a new host harness.",
+        "notRun": [
+          "actual RPC authentication/rate-limit entry or all B3 handler phases",
+          "full new/current/a23 account bootstrap or Maker reconnect",
+          "published native concurrency/timing/billing",
+          "every attachment/character/item branch",
+          "90-second periodic runtime budget and operating interval change (root-owned separate work)"
+        ]
+      }
+    },
+    {
+      "id": "C_MARKET_RESILIENCE_RELEASE_UNKNOWN_ACCOUNT_WRITE_AND_KNOWN_COMMIT_ACTIVATION_OUTAGE_KEEP_ONE_REMOVAL",
+      "requirement": "release unknown account write and known commit activation outage keep one removal",
+      "test": {
+        "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+        "method": "MarketContinuationContracts.test_release_unknown_account_write_and_known_commit_activation_outage_keep_one_removal"
+      },
+      "scope": "HOST_ACTUAL_MARKET_ACCOUNT_SHARED_CONTINUATION",
+      "executionScope": {
+        "actual": "TransferMarketApplicationLogic application entries inside actual RunAccountOperation; market domain/storage/parts/CAS, account UoW/coordinator/write pipeline/recovery and scheduled callbacks; refund arithmetic, release removal/outbox, acquired-member ImportFromMarket/receipt; actual a23 shared storage writer.",
+        "ports": "Synthetic public released-shaped aggregates; JSON/time/native Entity/catalog/serialization collection; peripheral roster eligibility/market snapshot/inventory equipment/presentation. Native storage is counted RAM. Fresh-owner case explicitly hydrates saved strings in a new host harness.",
+        "notRun": [
+          "actual RPC authentication/rate-limit entry or all B3 handler phases",
+          "full new/current/a23 account bootstrap or Maker reconnect",
+          "published native concurrency/timing/billing",
+          "every attachment/character/item branch",
+          "90-second periodic runtime budget and operating interval change (root-owned separate work)"
+        ]
+      }
+    },
+    {
+      "id": "C_MARKET_RESILIENCE_WON_MEMBER_UNKNOWN_IMPORT_THEN_SHARED_ACK_NEVER_REIMPORTS_OR_LOSES_FOREIGN_REFUND",
+      "requirement": "won member unknown import then shared ack never reimports or loses foreign refund",
+      "test": {
+        "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+        "method": "MarketContinuationContracts.test_won_member_unknown_import_then_shared_ack_never_reimports_or_loses_foreign_refund"
+      },
+      "scope": "HOST_ACTUAL_MARKET_ACCOUNT_SHARED_CONTINUATION",
+      "executionScope": {
+        "actual": "TransferMarketApplicationLogic application entries inside actual RunAccountOperation; market domain/storage/parts/CAS, account UoW/coordinator/write pipeline/recovery and scheduled callbacks; refund arithmetic, release removal/outbox, acquired-member ImportFromMarket/receipt; actual a23 shared storage writer.",
+        "ports": "Synthetic public released-shaped aggregates; JSON/time/native Entity/catalog/serialization collection; peripheral roster eligibility/market snapshot/inventory equipment/presentation. Native storage is counted RAM. Fresh-owner case explicitly hydrates saved strings in a new host harness.",
+        "notRun": [
+          "actual RPC authentication/rate-limit entry or all B3 handler phases",
+          "full new/current/a23 account bootstrap or Maker reconnect",
+          "published native concurrency/timing/billing",
+          "every attachment/character/item branch",
+          "90-second periodic runtime budget and operating interval change (root-owned separate work)"
+        ]
+      }
+    },
+    {
+      "id": "C_MARKET_RESILIENCE_FRESH_HYDRATED_OWNER_DISCOVERS_SAVED_BID_REFUND_AND_RELEASE_WITHOUT_NATIVE_SCAN",
+      "requirement": "fresh hydrated owner discovers saved bid refund and release without native scan",
+      "test": {
+        "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+        "method": "MarketContinuationContracts.test_fresh_hydrated_owner_discovers_saved_bid_refund_and_release_without_native_scan"
+      },
+      "scope": "HOST_ACTUAL_MARKET_ACCOUNT_SHARED_CONTINUATION",
+      "executionScope": {
+        "actual": "TransferMarketApplicationLogic application entries inside actual RunAccountOperation; market domain/storage/parts/CAS, account UoW/coordinator/write pipeline/recovery and scheduled callbacks; refund arithmetic, release removal/outbox, acquired-member ImportFromMarket/receipt; actual a23 shared storage writer.",
+        "ports": "Synthetic public released-shaped aggregates; JSON/time/native Entity/catalog/serialization collection; peripheral roster eligibility/market snapshot/inventory equipment/presentation. Native storage is counted RAM. Fresh-owner case explicitly hydrates saved strings in a new host harness.",
+        "notRun": [
+          "actual RPC authentication/rate-limit entry or all B3 handler phases",
+          "full new/current/a23 account bootstrap or Maker reconnect",
+          "published native concurrency/timing/billing",
+          "every attachment/character/item branch",
+          "90-second periodic runtime budget and operating interval change (root-owned separate work)"
+        ]
+      }
+    },
+    {
+      "id": "C_MARKET_RESILIENCE_HEALTHY_DISCOVERY_AND_REPEATED_FRAMES_ADD_NO_NATIVE_CALLS_OR_RECOVERY_WORK",
+      "requirement": "healthy discovery and repeated frames add no native calls or recovery work",
+      "test": {
+        "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+        "method": "MarketContinuationContracts.test_healthy_discovery_and_repeated_frames_add_no_native_calls_or_recovery_work"
+      },
+      "scope": "HOST_ACTUAL_MARKET_ACCOUNT_SHARED_CONTINUATION",
+      "executionScope": {
+        "actual": "TransferMarketApplicationLogic application entries inside actual RunAccountOperation; market domain/storage/parts/CAS, account UoW/coordinator/write pipeline/recovery and scheduled callbacks; refund arithmetic, release removal/outbox, acquired-member ImportFromMarket/receipt; actual a23 shared storage writer.",
+        "ports": "Synthetic public released-shaped aggregates; JSON/time/native Entity/catalog/serialization collection; peripheral roster eligibility/market snapshot/inventory equipment/presentation. Native storage is counted RAM. Fresh-owner case explicitly hydrates saved strings in a new host harness.",
+        "notRun": [
+          "actual RPC authentication/rate-limit entry or all B3 handler phases",
+          "full new/current/a23 account bootstrap or Maker reconnect",
+          "published native concurrency/timing/billing",
+          "every attachment/character/item branch",
+          "90-second periodic runtime budget and operating interval change (root-owned separate work)"
+        ]
+      }
+    },
+    {
+      "id": "C_MARKET_RESILIENCE_CONFIRMATION_READ_FAILURE_KEEPS_ORIGINAL_BID_AND_BLOCKS_SHARED_SUBMISSION_UNTIL_PROVEN",
+      "requirement": "confirmation read failure keeps original bid and blocks shared submission until proven",
+      "test": {
+        "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+        "method": "MarketContinuationContracts.test_confirmation_read_failure_keeps_original_bid_and_blocks_shared_submission_until_proven"
+      },
+      "scope": "HOST_ACTUAL_MARKET_ACCOUNT_SHARED_CONTINUATION",
+      "executionScope": {
+        "actual": "TransferMarketApplicationLogic application entries inside actual RunAccountOperation; market domain/storage/parts/CAS, account UoW/coordinator/write pipeline/recovery and scheduled callbacks; refund arithmetic, release removal/outbox, acquired-member ImportFromMarket/receipt; actual a23 shared storage writer.",
+        "ports": "Synthetic public released-shaped aggregates; JSON/time/native Entity/catalog/serialization collection; peripheral roster eligibility/market snapshot/inventory equipment/presentation. Native storage is counted RAM. Fresh-owner case explicitly hydrates saved strings in a new host harness.",
+        "notRun": [
+          "actual RPC authentication/rate-limit entry or all B3 handler phases",
+          "full new/current/a23 account bootstrap or Maker reconnect",
+          "published native concurrency/timing/billing",
+          "every attachment/character/item branch",
+          "90-second periodic runtime budget and operating interval change (root-owned separate work)"
+        ]
+      }
+    },
+    {
+      "id": "C_MARKET_RESILIENCE_DISCOVERY_SKIPS_DIRTY_ISOLATED_AND_OFF_WORK_WITHOUT_FORGETTING_EXISTING_RECEIPTS",
+      "requirement": "discovery skips dirty isolated and off work without forgetting existing receipts",
+      "test": {
+        "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+        "method": "MarketContinuationContracts.test_discovery_skips_dirty_isolated_and_off_work_without_forgetting_existing_receipts"
+      },
+      "scope": "HOST_ACTUAL_MARKET_ACCOUNT_SHARED_CONTINUATION",
+      "executionScope": {
+        "actual": "TransferMarketApplicationLogic application entries inside actual RunAccountOperation; market domain/storage/parts/CAS, account UoW/coordinator/write pipeline/recovery and scheduled callbacks; refund arithmetic, release removal/outbox, acquired-member ImportFromMarket/receipt; actual a23 shared storage writer.",
+        "ports": "Synthetic public released-shaped aggregates; JSON/time/native Entity/catalog/serialization collection; peripheral roster eligibility/market snapshot/inventory equipment/presentation. Native storage is counted RAM. Fresh-owner case explicitly hydrates saved strings in a new host harness.",
+        "notRun": [
+          "actual RPC authentication/rate-limit entry or all B3 handler phases",
+          "full new/current/a23 account bootstrap or Maker reconnect",
+          "published native concurrency/timing/billing",
+          "every attachment/character/item branch",
+          "90-second periodic runtime budget and operating interval change (root-owned separate work)"
+        ]
+      }
+    },
+    {
+      "id": "C_MARKET_REUSED_TWO_BIDDERS_CONSERVE_MONEY_THROUGH_OUTBIDS_LOST_REPLIES_CLAIMS_AND_CLOSE",
+      "requirement": "two bidders conserve money through outbids lost replies claims and close",
+      "test": {
+        "file": "tools/msw/tests/economy/market_transaction_invariants_regression.py",
+        "method": "MarketTransactionInvariantsRegression.test_two_bidders_conserve_money_through_outbids_lost_replies_claims_and_close"
+      },
+      "scope": "HOST_EXISTING_BUSINESS_WITH_ACCOUNT_SAVE_PORT_NOT_NEW_NATIVE_FIXTURE"
+    },
+    {
+      "id": "C_MARKET_REUSED_UNCOMMITTED_OR_UNKNOWN_OUTBOX_CANNOT_PUBLISH_OR_DELETE_FOREIGN_MEMBER",
+      "requirement": "uncommitted or unknown outbox cannot publish or delete foreign member",
+      "test": {
+        "file": "tools/msw/tests/economy/market_transaction_invariants_regression.py",
+        "method": "MarketTransactionInvariantsRegression.test_uncommitted_or_unknown_outbox_cannot_publish_or_delete_foreign_member"
+      },
+      "scope": "HOST_EXISTING_BUSINESS_WITH_ACCOUNT_SAVE_PORT_NOT_NEW_NATIVE_FIXTURE"
+    },
+    {
+      "id": "C_MARKET_REUSED_SECOND_BATCH_SAVE_FAILURE_PRESERVES_PRIOR_GRANTS_AND_CAN_RESUME",
+      "requirement": "second batch save failure preserves prior grants and can resume",
+      "test": {
+        "file": "tools/msw/tests/economy/market_followup_fixes_regression.py",
+        "method": "MarketFollowupFixesRegression.test_second_batch_save_failure_preserves_prior_grants_and_can_resume"
+      },
+      "scope": "HOST_EXISTING_BUSINESS_WITH_ACCOUNT_SAVE_PORT_NOT_NEW_NATIVE_FIXTURE"
+    },
+    {
+      "id": "C_MARKET_REUSED_SHARED_ACK_FAILURE_STOPS_NEW_BATCHES_AND_RECOVERS_WITHOUT_DOUBLE_CREDIT",
+      "requirement": "shared ack failure stops new batches and recovers without double credit",
+      "test": {
+        "file": "tools/msw/tests/economy/market_followup_fixes_regression.py",
+        "method": "MarketFollowupFixesRegression.test_shared_ack_failure_stops_new_batches_and_recovers_without_double_credit"
+      },
+      "scope": "HOST_EXISTING_BUSINESS_WITH_ACCOUNT_SAVE_PORT_NOT_NEW_NATIVE_FIXTURE"
+    },
+    {
+      "id": "C_MARKET_REUSED_LEGACY_BOOLEAN_RECEIPT_IS_ACKNOWLEDGED_WITHOUT_DOUBLE_REFUND",
+      "requirement": "legacy boolean receipt is acknowledged without double refund",
+      "test": {
+        "file": "tools/msw/tests/economy/market_review_fixes_regression.py",
+        "method": "MarketRefundMailRegression.test_legacy_boolean_receipt_is_acknowledged_without_double_refund"
+      },
+      "scope": "HOST_EXISTING_BUSINESS_WITH_ACCOUNT_SAVE_PORT_NOT_NEW_NATIVE_FIXTURE"
+    },
+    {
+      "id": "C_MARKET_REUSED_SHARED_ACTIVATION_SURVIVES_FAILED_LOCAL_ACK_SAVE",
+      "requirement": "shared activation survives failed local ack save",
+      "test": {
+        "file": "tools/msw/tests/economy/market_outbox_credit_regression.py",
+        "method": "MarketOutboxCreditRegression.test_shared_activation_survives_failed_local_ack_save"
+      },
+      "scope": "HOST_EXISTING_BUSINESS_WITH_ACCOUNT_SAVE_PORT_NOT_NEW_NATIVE_FIXTURE"
+    },
+    {
+      "id": "C_MARKET_REUSED_SHARED_READ_EXHAUSTION_RETAINS_DURABLE_OUTBOX",
+      "requirement": "shared read exhaustion retains durable outbox",
+      "test": {
+        "file": "tools/msw/tests/economy/market_outbox_credit_regression.py",
+        "method": "MarketOutboxCreditRegression.test_shared_read_exhaustion_retains_durable_outbox"
+      },
+      "scope": "HOST_EXISTING_BUSINESS_WITH_ACCOUNT_SAVE_PORT_NOT_NEW_NATIVE_FIXTURE"
+    },
+    {
+      "id": "HANDLER_D3_EPHEMERAL_FLAG",
+      "requirement": "Actual login recovery entry and callback: quota retains original header/barrier, OFF prevents claim, ON resumes only its pending hook; successful claim is an explicit port.",
+      "test": {
+        "file": "tools/msw/tests/resilience/ephemeral_login_settlement_recovery_regression.py",
+        "method": "EphemeralLoginContinuationTests.test_quota_read_backoff_and_off_keep_claim_barrier_without_blocking_other_login_hooks"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Player/Application/PlayerBootstrapLogic.mlua#RecoverEphemeralExplorationOnLogin"
+        ],
+        "phases": [
+          "native_pending",
+          "response"
+        ]
+      },
+      "scope": "EXISTING_ACTUAL_CONSUMER_FLAGS_HOST_PORTS_NOT_FULL_HANDLER_ACCEPTANCE"
+    },
+    {
+      "id": "HANDLER_D3_ACTIVATE_FLAG",
+      "requirement": "Actual activation/run-lock write and later callback preserve pending data/postcommit hook barrier with recovery policy OFF; ON confirms; unrelated schemas and hook outcomes are explicit ports.",
+      "test": {
+        "file": "tools/msw/tests/resilience/bootstrap_run_lock_recovery_regression.py",
+        "method": "BootstrapRunLockRecoveryTests.test_flag_off_retains_pending_write_and_postcommit_hook_barrier"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerBootstrapWorkflowSupportLogic.mlua#Activate"
+        ],
+        "phases": [
+          "native_pending",
+          "response"
+        ]
+      },
+      "scope": "EXISTING_ACTUAL_CONSUMER_FLAGS_HOST_PORTS_NOT_FULL_HANDLER_ACCEPTANCE"
+    },
+    {
+      "id": "HANDLER_D3_BOOTSTRAP_FLAG",
+      "requirement": "Actual bootstrap backup scheduler callback: RECHECK OFF pauses reads; ROLLFORWARD OFF prevents replay; ON reconciles frozen values while preserving writer barrier.",
+      "test": {
+        "file": "tools/msw/tests/resilience/bootstrap_backup_recovery_regression.py",
+        "method": "BootstrapBackupRecovery.test_flags_pause_new_checks_and_replay_without_reopening_writer"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#ScheduleBootstrapRecovery"
+        ],
+        "phases": [
+          "native_pending",
+          "response"
+        ]
+      },
+      "scope": "EXISTING_ACTUAL_CONSUMER_FLAGS_HOST_PORTS_NOT_FULL_HANDLER_ACCEPTANCE"
     }
   ],
   "currentReleasePolicy": {

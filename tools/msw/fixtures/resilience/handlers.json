@@ -2161,14 +2161,19 @@
       "storageMode": "UNREVIEWED",
       "receiptPolicy": "Preserve existing operation/receipt identity and exact frozen bytes; endpoint-specific unexecuted branches remain unreviewed.",
       "stageCases": {},
-      "flagCases": "UNREVIEWED",
+      "flagCases": [
+        "HANDLER_D3_EPHEMERAL_FLAG"
+      ],
       "rollbackCases": "UNREVIEWED",
       "creditCase": "UNREVIEWED",
-      "testIds": [],
-      "reviewStatus": "SOURCE_REVIEWED_EXECUTABLE_EVIDENCE_PARTIAL",
+      "testIds": [
+        "HANDLER_D3_EPHEMERAL_FLAG"
+      ],
+      "reviewStatus": "REPRESENTATIVE_POLICY_EVIDENCE_ONLY_OTHER_UNREVIEWED_FIELDS_RETAINED",
       "limitations": [
         "Host ports only; no Maker/live DB/engine scheduling.",
-        "All missing phases and UNREVIEWED policy fields remain gate failures."
+        "All missing phases and UNREVIEWED policy fields remain gate failures.",
+        "Flag consumer bindable. Actual successful settlement is a declared port in this case; standalone a23 draft-reader test does not prove whole recovery writer/cost."
       ]
     },
     {
@@ -2242,7 +2247,9 @@
         "HANDLER_D2_LEAVE_POST_ACK",
         "HANDLER_D2_LEAVE_PREWRITE",
         "HANDLER_D2_LEAVE_UNCERTAIN",
-        "HANDLER_D_LEAVE_USER_LEAVE_CLEANS_ALL_QUERIES_AND_STILL_FLUSHES"
+        "HANDLER_D_LEAVE_USER_LEAVE_CLEANS_ALL_QUERIES_AND_STILL_FLUSHES",
+        "HANDLER_LEAGUE_LEAVE_COMMITTED",
+        "HANDLER_LEAGUE_LEAVE_UNCOMMITTED"
       ],
       "reviewStatus": "HOST_COMMON_CORE_REPRESENTATIVE_PATHS_VERIFIED_NOT_ALL_FEATURES",
       "limitations": [
@@ -7233,15 +7240,83 @@
         "methodSha256": "82556f4a59377957f3436193f92f8c6815712d33459c48ae983b296513254698",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
+      "participants": {
+        "policy": "League/Resources/Inventory UoW; this seed changes only League (no season rewards)",
+        "authority": "Runtime UoW participants and current physical layout remain write authority; manifest grants no writes."
+      },
+      "physicalKeyPolicy": "Existing runtime collected logical domains/physical keys; PICK uses existing atomic journal, ordinary one-key ACK uses existing Batch. No new keys or schema.",
+      "storageMode": "EXISTING_SINGLE_KEY_BATCH_WITH_ATOMIC_MULTIDOMAIN_APPLICATION_PATH_NOT_EXERCISED",
+      "receiptPolicy": "Pre-existing appliedOps preserved; pre-rolled chest grantOperationId/pickedActionId or lastAcknowledgedSettlementId survive duplicates. AddGoldOnce calculation is an explicit port.",
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_LEAGUE_RPC_PREWRITE"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_LEAGUE_RPC_REJECT_DIRTY",
+            "HANDLER_LEAGUE_RPC_UNKNOWN",
+            "HANDLER_LEAGUE_RPC_PARTIAL_ACK",
+            "HANDLER_LEAGUE_RPC_RECHECK_SWITCH",
+            "HANDLER_LEAGUE_RPC_YIELD_QUEUE",
+            "HANDLER_LEAGUE_RPC_LEAVE_PENDING"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_LEAGUE_RPC_PARTIAL_ACK"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "HANDLER_LEAGUE_RPC_UNKNOWN",
+            "HANDLER_LEAGUE_RPC_REPLY_FAULT"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_LEAGUE_RPC_NORMAL_FLAGS",
+            "HANDLER_LEAGUE_RPC_REJECT_DIRTY",
+            "HANDLER_LEAGUE_RPC_UNKNOWN",
+            "HANDLER_LEAGUE_RPC_PARTIAL_ACK",
+            "HANDLER_LEAGUE_RPC_RECHECK_SWITCH",
+            "HANDLER_LEAGUE_RPC_REPLY_FAULT",
+            "HANDLER_LEAGUE_RPC_YIELD_QUEUE",
+            "HANDLER_LEAGUE_RPC_LEAGUE_A23_READER",
+            "HANDLER_LEAGUE_RPC_LEAVE_PENDING"
+          ]
+        }
+      },
+      "flagCases": [
+        "HANDLER_LEAGUE_RPC_NORMAL_FLAGS",
+        "HANDLER_LEAGUE_RPC_RECHECK_SWITCH"
+      ],
       "rollbackCases": [],
       "creditCase": null,
-      "testIds": []
+      "testIds": [
+        "HANDLER_LEAGUE_RPC_NORMAL_FLAGS",
+        "HANDLER_LEAGUE_RPC_PREWRITE",
+        "HANDLER_LEAGUE_RPC_REJECT_DIRTY",
+        "HANDLER_LEAGUE_RPC_UNKNOWN",
+        "HANDLER_LEAGUE_RPC_PARTIAL_ACK",
+        "HANDLER_LEAGUE_RPC_RECHECK_SWITCH",
+        "HANDLER_LEAGUE_RPC_REPLY_FAULT",
+        "HANDLER_LEAGUE_RPC_YIELD_QUEUE",
+        "HANDLER_LEAGUE_RPC_LEAGUE_A23_READER",
+        "HANDLER_LEAGUE_RPC_LEAVE_PENDING"
+      ],
+      "reviewStatus": "HOST_REPRESENTATIVE_RPC_PHASES_VERIFIED_CREDIT_AND_FULL_ROLLBACK_UNREVIEWED",
+      "limitations": [
+        "Native storage/clock/entity identity/readiness and final RPC delivery are host ports, not SDK/Maker/platform session evidence.",
+        "League state/UoW/coordinator/recovery and RPC/auth/queue/tracked completion code execute source; ResolveDomains/EnsureSeason/ResolveProfile/projection, catalog, AddGoldOnce and logical payload collection are explicit fixture ports. Expanded JSON is not complete production codec/bundle coverage.",
+        "PICK uses a pre-rolled GOLD chest and ACK has no season-reward outbox/publication effects. Wallet/token chests and season rollover reward delivery retain separate evidence requirements.",
+        "Partial atomic values are an injected defensive test, not evidence that MSW breaks transaction atomicity.",
+        "Four configured memory policy decisions are exercised; verified shared flag storage/propagation remains its own P1 evidence.",
+        "Current native calls/4000-byte model are recorded only. No actual a23 same-workload execution: creditCase remains null and normal additional zero is not claimed.",
+        "Actual a23 League component reader/writer is narrow evidence. Resources, journal/whole account and other storage representations are not rolled back here; rollbackCases remains empty.",
+        "Late response tests observe final transport and server completion metadata; no client screen reopening/visual latency proof. Leave test stops late work in the original native owner, not next-login full bootstrap settlement."
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestPickLeagueRewardChest",
@@ -7259,15 +7334,87 @@
         "methodSha256": "d04983c58ef6f40566a72fce9cc87db1fcf95ba2a07efa6991cb61a0e21cf332",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
+      "participants": {
+        "policy": "League+Resources pre-rolled GOLD grant",
+        "authority": "Runtime UoW participants and current physical layout remain write authority; manifest grants no writes."
+      },
+      "physicalKeyPolicy": "Existing runtime collected logical domains/physical keys; PICK uses existing atomic journal, ordinary one-key ACK uses existing Batch. No new keys or schema.",
+      "storageMode": "EXISTING_ATOMIC_JOURNAL",
+      "receiptPolicy": "Pre-existing appliedOps preserved; pre-rolled chest grantOperationId/pickedActionId or lastAcknowledgedSettlementId survive duplicates. AddGoldOnce calculation is an explicit port.",
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_LEAGUE_RPC_PREWRITE",
+            "HANDLER_LEAGUE_RPC_PRECOMMIT_THROW"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_LEAGUE_RPC_REJECT_DIRTY",
+            "HANDLER_LEAGUE_RPC_UNKNOWN",
+            "HANDLER_LEAGUE_RPC_PARTIAL_ACK",
+            "HANDLER_LEAGUE_RPC_RECHECK_SWITCH",
+            "HANDLER_LEAGUE_RPC_YIELD_QUEUE",
+            "HANDLER_LEAGUE_RPC_LEAVE_PENDING"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_LEAGUE_RPC_PARTIAL_ACK"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "HANDLER_LEAGUE_RPC_UNKNOWN",
+            "HANDLER_LEAGUE_RPC_REPLY_FAULT"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_LEAGUE_RPC_NORMAL_FLAGS",
+            "HANDLER_LEAGUE_RPC_REJECT_DIRTY",
+            "HANDLER_LEAGUE_RPC_UNKNOWN",
+            "HANDLER_LEAGUE_RPC_PARTIAL_ACK",
+            "HANDLER_LEAGUE_RPC_RECHECK_SWITCH",
+            "HANDLER_LEAGUE_RPC_REPLY_FAULT",
+            "HANDLER_LEAGUE_RPC_YIELD_QUEUE",
+            "HANDLER_LEAGUE_RPC_LEAGUE_A23_READER",
+            "HANDLER_LEAGUE_RPC_LEAVE_PENDING"
+          ]
+        }
+      },
+      "flagCases": [
+        "HANDLER_LEAGUE_RPC_NORMAL_FLAGS",
+        "HANDLER_LEAGUE_RPC_RECHECK_SWITCH"
+      ],
       "rollbackCases": [],
       "creditCase": null,
-      "testIds": []
+      "testIds": [
+        "HANDLER_LEAGUE_RPC_NORMAL_FLAGS",
+        "HANDLER_LEAGUE_RPC_PREWRITE",
+        "HANDLER_LEAGUE_RPC_REJECT_DIRTY",
+        "HANDLER_LEAGUE_RPC_UNKNOWN",
+        "HANDLER_LEAGUE_RPC_PARTIAL_ACK",
+        "HANDLER_LEAGUE_RPC_RECHECK_SWITCH",
+        "HANDLER_LEAGUE_RPC_REPLY_FAULT",
+        "HANDLER_LEAGUE_RPC_YIELD_QUEUE",
+        "HANDLER_LEAGUE_RPC_PRECOMMIT_THROW",
+        "HANDLER_LEAGUE_RPC_LEAGUE_A23_READER",
+        "HANDLER_LEAGUE_RPC_LEAVE_PENDING",
+        "HANDLER_LEAGUE_LEAVE_COMMITTED",
+        "HANDLER_LEAGUE_LEAVE_UNCOMMITTED"
+      ],
+      "reviewStatus": "HOST_REPRESENTATIVE_RPC_PHASES_VERIFIED_CREDIT_AND_FULL_ROLLBACK_UNREVIEWED",
+      "limitations": [
+        "Native storage/clock/entity identity/readiness and final RPC delivery are host ports, not SDK/Maker/platform session evidence.",
+        "League state/UoW/coordinator/recovery and RPC/auth/queue/tracked completion code execute source; ResolveDomains/EnsureSeason/ResolveProfile/projection, catalog, AddGoldOnce and logical payload collection are explicit fixture ports. Expanded JSON is not complete production codec/bundle coverage.",
+        "PICK uses a pre-rolled GOLD chest and ACK has no season-reward outbox/publication effects. Wallet/token chests and season rollover reward delivery retain separate evidence requirements.",
+        "Partial atomic values are an injected defensive test, not evidence that MSW breaks transaction atomicity.",
+        "Four configured memory policy decisions are exercised; verified shared flag storage/propagation remains its own P1 evidence.",
+        "Current native calls/4000-byte model are recorded only. No actual a23 same-workload execution: creditCase remains null and normal additional zero is not claimed.",
+        "Actual a23 League component reader/writer is narrow evidence. Resources, journal/whole account and other storage representations are not rolled back here; rollbackCases remains empty.",
+        "Late response tests observe final transport and server completion metadata; no client screen reopening/visual latency proof. Leave test stops late work in the original native owner, not next-login full bootstrap settlement."
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestStartLeagueMatch",
@@ -8948,7 +9095,9 @@
           ]
         }
       },
-      "flagCases": "UNREVIEWED",
+      "flagCases": [
+        "HANDLER_D_REQ_RECHECK_ROLLFORWARD_AND_LIVE_RELOAD_SWITCHES_PRESERVE_PENDING_DATA"
+      ],
       "rollbackCases": "UNREVIEWED",
       "creditCase": "UNREVIEWED",
       "testIds": [
@@ -8959,11 +9108,12 @@
         "HANDLER_D_REQ_RECHECK_ROLLFORWARD_AND_LIVE_RELOAD_SWITCHES_PRESERVE_PENDING_DATA",
         "HANDLER_D2_STALE_CALLBACK_AFTER_CONFIRMED_GENERATION"
       ],
-      "reviewStatus": "SOURCE_REVIEWED_EXECUTABLE_EVIDENCE_PARTIAL",
+      "reviewStatus": "REPRESENTATIVE_POLICY_EVIDENCE_ONLY_OTHER_UNREVIEWED_FIELDS_RETAINED",
       "limitations": [
         "Host ports only; no Maker/live DB/engine scheduling.",
         "All missing phases and UNREVIEWED policy fields remain gate failures.",
-        "RECHECK/ROLLFORWARD/LIVE_RELOAD common transaction toggle proven; scoped-repair/business-family flag combinations are not generalized."
+        "RECHECK/ROLLFORWARD/LIVE_RELOAD common transaction toggle proven; scoped-repair/business-family flag combinations are not generalized.",
+        "Actual RECHECK/ROLLFORWARD/LIVE_RELOAD consumer tests bind flags. New timer callback evidence covers old-callback reservation, but no direct normal scheduler/a23 cost or complete cross-version repair writer proof."
       ],
       "partialFlagCaseIds": [
         "HANDLER_D_REQ_RECHECK_ROLLFORWARD_AND_LIVE_RELOAD_SWITCHES_PRESERVE_PENDING_DATA"
@@ -9021,20 +9171,29 @@
           ]
         }
       },
-      "flagCases": "UNREVIEWED",
-      "rollbackCases": "UNREVIEWED",
-      "creditCase": "UNREVIEWED",
+      "flagCases": [
+        "HANDLER_LEAGUE_RPC_NORMAL_FLAGS"
+      ],
+      "rollbackCases": [
+        "B3_B_SHOP_RELEASE_OLD_NEW_ROUNDTRIP"
+      ],
+      "creditCase": "B3_B_SHOP_RELEASE_SPLIT_CREDIT",
       "testIds": [
         "HANDLER_D_CREDIT_SINGLE_KEY_BATCH_KEEPS_NEW_GENERATION_DIRTY_AND_UOW_ROLLBACK_IS_MEMORY_ONLY",
         "HANDLER_D_EQUIPMENT_REFINE_NATIVE_UNCERTAINTY_RECONCILES_EXACT_PAYLOADS_WITHOUT_REROLL",
         "HANDLER_D_RECEIPT_CONFLICTING_RECEIPTS_RESTORE_EVERY_PARTICIPANT_BEFORE_DIRTY_OR_SAVE",
         "HANDLER_D_REQ_AFTER_COMMIT_RESPONSE_EXCEPTION_KEEPS_CONFIRMED_REWARD_AND_RECEIPT",
-        "HANDLER_D_REQ_EXCEPTION_AFTER_COMPLETE_ACK_USES_CONFIRMATION_WITHOUT_EXTRA_IO"
+        "HANDLER_D_REQ_EXCEPTION_AFTER_COMPLETE_ACK_USES_CONFIRMATION_WITHOUT_EXTRA_IO",
+        "B3_B_SHOP_RELEASE_BUNDLE_CREDIT",
+        "B3_B_SHOP_RELEASE_OLD_NEW_ROUNDTRIP",
+        "B3_B_SHOP_RELEASE_SPLIT_CREDIT",
+        "HANDLER_LEAGUE_RPC_NORMAL_FLAGS"
       ],
-      "reviewStatus": "SOURCE_REVIEWED_EXECUTABLE_EVIDENCE_PARTIAL",
+      "reviewStatus": "REPRESENTATIVE_POLICY_EVIDENCE_ONLY_OTHER_UNREVIEWED_FIELDS_RETAINED",
       "limitations": [
         "Host ports only; no Maker/live DB/engine scheduling.",
-        "All missing phases and UNREVIEWED policy fields remain gate failures."
+        "All missing phases and UNREVIEWED policy fields remain gate failures.",
+        "Representative CASH_ROSTER_SLOT actual a23/current Commit supports split/bundle credit and old-save/new-reload. Independent actual League normal OFF/ON supports flags. Paid/operator/archive/deferred/fact and arbitrary domains remain separate caller evidence; no blanket caller PASS."
       ]
     },
     {
@@ -9162,16 +9321,20 @@
       "storageMode": "UNREVIEWED",
       "receiptPolicy": "Preserve existing operation/receipt identity and exact frozen bytes; endpoint-specific unexecuted branches remain unreviewed.",
       "stageCases": {},
-      "flagCases": "UNREVIEWED",
+      "flagCases": [
+        "HANDLER_D3_ACTIVATE_FLAG"
+      ],
       "rollbackCases": "UNREVIEWED",
       "creditCase": "UNREVIEWED",
       "testIds": [
-        "HANDLER_D_CREDIT_LOGIN_TOTAL_INCLUDES_HOOKS_BEFORE_READINESS_AND_RECORDS_HOOK_FAILURE"
+        "HANDLER_D_CREDIT_LOGIN_TOTAL_INCLUDES_HOOKS_BEFORE_READINESS_AND_RECORDS_HOOK_FAILURE",
+        "HANDLER_D3_ACTIVATE_FLAG"
       ],
-      "reviewStatus": "SOURCE_REVIEWED_EXECUTABLE_EVIDENCE_PARTIAL",
+      "reviewStatus": "REPRESENTATIVE_POLICY_EVIDENCE_ONLY_OTHER_UNREVIEWED_FIELDS_RETAINED",
       "limitations": [
         "Host ports only; no Maker/live DB/engine scheduling.",
-        "All missing phases and UNREVIEWED policy fields remain gate failures."
+        "All missing phases and UNREVIEWED policy fields remain gate failures.",
+        "Run-lock activation consumer flag evidence bindable. B2/C_USER actual 13-domain bootstrap helps response evidence but supplies no a23 same-workload cost/complete partial-state rollback."
       ]
     },
     {
@@ -9429,14 +9592,21 @@
       "storageMode": "UNREVIEWED",
       "receiptPolicy": "Preserve existing operation/receipt identity and exact frozen bytes; endpoint-specific unexecuted branches remain unreviewed.",
       "stageCases": {},
-      "flagCases": "UNREVIEWED",
+      "flagCases": [
+        "LOAD_ROW_03_EVIDENCE_01",
+        "LOAD_ROW_03_EVIDENCE_02"
+      ],
       "rollbackCases": "UNREVIEWED",
       "creditCase": "UNREVIEWED",
-      "testIds": [],
-      "reviewStatus": "SOURCE_REVIEWED_EXECUTABLE_EVIDENCE_PARTIAL",
+      "testIds": [
+        "LOAD_ROW_03_EVIDENCE_01",
+        "LOAD_ROW_03_EVIDENCE_02"
+      ],
+      "reviewStatus": "REPRESENTATIVE_POLICY_EVIDENCE_ONLY_OTHER_UNREVIEWED_FIELDS_RETAINED",
       "limitations": [
         "Host ports only; no Maker/live DB/engine scheduling.",
-        "All missing phases and UNREVIEWED policy fields remain gate failures."
+        "All missing phases and UNREVIEWED policy fields remain gate failures.",
+        "Quota path LoadAndBootstrap -> FailLoad -> protected shell/timer exercises flags. Other causes and essential-read exit retain their specific tests; no complete old-reader/cost proof."
       ]
     },
     {
@@ -9468,16 +9638,20 @@
           ]
         }
       },
-      "flagCases": "UNREVIEWED",
+      "flagCases": [
+        "HANDLER_D3_BOOTSTRAP_FLAG"
+      ],
       "rollbackCases": "UNREVIEWED",
       "creditCase": "UNREVIEWED",
       "testIds": [
-        "BOOTSTRAP_TIMER_REGISTRATION_FAILURE_RETAINS_FROZEN_INTENT_AND_FRAME_RESCHEDULES"
+        "BOOTSTRAP_TIMER_REGISTRATION_FAILURE_RETAINS_FROZEN_INTENT_AND_FRAME_RESCHEDULES",
+        "HANDLER_D3_BOOTSTRAP_FLAG"
       ],
-      "reviewStatus": "SOURCE_REVIEWED_EXECUTABLE_EVIDENCE_PARTIAL",
+      "reviewStatus": "REPRESENTATIVE_POLICY_EVIDENCE_ONLY_OTHER_UNREVIEWED_FIELDS_RETAINED",
       "limitations": [
         "Host ports only; no Maker/live DB/engine scheduling.",
-        "All missing phases and UNREVIEWED policy fields remain gate failures."
+        "All missing phases and UNREVIEWED policy fields remain gate failures.",
+        "Backup timer actual OFF/ON consumer evidence bindable. Normal backup cost/old manifest reader test does not execute this fault-only scheduler as a normal baseline; keep cost/rollback pending."
       ]
     },
     {
@@ -9503,14 +9677,21 @@
       "storageMode": "UNREVIEWED",
       "receiptPolicy": "Preserve existing operation/receipt identity and exact frozen bytes; endpoint-specific unexecuted branches remain unreviewed.",
       "stageCases": {},
-      "flagCases": "UNREVIEWED",
+      "flagCases": [
+        "LOAD_ROW_03_EVIDENCE_01",
+        "LOAD_ROW_03_EVIDENCE_02"
+      ],
       "rollbackCases": "UNREVIEWED",
       "creditCase": "UNREVIEWED",
-      "testIds": [],
-      "reviewStatus": "SOURCE_REVIEWED_EXECUTABLE_EVIDENCE_PARTIAL",
+      "testIds": [
+        "LOAD_ROW_03_EVIDENCE_01",
+        "LOAD_ROW_03_EVIDENCE_02"
+      ],
+      "reviewStatus": "REPRESENTATIVE_POLICY_EVIDENCE_ONLY_OTHER_UNREVIEWED_FIELDS_RETAINED",
       "limitations": [
         "Host ports only; no Maker/live DB/engine scheduling.",
-        "All missing phases and UNREVIEWED policy fields remain gate failures."
+        "All missing phases and UNREVIEWED policy fields remain gate failures.",
+        "Quota read sparse callback flags bindable. Legacy/reset branches are separate; source read-only label does not waive a resumed bootstrap that may migrate/save."
       ]
     },
     {
@@ -9538,14 +9719,21 @@
       "storageMode": "UNREVIEWED",
       "receiptPolicy": "Preserve existing operation/receipt identity and exact frozen bytes; endpoint-specific unexecuted branches remain unreviewed.",
       "stageCases": {},
-      "flagCases": "UNREVIEWED",
+      "flagCases": [
+        "LOAD_ROW_03_EVIDENCE_01",
+        "LOAD_ROW_03_EVIDENCE_02"
+      ],
       "rollbackCases": "UNREVIEWED",
       "creditCase": "UNREVIEWED",
-      "testIds": [],
-      "reviewStatus": "SOURCE_REVIEWED_EXECUTABLE_EVIDENCE_PARTIAL",
+      "testIds": [
+        "LOAD_ROW_03_EVIDENCE_01",
+        "LOAD_ROW_03_EVIDENCE_02"
+      ],
+      "reviewStatus": "REPRESENTATIVE_POLICY_EVIDENCE_ONLY_OTHER_UNREVIEWED_FIELDS_RETAINED",
       "limitations": [
         "Host ports only; no Maker/live DB/engine scheduling.",
-        "All missing phases and UNREVIEWED policy fields remain gate failures."
+        "All missing phases and UNREVIEWED policy fields remain gate failures.",
+        "Quota protected-shell flags bindable. Mandatory exhausted essential-read disconnect and reporting paths are distinct and not disabled/waived by those cases."
       ]
     },
     {
