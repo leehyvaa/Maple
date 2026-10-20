@@ -62,6 +62,25 @@ Git의 실제 add/add 충돌은 `domain_load_isolation_regression.py`·`league_b
 
 **다음 업데이트로 남긴 보고 구상:** player 생성 전 보고,12행 timeline, 예외 문자열에서 category/symbol 추출, 일부 native JSON/notice 경계의 WIP 단언과 정본의 정확한 동등성은 입증하지 않았다. 미연결 보고 체계를 새로 활성화하는 대신 이 미확인 범위를 명시한다. 비교·단언 매핑은 외부 `reviews/wip-runtime-report-canonical-audit.md`·`wip-tests3-assertion-map.md`, 우편 보존 검토는 `wip-mail-preservation-review.md`에 보관한다.
 
+### 3단계 완료 기록 — 2026-10-20
+
+병합 커밋은 `50c1c3d4695d62cd712f43abc42cca346e23f731`이며 부모는 후보 `1999b3884b3e157f7a5f26a52ff493683ee8e85b`와 WIP `2d77428a4e3a64abfa680ca894451b8cbb997748`다. live246은 조상으로 포함한다. WIP36경로 중 중복 진단7경로를 제외하고29경로를 유지했다. 이 중 비충돌26경로는 WIP Git blob과 동일하고 나머지3경로는 위 시험 정책 병합이다. `ui/AccountResetOverlayUI.ui`는 WIP 변경 목록에 없으며 후보1999의 blob 그대로다. CSV7개도 후보 내용을 유지했다.
+
+| 검증 | 실제 결과 | 한계 |
+|---|---|---|
+| 저장 충돌 시험3파일 | Domain10 + League12 + Repair4 = 26 PASS, skip0 | 두 정책 충돌은 위 판정대로 영역 readonly·희소 자동 확인으로 정리. standalone Repair의 역사적 a23 기본값은 현재 live246 근거로 사용하지 않음 |
+| 정본 보고·인증 경계 | producer3 + client2 = 5 PASS, skip0 | 호스트 포트 기반이며 실제 Oracle/Discord 수신 검증 아님 |
+| 우편 보존 | 기존 v1·미수령·영수증 왕복1 PASS | UI template/campaign 필드 시험1 ERROR: fixture의 `_OperatorCommandWaitLogic` 로드 누락으로 우편 처리 전 중단. 제품 실행 결과 미확인 |
+| 구조·카탈로그 | 구조 계약915 scripts / 13 payload owners / 40 screens / 108 contracts PASS. 정본205표/CSV213개 PASS | Maker 빌드와 구분 |
+| 여섯 완료 기준 호스트 게이트 | 33/33 PASS, 실제 Server RPC184개 | RPC184개는 호출점 목록 수이며184개를 Maker에서 실행했다는 의미가 아님 |
+| Maker·비용 | NOT_RUN | 신규→246 로드·저장·재로드→신규, Error0·핵심5흐름, 같은 시나리오 Get/Set 감소는4단계에서 확인 |
+
+six 게이트는 위 병합 SHA에서 14:00:54.762~14:08:58.588 UTC에 실제 실행했다. sourceSha256은 시작/종료 모두 `eb606de40d4435523a4158b93515e7b42c211217f9da5b58a8ef2e164f2619e8`로 같았다. C1 호스트 보존·C2 단회 경제 처리·C3 관측 장애4종·C4 실패 범위 제한은 호스트 PASS다. C1의 Maker rollback과 C5/C6이 없으므로 전체 상태는 `PENDING_RUNTIME_OR_UNEXECUTED`이며 배포 준비 완료가 아니다. 근거는 외부 `reviews/phase3-live246-six-final.json`, `wip-tests3-merge-final-evidence.json`, `merge50c1-canonical-report-evidence.json`, `merge50-mail-two-run2-evidence.json`, `wip-merge-preservation-final.json`이다.
+
+**다음 업데이트/미확인:** 우편 UI fixture 의존성 정합과 새 대상 선택 우편의 미연결 부분을 남긴다. WIP 원문 `manual_state_recovery_regression.py:328`의 EOF 빈 줄 때문에 전체 `git diff --check`에는 경고1건이 남았고 원본 보존·코드 동결에 따라 고치지 않았다. 앞선 실행 준비의 catalog 미등록/빈 state파일 누락은 테스트0개에서 중단된 도구 오류로 별도 보존했으며 PASS 수에 포함하지 않았다.
+
+현재 RootDesk는 mlua915개, 짝 codeblock853개로 부족62쌍이 후보1999와 동일하다. `.codeblock`을 손으로 생성하지 않았으며 Maker Refresh 후 등록·빌드는 아직 확인하지 않았다. 메인 파일·체크아웃·운영 DB·게시·push를 변경하지 않았다. 통합 결과 기록 뒤 최종 SHA로의 **사용자 체크아웃 완료를 기다리며**,4단계3시간 창은 아직 시작하지 않는다.
+
 ## 과거 진행 기록 — 위 최신 범위로 대체
 
 2026-10-20 19:03 진행률 보고 정정: 대화에서 반복한 "65%"는 이전 보고와 같은 분모·종료 기준으로 산정하지 않았으므로 철회한다. 아래 개별 PASS와 커밋 수는 배포 완료율이 아니다. 11:15 보고(`4ad7bb270`) 이후 RLS206쌍/전환 제거와 manifest 정합, P3 부분 writer 제외, 우편/초기화 로그인 오류 분리, 백업·확정 후 후처리 복구, 시장 주기 예산/90·180초 전환, 튜토리얼·리그 대표 저장/구버전 왕복 검증, 다수 UI 실제 응답 소비/종료 예외 수정을 진행했다. **전체 B3/C 최종 통과·clean feature/live4 통합·Maker 롤백/크레딧/런북 리허설은 여전히 미완료**다. 기존 범위 안에서도 개별 예외 검증을 반복 보강하며 통합 전환을 늦춘 점을 작업 관리 문제로 기록한다. 현재 수정 중인 연맹 응답, UI15, UI 보고 연결만 우선 마감하고, 다음 묶음 착수 전에 원래 필수 잔여 항목과 기존 실행 근거의 연결 부족을 구분해 고정한다. UI37은 읽기 조사만 했으며 제품/시험 변경은 없다. 새 권한이나 필수 게이트 면제를 뜻하지 않는다.
