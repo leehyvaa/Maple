@@ -4,7 +4,7 @@ script ChampionsCommandRecoveryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean HasPending(Entity owner)
 		local save=owner~=nil and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
-		return save~=nil and save._T.championsPendingWrite~=nil
+		return save~=nil and (save._T.championsPendingWrite~=nil or save._T.championsAcknowledgedRequest~=nil)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -27,9 +27,55 @@ script ChampionsCommandRecoveryLogic extends Logic
 		write.alive=function()return isvalid(owner) and not save.Closing and save._T.championsPendingWrite==record end
 		save._T.championsPendingWrite=record
 		local result=_ChampionsFrozenWriteStorageLogic:Submit(write)
-		if result.ok or result.conflict then save._T.championsPendingWrite=nil;return result end
+		if result.ok or result.conflict then
+			save._T.championsPendingWrite=nil
+			if result.ok then self:RetainAcknowledgedRequest(owner,record) end
+			return result
+		end
 		self:Queue(owner,record)
 		return {ok=false,code="WRITE_UNCONFIRMED",nativeCode=result.nativeCode,durable=true}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RetainAcknowledgedRequest(Entity owner, table record)
+		-- Native CAS ACK proves only this shared season command, not a separate personal reward.
+		local names={RequestRegisterChampionsRoster="RegisterSeason",RequestJoinChampionsQueue="JoinChampionsQueue",
+			RequestSubmitChampionsRound="SubmitChampionsRound",RequestLeaveChampionsQueue="LeaveChampionsQueue"}
+		local kinds={RequestRegisterChampionsRoster="REGISTER",RequestJoinChampionsQueue="JOIN",
+			RequestSubmitChampionsRound="SUBMIT",RequestLeaveChampionsQueue="LEAVE"}
+		local operation=names[record.requestOperation]
+		if operation==nil or kinds[record.requestOperation]~=record.kind or (record.requestId or "")=="" or #record.requestId>128 then return end
+		local save=isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
+		if save==nil or save.Closing then return end
+		save._T.championsAcknowledgedRequest={owner=owner,operation=operation,requestId=record.requestId,
+			requestOperation=record.requestOperation,code="CHAMPIONS_SHARED_CONFIRMED"}
+		self:FlushAcknowledgedRequest(owner,operation,record.requestId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FlushAcknowledgedRequest(Entity owner, string operation, string requestId)
+		-- Re-publish only retained metadata; no shared read, replay, roster or reward recomputation.
+		if operation~="RegisterSeason" and operation~="JoinChampionsQueue" and operation~="SubmitChampionsRound"
+			and operation~="LeaveChampionsQueue" then return false end
+		local save=isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
+		local proof=save~=nil and save._T.championsAcknowledgedRequest or nil
+		if proof==nil or save.Closing or proof.owner~=owner or proof.operation~=operation or proof.requestId~=requestId then return false end
+		local ran,published=pcall(function()
+			return _PersistenceResiliencePortLogic:PublishConfirmedRequest(owner,{operation=proof.operation,requestId=proof.requestId,
+				requestOperation=proof.requestOperation,ok=true,code=proof.code,version=0})
+		end)
+		if not ran or published~=true then
+			if not proof.reported then
+				proof.reported=true
+				pcall(function() _ResilienceReportLogic:Record(owner,{eventType="REQUEST_EXCEPTION",code="CHAMPIONS_PROOF_PENDING",
+					ruleId="PERSIST.REQUEST.EXCEPTION",requestKind="USER_MUTATION",requestOperation=proof.requestOperation,
+					requestId=proof.requestId,requestPhase="AFTER_COMMIT",action="RETAIN_SHARED_PROOF",
+					failureLocation="Champions/Application/ChampionsCommandRecoveryLogic.mlua:FlushAcknowledgedRequest"}) end)
+			end
+			return false
+		end
+		if save._T.championsAcknowledgedRequest==proof then save._T.championsAcknowledgedRequest=nil end
+		return true
 	end
 
 	@ExecSpace("ServerOnly")

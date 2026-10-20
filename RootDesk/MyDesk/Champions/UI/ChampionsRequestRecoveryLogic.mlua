@@ -30,7 +30,7 @@ script ChampionsRequestRecoveryLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean Begin(string operation, string id)
-		-- Freeze original command identity; metadata proves the whole shared operation.
+		-- Freeze original command identity; shared proof never claims a separate personal reward.
 		if self.Intent~=nil or self.Context==nil or self.ViewUnavailable then return false end
 		if self.ReadOwner~=nil then _UIRequestWaitLogic:Close(self.ReadOwner);self.ReadOwner=nil end
 		local season=self.Context.Season() or {}
@@ -83,7 +83,7 @@ script ChampionsRequestRecoveryLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Schedule(table owner)
-		-- One original metadata subscription followed by one pure season query after whole-operation proof.
+		-- One original metadata subscription followed by one pure season query after shared-command proof.
 		if self.Intent~=owner then return end
 		if owner.confirmed and not self:Current(owner) then self:Finish(owner);return end
 		if owner.confirmed and owner.readId~=nil then return end
@@ -165,6 +165,7 @@ script ChampionsRequestRecoveryLogic extends Logic
 		if owner==nil or event.RequestId~=owner.id or event.Operation~=owner.operation or event.QueryId~=owner.queryId or not event.Known then return end
 		if event.Ok then
 			if owner.confirmed then return end
+			-- CHAMPIONS_SHARED_CONFIRMED authorizes display observation only, without reward/command replay.
 			owner.confirmed=true;_UIRequestWaitLogic:CancelRead(owner.observer);self:Schedule(owner)
 		elseif not owner.confirmed then
 			local current=self:Current(owner)

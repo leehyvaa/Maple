@@ -25,6 +25,20 @@ script PersistenceResiliencePortLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean PublishConfirmedRequest(Entity owner, table proof)
+		-- The application supplies a native-acknowledged shared-phase proof, never a client claim.
+		local ports=self.ResilienceRecoveryPort
+		return ports~=nil and ports.confirmedRequest~=nil and ports.confirmedRequest(owner,proof)==true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FlushConfirmedRequest(Entity owner, string operation, string requestId)
+		-- A failed metadata publication may be retried in memory without replaying the business command.
+		local ports=self.ResilienceRecoveryPort
+		return ports~=nil and ports.flushConfirmedRequest~=nil and ports.flushConfirmedRequest(owner,operation,requestId)==true
+	end
+
+	@ExecSpace("ServerOnly")
 	method void TrackRequestUnit(Entity owner, table unit)
 		-- Preserve one request's committed/deferred unit evidence without exposing the coordinator object.
 		local ports=self.ResilienceRecoveryPort

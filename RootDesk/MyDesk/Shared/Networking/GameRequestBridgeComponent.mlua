@@ -340,7 +340,8 @@ script GameRequestBridgeComponent extends Component
 		local cache = self._T.observedResults
 		local key = candidate.operation .. ":" .. candidate.requestId
 		local previous = cache.values[key]
-		if previous ~= nil and previous.ok then return end
+		local upgrade=previous~=nil and previous.code=="CHAMPIONS_SHARED_CONFIRMED" and candidate.ok==true and candidate.code=="OK"
+		if previous ~= nil and previous.ok and not upgrade then return end
 		if previous ~= nil then
 			cache.bytes -= previous.bytes
 			cache.values[key] = nil
@@ -406,6 +407,7 @@ script GameRequestBridgeComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table FindObservedResult(string operation, string requestId)
 		-- Return a detached status proof; original version is historical and never a current snapshot version.
+		pcall(function() _PersistenceResiliencePortLogic:FlushConfirmedRequest(self.Entity,operation,requestId) end)
 		self:PruneObservedResults()
 		local row = self._T.observedResults.values[operation .. ":" .. requestId]
 		if row == nil then return {known=false,ok=false,code="UNKNOWN",version=0,sequence=0} end
