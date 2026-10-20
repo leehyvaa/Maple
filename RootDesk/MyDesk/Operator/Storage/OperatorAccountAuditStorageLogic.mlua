@@ -85,7 +85,8 @@ script OperatorAccountAuditStorageLogic extends Logic
 				nativeCode = code, resourceExhausted = code == 1000005, uncertain = true }
 		end
 		local written = self:ReadKey(profileCode, key)
-		if not written.ok or written.value ~= raw then return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", uncertain = true } end
+		if not written.ok or written.value ~= raw then return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", uncertain = true,
+			nativeCode = written.nativeCode, confirmationReadCode = written.nativeCode } end
 		log("DE-OPS AUDIT_APPEND key=" .. key .. " bytes=" .. tostring(#raw))
 		return { ok = true, code = "OK" }
 	end

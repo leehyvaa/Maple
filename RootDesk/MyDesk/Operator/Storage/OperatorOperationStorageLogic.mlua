@@ -117,6 +117,7 @@ script OperatorOperationStorageLogic extends Logic
 		if saved.ok then return { ok = true, code = "OK", raw = raw, data = record } end
 		if saved.conflict then return { ok = false, code = "STORAGE_CONFLICT", conflict = true } end
 		return { ok = false, code = saved.resourceExhausted and "AUDIT_UNAVAILABLE" or "OPERATION_OUTCOME_UNKNOWN",
+			nativeCode = tonumber(saved.nativeCode) or tonumber(saved.code) or -1,
 			uncertain = saved.retryable ~= true, resourceExhausted = saved.resourceExhausted == true }
 	end
 

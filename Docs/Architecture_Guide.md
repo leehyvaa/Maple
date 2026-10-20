@@ -1240,6 +1240,10 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 필수 RESET 인박스·job·receipt의 명시적 일시 읽기 실패는 `PreserveResetLoginFailure`가 같은 native owner의 activation과 hydrated 원문·세대를 메모리에 보관한다. 보호 홈에서는 경제 요청을 열지 않으며, 기존 sparse retry timer가 읽기 회복을 확인한 뒤 `FinishLoginHooks`로 미실행 RESET과 나머지 훅만 이어간다. 전체 bootstrap·run-lock 계산·완료한 지급을 다시 실행하지 않는다. OFF·Closing·다른 pending write·owner/component 교체·예상 밖 원문/세대 변화는 준비 상태 복귀를 막는다. `ApplyConfirmedWrite`가 frozen participant를 실제 설치·ACK 처리한 경우에만 해당 participant의 이전 witness를 대조해 갱신한다. 현재 값을 통째로 다시 캡처해 보호를 해제하지 않는다. inbox/job/receipt의 결정적 불일치와 원인 불명의 업무 예외는 원문·fence를 유지하고 경보를 남긴다. 승인된 초기화의 기존 실행·정산·kick 경계는 바꾸지 않는다.
 
+RESET의 개인 변경 영수증을 확인한 후 공유 정리·감사·job 상태 저장에서 일시 오류가 나면, `BuildCompletionProof`가 원 receipt 문자열과 operationId·actor/target·scopes·resetEpoch를 메모리에 고정한다. 기존 sparse timer의 `ResumeCompletion`은 현재 권한·원문·세대를 다시 대조하고 같은 job의 `Finish`만 실행한다. `Execute`/`ApplyAccount`와 완료된 로그인 훅은 반복하지 않는다. 시장·우편은 현재 문서를 읽어 native CAS로 정리하며, 감사 기록은 같은 payload와 키를 사용한다. 이미 있는 감사는 receipt·세대·범위가 일치해야 완료 증거가 된다. 다이아 공개 종료는 기존 publication API의 frozen bytes를 사용하여 UNKNOWN이면 조회만 하고, 확정된 quota 거부만 관측한 이전 body에 CAS한다. body가 확인되면 인덱스만 완료한다. 원시 native code 없는 실패, receipt/권한/세대 충돌, legacy 불완전 metadata는 자동 정리를 반복하지 않고 fence와 원문을 유지한다. 정상 경로 추가 Get/Set·계정 스키마 변경은 없고, 장애 후 재개 비용은 호출/바이트별로 별도 집계한다.
+
+서버 재시작으로 원 audit/publication bytes를 잃은 `EFFECT_COMMITTED_AUDIT_PENDING`/Diamond UNKNOWN은 저장된 일치 감사나 종료된 공개 body를 읽어 확인되는 후처리만 진행한다. 부재를 미전송으로 간주해 새 timestamp·version을 만들어 전송하지 않는다. 기존 receipt에 최초 전송 bytes가 없어 cold UNKNOWN의 모든 자동 완료를 보장하지 못하며, 증거 미확인은 보호 상태와 경보를 유지한다. 이는 새 durable schema를 추가하지 않은 현재 배포 경계다.
+
 bootstrap 예외 진단(2026-10-08): `PlayerDBManagerComponent.LogBootstrapException`은 실패 단계와 오류 타입을 남기고, 게시 환경의 원본 오류 문자열은 출력하지 않는다. Maker Play에서만 제어 문자를 정리한 오류 내용을 최대 512바이트로 남긴다. `AccountMigrationLogic`은 실패 도메인 키를 기록한 뒤 기존 예외를 다시 전달해 로드 실패·저장 차단을 유지한다. 진단 상태는 `_T`에만 두며 계정 저장 형식과 DB 쓰기는 추가하지 않는다.
 
 출정 조회는 `dispatchReadId`와 `dispatchReadScope`를 전송 전에 보관하고 응답 ID 및 `dispatchOverview` 범위가 모두 일치해야 적용한다. 재방문·종료 시 소유권을 비워 과거 응답을 무효화한다. 문맥 도움말은 화면 레지스트리가 늦게 준비되어도 재시도하며, 이미 연결한 컨텍스트에는 이벤트를 중복 연결하지 않는다.

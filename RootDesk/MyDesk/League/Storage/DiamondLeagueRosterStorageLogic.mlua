@@ -71,7 +71,7 @@ script DiamondLeagueRosterStorageLogic extends Logic
 			"DIAMOND_PUBLICATION_CONFIRM","GetAndWait",nil,1,"",1) end)
 		local ran,code,raw=pcall(function()return storage:GetAndWait(attempt.snapshot.snapshotId)end)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,ran and code or -1,raw or "") end)
-		if not ran or (code~=0 and code~=1000002) then return {ok=false,code="DIAMOND_CONFIRM_" .. tostring(ran and code or -1)} end
+		if not ran or (code~=0 and code~=1000002) then return {ok=false,code="DIAMOND_CONFIRM_" .. tostring(ran and code or -1),nativeCode=ran and code or -1} end
 		if code==1000002 or raw==nil then return {ok=false,code="DIAMOND_PUBLICATION_UNCONFIRMED"} end
 		if raw~=attempt.raw then
 			local parsed,current=pcall(function()return _HttpService:JSONDecode(raw)end)

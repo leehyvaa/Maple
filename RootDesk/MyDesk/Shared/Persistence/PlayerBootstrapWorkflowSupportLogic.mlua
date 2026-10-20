@@ -277,14 +277,22 @@ script PlayerBootstrapWorkflowSupportLogic extends Logic
 			snapshot[key]={target=target,raw=target.PayloadJson,generation=generations[key]}
 		end
 		local native=tonumber(detail.nativeCode) or -1
-		local transient=(detail.phase=="INBOX_READ" or detail.phase=="JOB_READ" or detail.phase=="RECEIPT_READ")
+		local transient=(detail.phase=="INBOX_READ" or detail.phase=="JOB_READ" or detail.phase=="RECEIPT_READ"
+			or (detail.phase=="COMMITTED_CLEANUP" and detail.completion~=nil and detail.retryable==true))
 			and (native==1000001 or native==1000004 or native==1000005 or native==1000006)
-		manager._T.pendingResetLogin={owner=owner,activation=activation,snapshot=snapshot,
+		local previous=manager._T.pendingResetLogin
+		local completion=detail.completion or (previous~=nil and previous.completion or nil)
+		manager._T.pendingResetLogin={owner=owner,activation=activation,snapshot=snapshot,completion=completion,
 			nativeCode=native,reason=detail.reason,phase=detail.phase,operationId=detail.operationId or "",retryable=transient}
 		manager._T.persistenceNativeCode=native
 		pcall(function() manager:CapturePersistenceFailure(detail.reason,"LOAD_FAILED","Operator/Application/OperatorAccountResetLogic.mlua:OnAccountLogin") end)
+		local failurePhase=detail.phase=="COMMITTED_CLEANUP" and detail.completion~=nil
+			and detail.completion.failure~=nil and detail.completion.failure.phase or detail.phase
+		local writing=failurePhase=="MARKET_CAS" or failurePhase=="MAIL_CAS" or failurePhase=="AUDIT_APPEND"
+			or failurePhase=="JOB_TRANSITION" or failurePhase=="DIAMOND_FROZEN"
 		pcall(function() _ResilienceReportLogic:Record(owner,{eventType=transient and "LOAD_FAILED" or "DOMAIN_ISOLATED",
-			code=detail.reason,causeCode=detail.code or "",confirmationReadCode=native,domain="PlayerCore",
+			code=detail.reason,causeCode=detail.code or "",confirmationReadCode=not writing and native or nil,
+			nativeWriteCode=writing and native or nil,domain="PlayerCore",
 			ruleId="OPERATOR.RESET.LOGIN_PROOF",requestKind="LOGIN_BOOTSTRAP",requestOperation="OPERATOR_ACCOUNT_RESET",
 			requestPhase=detail.phase,userVisible="FEATURE_UNAVAILABLE",severity="SEV1"}) end)
 	end
