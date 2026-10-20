@@ -105,6 +105,31 @@ class CoreDomainLoadIsolation(unittest.TestCase):
                     rewrite_manager:LoadAndBootstrap();core_assert_preserved(case_key,'not-json')
                 ''')
 
+    def test_each_core_present_invalid_native_value_never_becomes_a_new_account(self):
+        for key in CORE:
+            for value in ('', False, 123):
+                with self.subTest(domain=key, value_type=type(value).__name__):
+                    self.lua.globals().case_key = key
+                    self.lua.globals().case_value = value
+                    self.lua.execute('''
+                        core_reset();rewrite_durable[case_key]=case_value
+                        -- Return present false/empty values exactly as the native page, rather than
+                        -- letting the older fixture's truthiness check omit the damaged key.
+                        rewrite_storages['rewrite-profile'].BatchGetAndWait=function(_,keys)
+                            rewrite_reads=rewrite_reads+1
+                            local items={}
+                            for _,key in ipairs(keys)do
+                                if rewrite_durable[key]~=nil then
+                                    table.insert(items,{KeyInfo={Key=key,Version='stored-version'},Value=rewrite_durable[key]})
+                                end
+                            end
+                            return 0,{IsLastPage=true,GetCurrentPageDatas=function()return items end}
+                        end
+                        rewrite_manager:LoadAndBootstrap()
+                        core_assert_preserved(case_key,case_value)
+                        assert(rewrite_manager._T.bootstrapAccountKind=='RETURNING')
+                    ''')
+
     def test_unknown_core_bundle_never_loads_shadow_resources(self):
         self.lua.execute('''
             core_reset();rewrite_durable.PlayerCore='{"storageCodec":"FUTURE","schemaVersion":999}'

@@ -15,9 +15,14 @@
       "classification": "T **가능성**, 원인 미확정. 플랫폼 값 지연인지 구성/생명주기 오류인지 증거 없음.",
       "policy": "소유 엔티티가 유효한 동안 메모리 기반 짧은 readiness 재확인; 부재 지속은 계정 읽기 불가로 보고. 엔티티 소멸이면 작업 중단.",
       "preservationRisk": "세션 ProfileCode를 임의 생성하거나 UserId와 무조건 대체하지 않는다. 새 계정 판정·저장 금지. 추가 DB 조회 불필요.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/tests/storage/bootstrap_load_retry_regression.py",
+        "kind": "EXECUTABLE_INLINE_FAULT_FIXTURE",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
-        "LOAD_ROW_01"
+        "LOAD_ROW_01",
+        "LOAD_ROW_01_EVIDENCE_01"
       ]
     },
     {
@@ -29,7 +34,11 @@
       "classification": "K 유지. 단 준비 지연과 결정적 검증 거부를 구분해야 함.",
       "policy": "정본 typed/교차 참조를 배포 전에 검증하고 런타임에는 실패한 기능만 unavailable로 분리한다. 저장 필수 계약과 전체 배포 준비를 구분하며 RLS·last-good 전환은 사용하지 않는다.",
       "preservationRisk": "카탈로그 오류를 빈 계정이나 신규 계정으로 해석하지 않는다. 경제 계산을 임의 기본값이나 과거 상세 정의로 대체하지 않는다.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/tests/resilience/catalog_feature_availability_regression.py",
+        "kind": "EXECUTABLE_INLINE_FAULT_FIXTURE",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
         "LOAD_ROW_02"
       ]
@@ -43,9 +52,18 @@
       "classification": "T와 영구 오류/잘못된 인자·타이머 장애를 분리. 모든 `<n>`이 T는 아님.",
       "policy": "알려진 일시 읽기 오류만 재확인. 1000005는 즉시 같은 주기로 반복하지 말고 크레딧 회복 주기로 미룬다. 필수 계정 데이터가 끝내 읽히지 않을 때만 제한 접속.",
       "preservationRisk": "읽기 오류 ≠ 빈 계정. 전체 읽기 실패를 영역의 빈 데이터로 치환 금지. 쓰기 미확정의 재전송 정책을 이 경로에 섞지 않는다.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/tests/storage/bootstrap_load_retry_regression.py",
+        "kind": "EXECUTABLE_INLINE_FAULT_FIXTURE",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
-        "LOAD_ROW_03"
+        "LOAD_ROW_03",
+        "LOAD_ROW_03_EVIDENCE_01",
+        "LOAD_ROW_03_EVIDENCE_02",
+        "LOAD_ROW_03_EVIDENCE_03",
+        "LOAD_ROW_03_EVIDENCE_04",
+        "LOAD_ROW_03_EVIDENCE_05"
       ]
     },
     {
@@ -71,9 +89,14 @@
       "classification": "T/쓰기 결과 불명/소유 엔티티 소멸을 분리.",
       "policy": "최초 payload·물리 key·거래 ID·사본 ID를 동결해 확인/roll-forward. owner 소멸이면 해당 세션 작업 중단. 재로드 결과로 실제 커밋 여부를 정산.",
       "preservationRisk": "“재로드=재시도”만으로 안전하지 않다. 신규 GUID, 첫 지급, 사본, 마이그레이션을 다시 계산하면 중복·identity 변경 위험. 결과 불명에서 무조건 이전 메모리로 롤백 금지.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/tests/resilience/bootstrap_write_recovery_regression.py",
+        "kind": "EXECUTABLE_INLINE_FAULT_FIXTURE",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
-        "LOAD_ROW_05"
+        "LOAD_ROW_05",
+        "LOAD_ROW_05_EVIDENCE_01"
       ]
     },
     {
@@ -111,11 +134,23 @@
         "description": "GLOBALMAIL:227–234는 state 실패 또는 stale에 throw → HOOK:38–41 false → PDB:451–452 LOGIN_HOOK_FAILED."
       },
       "classification": "T/K/A/E 가능: stale/읽기 실패뿐 아니라 공유 문서 검증 실패도 전달될 수 있음.",
-      "policy": "GeneralMail claim/변경을 격리하고 나머지 로그인 허용. 전역 캠페인 최신 상태와 개인 claimed/receipt를 함께 확인한 뒤 해당 메일 기능 자동 해제.",
+      "policy": "공유 캠페인 조회 실패는 로그인과 독립 개인 우편을 유지하되 캠페인 배송·수령은 fresh 공유 상태와 개인 claimed/receipt 확인 전 보류한다. 기존 서버 주기에서 정상 상태가 확인되면 같은 접속에서 정산하며 원문·영수증을 보존한다.",
       "preservationRisk": "stale last-good만으로 폐기된 캠페인을 지급하면 안 된다. “읽을 수 있음”과 “지급 가능한 최신 상태” 분리; 전역 메일을 신규/빈 캠페인으로 저장 금지.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/tests/economy/campaign_revoke_regression.py",
+        "kind": "EXECUTABLE_INLINE_FAULT_FIXTURE",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
-        "LOAD_ROW_08"
+        "LOAD_ROW_08",
+        "LOAD_ROW_08_EVIDENCE_01",
+        "LOAD_ROW_08_EVIDENCE_02",
+        "LOAD_ROW_08_EVIDENCE_03",
+        "LOAD_ROW_08_EVIDENCE_04",
+        "LOAD_ROW_08_EVIDENCE_05",
+        "LOAD_ROW_08_EVIDENCE_06",
+        "LOAD_ROW_08_EVIDENCE_07",
+        "LOAD_ROW_08_EVIDENCE_08"
       ]
     },
     {
@@ -141,9 +176,15 @@
       "classification": "K(코드 회귀) 유지.",
       "policy": "budget 초과는 경보/측정 사건으로 전환; 이미 성공한 계정 로드를 되돌리지 않는다. 초과를 유발하는 반복/추가 쓰기 경로를 차단.",
       "preservationRisk": "비용 gate 해제와 중복 지급 gate 해제는 다르다. 성공 ACK와 receipt는 보존; 단순히 count를 초기화해 숨기지 않는다.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/tests/storage/bootstrap_load_retry_regression.py",
+        "kind": "EXECUTABLE_INLINE_FAULT_FIXTURE",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
-        "LOAD_ROW_10"
+        "LOAD_ROW_10",
+        "LOAD_ROW_10_EVIDENCE_01",
+        "LOAD_ROW_10_EVIDENCE_02"
       ]
     },
     {
@@ -197,9 +238,15 @@
       "classification": "E 유지(저장 값이 잘못됨); native 타입 계약 이상은 별도 진단.",
       "policy": "영역 opaque raw 보존, writer 차단, 검증된 독립 기능만 활성화. null/empty를 신규 기본값으로 치환 금지.",
       "preservationRisk": "현재 ValidateLoadedPayloads는 첫 오류만 반환한다. 복수 손상 입력에 대한 재현 필요. 물리 bundle의 원문과 legacy shadow authority를 그대로 유지.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/tests/storage/core_domain_load_isolation_regression.py",
+        "kind": "EXECUTABLE_INLINE_FAULT_FIXTURE",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
-        "LOAD_ROW_14"
+        "LOAD_ROW_14",
+        "LOAD_ROW_14_EVIDENCE_01",
+        "LOAD_ROW_14_EVIDENCE_02"
       ]
     },
     {
@@ -211,9 +258,15 @@
       "classification": "D 유지. 다만 구버전에 실제 없던 신규 영역이면 A(명시적 migration 필요).",
       "policy": "기존 버전이 증명된 경우에만 additive migration. 그 외 missing domain은 unknown으로 격리하고 계정 진행을 독립 경로로 제한.",
       "preservationRisk": "“없음=0개/미수령” 금지. schema/마이그레이션 증거 없이 인벤토리·영수증 생성 금지. 신규·복귀 판정 경계 회귀 필수.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/tests/storage/core_domain_load_isolation_regression.py",
+        "kind": "EXECUTABLE_INLINE_FAULT_FIXTURE",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
-        "LOAD_ROW_15"
+        "LOAD_ROW_15",
+        "LOAD_ROW_15_EVIDENCE_01",
+        "LOAD_ROW_15_EVIDENCE_02"
       ]
     },
     {
@@ -225,7 +278,11 @@
       "classification": "D 유지, 이전 owner 식별/주소 전환 이슈도 포함.",
       "policy": "legacy 원문을 authoritative 후보로 보존하고 읽을 수 있는 부분만 열람; 안정 owner로의 부분 복사·신규 계정 생성은 금지. 명확한 source와 완전성 확인 후 이관.",
       "preservationRisk": "다른 owner keyset을 합쳐 빈 구간을 채우면 안 된다. 두 주소에 존재하는 데이터의 최신성/receipt 정산을 별도로 증명해야 함.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/tests/storage/bootstrap_load_retry_regression.py",
+        "kind": "EXECUTABLE_INLINE_FAULT_FIXTURE",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
         "LOAD_ROW_16"
       ]
@@ -239,9 +296,14 @@
       "classification": "E 중심이나 FORMAT/필드/멤버 수는 A 또는 D/K도 가능.",
       "policy": "Core+Resources 물리 bundle 전체 보존·쓰기 차단. 검증되지 않은 wallet/identity 없이 경제 진행 금지, 독립 데이터 열람/무보상 기능은 제공. 알려진 출시 wrapper는 명시 reader로 지원.",
       "preservationRisk": "오래된 Resources shadow key로 fallback 금지(:39). 두 영역이 한 물리 key이므로 field 분리 전에 sibling 원문 보존을 증명해야 한다.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/tests/storage/core_domain_load_isolation_regression.py",
+        "kind": "EXECUTABLE_INLINE_FAULT_FIXTURE",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
-        "LOAD_ROW_17"
+        "LOAD_ROW_17",
+        "LOAD_ROW_17_EVIDENCE_01"
       ]
     },
     {
@@ -253,9 +315,14 @@
       "classification": "E뿐 아니라 A/C/D/K 혼합 가능.",
       "policy": "현재 그룹/경제 종속성 barrier 유지, 원인별 재로드·해제 추가. 그룹의 정상 member만 쓰려면 원문 보존 serializer 검증 선행.",
       "preservationRisk": "shadow legacy key를 재활성화하면 이전 수령 상태로 되돌아갈 위험. REC 전체 재해독을 고치지 않으면 로그인 쓰기에서 terminal 가능.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/tests/storage/domain_load_isolation_regression.py",
+        "kind": "EXECUTABLE_INLINE_FAULT_FIXTURE",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
-        "LOAD_ROW_18"
+        "LOAD_ROW_18",
+        "LOAD_ROW_18_EVIDENCE_01"
       ]
     },
     {
@@ -281,9 +348,15 @@
       "classification": "E뿐 아니라 CODEC_EXCEPTION은 K(코드/카탈로그 호출 예외)도 가능.",
       "policy": "raw를 opaque로 보존하고 smallest safe domain/physical closure 차단. 오류 context/ruleId를 보존해 parser 손상과 구현 예외를 구분.",
       "preservationRisk": "예외를 모두 “깨진 데이터”로 분류하면 정상 유저를 불필요 격리. decoder 실패에서 빈 logical JSON 저장 금지.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/tests/storage/core_domain_load_isolation_regression.py",
+        "kind": "EXECUTABLE_INLINE_FAULT_FIXTURE",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
-        "LOAD_ROW_20"
+        "LOAD_ROW_20",
+        "LOAD_ROW_20_EVIDENCE_01",
+        "LOAD_ROW_20_EVIDENCE_02"
       ]
     },
     {
@@ -295,9 +368,15 @@
       "classification": "A만 아님: 잘못된 domain codec/invalid type은 E/K 가능.",
       "policy": "확인된 출시/reader-first 버전만 해독, unknown version은 raw 그대로 보존·write 차단. 변경 없는 known raw의 읽기와 semantic schema 검증을 분리.",
       "preservationRisk": "future schema 번호를 현재 버전으로 낮추는 “관대한 읽기” 금지. a23a64a6가 새 wire를 읽지 못하면 writer는 off 유지.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/tests/storage/core_domain_load_isolation_regression.py",
+        "kind": "EXECUTABLE_INLINE_FAULT_FIXTURE",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
-        "LOAD_ROW_21"
+        "LOAD_ROW_21",
+        "LOAD_ROW_21_EVIDENCE_01",
+        "LOAD_ROW_21_EVIDENCE_02"
       ]
     },
     {
@@ -382,9 +461,15 @@
       "classification": "A 유지하되 모든 이전 schema가 바로 실패하는 것은 아님(기존 migrator 존재).",
       "policy": "버전별 reader/migrator와 catalog schema 전환을 묶는다. 새 enforcement는 shadow 가능하나 기존 경제 안전 guard는 유지. unknown/future는 writer 차단.",
       "preservationRisk": "CSV schemaVersion만 올리면 구·신 reader 양쪽이 거부할 수 있음. “shadow에서 schema mismatch도 저장 허용”은 금지.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/tests/storage/core_domain_load_isolation_regression.py",
+        "kind": "EXECUTABLE_INLINE_FAULT_FIXTURE",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
-        "LOAD_ROW_27"
+        "LOAD_ROW_27",
+        "LOAD_ROW_27_EVIDENCE_01",
+        "LOAD_ROW_27_EVIDENCE_02"
       ]
     },
     {
@@ -466,9 +551,14 @@
       "classification": "future/known historical mismatch A; missing/invalid type은 D/E/B도 가능.",
       "policy": "wallet을 추정하지 않는 Resources 격리, 지원되는 과거 schema만 migration. 안전한 비경제 읽기는 별도 projection으로 제공.",
       "preservationRisk": "원표 “격리 유지(core라 T 유지)”는 서로 모순. 현재는 terminal이고 목표는 unavailable 기능으로 전환. schema 누락을 임의 현재 버전으로 채우지 않는다.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/fixtures/resilience/resource_load_faults.json",
+        "kind": "SYNTHETIC_RESOURCE_LEAF_MUTATIONS",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
-        "LOAD_ROW_33"
+        "LOAD_ROW_33",
+        "LOAD_ROW_33_EVIDENCE_01"
       ]
     },
     {
@@ -480,9 +570,14 @@
       "classification": "future=A, 타입/잘못된 header=B/E. header 없는 알려진 table는 현재도 허용.",
       "policy": "유효한 legacy table의 header 추가만 허용; unknown map/future는 해당 경제 기능과 receipt 의존 작업 보류. 도메인 전체 재저장 시 raw subtree를 보존할 수 있는지 별도 증명.",
       "preservationRisk": "appliedOps/financialOps를 기본 map으로 바꾸면 중복 지급·환불. unknown entries를 canonical serializer가 떨어뜨리지 않도록 검증.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/fixtures/resilience/resource_load_faults.json",
+        "kind": "SYNTHETIC_RESOURCE_LEAF_MUTATIONS",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
-        "LOAD_ROW_34"
+        "LOAD_ROW_34",
+        "LOAD_ROW_34_EVIDENCE_01"
       ]
     },
     {
@@ -494,9 +589,16 @@
       "classification": "A/B/E 혼합, **모두 비경제라는 분류 오류**.",
       "policy": "audio/display만 명시 기본값 수리+원본 사본. tutorial UI 단계와 reward receipt 분리; dungeon unlock·mutation difficulty는 보상/진입 의존 기능만 차단. known old maps는 무손실 reader.",
       "preservationRisk": "tutorial rewardGranted 초기화는 재지급 위험. dungeonProgress 기본화는 콘텐츠 접근 손실, mutation 기본화는 보상/난도 변경. 미래 audio/display 원문을 현재 schema로 낮추지 않는다.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/fixtures/resilience/resource_load_faults.json",
+        "kind": "SYNTHETIC_RESOURCE_LEAF_MUTATIONS",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
-        "LOAD_ROW_35"
+        "LOAD_ROW_35",
+        "LOAD_ROW_35_EVIDENCE_01",
+        "LOAD_ROW_35_EVIDENCE_02",
+        "LOAD_ROW_35_EVIDENCE_03"
       ]
     },
     {
@@ -508,9 +610,14 @@
       "classification": "B(불변식) 유지. known valid 과거 값에는 이미 별도 결정적 migration이 존재.",
       "policy": "invalid source/destination 값은 지갑 기능 격리 및 증거 기반 운영 수리. 기존 검증된 1:1 이동 규칙은 source/destination과 receipt 보존 검증을 붙여 유지.",
       "preservationRisk": "자동 금액 clamp, 음수→0, paid/free 합산 추정 금지. 실패한 migration에서 일부만 변형한 메모리를 저장하면 안 됨.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/fixtures/resilience/resource_load_faults.json",
+        "kind": "SYNTHETIC_RESOURCE_LEAF_MUTATIONS",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
-        "LOAD_ROW_36"
+        "LOAD_ROW_36",
+        "LOAD_ROW_36_EVIDENCE_01"
       ]
     },
     {
@@ -522,7 +629,11 @@
       "classification": "K 유지. missing data(ENT:10–11)는 별도 원인.",
       "policy": "정본 카탈로그 typed readiness와 원인 code 전파; 관련 wallet/entitlement 동작만 unavailable. 정상 저장값을 재해석/삭제하지 않으며 과거 경제 정의 fallback은 사용하지 않는다.",
       "preservationRisk": "catalog 기본 wallet로 기존 wallet을 대체하면 안 된다. 현재 또는 과거 가격/보상/권한으로 기존 금액을 재평가하지 않는다.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/fixtures/resilience/resource_load_faults.json",
+        "kind": "SYNTHETIC_RESOURCE_LEAF_MUTATIONS",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
         "LOAD_ROW_37"
       ]
@@ -536,7 +647,11 @@
       "classification": "음수/비정수는 B; cap/interval mismatch는 K/A.",
       "policy": "amount/current는 추정 수리 금지. catalog 소유 cap/interval은 검증된 정책 migration으로만 갱신하며 current overflow 보존(RMS:114–121). 손상 통화와 사용하는 기능만 보류.",
       "preservationRisk": "전체 지갑이 같은 physical bundle이면 독립 쓰기에도 원문 병합 검증 필요. energy=0/full로 치환하면 비용·기존 보유량 변경.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/fixtures/resilience/resource_load_faults.json",
+        "kind": "SYNTHETIC_RESOURCE_LEAF_MUTATIONS",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
         "LOAD_ROW_38"
       ]
@@ -550,7 +665,11 @@
       "classification": "B/D/A 가능(잘못된 값·공유 문서 불일치·과거 형식).",
       "policy": "해당 market operation과 gold/환불/재입찰을 묶어 보류. account financialOps와 shared listing/bid journal 증거로 정산 후 자동 해제; 독립 컨텐츠만 허용.",
       "preservationRisk": "fingerprint를 현재 값으로 다시 만들거나 receipt를 버려 “통과”시키면 안 된다. debit 완료 여부를 모르는데 환불/재차감 금지. a23a64a6의 status/receipt 의미 유지.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/fixtures/resilience/resource_load_faults.json",
+        "kind": "SYNTHETIC_RESOURCE_LEAF_MUTATIONS",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
         "LOAD_ROW_39"
       ]
@@ -564,7 +683,11 @@
       "classification": "A 유지, B도 포함. **단순 비경제 헤더 아님**.",
       "policy": "누락된 과거 헤더만 명시적 버전 증거로 보충. 미래 헤더·월정액·claims 손상은 해당 권리/지급 기능 격리.",
       "preservationRisk": "COM:9~20에서 `lastDailyGrantDay`가 매일 크리스탈 중복 지급을 막고 :32~44에서 만료 시각이 구매권을 결정. 0/-1/default 추정 및 미래 schema를 1로 낮추기 금지.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/fixtures/resilience/resource_load_faults.json",
+        "kind": "SYNTHETIC_RESOURCE_LEAF_MUTATIONS",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
         "LOAD_ROW_40"
       ]
@@ -578,9 +701,14 @@
       "classification": "B/A 혼합. **전부 비경제라는 분류 취소**.",
       "policy": "순수 화면 필드만 읽기 projection으로 fallback. tutorial ACK 세대·지급 표식, 보존된 pity는 원문 유지하며 그 기능 격리. appearance의 소유권/선택 범위를 확인한 뒤 표시 값만 한정.",
       "preservationRisk": "현재 `TutorialProgressSupportLogic:15~20`은 지급을 제거하고 ACK만 기록한다. 그러나 과거 지급 계약/롤백이 안전한지는 별도 검증 필요. pity는 현 코드의 소비 참조를 못 찾았고 보존 필드만 확인: 0으로 초기화할 근거 없음. presentation repair는 음량/화면 전용이라 그대로 확대하면 안 됨.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/fixtures/resilience/resource_load_faults.json",
+        "kind": "SYNTHETIC_RESOURCE_LEAF_MUTATIONS",
+        "scope": "Authored host loader/validator/guard; native storage, timers and unrelated gameplay are explicit ports. No Maker or published evidence."
+      },
       "caseIds": [
-        "LOAD_ROW_41"
+        "LOAD_ROW_41",
+        "LOAD_ROW_41_EVIDENCE_01"
       ]
     },
     {
@@ -914,10 +1042,37 @@
       "classification": "B 유지. maxEntries≥1 정수만 검사, entries는 nil 여부만 검사.",
       "policy": "손상된 history entry/참조만 비활성. history count policy는 읽기와 미래 추가쓰기 분리.",
       "preservationRisk": "현재 검사에서 entries가 table이라는 보장도 없음. '모든 entries 불변식 검사'로 설명하면 안 됨. 정산 receipt/참조와 독립하지 않은 레코드를 삭제해도 되는지 별도 확인.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/fixtures/resilience/optional_domain_load_faults.json",
+        "kind": "SYNTHETIC_OPTIONAL_DOMAIN_LEAF_MUTATIONS",
+        "scope": "No product changes. Domain/key preservation only; per-item partial writer and RLS excluded. Actual authored optional validators and loader/coordinator run.",
+        "syntheticCaseIds": [
+          "history_max_zero",
+          "history_max_negative",
+          "history_max_fraction",
+          "history_max_text",
+          "history_max_missing",
+          "history_entries_missing"
+        ],
+        "limitations": [
+          "Existing authored rejecting branches only; not an exhaustive proof of all possible values.",
+          "Other domains use documented rollback fixture ports; native IO and timers are in memory.",
+          "Maker and whole a23 rollback of each injected input were not run.",
+          "RunHistory entries is only checked for presence; an existing string value passes. No fabricated strict rejection or new enforced rule."
+        ]
+      },
       "caseIds": [
-        "LOAD_ROW_65"
-      ]
+        "LOAD_ROW_65",
+        "LOAD_ROW_65_EVIDENCE_01"
+      ],
+      "currentSourceEvidence": [
+        {
+          "file": "RootDesk/MyDesk/Replay/State/RunHistoryComponent.mlua",
+          "method": "ValidatePayload",
+          "line": 42
+        }
+      ],
+      "currentReleasePolicy": "Preserve and isolate whole RunHistory plus receipt-dependent ActiveRun/PendingJobs."
     },
     {
       "row": 66,
@@ -928,10 +1083,41 @@
       "classification": "B/A 유지. **resetAtUtcMs 누락 자체는 거부 안 함**.",
       "policy": "present invalid timestamp/header만 분류. claimed/clock 모순은 주기별 지급·리셋 차단; 기존 정상 진행/열람 유지.",
       "preservationRisk": "Lua table에서 nil 필드는 `pairs(timestamps)`에 안 나타나고 :26~29가 0 보충. 실제 host `{schemaVersion=1}` 통과/reset0, string bad 거부 확인. 무조건 reset 현재시각/0은 보상 재수령 위험.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/fixtures/resilience/optional_domain_load_faults.json",
+        "kind": "SYNTHETIC_OPTIONAL_DOMAIN_LEAF_MUTATIONS",
+        "scope": "No product changes. Domain/key preservation only; per-item partial writer and RLS excluded. Actual authored optional validators and loader/coordinator run.",
+        "syntheticCaseIds": [
+          "questprogress_root_clock_text",
+          "questprogress_day_negative",
+          "questprogress_week_fraction",
+          "questprogress_cycle_header",
+          "questprogress_claims_type",
+          "achievementprogress_root_clock_text",
+          "achievementprogress_day_negative",
+          "achievementprogress_week_fraction",
+          "achievementprogress_cycle_header",
+          "achievementprogress_claims_type"
+        ],
+        "limitations": [
+          "Existing authored rejecting branches only; not an exhaustive proof of all possible values.",
+          "Other domains use documented rollback fixture ports; native IO and timers are in memory.",
+          "Maker and whole a23 rollback of each injected input were not run.",
+          "Absent legacy objective clocks are accepted with in-memory zero defaults and no durable write; only present invalid clocks are classified as failures."
+        ]
+      },
       "caseIds": [
-        "LOAD_ROW_66"
-      ]
+        "LOAD_ROW_66",
+        "LOAD_ROW_66_EVIDENCE_01"
+      ],
+      "currentSourceEvidence": [
+        {
+          "file": "RootDesk/MyDesk/Objectives/Policy/ObjectiveProgressPayloadPolicyLogic.mlua",
+          "method": "Normalize",
+          "line": 5
+        }
+      ],
+      "currentReleasePolicy": "Preserve and isolate objective physical group plus dependent run settlement; never reset invalid clocks to regrant."
     },
     {
       "row": 67,
@@ -942,10 +1128,38 @@
       "classification": "B 유지.",
       "policy": "고유 fact만 독립 처리하되 **동일 factId의 모든 충돌 후보**를 보류; receipt 키가 불명확하면 관련 객관식 진행/지급도 보류.",
       "preservationRisk": "단순 `filter`/하나 선택/중복 삭제로는 정확히 한 번 반영을 증명 못 함. :54~58 receipt 자체도 검증하므로 'fact만 거르면 영수증 안전' 보장 아님.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/fixtures/resilience/optional_domain_load_faults.json",
+        "kind": "SYNTHETIC_OPTIONAL_DOMAIN_LEAF_MUTATIONS",
+        "scope": "No product changes. Domain/key preservation only; per-item partial writer and RLS excluded. Actual authored optional validators and loader/coordinator run.",
+        "syntheticCaseIds": [
+          "outbox_duplicate",
+          "outbox_sparse",
+          "outbox_wrong_key",
+          "outbox_reserved",
+          "outbox_fact_type",
+          "outbox_future_header",
+          "outbox_receipt_negative",
+          "outbox_receipt_fraction",
+          "outbox_receipt_text"
+        ],
+        "limitations": [
+          "Existing authored rejecting branches only; not an exhaustive proof of all possible values.",
+          "Other domains use documented rollback fixture ports; native IO and timers are in memory.",
+          "Maker and whole a23 rollback of each injected input were not run."
+        ]
+      },
       "caseIds": [
         "LOAD_ROW_67"
-      ]
+      ],
+      "currentSourceEvidence": [
+        {
+          "file": "RootDesk/MyDesk/Objectives/State/PlayerGameplayFactOutboxComponent.mlua",
+          "method": "NormalizeData",
+          "line": 29
+        }
+      ],
+      "currentReleasePolicy": "Preserve all colliding/sparse facts and receipts; block the objective group and staging instead of choosing one duplicate."
     },
     {
       "row": 68,
@@ -956,10 +1170,37 @@
       "classification": "B 유지, future collection header A.",
       "policy": "mailId 충돌군과 그 ID의 delivered/claimed ledger를 같이 격리. 독립 메일은 계속 열람/수령 가능하도록 안전한 projection+동일 원문 병합 writer.",
       "preservationRisk": "claimed/read/revoked가 경제 지급과 연결. 중복 하나 선택/claimed=false 보충 금지. 공유 우편 전달 재시도를 수령 미처리로 오인하지 않게 해야 함.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/fixtures/resilience/optional_domain_load_faults.json",
+        "kind": "SYNTHETIC_OPTIONAL_DOMAIN_LEAF_MUTATIONS",
+        "scope": "No product changes. Domain/key preservation only; per-item partial writer and RLS excluded. Actual authored optional validators and loader/coordinator run.",
+        "syntheticCaseIds": [
+          "mail_duplicate",
+          "mail_mail_type",
+          "mail_claimed_type",
+          "mail_timestamp",
+          "mail_future_header",
+          "mail_claim_receipt",
+          "mail_delivery_receipt",
+          "mail_collection_type"
+        ],
+        "limitations": [
+          "Existing authored rejecting branches only; not an exhaustive proof of all possible values.",
+          "Other domains use documented rollback fixture ports; native IO and timers are in memory.",
+          "Maker and whole a23 rollback of each injected input were not run."
+        ]
+      },
       "caseIds": [
         "LOAD_ROW_68"
-      ]
+      ],
+      "currentSourceEvidence": [
+        {
+          "file": "RootDesk/MyDesk/Mail/State/PlayerGeneralMailComponent.mlua",
+          "method": "ValidateStoredData",
+          "line": 29
+        }
+      ],
+      "currentReleasePolicy": "Preserve whole mail domain and delivery/claim ledgers; block ingestion and claims."
     },
     {
       "row": 69,
@@ -970,10 +1211,54 @@
       "classification": "B/C/D/A 혼합.",
       "policy": "chest/pendingSettlement/ticket/season 하위 단위로 분류하되 상호 영수증 의존은 함께 잠금. size 초과라도 원문 보존 읽기, 새 생성만 제한.",
       "preservationRisk": "'보상 상자 3개 초과'가 아니라 **한 chest의 slots 최대 3** 조건. 보상/수령·seasonOutbox 삭제/정규화로 0 만들지 않음.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/fixtures/resilience/optional_domain_load_faults.json",
+        "kind": "SYNTHETIC_OPTIONAL_DOMAIN_LEAF_MUTATIONS",
+        "scope": "No product changes. Domain/key preservation only; per-item partial writer and RLS excluded. Actual authored optional validators and loader/coordinator run.",
+        "syntheticCaseIds": [
+          "league_chest_slots_over_three",
+          "league_chest_slots_empty",
+          "league_chest_amount_zero",
+          "league_chest_slot_mismatch",
+          "league_chest_picked_outside",
+          "league_chest_grant_missing",
+          "league_chest_picked_clock",
+          "league_ticket_negative",
+          "league_ticket_cycle_type",
+          "league_pending_flag",
+          "league_member_type",
+          "league_member_limit",
+          "league_reward_outbox_type",
+          "league_season_tier_missing",
+          "league_season_teams_type"
+        ],
+        "limitations": [
+          "Existing authored rejecting branches only; not an exhaustive proof of all possible values.",
+          "Other domains use documented rollback fixture ports; native IO and timers are in memory.",
+          "Maker and whole a23 rollback of each injected input were not run."
+        ]
+      },
       "caseIds": [
         "LOAD_ROW_69"
-      ]
+      ],
+      "currentSourceEvidence": [
+        {
+          "file": "RootDesk/MyDesk/League/State/PlayerLeagueComponent.mlua",
+          "method": "ValidateStoredRewardChest",
+          "line": 44
+        },
+        {
+          "file": "RootDesk/MyDesk/League/State/PlayerLeagueComponent.mlua",
+          "method": "ValidateStoredRecord",
+          "line": 63
+        },
+        {
+          "file": "RootDesk/MyDesk/League/State/PlayerLeagueComponent.mlua",
+          "method": "ValidatePayload",
+          "line": 160
+        }
+      ],
+      "currentReleasePolicy": "Preserve League chest, tickets, members and season as one domain; block chest and dependent run settlement."
     },
     {
       "row": 70,
