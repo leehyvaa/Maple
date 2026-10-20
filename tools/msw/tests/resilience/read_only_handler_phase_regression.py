@@ -43,13 +43,14 @@ class ReadOnlyHandlerPhases(unittest.TestCase):
             _LeagueApplicationLogic=setmetatable({},{__index=forbidden})
             _ExplorationSettlementServiceLogic=setmetatable({},{__index=forbidden})
             _ResiliencePolicyLogic.IsEnabled=function()return read_flag end
-            components={};state={};calls=0;queueCalls=0;results={};auth='OK';blocked=false
+            components={};state={};calls=0;queueCalls=0;results={};auth='OK';blocked=false;kicks=0
             owner={Id='entity',PlayerComponent={UserId='owner',ProfileCode='profile'}}
             bridge={Entity=owner,_T={},ValidateCaller=function(_,user,id,readOnly)
                 assert(user=='owner' and id=='read-id' and readOnly==true);return auth end}
             components['script.GameRequestBridgeComponent']=bridge
             owner.GetComponent=function(_,name)return components[name]end
-            _UserService={GetUserEntityByUserId=function(_,user)return user=='owner' and owner or nil end}
+            _UserService={GetUserEntityByUserId=function(_,user)return user=='owner' and owner or nil end,
+                KickUser=function()kicks=kicks+1 end}
             _PersistenceDomainRegistryLogic.IsOperationUnavailable=function(_,entity,operation)
                 assert(entity==owner);return blocked end
             bridge.EncodeJsonSafe=function(_,data)return _HttpService:JSONEncode(data)end
@@ -96,6 +97,106 @@ class ReadOnlyHandlerPhases(unittest.TestCase):
             invoke_reader(bridge,'read-id')
             assert(not results[#results].ok,'unknown or missing authority became success')
             assert(_HttpService:JSONEncode(state)==before)
+        ''')
+        self.lua.execute(setup)
+        self.exercise_exceptions()
+
+    def exercise_exceptions(self):
+        # Use the authored queue and account guard for fault paths; only engine
+        # aggregate storage/projection/report transports remain explicit ports.
+        self.lua.execute('_GameRequestBridgeSupportLogic.RunRequest=nil')
+        self.h.load_class('GameRequestBridgeSupportLogic', {
+            'RunRequest', 'RunRequestWithLoadId', 'RunQueuedRequest', 'AdmitRequest',
+            'ConsumeRequestToken', 'RejectQueuedOperator', 'ReplyOperatorUnconfirmed',
+            'GetOperationsPolicy'})
+        self.h.load_class('PlayerSaveCoordinatorComponent', {
+            'RunAccountOperation', 'CaptureRequestState', 'RestoreFailedRequest',
+            'GetBlockedDomains', 'NoteRequestException', 'RecordRequestCompletion'})
+        self.lua.execute('''
+            _PersistenceRuntimePolicyCatalogLogic={GetRequestRateLimitSpec=function()
+                return {maxCalls=20,refillPerSecond=20}end,GetInteger=function()return 100 end,
+                GetClientLoadPollPolicy=function()return {}end}
+            _OperationsPolicyCatalogLogic={GetRules=function()return {REQUEST_QUEUE_MAX=16}end}
+            _ResiliencePolicyLogic.IsEnabled=function()return true end
+            reports={};captures={};blockedCalls=0;completed={};observations={};faultTriggers={}
+            function trigger_fault(phase)
+                faultTriggers[phase]=(faultTriggers[phase] or 0)+1
+                error('synthetic handler '..phase..' exception')
+            end
+            _ResilienceReportLogic={Record=function(_,entity,event)
+                    assert(entity==owner);table.insert(reports,event)end,
+                RecordCounter=function()end,ObserveResponse=function(_,operation,elapsed,failed)
+                    table.insert(observations,{operation=operation,elapsed=elapsed,failed=failed})end}
+            _GameRequestBridgeSupportLogic._T={};_GameRequestBridgeSupportLogic.OperationsPolicy=nil
+            local independent={PayloadJson='{"olderDirtyProgress":17}',RestorePayload=function(self,raw)self.PayloadJson=raw end}
+            components['script.HandlerEvidenceIndependentComponent']=independent
+            _PersistenceDomainRegistryLogic.GetDescriptor=function(_,key)
+                assert(key=='Evidence');return {componentType='script.HandlerEvidenceIndependentComponent'}end
+            local manager=components['script.PlayerDBManagerComponent'] or {}
+            manager._T={};manager.RequestReady=true;manager.LoadSucceeded=true
+            manager.CapturePersistenceFailure=function(_,reason,code)
+                assert(code=='REQUEST_EXCEPTION');table.insert(captures,reason)end
+            manager.BlockUnsafeSaves=function()blockedCalls=blockedCalls+1 end
+            components['script.PlayerDBManagerComponent']=manager
+            local coordinator=setmetatable({Entity=owner,_T={},Closing=false,OperationInProgress=false,WriteInProgress=false,
+                DomainGenerations={Evidence=7},SavedDomainGenerations={Evidence=3},
+                GetStorageKeys=function()return {'Evidence'}end}, {__index=_PlayerSaveCoordinatorComponent})
+            components['script.PlayerSaveCoordinatorComponent']=coordinator
+            bridge.FinalizeObservedResult=function(_,value)table.insert(completed,value)end
+            local get=owner.GetComponent
+            owner.GetComponent=function(entity,name)
+                if faultAt=='OBSERVE' and name~='script.GameRequestBridgeComponent'
+                    and name~='script.PlayerDBManagerComponent' and name~='script.PlayerSaveCoordinatorComponent'
+                    and name~='script.HandlerEvidenceIndependentComponent' then trigger_fault('OBSERVE')end
+                return get(entity,name)
+            end
+            if _LeagueApplicationSupportLogic~=nil then
+                local resolve=_LeagueApplicationSupportLogic.ResolveDomains
+                _LeagueApplicationSupportLogic.ResolveDomains=function(...)
+                    if faultAt=='OBSERVE' then trigger_fault('OBSERVE')end
+                    return resolve(...)
+                end
+            end
+            local tracked,application=bridge.SendTrackedResult,bridge.SendApplicationResult
+            function response_fault()
+                if faultAt=='RESPONSE'then trigger_fault('RESPONSE')end
+                if responseDelay~=nil then _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+responseDelay end
+                return faultAt=='DROP'
+            end
+            bridge.SendTrackedResult=function(...)if response_fault()then return end;return tracked(...)end
+            bridge.SendApplicationResult=function(...)if response_fault()then return end;return application(...)end
+            for _,phase in ipairs({'OBSERVE','RESPONSE'})do
+                faultAt=phase
+                local before=_HttpService:JSONEncode(state)
+                local resultCount=#results
+                invoke_reader(bridge,'read-id')
+                assert(#results==resultCount and _HttpService:JSONEncode(state)==before)
+                assert(independent.PayloadJson=='{"olderDirtyProgress":17}' and coordinator.DomainGenerations.Evidence==7
+                    and coordinator.SavedDomainGenerations.Evidence==3,'older dirty progress was changed')
+                assert(not coordinator.OperationInProgress and not coordinator.WriteInProgress and next(coordinator:GetBlockedDomains())==nil)
+                assert(next(_GameRequestBridgeSupportLogic._T.requestQueues)==nil and bridge._T.activeOperation=='')
+                assert(manager.RequestReady and manager.LoadSucceeded and blockedCalls==0)
+                assert(completed[#completed]==false,'failed response was recorded as complete')
+            end
+            assert(#reports==2 and #captures==2 and faultTriggers.OBSERVE==1 and faultTriggers.RESPONSE==1 and kicks==0)
+            for _,event in ipairs(reports)do
+                assert(event.eventType=='REQUEST_EXCEPTION' and string.sub(event.requestOperation,1,14)=='RequestObserve')
+                assert(event.ruleId=='PERSIST.REQUEST.EXCEPTION' and event.payloadJson==nil)
+            end
+            local before=_HttpService:JSONEncode(state)
+            local resultCount=#results
+            faultAt='DROP';invoke_reader(bridge,'read-id')
+            assert(#results==resultCount and completed[#completed]==true)
+            assert(next(_GameRequestBridgeSupportLogic._T.requestQueues)==nil)
+            faultAt=nil
+            for _,seconds in ipairs({3,10,30})do
+                responseDelay=seconds;invoke_reader(bridge,'read-id')
+                assert(results[#results].ok and completed[#completed]==true)
+                assert(observations[#observations].elapsed==seconds*1000 and not observations[#observations].failed)
+                assert(next(_GameRequestBridgeSupportLogic._T.requestQueues)==nil and not coordinator.OperationInProgress)
+            end
+            responseDelay=nil
+            assert(_HttpService:JSONEncode(state)==before and blockedCalls==0 and #reports==2)
         ''')
 
     def test_observe_auto_rpc_uses_only_loaded_job_and_never_runs_legacy_cleanup(self):
