@@ -105,9 +105,10 @@ class LeagueResultFlowRegression(unittest.TestCase):
     def test_manual_receipt_continues_to_match_and_final_standings(self):
         self.lua.execute(r'''
             begin('SUCCESS','FORMAL_PORT')
-            s:SupportApplyExpeditionRequestEnvelope('default','ClaimResult',{ok=true,
+            -- Both the released and current PlayerRunStateComponent.Success include the matching run.
+            s:SupportApplyExpeditionRequestEnvelope('default','ClaimResult',{ok=true,code='OK',
                 clientActionId=requests[1].id,payloadJson=_HttpService:JSONEncode({
-                    cargo={gold=0,items={}},snapshot={gold=55,energy=0,wallet={}},league=league})})
+                    run={runId='R',state='CLAIMED'},cargo={gold=0,items={}},snapshot={gold=55,energy=0,wallet={}},league=league})})
             assert(v.PresentationMode=='FINAL_SETTLEMENT')
             v:Confirm();advance(.2);v:Confirm()
             assertMatch();openStandings()

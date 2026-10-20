@@ -238,6 +238,7 @@ script HeadquartersAlliancePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void DonateAlliance(table facade)
+		-- Submit the original donation under the shared UI wait owner; timer availability is not a prerequisite.
 		local facadeView = facade
 		local pending = facadeView.GetTempAllianceDonation()
 		if pending ~= nil and pending.busy == true then return end
@@ -254,16 +255,8 @@ script HeadquartersAlliancePresenterLogic extends Logic
 		if requestId == "" then return end
 		pending.busy = true
 		if isvalid(facadeView.GetDonateAllianceButton()) then facadeView.GetDonateAllianceButton().Enable = false end
-		if (pending.timer or 0) > 0 then _TimerService:ClearTimer(pending.timer) end
-		pending.timer = _TimerService:SetTimerOnce(function()
-			if facadeView.GetTempAllianceDonation() ~= pending then return end
-			pending.busy = false
-			pending.timer = 0
-			if (facadeView.GetTempHqMutationIds() or {}).DonateAlliance == pending.requestId then
-				facadeView.GetTempHqMutationIds().DonateAlliance = nil
-			end
-			if isvalid(facadeView.GetDonateAllianceButton()) then facadeView.GetDonateAllianceButton().Enable = true end
-		end, 10)
+		if (pending.timer or 0) > 0 then pcall(function() _TimerService:ClearTimer(pending.timer) end) end
+		pending.timer = 0
 		_GameRequestBridgeAllianceLogic:RequestDonateAlliance(bridge, pending.allianceId, pending.amount, requestId)
 	end
 
@@ -715,10 +708,11 @@ script HeadquartersAlliancePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void FinishDonation(table facade, string requestId, table result)
+		-- Preserve uncertain identity and consume definitive evidence even if legacy visual cleanup fails.
 		local view = facade
 		local pending = view.GetTempAllianceDonation()
 		if pending == nil or pending.requestId ~= requestId then return end
-		if (pending.timer or 0) > 0 then _TimerService:ClearTimer(pending.timer) end
+		if (pending.timer or 0) > 0 then pcall(function() _TimerService:ClearTimer(pending.timer) end) end
 		pending.timer = 0
 		pending.busy = false
 		-- Only explicit, definitive failures release an intent. An unknown outcome retains its ID.

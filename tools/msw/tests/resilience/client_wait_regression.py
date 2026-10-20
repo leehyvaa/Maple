@@ -28,7 +28,7 @@ class ClientWaitTests(unittest.TestCase):
         cls.h.load_class('IllustratedLoadingLogic', {'OnUpdate', 'CancelSafely', 'ReleaseWaitVisual'})
         cls.h.load_class('GameRequestBridgeComponent', {'RequestLoadThroughPort', 'ScheduleLoadRetry', 'SendLoadRecovery', 'AdvanceLoadRecovery', 'ResumeBootstrapRead', 'CancelLoadRetry'})
         cls.h.load_class('ExpeditionMaintenanceUILogic', {'TrackMaintenanceWait', 'ScheduleMaintenanceRead', 'TrackMaintenanceMutation', 'AcceptMaintenanceMutation', 'ObserveMaintenanceWriteConfirmation'})
-        cls.h.load_class('HeadquartersAlliancePresenterLogic', {'IsAllianceOperation', 'BeginRequest', 'TrackAllianceWait', 'OwnsResponse', 'ObserveAllianceBusinessConfirmation'})
+        cls.h.load_class('HeadquartersAlliancePresenterLogic', {'IsAllianceOperation', 'BeginRequest', 'TrackAllianceWait', 'OwnsResponse', 'ObserveAllianceBusinessConfirmation', 'DonateAlliance', 'FinishDonation', 'ResolveTarget', 'EnsureAllianceInput'})
         cls.h.load_class('PostSettlementGrowthQueueLogic', {'GetBridge', 'SendAcknowledgement', 'ScheduleAcknowledgementRead', 'ConfirmAcknowledgement'})
         cls.h.load_class('HeadquartersExplorationEntryLogic')
         load_authored_handler(cls.h, 'HeadquartersExplorationEntryLogic', 'OnRequestResult')
@@ -272,6 +272,89 @@ class ClientWaitTests(unittest.TestCase):
           presenter:ObserveAllianceBusinessConfirmation(view,id,'RequestPurchaseAllianceShop','ALLIANCE_FINANCIAL')
           waiters:Advance(10);waiters:Advance(20);assert(queries==2)
         ''')
+
+    def alliance_donation_fixture(self):
+        self.check('''
+          donationData={reads={},readScreens={},mutations={},mutationScreens={},requests={},revision=0,
+            screen='ALLIANCE',button={Enable=true},input={Text='A'},sent={},queries=0,timerCreates=0,timerClears=0}
+          donationView={ScreenRoot={Enable=true},GetBridge=function()return {}end,
+            GetCurrentScreen=function()return donationData.screen end,
+            SetState=function(state,message)donationData.state=state donationData.message=message end,
+            GetLatestAlliance=function()return {allianceId='A',viewerRole='MEMBER'}end,
+            GetTempAllianceIdInput=function()return donationData.input end,
+            GetDonateAllianceButton=function()return donationData.button end}
+          for method,key in pairs({HqReadIds='reads',HqReadScreens='readScreens',HqMutationIds='mutations',
+            HqMutationScreens='mutationScreens',AllianceRequests='requests',AllianceRevision='revision',
+            AllianceAccepted='accepted',AllianceDonation='donation'}) do
+            donationView['GetTemp'..method]=function()return donationData[key]end
+            donationView['SetTemp'..method]=function(value)donationData[key]=value end
+          end
+          local serial=0
+          _UtilLogic={NewGuid=function()serial=serial+1 return tostring(serial)end}
+          _UIPresentationRuleCatalogLogic={GetInteger=function(_,key)
+            assert(key=='HEADQUARTERS_QUICK_DONATION_AMOUNT') return 17 end}
+          _TimerService={SetTimerOnce=function()donationData.timerCreates=donationData.timerCreates+1 error('TIMER_CREATE_FAILED')end,
+            ClearTimer=function()donationData.timerClears=donationData.timerClears+1 error('TIMER_CLEAR_FAILED')end}
+          _GameRequestBridgeAllianceLogic={RequestDonateAlliance=function(_,bridge,id,amount,request)
+              table.insert(donationData.sent,{id=id,amount=amount,request=request})end,
+            RequestGetAlliance=function()donationData.queries=donationData.queries+1 end}
+        ''')
+
+    def test_donation_dispatch_does_not_depend_on_a_native_ui_timer_and_off_keeps_cleanup(self):
+        self.alliance_donation_fixture()
+        self.check('''
+          local presenter=_HeadquartersAlliancePresenterLogic
+          local ran=pcall(function()presenter:DonateAlliance(donationView)end)
+          assert(ran and #donationData.sent==1,'UI timer reservation must not cancel owned donation dispatch')
+          assert(donationData.timerCreates==0)
+          local pending=donationData.donation
+          assert(pending.amount==17 and donationData.sent[1].amount==17 and pending.requestId==donationData.sent[1].request)
+          assert(pending.busy and not donationData.button.Enable)
+          enabled=false;waiters:Advance(2)
+          assert(not pending.busy and donationData.button.Enable and donationData.state=='CONTENT')
+          presenter:DonateAlliance(donationView);assert(#donationData.sent==1)
+          waiters:Advance(8);waiters:Advance(30)
+          assert(donationData.donation==pending and donationData.requests.DonateAlliance.unresolved)
+          assert(donationData.queries==0)
+          presenter:DonateAlliance(donationView);assert(#donationData.sent==1)
+          presenter:ObserveAllianceBusinessConfirmation(donationView,pending.requestId,'RequestDonateAlliance','ALLIANCE_FINANCIAL')
+          assert(donationData.donation==nil and #donationData.sent==1 and donationData.queries==0)
+        ''')
+
+    def test_donation_legacy_timer_cleanup_failure_cannot_hide_definitive_completion(self):
+        self.alliance_donation_fixture()
+        self.check('''
+          local presenter=_HeadquartersAlliancePresenterLogic
+          local pending={allianceId='A',amount=17,requestId='frozen-donation',busy=true,timer=31}
+          donationData.donation=pending;donationData.button.Enable=false
+          local ran=pcall(function()presenter:FinishDonation(donationView,pending.requestId,{ok=false,retryable=true,code='1000001'})end)
+          assert(ran,'legacy timer cleanup must not abort acknowledgement handling')
+          assert(donationData.donation==pending and pending.requestId=='frozen-donation' and pending.timer==0)
+          assert(not pending.busy and donationData.button.Enable and donationData.timerClears==1)
+          presenter:FinishDonation(donationView,'wrong',{ok=true});assert(donationData.donation==pending)
+          presenter:FinishDonation(donationView,pending.requestId,{ok=true})
+          assert(donationData.donation==nil and #donationData.sent==0 and donationData.timerClears==1)
+        ''')
+
+    def test_every_alliance_request_owner_has_two_second_feedback_without_mutation_replay(self):
+        operations=('CreateAlliance','GetAlliance','JoinAlliance','LeaveAlliance','TransferAllianceOwnership',
+                    'AttendAlliance','AllianceMission','AllianceShop','AllianceWarDispatch','AllianceWarClaim',
+                    'DonateAlliance','GetAllianceSocial','AllianceChatSend','AllianceNoticeSet','AllianceIdentity')
+        for operation in operations:
+            with self.subTest(operation=operation):
+                self.alliance_donation_fixture()
+                self.lua.globals().allianceOperation=operation
+                self.check('''
+                  waiters:OnEndPlay();_UIScreenCoordinatorLogic:InstallResilienceWaitPorts()
+                  local presenter=_HeadquartersAlliancePresenterLogic
+                  donationData.state='SUBMITTING'
+                  local requestId=presenter:BeginRequest(donationView,allianceOperation,'A','')
+                  assert(requestId~='' and presenter:IsAllianceOperation(allianceOperation))
+                  waiters:Advance(2);assert(donationData.state=='CONTENT')
+                  donationData.screen='HOME';waiters:Advance(30)
+                  assert(donationData.queries==0 and #donationData.sent==0 and donationData.screen=='HOME')
+                  assert(not presenter:OwnsResponse(donationView,allianceOperation,requestId))
+                ''')
 
     def test_level_ack_silence_uses_bounded_reads_and_never_repeats_ack(self):
         self.check('''
