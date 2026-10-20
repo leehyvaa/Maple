@@ -28,6 +28,7 @@ class CatalogSnapshotResilienceRegression(unittest.TestCase):
             with (directory / (name + '.csv')).open(encoding='utf-8-sig', newline='') as stream:
                 self.rows[name] = list(csv.DictReader(stream))
         self.original = copy.deepcopy(self.rows)
+        self.lua.globals().expectedRateCount = len(self.rows['RequestRateLimitData'])
         self.install()
         self.lua.execute('''
             policy=_PersistenceRuntimePolicyCatalogLogic
@@ -51,13 +52,13 @@ class CatalogSnapshotResilienceRegression(unittest.TestCase):
         }) for name, rows in self.rows.items()}
         self.lua.globals()._DataService = self.lua.table_from({'GetTable': lambda _, name: self.native_catalog_port(None,name) if name=='CatalogReleaseIndexData' or name.startswith('RLS_') else datasets.get(name)})
 
-    def test_released_snapshot_matches_actual_candidate_all_policies_and_171_endpoints(self):
+    def test_released_snapshot_matches_actual_candidate_all_policies_and_endpoints(self):
         self.lua.execute('''
             assert(policy:EnsureLoaded())
             local released=policy:BuildReleasedSnapshot()
             assert(policy:ValidateSnapshot(released))
             for key,value in pairs(policy.ValuesByKey)do assert(released.values[key]==value,key)end
-            assert(#policy.RequestRateLimitOrderedFunctions==171 and #released.order==171)
+            assert(#policy.RequestRateLimitOrderedFunctions==expectedRateCount and #released.order==expectedRateCount)
             for name,row in pairs(policy.RequestRateLimitSpecsByFunction)do
                 for key,value in pairs(row)do assert(released.byFunction[name][key]==value,name..key)end
             end
@@ -74,7 +75,7 @@ class CatalogSnapshotResilienceRegression(unittest.TestCase):
                 assert(policy:EnsureLoaded())
                 assert(policy._T.activeSource=='RELEASED_BASELINE')
                 assert(policy:GetAutosaveIntervalSeconds()==600)
-                assert(policy:EffectiveValidationSummary('RequestRateLimitData').count==171)
+                assert(policy:EffectiveValidationSummary('RequestRateLimitData').count==expectedRateCount)
                 assert(policy:EffectiveValidationSummary('PersistenceRuntimePolicyData').count==17)
             ''')
 
@@ -139,7 +140,7 @@ class CatalogSnapshotResilienceRegression(unittest.TestCase):
             assert(policy:EnsureLoaded())
             local result=_ContentValidatorLogic:ValidateDataSetManifest()
             assert(result.ok,result.code)
-            assert(result.dataSetCount==3 and result.total==191)
+            assert(result.dataSetCount==3 and result.total==20+expectedRateCount)
         ''')
 
 
