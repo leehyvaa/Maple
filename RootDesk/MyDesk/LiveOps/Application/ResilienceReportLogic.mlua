@@ -85,6 +85,10 @@ script ResilienceReportLogic extends Logic
 		end
 		for _, key in ipairs({"ruleLocation", "failureLocation", "terminalTransitionLocation"}) do
 			local value = event[key] or snapshot[key]
+			if key=="ruleLocation" and (type(event.ruleLocation)~="string" or event.ruleLocation=="") then
+				-- Shared rule IDs have multiple emitters. Prefer this event's actual failure label over a generic map entry.
+				value=(type(event.failureLocation)=="string" and event.failureLocation~="" and event.failureLocation) or snapshot.ruleLocation
+			end
 			if _ResilienceSourceLocationLogic ~= nil then
 				value = _ResilienceSourceLocationLogic:Resolve(value or "", key == "ruleLocation" and result.ruleId or "")
 			end

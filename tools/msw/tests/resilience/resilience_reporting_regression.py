@@ -162,6 +162,63 @@ class ResilienceProducerTests(unittest.TestCase):
         self.assertEqual(event['requestOperation'], 'MARKET_PERIODIC_SETTLEMENT')
         self.assertEqual(event['requestKind'], 'SYSTEM_PERIODIC')
 
+    def source_location(self, relative, method):
+        lines = (ROOT / 'RootDesk/MyDesk' / relative).read_text(encoding='utf-8-sig').splitlines()
+        matches = [index for index, line in enumerate(lines, 1) if 'method ' in line and (' ' + method + '(') in line]
+        self.assertEqual(len(matches), 1)
+        return relative + ':' + str(matches[0])
+
+    def test_distinct_actual_postcommit_emitters_keep_their_own_rule_locations(self):
+        self.h.load_class('DiamondLeagueRegistrationLogic', {'AttemptFinalize', 'ReportFinalizerFailure', 'QueueRegistration'})
+        self.h.load_class('ChampionsCommandRecoveryLogic', {'FlushAcknowledgedRequest'})
+        self.lua.execute('''
+            queueCount=0;save={_T={},Closing=false,QueueBusinessContinuation=function()queueCount=queueCount+1 end}
+            owner={PlayerComponent={ProfileCode='synthetic-owner'},GetComponent=function(_,kind)
+                if kind=='script.PlayerSaveCoordinatorComponent'then return save end end}
+            _DiamondLeagueRegistrationLogic.Finalize=function()error('PRIVATE_FINALIZER_CANARY')end
+            local result=_DiamondLeagueRegistrationLogic:AttemptFinalize(owner,{requestOperation='RequestStartLeagueMatch',requestId='diamond-original'})
+            assert(result.code=='DIAMOND_FINALIZE_EXCEPTION' and queueCount==1)
+            save._T.championsAcknowledgedRequest={owner=owner,operation='JoinChampionsQueue',requestId='champions-original',
+                requestOperation='RequestJoinChampionsQueue',code='CHAMPIONS_SHARED_CONFIRMED'}
+            _PersistenceResiliencePortLogic.PublishConfirmedRequest=function()error('PRIVATE_PROJECTION_CANARY')end
+            assert(not _ChampionsCommandRecoveryLogic:FlushAcknowledgedRequest(owner,'JoinChampionsQueue','champions-original'))
+            assert(save._T.championsAcknowledgedRequest~=nil)
+        ''')
+        self.assertEqual(len(self.report._T.events), 2)
+        expected = {
+            'DIAMOND_FINALIZE_EXCEPTION': self.source_location('League/Application/DiamondLeagueRegistrationLogic.mlua', 'AttemptFinalize'),
+            'CHAMPIONS_PROOF_PENDING': self.source_location('Champions/Application/ChampionsCommandRecoveryLogic.mlua', 'FlushAcknowledgedRequest')}
+        for raw in self.report._T.events.values():
+            event = json.loads(raw)
+            with self.subTest(code=event['code']):
+                self.assertEqual(event['ruleId'], 'PERSIST.REQUEST.EXCEPTION')
+                self.assertEqual(event['ruleLocation'], expected[event['code']])
+                self.assertEqual(event['failureLocation'], expected[event['code']])
+                self.assertNotIn('PRIVATE_', raw)
+
+    def test_explicit_rule_failure_snapshot_and_common_fallback_location_precedence(self):
+        explicit = 'Shared/Persistence/PlayerDBManagerComponent.mlua:FailLoad'
+        failure = 'League/Application/DiamondLeagueRegistrationLogic.mlua:AttemptFinalize'
+        snapshot = 'Shared/Persistence/PlayerDBManagerComponent.mlua:BlockUnsafeSaves'
+        self.lua.globals().location_snapshot = self.lua.table_from({'ruleLocation': snapshot})
+        self.lua.execute('''
+            location_owner={PlayerComponent={ProfileCode='synthetic-owner'}}
+            _ResilienceReportLogic:RegisterDiagnosticStatePort({read=function()return {snapshot=location_snapshot}end})
+        ''')
+        source_map = self.lua.globals()._ResilienceSourceLocationLogic
+        rule_id = 'PERSIST.REQUEST.EXCEPTION'
+        cases = [({'ruleLocation': explicit, 'failureLocation': failure}, explicit),
+                 ({'ruleLocation': '', 'failureLocation': failure}, failure),
+                 ({'failureLocation': failure}, failure), ({}, snapshot)]
+        for fields, expected in cases:
+            event = self.lua.table_from(dict(eventType='REQUEST_EXCEPTION', ruleId=rule_id, code='SYNTHETIC', **fields))
+            shaped = self.report.EventShape(self.report, self.lua.globals().location_owner, event)
+            self.assertEqual(shaped.ruleLocation, source_map.Resolve(source_map, expected, ''))
+        self.lua.execute('location_snapshot={}')
+        event = self.lua.table_from(dict(eventType='REQUEST_EXCEPTION', ruleId=rule_id, code='SYNTHETIC'))
+        shaped = self.report.EventShape(self.report, self.lua.globals().location_owner, event)
+        self.assertEqual(shaped.ruleLocation, source_map.Resolve(source_map, '', rule_id))
+
     def test_frozen_retry_is_bounded_and_never_uses_archive_fallback(self):
         self.warm()
         self.lua.execute('acknowledgements=false')

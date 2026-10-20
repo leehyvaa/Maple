@@ -8,6 +8,8 @@
 
 보고 채널의 세 스위치는 독립적이다. REPORTING OFF는 상세 이벤트, COUNTERS OFF는 counter/heartbeat의 새 생성 및 미전송 window, SHAPE_CAPTURE OFF는 형식 수집/대기열을 중지한다. COUNTERS OFF 동안 남은 counter/gauge는 폐기하고 다시 켰을 때 과거 구간을 정상0으로 이어 붙이지 않는다. 기존 직접 장애 알림·계정 원문·미확정 거래 barrier는 유지한다. `report_transport_contract_regression.py`는 actual reporter→cached transport→로컬 HTTP collector까지 outage/429·큐 상한·재시작·ACK 유실 중복 및 typed event/fingerprint/counter 도착을 검사한다. Discord 전달 워커는 가짜 응답 포트로만 확인하며 원격 수신과 Maker 실행의 증거가 아니다.
 
+공통 rule ID를 여러 업무가 사용하는 경우 `ruleLocation`은 명시 ruleLocation → 해당 event의 명시 failureLocation → 실패 전 snapshot의 ruleLocation → 공통 rule ID 위치 순서로 정한다. 기존 허용된 method label/숫자 위치만 build source map으로 해석한다. 따라서 Diamond 후처리와 Champions 후처리가 같은 `PERSIST.REQUEST.EXCEPTION`을 쓰더라도 실제 각 업무의 발생 메서드를 가리키며, 계정 원문이나 예외 문자열에서 위치를 추측하지 않는다.
+
 ## 시작
 
 1. 본부 → 운영 → 도구 → 명령어 콘솔로 들어간다. 일반 변경은 운영 화면의 typed form으로 검토·실행하고, 명령 콘솔은 도구 페이지의 예외 경로다.
