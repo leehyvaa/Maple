@@ -395,6 +395,7 @@ UIScreenDismissLogic은 크기별 종료 입력을 소유한다. L 좌상단 뒤
 
 - **연맹 기부 완료 재시도**: 공유 기부의 `operationFingerprints`는 개인 `financialOps`의 완료 영수증보다 오래 유지됩니다. `SupportDonateAlliance`는 개인 영수증이 없는 요청에 대해 이미 읽은 공유 지문을 차감 전에 대조하며, 같은 연맹·멤버·금액의 완료 요청은 추가 저장·차감 없이 중복 성공으로 반환합니다. 지문이 다르면 거절합니다. 개인 `DEBITED`가 남은 경우에는 공유 중복 확인 후 개인 `COMMITTED`를 저장하는 기존 복구를 계속합니다.
 - 연맹 기부 화면의 2초 비차단 표시와 10초 표시 정리는 `HeadquartersAlliancePresenterLogic.TrackAllianceWait`가 등록한 공통 UI 대기 소유자가 맡습니다. `DonateAlliance`는 보조 native 타이머 등록을 기다리지 않고 원래 ID·금액으로 요청을 한 번 전송합니다. 표시가 해제돼도 미확정 ID는 보존하며, 기존 타이머 해제 실패가 `FinishDonation`의 확정 결과 처리를 막지 않습니다. 이 표시 정리는 서버의 재화·영수증 보호를 해제하지 않습니다.
+- 연맹 응답은 `HeadquartersAlliancePresenterLogic.ConsumeResponse`가 원 ID·방문을 대조한 뒤 해독합니다. 재시도 가능·개인 저장 미확정 응답은 `responseObserved` 완료로 소비하지 않으므로 뒤늦은 `ALLIANCE_FINANCIAL` 업무 완료 증거를 수락합니다. 해독 실패는 원 기부 금액·ID를 보존하고, 확정 결과의 화면 적용 예외는 확정된 업무를 되돌리지 않습니다. 두 경우 모두 현재 방문의 기존 최대 2회 pure 조회 예산만 사용하며 정상 응답은 추가 조회 0입니다. 플래그 OFF는 추가 조회를 중단하고 표시 정리와 늦은 응답의 방문 검증은 유지합니다.
 - **연맹 대항전 보상 재시도**: 공유 `personalClaims`는 개인 저장 실패의 복구를 위해 같은 참가자의 확정 보상을 다시 반환합니다. 개인 지급의 `alliance-war:<allianceId>:W<week>` 영수증은 현재 게임주 동안 `SupportIsPinnedReceipt`가 건수·바이트 정리에서 보호하여 재시도에 재화를 더 지급하지 않습니다. 공개 수령 요청은 서버의 현재 주만 선택하므로 지난주 영수증은 일반 정리 대상으로 돌아갑니다. 공유 수령 표식만으로 개인 지급을 생략하지 않으며, 개인 저장 실패의 rollback·재로드 경계는 유지합니다.
 - **Registry**: 영속 도메인 key·컴포넌트·스키마·크기·`lifecyclePolicy`는 `PersistenceDomainData.csv`에서 관리합니다. 보존 정책이 없거나 잘못된 도메인은 등록을 거부합니다. `SELECTIVE`/`REVIEW`는 전체 삭제 허가가 아니며, 실제 리셋 실행기는 아직 없습니다.
 - **영구 결제 원장**: `PlayerCore` schema 2의 `paidCrystalLedger`가 초회 보너스를 포함한 누적 실지급량과 상품별 `benefitEpoch` 수령 상태를 보존합니다. `PaidCrystalLedgerLogic`은 이관·검증을, `PaidCrystalReceiptStorageLogic`은 건별 `PaidCrystalV1:*` 조회를 담당합니다. 새 영수증은 `Resources.appliedOps`에 넣지 않습니다. `Resources`·`PlayerCore` 묶음 1개와 영수증·운영 이력의 물리 3개 키가 같은 `TransactSetByInfoAndWait`로 저장됩니다. 기존 영수증은 재화 원장 정리 전에 고정 `legacyReceipts`로 이관하고, 복구할 수 없는 과거 기록은 `LEGACY_PARTIAL`로 표시합니다.
@@ -760,9 +761,9 @@ C1의 `ResilienceMakerFaultFixtureLogic`은 현행 `PersistenceRecoveryStepLogic
 
 보고 채널 `ResilienceReportLogic`은 `OnUpdate`에서 HTTP를 호출하지 않고 5초 간격으로 일회 타이머만 예약한다. 예약 실패는 제한된 메모리 큐를 보존하고 다음 간격에 다시 시도한다. `OnEndPlay`는 타이머 취소보다 먼저 producer 세대를 폐기하므로 취소 예외 뒤 늦게 호출된 콜백도 전송할 수 없다. 이 정리는 계정 저장이나 퇴장 저장을 수행하지 않는다.
 
-`PersistenceRecoverySupportLogic.ScheduleWriteRecovery`의 예약은 메모리에서 한 번만 소비한다. 이미 소비되거나 교체된 콜백은 현재 타이머 ID와 복구 작업을 변경하지 않는다. 원래 쓰기가 미확정인 동안 같은 영역의 후속 저장을 막고, 확정 후 새 세대를 저장한 뒤 도착한 옛 콜백도 저장·재확인·중복 예약을 수행하지 않는다. 이 식별은 네이티브 타이머 콜백에만 적용되며 계정 접속 소유권이나 저장 키를 추가하지 않는다.
-
 UI 예외 자동 대처는 `UIRequestWaitLogic.RecordRecovery`의 고정 rule ID·횟수만 기존 60초 `ReportWindow`에 동봉한다. timing 64행은 그대로 보존하며 최대15개 서로 다른 recovery rule과 생략 관측1개를 같은 행의 독립 scalar pair로 묶는다. 전체 packet 검증·네이티브 송신자 인증·30초 제한을 통과한 뒤 서버 composition이 기존 메모리 카운터와 보고 큐로 전달한다. `REQUEST_EXCEPTION/CLIENT_REPORTED`의 `occurrenceCount`는 회복 처리 관측 횟수이며 저장 실패나 지급 여부의 증거가 아니다. collector는 회귀도 SEV2 이하로 표시하고 기존 요청 실패·대기 비율 분모/분자에 합치지 않는다. REPORTING과 COUNTERS는 독립적으로 적용하며 새 RPC·DB 호출·플래그는 없다. 현재 공통 SDK와 명시 연결한 owner만 계측했으며 51개 화면 전체 연결을 의미하지 않는다.
+
+`PersistenceRecoverySupportLogic.ScheduleWriteRecovery`의 예약은 메모리에서 한 번만 소비한다. 이미 소비되거나 교체된 콜백은 현재 타이머 ID와 복구 작업을 변경하지 않는다. 원래 쓰기가 미확정인 동안 같은 영역의 후속 저장을 막고, 확정 후 새 세대를 저장한 뒤 도착한 옛 콜백도 저장·재확인·중복 예약을 수행하지 않는다. 이 식별은 네이티브 타이머 콜백에만 적용되며 계정 접속 소유권이나 저장 키를 추가하지 않는다.
 
 ### 4.1 게이트가 쓰는 세 의존 그래프
 

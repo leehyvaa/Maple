@@ -1190,15 +1190,21 @@ script HeadquartersUILogic extends Logic
 			_HeadquartersLeagueRequestLogic:Receive(operation,envelope)
 			return
 		end
-		if operation == "DonateAlliance" then
-			local donationResult = envelope.payloadJson ~= nil and envelope.payloadJson ~= "" and
-				_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation) or nil
-			_HeadquartersAlliancePresenterLogic:FinishDonation(self:GetPresenterContext(), tostring(envelope.clientActionId or ""), donationResult)
+		if _HeadquartersAlliancePresenterLogic:IsAllianceOperation(operation) then
+			_HeadquartersAlliancePresenterLogic:ConsumeResponse(self:GetPresenterContext(), operation, envelope, {
+				apply=function(result)
+					self:HandleHeadquartersAllianceResult(operation, result)
+					self:SetState("CONTENT", _PresentationCopyCatalogLogic:Text("ui.headquarters.011"))
+				end,
+				failure=function(code)
+					if code == "OWNER_CANNOT_LEAVE_MULTI_MEMBER" then
+						_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.headquarters.119"), code)
+						self:SetState("CONTENT", "")
+					else self:SetState("ERROR", self:FormatErrorMessage(code)) end
+				end})
+			return
 		end
 		if not self.ScreenRoot.Enable then return end
-		if _HeadquartersAlliancePresenterLogic:IsAllianceOperation(operation) then
-			if not _HeadquartersAlliancePresenterLogic:OwnsResponse(self:GetPresenterContext(), operation, tostring(envelope.clientActionId or "")) then return end
-		end
 		if operation == "GetDispatchData" and self.CurrentScreen == "HOME"
 			and (self._T.entryWarmId or "") ~= "" and envelope.clientActionId == self._T.entryWarmId then
 			self._T.entryWarmId = ""

@@ -652,6 +652,78 @@ script HeadquartersAlliancePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RecoverResponseView(table facade, table meta)
+		-- Recover only this visit using its remaining pure-read budget, independent of optional rendering.
+		local view = facade
+		if meta.epoch ~= view.GetTempHqMutationIds() or meta.screen ~= view.GetCurrentScreen()
+			or not view.ScreenRoot.Enable then return end
+		if meta.recover ~= nil then
+			local recovered = pcall(meta.recover)
+			if not recovered then
+				_UIRequestWaitLogic:RecordRecovery("UI.08.RECOVERY")
+				log_warning("DE-UI ALLIANCE_RESPONSE_RECOVERY_FAILED")
+			end
+		end
+		local rendered = pcall(function() view.SetState("CONTENT", _PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable")) end)
+		if not rendered then
+			_UIRequestWaitLogic:RecordRecovery("UI.08.FEEDBACK")
+			log_warning("DE-UI ALLIANCE_RESPONSE_FEEDBACK_FAILED")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConsumeResponse(table facade, string operation, table envelope, table ports)
+		-- A transport response is not economic confirmation; keep its identity until the payload or exact receipt proves it.
+		local view = facade
+		local requestId = tostring(envelope.clientActionId or "")
+		local meta = (view.GetTempAllianceRequests() or {})[operation]
+		if meta == nil or meta.requestId ~= requestId then return end
+		local read = operation == "GetAlliance" or operation == "GetAllianceSocial"
+		local ids = read and (view.GetTempHqReadIds() or {}) or (view.GetTempHqMutationIds() or {})
+		if meta.epoch ~= view.GetTempHqMutationIds() or (ids[operation] ~= requestId and not meta.unresolved) then return end
+		local decoded, result = true, nil
+		if envelope.payloadJson ~= nil and envelope.payloadJson ~= "" then
+			decoded, result = pcall(function() return _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation) end)
+			if not decoded or type(result) ~= "table" then result = nil end
+		end
+		local code = tostring(envelope.code or "")
+		local uncertain = not decoded or (envelope.ok == true and result == nil)
+			or (result ~= nil and (result.retryable == true or result.personalSaveOk == false))
+			or code == "UNKNOWN" or code == "REQUEST_EXCEPTION" or code == "PERSISTENCE_DOMAIN_UNAVAILABLE"
+			or string.find(code, "100000", 1, true) ~= nil or string.find(code, "UNCONFIRMED", 1, true) ~= nil
+			or string.find(code, "UNCERTAIN", 1, true) ~= nil or string.find(code, "SAVE_FAILED", 1, true) ~= nil
+		if not decoded then
+			_UIRequestWaitLogic:RecordRecovery("UI.08.DECODE")
+			log_warning("DE-UI ALLIANCE_RESPONSE_DECODE_FAILED")
+		end
+		if operation == "DonateAlliance" then
+			local donationResult = result
+			if uncertain then donationResult = nil end
+			local finished = pcall(function() self:FinishDonation(facade, requestId, donationResult) end)
+			if not finished then
+				_UIRequestWaitLogic:RecordRecovery("UI.09.FEEDBACK")
+				log_warning("DE-UI ALLIANCE_DONATION_FEEDBACK_FAILED")
+			end
+		end
+		if uncertain then
+			meta.unresolved = not read
+			if ids[operation] == requestId then ids[operation] = nil end
+			if meta.waitOwner ~= nil then _UIRequestWaitLogic:Resolve(meta.waitOwner, requestId) end
+			self:RecoverResponseView(facade, meta)
+			return
+		end
+		if not self:OwnsResponse(facade, operation, requestId) or not view.ScreenRoot.Enable then return end
+		local applied = pcall(function()
+			if envelope.ok ~= true then ports.failure(code) else ports.apply(result) end
+		end)
+		if not applied then
+			_UIRequestWaitLogic:RecordRecovery("UI.08.CONSUMER")
+			log_warning("DE-UI ALLIANCE_RESPONSE_CONSUMER_FAILED")
+			self:RecoverResponseView(facade, meta)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean OwnsResponse(table facade, string operation, string requestId)
 		local view = facade
 		local meta = view.GetTempAllianceRequests() ~= nil and view.GetTempAllianceRequests()[operation] or nil

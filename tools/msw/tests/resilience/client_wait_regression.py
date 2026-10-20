@@ -29,7 +29,7 @@ class ClientWaitTests(unittest.TestCase):
         cls.h.load_class('IllustratedLoadingLogic', {'OnUpdate', 'CancelSafely', 'ReleaseWaitVisual'})
         cls.h.load_class('GameRequestBridgeComponent', {'RequestLoadThroughPort', 'ScheduleLoadRetry', 'SendLoadRecovery', 'AdvanceLoadRecovery', 'ResumeBootstrapRead', 'CancelLoadRetry'})
         cls.h.load_class('ExpeditionMaintenanceUILogic', {'TrackMaintenanceWait', 'ScheduleMaintenanceRead', 'TrackMaintenanceMutation', 'AcceptMaintenanceMutation', 'ObserveMaintenanceWriteConfirmation'})
-        cls.h.load_class('HeadquartersAlliancePresenterLogic', {'IsAllianceOperation', 'BeginRequest', 'TrackAllianceWait', 'OwnsResponse', 'ObserveAllianceBusinessConfirmation', 'DonateAlliance', 'FinishDonation', 'ResolveTarget', 'EnsureAllianceInput'})
+        cls.h.load_class('HeadquartersAlliancePresenterLogic', {'IsAllianceOperation', 'BeginRequest', 'TrackAllianceWait', 'OwnsResponse', 'ConsumeResponse', 'RecoverResponseView', 'ObserveAllianceBusinessConfirmation', 'DonateAlliance', 'FinishDonation', 'ResolveTarget', 'EnsureAllianceInput'})
         cls.h.load_class('PostSettlementGrowthQueueLogic', {'GetBridge', 'SendAcknowledgement', 'ScheduleAcknowledgementRead', 'ConfirmAcknowledgement'})
         cls.h.load_class('HeadquartersExplorationEntryLogic')
         load_authored_handler(cls.h, 'HeadquartersExplorationEntryLogic', 'OnRequestResult')
@@ -322,6 +322,131 @@ class ClientWaitTests(unittest.TestCase):
           assert(donationData.donation==nil and #donationData.sent==1 and donationData.queries==0)
         ''')
 
+    def alliance_response_fixture(self):
+        self.alliance_donation_fixture()
+        self.h.load_class('HeadquartersUILogic', {'HandleHeadquartersAllianceResult'})
+        load_authored_handler(self.h, 'HeadquartersUILogic', 'OnHeadquartersRequestResult')
+        self.check('''
+          allianceResponseView=_HeadquartersUILogic
+          allianceResponseView.ScreenRoot=donationView.ScreenRoot
+          allianceResponseView.CurrentScreen='ALLIANCE'
+          allianceResponseView._T={hqReadIds=donationData.reads,hqMutationIds=donationData.mutations}
+          allianceResponseView.GetPresenterContext=function()return donationView end
+          allianceResponseView.SetState=function(_,state,message)donationView.SetState(state,message)end
+          allianceResponseView.FormatErrorMessage=function(_,code)return code end
+          allianceResponseView.ShowChampionsRequestFailure=function()end
+          allianceResponseView.RenderAllianceDto=function()donationData.renders=(donationData.renders or 0)+1 end
+          allianceResponseView.RenderAllianceSocial=function()end
+          _UIPresentationEventBusLogic={DecodePresentationEnvelope=function()return allianceEnvelope end,
+            DecodeObject=function()return alliancePayload end}
+          function allianceReply(operation,id,ok,payload)
+            alliancePayload=payload
+            allianceEnvelope={clientActionId=id,ok=ok,code=ok and 'OK' or 'DONATION_COMMIT_SAVE_FAILED',payloadJson='dto'}
+            return pcall(function()allianceResponseView:OnHeadquartersRequestResult({Action=operation})end)
+          end
+        ''')
+
+    def test_alliance_payload_decoder_exception_keeps_original_intent_and_bounded_read(self):
+        self.alliance_response_fixture()
+        self.check('''
+          local presenter=_HeadquartersAlliancePresenterLogic
+          presenter:DonateAlliance(donationView)
+          local pending=donationData.donation
+          _UIPresentationEventBusLogic.DecodeObject=function()error('ALLIANCE_PAYLOAD_DECODE')end
+          assert(allianceReply('DonateAlliance',pending.requestId,true,{ok=true}),'decoder must not escape owned response')
+          assert(waiters.RecoveryCounters['UI.08.DECODE']==1)
+          assert(donationData.donation==pending and not pending.busy and donationData.button.Enable)
+          assert(donationData.requests.DonateAlliance.unresolved and not donationData.requests.DonateAlliance.responseObserved)
+          assert(donationData.state=='CONTENT' and #donationData.sent==1)
+          waiters:Advance(2);assert(donationData.queries==1)
+          waiters:Advance(8);waiters:Advance(2);waiters:Advance(30)
+          assert(donationData.queries==1 and #donationData.sent==1)
+          presenter:DonateAlliance(donationView);assert(#donationData.sent==1)
+          presenter:ObserveAllianceBusinessConfirmation(donationView,pending.requestId,'RequestDonateAlliance','ALLIANCE_FINANCIAL')
+          waiters:Advance(2)
+          assert(donationData.donation==nil and donationData.queries==2 and #donationData.sent==1)
+        ''')
+
+    def test_alliance_confirmed_result_consumer_exception_releases_read_and_mutation_views(self):
+        for operation in ('GetAlliance','AttendAlliance','DonateAlliance'):
+            with self.subTest(operation=operation):
+                self.setUp(); self.alliance_response_fixture()
+                self.lua.globals().allianceOperation=operation
+                self.check('''
+                  local presenter=_HeadquartersAlliancePresenterLogic
+                  local id
+                  if allianceOperation=='DonateAlliance' then
+                    presenter:DonateAlliance(donationView);id=donationData.donation.requestId
+                  else id=presenter:BeginRequest(donationView,allianceOperation,'A','') end
+                  donationData.state='LOADING'
+                  -- Actual HQ consumer reaches its DTO renderer only after ownership acceptance.
+                  allianceResponseView.RenderAllianceDto=function()error('ALLIANCE_RENDER')end
+                  assert(allianceReply(allianceOperation,id,true,{ok=true}),'confirmed consumer must not strand the view')
+                  assert(waiters.RecoveryCounters['UI.08.CONSUMER']==1)
+                  assert(donationData.state=='CONTENT')
+                  assert(donationData.requests[allianceOperation].responseObserved)
+                  assert(not donationData.requests[allianceOperation].unresolved)
+                  if allianceOperation=='DonateAlliance' then assert(donationData.donation==nil and #donationData.sent==1) end
+                  waiters:Advance(2);assert(donationData.queries==1)
+                  waiters:Advance(10);waiters:Advance(2);waiters:Advance(10);waiters:Advance(2)
+                  assert(donationData.queries==2)
+                  assert(#donationData.sent==(allianceOperation=='DonateAlliance' and 1 or 0))
+                ''')
+
+    def test_alliance_retryable_reply_does_not_swallow_later_business_confirmation(self):
+        self.alliance_response_fixture()
+        self.check('''
+          local presenter=_HeadquartersAlliancePresenterLogic
+          presenter:DonateAlliance(donationView);local pending=donationData.donation
+          assert(allianceReply('DonateAlliance',pending.requestId,false,
+            {ok=false,code='DONATION_COMMIT_SAVE_FAILED',retryable=true,personalSaveOk=false}))
+          local meta=donationData.requests.DonateAlliance
+          assert(meta.unresolved and not meta.responseObserved,'retryable reply is not completed business proof')
+          assert(donationData.state=='CONTENT' and donationData.donation==pending)
+          waiters:Advance(2);assert(donationData.queries==1)
+          presenter:ObserveAllianceBusinessConfirmation(donationView,pending.requestId,'RequestDonateAlliance','ALLIANCE_FINANCIAL')
+          waiters:Advance(2)
+          assert(donationData.donation==nil and donationData.queries==2 and #donationData.sent==1)
+          presenter:ObserveAllianceBusinessConfirmation(donationView,pending.requestId,'RequestDonateAlliance','ALLIANCE_FINANCIAL')
+          waiters:Advance(30);assert(donationData.queries==2)
+        ''')
+
+    def test_alliance_response_keeps_off_budget_and_rejects_stale_visit_without_decoding(self):
+        self.alliance_response_fixture()
+        self.check('''
+          local presenter=_HeadquartersAlliancePresenterLogic
+          presenter:DonateAlliance(donationView);local pending=donationData.donation
+          enabled=false
+          assert(allianceReply('DonateAlliance',pending.requestId,false,
+            {ok=false,code='DONATION_COMMIT_SAVE_FAILED',retryable=true}))
+          waiters:Advance(2);waiters:Advance(8);waiters:Advance(30)
+          assert(donationData.state=='CONTENT' and donationData.queries==0 and donationData.donation==pending)
+          _UIPresentationEventBusLogic.DecodeObject=function()error('STALE_REPLY_MUST_NOT_DECODE')end
+          donationData.mutations={};donationData.screen='HOME';donationData.state='HOME'
+          assert(allianceReply('DonateAlliance',pending.requestId,true,{ok=true}))
+          assert(donationData.state=='HOME' and donationData.queries==0 and donationData.donation==pending)
+          assert(#donationData.sent==1)
+        ''')
+
+    def test_alliance_normal_response_adds_no_read_or_replay_and_consumes_once(self):
+        for operation in ('GetAlliance','AttendAlliance','DonateAlliance'):
+            with self.subTest(operation=operation):
+                self.setUp(); self.alliance_response_fixture()
+                self.lua.globals().allianceOperation=operation
+                self.check('''
+                  local presenter=_HeadquartersAlliancePresenterLogic
+                  local id
+                  if allianceOperation=='DonateAlliance' then
+                    presenter:DonateAlliance(donationView);id=donationData.donation.requestId
+                  else id=presenter:BeginRequest(donationView,allianceOperation,'A','') end
+                  assert(allianceReply(allianceOperation,id,true,{ok=true}))
+                  assert(donationData.state=='CONTENT' and donationData.renders==1)
+                  assert(allianceReply(allianceOperation,id,true,{ok=true}))
+                  waiters:Advance(2);waiters:Advance(8);waiters:Advance(30)
+                  assert(donationData.renders==1 and donationData.queries==0)
+                  assert(#donationData.sent==(allianceOperation=='DonateAlliance' and 1 or 0))
+                ''')
+
     def test_donation_legacy_timer_cleanup_failure_cannot_hide_definitive_completion(self):
         self.alliance_donation_fixture()
         self.check('''
@@ -475,6 +600,82 @@ class ClientWaitTests(unittest.TestCase):
           waiters:Advance(10);assert(done==1 and next(waiters.Entries)==nil)
         ''')
 
+    def test_recovery_pairs_preserve_all_64_timing_rows_and_one_packet(self):
+        self.lua.globals()._HttpService.JSONEncode = type(self).native_json_encode
+        self.check('''
+          senderUserId='u';local bridge={_T={}};local totals,events={},{};local packets=0;local packetRows
+          _UtilLogic.ElapsedSeconds=100
+          _DataStorageService=setmetatable({},{__index=function()error('NO_STORAGE')end})
+          _UserService={GetUserEntityByUserId=function()return {PlayerComponent={UserId='u'},GetComponent=function()return bridge end}end}
+          _ResilienceReportLogic={RecordCounter=function(_,metric,operation,n)totals[metric..':'..operation]=(totals[metric..':'..operation] or 0)+n end,
+            Record=function(_,owner,event)assert(owner==nil);table.insert(events,event)end}
+          _ServerApplicationCompositionLogic:InstallResilienceClientMetricPorts()
+          local port=waiters.ReportPort;local send=port.send
+          port.send=function(seq,rows)packets=packets+1;packetRows=rows;send(seq,rows)end
+          for i=1,64 do waiters:Count('Operation'..i,'VISUAL',i%2==0)end
+          local keys={}
+          for id in pairs(_ResilienceClientMetricBridgeLogic.RecoveryRules)do if id~='UI.REPORT.OVERFLOW' then table.insert(keys,id)end end
+          table.sort(keys);assert(#keys>=16)
+          for i=1,16 do waiters:RecordRecovery(keys[i]);waiters:RecordRecovery(keys[i])end
+          waiters:OnUpdate(60)
+          assert(packets==1 and #packetRows==64 and #events==16)
+          for i=1,64 do
+            assert(totals['client_wait_eligible:CLIENT:Operation'..i..':VISUAL']==1)
+            assert(totals['client_wait_timeout:CLIENT:Operation'..i..':VISUAL']==(i%2==0 and 1 or 0))
+          end
+          for _,event in ipairs(events)do
+            assert(event.requestKind=='CLIENT_REPORTED' and event.occurrenceCount==2)
+            assert(event.eventType=='REQUEST_EXCEPTION' and event.severity=='SEV2' and event.profileCode==nil)
+          end
+          assert(totals['client_recovery_occurrences:UI.REPORT.OVERFLOW']==2)
+          assert(next(waiters.RecoveryCounters)==nil)
+          encodedRecoveryPacketBytes=#_HttpService:JSONEncode(packetRows)
+          assert(encodedRecoveryPacketBytes<16384)
+        ''')
+
+    def test_recovery_packet_validation_precedes_every_sink_and_rejects_private_fields(self):
+        self.check('''
+          senderUserId='u';local bridge={_T={}};local calls=0
+          _UtilLogic.ElapsedSeconds=100
+          _UserService={GetUserEntityByUserId=function()return {PlayerComponent={UserId='u'},GetComponent=function()return bridge end}end}
+          _ResilienceReportLogic={RecordCounter=function()calls=calls+1 end,Record=function()calls=calls+1 end}
+          _ServerApplicationCompositionLogic:InstallResilienceClientMetricPorts()
+          local rpc=_ResilienceClientMetricBridgeLogic
+          local timing={operation='GetShop',deadline='HARD',eligible=1,timedOut=0}
+          local good={recoveryRuleId='UI.WAIT.EXPIRED',recoveryCount=2}
+          for _,bad in ipairs({
+            {recoveryRuleId='UI.PRIVATE',recoveryCount=1},
+            {recoveryRuleId='UI.WAIT.EXPIRED',recoveryCount=0},
+            {recoveryRuleId='UI.WAIT.EXPIRED',recoveryCount=10001},
+            {recoveryRuleId='UI.WAIT.EXPIRED',recoveryCount=0/0},
+            {recoveryRuleId='UI.WAIT.EXPIRED',recoveryCount=1,payload='PRIVATE'},
+            {recoveryRuleId='UI.WAIT.EXPIRED'},
+            {recoveryRuleId='UI.WAIT.EXPIRED',recoveryCount=1,eligible=1}})do
+            rpc:ReportWindow(1,{timing,bad});assert(calls==0 and bridge._T.clientWaitSequence==nil)
+          end
+          rpc:ReportWindow(1,{timing,good,good});assert(calls==0)
+          rpc:ReportWindow(1,{timing,good});assert(calls==4 and bridge._T.clientWaitSequence==1)
+          rpc:ReportWindow(1,{good});rpc:ReportWindow(2,{good});assert(calls==4)
+        ''')
+
+    def test_actual_callback_recovery_is_counted_while_recovery_off_and_teardown_discards_it(self):
+        self.check('''
+          enabled=false;local expired=0;local packets={}
+          local allow=waiters.ReportPort.allowRecovery
+          waiters:RegisterReportPort({allowRecovery=allow,send=function(seq,rows)table.insert(packets,rows)end})
+          waiters:Track({active=true},'GetShop','first',{visual=function()error('PRIVATE')end,expired=function()expired=expired+1 end})
+          waiters:OnUpdate(60)
+          assert(expired==1 and #packets==1 and #packets[1]==2 and next(waiters.Entries)==nil)
+          local observed=0
+          for _,row in ipairs(packets[1])do
+            assert(row.payload==nil and row.message==nil)
+            if row.recoveryRuleId then assert(row.recoveryRuleId=='UI.WAIT.VISUAL' and row.recoveryCount==1);observed=observed+1 end
+          end
+          assert(observed==1)
+          waiters:RecordRecovery('UI.WAIT.EXPIRED');assert(next(waiters.RecoveryCounters)~=nil)
+          waiters:OnEndPlay();assert(next(waiters.RecoveryCounters)==nil)
+        ''')
+
     def test_overlay_releases_only_visual_claim_and_keeps_other_owner(self):
         self.check('''
           overlay:SetClaim('PERSISTENCE','a','waiting',100);assert(overlay.Blocker.Enable)
@@ -600,82 +801,6 @@ class ClientWaitTests(unittest.TestCase):
           local owner={active=true};local reads=0;local ports={read=function()reads=reads+1 end}
           assert(waiters:DeferRead(owner,ports));assert(waiters:DeferRead(owner,ports))
           waiters:Advance(2);assert(reads==1)
-    def test_recovery_pairs_preserve_all_64_timing_rows_and_one_packet(self):
-        self.lua.globals()._HttpService.JSONEncode = type(self).native_json_encode
-        self.check('''
-          senderUserId='u';local bridge={_T={}};local totals,events={},{};local packets=0;local packetRows
-          _UtilLogic.ElapsedSeconds=100
-          _DataStorageService=setmetatable({},{__index=function()error('NO_STORAGE')end})
-          _UserService={GetUserEntityByUserId=function()return {PlayerComponent={UserId='u'},GetComponent=function()return bridge end}end}
-          _ResilienceReportLogic={RecordCounter=function(_,metric,operation,n)totals[metric..':'..operation]=(totals[metric..':'..operation] or 0)+n end,
-            Record=function(_,owner,event)assert(owner==nil);table.insert(events,event)end}
-          _ServerApplicationCompositionLogic:InstallResilienceClientMetricPorts()
-          local port=waiters.ReportPort;local send=port.send
-          port.send=function(seq,rows)packets=packets+1;packetRows=rows;send(seq,rows)end
-          for i=1,64 do waiters:Count('Operation'..i,'VISUAL',i%2==0)end
-          local keys={}
-          for id in pairs(_ResilienceClientMetricBridgeLogic.RecoveryRules)do if id~='UI.REPORT.OVERFLOW' then table.insert(keys,id)end end
-          table.sort(keys);assert(#keys>=16)
-          for i=1,16 do waiters:RecordRecovery(keys[i]);waiters:RecordRecovery(keys[i])end
-          waiters:OnUpdate(60)
-          assert(packets==1 and #packetRows==64 and #events==16)
-          for i=1,64 do
-            assert(totals['client_wait_eligible:CLIENT:Operation'..i..':VISUAL']==1)
-            assert(totals['client_wait_timeout:CLIENT:Operation'..i..':VISUAL']==(i%2==0 and 1 or 0))
-          end
-          for _,event in ipairs(events)do
-            assert(event.requestKind=='CLIENT_REPORTED' and event.occurrenceCount==2)
-            assert(event.eventType=='REQUEST_EXCEPTION' and event.severity=='SEV2' and event.profileCode==nil)
-          end
-          assert(totals['client_recovery_occurrences:UI.REPORT.OVERFLOW']==2)
-          assert(next(waiters.RecoveryCounters)==nil)
-          encodedRecoveryPacketBytes=#_HttpService:JSONEncode(packetRows)
-          assert(encodedRecoveryPacketBytes<16384)
-        ''')
-
-    def test_recovery_packet_validation_precedes_every_sink_and_rejects_private_fields(self):
-        self.check('''
-          senderUserId='u';local bridge={_T={}};local calls=0
-          _UtilLogic.ElapsedSeconds=100
-          _UserService={GetUserEntityByUserId=function()return {PlayerComponent={UserId='u'},GetComponent=function()return bridge end}end}
-          _ResilienceReportLogic={RecordCounter=function()calls=calls+1 end,Record=function()calls=calls+1 end}
-          _ServerApplicationCompositionLogic:InstallResilienceClientMetricPorts()
-          local rpc=_ResilienceClientMetricBridgeLogic
-          local timing={operation='GetShop',deadline='HARD',eligible=1,timedOut=0}
-          local good={recoveryRuleId='UI.WAIT.EXPIRED',recoveryCount=2}
-          for _,bad in ipairs({
-            {recoveryRuleId='UI.PRIVATE',recoveryCount=1},
-            {recoveryRuleId='UI.WAIT.EXPIRED',recoveryCount=0},
-            {recoveryRuleId='UI.WAIT.EXPIRED',recoveryCount=10001},
-            {recoveryRuleId='UI.WAIT.EXPIRED',recoveryCount=0/0},
-            {recoveryRuleId='UI.WAIT.EXPIRED',recoveryCount=1,payload='PRIVATE'},
-            {recoveryRuleId='UI.WAIT.EXPIRED'},
-            {recoveryRuleId='UI.WAIT.EXPIRED',recoveryCount=1,eligible=1}})do
-            rpc:ReportWindow(1,{timing,bad});assert(calls==0 and bridge._T.clientWaitSequence==nil)
-          end
-          rpc:ReportWindow(1,{timing,good,good});assert(calls==0)
-          rpc:ReportWindow(1,{timing,good});assert(calls==4 and bridge._T.clientWaitSequence==1)
-          rpc:ReportWindow(1,{good});rpc:ReportWindow(2,{good});assert(calls==4)
-        ''')
-
-    def test_actual_callback_recovery_is_counted_while_recovery_off_and_teardown_discards_it(self):
-        self.check('''
-          enabled=false;local expired=0;local packets={}
-          local allow=waiters.ReportPort.allowRecovery
-          waiters:RegisterReportPort({allowRecovery=allow,send=function(seq,rows)table.insert(packets,rows)end})
-          waiters:Track({active=true},'GetShop','first',{visual=function()error('PRIVATE')end,expired=function()expired=expired+1 end})
-          waiters:OnUpdate(60)
-          assert(expired==1 and #packets==1 and #packets[1]==2 and next(waiters.Entries)==nil)
-          local observed=0
-          for _,row in ipairs(packets[1])do
-            assert(row.payload==nil and row.message==nil)
-            if row.recoveryRuleId then assert(row.recoveryRuleId=='UI.WAIT.VISUAL' and row.recoveryCount==1);observed=observed+1 end
-          end
-          assert(observed==1)
-          waiters:RecordRecovery('UI.WAIT.EXPIRED');assert(next(waiters.RecoveryCounters)~=nil)
-          waiters:OnEndPlay();assert(next(waiters.RecoveryCounters)==nil)
-        ''')
-
           assert(waiters:DeferRead(owner,ports));waiters:Advance(2);assert(reads==2)
           assert(not waiters:DeferRead(owner,ports))
           local closed={active=true};waiters:DeferRead(closed,ports);waiters:Close(closed)
