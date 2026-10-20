@@ -203,6 +203,25 @@ class DomainLoadIsolationRegression(unittest.TestCase):
             for key,raw in pairs(before)do assert(rewrite_durable[key]==raw)end
         ''')
 
+    def test_primary_holdings_still_fail_closed_without_fabricating_currency(self):
+        # Preserve the WIP's separate economic fail-closed case. Current policy
+        # keeps the account ready but denies every write to the unknown holding.
+        self.lua.execute('''rewrite_durable.Resources='{"schemaVersion":999,"gold":123456}'
+            local before=copy(rewrite_durable)
+            rewrite_manager:LoadAndBootstrap()
+            assert(rewrite_manager.RequestReady and rewrite_manager.LoadSucceeded)
+            assert(rewrite_manager._T.loadIsolatedDomains.Resources~=nil)
+            assert(not rewrite_coordinator:CanWriteDomains({'Resources','PlayerCore'}))
+            local resource=rewrite_components['script.PlayerResourceComponent']
+            local unit=_PersistenceUnitOfWorkLogic:Begin(rewrite_owner,
+                {{target=resource,domainKey='Resources'}})
+            assert(not unit.ok and unit.code=='PERSISTENCE_DOMAIN_UNAVAILABLE')
+            assert(not rewrite_manager:SaveDomainsAtomicAndWait(
+                {'Resources'},'FUTURE_RESOURCE_MUST_NOT_SAVE'))
+            assert(rewrite_writes==0 and rewrite_kicks==0)
+            for key,raw in pairs(before)do assert(rewrite_durable[key]==raw)end
+        ''')
+
     def test_old_code_rejects_the_same_preexisting_damage_without_new_schema_or_data_loss(self):
         # Rollback compatibility does not mean that released code learns the new isolation behavior.
         self.lua.execute('''isolate_payload('GeneralMail','{"schemaVersion":999,"claimed":"keep"}')''')

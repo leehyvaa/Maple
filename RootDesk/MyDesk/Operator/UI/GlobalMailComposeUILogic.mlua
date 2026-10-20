@@ -1,0 +1,202 @@
+@Logic
+script GlobalMailComposeUILogic extends Logic
+
+	-- Draft of one operator-written global mail. It is display state only: the server rebuilds the
+	-- attachment from registered ids and validates title, body, audience and quantities again.
+	property table Draft = {}
+	property boolean Editing = false
+	property table Bindings = {}
+
+	@ExecSpace("ClientOnly")
+	method Entity Control(string path)
+		-- Compose controls live under the global mail editor.
+		return _OperatorWorkspaceViewSupportLogic:Control("Content/Editor/MailCompose/" .. path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Copy(string key)
+		return _OperatorWorkspaceViewSupportLogic:W("global_mail_" .. key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Checkboxes and the clear button belong to the draft; adding items is the workspace asset picker.
+		self:Reset()
+		local existing = self:Control("Audience/Existing")
+		if isvalid(existing) then self.Bindings.existing = { entity = existing,
+			connection = existing:ConnectEvent(ButtonClickEvent, function() self:ToggleAudience("EXISTING") end) } end
+		local fresh = self:Control("Audience/New")
+		if isvalid(fresh) then self.Bindings.new = { entity = fresh,
+			connection = fresh:ConnectEvent(ButtonClickEvent, function() self:ToggleAudience("NEW") end) } end
+		local clear = self:Control("Custom/ClearItems")
+		if isvalid(clear) then self.Bindings.clear = { entity = clear,
+			connection = clear:ConnectEvent(ButtonClickEvent, function() self:ClearAssets() end) } end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		for _, binding in pairs(self.Bindings) do
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
+		end
+		self.Bindings = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Reset()
+		-- Neither audience is pre-checked: every send states who receives it.
+		self.Draft = { campaignId = "", title = "", message = "", assets = {}, existing = false, new = false }
+		self.Editing = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Capture()
+		-- Keeps typed text before the editor clears its fields for a page change or a row view.
+		if not self.Editing then return end
+		self.Draft.campaignId = _OperatorWorkspaceViewSupportLogic:Input("Content/Editor/KeyInput")
+		self.Draft.title = _OperatorWorkspaceViewSupportLogic:Input("Content/Editor/MailCompose/Custom/TitleInput")
+		self.Draft.message = _OperatorWorkspaceViewSupportLogic:Input("Content/Editor/MailCompose/Custom/MessageInput")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Detach()
+		-- The editor is about to clear or leave its fields; the next Show writes the draft back.
+		self:Capture()
+		self.Editing = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Show(boolean editing, boolean custom)
+		-- editing: a new send (audience row shown); custom: written by hand instead of a catalog template.
+		local root = _OperatorWorkspaceViewSupportLogic:Control("Content/Editor/MailCompose")
+		if isvalid(root) then root.Enable = editing end
+		local wasEditing = self.Editing
+		self.Editing = editing
+		if not editing then return end
+		local group = self:Control("Custom")
+		if isvalid(group) then group.Enable = custom end
+		local write = self:Control("WriteCustom")
+		if isvalid(write) then write.Enable = not custom end
+		if not wasEditing then
+			_OperatorWorkspaceViewSupportLogic:SetInput("Content/Editor/KeyInput", self.Draft.campaignId)
+			_OperatorWorkspaceViewSupportLogic:SetInput("Content/Editor/MailCompose/Custom/TitleInput", self.Draft.title)
+			_OperatorWorkspaceViewSupportLogic:SetInput("Content/Editor/MailCompose/Custom/MessageInput", self.Draft.message)
+		end
+		self:RenderLabels()
+		self:RenderAudience()
+		self:RenderAttachments()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderLabels()
+		local base = "Content/Editor/MailCompose/"
+		_OperatorWorkspaceViewSupportLogic:SetText(base .. "Custom/TitleLabel", self:Copy("title"))
+		_OperatorWorkspaceViewSupportLogic:SetText(base .. "Custom/MessageLabel", self:Copy("message"))
+		_OperatorWorkspaceViewSupportLogic:SetText(base .. "Custom/AttachLabel", self:Copy("attachments"))
+		_OperatorWorkspaceViewSupportLogic:SetText(base .. "Custom/AddItem", self:Copy("add_item"))
+		_OperatorWorkspaceViewSupportLogic:SetText(base .. "Custom/ClearItems", self:Copy("clear_items"))
+		_OperatorWorkspaceViewSupportLogic:SetText(base .. "WriteCustom", self:Copy("write_custom"))
+		_OperatorWorkspaceViewSupportLogic:SetText(base .. "Audience/Title", self:Copy("audience"))
+		_OperatorWorkspaceViewSupportLogic:SetText(base .. "Audience/Existing/Label", self:Copy("audience_existing"))
+		_OperatorWorkspaceViewSupportLogic:SetText(base .. "Audience/New/Label", self:Copy("audience_new"))
+		local title = self:Control("Custom/TitleInput")
+		if isvalid(title) then title.TextGUIRendererInputComponent.PlaceHolder = self:Copy("title_placeholder") end
+		local message = self:Control("Custom/MessageInput")
+		if isvalid(message) then message.TextGUIRendererInputComponent.PlaceHolder = self:Copy("message_placeholder") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderAudience()
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("Content/Editor/MailCompose/Audience/Existing/Box/Mark", self.Draft.existing == true)
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("Content/Editor/MailCompose/Audience/New/Box/Mark", self.Draft.new == true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ToggleAudience(string kind)
+		if kind == "EXISTING" then self.Draft.existing = not self.Draft.existing
+		elseif kind == "NEW" then self.Draft.new = not self.Draft.new end
+		self:RenderAudience()
+		log("[VRF] DE-OPS GLOBAL_MAIL_AUDIENCE existing=" .. tostring(self.Draft.existing) .. " new=" .. tostring(self.Draft.new))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Audience()
+		-- Both boxes = every account now and later (the legacy campaign meaning).
+		if self.Draft.existing and self.Draft.new then return "ALL" end
+		if self.Draft.existing then return "EXISTING" end
+		if self.Draft.new then return "NEW" end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string AudienceText(string audience)
+		-- Shared by the review popup and the campaign rows; campaigns without the field are ALL.
+		if audience == "EXISTING" then return self:Copy("audience_existing_only") end
+		if audience == "NEW" then return self:Copy("audience_new_only") end
+		return self:Copy("audience_all")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AddAsset(string kind, string id, integer quantity, string name)
+		-- One line per item: picking the same item again replaces its quantity.
+		self:Capture()
+		for _, asset in ipairs(self.Draft.assets) do
+			if asset.kind == kind and asset.id == id then
+				asset.quantity = quantity
+				asset.name = name
+				return
+			end
+		end
+		table.insert(self.Draft.assets, { kind = kind, id = id, quantity = quantity, name = name })
+		log("[VRF] DE-OPS GLOBAL_MAIL_ASSET_ADDED kind=" .. kind .. " id=" .. id .. " quantity=" .. tostring(quantity)
+			.. " count=" .. tostring(#self.Draft.assets))
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer AssetCount()
+		return #self.Draft.assets
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearAssets()
+		self.Draft.assets = {}
+		self:RenderAttachments()
+	end
+
+	@ExecSpace("ClientOnly")
+	method string AttachmentText()
+		local parts = {}
+		for _, asset in ipairs(self.Draft.assets) do
+			table.insert(parts, tostring(asset.name) .. " x" .. tostring(asset.quantity))
+		end
+		if #parts == 0 then return self:Copy("no_items") end
+		return table.concat(parts, ", ")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderAttachments()
+		_OperatorWorkspaceViewSupportLogic:SetText("Content/Editor/MailCompose/Custom/AttachSummary", self:AttachmentText())
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildContentJson()
+		-- Returns "" with the reason shown by the caller; the server repeats every check.
+		self:Capture()
+		local title = self.Draft.title or ""
+		if string.match(title, "%S") == nil then return "" end
+		if #self.Draft.assets == 0 then return "" end
+		local assets = {}
+		for _, asset in ipairs(self.Draft.assets) do
+			table.insert(assets, { kind = asset.kind, id = asset.id, quantity = tostring(asset.quantity) })
+		end
+		return _HttpService:JSONEncode({ title = title, message = self.Draft.message or "", assets = assets })
+	end
+
+	@ExecSpace("ClientOnly")
+	method string MissingReason()
+		-- First missing piece of a hand-written draft, as a copy key suffix.
+		self:Capture()
+		if string.match(self.Draft.title or "", "%S") == nil then return "title_required" end
+		if #self.Draft.assets == 0 then return "items_required" end
+		return ""
+	end
+end

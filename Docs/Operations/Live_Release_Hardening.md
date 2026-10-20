@@ -17,9 +17,9 @@
 
 순서는 1단계 게이트·위반 목록1시간, 2단계 위반만 수정2시간, 3단계 통합, 4단계 Maker·크레딧3시간이다. 사용자 정지 시간은 제외하며 단계 제한을 넘기면 연장하지 않고 PASS/FAIL/미검증을 보고하고 멈춘다. 1단계 재개 마감은 2026-10-20 12:21:46 UTC로 보수적으로 고정했다. 이전의 16~28시간 추정과 진행률65%는 현재 계획으로 사용하지 않는다.
 
-`C:/DungeonExplorers`·Maker 사용 금지는 해제됐지만 메인 폴더 파일을 직접 덮어쓰거나 복사하지 않는다. 사용자가 WIP70경로를 기준246의 로컬 `wip/mail-pending-20261020`에 커밋하고 완료를 알리면, 격리 `fix/live-resilience-design-20261020`에서 그 브랜치를 merge한다. CSV는 양쪽 행을 보존하고 DataSetManifestData MINIMUM을 실제 행수와 맞춘다. AccountResetOverlayUI는 UIBuilder로 양쪽 변경을 재적용하며 raw JSON 병합을 하지 않는다. 겹치는 시험3개의 양쪽 단언을 유지한다.
+`C:/DungeonExplorers`·Maker 사용 금지는 해제됐지만 메인 폴더 파일을 직접 덮어쓰거나 복사하지 않는다. 사용자가 전달한 `wip/mail-pending-20261020=2d77428a4e3a64abfa680ca894451b8cbb997748`의 부모는246이며 실제 diff는36경로다. 사전 WIP70경로 중34개는 줄바꿈 차이였고, 실제 겹침은 storage 시험3개뿐이다. CSV7개·AccountResetOverlayUI는 양쪽 내용 충돌이 없어 다시 작성하지 않는다. 격리 후보에서 merge하고 시험의 양쪽 보호 단언을 정본 정책에 맞춰 합친다.
 
-병합 검증 뒤 Maker가 읽는 `C:/DungeonExplorers`의 체크아웃 전환은 **사용자에게 정확한 SHA를 요청하고 완료 통보를 받은 뒤** 진행한다. 에이전트가 직접 바꾸지 않는다. 후보→246→후보 롤백 때의 각 전환도 같은 절차다. 운영 DB 접근·라이브 게시·push는 금지다. 3단계 병합과 4단계 Maker 실측의 확인/미확인 결과를 따로 보고하며, 현재는 WIP 커밋 완료 통보 전이다.
+병합 검증 뒤 Maker가 읽는 `C:/DungeonExplorers`의 체크아웃 전환은 **사용자에게 정확한 SHA를 요청하고 완료 통보를 받은 뒤** 진행한다. 에이전트가 직접 바꾸지 않는다. 후보→246→후보 롤백 때의 각 전환도 같은 절차다. 운영 DB 접근·라이브 게시·push는 금지다. 3단계 병합과 4단계 Maker 실측의 확인/미확인 결과를 따로 보고한다.
 
 새 라이브 계약은 `Resources.displaySettings.schemaVersion=1`과 `mapLandmarks` 보존, 누락 기본값 BOSS=true/TREASURE=false/ALTAR=false, 설정 setter의 nil 인자 시 기존 값 유지, 6인자 표시 설정 RPC, 장착 무기만 표시, 휴식 노드 간격 보존이다. 자동 병합으로 끝내지 않고 저장 왕복과 호출 사슬을 검증한다.
 
@@ -41,6 +41,26 @@
 별도 새 라이브 계약 검증은 무기/휴식37개, 설정 저장5개·호출10개, 병합 충돌한 숙련 보상8개가 호스트 통과했다. 설정 시험 초기 실패는 모의 Entity·클래스 바인딩 및 공백 정규화 기대의 오류였으며 로그를 보존했다. native RPC의 생략 인자 직렬화와 화면은 Maker에서 별도 확인한다. ShopProductData와 `*Reward*.csv`는 새 라이브 기준 대비 후보의 변경이 없다.
 
 다음 업데이트 목록은 P3 항목별 부분 writer, 여섯 기준 밖의 UI 표시·잠금 예외, 전체 shadow 연결·내부 callback 증거 확대·플레이북1~10 리허설이다. 기존 UI51 감사의 미완료15행(1·3·5·16·17·25·26·27·30·31·32·33·34·35·37)은 **확정 결함15개가 아니라 검증 잔여**이며 이번 배포의 추가 차단 조건으로 올리지 않는다.
+
+### 3단계 WIP 병합·정본 판정
+
+Git의 실제 add/add 충돌은 `domain_load_isolation_regression.py`·`league_background_recovery_regression.py`·`presentation_repair_rollback_regression.py` 세 파일이다. CSV7개와 AccountResetOverlayUI의 이전11경로 겹침 예상은 폐기한다. 정본 카탈로그 입력 검사는205표/CSV213개 PASS이며 manifest의 자기 선언 MINIMUM205가 실제205행과 맞는다. TreasureChestRewardData의 WIP diff는 BOM3바이트뿐이고 보상 셀 변경은 없다.
+
+| 들어온 파일/묶음 | 통합 결정 | 정본과 근거 |
+|---|---|---|
+| RuntimeErrorReportLogic.mlua와 짝 metadata | incoming 추가분 제외 | 기존 ResilienceReportLogic.Record/Flush 유지. WIP에는 생산 호출자·운영 flag 등록이 없고 별도 큐가 생긴다. WIP의 일반 Send는 cold 설정 Get이 가능하지만 정본은 SendCachedRaw로 보고 경로 DB0을 지킨다. |
+| RuntimeErrorPolicyLogic.mlua와 짝 metadata | incoming 추가분 제외 | 기존 EventShape·ResilienceSourceLocationLogic·ClientMetric RecoveryRules 유지. 별도 정책은 위 미연결 producer만 참조한다. 고정 rule/source 계약을 두 벌로 만들지 않는다. |
+| GameRequestBridgeRuntimeDiagnosticLogic.mlua와 짝 metadata | incoming 추가분 제외 | 기존 ResilienceClientMetricBridgeLogic.ReportWindow 유지. WIP 새 RPC에는 호출자·rate 행이 없다. 기존 인증·순서·크기·30초 제한을 사용하며 RPC184개를 유지한다. |
+| runtime_error_reporting_regression.py | 별도 API 전용 incoming 파일 제외 | 25개 시험은 누락된 flag/rate/consumer를 stub하는 구상이다. privacy·권한·재전송·원문/dirty·busy 보호 의도는 기존 정본 시험에 매핑했다. 원본은2d 커밋과 외부 비교표에 보존한다. |
+| GlobalMailComposeUILogic와 metadata·우편 builder2개 | WIP 원본 보존 | 클라이언트 작성기이며 RuntimeError 세 경로에 의존하지 않는다. 기존 template/campaign→mailglobal→Register 및 GLOBAL_MAIL_WRITE 경로는 유지한다. |
+| WIP UI9개·dataset metadata·directory | WIP 원본 보존 | 후보와 내용 충돌이 없다. UI를 raw JSON으로 병합하거나 AccountResetOverlayUI를 다시 작성하지 않았다. |
+| storage 시험3개 | 양쪽 단언 통합 | 원문·영수증·단회 지급·경제 쓰기 차단을 보존한다. 정책 충돌은 승인된 후보의 영역 readonly와 전경3회 읽기 뒤300초 재확인/OFF 중단으로 정리한다. |
+
+`RuntimeError*`는 출시된 타입이 아니며 들어온 추가 단위만 Git에서 제외했다. `.codeblock` JSON을 손으로 작성·수정하지 않았다. WIP의 직접 Discord 호출은 현재 필터가 SCRIPT/CAPTURED를 거부하므로 실제 발송 근거가 없고, 무조건 수용하는 시험 stub을 실제 알림 성공으로 사용하지 않는다.
+
+**우편의 미확인 범위:** WIP 수기·대상 선택 우편에는 MailCompose 화면 트리·호출자·locale·서버의 audience/content 처리 메서드가 없다. 들어온 코드를 보존했지만 이 기능이 완성되거나 실제 발송된 것은 아니다. WIP의 audience6·수동 지도5·화면 복구14 시험은 원문을 보존하고 feature로 등록했으며 실행 미확인이다. 등록을 PASS로 세거나 skip/expected-failure로 숨기지 않는다. 이번 여섯 조건 밖의 신규 우편 완성과 UI 확대는 시작하지 않는다.
+
+**다음 업데이트로 남긴 보고 구상:** player 생성 전 보고,12행 timeline, 예외 문자열에서 category/symbol 추출, 일부 native JSON/notice 경계의 WIP 단언과 정본의 정확한 동등성은 입증하지 않았다. 미연결 보고 체계를 새로 활성화하는 대신 이 미확인 범위를 명시한다. 비교·단언 매핑은 외부 `reviews/wip-runtime-report-canonical-audit.md`·`wip-tests3-assertion-map.md`, 우편 보존 검토는 `wip-mail-preservation-review.md`에 보관한다.
 
 ## 과거 진행 기록 — 위 최신 범위로 대체
 

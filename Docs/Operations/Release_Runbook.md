@@ -231,7 +231,7 @@ UI 대표 시험은 서버에서 `_ResilienceMakerFaultFixtureLogic:EnableClient
 
 ### 최종 통합 후 Maker 검증 고정 순서
 
-Maker 작업 폴더는 `C:/DungeonExplorers`로 유지한다. 에이전트는 이 폴더의 파일을 직접 덮어쓰기·복사·체크아웃하거나 임의로 stash/reset하지 않는다. 사용자가 WIP를 기준246의 `wip/mail-pending-20261020`에 로컬 커밋하고 알려주면, 격리 후보에서 해당 브랜치를 merge한다. CSV의 양쪽 행·manifest MINIMUM 정합, UIBuilder를 통한 AccountResetOverlayUI 양쪽 변경, 시험3개의 양쪽 단언을 보존한다. 실제 커밋의 변경 목록을 다시 확인하며 과거11개 예상 충돌만으로 범위를 단정하지 않는다.
+Maker 작업 폴더는 `C:/DungeonExplorers`로 유지한다. 에이전트는 이 폴더의 파일을 직접 덮어쓰기·복사·체크아웃하거나 임의로 stash/reset하지 않는다. 사용자 전달 WIP는 `2d77428a4`(부모246, 실제36경로)이며 격리 후보에서 merge한다. 실제 충돌은 storage 시험3개뿐이다. CSV7개·AccountResetOverlayUI는 내용 변경/충돌이 없어 다시 작성하지 않고 manifest MINIMUM205 정합을 확인한다. WIP의 미연결 RuntimeError 보고3개는 기존 정본으로 통일하고 우편 코드·UI는 보존한다. 상세 [파일별 정본 판정](Live_Release_Hardening.md#3단계-wip-병합정본-판정)을 따른다.
 
 통합 완료 뒤 **정확한 검증 SHA로의 체크아웃을 사용자에게 요청**한다. 완료 통보와 로컬 HEAD/clean 상태 확인 뒤 Maker Refresh를 실행한다. 후보→246→후보 롤백의 각 체크아웃도 사용자만 수행한다. 후보 브랜치가 격리 worktree에 연결돼 있으면 메인은 해당 SHA의 detached checkout으로 검증할 수 있다. 운영 DB·게시·push는 수행하지 않는다. 4단계3시간 창은 통합 후보 체크아웃 확인 후 검증 시작 시각과 마감을 기록한다.
 
