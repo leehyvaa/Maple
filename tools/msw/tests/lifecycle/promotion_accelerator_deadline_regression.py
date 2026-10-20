@@ -66,7 +66,7 @@ class PromotionAcceleratorDeadlineRegression(unittest.TestCase):
         g._PersistenceRuntimePolicyCatalogLogic.GetInteger = lambda _, key: policies[key]
         self.lua.execute("""
             app, pending, resources = _FacilityJobApplicationLogic, _PendingJobComponent, _PlayerResourceComponent
-            coordinator = {WriteInProgress = false, MarkDomainDirty = function() end}
+            coordinator = {_T = {}, WriteInProgress = false, MarkDomainDirty = function() end}
             manager = {LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end,
                 BuildClientSnapshotJson = function() return "{}" end}
             owner = {GetComponent = function(self, name)

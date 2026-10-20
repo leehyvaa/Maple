@@ -45,6 +45,8 @@ class ClinicStartTransactionRegression(unittest.TestCase):
              {"IsSupportedSchema", "GetValidationCode"})
         load("PersistenceUnitOfWorkLogic", "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua",
              {"Begin", "Rollback", "ChangedEntries", "Commit", "CanBufferExploration"})
+        load("PersistenceResiliencePortLogic", "RootDesk/MyDesk/Shared/Persistence/PersistenceResiliencePortLogic.mlua",
+             {"TrackRequestUnit", "ValidateOwnedWrite"})
 
         def unpack(value):
             if lua_type(value) != "table":

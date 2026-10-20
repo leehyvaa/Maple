@@ -46,6 +46,8 @@ class ScoutInstantDeadlineRegression(unittest.TestCase):
             "CharacterProgressionRepositoryLogic": {"EnsureLoaded", "LoadLifecycleFacilityCatalog",
                 "GetLifecycleFacility", "GetLifecycleFacilityCount", "GetLifecycleJob", "GetGrowthPolicyCatalog"},
             "CharacterGenerationCatalogLogic": {"EnsureLoaded", "GetRuleInteger", "GetRosterBaseCapacity", "GetRosterMaxExtraSlots"},
+            "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "GetLifecycleRule"},
+            "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetMaximumPowerScoreLevel"},
             "ResourceLedgerCatalogLogic": None,
         }.items():
             self.h.load_class(name, methods)
@@ -77,6 +79,19 @@ class ScoutInstantDeadlineRegression(unittest.TestCase):
         ledger.OrderedIds, ledger.IdsByStore, ledger.IsReady = self.lua.table_from(list(entries)), self.lua.table(), True
         policies = {r["policyKey"]: int(r["numberValue"]) for r in rows("PersistenceRuntimePolicyData.csv") if r["valueType"] == "INTEGER"}
         g._PersistenceRuntimePolicyCatalogLogic.GetInteger = lambda _, key: policies[key]
+        lifecycle = g._CharacterLifecycleCatalogLogic
+        lifecycle.IsReady = True
+        lifecycle.LifecycleRule = self.lua.table_from({
+            "promotionPotentialCap": int(rows("CharacterLifecycleRuleData.csv")[0]["promotionPotentialCap"])})
+        for field in ("InjuryOutcomes", "Promotions", "RetirementGrowthRule", "RetirementRewardRules"):
+            lifecycle[field] = self.lua.table()
+        growth = g._SkillGrowthRuleCatalogLogic
+        growth.IsReady = True
+        growth.SystemRules = self.lua.table_from({r["ruleId"]: float(r["numberValue"])
+            for r in rows("SkillSystemRuleData.csv") if r["numberValue"]})
+        growth.PowerScores = self.lua.table_from({
+            r["sourceKind"] + ":" + r["sourceKey"]: int(r["powerScore"])
+            for r in rows("SkillPowerScoreData.csv") if r["enabled"] == "true"})
         self.lua.execute("""
 			app, pending, resources = _CharacterMetaApplicationLogic, _PendingJobComponent, _PlayerResourceComponent
 			characters, squads, inventory = _CharacterDataComponent, _SquadDataComponent, _PlayerInventoryComponent
@@ -89,7 +104,7 @@ class ScoutInstantDeadlineRegression(unittest.TestCase):
 			_PersistenceDomainRegistryLogic.GameplayFactOutboxKey = "GameplayFactOutbox"
 			_PersistenceDomainRegistryLogic.QuestProgressKey = "QuestProgress"
 			_PersistenceDomainRegistryLogic.AchievementProgressKey = "AchievementProgress"
-            coordinator = {WriteInProgress = false, MarkDomainDirty = function() end}
+            coordinator = {_T = {}, WriteInProgress = false, MarkDomainDirty = function() end}
             manager = {LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end}
 			components = {["script.PendingJobComponent"] = pending, ["script.PlayerResourceComponent"] = resources,
 				["script.CharacterDataComponent"] = characters, ["script.SquadDataComponent"] = squads,

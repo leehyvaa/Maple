@@ -22,6 +22,7 @@ class MasteryRewardRegression(unittest.TestCase):
         self.h.lua.execute('''
             _FacilityTrainingDomainLogic={NormalizeCharacter=function(_,c) return c end}
             _SkillDefinitionCatalogLogic={GetSkill=function(_,id) if rules[id] then return {grade=id} end end}
+            _SkillDefinitionCatalogLogic.GetOwnedSkill=_SkillDefinitionCatalogLogic.GetSkill
             _SkillEconomyCatalogLogic={GetGradeEconomyRule=function(_,g) return rules[g] end}
             _SkillGrowthRuleCatalogLogic={GetUnlockedSlotCount=function() return 2 end}
             function fixture(g)
@@ -85,6 +86,8 @@ class MasteryRewardRegression(unittest.TestCase):
         self.h.load_class('PlayerInventorySupportLogic', {'CanonicalEngravingScrollId', 'SupportAddStackablesOnce', 'IsRetiredUnusedMaterial'})
         self.h.lua.execute('''
             _ResourceLedgerCatalogLogic={AcceptsIntoStore=function() return true end,IsDynamicStackable=function() return false end}
+            _EquipmentCatalogLogic={EnsureLoaded=function()return true end,
+                GetOwned=function()error('fragment-only fixture queried equipment')end}
             _InventoryOperationCatalogLogic.ContainsStackable=function() return true end
             local d={schemaVersion=1,stackables={},appliedOps={},dataVersion=1}
             local inv=_PlayerInventoryComponent

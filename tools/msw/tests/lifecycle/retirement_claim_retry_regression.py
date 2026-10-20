@@ -57,7 +57,7 @@ selections = {
     "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetMaximumSlotCount", "GetUnlockedSlotCount",
         "GetMaximumPowerScoreLevel", "ParseSkillPowerScoreData"},
     "DeterministicRandomLogic": {"LegacyFacilityJobSeedV1"},
-    "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "IsRetirementRewardKind", "NormalizeRetirementRewardKind", "GetRetirementGrowthRule", "GetRetirementRewardRule", "CopyValue", "ParseInteger", "LoadRetirementGrowthRule", "LoadRetirementRewardRules", "ParseEnabledRetirementRewardRow", "GetPromotionRule", "GetLevelCap"},
+    "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "GetLifecycleRule", "IsRetirementRewardKind", "NormalizeRetirementRewardKind", "GetRetirementGrowthRule", "GetRetirementRewardRule", "CopyValue", "ParseInteger", "LoadRetirementGrowthRule", "LoadRetirementRewardRules", "ParseEnabledRetirementRewardRow", "GetPromotionRule", "GetLevelCap"},
     "ResourceLedgerCatalogLogic": None,
     "ResourceLedgerDomainLogic": {"WithGold", "MergeInto", "Classify", "ResolveStore"},
     "ResourceLedgerSupportLogic": {"Spend", "Grant", "CanAfford", "BuildOperationId", "FailWithMutated"},
@@ -107,7 +107,8 @@ catalog_data = {"UniqueSkillEvolutionData": unique_data,
 g._DataService = lua.table_from({"GetTable": lambda _, name: catalog_data.get(name)})
 manifest_minimums = {r["dataSetName"]: int(r["minRows"]) for r in rows("DataSetManifestData.csv")}
 g._DataSetManifestCatalogLogic = lua.table_from({"GetDeclaredMinimum": lambda _, name: manifest_minimums.get(name, 0)})
-g._MonsterSkillCatalogLogic = lua.table_from({"Get": lambda _, skill_id: None})
+g._MonsterSkillCatalogLogic = lua.table_from({
+    "Get": lambda _, skill_id: None, "GetOwned": lambda _, skill_id: None})
 assert g._UniqueSkillEvolutionCatalogLogic.EnsureLoaded(g._UniqueSkillEvolutionCatalogLogic)
 
 
@@ -121,6 +122,8 @@ life.RetirementRewardRules = rewards.retirementRewardRules
 life.DefaultRetirementRewardKind = "INSTRUCTOR"
 for field in ("InjuryOutcomes", "LifecycleRule"):
     life[field] = lua.table()
+life.LifecycleRule = lua.table_from({
+    "promotionPotentialCap": int(rows("CharacterLifecycleRuleData.csv")[0]["promotionPotentialCap"])})
 # Retirement requires the current promotion tier's level cap on the continuous 1~50 scale.
 life.Promotions = lua.table_from({int(r["promotion"]): {"promotion": int(r["promotion"]), "levelCap": int(r["levelCap"])}
     for r in rows("PromotionProgressionData.csv") if r["enabled"] == "true"}, recursive=True)
@@ -135,7 +138,7 @@ quests = {PayloadJson = '{"schemaVersion":1,"applied":0}'}
 achievements = {PayloadJson = '{"schemaVersion":1,"applied":0}'}
 function quests:RestorePayload(raw) self.PayloadJson = raw end
 function achievements:RestorePayload(raw) self.PayloadJson = raw end
-coordinator = {WriteInProgress = false, MarkDomainDirty = function() end}
+coordinator = {_T = {}, WriteInProgress = false, MarkDomainDirty = function() end}
 manager = {LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end,
     BuildClientSnapshotJson = function() return "{}" end}
 components = {["script.PendingJobComponent"] = pending, ["script.PlayerResourceComponent"] = resources,
@@ -261,6 +264,7 @@ mailbox.Entity = owner
 _PersistenceDomainRegistryLogic.GeneralMailKey = "GeneralMail"
 function _CharacterDomainLogic:ResolveDisplayName(row) return row.displayName or row.characterId end
 _EquipmentCatalogLogic = {Get = function() return {localeKey = "item.x"} end}
+_EquipmentCatalogLogic.GetOwned=_EquipmentCatalogLogic.Get
 _InventoryOperationCatalogLogic = {GetDismantleReward = function(_, level) return {rewards = {gold = 100 * level}} end}
 function assertClaimedOnce()
     local lifecycle = pending:GetData().lifecycle

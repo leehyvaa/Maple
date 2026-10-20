@@ -53,7 +53,14 @@ class AwakeningStatGain(unittest.TestCase):
         self.h.load_class('GrowthApplicationLogic', {'AttachEquipmentContext'})
         self.h.load_class('SkillProjectionDomainLogic', {'AttachAwakeningResult'})
         self.h.load_class('PersistenceUnitOfWorkLogic')
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/CharacterLifecycleRuleData.csv').open(
+                encoding='utf-8-sig', newline='') as stream:
+            self.lua.globals().current_potential_cap = next(
+                int(row['promotionPotentialCap']) for row in csv.DictReader(stream)
+                if row['enabled'] == 'true')
         self.lua.execute('''
+            _CharacterLifecycleCatalogLogic={GetLifecycleRule=function()
+                return {promotionPotentialCap=current_potential_cap}end}
             member()
             characters=_CharacterDataComponent
             characters:ReplaceData({schemaVersion=2,dataVersion=31,characters={character},

@@ -294,10 +294,12 @@ assert(not failed.ok and failed.code=='SAVE_FAILED')
 assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR,'failed save did not roll back')
 if mode=='CODEC' then assert(manager.RequestReady and writes==0)
 else
- assert(not manager.RequestReady and not manager.LoadComplete and not manager.LoadSucceeded)
+ assert(manager.RequestReady and manager.LoadComplete and manager.LoadSucceeded and kicked==0)
+ local isolated=coordinator:GetBlockedDomains()
+ assert(isolated.Characters and isolated.Resources and isolated.PendingJobs==nil)
  local count=writes
  local blocked=request(kind,'fresh-request',kind=='Customize' and 1 or 'Original',false)
- assert(not blocked.ok and writes==count)
+ assert(not blocked.ok and blocked.code=='PERSISTENCE_DOMAIN_UNAVAILABLE' and writes==count)
 end
 fresh_load();mode='OK'
 assert(request(kind,'fresh-request',kind=='Customize' and 1 or 'Original').ok)
@@ -425,6 +427,9 @@ _PersistenceRuntimePolicyCatalogLogic.GetClientLoadPollPolicy=function()
  delayMs=runtime_policy_values.CLIENT_LOAD_POLL_DELAY_MS,millisecondsPerSecond=runtime_milliseconds_per_second}
 end
 _PersistenceDomainRegistryLogic.GetStorageKeys=function() return {'Resources','Characters'} end
+-- This fixture stores expanded JSON directly; compact codecs are tested separately.
+-- The write descriptor must decode the same explicit format when freezing preimages.
+_PersistenceDomainRegistryLogic.DecodePayloads=function(_,values)return {ok=true,values=values}end
 -- These descriptor identities are metadata for the shared save coordinator; this fixture has no objective domains.
 _PersistenceDomainRegistryLogic.QuestProgressKey='QuestProgress'
 _PersistenceDomainRegistryLogic.AchievementProgressKey='AchievementProgress'
@@ -492,6 +497,7 @@ _DataStorageService.GetUserDataStorage=function(self,profile)
   if mode=='ERROR_COMMITTED' then return 1000001,nil end
   if mode=='EXCEPTION_COMMITTED' then error('injected exception after commit') end
   if mode=='ACK_COMMITTED' then return 0,{} end
+  if mode=='PARTIAL_ACK_COMMITTED' then return 0,{infos[1]} end
   assert(mode=='OK');return 0,infos
  end}
 end

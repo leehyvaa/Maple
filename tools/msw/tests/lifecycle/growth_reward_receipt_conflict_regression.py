@@ -5,6 +5,7 @@ UoW execute. Growth candidate generation and native/catalog/storage/snapshot
 are explicit host ports. Existing saved keys/receipts are never migrated away.
 """
 from pathlib import Path
+import csv
 import json
 import sys
 import unittest
@@ -44,6 +45,12 @@ class GrowthRewardReceiptConflictRegression(unittest.TestCase):
         load("CharacterPersistencePolicyLogic", "RootDesk/MyDesk/Character/Policy/CharacterPersistencePolicyLogic.mlua")
         load("PersistenceUnitOfWorkLogic", "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua",
              {"Begin", "Rollback", "ChangedEntries", "Commit", "CanBufferExploration"})
+        load("PersistenceResiliencePortLogic", "RootDesk/MyDesk/Shared/Persistence/PersistenceResiliencePortLogic.mlua")
+        load("ReleasedOwnedWritePolicyLogic", "RootDesk/MyDesk/Shared/Persistence/ReleasedOwnedWritePolicyLogic.mlua")
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/SkillSystemRuleData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            g.mastery_max = next(int(row["numberValue"]) for row in csv.DictReader(stream)
+                                 if row["ruleId"] == "MASTERY_MAX_LEVEL")
 
         def unpack(value):
             if lua_type(value) != "table":
@@ -65,6 +72,11 @@ class GrowthRewardReceiptConflictRegression(unittest.TestCase):
             _PersistenceDomainRegistryLogic = {CharactersKey = 'Characters', InventoryKey = 'Inventory',
                 GetDescriptor = function(self, key) return {componentType = 'script.' .. key} end}
             _PersistenceRuntimePolicyCatalogLogic = {GetInteger = function() return 4 end}
+            _SkillGrowthRuleCatalogLogic={GetMasteryMaxLevel=function()return mastery_max end}
+            _PersistenceResiliencePortLogic:RegisterResilienceRecoveryPort({
+                ownedWrite=function(key,before,after)
+                    return _ReleasedOwnedWritePolicyLogic:ValidateRawChange(key,before,after)
+                end})
             _ResourceLedgerCatalogLogic = {AcceptsIntoStore = function(self, store, id)
                 return store == 'STACKABLE' and id == 'mastery_stone' end}
             _PlayerInventorySupportLogic = {CanonicalEngravingScrollId = function(self, id) return id end,

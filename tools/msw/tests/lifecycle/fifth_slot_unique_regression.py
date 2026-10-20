@@ -179,7 +179,9 @@ class FifthSlotUniqueRegression(existing.UniqueSelectionInheritance):
             _CharacterDomainLogic={GetUnlockedSkillSlotCount=function(self,p) return p+1 end}
             _SkillGrowthRuleCatalogLogic.GetMasteryMaxLevel=function() return 5 end
             _SkillGrowthRuleCatalogLogic.GetPowerScore=function(self,kind,level) return tonumber(level) or 0 end
+            _SkillGrowthRuleCatalogLogic.GetOwnedPowerScore=_SkillGrowthRuleCatalogLogic.GetPowerScore
             _SkillDefinitionCatalogLogic={GetSkill=function() return nil end}
+            _SkillDefinitionCatalogLogic.GetOwnedSkill=_SkillDefinitionCatalogLogic.GetSkill
             _SnapshotMatchCatalogLogic={GetRuleInteger=function() return 10000 end}
             _AppearanceCodeLogic={EnsureCode=function() return {} end}
             local ch=persisted.characters[1]
@@ -259,6 +261,8 @@ class FifthSlotUniqueRegression(existing.UniqueSelectionInheritance):
                 CanonicalSkillId=function(self,id) return id=='monster-demo' and id or '' end,
                 GetSkill=function(self,id) return id=='monster-demo' and {id=id,kind='ACTIVE',skillType='ACTIVE',grade='COMMON',requirements={}} or nil end,
                 LegacyAlias=function() return '' end}
+            _SkillDefinitionCatalogLogic.GetOwnedSkill=_SkillDefinitionCatalogLogic.GetSkill
+            _SkillDefinitionCatalogLogic.CanonicalOwnedSkillId=_SkillDefinitionCatalogLogic.CanonicalSkillId
             _SkillGrowthRuleCatalogLogic={EnsureLoaded=function() return true end,
                 GetMaximumSlotCount=function() return 5 end,GetUnlockedSlotCount=function() return 5 end,
                 GetSlotPermission=function(self,i) return {activeAllowed=i%2==1,topAllowed=i==5} end,
