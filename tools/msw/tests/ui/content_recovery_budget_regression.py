@@ -14,6 +14,7 @@ class ContentRecoveryBudgetRegression(unittest.TestCase):
         cls.h = create_harness()
         for name, methods in {
             'UIScreenRequestSessionLogic': None,
+            'ExpeditionDispatchRequestRecoveryLogic': None,
             'UIRequestWaitLogic': None,
             'EngravingRequestRecoveryLogic': None,
             'AutoRequestRecoveryLogic': None,
@@ -98,15 +99,24 @@ class ContentRecoveryBudgetRegression(unittest.TestCase):
             assert(reads==3 and v.RequestSession.recovering and v.PendingRequestId=='')
         ''')
 
-    def test_dispatch_recovery_budget_exhaustion_is_error_not_loading(self):
+    def test_dispatch_recovery_budget_exhaustion_is_finite_and_keeps_unknown_state(self):
         self.lua.execute('''
-            local v=_ExpeditionDispatchUILogic;v._T={};v.SessionActive=true;v.StatusText={}
+            local v=_ExpeditionDispatchUILogic;v._T={};v.SessionActive=true;v.StatusText={};v.RequestPhase='LOADING:REFRESH'
             v.GetBridge=function()return bridge end;v.CurrentStep='MEMBERS'
             v._T.dispatchSession=_UIScreenRequestSessionLogic:Begin()
-            local ctx={GetTemp=function()return v._T end}
+            local ctx={GetTemp=function()return v._T end,GetRequestPhase=function()return v.RequestPhase end,
+                GetSessionActive=function()return v.SessionActive end,GetCurrentStep=function()return v.CurrentStep end,
+                SetRequestPhase=function(value)v.RequestPhase=value end,ManualEmergencyConfirmRoot={},StatusText=v.StatusText,
+                RefreshMemberSelectionState=function()end,GetBridge=function()return bridge end}
+            ctx.RequestDispatchSnapshot=function(scope,attempts)
+                v._T.dispatchReadCarry=attempts;v.RequestPhase='LOADING:REFRESH'
+                _ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData('default',bridge,scope)
+            end
+            _ExpeditionDispatchRequestRecoveryLogic:OnEndPlay()
             _ExpeditionDispatchLifecycleSupportLogic:Install('default',ctx)
-            _ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData('default',bridge,'DISPATCH')
-            repeatTick(v);assert(reads==3 and v.RequestPhase=='ERROR:REQUEST_TIMEOUT')
+            _ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData('default',bridge,'DISPATCH_MEMBERS')
+            for i=1,100 do _UIRequestWaitLogic:Advance(16);v:OnUpdate(16)end
+            assert(reads==3 and v.RequestPhase=='IDLE')
             assert(v._T.dispatchReadId=='' and v._T.dispatchSession.recovering)
         ''')
 

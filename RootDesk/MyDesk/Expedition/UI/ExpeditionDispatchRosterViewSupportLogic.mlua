@@ -197,7 +197,7 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		local key = "PRESET:" .. tostring(context.GetSelectedPresetSlot())
 		local preset = (context.GetSnapshot().dispatchPresets or {})[key]
 		local actionId = "dispatch-preset-" .. _UtilLogic:NewGuid()
-		if not _UIScreenRequestSessionLogic:Track(temp.dispatchSession, "SaveDispatchPreset", actionId) then return end
+		if not _ExpeditionDispatchRequestRecoveryLogic:Track("SaveDispatchPreset",actionId,"DISPATCH_MEMBERS") then return end
 		context.SetRequestPhase("COMMAND:SAVE_PRESET")
 			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_prefix")
 				.. tostring(context.GetSelectedPresetSlot())

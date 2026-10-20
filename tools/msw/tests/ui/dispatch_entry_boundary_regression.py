@@ -176,6 +176,7 @@ class DispatchEntryBoundaryRegression(unittest.TestCase):
             view.ConfirmMembersEntity={ButtonComponent={Enable=true}}
             view.GetBridge=function() return {} end
             _UIScreenRequestSessionLogic={CanRequest=function() return true end,Track=function()return true end}
+            _ExpeditionDispatchRequestRecoveryLogic:Install({GetTemp=function()return view._T end,GetRequestPhase=function()return view.RequestPhase end})
             _PowerChangeFeedbackLogic={CaptureMutation=function() return 'formation-request' end}
             _GameRequestBridgeCharacterLogic={RequestSetSquad=function(_,bridge,squad,a,b,c,version)
                 assert(squad=='S1' and a=='C1' and b=='C2' and c=='C3' and version==7)

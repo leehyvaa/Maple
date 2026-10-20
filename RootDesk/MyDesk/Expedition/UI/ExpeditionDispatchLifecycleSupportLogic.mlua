@@ -173,6 +173,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		local context = self:GetContext(sessionKey)
 		if context == nil then return end
 		local temp = context.GetTemp()
+		_ExpeditionDispatchRequestRecoveryLogic:Install(context)
+		_ExpeditionDispatchRequestRecoveryLogic:Enter()
 		context.SetSessionActive(true)
 		temp.dispatchReadId = ""
 		temp.dispatchReadScope = ""
@@ -291,6 +293,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			return
 		end
 		local temp = context.GetTemp()
+		_ExpeditionDispatchRequestRecoveryLogic:Enter()
 		context.SetSessionActive(false)
 		temp.dispatchReadId = ""
 		temp.dispatchReadScope = ""
@@ -365,14 +368,17 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 	method void RequestDispatchData(string sessionKey, GameRequestBridgeComponent bridge, string scope)
 		-- Record a unique visit/request identity and expected projection before dispatch.
 		local context = self:GetContext(sessionKey)
-		if context == nil then return end
+		if context == nil or bridge==nil then return end
+		_ExpeditionDispatchRequestRecoveryLogic:Install(context)
 		local temp = context.GetTemp()
 		local requestId = "dispatch-" .. _UtilLogic:NewGuid()
 		temp.dispatchSession = temp.dispatchSession or _UIScreenRequestSessionLogic:Begin()
-		if not _UIScreenRequestSessionLogic:Track(temp.dispatchSession, "GetDispatchData", requestId) then return end
+		local fresh=temp.dispatchReadCarry~=nil
+		if not _ExpeditionDispatchRequestRecoveryLogic:Track("GetDispatchData",requestId,scope) then return end
 		temp.dispatchReadId = requestId
 		temp.dispatchReadScope = scope
-		_GameRequestBridgeSessionLogic:RequestCachedDispatch(bridge, scope, requestId)
+		if fresh then _GameRequestBridgeSessionLogic:RequestScreenData(bridge,scope,requestId)
+		else _GameRequestBridgeSessionLogic:RequestCachedDispatch(bridge,scope,requestId) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -380,10 +386,10 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		-- Applies one decoded dispatch response: which request this screen owns, the failure status,
 		-- and the step the screen lands on. The facade handler stays plumbing; state lives in context.
 		local context = self:GetContext(sessionKey)
-		if context == nil or not context.GetSessionActive() then
-			return
-		end
-		local operation = event.Action
+		if context==nil then return end
+		local operation=event.Action
+		if not _ExpeditionDispatchRequestRecoveryLogic:Accept(operation,envelope) then return end
+		if not context.GetSessionActive() then return end
 		if operation == "SaveDispatchPreset" then
 			_ExpeditionDispatchRosterViewSupportLogic:ApplyPresetResult(sessionKey, envelope)
 			return
@@ -442,7 +448,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			if payload == nil or payload.dispatchOverview ~= (temp.dispatchReadScope == "DISPATCH_OVERVIEW") then return false end
 		end
 		if not _UIScreenRequestSessionLogic:Accept(temp.dispatchSession, operation, envelope.clientActionId) then return false end
-		if envelope.ok then _UIScreenRequestSessionLogic:ConfirmRecovery(temp.dispatchSession) end
+		_ExpeditionDispatchRequestRecoveryLogic:ResolveRead(envelope.clientActionId)
+		if envelope.ok and _ExpeditionDispatchRequestRecoveryLogic.Intent==nil then _UIScreenRequestSessionLogic:ConfirmRecovery(temp.dispatchSession) end
 		temp.dispatchReadId = ""
 		return decodedDispatchPayload
 	end
@@ -509,7 +516,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code)
 			local recoveryBridge = context.GetBridge()
 			if recoveryBridge ~= nil then
-				recoveryBridge:RequestLoadCached("dispatch-manual-emergency-recovery-" .. _UtilLogic:NewGuid(), true)
+				context.RequestDispatchSnapshot("DISPATCH_OVERVIEW",0)
 			else
 				context.SetRequestPhase("IDLE")
 			end
@@ -521,12 +528,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.002")
 			return
 		end
-		context.SetRequestPhase("COMMAND:CLAIM_MANUAL_EMERGENCY")
-		local runId = context.GetPendingManualEmergencyRunId()
-		_GameRequestBridgeExplorationLogic:RequestClaimResult(claimBridge,
-			runId, envelope.currentVersion, _SupportDiagnosticLogic:BeginRequest("ClaimResult", "dispatch-manual-emergency-claim-" .. _UtilLogic:NewGuid(), "RUN", runId))
-		log("DE-DISPATCH MANUAL_EMERGENCY_ABANDONED runId=" .. tostring(runId)
-			.. " version=" .. tostring(envelope.currentVersion))
+		_ExpeditionDispatchRequestRecoveryLogic:ContinueEmergencyClaim(envelope.currentVersion)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -539,7 +541,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			or (_PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code))
 		local reloadBridge = context.GetBridge()
 		if reloadBridge ~= nil then
-			reloadBridge:RequestLoadCached("dispatch-manual-emergency-reload-" .. _UtilLogic:NewGuid(), true)
+			context.RequestDispatchSnapshot("DISPATCH_OVERVIEW",0)
 		else
 			context.SetRequestPhase("IDLE")
 		end
@@ -575,6 +577,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.088")
 			return
 		end
+		if _ExpeditionDispatchRequestRecoveryLogic:AfterRead(snapshot) then return end
 		context.ApplyMutationConfigs(snapshot.mutationConfigs or { schemaVersion = 1 })
 		if not context.LoadCatalog() then
 			context.SetRequestPhase("IDLE")
@@ -622,7 +625,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			local temp = context.GetTemp()
 			local requestId = "alliance-war-dispatch-" .. _UtilLogic:NewGuid()
 			temp.dispatchSession = temp.dispatchSession or _UIScreenRequestSessionLogic:Begin()
-			if not _UIScreenRequestSessionLogic:Track(temp.dispatchSession, "AllianceWarDispatch", requestId) then return end
+			if not _ExpeditionDispatchRequestRecoveryLogic:Track("AllianceWarDispatch",requestId,"DISPATCH_MEMBERS") then return end
 			context.SetRequestPhase("COMMAND:ALLIANCE_WAR")
 			_GameRequestBridgeAllianceLogic:RequestDispatchAllianceWar(bridge, context.GetDispatchAllianceId(), requestId)
 			log("DE-DUNGEON-UI RAID_DISPATCH_REQUESTED count=3")

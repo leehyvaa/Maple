@@ -480,7 +480,7 @@ Recovered resources use the shared validation and normalization boundary during 
 
 ## 탐험 대원 선택 프리셋
 
-`MEMBERS / IDLE`에서 빈 슬롯 선택은 현재 대원 선택을 유지하고, 저장된 슬롯 선택은 현재 출정 가능한 대원만 복원한다. 정확히 3명 선택 후 저장은 `COMMAND:SAVE_PRESET`으로 이동한다. 소유한 요청의 `SaveDispatchPreset` 성공/실패 응답 후 `IDLE`로 돌아오며 화면 전환·출정은 하지 않는다. 슬롯 버전 충돌 또는 요청 시간 초과는 기존 탐험 데이터 재조회 경로로 복구하고 자동 재저장하지 않는다. 실제 출정은 기존 `SetSquad → StartManual/StartAuto` 경로로만 수행한다.
+`MEMBERS / IDLE`에서 빈 슬롯 선택은 현재 대원 선택을 유지하고, 저장된 슬롯 선택은 현재 출정 가능한 대원만 복원한다. 정확히 3명 선택 후 저장은 `COMMAND:SAVE_PRESET`으로 이동한다. `ExpeditionDispatchRequestRecoveryLogic`은 2초 비차단·10초 표시 종료와 원 명령의 미확정 상태를 분리한다. 일반 snapshot은 미확정 저장을 해제하지 않으며 정확한 metadata 또는 저장 확정 후 fresh read를 한 번 요청한다. 무응답 재저장은 하지 않는다. 빠른 같은 방문의 `SetSquad` 성공만 기존 `StartManual/StartAuto`를 이어가고, 늦은 완료는 화면을 갱신하며 강제 출정하지 않는다.
 
 ## Expedition Identity (Name / Mark)
 

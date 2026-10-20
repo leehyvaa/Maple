@@ -157,22 +157,7 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Retry only the authoritative read; never replay a timed-out formation or expedition command.
-		if not self.SessionActive then return end
-		if _UIScreenRequestSessionLogic:AdvanceTimeout(self._T.dispatchSession, delta) then
-			self._T.dispatchReadId = ""
-			self._T.pendingMutationTheme = ""
-			if not _UIScreenRequestSessionLogic:CanAutomaticRecoveryRead(self._T.dispatchSession) then
-				self.RequestPhase = "ERROR:REQUEST_TIMEOUT"
-				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. "REQUEST_TIMEOUT"
-				return
-			end
-			self.RequestPhase = self.CurrentStep == "MEMBERS" and "LOADING:REFRESH" or "LOADING:INITIAL"
-			local bridge = self:GetBridge()
-			if bridge ~= nil then
-				_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData("default", bridge, self._T.dispatchReadScope)
-			end
-		end
+		_ExpeditionDispatchRequestRecoveryLogic:OnUpdate(delta)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -209,6 +194,7 @@ script ExpeditionDispatchUILogic extends Logic
 		-- nor reads this facade directly; the type edge back to the facade is removed.
 		local context = self:BuildDispatchContext()
 		_ExpeditionDispatchLifecycleSupportLogic:Install("default", context)
+		_ExpeditionDispatchRequestRecoveryLogic:Install(context)
 		_ExpeditionDispatchRosterViewSupportLogic:Install("default", context)
 		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
 		_ExpeditionDispatchLifecycleSupportLogic:SupportOnBeginPlay("default")
@@ -390,6 +376,11 @@ script ExpeditionDispatchUILogic extends Logic
 		c.CloseManualEmergencyExit = function() view:CloseManualEmergencyExit() end
 		c.ToggleAutomaticExploration = function() view:ToggleAutomaticExploration() end
 		c.Back = function() view:Back() end
+		c.RequestDispatchSnapshot=function(scope,reads)
+			view._T.dispatchReadCarry=reads
+			view.RequestPhase=scope=="DISPATCH_MEMBERS" and "LOADING:REFRESH" or "LOADING:INITIAL"
+			_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData("default",view:GetBridge(),scope)
+		end
 		c.RequestDispatchMembers = function()
 			-- Reloads the member projection through the facade so the roster support never calls up.
 			view.RequestPhase = "LOADING:REFRESH"
@@ -660,11 +651,15 @@ script ExpeditionDispatchUILogic extends Logic
 		local version = active.version or run.version or 1
 		if active.state == "FINISHED_UNCLAIMED" then
 			self.RequestPhase = "COMMAND:CLAIM_MANUAL_EMERGENCY"
-			_GameRequestBridgeExplorationLogic:RequestClaimResult(bridge, run.runId, version, _SupportDiagnosticLogic:BeginRequest("ClaimResult", "dispatch-manual-emergency-claim-" .. _UtilLogic:NewGuid(), "RUN", run.runId))
+			local id="dispatch-manual-emergency-claim-".._UtilLogic:NewGuid()
+			if not _ExpeditionDispatchRequestRecoveryLogic:Track("ClaimResult",id,"DISPATCH_OVERVIEW") then return end
+			_GameRequestBridgeExplorationLogic:RequestClaimResult(bridge,run.runId,version,_SupportDiagnosticLogic:BeginRequest("ClaimResult",id,"RUN",run.runId))
 		else
 			self.RequestPhase = "COMMAND:ABANDON_MANUAL_EMERGENCY"
-			_GameRequestBridgeExplorationLogic:RequestManualCommand(bridge, run.runId, "ABANDON_RUN", "",
-				version, _SupportDiagnosticLogic:BeginRequest("ManualCommand", "dispatch-manual-emergency-abandon-" .. _UtilLogic:NewGuid(), "RUN", run.runId))
+			local id="dispatch-manual-emergency-abandon-".._UtilLogic:NewGuid()
+			if not _ExpeditionDispatchRequestRecoveryLogic:Track("ManualCommand",id,"DISPATCH_OVERVIEW") then return end
+			_GameRequestBridgeExplorationLogic:RequestManualCommand(bridge,run.runId,"ABANDON_RUN","",version,
+				_SupportDiagnosticLogic:BeginRequest("ManualCommand",id,"RUN",run.runId))
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.001")
 		self:RenderSquadOverview()
@@ -807,7 +802,7 @@ script ExpeditionDispatchUILogic extends Logic
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
 		local clientActionId = "mut-cfg-" .. _UtilLogic:NewGuid()
-		if not _UIScreenRequestSessionLogic:Track(self._T.dispatchSession, "SetMutationConfig", clientActionId) then return end
+		if not _ExpeditionDispatchRequestRecoveryLogic:Track("SetMutationConfig",clientActionId,"DISPATCH_OVERVIEW") then return end
 		self._T.pendingMutationTheme = themeKey
 		self.RequestPhase = "COMMAND:MUTATION_CONFIG"
 		if isvalid(self.ConfirmMembersEntity) then self.ConfirmMembersEntity.ButtonComponent.Enable = false end
@@ -1313,7 +1308,7 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(self.Snapshot, "FORMATION_CHANGED",
 			self.SelectedSquadId, "dispatch-set-squad-")
-		if not _UIScreenRequestSessionLogic:Track(self._T.dispatchSession, "SetSquad", actionId) then
+		if not _ExpeditionDispatchRequestRecoveryLogic:Track("SetSquad",actionId,"DISPATCH_MEMBERS") then
 			self.RequestPhase = "IDLE"
 			return
 		end
