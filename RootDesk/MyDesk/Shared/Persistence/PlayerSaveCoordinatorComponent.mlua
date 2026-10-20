@@ -54,6 +54,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		-- A game-data write barrier is scoped to physical values, never to MSW session ownership.
 		local result = {}
 		for key, reason in pairs(self._T.isolatedDomains or {}) do result[key] = reason end
+		for key, reason in pairs(self._T.bootstrapBackupDomains or {}) do result[key] = reason end
 		local pending = self._T.pendingWriteRecovery
 		for key, _ in pairs(pending ~= nil and pending.blockedDomains or {}) do result[key] = "WRITE_UNCONFIRMED" end
 		for _, recovery in pairs(self._T.pendingWriteRecoveries or {}) do

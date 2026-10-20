@@ -616,6 +616,8 @@ def create_harness():
     if source_inventory.matches('PersistenceBootstrapPortLogic'):
         load_class('PersistenceBootstrapPortLogic')
         load_class('PlayerBootstrapWorkflowSupportLogic')
+        if list(ROOT.glob('RootDesk/MyDesk/**/PlayerBootstrapCommitSupportLogic.mlua')):
+            load_class('PlayerBootstrapCommitSupportLogic')
         load_class('PersistenceCompositionLogic', {'InstallBootstrapWorkflowPorts'})
         lua.execute('_PersistenceCompositionLogic:InstallBootstrapWorkflowPorts()')
 

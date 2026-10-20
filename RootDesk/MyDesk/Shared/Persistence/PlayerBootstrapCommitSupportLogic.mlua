@@ -1,0 +1,265 @@
+@Logic
+script PlayerBootstrapCommitSupportLogic extends Logic
+
+ @ExecSpace("ServerOnly")
+ method boolean Alive(PlayerDBManagerComponent manager, table pending)
+  -- Native lifetime and the original pending plan are the only ownership witnesses.
+  return isvalid(manager) and isvalid(manager.Entity) and manager._T.pendingBootstrapCommit==pending
+   and not _PersistenceHooksLogic:SaveCoordinatorState(manager.Entity).closing
+ end
+
+ @ExecSpace("ServerOnly")
+ method table Freeze(PlayerDBManagerComponent manager, table context, table batch, table physical, table quarantine, table artifacts)
+  -- Freeze final account/source/quarantine/artifact values before the first backup yield.
+  local pending={values={},before={},absentBefore={},code=-1,nativeCompleted=false,incidentId=_UtilLogic:NewGuid(),
+   rounds=0,nextCheckAt=_UtilLogic.ElapsedSeconds+10,phase="BACKUP",context=context,physical=physical,
+   presentationRepairCount=#quarantine.copies,legacyTerminalMigrationCount=artifacts.migratedCount,
+   logicalKeys={},logicalRaw={},legacyWriter=#(batch.legacyTerminalArtifacts or {})>0}
+  for key,raw in pairs(physical.values) do pending.values[key]=raw end
+  for key,raw in pairs(context.canonicalBefore or context.originalPayloads or {}) do pending.before[key]=raw end
+  for key,missing in pairs(context.canonicalAbsent or {}) do if missing then pending.absentBefore[key]=true end end
+  for _,copy in ipairs(quarantine.copies) do pending.absentBefore[copy.key]=true end
+  for _,item in ipairs(artifacts.added) do pending.absentBefore[item.key]=true end
+  for _,key in ipairs(_PersistenceDomainRegistryLogic:GetStorageKeys()) do
+   local anchor=_PersistenceAccountLayoutLogic:Anchor(key)
+   local target=physical.bundles[anchor] and anchor or key
+   if physical.values[target]~=nil then
+    table.insert(pending.logicalKeys,key)
+    local descriptor=_PersistenceDomainRegistryLogic:GetDescriptor(key)
+    pending.logicalRaw[key]=manager.Entity:GetComponent(descriptor.componentType).PayloadJson
+   end
+  end
+  manager._T.pendingBootstrapCommit=pending
+  context.alive=function() return self:Alive(manager,pending) end
+  context.recoveryIsolatedDomains=manager._T.loadIsolatedDomains
+  return pending
+ end
+
+ @ExecSpace("ServerOnly")
+ method boolean SetBarrier(PlayerDBManagerComponent manager, PlayerSaveCoordinatorComponent save, table pending, boolean enabled)
+  -- Own only this plan's barriers. Other isolation and unconfirmed writes remain untouched.
+  if save==nil or not self:Alive(manager,pending) then return false end
+  local reason="BOOTSTRAP_BACKUP_PENDING"
+  manager._T.loadIsolatedDomains=manager._T.loadIsolatedDomains or {}
+  if enabled then
+   if pending.barrierInstalled then
+    pending.generations={}
+    for _,key in ipairs(pending.logicalKeys) do pending.generations[key]=save.DomainGenerations[key] or 0 end
+    return true
+   end
+   pending.ownedIsolation={}
+   save._T.bootstrapBackupDomains={}
+   for _,key in ipairs(pending.logicalKeys) do
+    for _,blocked in ipairs(_PersistenceDomainRegistryLogic:LoadIsolationBlockedDomains(key)) do save._T.bootstrapBackupDomains[blocked]=reason end
+    if manager._T.loadIsolatedDomains[key]==nil then
+     manager._T.loadIsolatedDomains[key]=reason
+     pending.ownedIsolation[key]=true
+     local component=manager.Entity:GetComponent(_PersistenceDomainRegistryLogic:GetDescriptor(key).componentType)
+     component._T.loadIsolation=true
+     component._T.loadIsolationRevision=(component._T.loadIsolationRevision or 0)+1
+     component._T.loadIsolationView=nil
+    end
+   end
+   pending.barrierInstalled=true
+   return true
+  end
+  if pending.generations==nil then return false end
+  for _,key in ipairs(pending.logicalKeys) do
+   local component=manager.Entity:GetComponent(_PersistenceDomainRegistryLogic:GetDescriptor(key).componentType)
+   if component==nil or component.PayloadJson~=pending.logicalRaw[key]
+    or (save.DomainGenerations[key] or 0)~=pending.generations[key] then return false end
+  end
+  -- A different transaction's overlapping participant is not authority to release this plan's view.
+  pending.releaseBusy=save.WriteInProgress
+  local recoveries={}
+  if save._T.pendingWriteRecovery~=nil then table.insert(recoveries,save._T.pendingWriteRecovery) end
+  for _,recovery in pairs(save._T.pendingWriteRecoveries or {}) do table.insert(recoveries,recovery) end
+  for _,recovery in ipairs(recoveries) do
+   for _,key in ipairs(pending.logicalKeys) do
+    if (recovery.blockedDomains or {})[key]~=nil then pending.releaseBusy=true end
+   end
+  end
+  if pending.releaseBusy then return false end
+  for key,_ in pairs(pending.ownedIsolation or {}) do
+   if manager._T.loadIsolatedDomains[key]~=reason then return false end
+  end
+  for key,_ in pairs(pending.ownedIsolation or {}) do
+   manager._T.loadIsolatedDomains[key]=nil
+   local component=manager.Entity:GetComponent(_PersistenceDomainRegistryLogic:GetDescriptor(key).componentType)
+   component._T.loadIsolation=nil
+   component._T.loadIsolationRevision=(component._T.loadIsolationRevision or 0)+1
+   component._T.loadIsolationView=nil
+  end
+  save._T.bootstrapBackupDomains=nil
+  pending.barrierInstalled=false
+  return true
+ end
+
+ @ExecSpace("ServerOnly")
+ method table Commit(PlayerDBManagerComponent manager, table context, table batch)
+  -- Preserve the normal one-transaction path; defer only the failed immutable backup plan.
+  if manager._T.pendingBootstrapCommit~=nil then return {ok=false,code="BOOTSTRAP_COMMIT_PENDING",transacts=0} end
+  batch.ownerWriteAttempted=false
+  if batch.invalid==true or batch.validated~=true or #batch.keys>20 then return {ok=false,code="BOOTSTRAP_BATCH_INVALID",transacts=0} end
+  local report=_PersistenceHooksLogic:BuildByteReport(manager.Entity,batch.values,batch.keys)
+  if report.overLimitKey~="" then return {ok=false,code="BOOTSTRAP_PAYLOAD_LIMIT_"..report.overLimitKey,transacts=0} end
+  if _PersistenceBootstrapWriteBatchLogic:IsEmpty(batch) then return _PersistenceBootstrapWriteBatchLogic:BuildCommitOutcome(batch,0,nil,0) end
+  local physical=_PersistenceAccountLayoutLogic:Prepare(context.layout,batch.values,batch.keys,
+   manager._T.loadIsolatedDomains==nil or next(manager._T.loadIsolatedDomains)==nil)
+  if not physical.ok then return {ok=false,code=physical.code,transacts=0} end
+  local quarantine={ok=true,copies={}}
+  if #(batch.quarantineKeys or {})>0 then
+   quarantine=_PersistenceBootstrapWriteBatchLogic:AddQuarantineCopies(physical,batch.quarantineKeys,context.layout,context.originalPayloads,_UtilLogic:NewGuid())
+   if not quarantine.ok then return quarantine end
+  end
+  local artifacts=_PersistenceBootstrapPortLogic:TerminalArtifacts(physical,batch,context)
+  if not artifacts.ok then return artifacts end
+  local pending=self:Freeze(manager,context,batch,physical,quarantine,artifacts)
+  local ran,backup=pcall(function() return _PersistenceRecoveryLogic:Preserve(context,context.originalRoots) end)
+  if not ran then backup={ok=false,code="BACKUP_EXCEPTION",requiresRepair=true} end
+  if not self:Alive(manager,pending) then return {ok=false,code="BOOTSTRAP_OWNER_GONE",transacts=0} end
+  if not backup.ok then
+   self:NoteBackupFailure(manager,pending,backup)
+   if manager._T.bootstrapAccountKind=="RETURNING" and #pending.logicalKeys>0
+    and _PersistenceBootstrapPortLogic:SetBackupBarrier(manager.Entity,pending,true) then
+    pending.scoped=true
+    return {ok=true,code="BACKUP_DEFERRED",backupDeferred=true,transacts=0}
+   end
+   return {ok=false,code=backup.code,transacts=0}
+  end
+  pending.phase="ACCOUNT_WRITE"
+  batch.ownerWriteAttempted=true
+  return self:Submit(manager,pending)
+ end
+
+ @ExecSpace("ServerOnly")
+ method table Submit(PlayerDBManagerComponent manager, table pending)
+  -- Only the confirmed backup may authorize this already-frozen transaction.
+  if not self:Alive(manager,pending) then return {ok=false,code="BOOTSTRAP_OWNER_GONE",transacts=0} end
+  if pending.legacyWriter and not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LEGACY_TERMINAL_MIGRATION_ENABLED") then
+   return {ok=false,code="LEGACY_TERMINAL_MIGRATION_DISABLED",transacts=0}
+  end
+  pending.submitted=true
+  local native=_PersistenceBootstrapWriteBatchLogic:WriteFrozen(pending.context,pending.values,"BOOTSTRAP_COMMIT")
+  local code,keys,ran=native.code,native.keys,native.nativeCompleted
+  if not self:Alive(manager,pending) then return {ok=false,code="BOOTSTRAP_OWNER_GONE",transacts=1} end
+  pending.code,pending.nativeCompleted=code,ran
+  pending.writeRejected=code==1000005 and keys~=nil and #keys==0
+  pending.requiresRepair=code==1000003 or code==1000002
+  if pending.writeRejected then pending.nextCheckAt=_UtilLogic.ElapsedSeconds+60 end
+  manager._T.persistenceNativeCode,manager._T.persistenceOperation=code,"BOOTSTRAP_COMMIT"
+  local outcome=_PersistenceBootstrapWriteBatchLogic:BuildCommitOutcome(pending.physical,code,keys,1)
+  manager.LoginBootstrapWriteCalls+=1
+  if outcome.ok then
+   pending.confirmed={ok=true,keys=keys,resolution="COMMITTED"}
+   if not pending.scoped then self:Complete(manager,pending) end
+  else
+   pcall(function() _ResilienceReportLogic:Record(manager.Entity,{eventType="WRITE_UNCERTAIN",incidentId=pending.incidentId,
+    code=outcome.code,nativeWriteCode=code,ruleId="PERSIST.BOOTSTRAP.RESULT_UNKNOWN",requestKind="LOGIN_BOOTSTRAP",
+    requestOperation="BOOTSTRAP_COMMIT",userVisible=pending.scoped and "DOMAIN_READ_ONLY" or "PROTECTED_SHELL"}) end)
+  end
+  return outcome
+ end
+
+ @ExecSpace("ServerOnly")
+ method void NoteBackupFailure(PlayerDBManagerComponent manager, table pending, table result)
+  -- Retry infrastructure only. A deterministic mismatch keeps the exact originals for repair.
+  pending.backupCode,pending.backupNativeCode,pending.backupStage=result.code,result.nativeCode,result.phase
+  pending.requiresRepair=result.retryable~=true
+  pending.nextCheckAt=_UtilLogic.ElapsedSeconds+math.max(pending.rounds==0 and 10 or (pending.rounds==1 and 30 or (pending.rounds==2 and 60 or 300)),result.nextCheckDelay or 10)
+  manager._T.persistenceNativeCode,manager._T.persistenceOperation=result.nativeCode or -1,"BOOTSTRAP_BACKUP"
+  pcall(function() _ResilienceReportLogic:Record(manager.Entity,{eventType="DOMAIN_ISOLATED",incidentId=pending.incidentId,
+   code=result.code,confirmationReadCode=result.nativeCode or -1,ruleId="PERSIST.BOOTSTRAP.BACKUP",requestKind="LOGIN_BOOTSTRAP",
+   failureLocation="Shared/Persistence/PlayerBootstrapCommitSupportLogic.mlua:NoteBackupFailure",
+   requestOperation="BOOTSTRAP_BACKUP",requestPhase=result.phase or "VALIDATE",action=pending.requiresRepair and "PRESERVE_FOR_REPAIR" or "BACKGROUND_RECHECK",userVisible="DOMAIN_READ_ONLY"}) end)
+ end
+
+ @ExecSpace("ServerOnly")
+ method boolean Complete(PlayerDBManagerComponent manager, table pending)
+  -- Scoped completion never rehydrates the account or resets independent dirty generations.
+  if not self:Alive(manager,pending) then return false end
+  _PersistenceAccountLayoutLogic:Acknowledge(pending.context.layout,pending.physical,pending.confirmed.keys)
+  if pending.scoped and not _PersistenceBootstrapPortLogic:SetBackupBarrier(manager.Entity,pending,false) then
+   pending.requiresRepair=pending.releaseBusy~=true
+   pending.nextCheckAt=_UtilLogic.ElapsedSeconds+30
+   return false
+  end
+  manager:ReportConfirmedBootstrapRepair(pending)
+  manager._T.pendingBootstrapCommit=nil
+  log("[VRF] BOOTSTRAP_WRITE_RECONCILED resolution="..tostring(pending.confirmed.resolution).." scoped="..tostring(pending.scoped==true))
+  return true
+ end
+
+ @ExecSpace("ServerOnly")
+ method table CheckPending(PlayerDBManagerComponent manager, table pending)
+  -- One serialized round uses immutable backup/account strings and no foreground sleeps.
+  if pending.phase=="BACKUP" then
+   pending.context.allowReplay=function() return _ResiliencePolicyLogic:IsEnabled("RESILIENCE_ROLLFORWARD_ENABLED") end
+   local backup=_PersistenceRecoveryLogic:Preserve(pending.context,pending.context.originalRoots)
+   if not self:Alive(manager,pending) then return {ok=false,resolution="OWNER_GONE"} end
+   if not backup.ok then self:NoteBackupFailure(manager,pending,backup); return {ok=false,resolution="BACKUP_PENDING",backup=true} end
+   pending.phase="ACCOUNT_WRITE"
+  end
+  if pending.confirmed~=nil then return pending.confirmed end
+  if pending.submitted~=true then
+   if not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_ROLLFORWARD_ENABLED") then return {ok=false,resolution="REPLAY_DISABLED"} end
+   local outcome=self:Submit(manager,pending)
+   return pending.confirmed or {ok=false,resolution=outcome.code,writeCode=pending.code,writeRejected=pending.writeRejected}
+  end
+  return _PersistenceRecoveryStepLogic:Resolve({values=pending.values,before=pending.before,absentBefore=pending.absentBefore,
+   code=pending.code,nativeCompleted=pending.nativeCompleted,writeRejected=pending.writeRejected,
+   allowReplay=_ResiliencePolicyLogic:IsEnabled("RESILIENCE_ROLLFORWARD_ENABLED")},{
+   alive=function() return self:Alive(manager,pending) end,
+   read=function(keys) return _LiveOpsJournalStorageLogic:ReadRecoveryValues(manager.Entity,keys) end,
+   write=function(values)
+    return _PersistenceBootstrapWriteBatchLogic:WriteFrozen(pending.context,values,"BOOTSTRAP_RECOVERY")
+   end})
+ end
+
+ @ExecSpace("ServerOnly")
+ method void Resume(PlayerDBManagerComponent manager)
+  -- The existing sparse timer owns progress; UI retry and migration reconstruction are unnecessary.
+  local pending=manager._T.pendingBootstrapCommit
+  if pending==nil or pending.requiresRepair or manager.IsLoading or _UtilLogic.ElapsedSeconds<pending.nextCheckAt then return end
+  if not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_RECHECK_ENABLED") or not self:Alive(manager,pending) then return end
+  pending.rounds=pending.rounds+1
+  local ran,result=pcall(function()
+   if pending.scoped then return _PersistenceHooksLogic:TryAccountOperation(manager.Entity,"BOOTSTRAP_BACKUP_RECOVERY",function() return self:CheckPending(manager,pending) end) end
+   manager.IsLoading=true
+   return self:CheckPending(manager,pending)
+  end)
+  if isvalid(manager) and not pending.scoped then manager.IsLoading=false end
+  if not self:Alive(manager,pending) then return end
+  if not ran then result={ok=false,resolution="RECOVERY_EXCEPTION"} end
+  if result.ok then pending.confirmed=result end
+  if result.ok and _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED") then
+   if not self:Complete(manager,pending) then return end
+   if pending.scoped then
+    local hooks=_PersistenceBootstrapPortLogic:ResumeBackupHooks(manager.Entity)
+    if hooks.ok~=true then
+     pcall(function() _ResilienceReportLogic:Record(manager.Entity,{eventType="REQUEST_EXCEPTION",code=hooks.code or "LOGIN_HOOK_RECOVERY_FAILED",
+      ruleId="PERSIST.BOOTSTRAP.BACKUP",requestKind="BACKGROUND_RECOVERY",requestOperation="BOOTSTRAP_BACKUP_RECOVERY",userVisible="NONE"}) end)
+    end
+    return
+   end
+   manager._T.protectedShell,manager._T.persistenceTerminal=nil,nil
+   manager._T.notifyProfileRecovered=true
+   manager.UnsafeSession=false
+   manager.LoadComplete,manager.LoadSucceeded,manager.RequestReady=false,false,false
+   manager:LoadAndBootstrap()
+   return
+  end
+  pending.code=result.writeCode or pending.code
+  if (result.retries or 0)>0 then pending.nativeCompleted=result.writeCode~=-1 end
+  if result.writeRejected~=nil then pending.writeRejected=result.writeRejected end
+  if result.resolution=="CONFLICT" or result.resolution=="DESCRIPTOR_INVALID" or result.resolution=="READ_INVALID" then pending.requiresRepair=true end
+  if not result.backup then pending.nextCheckAt=_UtilLogic.ElapsedSeconds+math.max(pending.rounds==1 and 30 or (pending.rounds==2 and 60 or 300),result.nextCheckDelay or 10) end
+  if not result.backup then
+   pcall(function() _ResilienceReportLogic:Record(manager.Entity,{eventType="WRITE_UNCERTAIN",incidentId=pending.incidentId,
+    code=result.resolution or result.code,nativeWriteCode=pending.code,confirmationReadCode=result.readCode or -1,
+    ruleId="PERSIST.BOOTSTRAP.RECONCILE",requestKind="LOGIN_BOOTSTRAP",requestOperation="BOOTSTRAP_COMMIT",
+    userVisible=pending.scoped and "DOMAIN_READ_ONLY" or "PROTECTED_SHELL"}) end)
+  end
+ end
+
+end

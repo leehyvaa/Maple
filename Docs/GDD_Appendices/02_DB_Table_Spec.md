@@ -89,6 +89,8 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 
 운영 조회·내보내기는 같은 확장 reader를 사용하며 조회 중 변환/저장은 하지 않는다. 원본 보관은 묶음을 풀어 다시 직렬화하지 않고 물리 바이트 그대로 복사한다. writer 플래그를 꺼도 기존 묶음의 reader와 writer는 유지한다. 배포·롤백 서버 모두 이 reader를 포함해야 하며 이전 개별 키를 읽는 구버전으로 되돌리지 않는다.
 
+백업이 지연되면 같은 원본·사본 GUID 키·manifest 문자열과 최종 계정/quarantine/artifact 문자열을 메모리에 보존한다. 사본은 exact readback 뒤에만 완료로 인정하며, manifest 확인 전에는 계정 쓰기를 시작하지 않는다. 기존 계정은 해당 물리 키와 의존 영역만 읽기 전용으로 유지하고 독립 진행을 계속한다. 확정 후 전체 계정을 재로드하지 않으므로 독립 영역의 dirty 진행과 세대가 유지된다. 신규 계정은 이 부분 활성화를 사용하지 않는다. `recovery:account-bundle-20260924`와 schema 1의 기존 사본 형식은 바꾸지 않으며, 사본 충돌/해독 실패는 원문을 덮어써 수리하지 않는다.
+
 ### 2.1 영속성 도메인 레지스트리 유지보수
 
 위 표의 실행 원본은 `RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv`다. `PersistenceDomainRegistryLogic`에는 디스크립터 행을 복사하지 않으며, 시작 시 이 데이터셋을 검증하고 내부 cache로 만든다. 기존 코드가 쓰는 `PlayerCoreKey` 등의 공개 프로퍼티는 하위 호환 별칭일 뿐, 순서·컴포넌트·스키마·용량 정책의 원본이 아니다.

@@ -1,6 +1,17 @@
 @Logic
 script PersistenceBootstrapWriteBatchLogic extends Logic
 
+	@ExecSpace("ServerOnly")
+	method table WriteFrozen(table context, table values, string operation)
+		-- One native account transaction; the orchestration layer owns its immutable values and barrier.
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("BOOTSTRAP_WRITE","TransactSetAndWait",values,0,operation,1) end)
+		local ran,code,keys=pcall(function() return context.storage:TransactSetAndWait(values) end)
+		if not ran then code,keys=-1,{} end
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+		return {code=code,keys=keys,nativeCompleted=ran}
+	end
+
 	-- C-1. Login used to spend up to five separate TransactSetAndWait calls: legacy-owner copy,
 	-- first-login or expansion bootstrap, domain schema migration, codec rewrite, and the
 	-- publicOwnerId backfill. Each is conditional, so a returning profile whose codec was stale

@@ -160,14 +160,17 @@ class AccountLayoutLifecycleRegression(AccountLayoutFixture):
         ''')
 
 
-    def test_atomic_timeout_keeps_shadow_unconfirmed_and_blocks_further_saves(self):
+    def test_atomic_timeout_keeps_shadow_unconfirmed_and_blocks_affected_saves(self):
         case, _ = self.loaded()
         case.lua.execute('''
             local before=coordinator._T.accountLayout.confirmed.Resources
             coordinator:MarkDomainDirty('Resources')
             bootFailure={method='TransactSetByInfoAndWait',code=1000004,afterCommit=true}
             assert(not coordinator:SaveAtomicKeysAndWait({'PlayerCore','Resources'},'LAYOUT_TIMEOUT'))
-            assert(manager.UnsafeSession and not manager.RequestReady)
+            assert(not manager.UnsafeSession and manager.RequestReady)
+            local blocked=coordinator:GetBlockedDomains()
+            assert(blocked.PlayerCore~=nil and blocked.Resources~=nil)
+            assert(blocked.Inventory==nil and coordinator:CanWriteDomains({'Inventory'}))
             assert(coordinator._T.accountLayout.confirmed.Resources==before)
             local calls=#bootIo
             assert(not coordinator:SaveAtomicKeysAndWait({'Resources'},'AUDIO_SETTINGS'))

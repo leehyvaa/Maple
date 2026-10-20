@@ -75,6 +75,30 @@ script PersistenceBootstrapPortLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table Commit(Entity owner, table context, table batch)
+		-- The concrete support owns this typed bootstrap transaction.
+		return self:Workflow().commit(owner,context,batch)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResumeCommit(Entity owner)
+		-- Resume only the native owner's original frozen plan.
+		self:Workflow().resumeCommit(owner)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SetBackupBarrier(Entity owner, table pending, boolean enabled)
+		-- The composition root supplies the concrete aggregate/coordinator authority.
+		return self:Workflow().backupBarrier(owner,pending,enabled)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResumeBackupHooks(Entity owner)
+		-- Resume already-recorded login progress without repeating completed hooks.
+		return self:Workflow().resumeBackupHooks(owner)
+	end
+
+	@ExecSpace("ServerOnly")
 	method void ConfirmTerminal(Entity owner, table pending)
 		-- Report a confirmed legacy transformation without reopening or granting its economic work.
 		self:Workflow().confirmTerminal(owner, pending)

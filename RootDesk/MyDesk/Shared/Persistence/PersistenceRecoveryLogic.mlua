@@ -46,6 +46,7 @@ script PersistenceRecoveryLogic extends Logic
 			local required = context.requiredRoots or _PersistenceDomainRegistryLogic:GetStorageKeys()
 			local values = {}
 			for _, entry in ipairs(manifest.entries) do
+			if context.alive~=nil and not context.alive() then return {ok=false,code="BACKUP_OWNER_GONE",requiresRepair=true} end
 				if type(entry) ~= "table" or type(entry.sourceKey) ~= "string" or entry.sourceKey == "" or type(entry.backupKey) ~= "string"
 				or string.sub(entry.backupKey, 1, 14) ~= "recovery-data:" or values[entry.sourceKey] ~= nil then
 				return { ok = false, code = "BACKUP_MANIFEST_INVALID" }
@@ -53,8 +54,10 @@ script PersistenceRecoveryLogic extends Logic
 			local observation = nil
 			pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
 				"RECOVERY_COPY_READ", "GetAndWait", nil, 1, "", 1) end)
-			local code, raw = context.storage:GetAndWait(entry.backupKey)
+			local ran, code, raw = pcall(function() return context.storage:GetAndWait(entry.backupKey) end)
+			if not ran then code, raw = -1, nil end
 			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, raw) end)
+			if code ~= 0 and code ~= 1000002 then return self:BackupFailure("BACKUP_COPY_READ_FAILED",code,"RETAINED_COPY_READ") end
 			if code ~= 0 or type(raw) ~= "string" or #raw ~= entry.bytes
 				or self:Fingerprint(raw) ~= entry.fingerprint then return { ok = false, code = "BACKUP_COPY_MISSING" } end
 			values[entry.sourceKey] = raw
@@ -127,15 +130,18 @@ script PersistenceRecoveryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ReadSource(table context, string key)
+			if context.alive~=nil and not context.alive() then return {ok=false,code="BACKUP_OWNER_GONE",requiresRepair=true} end
 			if context.values[key] ~= nil then return { ok = true, raw = context.values[key] } end
 			if context.snapshotOnly then return { ok = false, code = "BACKUP_SOURCE_MISSING" } end
 		if #context.keys >= 512 then return { ok = false, code = "BACKUP_KEY_LIMIT" } end
 		local observation = nil
 		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
 			"RECOVERY_SOURCE_READ", "GetAndWait", nil, 1, "", 1) end)
-		local code, raw = context.storage:GetAndWait(key)
+		local ran, code, raw = pcall(function() return context.storage:GetAndWait(key) end)
+		if not ran then code, raw = -1, nil end
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, raw) end)
-		if code ~= 0 and code ~= 1000002 then return { ok = false, code = "BACKUP_SOURCE_READ_FAILED" } end
+		if context.alive~=nil and not context.alive() then return {ok=false,code="BACKUP_OWNER_GONE",requiresRepair=true} end
+		if code ~= 0 and code ~= 1000002 then return self:BackupFailure("BACKUP_SOURCE_READ_FAILED", code, "SOURCE_READ") end
 		if code == 1000002 or type(raw) ~= "string" or raw == "" then return { ok = false, code = "BACKUP_SOURCE_MISSING" } end
 		context.values[key] = raw
 		table.insert(context.keys, key)
@@ -257,85 +263,175 @@ script PersistenceRecoveryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table Preserve(table storageContext, table rootKeys)
-		-- One immutable pre-migration graph per release. Never overwrites an earlier backup.
-		-- A manifest is published only after every copied byte was acknowledged and read back.
-		local originals = storageContext.originalPayloads
-		if originals == nil or next(originals) == nil then return { ok = true, skipped = true } end
-		local storage = storageContext.storage
-		if not Environment:IsPublishedPlay() then log("DE-SAFETY BACKUP_STAGE manifest-read") end
-		local manifestKey = "recovery:" .. self.ReleaseId
-		local manifestObservation = nil
-		pcall(function() manifestObservation = _DiagnosticLogLogic:BeginStorageObservation(
-			"RECOVERY_MANIFEST_READ", "GetAndWait", nil, 1, "", 1) end)
-		local readCode, retained = storage:GetAndWait(manifestKey)
-		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(manifestObservation, readCode, retained) end)
-		if readCode ~= 0 and readCode ~= 1000002 then return { ok = false, code = "BACKUP_MANIFEST_READ_FAILED" } end
-		if retained ~= nil and retained ~= "" then
-			local valid, manifest = pcall(function() return _HttpService:JSONDecode(retained) end)
-			if not valid or type(manifest) ~= "table" or manifest.schemaVersion ~= 1
-				or manifest.releaseId ~= self.ReleaseId or manifest.complete ~= true then return { ok = false, code = "BACKUP_MANIFEST_INVALID" } end
-				local verified = self:ReadSnapshot({ storage = storage, requiredRoots = rootKeys }, manifest)
-			if not verified.ok then return verified end
-			return { ok = true, retained = true }
+	method table BackupFailure(string code, integer nativeCode, string phase)
+		-- Retain native provenance; deterministic source/byte conflicts never become retryable reads.
+		local transient = nativeCode == -1 or nativeCode == 1000001 or nativeCode == 1000004
+			or nativeCode == 1000005 or nativeCode == 1000006
+		return {ok=false,code=code,nativeCode=nativeCode,phase=phase,retryable=transient,
+			requiresRepair=not transient,nextCheckDelay=nativeCode==1000005 and 60 or 10}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BackupRead(table context, string key, string operation)
+		-- One observed native read; a lost owner cannot authorize a subsequent copy or account write.
+		if context.alive~=nil and not context.alive() then return {ok=false,code="BACKUP_OWNER_GONE",requiresRepair=true} end
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation(operation,"GetAndWait",nil,1,"",1) end)
+		local ran,code,raw=pcall(function() return context.storage:GetAndWait(key) end)
+		if not ran then code,raw=-1,nil end
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,raw) end)
+		if context.alive~=nil and not context.alive() then return {ok=false,code="BACKUP_OWNER_GONE",requiresRepair=true} end
+		return {ok=code==0 or code==1000002,code=code,raw=raw}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BackupWrite(table context, string key, string raw, string operation)
+		-- The caller supplies immutable bytes from this plan; retries never recompute the payload.
+		if context.alive~=nil and not context.alive() then return {ok=false,code="BACKUP_OWNER_GONE",requiresRepair=true} end
+		if context.allowReplay~=nil and not context.allowReplay() then return {ok=false,code="BACKUP_REPLAY_DISABLED",retryable=true} end
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation(operation,"SetAndWait",{[key]=raw},1,"",1) end)
+		local ran,code=pcall(function() return context.storage:SetAndWait(key,raw) end)
+		if not ran then code=-1 end
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+		if context.alive~=nil and not context.alive() then return {ok=false,code="BACKUP_OWNER_GONE",requiresRepair=true} end
+		return {ok=code==0,code=code,nativeCompleted=ran}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareBackupPlan(table storageContext, table rootKeys)
+		-- Freeze the source graph before the first yield. Existing release backups are never overwritten.
+		if storageContext.recoveryPlan~=nil then return storageContext.recoveryPlan end
+		local plan={phase="MANIFEST_READ",manifestKey="recovery:"..self.ReleaseId,roots={},originals={},opaque={},index=1}
+		for key,raw in pairs(storageContext.originalPayloads or {}) do plan.originals[key]=raw end
+		for _,key in ipairs(rootKeys or {}) do table.insert(plan.roots,key) end
+		for key,_ in pairs(storageContext.recoveryIsolatedDomains or {}) do plan.opaque[key]=true end
+		plan.graph={storage=storageContext.sourceStorage or storageContext.storage,values={},keys={},visited={},alive=storageContext.alive}
+		for _,key in ipairs(plan.roots) do
+			local raw=plan.originals[key]
+			if type(raw)~="string" or raw=="" then plan.failure={ok=false,code="BACKUP_ROOT_MISSING",requiresRepair=true}; break end
+			plan.graph.values[key]=raw
+			table.insert(plan.graph.keys,key)
 		end
-		local context = { storage = storageContext.sourceStorage or storage, values = {}, keys = {}, visited = {} }
-		for _, key in ipairs(rootKeys) do
-			local raw = originals[key]
-			if type(raw) ~= "string" or raw == "" then return { ok = false, code = "BACKUP_ROOT_MISSING" } end
-			context.values[key] = raw
-			table.insert(context.keys, key)
-		end
-		local logicalKeys = _PersistenceDomainRegistryLogic:GetStorageKeys()
-		local opaque = {}
-		for key, _ in pairs(storageContext.recoveryIsolatedDomains or {}) do opaque[key] = true end
-		local checked = self:CollectRootReferences(context, originals, logicalKeys, opaque)
-		if not Environment:IsPublishedPlay() then log("DE-SAFETY BACKUP_STAGE roots-decoded") end
+		storageContext.recoveryPlan=plan
+		return plan
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GatherBackupPlan(table plan)
+		-- A failed reference read must be revisited; already-read immutable source strings remain frozen.
+		plan.graph.visited={}
+		local checked=self:CollectRootReferences(plan.graph,plan.originals,_PersistenceDomainRegistryLogic:GetStorageKeys(),plan.opaque)
 		if not checked.ok then return checked end
-		local prefix = "recovery-data:" .. _UtilLogic:NewGuid() .. ":"
-		if not Environment:IsPublishedPlay() then log("DE-SAFETY BACKUP_STAGE references-collected keys=" .. tostring(#context.keys)) end
-		local manifest = { schemaVersion = 1, releaseId = self.ReleaseId, complete = true,
-			createdAtUtcMs = DateTime.UtcNow.Elapsed, roots = rootKeys, entries = {},
-			requiresExternalReconciliation = true }
-		if next(opaque) ~= nil then
-			manifest.opaqueDomains = opaque
-			manifest.dependencyCompleteness = checked.dependencyCompleteness
+		local prefix="recovery-data:".._UtilLogic:NewGuid()..":"
+		plan.manifest={schemaVersion=1,releaseId=self.ReleaseId,complete=true,createdAtUtcMs=DateTime.UtcNow.Elapsed,
+			roots=plan.roots,entries={},requiresExternalReconciliation=true}
+		if next(plan.opaque)~=nil then
+			plan.manifest.opaqueDomains=plan.opaque
+			plan.manifest.dependencyCompleteness=checked.dependencyCompleteness
 		end
-		for index, key in ipairs(context.keys) do
-			local backupKey = prefix .. tostring(index)
-			local raw = context.values[key]
-			local writeObservation = nil
-			pcall(function() writeObservation = _DiagnosticLogLogic:BeginStorageObservation(
-				"RECOVERY_COPY_WRITE", "SetAndWait", { [backupKey] = raw }, 1, "", 1) end)
-			local code = storage:SetAndWait(backupKey, raw)
-			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(writeObservation, code, "") end)
-			if code ~= 0 then return { ok = false, code = "BACKUP_COPY_FAILED" } end
-			local readObservation = nil
-			pcall(function() readObservation = _DiagnosticLogLogic:BeginStorageObservation(
-				"RECOVERY_COPY_READ", "GetAndWait", nil, 1, "", 1) end)
-			local verifyCode, verified = storage:GetAndWait(backupKey)
-			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(readObservation, verifyCode, verified) end)
-			if verifyCode ~= 0 or verified ~= raw then return { ok = false, code = "BACKUP_VERIFY_FAILED" } end
-			table.insert(manifest.entries, { sourceKey = key, backupKey = backupKey, bytes = #raw, fingerprint = self:Fingerprint(raw) })
+		for index,key in ipairs(plan.graph.keys) do
+			local raw=plan.graph.values[key]
+			table.insert(plan.manifest.entries,{sourceKey=key,backupKey=prefix..tostring(index),bytes=#raw,fingerprint=self:Fingerprint(raw)})
 		end
-		local manifestRaw = _HttpService:JSONEncode(manifest)
-		if #manifestRaw > 290000 then return { ok = false, code = "BACKUP_MANIFEST_LIMIT" } end
-		local publishObservation = nil
-		pcall(function() publishObservation = _DiagnosticLogLogic:BeginStorageObservation(
-			"RECOVERY_MANIFEST_WRITE", "SetAndWait", { [manifestKey] = manifestRaw }, 1, "", 1) end)
-		local saved = storage:SetAndWait(manifestKey, manifestRaw)
-		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(publishObservation, saved, "") end)
-		if saved ~= 0 then return { ok = false, code = "BACKUP_MANIFEST_COMMIT_FAILED" } end
-		if next(opaque) ~= nil then
-			pcall(function() _ResilienceReportLogic:Record(storageContext.owner, { eventType = "DOMAIN_ISOLATED",
-				code = "BACKUP_OPAQUE_ROOT_PRESERVED", classificationRow = 71,
-				ruleId = "PERSIST.BACKUP.OPAQUE_ROOT", domain = "ACCOUNT_BACKUP",
-				requestKind = "LOGIN_BOOTSTRAP", requestOperation = "Preserve",
-				backupKey = manifestKey, userVisible = "NONE" }) end)
+		plan.manifestRaw=_HttpService:JSONEncode(plan.manifest)
+		if #plan.manifestRaw>290000 then return {ok=false,code="BACKUP_MANIFEST_LIMIT",requiresRepair=true} end
+		plan.phase="COPY_WRITE"
+		return {ok=true}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ContinueBackupCopies(table storageContext, table plan)
+		-- A unique copy key belongs to one frozen plan. Unknown writes are read back before same-byte replay.
+		while plan.index<=#plan.manifest.entries do
+			local entry=plan.manifest.entries[plan.index]
+			local raw=plan.graph.values[entry.sourceKey]
+			if plan.phase=="COPY_WRITE" then
+				plan.phase="COPY_VERIFY"
+				local saved=self:BackupWrite(storageContext,entry.backupKey,raw,"RECOVERY_COPY_WRITE")
+				if not saved.ok then
+					if type(saved.code)~="number" then return saved end
+					return self:BackupFailure("BACKUP_COPY_FAILED",saved.code,"COPY_WRITE")
+				end
+			end
+			local read=self:BackupRead(storageContext,entry.backupKey,"RECOVERY_COPY_READ")
+			if not read.ok then
+				if type(read.code)~="number" then return read end
+				return self:BackupFailure("BACKUP_VERIFY_FAILED",read.code,"COPY_VERIFY")
+			end
+			if read.code==1000002 or read.raw==nil or read.raw=="" then
+				-- This server-generated immutable key has no competing account writer; late writes have identical bytes.
+				plan.phase="COPY_WRITE"
+				return self:BackupFailure("BACKUP_COPY_PENDING",1000001,"COPY_VERIFY")
+			end
+			if read.raw~=raw then return {ok=false,code="BACKUP_VERIFY_MISMATCH",phase="COPY_VERIFY",requiresRepair=true} end
+			plan.index=plan.index+1
+			plan.phase="COPY_WRITE"
+		end
+		plan.phase="MANIFEST_WRITE"
+		return {ok=true}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifyRetainedBackup(table storageContext, table plan, string raw)
+		-- Validate the original wire format; a different published manifest is retained, never replaced.
+		local parsed,manifest=pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not parsed then return {ok=false,code="BACKUP_MANIFEST_INVALID",requiresRepair=true} end
+		local verified=self:ReadSnapshot({storage=storageContext.storage,requiredRoots=plan.roots,alive=storageContext.alive},manifest)
+		if not verified.ok then return verified end
+		plan.phase="DONE"
+		return {ok=true,retained=true}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Preserve(table storageContext, table rootKeys)
+		-- Resume one frozen backup graph. Account data cannot be submitted until its manifest is confirmed.
+		if storageContext.recoveryPlan==nil and (storageContext.originalPayloads==nil or next(storageContext.originalPayloads)==nil) then return {ok=true,skipped=true} end
+		local plan=self:PrepareBackupPlan(storageContext,rootKeys)
+		if plan.failure~=nil then return plan.failure end
+		if plan.phase=="DONE" then return {ok=true} end
+		if plan.phase=="MANIFEST_READ" or plan.phase=="MANIFEST_VERIFY" then
+			local read=self:BackupRead(storageContext,plan.manifestKey,"RECOVERY_MANIFEST_READ")
+			if not read.ok then
+				if type(read.code)~="number" then return read end
+				return self:BackupFailure("BACKUP_MANIFEST_READ_FAILED",read.code,plan.phase)
+			end
+			if read.code==0 and read.raw~=nil and read.raw~="" then
+				if plan.manifestRaw~=nil and read.raw==plan.manifestRaw then plan.phase="DONE"; return {ok=true} end
+				return self:VerifyRetainedBackup(storageContext,plan,read.raw)
+			end
+			if plan.phase=="MANIFEST_VERIFY" and (plan.manifestNativeCompleted~=true
+				or (plan.manifestWriteCode~=1000001 and plan.manifestWriteCode~=1000005)) then
+				-- Unlike a unique copy key, this release pointer is shared across reconnects. Absence cannot cancel a late write.
+				return self:BackupFailure("BACKUP_MANIFEST_UNCERTAIN",1000001,"MANIFEST_VERIFY")
+			end
+			plan.phase=plan.manifestRaw~=nil and "MANIFEST_WRITE" or "GATHER"
+		end
+		if plan.phase=="GATHER" then
+			local gathered=self:GatherBackupPlan(plan)
+			if not gathered.ok then return gathered end
+		end
+		if plan.phase=="COPY_WRITE" or plan.phase=="COPY_VERIFY" then
+			local copied=self:ContinueBackupCopies(storageContext,plan)
+			if not copied.ok then return copied end
+		end
+		plan.phase="MANIFEST_VERIFY"
+		local published=self:BackupWrite(storageContext,plan.manifestKey,plan.manifestRaw,"RECOVERY_MANIFEST_WRITE")
+		if type(published.code)=="number" then plan.manifestWriteCode,plan.manifestNativeCompleted=published.code,published.nativeCompleted end
+		if not published.ok then
+			if published.code=="BACKUP_REPLAY_DISABLED" then plan.phase="MANIFEST_WRITE" end
+			if type(published.code)~="number" then return published end
+			return self:BackupFailure("BACKUP_MANIFEST_COMMIT_FAILED",published.code,"MANIFEST_WRITE")
+		end
+		plan.phase="DONE"
+		if next(plan.opaque)~=nil then
+			pcall(function() _ResilienceReportLogic:Record(storageContext.owner,{eventType="DOMAIN_ISOLATED",code="BACKUP_OPAQUE_ROOT_PRESERVED",
+				classificationRow=71,ruleId="PERSIST.BACKUP.OPAQUE_ROOT",domain="ACCOUNT_BACKUP",requestKind="LOGIN_BOOTSTRAP",
+				requestOperation="Preserve",backupKey=plan.manifestKey,userVisible="NONE"}) end)
 			log("[VRF] RECOVERY_OPAQUE_ROOT_PRESERVED dependencyCompleteness=UNKNOWN")
 		end
-		log("DE-PERSIST RECOVERY_SNAPSHOT_READY release=" .. self.ReleaseId .. " keys=" .. tostring(#context.keys))
-		return { ok = true }
+		log("DE-PERSIST RECOVERY_SNAPSHOT_READY release="..self.ReleaseId.." keys="..tostring(#plan.graph.keys))
+		return {ok=true}
 	end
 
 end

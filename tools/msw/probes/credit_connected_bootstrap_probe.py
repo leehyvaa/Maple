@@ -43,7 +43,7 @@ BOOTSTRAP_CLASSES = (
     'UIPresentationRuleCatalogLogic', 'PresentationAssetVariantCatalogLogic',
     'UIPresentationFeatureCatalogLogic', 'UIScreenFocusPolicyCatalogLogic',
     'ScreenShakeCatalogLogic', 'DialogCatalogLogic', 'AutoBattlerAdoptionDataValidatorLogic',
-    'ContentValidatorLogic', 'ProjectReadinessLogic',
+    'ContentValidatorLogic', 'CatalogRuntimeStateLogic', 'CatalogFeatureAvailabilityLogic', 'ProjectReadinessLogic',
     'SharedStorageLogic', 'LiveOpsOverrideSupportLogic', 'LiveOpsCatalogLogic',
     'OperationalFlagLogic', 'MailCatalogLogic', 'ObjectiveCatalogLogic',
     # Login facts resolve league milestones (ObjectiveProgressLogic -> LeagueSeasonRewardDomainLogic).

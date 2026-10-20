@@ -165,7 +165,7 @@ script PlayerBootstrapWorkflowSupportLogic extends Logic
 		if not committed.ok then
 			return { ok = false, code = committed.code }
 		end
-		return { ok = true, code = "OK", payloads = decodedPayloads, schemaMigration = schemaMigration }
+		return { ok = true, code = "OK", payloads = decodedPayloads, schemaMigration = schemaMigration, backupDeferred = committed.backupDeferred }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -218,6 +218,9 @@ script PlayerBootstrapWorkflowSupportLogic extends Logic
 				manager.Entity:GetComponent("script.PlayerRunStateComponent"):GetData())
 		end
 		_PersistenceHooksLogic:InitializeSaveGenerations(manager.Entity)
+		if manager._T.pendingBootstrapCommit~=nil and manager._T.pendingBootstrapCommit.scoped then
+			_PersistenceBootstrapPortLogic:SetBackupBarrier(manager.Entity,manager._T.pendingBootstrapCommit,true)
+		end
 		manager.LoadSucceeded = true
 		manager.LoadComplete = true
 		manager.IsLoading = false

@@ -305,6 +305,11 @@ script PersistenceCompositionLogic extends Logic
 	method void InstallBootstrapWorkflowPorts()
 		-- This root alone resolves the typed player component and concrete bootstrap phase implementation.
 		_PersistenceBootstrapPortLogic:RegisterWorkflowPort({
+			commit=function(owner,context,batch) return _PlayerBootstrapCommitSupportLogic:Commit(owner:GetComponent("script.PlayerDBManagerComponent"),context,batch) end,
+			resumeCommit=function(owner) _PlayerBootstrapCommitSupportLogic:Resume(owner:GetComponent("script.PlayerDBManagerComponent")) end,
+			backupBarrier=function(owner,pending,enabled) return _PlayerBootstrapCommitSupportLogic:SetBarrier(owner:GetComponent("script.PlayerDBManagerComponent"),owner:GetComponent("script.PlayerSaveCoordinatorComponent"),pending,enabled) end,
+			resumeBackupHooks=function(owner) return _PersistenceHooksLogic:TryAccountOperation(owner,"BOOTSTRAP_BACKUP_RECOVERY",function()
+				return _PlayerBootstrapWorkflowSupportLogic:ResumeDeferredHooks(owner:GetComponent("script.PlayerDBManagerComponent")) end) end,
 			terminalArtifacts=function(physical, batch, context) return _LegacyTerminalMigrationLogic:AddArtifacts(physical, batch, context) end,
 			confirmTerminal=function(owner, pending) _LegacyTerminalMigrationLogic:ReportConfirmed(owner, pending) end,
 			resumeMailHooks=function(owner)
