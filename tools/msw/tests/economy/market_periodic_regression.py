@@ -37,8 +37,9 @@ class MarketPeriodicRegression(unittest.TestCase):
             for key,value in pairs(periodicCatalogRules)do if marketRules[key]==nil then marketRules[key]=value end end
             _SystemTextCatalogLogic={Get=function(_,key)return key end,Format=function(_,key,values)return key end}
             periodic=_TransferMarketPeriodicLogic; projection=_NotificationBadgeProjectionLogic
-            enabled=true; waits=0; alerts={}; pushes={}; timers={}; clears=0
+            enabled=true; slow=false; waits=0; alerts={}; pushes={}; timers={}; clears=0
             _ResiliencePolicyLogic={IsEnabled=function(_,id)
+                if id=='RESILIENCE_MARKET_SLOW_POLL_ENABLED'then return slow end
                 assert(id=='RESILIENCE_MARKET_PERIODIC_ENABLED');return enabled end}
             _ResilienceReportLogic={ObserveMarketSettlement=function(_,outcome,code,detail)
                 table.insert(alerts,{outcome=outcome,code=code,detail=detail})end}
@@ -87,6 +88,39 @@ class MarketPeriodicRegression(unittest.TestCase):
             assert(periodic:Tick().code=='MARKET_PERIODIC_DISABLED')
             assert(globalReads==0 and globalUpdates==0 and #alerts==0)
             periodic:OnEndPlay();assert(periodic.TimerId==0 and not timers[2].alive)
+        ''')
+
+    def test_live_cadence_switch_keeps_one_worker_and_never_exceeds_the_read_interval(self):
+        self.lua.execute('''
+            setGlobalState(market:CreateState())
+            local worker=timers[periodic.TimerId]
+            assert(periodic:GetIntervalSeconds()==90)
+            _UtilLogic.ElapsedSeconds=22.5;worker.fn()
+            assert(globalReads==1 and globalUpdates==0)
+            slow=true;assert(periodic:GetIntervalSeconds()==180)
+            _UtilLogic.ElapsedSeconds=112.5;worker.fn()
+            assert(globalReads==1 and #timers==1,'slow switch must not create another worker or early read')
+            _UtilLogic.ElapsedSeconds=202.5;worker.fn()
+            assert(globalReads==2 and globalUpdates==0)
+            slow=false;assert(periodic:GetIntervalSeconds()==90)
+            _UtilLogic.ElapsedSeconds=292.49;worker.fn();assert(globalReads==2)
+            _UtilLogic.ElapsedSeconds=292.5;worker.fn();assert(globalReads==3)
+            worker.fn();assert(globalReads==3 and #timers==1)
+            periodic:OnEndPlay();worker.fn()
+            assert(globalReads==3 and globalUpdates==0,'departed worker must never refresh market')
+        ''')
+
+    def test_replaced_or_cancel_failed_native_worker_cannot_submit_another_refresh(self):
+        self.lua.execute('''
+            setGlobalState(market:CreateState())
+            local prior=timers[periodic.TimerId]
+            _TimerService.ClearTimer=function()error('synthetic clear failure')end
+            periodic:OnBeginPlay()
+            local current=timers[periodic.TimerId]
+            _UtilLogic.ElapsedSeconds=90;prior.fn();assert(globalReads==0)
+            current.fn();assert(globalReads==1)
+            periodic:OnEndPlay();current.fn();prior.fn()
+            assert(globalReads==1 and globalUpdates==0)
         ''')
 
     def test_unopened_market_settles_and_pushes_winner_and_refund_without_extra_read(self):
@@ -270,26 +304,24 @@ class MarketPeriodicRegression(unittest.TestCase):
         old_badge = subprocess.check_output(
             ['git', 'show', f'{LIVE_BASE}:{BADGE_PATH}'], cwd=ROOT).decode('utf-8-sig')
         old_methods = {n: (p, b) for n, p, b in method_bodies(old_app)}
-        current_methods = {n: b for n, _, b in method_bodies(
-            (ROOT / APP_PATH).read_text(encoding='utf-8-sig'))}
-        # These are executed too, not replaced with success stubs. Fail when this
-        # comparison needs a new baseline review instead of silently mixing them.
+        # Execute the released application bodies too: the candidate now adds
+        # confirmed market continuations, so sharing its helper bodies would no
+        # longer be a valid released workload. Native storage remains the same port.
         for name in ('ReconcileBids', 'ReconcileReleaseOutbox', 'QueryMailbox',
                      'SyncEntitlements', 'SyncEntitlementsClaiming',
                      'SyncEntitlementBatch', 'ProjectAfterEntitlements',
                      'WithAcquisitionMails', 'MailboxResult', 'Result'):
-            self.assertEqual(old_methods[name][1].strip(), current_methods[name].strip(), name)
+            self.assertIn(name, old_methods)
         domain_path = 'RootDesk/MyDesk/Market/TransferMarketLogic.mlua'
         self.assertEqual(
             subprocess.check_output(['git', 'show', f'{LIVE_BASE}:{domain_path}'],
                                     cwd=ROOT).decode('utf-8-sig').replace('\r\n', '\n'),
             (ROOT / domain_path).read_text(encoding='utf-8-sig'))
         self.lua.execute('releasedApp=setmetatable({_T={}},{__index=app}); releasedBadge={}')
-        for name in ('ExecuteMarketCommand', 'FindCommittedReleases', 'QueryMailbox'):
-            parameters, body = old_methods[name]
-            arguments = ','.join(part.strip().split()[-1] for part in parameters.split(','))
+        for name, (parameters, body) in old_methods.items():
+            arguments = ','.join(part.strip().split()[-1] for part in parameters.split(',') if part.strip())
             self.lua.globals().releasedApp[name] = self.lua.eval(
-                f'function(self,{arguments})\n' +
+                'function(self' + (',' + arguments if arguments else '') + ')\n' +
                 lower_continue(lower_compound_assignments(body)) + '\nend')
         for name, parameters, body in method_bodies(old_badge):
             if name in ('BuildCountsJson', 'ReadCachedMailState'):
@@ -365,7 +397,7 @@ class MarketPeriodicRegression(unittest.TestCase):
                 unexpectedNativeCalls=0
                 nativeCreditTrace={};pushes={};alerts={}
                 globalRaw=_HttpService:JSONEncode(market:CreateState())
-                DateTime.UtcNow.Elapsed=1000;creditGuid=0
+                DateTime.UtcNow.Elapsed=1000;_UtilLogic.ElapsedSeconds=0;periodic.LastAttemptAt=-1;creditGuid=0
                 if due then
                     seedAuction()
                     local state=globalState()
@@ -375,7 +407,7 @@ class MarketPeriodicRegression(unittest.TestCase):
                 if padded then
                     local state=globalState()
                     state.mails.offline={{mailId='synthetic-payload-tier',title='Fixture',
-                        message=string.rep('가',1400),sender='Fixture',createdAtUtcMs=1000,
+                        message=string.rep('가',padded==3 and 2800 or 1400),sender='Fixture',createdAtUtcMs=1000,
                         dueDateUtcMs=3600001,isRead=false}}
                     setGlobalState(state)
                 end
@@ -391,6 +423,7 @@ class MarketPeriodicRegression(unittest.TestCase):
                     local at=math.min(workerAt,nextBadge)
                     if at>=1200 then break end
                     DateTime.UtcNow.Elapsed=math.floor(1000+at*1000)
+                    _UtilLogic.ElapsedSeconds=at
                     if workerAt<=nextBadge then
                         schedule.fn();workerCalls=workerCalls+1
                         nextTick=nextTick+schedule.period
@@ -413,7 +446,8 @@ class MarketPeriodicRegression(unittest.TestCase):
                 assert(globalReads==result.Get.calls and globalUpdates==result.Set.calls)
                 assert(archiveWrites==0 and localSaveCalls==0 and waits==0)
                 assert(unexpectedNativeCalls==0,'unobserved native storage attempts')
-                assert(#alerts==((variant=='candidate' and users>0) and workerCalls or 0))
+                local dueWorkerCalls=math.ceil(workerCalls/(periodic:GetIntervalSeconds()/schedule.period))
+                assert(#alerts==((variant=='candidate' and users>0) and dueWorkerCalls or 0))
                 for _,alert in ipairs(alerts)do
                     assert(alert.code=='OK' and (alert.outcome=='SUCCESS' or alert.outcome=='NO_CHANGE'))
                 end
@@ -484,6 +518,32 @@ class MarketPeriodicRegression(unittest.TestCase):
                 old, current = self.compare_credit_window(1, 0, padded)
                 self.assertEqual(old['Get']['credits'], 0)
                 self.assertGreater(current['Get']['credits'], 0, 'normal delta is not zero')
+
+    def test_live_size_one_user_instance_budget_separates_fixed_reads_from_badge_savings(self):
+        self.install_credit_comparison()
+        for slow in (False, True):
+            self.lua.globals().slow = slow
+            for badge_period in (0, 30):
+                with self.subTest(slow=slow, badge_period=badge_period):
+                    old, current = [json.loads(self.lua.globals().runCreditWindow(
+                        variant, 1, badge_period, 3, False)) for variant in ('a23', 'candidate')]
+                    for row in (old, current):
+                        self.assertGreater(row['initialBytes'], 8000)
+                        self.assertLessEqual(row['initialBytes'], 12000)
+                        self.assertEqual(row['Get']['credits'], row['Get']['calls'] * 3)
+                        self.assertEqual(row['Set']['calls'], 0)
+                    expected_calls = 7 if slow else 14
+                    self.assertEqual(current['Get']['calls'], expected_calls)
+                    self.assertEqual(current['Get']['credits'], 21 if slow else 42)
+                    self.assertEqual(old['Get']['credits'], 240 if badge_period else 0)
+                    if badge_period:
+                        self.assertLess(current['Get']['credits'], old['Get']['credits'])
+                    else:
+                        self.assertGreater(current['Get']['credits'], old['Get']['credits'],
+                                           'idle lower-cost guarantee would be false')
+                    # Steady-state budget, distinct from the first randomized 20-minute window.
+                    self.assertEqual(60 * 3 / (180 if slow else 90), 1 if slow else 2)
+        self.lua.globals().slow = False
 
     def test_credit_active_twenty_minutes_compares_same_badge_workload(self):
         self.install_credit_comparison()

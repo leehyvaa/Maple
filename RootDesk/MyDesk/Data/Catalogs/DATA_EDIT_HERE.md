@@ -934,3 +934,5 @@ Discord 연결 화면의 ui.p2.admin2.connection.collector_tab·discord_tab·dis
 상세 전투·성장·장비 정의 466행의 `ReleasedOwnedDefinitionData`와 생성기는 이번 후보에서 제거했다. 현재 카탈로그만 콘텐츠 실행·획득·표시의 정의를 제공한다. 저장 압축 키의 해석에 필요한 `PersistenceCodecAliasData` 및 `PersistenceCodecAliasCatalogLogic`의 동결 7사전은 유지하므로 기존 alias 위치를 삭제·재번호화하지 않는다. 현재 정의가 없는 저장 ID나 축소된 한도 밖 값은 원문과 보유권을 유지하고 해당 영역을 unavailable로 처리한다. 삭제된 정의를 과거 효과·한도·가격·드롭으로 보충하거나 계정값을 임의 보정하지 않는다.
 
 전용 owned 재해석 플래그·복구 로직과 전체 native RLS 사본/전환 생성기는 제거했다. 현재 표를 편집한 뒤 canonical 카탈로그 검증과 저장 원문 보존, 정상 current ID의 읽기→변경→저장→재로드, 실제 a23 코덱 왕복을 각각 검증한다. 동결 코덱 해석은 기능 플래그 OFF에서도 유지하며 DataStorage 키·계정 필드는 추가하지 않는다.
+
+시장 주기 정책: `MARKET_SETTLEMENT_INTERVAL_SECONDS`는 기본90초이며90~600초를 허용합니다. `MARKET_SETTLEMENT_SLOW_INTERVAL_SECONDS`는 기본180초이며 기본값 이상인 기본 주기의 정수배여야 합니다. `OperationsPolicyCatalogLogic.ParseRules`가 이 계약을 검사합니다. 운영 중에는 기능 설정의 `RESILIENCE_MARKET_SLOW_POLL_ENABLED`(기본false)로 두 카탈로그 값을 선택하며, 숫자 입력이나 새 DB poll은 추가하지 않습니다. 주기 정산의 별도 서버 예산은90초당 최대1회 조회·무변경 저장0입니다. OperationalFlagData EXACT40, OperationsPolicyData MINIMUM109, DataSetManifestData self MINIMUM205를 함께 유지합니다. 새 플래그는 기존 계정/시장 데이터를 변환하지 않습니다.

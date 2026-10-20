@@ -3,6 +3,8 @@ script TransferMarketPeriodicLogic extends Logic
 
 	property integer TimerId = 0
 	property boolean Running = false
+	property number LastAttemptAt = -1
+	property integer ScheduleGeneration = 0
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
@@ -10,16 +12,44 @@ script TransferMarketPeriodicLogic extends Logic
 		self:OnEndPlay()
 		local rules = _OperationsPolicyCatalogLogic:GetRules()
 		local interval = rules.MARKET_SETTLEMENT_INTERVAL_SECONDS
-		self.TimerId = _TimerService:SetTimerRepeat(function() self:Tick() end,
+		local generation = self.ScheduleGeneration
+		self.TimerId = _TimerService:SetTimerRepeat(function()
+			if self.ScheduleGeneration ~= generation or self.TimerId == 0 then return end
+			self:RunScheduledTick()
+		end,
 			interval, _UtilLogic:RandomDouble() * interval)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnEndPlay()
 		-- Remove the instance timer; no account write is performed during teardown.
-		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) end
+		local timerId = self.TimerId
+		self.ScheduleGeneration += 1
 		self.TimerId = 0
 		self.Running = false
+		self.LastAttemptAt = -1
+		if timerId > 0 then pcall(function() _TimerService:ClearTimer(timerId) end) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method number GetIntervalSeconds()
+		-- A verified ordinary operational flag selects catalog cadence without a new storage poll.
+		local rules = _OperationsPolicyCatalogLogic:GetRules()
+		if _ResiliencePolicyLogic:IsEnabled("RESILIENCE_MARKET_SLOW_POLL_ENABLED") then
+			return rules.MARKET_SETTLEMENT_SLOW_INTERVAL_SECONDS
+		end
+		return rules.MARKET_SETTLEMENT_INTERVAL_SECONDS
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunScheduledTick()
+		-- Keep at most one attempt per selected interval, including after live cadence switches or CAS conflicts.
+		local now = _UtilLogic.ElapsedSeconds
+		if self.LastAttemptAt >= 0 and now - self.LastAttemptAt < self:GetIntervalSeconds() then
+			return {ok=true, skipped=true, code="MARKET_PERIODIC_NOT_DUE"}
+		end
+		self.LastAttemptAt = now
+		return self:Tick()
 	end
 
 	@ExecSpace("ServerOnly")

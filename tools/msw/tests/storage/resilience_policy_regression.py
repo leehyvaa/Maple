@@ -43,17 +43,18 @@ class ResiliencePolicyRegression(unittest.TestCase):
             flag='RESILIENCE_ROLLFORWARD_ENABLED'
         ''')
 
-    def test_remaining_19_flags_defaults_and_normal_state_byte_tier(self):
+    def test_flags_defaults_and_normal_state_byte_tier(self):
         added = [r for r in self.rows if r['flagId'].startswith('RESILIENCE_')]
-        self.assertEqual(19, len(added))
+        self.assertEqual(20, len(added))
         expected_false = {'RESILIENCE_REPAIR_AUDIO_V1_ENABLED', 'RESILIENCE_REPAIR_DISPLAY_V1_ENABLED',
                           'RESILIENCE_OPERATOR_REPAIR_ENABLED', 'RESILIENCE_ENFORCE_ENABLED',
-                          'RESILIENCE_FAULT_INJECTION_ENABLED', 'RESILIENCE_LEGACY_TERMINAL_MIGRATION_ENABLED'}
+                          'RESILIENCE_FAULT_INJECTION_ENABLED', 'RESILIENCE_LEGACY_TERMINAL_MIGRATION_ENABLED',
+                          'RESILIENCE_MARKET_SLOW_POLL_ENABLED'}
         self.assertEqual(expected_false, {r['flagId'] for r in added if r['defaultValue'] == 'false'})
         before = dict(schemaVersion=1, revision=1, values={r['flagId']: 'false' for r in self.rows if r not in added})
         after = dict(schemaVersion=1, revision=1, values={r['flagId']: 'false' for r in self.rows})
         sizes = [len(json.dumps(v, separators=(',', ':')).encode('utf-8')) for v in (before, after)]
-        self.assertEqual([761, 1602], sizes)
+        self.assertEqual([761, 1648], sizes)
         self.assertEqual([1, 1], [math.ceil(n / 4000) for n in sizes])
         self.h.lua.execute('''for _,row in ipairs(_HttpService:JSONDecode(flagRowsJson)) do
             assert(_ResiliencePolicyLogic:IsKnownFlag(row.flagId)==(string.sub(row.flagId,1,11)=='RESILIENCE_'))
@@ -231,7 +232,7 @@ class ResiliencePolicyRegression(unittest.TestCase):
             local f=_OperationalFlagLogic
 			_UtcSchedulePolicyLogic.NowUtcMs=function()return 1792412935837 end
             f:RefreshCatalog()
-            local rows=f:GetApplicationEvidence();assert(#rows==19)
+            local rows=f:GetApplicationEvidence();assert(#rows==20)
             assert(rows[1].atUtcMs==1792412935837,'collector timestamps use Unix milliseconds, not native epoch')
             rows[1].source='tampered'
             assert(f:GetApplicationEvidence()[1].source~='tampered')

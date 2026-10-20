@@ -241,10 +241,10 @@ Maker 작업 폴더는 `C:/DungeonExplorers`로 유지한다. 격리 폴더에�
 - [ ] **대표 장애 6916:** `LEAGUE_REWARD_CHEST` 쓰기1000001+확인읽기1000006을 주입한다. 실제 미저장/ACK 유실/늦은 완료를 나누어 kick0, 사용자 최초 비차단 응답≤2초, 중복 지급0, 수동 재확인 없이 자동 정산, 다음 로그인 저널 일치를 확인한다.
 - [ ] **탐험 요청·표시 분리:** 수동/자동 출발·정산·종료·실시간 수동 전환에서 원 응답 유실, 2초 전후 ACK, 10초 이후 확정, 화면 닫기/재방문, 타이머 등록 실패와 플래그 OFF→ON을 재현한다. 원 ID·jobId 유지, 새 차감/지급0, 관측 RPC의 native Get/Set0, 다른 run 적용0을 확인한다. 실시간 보상/전투 결과 화면은 실제 소유권을 확인하고, 진입/복귀 누락의 자동 Navigate는 최대1회인지 기록한다. 도움말이나 실제 보상 화면에 머무는 시간은 전송 장애 시간과 분리한다.
 - [ ] **C 전체:** 데이터/인프라, 저장 전/native 중/확정 ACK 후/표시 예외, 이전 deferred 진행, 복수 독립 pending, 유료 callback·운영 actor/target, 3·10·30초 지연·late 결과·timer 실패·화면 종료를 포함한다. 한 차례의 통합 Play 안에서 재현하고 각 시나리오의 실제 로그를 남긴다.
-- [ ] **시장:** 화면을 열지 않아도 마감 후 한 주기 안에 낙찰/환불 배지, 2서버 동시 CAS·구버전 혼합에서 1회 정산, 일시 실패 다음 주기 회복, 사용자0명/무변경 write0, BuildCountsJson 시장 Get0, 실제 UI/입찰/수령 fresh read를 확인한다.
+- [ ] **시장:** 90→180→90 운영 전환에서 실제 서버별 반영 시간과 읽기 간격을 기록하고, 서버마다1명인 경우 배지0회/40회 시나리오의 총 Get을 비교한다. 화면을 열지 않아도 마감 후 한 주기 안에 낙찰/환불 배지, 2서버 동시 CAS·구버전 혼합에서 1회 정산, 일시 실패 다음 주기 회복, 사용자0명/무변경 write0, BuildCountsJson 시장 Get0, 실제 UI/입찰/수령 fresh read를 확인한다.
 - [ ] **현재 스위치 전체 교차:** `OperationalFlagData`의 이번 변경 플래그 목록을 통합 SHA에서 고정한다. ON 저장→OFF 로드·플레이·저장→ON 재로드, 원문/영수증·in-flight 보존. 운영 오버라이드 OFF 전파와 새 ON의 검증 읽기, stale revision 거절·반영 로그를 서버 간 확인한다. 출시 데이터 호환 reader는 자동 복구 스위치 OFF에서도 유지한다.
 - [ ] **Maker 롤백 리허설:** 신규 빌드로 설정 보정·quarantine 포함 대표 사본 생성→`a23a64a6` 로드·저장·재로드→신규 빌드 재로드. raw·경제 값·진행·receipt·새 키를 비교한다. 구버전 거부는 정상 플레이 PASS로 치환하지 않는다. 실제 운영 계정은 사용하지 않는다.
-- [ ] **현재 크레딧:** 통합 SHA·source hash·시나리오를 고정하고 C11 20분을 실행한다. 시작/종료 스냅샷 차이에서 Get/Set/List/Delete별 native calls, 값 UTF-8 bytes/4,000-byte tier, 크레딧/분, 1000005, 누락·in-flight를 보고한다. 정상 추가 크레딧0 조건과 장애 시 추가 G/2G를 별도 검증한다. 퇴장 저장은 별도 창에서 측정한다. 9/28의 7.7 및 10/20의 다른 workload 결과는 동일 조건 비교가 아님을 명시한다.
+- [ ] **현재 크레딧:** 통합 SHA·source hash·시나리오를 고정하고 C11 20분을 실행한다. 시작/종료 스냅샷 차이에서 Get/Set/List/Delete별 native calls, 값 UTF-8 bytes/4,000-byte tier, 크레딧/분, 1000005, 누락·in-flight를 보고한다. 유저별 변동 비용 증가0·서버별 시장 고정 예산(90초당 조회 최대1회, 읽기3크레딧 기준2/분;180초1/분)·장애 시 추가 G/2G를 구분하여 검증한다. 퇴장 저장은 별도 창에서 측정한다. 9/28의 7.7 및 10/20의 다른 workload 결과는 동일 조건 비교가 아님을 명시한다.
 - [ ] **플레이북 1~10:** Maker 전용 경보 수신→해당 스위치→해소 확인을 실제 수행하고 아래 표에 PASS/FAIL·messageId·전파시간·런북과의 차이를 기록한다. Published 채널로 테스트 경보를 보내지 않는다.
 
 하나라도 미실행/실패하면 배포 준비 완료로 보고하지 않는다. 반복 로그·중간 diff·측정 원문은 프로젝트 밖 임시 폴더, 재사용 회귀 입력과 테스트만 fixtures/tests에 둔다.
@@ -263,7 +263,7 @@ Maker 작업 폴더는 `C:/DungeonExplorers`로 유지한다. 격리 폴더에�
 
 ### 기능별 킬 스위치 — DRAFT / 미구현
 
-아래 19개 이름과 기본값은 승인된 구현 계약이며 후보의 `OperationalFlagData.csv`에 등록되어 있다. 아직 라이브에 배포하지 않았으며 각 동작의 구현·Maker 교차 검증은 별도로 진행 중이다. `_ResiliencePolicyLogic` 조회는 메모리만 읽고 cold/stale 상태에서는 OFF다. 검증된 최신 override만 ON으로 허용하며, 알려진 OFF revision은 즉시 latch한다. OFF가 원문·reader·영수증·진행 중 거래의 무결성 보호를 끄거나 kick으로 되돌아가면 안 된다.
+아래 20개 이름과 기본값은 승인된 구현 계약이며 후보의 `OperationalFlagData.csv`에 등록되어 있다. 아직 라이브에 배포하지 않았으며 각 동작의 구현·Maker 교차 검증은 별도로 진행 중이다. `_ResiliencePolicyLogic` 조회는 메모리만 읽고 cold/stale 상태에서는 OFF다. 검증된 최신 override만 ON으로 허용하며, 알려진 OFF revision은 즉시 latch한다. OFF가 원문·reader·영수증·진행 중 거래의 무결성 보호를 끄거나 kick으로 되돌아가면 안 된다.
 
 | 제안 flagId | 기본값 | OFF 동작 | 데이터 영향 |
 |---|---|---|---|
@@ -285,13 +285,14 @@ Maker 작업 폴더는 `C:/DungeonExplorers`로 유지한다. 격리 폴더에�
 | `RESILIENCE_CLIENT_WAIT_RECOVERY_ENABLED` | true | 새 자동 화면 재조회 중지; 소유 UI의 유한 timeout·비차단 안내 유지 | 표시 timeout은 서버 거래 취소가 아님; late 결과·서버 정산 보호 유지 |
 | `RESILIENCE_FAULT_INJECTION_ENABLED` | false | 새 주입 거절·기존 주입 적용 중지 | 코드도 Maker를 요구, Published에서는 미리 설정한 주입도 거절. 공유 포트 잔여 횟수는 OFF 중 소비하지 않고 OnEndPlay에서 제거 |
 | `RESILIENCE_MARKET_PERIODIC_ENABLED` | true | 새 서버 주기 REFRESH 중지; 기존 화면 진입 정산·in-flight 수습 유지 | 메모리 배지 snapshot 유지, 공유 schema/key 변경 없음 |
+| `RESILIENCE_MARKET_SLOW_POLL_ENABLED` | false | 기본90초 주기 사용; ON이면 카탈로그 절약 주기180초 선택 | 운영 override만 변경, 계정·시장 schema/key 변경 없음 |
 | `RESILIENCE_LEGACY_TERMINAL_MIGRATION_ENABLED` | false | 새 legacy terminal 표현 변환 중지; 미수령 지급권과 원문은 보호 | 이미 변환한 a23 지원 header/draft reader 유지 |
 
-카탈로그 fallback/보유 정의 복구 플래그를 제거한 현재 resilience 플래그는19개(전체39행)다. all-false 문자열 공유 상태의 호스트 직렬화 크기는 761→1,602 bytes로, 4,000-byte Set tier는1→1이다. 기존 출시20개 legacy key 조회 목록은 고정되어 플래그 추가로 정상 읽기가 늘지 않는다. 기존 상태 문서의 정상 갱신은 Get1회이고, 문서 부재의 legacy 읽기는 종전처럼 문서+20키의 Get21회다. Maker 전파/실제 크레딧은 위 체크리스트에서 확인한다.
+카탈로그 fallback/보유 정의 복구 플래그를 제거한 현재 resilience 플래그는20개(전체40행)다. all-false 문자열 공유 상태의 호스트 직렬화 크기는 761→1,648 bytes로, 4,000-byte Set tier는1→1이다. 기존 출시20개 legacy key 조회 목록은 고정되어 플래그 추가로 정상 읽기가 늘지 않는다. 기존 상태 문서의 정상 갱신은 Get1회이고, 문서 부재의 legacy 읽기는 종전처럼 문서+20키의 Get21회다. Maker 전파/실제 크레딧은 위 체크리스트에서 확인한다.
 
 스위치 조합 규칙: ROLLFORWARD OFF는 재전송만 중단하며 RECHECK ON인 동안 기존 UNKNOWN 확인은 계속한다. RECHECK OFF는 예정된 확인도 정지하므로 자동 해제가 일시 중단되는 긴급 운영 상태다. pending이 있는 OFF는 SEV2로 계속 표시하고 운영자가 원인을 해결한 뒤 RECHECK/LIVE_RELOAD를 다시 켜야 한다. 재활성화 책임을 유저 재시도/재접속으로 넘기지 않는다. 이를 정상 해소나 무중단 계약 PASS로 기록하지 않는다. 두 플래그가 OFF여도 동결 거래·원문·지급 영수증·경제 barrier는 남으며 이미 시작한 native 응답은 안전하게 수습한다.
 
-표의 **19개 플래그**는 새 동작의 선택을 제어한다. 기본 안전 장치(원문/영수증/경제 barrier 보존, 무강퇴 오류 응답, 유한 UI timeout)는 OFF에서도 유지한다. 반복 실패 억제는 추가 지시3의 요청종류+root fingerprint별 메모리 제한으로 제안하며, 전 월드 SEV1 자동 킬 스위치 조작과 다르다. 초기 제안은 **60초 동안 같은 원인 3회 연속 실패** 후 해당 기능만 SEV2 제한, 확인된 코드/카탈로그 변경 또는 부작용 없는 검증 조회 후 해제다. 이 수치도 승인 전 확정하지 않는다.
+표의 **20개 플래그**는 새 동작의 선택을 제어한다. 기본 안전 장치(원문/영수증/경제 barrier 보존, 무강퇴 오류 응답, 유한 UI timeout)는 OFF에서도 유지한다. 반복 실패 억제는 추가 지시3의 요청종류+root fingerprint별 메모리 제한으로 제안하며, 전 월드 SEV1 자동 킬 스위치 조작과 다르다. 초기 제안은 **60초 동안 같은 원인 3회 연속 실패** 후 해당 기능만 SEV2 제한, 확인된 코드/카탈로그 변경 또는 부작용 없는 검증 조회 후 해제다. 이 수치도 승인 전 확정하지 않는다.
 
 **실제 운영 경로:** 본부의 운영 관리(`Navigate("OPEN_OPERATIONS_ADMIN", "")`) → 설정·도구 → **기능 켜기 · 끄기** → 기능 설정에서 flag 선택 → 새 값 확인 → **이 값으로 저장**. `OperatorWorkspaceUILogic.OpenFlag/ReviewDraft`의 typed form을 사용한다. 텍스트 명령 콘솔은 현 코드에서 Maker 전용이므로 라이브 대응 경로로 쓰지 않는다. 필요 권한은 `LIVEOPS_FLAG_WRITE`(OPERATIONS/SECURITY_ADMIN 또는 명시 legacy capability)이며 Maker도 권한을 면제하지 않는다.
 
@@ -513,7 +514,9 @@ P3 항목 단위 부분 저장은 이번 배포 검증 대상에서 제외하고
 
 ### 이적시장 미완료 거래 복구
 
-`TransferMarketPeriodicLogic`는 서버 인스턴스마다 한 작업으로 `MARKET_SETTLEMENT_INTERVAL_SECONDS`(기본90초,30~600초)를 사용한다. 시작 시각만 무작위로 분산한다. 접속자0명·스위치OFF는 I/O0, 변경 없는 REFRESH는 write0, CAS 충돌은 같은 주기에서 재시도하지 않는다. 성공한 정산 상태와 이 서버의 입찰/수령/방출 CAS 결과는 메모리 snapshot을 교체한다. 배지 요청은 이를 읽고 변경된 접속자에게만 push한다. 시장·우편함 열기/닫기의 기존 정산과 실제 시장 UI/입찰/수령의 fresh read는 유지한다.
+`TransferMarketPeriodicLogic`는 서버 인스턴스마다 한 작업으로 `MARKET_SETTLEMENT_INTERVAL_SECONDS`(기본90초,90~600초)를 사용한다. 시작 시각만 무작위로 분산한다. 운영 화면의 기능 설정에서 `RESILIENCE_MARKET_SLOW_POLL_ENABLED`를 true로 적용하면 `MARKET_SETTLEMENT_SLOW_INTERVAL_SECONDS`(기본180초)를 선택한다. 숫자는 카탈로그에 있고 실행 중에는 기존 boolean override로 두 값을 선택한다. 새 타이머나 플래그 전용 조회를 만들지 않는다. 이전 실행과의 최소 간격을 검사하므로180→90 전환 직후에도90초 안에 주기 읽기를 반복하지 않는다. 접속자0명·주기 스위치OFF는 I/O0, 변경 없는 REFRESH는 write0, CAS 충돌은 같은 주기에서 재시도하지 않는다. 성공한 정산 상태와 이 서버의 입찰/수령/방출 CAS 결과는 메모리 snapshot을 교체한다. 배지 요청은 이를 읽고 변경된 접속자에게만 push한다. 시장·우편함 열기/닫기의 기존 정산과 실제 시장 UI/입찰/수령의 fresh read는 유지한다.
+
+주기 비용은 승인된 서버별 고정 예산이다. 읽기1회 약3크레딧이면90초에서2 Get 크레딧/분/서버,180초에서1이다. 권한이 있는 운영자가 기존 플래그 변경 사유·확인을 거쳐 적용하고, 적용 revision/증거와 서버의 `GetIntervalSeconds()` 및 연속 주기 읽기의 간격을 대조한다. ON은 권위 문서 재조회 뒤 반영되며 알림 유실 시 기존300초 reconcile로 보완하므로 모든 서버의 즉시180초 전환을 가정하지 않는다. OFF는 기본90초로 복귀한다. 긴 주기는 자동 배지 반영 지연도 늘린다. SDK 청구·실제 전파 시간은 통합 Maker에서 측정한다.
 
 **승인된 실패 경보:** 일시 코드1000001/1000004/1000006은 연속3회 실패 시 경보한다. 디코드 실패·조각 누락, `MARKET_STORAGE_CAPACITY`, `MARKET_CATALOG_INVALID`, 1000005는 첫 발생 즉시 경보한다. CAS 충돌·접속자0명의 skip은 실패에 합산하지 않는다. 수집기는 world+environment+alert code를 기준으로30분 동안 같은 Discord 경보 한 건을 갱신하고, 발생 횟수·서로 다른 서버 수를 누적한다. server/build별로 중복 경보를 만들지 않는다. 1000005는 `SEV1 PB4 크레딧 소진`, 카탈로그 오류는 `SEV2 PB5 카탈로그 기능 차단`, 나머지 정산 실패는 `SEV2 PB7 결과 불명 쓰기 장기화`로 메시지 첫 줄에서 안내한다. 즉시 경보 조건과 SEV 등급은 별개이며, 실제 경제 이상·다수 접속 장애가 확인되면 SEV1로 올린다. 조치·경보 누적은 로컬 fake transport 검증이며 실제 채널 리허설은 미실행이다.
 
