@@ -47,6 +47,8 @@ B1/B2는 개인정보 없는 입력 형식 수집과 합성4입력/13영역/36�
 
 서버마다1명일 때 기존 배지 요청을 분당 b회, 나머지 Get을 O라고 하면 기존 O+6b, 후보90초 O+2,180초 O+1이다. b=2인 비교 시나리오는12→2/1로 감소하지만, b=0이면0→2/1로 증가한다. 배지는 이벤트 기반이므로 모든1인 서버에서 총합이 감소한다고 주장할 수 없다. 감소 기준은90초에서3분당1회 초과,180초에서6분당1회 초과다. 상세 계산과 호스트 범위는 DB_Optimization_Summary의 시장 주기 절에 기록한다. 이 승인과 국소 시험은 전체 B_NORMAL_CREDIT_ZERO 또는 Maker P7 통과가 아니다.
 
+중앙 검증 목록에는 리그 실제 RPC·퇴장 뒤 bootstrap 저널 정산·시장 공유 후처리·공통 정책의 범위 증거를 `be44156d`로 반영했다. 이어 UI 소유자 예외/종료20개와 시장 주기/플래그10개를 연결했다. 각 사례는 실제 실행한 메서드·호스트 포트·구버전 범위를 기록하며, `C_CLIENT_WAIT_ALL`과 전체 정상 비용은 여전히 미완료다. `43d7adfc`와 clean commit `feature/live4@e2ac2768`의 병합 사전 검사에서도 DB명세·DataSetManifestData·SkillProjectionDomainLogic·test_catalog의4파일 충돌을 확인했다. 메인 미커밋 변경은 합치거나 수정하지 않았다.
+
 ### RLS 제거와 제거 전 측정 이력
 
 최신 사용자 지시에 따라 전체 RLS206쌍·인덱스·repository·revision 전환·typed cache 사본·생성기를 후보에서 제거했다. 첫 제거 묶음은427파일6,468,179bytes이고, 이후 상세 보유 정의466행657,445bytes와 전용 fallback도 별도 커밋으로 제거했다. 현재 `GameDataRepositoryLogic`은 네이티브 정본 표를 직접 읽으며 전체 옛 카탈로그로 전환하지 않는다. 저장 문자열 해석에 필요한 동결 codec ID·별칭 사전은 7코덱/1,207행만 유지한다. `DataSetManifestData` self 선언은 MINIMUM 205이며 현재 선언수205와 일치한다. 카탈로그 오류는 CATALOG_INVALID와 기능별 제한으로 처리하고, 배포 전 현재 CSV·typed owner·교차 참조 검사를 수행한다. 아래 숫자는 **제거 전 비교 이력**이며 현재 제품 크기·시작 비용·배포 성공 근거가 아니다.
