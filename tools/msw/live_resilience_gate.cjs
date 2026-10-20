@@ -15,7 +15,7 @@ const REQUIRED_CASES = ["B_NORMAL_CORPUS", "B_NEW_ACCOUNT_FULL", "B_ROLLBACK_LEG
   "C_MAKER_NATIVE_GUARD", "C_ALL_HANDLER_PHASES", "C_CLIENT_WAIT_ALL", "C_REPLY_LOST_DELAY", "C_USER_LEAVE_PENDING",
   "C_SAME_DOMAIN_DIRTY", "C_BATCH_PARTIAL_GENERATION", "C_LATE_AFTER_NEW_GENERATION", "C_PAID_DUPLICATE",
   "C_MARKET_CONTINUATION", "C_MAIL_CONTINUATION", "C_REPORT_TRANSPORT", "C_REPORT_DELIVERY", "C_FLAG_CROSS",
-  "C_CATALOG_FALLBACK", "C_SHARED_MAIL_INBOX", "C_NEW_ACCOUNT_REJECT_PARTIAL", "INCIDENT_6916_SINGLE_GRANT", "INCIDENT_6916_RESPONSE_2S"];
+  "C_CATALOG_INVALID", "C_SHARED_MAIL_INBOX", "C_NEW_ACCOUNT_REJECT_PARTIAL", "INCIDENT_6916_SINGLE_GRANT", "INCIDENT_6916_RESPONSE_2S"];
 const sha = value => crypto.createHash("sha256").update(value).digest("hex");
 const normal = value => value.replace(/\r\n/g, "\n");
 function readJson(root, file) { return JSON.parse(fs.readFileSync(path.join(root, file), "utf8").replace(/^\uFEFF/, "")); }
@@ -236,7 +236,7 @@ function applySupplementalCases(definitions, results, issues) {
 }
 
 function checkGeneratedArtifacts(root, spawn = spawnSync) {
-  return ["tools/msw/build_resilience_source_map.cjs", "tools/msw/builders/generate_catalog_snapshot.cjs"].map(file => {
+  return ["tools/msw/build_resilience_source_map.cjs", "tools/msw/check_catalog_inputs.cjs"].map(file => {
     try {
       const result = spawn(process.execPath, [file, "--check"], { cwd: root, encoding: "utf8", windowsHide: true, timeout: 120000 });
       return { file, command: [process.execPath, file, "--check"], status: result.status === 0 && !result.error ? "PASS" : "FAIL",

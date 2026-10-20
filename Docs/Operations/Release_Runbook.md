@@ -235,7 +235,6 @@ Maker 작업 폴더는 `C:/DungeonExplorers`로 유지한다. 격리 폴더에�
 | `RESILIENCE_RECHECK_ENABLED` | true | 새 배경 재확인 예약 중지, in-flight 결과 수습 | 격리 유지, 자동 해제 지연을 표시·감시; 성공으로 간주하지 않음 |
 | `RESILIENCE_LIVE_RELOAD_ENABLED` | true | 검증된 수리/revision 뒤 접속 중 영역 교체의 신규 시작 중지 | 아직 적용하지 않은 상태는 보호 유지; unrelated dirty 값은 교체하지 않음 |
 | `RESILIENCE_OPERATOR_REPAIR_ENABLED` | false | 운영자 typed repair의 신규 실행 중지, 조회·감사·기존 제출 결과 확인 유지 | 일반 운영 자산 지급과 분리; 임의 JSON/금액 추정 수리 허용 안 함 |
-| `RESILIENCE_CATALOG_FALLBACK_ENABLED` | true | 새 fallback 전환 중지 | 검증된 활성 snapshot·출시 codec 사전 reader 유지 |
 | `RESILIENCE_SHAPE_CAPTURE_ENABLED` | true | 신규 형식 지문 수집/전송 중지 | 기존 코퍼스·게임 데이터 불변 |
 | `RESILIENCE_REPORTING_ENABLED` | true | 신규 회복 상세 이벤트 전송 중지 | 게임/저장 결과 불변; 기존 직접 장애 알림과 생존 counter는 별도 |
 | `RESILIENCE_COUNTERS_ENABLED` | true | 신규 counter/heartbeat 전송 중지 | 관측 공백을 정상0으로 처리하지 않음; 게임 데이터 불변 |
@@ -247,13 +246,12 @@ Maker 작업 폴더는 `C:/DungeonExplorers`로 유지한다. 격리 폴더에�
 | `RESILIENCE_FAULT_INJECTION_ENABLED` | false | 새 주입 거절·기존 주입 정리 | 코드도 Maker를 요구, Published에서는 ON이어도 거절 |
 | `RESILIENCE_MARKET_PERIODIC_ENABLED` | true | 새 서버 주기 REFRESH 중지; 기존 화면 진입 정산·in-flight 수습 유지 | 메모리 배지 snapshot 유지, 공유 schema/key 변경 없음 |
 | `RESILIENCE_LEGACY_TERMINAL_MIGRATION_ENABLED` | false | 새 legacy terminal 표현 변환 중지; 미수령 지급권과 원문은 보호 | 이미 변환한 a23 지원 header/draft reader 유지 |
-| `RESILIENCE_OWNED_CATALOG_RECOVERY_ENABLED` | false | 격리된 세션의 새 메모리 재해석·자동 해제 중지 | a23 exact 보유 정의·읽기 한도는 항상 유지; 현재 획득/증가 제한 유지 |
 
-21개 resilience 플래그(전체 41행)를 포함한 all-false 공유 상태의 호스트 직렬화 크기는 761→1,700 bytes로, 4,000-byte Set tier는 1→1이다. 기존 출시20개 legacy key 조회 목록은 고정되어 플래그 추가로 정상 읽기가 늘지 않는다. 기존 상태 문서의 정상 갱신은 Get 1회이고, 문서 부재의 legacy fallback은 종전처럼 문서+20키의 Get 21회다. Maker 전파/실제 크레딧은 위 체크리스트에서 확인한다.
+카탈로그 fallback/보유 정의 복구 플래그를 제거한 현재 resilience 플래그는19개(전체39행)다. all-false 문자열 공유 상태의 호스트 직렬화 크기는 761→1,602 bytes로, 4,000-byte Set tier는1→1이다. 기존 출시20개 legacy key 조회 목록은 고정되어 플래그 추가로 정상 읽기가 늘지 않는다. 기존 상태 문서의 정상 갱신은 Get1회이고, 문서 부재의 legacy 읽기는 종전처럼 문서+20키의 Get21회다. Maker 전파/실제 크레딧은 위 체크리스트에서 확인한다.
 
 스위치 조합 규칙: ROLLFORWARD OFF는 재전송만 중단하며 RECHECK ON인 동안 기존 UNKNOWN 확인은 계속한다. RECHECK OFF는 예정된 확인도 정지하므로 자동 해제가 일시 중단되는 긴급 운영 상태다. pending이 있는 OFF는 SEV2로 계속 표시하고 운영자가 원인을 해결한 뒤 RECHECK/LIVE_RELOAD를 다시 켜야 한다. 재활성화 책임을 유저 재시도/재접속으로 넘기지 않는다. 이를 정상 해소나 무중단 계약 PASS로 기록하지 않는다. 두 플래그가 OFF여도 동결 거래·원문·지급 영수증·경제 barrier는 남으며 이미 시작한 native 응답은 안전하게 수습한다.
 
-표의 **21개 플래그**는 새 동작의 선택을 제어한다. 기본 안전 장치(원문/영수증/경제 barrier 보존, 무강퇴 오류 응답, 유한 UI timeout)는 OFF에서도 유지한다. 반복 실패 억제는 추가 지시3의 요청종류+root fingerprint별 메모리 제한으로 제안하며, 전 월드 SEV1 자동 킬 스위치 조작과 다르다. 초기 제안은 **60초 동안 같은 원인 3회 연속 실패** 후 해당 기능만 SEV2 제한, 확인된 코드/카탈로그 변경 또는 부작용 없는 검증 조회 후 해제다. 이 수치도 승인 전 확정하지 않는다.
+표의 **19개 플래그**는 새 동작의 선택을 제어한다. 기본 안전 장치(원문/영수증/경제 barrier 보존, 무강퇴 오류 응답, 유한 UI timeout)는 OFF에서도 유지한다. 반복 실패 억제는 추가 지시3의 요청종류+root fingerprint별 메모리 제한으로 제안하며, 전 월드 SEV1 자동 킬 스위치 조작과 다르다. 초기 제안은 **60초 동안 같은 원인 3회 연속 실패** 후 해당 기능만 SEV2 제한, 확인된 코드/카탈로그 변경 또는 부작용 없는 검증 조회 후 해제다. 이 수치도 승인 전 확정하지 않는다.
 
 **실제 운영 경로:** 본부의 운영 관리(`Navigate("OPEN_OPERATIONS_ADMIN", "")`) → 설정·도구 → **기능 켜기 · 끄기** → 기능 설정에서 flag 선택 → 새 값 확인 → **이 값으로 저장**. `OperatorWorkspaceUILogic.OpenFlag/ReviewDraft`의 typed form을 사용한다. 텍스트 명령 콘솔은 현 코드에서 Maker 전용이므로 라이브 대응 경로로 쓰지 않는다. 필요 권한은 `LIVEOPS_FLAG_WRITE`(OPERATIONS/SECURITY_ADMIN 또는 명시 legacy capability)이며 Maker도 권한을 면제하지 않는다.
 
@@ -270,7 +268,7 @@ Maker 작업 폴더는 `C:/DungeonExplorers`로 유지한다. 격리 폴더에�
 | 등급 | 매핑 | 대응 시작 |
 |---|---|---|
 | SEV1 | terminal/kick 1건, 경제 원장/영수증 무결성 이상,1000005, 충분한 표본에서 로그인 실패율 급증 | 즉시 |
-| SEV2 | 2초 초과율·플레이 중 요청 에러율·client 대기 timeout율 급증, 반복 요청 실패 억제, catalog fallback, 영역 격리 다발, 결과 불명 쓰기 장기화 | 당일; 배포 감시 중에는 즉시 조사 |
+| SEV2 | 2초 초과율·플레이 중 요청 에러율·client 대기 timeout율 급증, 반복 요청 실패 억제, CATALOG_INVALID 기능 제한, 영역 격리 다발, 결과 불명 쓰기 장기화 | 당일; 배포 감시 중에는 즉시 조사 |
 | SEV3 | 사용자 영향 없이 복구된 신규 fingerprint, shadow would-reject | 다음 패치 주기 |
 
 Discord 첫 줄은 `[SEV1] 플레이북 4 · 크레딧 소진`처럼 이 문서의 절 이름을 포함한다. metric 현재값/임계값/이전빌드값/표본수·coverage, 상위 fingerprint3개, 권장 switch, 사건 조회 키를 표시한다. 미관측 시간·최소 표본 미달은 정상0이 아니다.
@@ -450,7 +448,7 @@ P3 항목 단위 부분 저장은 이번 배포 검증 대상에서 제외하고
 | 2 kick·terminal | NOT_RUN | 미측정 | clean feature/live4 통합 후 Maker |
 | 3 2초 초과 | NOT_RUN | 미측정 | clean feature/live4 통합 후 Maker |
 | 4 1000005 | NOT_RUN | 미측정 | clean feature/live4 통합 후 Maker |
-| 5 catalog fallback | NOT_RUN | 미측정 | clean feature/live4 통합 후 Maker |
+| 5 catalog invalid 기능 제한 | NOT_RUN | 미측정 | clean feature/live4 통합 후 Maker |
 | 6 경제 격리 | NOT_RUN | 미측정 | clean feature/live4 통합 후 Maker |
 | 7 결과 불명 장기화 | NOT_RUN | 미측정 | clean feature/live4 통합 후 Maker |
 | 8 보고 불통 | NOT_RUN | 미측정 | clean feature/live4 통합 후 Maker |

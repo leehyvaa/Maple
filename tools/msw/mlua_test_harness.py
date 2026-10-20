@@ -502,8 +502,8 @@ def create_harness():
             'GetCell': lambda _, index, column, rows=records: rows[int(index) - 1][column],
         })
     def catalog_table(_, name):
-        # Native deployment companions are read from real authored CSV only, never a success stub.
-        if name not in catalog_tables and (name in ('CatalogReleaseIndexData', 'ReleasedOwnedDefinitionData') or str(name).startswith('RLS_')):
+        # Canonical compatibility tables use actual authored rows; no released catalog set exists.
+        if name not in catalog_tables and name == 'PersistenceCodecAliasData':
             path = ROOT / 'RootDesk/MyDesk/Data/Catalogs' / (name + '.csv')
             if path.is_file():
                 with path.open(encoding='utf-8-sig', newline='') as stream:
@@ -514,11 +514,8 @@ def create_harness():
                 })
         return catalog_tables.get(name)
     lua.globals()._DataService = lua.table_from({'GetTable': catalog_table})
-    if source_inventory.matches('CatalogReleasedSnapshotRepositoryLogic'):
-        load_class('CatalogReleasedSnapshotRepositoryLogic')
+    if source_inventory.matches('CatalogResiliencePortLogic'):
         load_class('CatalogResiliencePortLogic')
-        if source_inventory.matches('ReleasedOwnedCatalogLogic'):
-            load_class('ReleasedOwnedCatalogLogic')
         load_class('PersistenceCompositionLogic', {'InstallCatalogResiliencePorts'})
         lua.execute('_PersistenceCompositionLogic:InstallCatalogResiliencePorts()')
     load_class('GameDataRepositoryLogic')
@@ -603,7 +600,6 @@ def create_harness():
         load_class('PersistenceResiliencePortLogic')
         if source_inventory.matches('ReleasedOwnedWritePolicyLogic'):
             load_class('ReleasedOwnedWritePolicyLogic')
-            load_class('ReleasedOwnedReadRecoveryLogic')
             load_class('PersistenceCompositionLogic', {'InstallResilienceRecoveryPorts'})
             lua.execute('_PersistenceCompositionLogic:InstallResilienceRecoveryPorts()')
     # New memory-only contracts are real authored dependencies; old exported releases lack them.

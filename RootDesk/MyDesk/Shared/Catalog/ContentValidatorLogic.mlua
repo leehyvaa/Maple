@@ -16,11 +16,6 @@ script ContentValidatorLogic extends Logic
 		if dataSetName == "PersistenceCodecAliasData" then
 			return _PersistenceCodecAliasCatalogLogic:EffectiveValidationSummary()
 		end
-		if (dataSetName == "PersistenceRuntimePolicyData" or dataSetName == "RequestRateLimitData")
-			and _PersistenceRuntimePolicyCatalogLogic.CatalogReady == true then
-			local summary = _PersistenceRuntimePolicyCatalogLogic:EffectiveValidationSummary(dataSetName)
-			if summary.source == "LAST_GOOD" or summary.source == "RELEASED_BASELINE" then return summary end
-		end
 		return nil
 	end
 
@@ -112,7 +107,7 @@ script ContentValidatorLogic extends Logic
 					cardinalityMode = cardinalityMode }
 			end
 			if dataSetName == "DataSetManifestData" and
-				(cardinalityMode ~= "EXACT" or minRows ~= manifest:GetRowCount()) then
+				(cardinalityMode ~= "MINIMUM" or minRows ~= manifest:GetRowCount()) then
 				return { ok = false, code = "DATASET_MANIFEST_SELF_CARDINALITY_INVALID",
 					dataSetName = dataSetName, cardinalityMode = cardinalityMode,
 					expected = manifest:GetRowCount(), actual = minRows }

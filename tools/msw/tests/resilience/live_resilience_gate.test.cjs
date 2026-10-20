@@ -51,7 +51,7 @@ test("live base is explicit and scan-only is never an executing mode", () => {
   assert.throws(() => gate.parseArgs(['--live-base', 'a23a64a6', '--live-base', 'HEAD']), /Duplicate/);
   assert.deepEqual(gate.parseArgs(['--live-base', 'a23a64a6', '--scan-only']), { base: 'a23a64a6', execute: false });
 });
-test("generated source locations and native snapshot drift fail the source gate", () => {
+test("generated source locations and invalid canonical inputs fail the source gate", () => {
   const calls=[];
   const result=gate.checkGeneratedArtifacts('synthetic-root',(command,args,options)=>{
     calls.push({command,args,options});
@@ -60,6 +60,52 @@ test("generated source locations and native snapshot drift fail the source gate"
   assert.deepEqual(result.map(row=>row.status),['FAIL','PASS']);
   assert(calls.every(row=>row.args.at(-1)==='--check'&&row.options.cwd==='synthetic-root'));
   assert(calls.every(row=>!row.args.includes('--publish')));
+});
+
+test("canonical input checks retain exact declarations and reject fallback artifacts", () => {
+  const { checkManifest } = require('../../check_catalog_inputs.cjs');
+  const manifest = { headers: ['dataSetName'], rows: [
+    { dataSetName: 'DataSetManifestData', minRows: '2', cardinalityMode: 'MINIMUM', primaryKey: 'dataSetName' },
+    { dataSetName: 'Current', minRows: '1', cardinalityMode: 'EXACT', primaryKey: 'id' },
+  ] };
+  const tables = new Map([['DataSetManifestData', manifest], ['Current', { headers: ['id'], rows: [{ id: 'kept' }] }]]);
+  const names = new Set(['DataSetManifestData', 'Current']);
+  assert.deepEqual(checkManifest(tables, names), []);
+  manifest.rows[0].cardinalityMode = 'EXACT';
+  assert(checkManifest(tables, names).some(x => x.code === 'SELF_CARDINALITY_INVALID'));
+  manifest.rows[0].cardinalityMode = 'MINIMUM';
+  manifest.rows[0].minRows = '1';
+  assert(checkManifest(tables, names).some(x => x.code === 'SELF_CARDINALITY_INVALID'));
+  manifest.rows[0].minRows = '2';
+  tables.get('Current').rows.push({ id: 'kept' });
+  const errors = checkManifest(tables, names);
+  assert(errors.some(x => x.code === 'ROW_COUNT_INVALID') && errors.some(x => x.code === 'PRIMARY_KEY_INVALID'));
+  tables.get('Current').rows.pop();
+  names.add('RLS_Current');
+  assert(checkManifest(tables, names).some(x => x.code === 'NATIVE_DATASET_UNDECLARED'));
+});
+test("canonical wire dictionary changes fail deployment even when immutable runtime readers remain usable", () => {
+  const { checkCodecAliases } = require('../../check_catalog_inputs.cjs');
+  const { readCsv } = require('../../builders/dataset_generation_support.cjs');
+  const root = path.resolve(__dirname, '../../../..');
+  const original = readCsv(path.join(root, 'RootDesk/MyDesk/Data/Catalogs/PersistenceCodecAliasData.csv'));
+  const { fingerprints } = JSON.parse(fs.readFileSync(path.join(root, 'tools/msw/fixtures/resilience/released_alias_faults.json')));
+  assert.deepEqual(checkCodecAliases(original, fingerprints), []);
+  const mutations = [
+    rows => { [rows[0].propertyName, rows[1].propertyName] = [rows[1].propertyName, rows[0].propertyName]; },
+    rows => { rows[1].propertyName = rows[0].propertyName; },
+    rows => { rows[1].aliasOrder = rows[0].aliasOrder; },
+    rows => { rows.splice(0, 1); },
+    rows => { rows[0].propertyName = 'reusedForDifferentMeaning'; },
+    rows => { rows[0].enabled = 'false'; },
+    rows => { rows.push({ ...rows[0], aliasOrder: '9999', propertyName: 'newField' }); },
+    rows => { rows[0].codecId = 'UNRELEASED_CODEC'; },
+  ];
+  for (const mutate of mutations) {
+    const candidate = structuredClone(original); mutate(candidate.rows);
+    assert(checkCodecAliases(candidate, fingerprints).length > 0, mutate.toString());
+  }
+  assert(checkCodecAliases(undefined, fingerprints).some(x => x.code === 'CODEC_ALIAS_TABLE_MISSING'));
 });
 test("RPC, direct timer, native callback and UoW sites are found and stale evidence fails", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "de-handler-gate-"));

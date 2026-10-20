@@ -1,8 +1,10 @@
 # 게임 데이터 편집 시작점
 
-라이브 카탈로그 복원력: 서버의 카탈로그 읽기는 `GameDataRepositoryLogic`을 통과한다. `ProjectReadinessLogic`은 후보 UserDataSet 전체와 typed 카탈로그·교차 참조를 같은 revision으로 검사한 뒤 한 번에 채택한다. 실패한 후보는 이전 검증 묶음을 지우지 않는다. cold 서버의 배포 기준 묶음 전환은 검증된 `RESILIENCE_CATALOG_FALLBACK_ENABLED`를 따르며, 운영 OFF를 읽기 위한 OperationsPolicy·OperationalFlag·LiveOpsEvent·GMMessage의 읽기 전용 기준 정의와 이미 활성화된 안전한 reader는 OFF에서도 유지한다. 클라이언트는 하나의 동기화된 revision에 맞춰 공개 표만 전환하고 `serveronly=true` 표를 읽을 수 없다. 계정 DB·보상·영수증을 이 과정에서 재작성하지 않는다.
+라이브 카탈로그 읽기: `GameDataRepositoryLogic`은 `_DataService`의 현재 정본 표만 전달한다. RLS 전체 사본·last-good 전환·동기 revision·기준 카탈로그 fallback은 사용하지 않는다. typed/교차 참조 오류는 기능별 차단과 CATALOG_INVALID 경보로 처리하며 계정 원문·보상·영수증을 추정해 고치지 않는다. 저장 문자열 해석용 동결 codec ID·별칭 reader는 별도로 유지한다. 공개/서버 전용 구분은 원본 UserDataSet 메타데이터와 네이티브 DataService가 소유한다.
 
-CSV 또는 공개/서버 전용 메타데이터를 바꾸면 `node tools/msw/builders/generate_catalog_snapshot.cjs --publish`로 같은 로컬 배포의 `RLS_*.csv/.userdataset`, `CatalogReleaseIndexData`, `CatalogReleasedSnapshotRepositoryLogic.mlua`의 revision, 카탈로그 캐시 접근부와 `tools/msw/fixtures/resilience/catalog_release_manifest.json`을 갱신한다. `--publish`는 로컬 authoring 파일 생성이며 라이브 배포가 아니다. 생성물을 직접 수정하지 않는다. `--check`는 최신성 검사이며, `python tools/msw/tests/storage/catalog_set_resilience_regression.py`가 실제 전체 준비 검사와 cold/warm·ON/OFF·클라이언트 경계를 검증한다. UserDataSet 205개를 같은 서버 전용/공개 설정으로 복제하고 검증 인덱스 1개를 추가한다. LocaleDataSet 8개는 네이티브 LocalizationService 소유로 남고 CSV 구문·해시 검사만 한다. 신규 데이터셋과 .mlua의 Maker 등록, 실제 native cold 시간과 메모리는 통합 후 별도 검증한다. 호스트 검사는 Maker 빌드·런타임 측정을 대신하지 않는다.
+`ProjectReadinessLogic.IsReady`는 전체 출시 검사의 상태이고 `BootstrapReady`는 저장에 필수인3개 계약의 준비 상태다. `CatalogFeatureAvailabilityLogic`은 RPC의 실제 소유 기능과 혼합 bridge 예외를 구분해 관련 기능을 차단한다. 시장/상점 설정 오류가 정상 탐험·튜토리얼의 전역 로그인 거절 사유가 되어서는 안 된다. 잘못된 CSV를 계정별로 반복 파싱하거나 접속 재시도로 해결하지 않는다. 기능 의존성이 증명되지 않은 요청은 안전하게 제한하고 계정 원문을 유지한다.
+
+CSV/메타데이터 수정 후 `node tools/msw/check_catalog_inputs.cjs --check`로 구문·선언·행수·PK·native 이름을 검사한다. `DataSetManifestData` 자기 선언은 MINIMUM이며 `minRows`를 현재 선언 행수로 함께 갱신한다. `python tools/msw/tests/storage/catalog_set_resilience_regression.py`는 실제 typed 카탈로그와 교차 참조를 검사하고, B3는 출시 기준 대비 ID 삭제·한도 축소·alias/schema 변경도 확인한다. 표를 복제하는 생성 단계는 없다. LocaleDataSet은 네이티브 LocalizationService가 소유한다. Maker 등록·실제 시작 시간·메모리 및 계정 호환성은 통합 후 별도로 검증한다.
 
 `PersistenceCodecAliasData`의 기존 `(codecId, fingerprint)`는 출시된 저장 사전이다. 기존 codec의 행을 추가·삭제·재정렬해도 reader/writer는 `PersistenceCodecAliasCatalogLogic`의 출시 사전을 사용한다. 새 사전은 새 codec ID와 reader 호환 검증을 먼저 추가해야 한다. 새 정책 한도 감소 검사는 `RESILIENCE_SHADOW_ENABLED`에서 관측하고 `RESILIENCE_ENFORCE_ENABLED`에서 후보를 거부한다. 기존 경제 안전 검사와 원문 보호는 shadow 대상이 아니다.
 
@@ -929,6 +931,6 @@ Discord 연결 화면의 ui.p2.admin2.connection.collector_tab·discord_tab·dis
 
 ### 출시 보유 카탈로그 호환성 (2026-10-20)
 
-`ReleasedOwnedDefinitionData.csv/.userdataset`는 현재 밸런스 표가 아니다. `generate_released_owned_catalog.py`가 승인된 a23a64a6의 실제 parser를 실행해 만든 466행 고정 자료(장비82·슬롯스킬228·고유47·진화50·한도1·점수48·숙련도10)이며 임의 셀 편집·현재 CSV로 덮어쓰기를 금지한다. 별도 지문과 sourceRevision 검증 후 기존 보유분의 삭제 ID/축소 한도를 읽는 데만 사용한다. 신규 획득 pool과 아이템 생성은 현재 카탈로그를 사용한다. DataStorage 키·계정 저장 필드는 추가하지 않는다.
+상세 전투·성장·장비 정의 466행의 `ReleasedOwnedDefinitionData`와 생성기는 이번 후보에서 제거했다. 현재 카탈로그만 콘텐츠 실행·획득·표시의 정의를 제공한다. 저장 압축 키의 해석에 필요한 `PersistenceCodecAliasData` 및 `PersistenceCodecAliasCatalogLogic`의 동결 7사전은 유지하므로 기존 alias 위치를 삭제·재번호화하지 않는다. 현재 정의가 없는 저장 ID나 축소된 한도 밖 값은 원문과 보유권을 유지하고 해당 영역을 unavailable로 처리한다. 삭제된 정의를 과거 효과·한도·가격·드롭으로 보충하거나 계정값을 임의 보정하지 않는다.
 
-`RESILIENCE_OWNED_CATALOG_RECOVERY_ENABLED` 기본 false는 격리된 세션의 메모리 재검증/자동 해제만 제어한다. 필수 a23 reader·원문 보존·현재 증가 제한은 OFF에서도 유지한다. 현재 데이터셋을 편집한 뒤 `generate_catalog_snapshot.cjs --publish`는 로컬 native RLS 사본을 갱신하는 저작 명령이며 라이브 배포가 아니다. 변경한 현재 표와 RLS/manifest/색인의 일치, 기존 보유 데이터의 실제 구버전 왕복 및 current 획득 거절을 각각 검증해야 한다.
+전용 owned 재해석 플래그·복구 로직과 전체 native RLS 사본/전환 생성기는 제거했다. 현재 표를 편집한 뒤 canonical 카탈로그 검증과 저장 원문 보존, 정상 current ID의 읽기→변경→저장→재로드, 실제 a23 코덱 왕복을 각각 검증한다. 동결 코덱 해석은 기능 플래그 OFF에서도 유지하며 DataStorage 키·계정 필드는 추가하지 않는다.

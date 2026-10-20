@@ -45,7 +45,7 @@ class ReleasedAliasResilienceRegression(unittest.TestCase):
         self.lua.globals().missingAlias = missing
         self.lua.execute('''
             local manifest={
-                {dataSetName='DataSetManifestData',category='SYSTEM',primaryKey='dataSetName',minRows='2',cardinalityMode='EXACT',maintainerNote='fixture'},
+                {dataSetName='DataSetManifestData',category='SYSTEM',primaryKey='dataSetName',minRows='2',cardinalityMode='MINIMUM',maintainerNote='fixture'},
                 {dataSetName='PersistenceCodecAliasData',category='SYSTEM',primaryKey='codecId,aliasOrder',minRows=tostring(declaredAliasRows),cardinalityMode='EXACT',maintainerNote='fixture'}}
             local function data(rows)return {GetRowCount=function()return #rows end,
                 GetCell=function(_,row,key)return rows[row][key]end}end

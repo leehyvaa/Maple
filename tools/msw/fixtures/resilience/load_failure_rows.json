@@ -1,6 +1,10 @@
 {
   "schemaVersion": 1,
-  "scope": "approved classification; no row passes without executable fixture",
+  "scope": "historical source classification with current release policy; no row passes without executable fixture",
+  "currentReleasePolicy": {
+    "catalogs": "Canonical catalogs only; no RLS, last-good snapshot, or historical economic definition fallback. Validate deployment inputs and restrict affected features; preserve immutable storage codec ID/alias readers.",
+    "isolation": "Core domain/key readonly isolation remains. Per-item partial writers are excluded from this release; historical item-level recommendations below are not implementation evidence."
+  },
   "rows": [
     {
       "row": 1,
@@ -23,8 +27,8 @@
         "description": "READY:61–113의 전역 카탈로그/콘텐츠 gate 실패 → PDB:261–267 `CATALOG_NOT_READY`; :826–847 최대 시도 소진 후 terminal."
       },
       "classification": "K 유지. 단 준비 지연과 결정적 검증 거부를 구분해야 함.",
-      "policy": "부팅 시 후보 전체를 검증한 뒤 immutable catalog snapshot을 설치; 검증된 이전 snapshot 또는 배포물에 포함된 호환 사전 사용. 실패한 기능만 unavailable, 핵심 기본 상태는 열람.",
-      "preservationRisk": "처음 시작한 인스턴스에 “메모리 last-good”가 없을 수 있다. 유효한 이전 사전 없이 경제 계산을 임의 기본값으로 수행하면 안 된다.",
+      "policy": "정본 typed/교차 참조를 배포 전에 검증하고 런타임에는 실패한 기능만 unavailable로 분리한다. 저장 필수 계약과 전체 배포 준비를 구분하며 RLS·last-good 전환은 사용하지 않는다.",
+      "preservationRisk": "카탈로그 오류를 빈 계정이나 신규 계정으로 해석하지 않는다. 경제 계산을 임의 기본값이나 과거 상세 정의로 대체하지 않는다.",
       "fixture": null,
       "caseIds": [
         "LOAD_ROW_02"
@@ -121,8 +125,8 @@
         "description": "MAIL:13–17 descriptor.warnBytes 부재 throw; POLICY:63–65 OperationsPolicy 불가 throw. HOOK:38–41가 catch하면 최종 LOGIN_HOOK_FAILED."
       },
       "classification": "K 유지; 어느 호출에서 throw하는지에 따라 다른 바깥 wrapper code 가능.",
-      "policy": "전역 policy/catalog 오류를 사전 검사하고 해당 기능 정책을 validated fallback에서 제공. 정책 unavailable은 유저 데이터 오류로 분류하지 않는다.",
-      "preservationRisk": "warnBytes=0, 제한=0 같은 임의 fallback 금지. 검증된 정책 snapshot이 없으면 해당 쓰기 기능만 막는다.",
+      "policy": "정본 policy/catalog 오류를 사전 검사하고 해당 기능만 unavailable로 둔다. 정책 오류는 유저 데이터 오류로 분류하지 않으며 fallback으로 정책을 대체하지 않는다.",
+      "preservationRisk": "warnBytes=0, 제한=0 같은 임의 fallback 금지. 현재 정책을 검증할 수 없으면 해당 쓰기 기능만 막는다.",
       "fixture": null,
       "caseIds": [
         "LOAD_ROW_09"
@@ -303,7 +307,7 @@
         "description": "ALIAS:105 행수, :167–202 codec별 사전/지문, TKC:333–336 저장 지문 일치 필수. READY:61–104에 alias **전용** 검사 없음. 하지만 READY:108→CONTENT:631→:103–117의 Manifest 존재/EXACT 행수/PK 검사는 있음."
       },
       "classification": "K/A 유지하되 “행 하나→Characters·ActiveRun 전부 지문변경”, “준비 검사 없음” 단정 정정.",
-      "policy": "출시 `(codecId,fingerprint)` 사전 불변 및 이전 reader 보유. 새 alias는 새 codec ID/reader-first. typed alias 검사와 저장 fixture 호환 검사를 배포 gate에 포함. 검증된 fallback snapshot은 부가 방어.",
+      "policy": "출시 `(codecId,fingerprint)` 저장 사전과 reader는 불변이다. 정본 alias CSV의 변경·삭제·재사용은 배포 gate에서 거부한다. 기존 저장 해석용 ID·별칭만 동결하며 전체 카탈로그 snapshot은 보존하지 않는다.",
       "preservationRisk": "Manifest 미갱신 행 추가면 전역 CATALOG_NOT_READY. Manifest 갱신+기존 codec 사전 변경이면 **그 codec** 기존 wrapper가 실패. 전역 fingerprint 비교를 단순 제거하면 alias 재매핑으로 재화/진행 의미가 바뀔 수 있다.",
       "fixture": {
         "file": "tools/msw/fixtures/resilience/released_alias_faults.json",
@@ -516,8 +520,8 @@
         "description": "RMS:76–77 wallet catalog, :276–277 economy catalog; ENT:13–14 COMMERCE_CATALOG_NOT_READY를 RMS:404–406이 code 없이 축약. MIG wrapper로 terminal."
       },
       "classification": "K 유지. missing data(ENT:10–11)는 별도 원인.",
-      "policy": "카탈로그 typed readiness/fallback, 원인 code 전파; 관련 wallet/entitlement 동작만 unavailable. 정상 저장값을 재해석/삭제하지 않는다.",
-      "preservationRisk": "catalog 기본 wallet로 기존 wallet을 대체하면 안 된다. fallback의 가격/보상/권한 변경이 기존 금액을 재평가하지 않도록 고정.",
+      "policy": "정본 카탈로그 typed readiness와 원인 code 전파; 관련 wallet/entitlement 동작만 unavailable. 정상 저장값을 재해석/삭제하지 않으며 과거 경제 정의 fallback은 사용하지 않는다.",
+      "preservationRisk": "catalog 기본 wallet로 기존 wallet을 대체하면 안 된다. 현재 또는 과거 가격/보상/권한으로 기존 금액을 재평가하지 않는다.",
       "fixture": null,
       "caseIds": [
         "LOAD_ROW_37"
@@ -628,8 +632,8 @@
         "description": "migration CATALOG_NOT_READY / lifecycle nil — CDL:64~68, CDC:48~50 → T."
       },
       "classification": "K 유지.",
-      "policy": "서버 시작 preflight+검증된 내장 last-good snapshot. 해당 콘텐츠만 준비 실패로 분리.",
-      "preservationRisk": "PDB retry 문자열은 정확히 `CATALOG_NOT_READY`만 인식하고 migration은 도메인 코드로 감싸짐. 런타임 캐시만 last-good으로 두면 새 서버의 잘못된 배포를 막지 못함.",
+      "policy": "정본 카탈로그를 배포 gate와 서버 시작에서 검증하고 해당 콘텐츠만 준비 실패로 분리한다. 결정적 CSV 오류를 재접속·계정 재시도로 해결하려 하지 않는다.",
+      "preservationRisk": "누락된 현재 정의를 과거 상세 전투·성장 정의로 대체하지 않는다. 영향받는 저장 영역의 원문과 권리는 보존한다.",
       "fixture": null,
       "caseIds": [
         "LOAD_ROW_45"
@@ -768,7 +772,7 @@
         "description": "SQUAD_RULE_NOT_READY/ID_POLICY — SDC:144~145,211~214,231~234 → T."
       },
       "classification": "K 유지.",
-      "policy": "preflight+last-good squad policy; 미준비 편성 기능만 비활성.",
+      "policy": "정본 squad policy preflight; 미준비 편성 기능만 비활성으로 두며 과거 상세 정책 fallback은 사용하지 않는다.",
       "preservationRisk": "카탈로그 수/ID 정규화 변경은 기존 편성·pending job reference를 함께 비교해야 함.",
       "fixture": null,
       "caseIds": [
@@ -852,8 +856,8 @@
         "description": "PATCH/DEFEAT/PLUNDER_POLICY/GRADE — PRS:666~677,733~736; DEFEAT:54~139; PLUNDER:14~35 → T."
       },
       "classification": "**전부 K 아님**. 저장된 policy 알고리즘 미래=A, frozen policy 타입/숫자 오류=B/E, grade catalog 부재=K/A.",
-      "policy": "카탈로그 자체 오류만 last-good. 이미 저장된 run의 frozen policy는 supported-version reader, unknown/corrupt는 run 단위 보류.",
-      "preservationRisk": "현재 카탈로그로 frozen 보상/부상 정책을 덮으면 정산 의미가 변함. last-good 교체가 모든 코드를 해결하지 않음.",
+      "policy": "카탈로그 자체 오류는 해당 기능을 차단한다. 이미 저장된 run의 frozen policy는 지원되는 저장 버전 reader로 해석하며 unknown/corrupt는 해당 영역을 보류한다.",
+      "preservationRisk": "현재 또는 과거 카탈로그로 저장된 frozen 보상/부상 정책을 덮으면 정산 의미가 변한다. 원문과 거래 계산 결과를 보존한다.",
       "fixture": null,
       "caseIds": [
         "LOAD_ROW_61"
@@ -1076,7 +1080,7 @@
         "description": "BOOTSTRAP_PAYLOAD_INCOMPLETE — PDB:177~185; `AccountInitializationLogic:7~15` → 신규 계정만 T."
       },
       "classification": "K 유지(카탈로그/초기화 코드).",
-      "policy": "starter roster/starting gold preflight+last-good. 준비 불가면 아직 저장되지 않은 신규 계정의 안전한 안내 shell, 검증된 시작상태 준비 후 자동 진행.",
+      "policy": "정본 starter roster/starting gold preflight. 준비 불가면 아직 저장되지 않은 신규 계정의 안전한 안내 shell, 현재 시작상태가 검증된 뒤 진행하며 과거 금액으로 대체하지 않는다.",
       "preservationRisk": "returning damaged account에 이 경로를 적용하면 초기화 사고. 정상 defaults 전체가 확정되기 전 일부 신규 keys 저장 금지.",
       "fixture": null,
       "caseIds": [

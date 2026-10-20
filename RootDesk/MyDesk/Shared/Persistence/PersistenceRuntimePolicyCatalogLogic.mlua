@@ -168,46 +168,18 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean RefreshCandidate()
-		-- A rejected candidate never destroys the last fully validated runtime/rate-limit set.
-		self.CatalogReady = false
-		local checked, accepted = pcall(function() return self:TryLoadCandidate() end)
-		if checked and accepted == true and not self:ObserveCandidateLimits() then
-			accepted = self:FailLoad("PERSISTENCE_RUNTIME_POLICY_NEW_LIMIT_REJECTED")
+		-- Reject invalid canonical rules without restoring an older catalog or inventing defaults.
+		self.CatalogReady=false
+		local checked,accepted=pcall(function()return self:TryLoadCandidate()end)
+		if checked and accepted==true and not self:ObserveCandidateLimits() then
+			accepted=self:FailLoad("PERSISTENCE_RUNTIME_POLICY_NEW_LIMIT_REJECTED")
 		end
-		if checked and accepted == true then
-			self._T.lastGood = self:CaptureSnapshot()
-			self._T.activeSource = "CANDIDATE"
-			return true
-		end
-		local cause = checked and self.LastErrorCode or "PERSISTENCE_RUNTIME_POLICY_EXCEPTION"
-		-- Project readiness owns the complete revision. A per-table fallback here would mix catalog generations.
-		if _GameDataRepositoryLogic:IsManagedValidation() then return self:FailLoad(cause) end
-		local snapshot = self._T.lastGood
-		local source = "LAST_GOOD"
-		if snapshot == nil then
-			local enabled, allowed = pcall(function()
-				return _CatalogResiliencePortLogic:IsEnabled("RESILIENCE_CATALOG_FALLBACK_ENABLED")
-			end)
-			if not enabled or allowed ~= true then return self:FailLoad(cause) end
-			snapshot = self:BuildReleasedSnapshot()
-			source = "RELEASED_BASELINE"
-		end
-		if not self:ValidateSnapshot(snapshot) then return self:FailLoad(cause) end
-		self.ValuesByKey = _MasterDataValueLogic:CopyValue(snapshot.values)
-		self.RequestRateLimitSpecsByFunction = _MasterDataValueLogic:CopyValue(snapshot.byFunction)
-		self.RequestRateLimitOrderedFunctions = _MasterDataValueLogic:CopyValue(snapshot.order)
-		self.CatalogReady = true
-		self.LastErrorCode = "PERSISTENCE_RUNTIME_POLICY_FALLBACK"
-		self._T.activeSource = source
-		self._T.lastGood = self:CaptureSnapshot()
-		if self._T.reportedFallback ~= cause then
-			self._T.reportedFallback = cause
-			pcall(function() _CatalogResiliencePortLogic:Record({eventType="CATALOG_FALLBACK",
-				code=self.LastErrorCode, causeCode=cause, domain="PERSISTENCE_RUNTIME_POLICY",
-				ruleId="CATALOG.RUNTIME_POLICY_SNAPSHOT",
-				ruleLocation="Shared/Persistence/PersistenceRuntimePolicyCatalogLogic:RefreshCandidate"}) end)
-		end
-		return true
+		if checked and accepted==true then return true end
+		local cause=checked and self.LastErrorCode or "PERSISTENCE_RUNTIME_POLICY_EXCEPTION"
+		pcall(function() _CatalogResiliencePortLogic:Record({eventType="CATALOG_INVALID",
+			code=cause,domain="PERSISTENCE_RUNTIME_POLICY",ruleId="CATALOG.RUNTIME_POLICY_INVALID",
+			action="FEATURE_UNAVAILABLE"}) end)
+		return self:FailLoad(cause)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -238,76 +210,8 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 		return not reduced or enforce ~= true
 	end
 
-	@ExecSpace("ServerOnly")
-	method table BuildReleasedSnapshot()
-		-- Read the same immutable deployment revision as whole-set recovery, never a second policy copy.
-		local policy = _GameDataRepositoryLogic:ReleasedTable("PersistenceRuntimePolicyData")
-		local rates = _GameDataRepositoryLogic:ReleasedTable("RequestRateLimitData")
-		if policy == nil or rates == nil then return nil end
-		local values, byFunction, order = {}, {}, {}
-		for row = 1, policy:GetRowCount() do
-			local key = policy:GetCell(row,"policyKey")
-			local spec = self:BuildSpecs()[key]
-			if spec == nil or values[key] ~= nil or policy:GetCell(row,"enabled") ~= "true"
-				or policy:GetCell(row,"valueType") ~= "INTEGER" or policy:GetCell(row,"unit") ~= spec.unit
-				or tonumber(policy:GetCell(row,"sortOrder")) ~= spec.sortOrder then return nil end
-			values[key] = tonumber(policy:GetCell(row,"numberValue"))
-		end
-		for row = 1, rates:GetRowCount() do
-			local name = rates:GetCell(row,"functionName")
-			if name == nil or byFunction[name] ~= nil then return nil end
-			byFunction[name] = {functionName=name,logicName=rates:GetCell(row,"logicName"),
-				maxCalls=tonumber(rates:GetCell(row,"maxCalls")),refillPerSecond=tonumber(rates:GetCell(row,"refillPerSecond")),
-				sortOrder=tonumber(rates:GetCell(row,"sortOrder"))}
-			table.insert(order,name)
-		end
-		table.sort(order,function(a,b) return (byFunction[a].sortOrder or -1) < (byFunction[b].sortOrder or -1) end)
-		local snapshot = {values=values,byFunction=byFunction,order=order}
-		return self:ValidateSnapshot(snapshot) and snapshot or nil
-	end
 
-	@ExecSpace("ServerOnly")
-	method table CaptureSnapshot()
-		return {values=_MasterDataValueLogic:CopyValue(self.ValuesByKey),
-			byFunction=_MasterDataValueLogic:CopyValue(self.RequestRateLimitSpecsByFunction),
-			order=_MasterDataValueLogic:CopyValue(self.RequestRateLimitOrderedFunctions)}
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean ValidateSnapshot(table snapshot)
-		if type(snapshot) ~= "table" or type(snapshot.values) ~= "table"
-			or type(snapshot.byFunction) ~= "table" or type(snapshot.order) ~= "table" then return false end
-		local count, expected = 0, 0
-		for key, spec in pairs(self:BuildSpecs()) do
-			expected += 1
-			local value = snapshot.values[key]
-			if not _MasterDataValueLogic:IsInteger(value) or value < spec.minimum or value > spec.maximum then return false end
-		end
-		for _, _ in pairs(snapshot.values) do count += 1 end
-		if count ~= expected or not self:ValidateRelationships(snapshot.values) then return false end
-		local seen, orders = {}, {}
-		local previousOrder = 0
-		for _, name in ipairs(snapshot.order) do
-			local row = snapshot.byFunction[name]
-			if type(name) ~= "string" or #name > 96 or string.match(name, "^Request[%w_]+$") == nil
-				or seen[name] or type(row) ~= "table" or row.functionName ~= name
-				or type(row.logicName) ~= "string" or #row.logicName > 96
-				or string.match(row.logicName, "^GameRequestBridge[%w_]+Logic$") == nil
-				or not _MasterDataValueLogic:IsInteger(row.maxCalls) or row.maxCalls < 1 or row.maxCalls > 100
-				or type(row.refillPerSecond) ~= "number" or row.refillPerSecond ~= row.refillPerSecond
-				or row.refillPerSecond < 0.001 or row.refillPerSecond > 100
-				or not _MasterDataValueLogic:IsInteger(row.sortOrder) or row.sortOrder <= previousOrder
-				or row.sortOrder > 10000 or orders[row.sortOrder] then return false end
-			previousOrder = row.sortOrder
-			seen[name], orders[row.sortOrder] = true, true
-		end
-		count = 0
-		for name, _ in pairs(snapshot.byFunction) do
-			count += 1
-			if not seen[name] then return false end
-		end
-		return count > 0 and count == #snapshot.order
-	end
 
 	@ExecSpace("ServerOnly")
 	method table EffectiveValidationSummary(string dataSetName)
@@ -317,7 +221,7 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 			or (dataSetName == "RequestRateLimitData" and self.RequestRateLimitSpecsByFunction or nil)
 		if values == nil then return {ok=false,code="PERSISTENCE_RUNTIME_DATASET_UNKNOWN"} end
 		for key, _ in pairs(values) do ids[key] = true; count += 1 end
-		return {ok=true,count=count,ids=ids,source=self._T.activeSource}
+		return {ok=true,count=count,ids=ids,source="CANONICAL"}
 	end
 
 	@ExecSpace("ServerOnly")
