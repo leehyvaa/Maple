@@ -1,0 +1,59 @@
+@Logic
+script PersistenceBootstrapPortLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void RegisterWorkflowPort(table callbacks)
+		-- The composition root supplies the concrete typed workflow; this hub never stores an account owner.
+		self._T.workflow = callbacks
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Workflow()
+		-- An absent capability cannot fabricate a successful load or grant write authority.
+		if type(self._T.workflow) ~= "table" then error("BOOTSTRAP_WORKFLOW_NOT_INSTALLED") end
+		return self._T.workflow
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Begin(Entity owner)
+		-- Begin only the named caller-owned bootstrap phase.
+		return self:Workflow().begin(owner)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigratePayloads(Entity owner, table storageContext, table payloads, table keys, table legacyKeys, string ownerProfileCode)
+		-- Preserve the original staged migration inputs without creating a generic component proxy.
+		return self:Workflow().migratePayloads(owner, storageContext, payloads, keys, legacyKeys, ownerProfileCode)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureOwner(Entity owner, table payloads, table batch)
+		-- Retain the released public-owner policy within the staged transaction.
+		return self:Workflow().ensureOwner(owner, payloads, batch)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigrateStages(Entity owner, table storageContext, table payloads, table keys)
+		-- Decode, preserve, migrate and commit through the one registered workflow.
+		return self:Workflow().migrateStages(owner, storageContext, payloads, keys)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Activate(Entity owner, table keys, integer migratedKeyCount, table schemaMigration)
+		-- Account hydration and confirmed storage remain prerequisites to activation.
+		self:Workflow().activate(owner, keys, migratedKeyCount, schemaMigration)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table TerminalArtifacts(table physical, table batch, table context)
+		-- Keep the confirmed legacy migration artifact writer behind the bootstrap capability boundary.
+		return self:Workflow().terminalArtifacts(physical, batch, context)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ConfirmTerminal(Entity owner, table pending)
+		-- Report a confirmed legacy transformation without reopening or granting its economic work.
+		self:Workflow().confirmTerminal(owner, pending)
+	end
+
+end

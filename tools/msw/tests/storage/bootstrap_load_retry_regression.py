@@ -25,10 +25,11 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
         lua = harness.lua
         harness.load_class("MasterDataValueLogic", {"ReadStoragePages"})
         harness.load_class("PersistenceBootstrapWriteBatchLogic")
+        harness.load_class("PlayerSaveCoordinatorComponent", {"IsolateUnrecoverableWrite"})
         harness.load_class("PlayerDBManagerComponent", {
             "LoadAndBootstrap", "LoadBootstrapStoragePayloads", "GetStorageKeys",
             "GetLegacyStorageKeys", "FailLoad", "HandleTerminalLoadFailure", "CapturePersistenceFailure", "BlockUnsafeSaves",
-            "EnterProtectedShell", "IsProtectedQuotaRead", "ScheduleProtectedReadRetry", "OnUpdate",
+            "EnterProtectedShell", "IsProtectedQuotaRead", "IsProtectedLegacyRead", "ScheduleProtectedReadRetry", "OnUpdate",
         })
         catalogs = ROOT / "RootDesk" / "MyDesk" / "Data" / "Catalogs"
         with (catalogs / "PersistenceDomainData.csv").open(encoding="utf-8-sig", newline="") as src:
@@ -100,6 +101,7 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
             test_manager.Entity = { PlayerComponent = { ProfileCode = 'stable-profile', UserId = 'legacy-user' },
                 GetComponent = function(_,name)
                     if name=='script.PlayerSaveCoordinatorComponent' then return test_save end
+                    if name=='script.PlayerDBManagerComponent' then return test_manager end
                 end }
         """)
         lua.globals().test_manager.LoadAttempt = attempt
@@ -115,6 +117,7 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
         lua.execute("""
             local manager=test_manager
             local save={_T={},GetStorageKeys=function()return {'League','Resources'}end,
+                IsolateUnrecoverableWrite=_PlayerSaveCoordinatorComponent.IsolateUnrecoverableWrite,
                 PhysicalDomainClosure=function()return {League=true,Resources=true}end}
             manager.Entity.GetComponent=function(_,name)
                 if name=='script.PlayerSaveCoordinatorComponent' then return save end
@@ -165,7 +168,7 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
                             return {ok=true,payloads=durable,physicalValues=durable,physicalRoots={}} end
                         test_manager.MigrateBootstrapPayloads=function(_,_,payloads)
                             return {ok=true,payloads=payloads,migratedKeyCount=0} end
-                        test_manager.CountPayloads=function() return #test_keys end
+                        _PersistenceDomainRegistryLogic.GetStorageKeys=function() return {'Resources','Characters','PendingJobs','RunHistory'} end
                         test_manager.RunBootstrapMigrationStages=function(_,_,payloads)
                             return {ok=true,payloads=payloads,schemaMigration={changedCount=0}} end
                         test_manager.HydrateDomains=function()
@@ -280,6 +283,36 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
             test_manager:OnUpdate(1)
             assert(resumed==1 and not test_manager._T.protectedShell and test_manager._T.notifyProfileRecovered)
             assert(test_save._T.isolatedDomains.Resources==nil and test_save._T.isolatedDomains.Inventory=='OTHER_ISOLATION')
+        ''')
+
+    def test_terminal_reference_transient_read_auto_resumes_but_data_failure_does_not_poll(self):
+        lua = self.make_case()
+        lua.execute('''
+            test_resilience_enabled=true
+            test_manager:FailLoad('LEGACY_TERMINAL_READ_1000004')
+            assert(test_manager._T.protectedShell and #test_timers==1 and test_timers[1].delay==17.5)
+            local resumed=0
+            test_manager.LoadAndBootstrap=function()resumed=resumed+1 end
+            test_timers[1].callback()
+            assert(resumed==1 and not test_manager._T.protectedShell and test_manager._T.notifyProfileRecovered)
+            test_manager:FailLoad('LEGACY_TERMINAL_AUTO_FROZEN_INPUT_REQUIRED')
+            test_manager:OnUpdate(1)
+            assert(test_manager._T.protectedShell and #test_timers==1 and resumed==1)
+            assert(not test_manager:IsProtectedLegacyRead('LEGACY_TERMINAL_READ_1000002'))
+            assert(not test_manager:IsProtectedLegacyRead('LEGACY_TERMINAL_READ_1000003'))
+        ''')
+
+    def test_initial_migration_off_during_backup_resumes_on_verified_enable(self):
+        lua = self.make_case()
+        lua.execute('''
+            test_manager:FailLoad('LEGACY_TERMINAL_MIGRATION_DISABLED')
+            assert(test_manager._T.protectedShell and not test_manager.RequestReady)
+            local resumed=0
+            test_manager.LoadAndBootstrap=function()resumed=resumed+1 end
+            test_manager:OnUpdate(1);assert(resumed==0 and #test_reads==0)
+            test_resilience_enabled=true
+            test_manager:OnUpdate(1)
+            assert(resumed==1 and not test_manager._T.protectedShell and test_manager._T.notifyProfileRecovered)
         ''')
 
     def test_attempt_limit_and_disabled_delay_remain_terminal(self):

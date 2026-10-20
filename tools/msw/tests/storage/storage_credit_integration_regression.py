@@ -583,12 +583,12 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
             assert(coordinator:SavePaidCrystalAndWait({'Resources','PlayerCore'},'AUDIO_SETTINGS',receipt))
             assert(transactWrites==4 and batchWrites==0 and writes==4)
             assert(sent['PaidCrystalV1:purchase-test']~=nil)
-            assert(not coordinator:CanUseSingleKeyBatch({'Resources'},'AUDIO_SETTINGS',receipt))
-            assert(not coordinator:CanUseSingleKeyBatch({},'AUDIO_SETTINGS',nil))
-            assert(not coordinator:CanUseSingleKeyBatch({'ActiveRun'},'MANUAL_CANCEL_BEFORE_ACTION',nil))
-            assert(not coordinator:CanUseSingleKeyBatch({'ActiveRun'},'MANUAL_RECOVERY_DISCARD',nil))
-            assert(not coordinator:CanUseSingleKeyBatch({'ActiveRun','Resources'},'MANUAL_COMMAND',nil))
-            assert(not coordinator:CanUseSingleKeyBatch({'Resources'},'MANUAL_COMMAND',nil))
+            assert(not _PersistenceWritePipelineLogic:CanUseSingleKeyBatch(coordinator:BuildPersistenceContext(), {'Resources'},'AUDIO_SETTINGS',receipt))
+            assert(not _PersistenceWritePipelineLogic:CanUseSingleKeyBatch(coordinator:BuildPersistenceContext(), {},'AUDIO_SETTINGS',nil))
+            assert(not _PersistenceWritePipelineLogic:CanUseSingleKeyBatch(coordinator:BuildPersistenceContext(), {'ActiveRun'},'MANUAL_CANCEL_BEFORE_ACTION',nil))
+            assert(not _PersistenceWritePipelineLogic:CanUseSingleKeyBatch(coordinator:BuildPersistenceContext(), {'ActiveRun'},'MANUAL_RECOVERY_DISCARD',nil))
+            assert(not _PersistenceWritePipelineLogic:CanUseSingleKeyBatch(coordinator:BuildPersistenceContext(), {'ActiveRun','Resources'},'MANUAL_COMMAND',nil))
+            assert(not _PersistenceWritePipelineLogic:CanUseSingleKeyBatch(coordinator:BuildPersistenceContext(), {'Resources'},'MANUAL_COMMAND',nil))
         """)
 
     def test_reviewed_batch_incomplete_ack_and_ambiguous_outcomes_keep_write_block(self):
@@ -802,7 +802,7 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                 self.lua.execute("""
                     manager=_PlayerDBManagerComponent; manager.Entity=owner
                     _ProjectReadinessLogic={EnsureReady=function()return true end}
-                    manager.GetLegacyStorageKeys=function()return {} end
+                    _PersistenceDomainRegistryLogic.GetLegacyStorageKeys=function()return {} end
                     manager.LoadBootstrapStoragePayloads=function(_,context)
                         _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+0.25
                         local values={Resources='{}',PlayerCore='{}',PendingJobs='{}',ActiveRun='{}'}
@@ -820,6 +820,7 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                     manager.EnsureAutosaveTimer=function()end
                     local get=owner.GetComponent
                     owner.GetComponent=function(self,name)
+                        if name=='script.PlayerDBManagerComponent' then return manager end
                         if name=='script.CharacterDataComponent' then return {ReconcileRunLocks=function()return {changed=false}end} end
                         if name=='script.PlayerRunStateComponent' then return {GetData=function()return {}end} end
                         return get(self,name)

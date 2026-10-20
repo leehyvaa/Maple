@@ -597,13 +597,22 @@ def create_harness():
     load_class('PlayerClientSnapshotProjectorLogic', {'CopyValue', 'ProjectInventory', 'ProjectPendingJobs', 'BuildScreenDataJson', 'BuildJson', 'BuildExpeditionHeader', 'ProjectClinicQuotes'})
     # Aggregates, the save coordinator and the DB manager reach the layers above only through this hub.
     load_class('PersistenceHooksLogic')
+    if source_inventory.matches('PersistenceResiliencePortLogic'):
+        load_class('PersistenceResiliencePortLogic')
     # New memory-only contracts are real authored dependencies; old exported releases lack them.
     if source_inventory.matches('ResiliencePolicyLogic'):
         for name in ('LiveOpsCatalogLogic', 'OperationalFlagLogic', 'ResiliencePolicyLogic'):
             load_class(name)
-    for name in ('ResilienceRequestDomainPolicyLogic', 'AccountAvailabilityPresentationLogic', 'LegacyTerminalMigrationLogic'):
+    for name in ('ResilienceRequestDomainPolicyLogic', 'AccountAvailabilityPresentationLogic', 'LegacyTerminalReferenceStorageLogic', 'LegacyTerminalMigrationLogic',
+                 'PersistenceRecoverySupportLogic', 'PersistenceWritePipelineLogic'):
         if source_inventory.matches(name):
             load_class(name)
+
+    if source_inventory.matches('PersistenceBootstrapPortLogic'):
+        load_class('PersistenceBootstrapPortLogic')
+        load_class('PlayerBootstrapWorkflowSupportLogic')
+        load_class('PersistenceCompositionLogic', {'InstallBootstrapWorkflowPorts'})
+        lua.execute('_PersistenceCompositionLogic:InstallBootstrapWorkflowPorts()')
 
     from types import SimpleNamespace
     return SimpleNamespace(lua=lua, classes=classes, load_class=load_class, compiled=lambda: compiled)

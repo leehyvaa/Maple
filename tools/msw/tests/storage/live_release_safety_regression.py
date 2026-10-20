@@ -18,6 +18,10 @@ class LiveReleaseSafety(unittest.TestCase):
         cls.h.load_class('SkillGrowthRuleCatalogLogic', {'ParseSkillMasteryRuleData'})
         cls.h.load_class('PlayerDBManagerComponent', {'MigrateBootstrapPayloads', 'LoadAndBootstrap', 'LoadBootstrapStoragePayloads'})
         cls.h.load_class('PersistenceRecoveryLogic')
+        cls.h.load_class('PersistenceDomainRegistrySupportLogic')
+        cls.h.load_class('PersistenceBootstrapWriteBatchLogic')
+        cls.h.load_class('PersistenceDomainRegistryLogic', {'IsolateForLoad', 'IsLoadIsolated',
+            'IsOperationUnavailable', 'IsLoginHookUnavailable', 'ReadIsolationState', 'LoadIsolationGroup'})
         cls.h.load_class('SharedStorageLogic', {'ElectInitializer'})
         cls.h.load_class('PaidCrystalReceiptStorageLogic')
         cls.h.load_class('ExplorationCheckpointCodecLogic', {'CollectReferenceKeys'})
@@ -148,6 +152,7 @@ class LiveReleaseSafety(unittest.TestCase):
             local function instance()
                 local x = {Values={}, StorageName='flags', StateKey='state', CatalogRevision=0,
                     StorageRevision=0, RefreshGeneration=0, RefreshInProgress=false,
+                    HighestHintRevision=0, CommittedOffRevisions={}, ApplicationEvidence={},
                     LastVerifiedAt=0, AccDelta=0, ReconcileIntervalSeconds=30, MaxVerifiedAgeSeconds=60}
                 return setmetatable(x, {__index=prototype})
             end
@@ -162,7 +167,7 @@ class LiveReleaseSafety(unittest.TestCase):
                 if (db[key] or '')~=expected then return {ok=false, conflict=true} end
                 db[key]=value; return {ok=true}
             end}
-            _LiveOpsOverrideSupportLogic={NotifyRevision=function()end}
+            _LiveOpsOverrideSupportLogic={NotifyFlagRevision=function()end}
             local a,b=instance(),instance()
             a:RefreshCatalog(); b:RefreshCatalog()
             assert(b:IsFeatureEnabled('OBJECTIVES_ENABLED'))
@@ -183,6 +188,7 @@ class LiveReleaseSafety(unittest.TestCase):
             _LiveOpsCatalogLogic.Flags.OBJECTIVES_ENABLED.enabled=true
             -- Existing legacy shutdown is retained on first document creation.
             db={OBJECTIVES_ENABLED='false'}
+            cold=instance() -- separate world: a live reader must reject a backwards storage revision
             cold:RefreshCatalog(); assert(not cold:IsFeatureEnabled('OBJECTIVES_ENABLED'))
         ''')
 
@@ -207,7 +213,8 @@ class LiveReleaseSafety(unittest.TestCase):
                 'RequestPurchaseShopProduct','RequestPrepareChaosEngraving','RequestDismantleEquipment',
                 'RequestClaimObjective','RequestClaimAllGeneralMail'}) do
                 assert(not _OperationalRequestApplicationLogic:IsRequestAllowed(name),name)
-                local bridge={_T={activeOperation=name},ValidateCaller=function()return 'OK' end}
+                local bridge={_T={activeOperation=name},Entity={PlayerComponent={ProfileCode='test'},
+                    GetComponent=function()return nil end},ValidateCaller=function()return 'OK' end}
                 assert(_GameRequestBridgeSupportLogic:AuthorizeMutation(bridge,'user','action')=='FEATURE_DISABLED')
             end
             for _,name in ipairs({'RequestClaimResult','RequestClaimAutoExploration',
@@ -263,9 +270,9 @@ class LiveReleaseSafety(unittest.TestCase):
     def test_missing_existing_domain_never_stages_default(self):
         self.lua.execute('''
             local m=_PlayerDBManagerComponent
-            m.CountPayloads=function(_,p,keys)local n=0; for _,k in ipairs(keys)do
-                if p[k] and p[k]~='' then n=n+1 end end; return n end
-            m.BuildExpansionPayloads=function()error('must not create defaults')end
+            m.Entity={GetComponent=function(_,name)
+                if name=='script.PlayerDBManagerComponent' then return m end
+            end}
             m.StageBootstrapWrites=function()error('must not stage')end
             local result=m:MigrateBootstrapPayloads({batch={}}, {Core='original'},
                 {'Core','Inventory'},{'Core'},'profile')
@@ -276,7 +283,10 @@ class LiveReleaseSafety(unittest.TestCase):
         self.lua.execute('''
             local manager=_PlayerDBManagerComponent
             local coordinator={Closing=true}
-            manager.Entity={GetComponent=function()return coordinator end}
+            manager.Entity={GetComponent=function(_,name)
+                if name=='script.PlayerDBManagerComponent' then return manager end
+                if name=='script.PlayerSaveCoordinatorComponent' then return coordinator end
+            end}
             manager.LoadComplete=false;manager.IsLoading=false;manager.LoadAttempt=0
             manager:LoadAndBootstrap()
             assert(manager.LoadAttempt==0)
