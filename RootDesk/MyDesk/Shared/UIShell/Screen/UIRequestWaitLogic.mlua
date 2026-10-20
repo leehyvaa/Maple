@@ -107,6 +107,12 @@ script UIRequestWaitLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void CancelRead(table owner)
+		-- Exact completion can supersede a queued query without closing the business intent or its read budget.
+		if owner~=nil then self.PendingReads[owner]=nil end
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean DeferRead(table owner, table ports)
 		-- At most two coalesced read-only recoveries per visit; no mutation closure is accepted by callers.
 		if not self:Enabled() or owner == nil or owner.active == false or ports == nil or ports.read == nil then return false end

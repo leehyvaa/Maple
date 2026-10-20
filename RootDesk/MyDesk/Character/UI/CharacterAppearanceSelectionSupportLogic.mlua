@@ -93,31 +93,24 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Read timeouts invalidate stale callbacks; paid timeouts retain their immutable operation IDs for retry.
-		local context = self:GetContext("default")
-		if context == nil then return end
-		if self.PreviewTimeout > 0 then
-			self.PreviewTimeout -= delta
-			if self.PreviewTimeout <= 0 then
+		local context=self:GetContext("default")
+		if context==nil then return end
+		if self.PreviewTimeout>0 then
+			self.PreviewTimeout-=delta
+			if self.PreviewTimeout<=0 then
+				local owner=self._T.previewWaitOwner
 				self:InvalidatePreview(context)
+				if owner~=nil then _CharacterAppearanceRequestRecoveryLogic:Recover(owner) end
 				if context.ScreenRoot.Enable then
-					context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.appearance.preview_retry")
+					context.StatusText.Text=_PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable")
 					context.RenderActionLabels()
 				end
-				log("DE-CHAR APPEARANCE_PREVIEW_TIMEOUT")
 			end
 		end
-		local pending = self.PendingApply
-		if pending ~= nil and not pending.retryReady then
-			pending.timeout -= delta
-			if pending.timeout <= 0 then
-				pending.retryReady = true
-				if context.ScreenRoot.Enable then
-					context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.appearance.apply_retry")
-					context.RenderActionLabels()
-				end
-				log("DE-CHAR APPEARANCE_PAID_TIMEOUT phase=" .. pending.phase .. " request=" .. pending.requestId)
-			end
+		local pending=self.PendingApply
+		if pending~=nil and pending.operationApplied and pending.refreshRequestId==nil then self:CompletePaidOperation(context,true) end
+		if pending~=nil and pending.waitOwner~=nil and pending.waitOwner.nonblocking then
+			_CharacterAppearanceRequestRecoveryLogic:Recover(pending.waitOwner)
 		end
 	end
 
@@ -391,6 +384,16 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 			.. " glove=" .. tostring(context.GetGloveIndex()) .. " shoes=" .. tostring(context.GetShoesIndex())
 			.. " cape=" .. tostring(context.GetCapeIndex()) .. " mode=" .. context.GetOutfitMode()
 			.. " wing=" .. tostring(context.GetWingIndex()))
+		local captured=self.PreviewRequest
+		local owner=nil
+		owner=_CharacterAppearanceRequestRecoveryLogic:Track("PreviewAppearance",requestId,{
+			current=function() return self._T.previewWaitOwner==owner and context.ScreenRoot.Enable
+				and context.CurrentCharacter()~=nil and context.CurrentCharacter().characterId==captured.characterId
+				and captured.selectionCode==self:AppearanceSelectionCode(context) and captured.wingId==self:CurrentWingCosmeticId(context) end,
+			visual=function() if self.PreviewRequest==captured then context.StatusText.Text=_PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable") end end,
+			read=function() self._T.previewReadCarry=owner.waitReads; self:RequestAppearancePreview(context) end})
+		owner.waitReads=self._T.previewReadCarry or 0; self._T.previewReadCarry=nil
+		_CharacterAppearanceRequestRecoveryLogic:Close(self._T.previewWaitOwner); self._T.previewWaitOwner=owner
 		_GameRequestBridgeCharacterLogic:RequestCharacterAppearancePartsPreview(bridge, character.characterId,
 			self:AppearanceSelectionCode(contextIn), self:CurrentWingCosmeticId(contextIn), requestId)
 	end
@@ -455,6 +458,7 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 				.. " expected=" .. tostring(context.GetAppearancePreviewActionId()))
 			return
 		end
+		_CharacterAppearanceRequestRecoveryLogic:Resolve(self._T.previewWaitOwner); self._T.previewWaitOwner=nil
 		if envelope.ok ~= true or payload.appearance == nil then
 			self:InvalidatePreview(contextIn)
 			context.StatusText.Text = context.CodeMessage(envelope.code or "INVALID_PAYLOAD")
@@ -529,7 +533,7 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 	method void RequestAppearanceChange(table contextIn)
 		-- Opens a confirm popup: spend an owned token, or buy one with dimension crystals.
 		if self.PendingApply ~= nil then
-			if self.PendingApply.retryReady then self:SendPendingApply(contextIn) end
+			if self.PendingApply.waitOwner~=nil then _CharacterAppearanceRequestRecoveryLogic:Recover(self.PendingApply.waitOwner) end
 			return
 		end
 		if not self:CanApply(contextIn) then return end
@@ -658,48 +662,79 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SendPendingApply(table contextIn)
-		-- Reuses the frozen payload and receipt identity; a lost response never creates a second paid operation.
-		local context = contextIn
-		local pending = self.PendingApply
-		local bridge = context.GetBridge()
-		if pending == nil then return end
-		pending.retryReady = false
-		pending.timeout = _OperationsPolicyCatalogLogic:GetRules().UI_APPEARANCE_TIMEOUT_SECONDS
-		context.SetAppearancePurchaseInFlight(pending.phase == "BUY")
-		context.StatusText.Text = _PresentationCopyCatalogLogic:Text(pending.phase == "BUY" and "ui.character.083" or "ui.character.007")
+		-- A phase is sent once. Completion of BUY may start the preallocated APPLY exactly once.
+		local context=contextIn
+		local pending=self.PendingApply
+		local bridge=context.GetBridge()
+		if pending==nil or pending.sentId==pending.requestId or bridge==nil then return end
+		pending.sentId=pending.requestId
+		pending.retryReady=false
+		context.SetAppearancePurchaseInFlight(pending.phase=="BUY")
+		context.StatusText.Text=_PresentationCopyCatalogLogic:Text(pending.phase=="BUY" and "ui.character.083" or "ui.character.007")
+		local operation=pending.phase=="BUY" and "PurchaseShop" or "Customize"
+		pending.waitOwner=_CharacterAppearanceRequestRecoveryLogic:Track(operation,pending.requestId,{
+			current=function() return self.PendingApply==pending end,bridge=context.GetBridge,
+			storage=pending.phase=="BUY" and "SHOP_PURCHASE" or "CHARACTER_CUSTOMIZE",
+			request=pending.phase=="BUY" and "RequestPurchaseShopProduct" or "RequestCharacterMetaCustomizeParts",
+			visual=function()
+				if self.PendingApply~=pending then return end
+				self:CloseAppearanceConfirm(context); context.SetAppearancePurchaseInFlight(false)
+				if context.ScreenRoot.Enable then context.StatusText.Text=_PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable"); context.RenderActionLabels() end
+			end,
+			confirmed=function(ok) if self.PendingApply==pending then self:CompletePaidOperation(context,ok) end end})
 		context.RenderActionLabels()
-		if bridge == nil then pending.retryReady = true; context.RenderActionLabels(); return end
-		log("DE-CHAR APPEARANCE_PAID_REQUEST phase=" .. pending.phase .. " request=" .. pending.requestId
-			.. " character=" .. pending.characterId .. " selection=" .. pending.selectionCode)
-		if pending.phase == "APPLY" and pending.operationApplied == true then
-			-- The paid transaction is confirmed. Retry its projection with a read, never another paid command.
-			pending.refreshRequestId = context.RequestAppearanceSnapshot()
-			if pending.refreshRequestId == "" then self:MarkPaidRetry(contextIn) end
-			return
+		if pending.fromPurchase and (pending.visitSerial~=self.VisitSerial or not context.ScreenRoot.Enable) then
+			_CharacterAppearanceRequestRecoveryLogic:Resolve(pending.waitOwner)
+			self.PendingApply=nil; context.SetAppearancePurchaseInFlight(false); return
 		end
-		if pending.phase == "BUY" then
-			_GameRequestBridgeSeasonLogic:RequestPurchaseShopProduct(bridge, pending.productId, 1,
-				_SupportDiagnosticLogic:BeginRequest("PurchaseShop", pending.requestId, "PRODUCT", pending.productId))
+		if pending.phase=="BUY" then
+			_GameRequestBridgeSeasonLogic:RequestPurchaseShopProduct(bridge,pending.productId,1,
+				_SupportDiagnosticLogic:BeginRequest("PurchaseShop",pending.requestId,"PRODUCT",pending.productId))
 		else
-			_GameRequestBridgeCharacterLogic:RequestCharacterMetaCustomizeParts(bridge, pending.characterId,
-				pending.selectionCode, pending.wingId, pending.requestId)
+			_GameRequestBridgeCharacterLogic:RequestCharacterMetaCustomizeParts(bridge,pending.characterId,pending.selectionCode,pending.wingId,pending.requestId)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean IsRetryablePaidFailure(string code)
-		-- A rejected retry does not establish the outcome of an earlier attempt with the same receipt.
-		return code == "PERSISTENCE_NOT_READY" or code == "RATE_LIMITED" or code == "LOAD_NOT_READY"
-			or code == "CONTENT_NOT_READY" or code == "SAVE_FAILED"
+		-- Only an uncertain submitted operation retains its original identity; no client replay follows.
+		return code=="SAVE_FAILED" or code=="ATOMIC_COMMIT_UNCERTAIN" or code=="WRITE_UNCONFIRMED"
+			or code=="REQUEST_EXCEPTION" or code=="PERSISTENCE_DOMAIN_UNAVAILABLE"
 	end
 
 	@ExecSpace("ClientOnly")
 	method void MarkPaidRetry(table contextIn)
-		-- Keep the frozen transaction and offer an explicit retry without creating another paid operation.
-		self.PendingApply.retryReady = true
+		local pending=self.PendingApply
+		if pending==nil then return end
+		pending.retryReady=false
+		if pending.waitOwner~=nil then pending.waitOwner.nonblocking=true; _CharacterAppearanceRequestRecoveryLogic:Recover(pending.waitOwner) end
+		contextIn.SetAppearancePurchaseInFlight(false)
 		if contextIn.ScreenRoot.Enable then
-			contextIn.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.appearance.apply_retry")
+			contextIn.StatusText.Text=_PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable")
 			contextIn.RenderActionLabels()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CompletePaidOperation(table context, boolean success)
+		local pending=self.PendingApply
+		if pending==nil then return end
+		local character=context.CurrentCharacter()
+		local attached=context.ScreenRoot.Enable and pending.visitSerial==self.VisitSerial
+			and character~=nil and character.characterId==pending.characterId
+		if not success or not attached then
+			self.PendingApply=nil; context.SetAppearancePurchaseInFlight(false)
+			if not self:ResumeDeferredPreview(context) and context.ScreenRoot.Enable then context.RenderActionLabels() end
+			return
+		end
+		if pending.phase=="BUY" then
+			pending.fromPurchase=true; pending.phase="APPLY"; pending.requestId=pending.applyId
+			self:SendPendingApply(context)
+		else
+			pending.operationApplied=true
+			local owner=pending.waitOwner
+			_UIRequestWaitLogic:DeferRead(owner,{current=function() return self.PendingApply==pending and context.ScreenRoot.Enable and pending.visitSerial==self.VisitSerial end,
+				read=function() pending.refreshRequestId=context.RequestAppearanceSnapshot(2) end})
 		end
 	end
 
@@ -710,7 +745,8 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", "Snapshot")
 		if pending == nil or pending.phase ~= "APPLY" or pending.operationApplied ~= true
 			or payload == nil or payload.requestId ~= pending.refreshRequestId then return false end
-		if envelope.ok ~= true then self:MarkPaidRetry(contextIn); return false end
+		if envelope.ok ~= true then return false end
+		_CharacterAppearanceRequestRecoveryLogic:Resolve(pending.waitOwner)
 		self.PendingApply = nil
 		contextIn.SetAppearancePurchaseInFlight(false)
 		if not self:ResumeDeferredPreview(contextIn) and contextIn.ScreenRoot.Enable then contextIn.RenderActionLabels() end
@@ -723,14 +759,19 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		local pending = self.PendingApply
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", "Customize")
 		if pending == nil or pending.phase ~= "APPLY" or payload == nil or payload.requestId ~= pending.requestId then return false end
-		if pending.operationApplied == true and pending.refreshRequestId ~= nil then return false end
+		if pending.operationApplied == true then return false end
+		if envelope.ok==true and pending.waitOwner~=nil and pending.waitOwner.nonblocking then
+			_CharacterAppearanceRequestRecoveryLogic:Complete(pending.waitOwner,true); return false
+		end
 		if envelope.ok ~= true and (payload.operationApplied == true or pending.operationApplied == true
 			or self:IsRetryablePaidFailure(envelope.code or "")) then
-			pending.operationApplied = pending.operationApplied == true or payload.operationApplied == true
-			self:MarkPaidRetry(contextIn)
+			if payload.operationApplied==true then
+				_CharacterAppearanceRequestRecoveryLogic:Complete(pending.waitOwner,true)
+			else self:MarkPaidRetry(contextIn) end
 			log("DE-CHAR APPEARANCE_PROJECTION_RETRY request=" .. pending.requestId)
 			return false
 		end
+		_CharacterAppearanceRequestRecoveryLogic:Resolve(pending.waitOwner)
 		self.PendingApply = nil
 		contextIn.SetAppearancePurchaseInFlight(false)
 		if payload.resourceDataVersion ~= nil then
@@ -758,6 +799,7 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 				log("DE-CHAR APPEARANCE_PURCHASE_RETRY request=" .. pending.requestId .. " code=" .. tostring(envelope.code))
 				return
 			end
+			_CharacterAppearanceRequestRecoveryLogic:Resolve(pending.waitOwner)
 			self.PendingApply = nil
 			if attached then context.StatusText.Text = context.CodeMessage(envelope.code or "") end
 			if not self:ResumeDeferredPreview(contextIn) and context.ScreenRoot.Enable then context.RenderActionLabels() end
@@ -765,18 +807,20 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", "PurchaseShop")
 		if payload == nil then
-			pending.retryReady = true
+			self:MarkPaidRetry(contextIn)
 			if attached then context.StatusText.Text = context.CodeMessage("INVALID_PAYLOAD") end
 			if context.ScreenRoot.Enable then context.RenderActionLabels() end
 			return
 		end
 		local wallet = payload.shop ~= nil and payload.shop.wallet or {}
 		self:ApplyWalletProjection(contextIn, wallet, envelope.currentVersion or 0)
+		_CharacterAppearanceRequestRecoveryLogic:Resolve(pending.waitOwner)
 		if not attached then
 			self.PendingApply = nil
 			if not self:ResumeDeferredPreview(contextIn) and context.ScreenRoot.Enable then context.RenderActionLabels() end
 			return
 		end
+		pending.fromPurchase=true
 		pending.phase = "APPLY"
 		pending.requestId = pending.applyId
 		self:SendPendingApply(contextIn)

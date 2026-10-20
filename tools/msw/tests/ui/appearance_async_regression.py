@@ -12,7 +12,9 @@ class AppearanceAsyncRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class("CharacterAppearanceSelectionSupportLogic")
-        self.h.load_class("CharacterMetaLogic", only={"DispatchAppearanceResult"})
+        self.h.load_class("CharacterAppearanceRequestRecoveryLogic")
+        self.h.load_class("UIRequestWaitLogic")
+        self.h.load_class("CharacterMetaLogic", only={"DispatchAppearanceResult", "ObserveResult"})
         self.lua = self.h.lua
         self.lua.execute('''
             support=_CharacterAppearanceSelectionSupportLogic
@@ -62,6 +64,13 @@ class AppearanceAsyncRegression(unittest.TestCase):
             _UIPresentationEventBusLogic={DecodeObject=function(_,json)
                 if json=="" then return nil end;return _HttpService:JSONDecode(json)end}
             support:Install("default",ctx)
+            _UIRequestWaitLogic:RegisterPolicyPort({enabled=function()return true end})
+            _GameRequestBridgeObservedResultLogic={RequestObservedResult=function()end}
+            function advance(delta)
+                _UIRequestWaitLogic:Advance(delta);_CharacterAppearanceRequestRecoveryLogic:OnUpdate(delta);support:OnUpdate(delta)
+                if view~=nil and view.OnUpdate~=nil then view:OnUpdate(delta)end
+                if layout~=nil then layout:OnUpdate(delta)end
+            end
             function reply(requestId,ok,appearance)
                 support:ApplyAppearancePreviewResult(ctx,{ok=ok,code=ok and "OK" or "INVALID_SELECTION",
                     payloadJson=_HttpService:JSONEncode({requestId=requestId,appearance=appearance})})
@@ -96,7 +105,7 @@ class AppearanceAsyncRegression(unittest.TestCase):
             view.RenderActionLabels=ctx.RenderActionLabels
             view.GetContext=function()return nil end
             ctx.GetAppearanceLoading=function()return view._T.appearanceLoading==true end
-            ctx.RequestAppearanceSnapshot=function()view:RequestAppearanceSnapshot();return view.SnapshotRequestId end
+            ctx.RequestAppearanceSnapshot=function(reads)view:RequestAppearanceSnapshot(reads);return view.SnapshotRequestId end
             view.ApplyCharacterMetaResult=function(_,action,envelope)
                 state.appliedResults=(state.appliedResults or 0)+1 end
             _UIPresentationEventBusLogic.DecodePresentationEnvelope=function(_,topic,action,json,expected)
@@ -327,18 +336,18 @@ class AppearanceAsyncRegression(unittest.TestCase):
             assert(#requests==0)
         ''')
 
-    def test_committed_apply_with_failed_projection_retains_original_receipt_for_retry(self):
+    def test_committed_apply_with_failed_projection_reads_once_without_replaying_receipt(self):
         self.load_detail_reply_handler()
         self.lua.execute('''
             ready();support:SaveAppearance(ctx);local id=requests[1].action
             local accepted=support:ReceiveApplyResult(ctx,{ok=false,code='LOAD_NOT_READY',
                 payloadJson=_HttpService:JSONEncode({requestId=id,operationApplied=true})})
-            assert(not accepted and support:IsPaidBusy() and support.PendingApply.retryReady,
+            assert(not accepted and support:IsPaidBusy() and support.PendingApply.operationApplied,
                 'committed operation was forgotten after its snapshot failed')
             assert(not support:ReceiveApplyResult(ctx,{ok=false,code='CHARACTER_BUSY',
                 payloadJson=_HttpService:JSONEncode({requestId=id})}))
             assert(support:IsPaidBusy() and support.PendingApply.operationApplied==true)
-            support:RequestAppearanceChange(ctx)
+            support:RequestAppearanceChange(ctx);advance(2)
             assert(#requests==1 and #snapshots==1 and support.PendingApply.requestId==id,
                 'known completion retried its paid command instead of its projection')
             metaReply('Snapshot',snapshots[1])
@@ -373,7 +382,7 @@ class AppearanceAsyncRegression(unittest.TestCase):
             assert(view:CurrentCharacter().characterId=='C001' and view.SelectedIndex==2)
         ''')
 
-    def test_confirmed_transaction_refresh_preserves_restored_draft(self):
+    def test_confirmed_completion_after_navigation_preserves_restored_draft_without_old_refresh(self):
         self.load_detail_reply_handler()
         self.bind_detail_methods('ApplyCharacterMetaResult')
         self.lua.execute('''
@@ -386,9 +395,8 @@ class AppearanceAsyncRegression(unittest.TestCase):
             view:ResetSession();state.HairIndex=4
             support:RequestAppearancePreview(ctx)
             assert(support.DeferredPreview~=nil)
-            support:RequestAppearanceChange(ctx)
-            assert(#requests==1 and #snapshots==1)
-            metaReply('Snapshot',snapshots[1])
+            support:RequestAppearanceChange(ctx);advance(2)
+            assert(#requests==1 and #snapshots==0)
             assert(not support:IsPaidBusy() and state.HairIndex==4,'projection reset restored draft')
             assert(#previews==2 and previews[2].code:sub(1,1)=='4','restored draft was not resumed')
         ''')
@@ -402,11 +410,11 @@ class AppearanceAsyncRegression(unittest.TestCase):
             assert(view.SnapshotRequestId==id and view._T.appearanceLoading,
                 'obsolete response consumed the current read without refreshing data')
             assert((state.appliedResults or 0)==0)
-            view:OnUpdate(8)
+            advance(10)
             assert(view.SnapshotRetryReady and view.SnapshotRequestId=='')
         ''')
 
-    def test_confirmed_refresh_preserves_hidden_current_comparison_draft(self):
+    def test_confirmed_old_visit_preserves_hidden_current_comparison_without_forcing_snapshot(self):
         self.load_detail_reply_handler()
         self.bind_detail_methods('ApplyCharacterMetaResult')
         self.lua.execute('''
@@ -423,9 +431,9 @@ class AppearanceAsyncRegression(unittest.TestCase):
             support:ApplyAvatarPreview(ctx);preloads[#preloads].callback(true);timers[#timers]()
             assert(support.ReadySelectionCode=='' and support.DeferredPreview==nil)
             local before=#preloads
-            support:RequestAppearanceChange(ctx);metaReply('Snapshot',snapshots[1])
+            support:RequestAppearanceChange(ctx);advance(2)
             assert(not support:IsPaidBusy() and state.HairIndex==4,'comparison hid a draft that refresh discarded')
-            assert(#preloads==before+1,'current comparison did not refresh its saved appearance')
+            assert(#preloads==before and #snapshots==0,'old completion refreshed the new comparison')
             preloads[#preloads].callback(true);timers[#timers]()
             assert(support.ReadySelectionCode=='' and not support:CanApply(ctx))
             support:RequestAppearancePreview(ctx)
@@ -434,7 +442,7 @@ class AppearanceAsyncRegression(unittest.TestCase):
             support:SaveAppearance(ctx);local attached=requests[2].action
             support:ReceiveApplyResult(ctx,{ok=false,code='LOAD_NOT_READY',
                 payloadJson=_HttpService:JSONEncode({requestId=attached,operationApplied=true})})
-            support:RequestAppearanceChange(ctx);metaReply('Snapshot',snapshots[2])
+            support:RequestAppearanceChange(ctx);advance(2);metaReply('Snapshot',snapshots[1])
             assert(state.HairIndex==1,'ordinary completion did not reset its own submitted draft')
         ''')
 
@@ -474,18 +482,19 @@ class AppearanceAsyncRegression(unittest.TestCase):
             assert(_CharacterDetailUILogic.HairIndex==1 and #previews==0)
         ''')
 
-    def test_transient_apply_rejection_does_not_forget_an_earlier_attempt(self):
+    def test_uncertain_apply_keeps_original_identity_without_retransmitting(self):
+        self.load_detail_reply_handler()
         self.lua.execute('''
             ready();support:SaveAppearance(ctx);local id=requests[1].action
             support:OnUpdate(8);support:RequestAppearanceChange(ctx)
-            assert(#requests==2 and requests[2].action==id)
-            for _,code in ipairs({'PERSISTENCE_NOT_READY','RATE_LIMITED','LOAD_NOT_READY','CONTENT_NOT_READY','SAVE_FAILED'})do
+            assert(#requests==1 and requests[1].action==id)
+            for _,code in ipairs({'SAVE_FAILED','ATOMIC_COMMIT_UNCERTAIN','WRITE_UNCONFIRMED','REQUEST_EXCEPTION'})do
                 assert(not support:ReceiveApplyResult(ctx,{ok=false,code=code,
                     payloadJson=_HttpService:JSONEncode({requestId=id,operationApplied=false})}))
-                assert(support:IsPaidBusy() and support.PendingApply.retryReady,'forgot receipt after '..code)
+                assert(support:IsPaidBusy() and support.PendingApply.requestId==id,'forgot receipt after '..code)
             end
-            assert(support:ReceiveApplyResult(ctx,{ok=true,payloadJson=_HttpService:JSONEncode({requestId=id})}))
-            assert(not support:IsPaidBusy())
+            assert(not support:ReceiveApplyResult(ctx,{ok=true,payloadJson=_HttpService:JSONEncode({requestId=id})}))
+            advance(2);metaReply('Snapshot',snapshots[1]);assert(not support:IsPaidBusy())
         ''')
 
     def test_transient_purchase_rejection_retains_original_purchase_id(self):
@@ -493,10 +502,10 @@ class AppearanceAsyncRegression(unittest.TestCase):
             state.tokens=0;ready();support:PurchaseAppearanceToken(ctx)
             local id=support.PendingApply.requestId
             support:OnUpdate(8);support:RequestAppearanceChange(ctx)
-            support:ReceivePurchaseResult(ctx,{ok=false,code='PERSISTENCE_NOT_READY',clientActionId=id,payloadJson=''})
-            assert(support:IsPaidBusy() and support.PendingApply.retryReady,'forgot an in-flight purchase')
+            support:ReceivePurchaseResult(ctx,{ok=false,code='SAVE_FAILED',clientActionId=id,payloadJson=''})
+            assert(support:IsPaidBusy() and support.PendingApply.requestId==id,'forgot an in-flight purchase')
             support:RequestAppearanceChange(ctx)
-            assert(#purchases==3 and purchases[3].action==id)
+            assert(#purchases==1 and purchases[1].action==id)
             support:ReceivePurchaseResult(ctx,{ok=true,clientActionId=id,
                 payloadJson=_HttpService:JSONEncode({shop={wallet={appearance_token=1}}})})
             assert(#requests==1 and support.PendingApply.phase=='APPLY')
@@ -601,7 +610,7 @@ class AppearanceAsyncRegression(unittest.TestCase):
             view:RequestAppearanceSnapshot();local old=view.SnapshotRequestId
             support:SaveAppearance(ctx);assert(#requests==0)
             support:RequestAppearancePreview(ctx);assert(not support.PreviewReady)
-            view:OnUpdate(8)
+            advance(10)
             assert(view.SnapshotRetryReady and view.SnapshotRequestId=='' and view._T.appearanceLoading)
             metaReply('Snapshot',old);assert((state.appliedResults or 0)==0)
             view:RequestAppearanceSnapshot();assert(#snapshots==2 and snapshots[2]~=old)
@@ -619,8 +628,8 @@ class AppearanceAsyncRegression(unittest.TestCase):
             assert(state.confirm=='','paid confirmation was allowed during a preset write')
             assert((state.layoutRenders or 0)>0,'save controls were not disabled')
             local before=state.layoutRenders
-            layout:OnUpdate(8)
-            assert(layout.PresetRequestId=='' and state.layoutRenders>before)
+            advance(10)
+            assert(layout.PresetRequestId~='' and state.layoutRenders>before)
         ''')
 
     def test_preset_revision_change_revalidates_inflight_draft(self):
@@ -696,11 +705,12 @@ class AppearanceAsyncRegression(unittest.TestCase):
             support.PresetSourceSlot=1;support.PresetSourceRevision=1;ready()
             layout.PresetPending={slot=1,expectedRevision=1,characterId=character.characterId,
                 selectionCode=support.ReadySelectionCode,wingCosmeticId='NONE',useCurrent=false}
-            layout:SendPresetSave();layout:OnUpdate(8)
-            assert(layout.PresetRequestId=='' and not support.PreviewReady and not support:CanApply(ctx),
+            layout:SendPresetSave();advance(10)
+            assert(layout.PresetRequestId~='' and not support.PreviewReady and not support:CanApply(ctx),
                 'uncertain source overwrite still authorized a token purchase')
             support:RequestAppearanceChange(ctx);support:ConfirmAppearanceChange(ctx)
             assert(#purchases==0 and #requests==0)
+            layout:ReceivePreset({ok=true,payloadJson=_HttpService:JSONEncode({requestId=layout.PresetRequestId})})
             support:RequestAppearancePreview(ctx)
             reply(state.action,true,{hairRuid='REVALIDATED'})
             preloads[#preloads].callback(true);timers[#timers]()
@@ -737,17 +747,17 @@ class AppearanceAsyncRegression(unittest.TestCase):
             assert(support.PreviewReady and not support:CanApply(ctx))
         ''')
 
-    def test_duplicate_confirmation_is_blocked_and_timeout_reuses_receipt(self):
+    def test_duplicate_confirmation_and_timeout_cannot_replay_receipt(self):
         self.lua.execute('''
             ready();support:RequestAppearanceChange(ctx);support:ConfirmAppearanceChange(ctx)
             assert(#requests==1 and support:IsPaidBusy())
             local first=requests[1]
             support:RequestAppearanceChange(ctx);support:ConfirmAppearanceChange(ctx);support:SaveAppearance(ctx)
             assert(#requests==1)
-            support:OnUpdate(8);assert(support.PendingApply.retryReady)
+            support:OnUpdate(8);assert(support.PendingApply.sentId==first.action)
             state.HairIndex=2
             support:RequestAppearanceChange(ctx)
-            assert(#requests==2 and requests[2].action==first.action and requests[2].code==first.code)
+            assert(#requests==1 and requests[1].action==first.action and requests[1].code==first.code)
             local wrong={ok=true,payloadJson=_HttpService:JSONEncode({requestId="unrelated"})}
             assert(not support:ReceiveApplyResult(ctx,wrong) and support:IsPaidBusy())
             local result={ok=true,payloadJson=_HttpService:JSONEncode({requestId=first.action})}
@@ -764,7 +774,7 @@ class AppearanceAsyncRegression(unittest.TestCase):
             support:ReceivePurchaseResult(ctx,{ok=true,clientActionId="other",payloadJson="{}"})
             assert(#requests==0 and state.purchase)
             support:OnUpdate(8);support:RequestAppearanceChange(ctx)
-            assert(#purchases==2 and purchases[2].action==purchaseId)
+            assert(#purchases==1 and purchases[1].action==purchaseId)
             state.HairIndex=3
             local result={ok=true,clientActionId=purchaseId,
                 payloadJson=_HttpService:JSONEncode({shop={wallet={appearance_token=1,dimension_crystal=9}}})}
@@ -778,7 +788,7 @@ class AppearanceAsyncRegression(unittest.TestCase):
             support:RequestAppearancePreview(ctx);local old=state.action
             support:OnUpdate(8)
             assert(state.action=="" and not support.PreviewReady and support.PreviewTimeout==0)
-            assert(ctx.StatusText.Text=="ui.character.appearance.preview_retry")
+            assert(ctx.StatusText.Text=="ui.support.domain_unavailable")
             support:RequestAppearancePreview(ctx);local latest=state.action
             reply(old,true,{hairRuid="STALE"});reply(old,false,nil)
             assert(state.action==latest and #preloads==0)

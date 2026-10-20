@@ -128,7 +128,8 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 	method void Open(string characterId)
 		-- Enters the L editor through its registered route, retaining the selected member.
 		self.CurrentPreview=true
-		self.PresetSlot=1; self.PresetRequestId=""; self.PresetPending=nil
+		self.PresetSlot=1
+		if self.PresetPending==nil or not self.PresetPending.sent then self.PresetRequestId=""; self.PresetPending=nil end
 		self:ClosePresetConfirm()
 		self.Category=1
 		self.CategoryGroup=1
@@ -222,16 +223,16 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		end
 		for _,name in ipairs({"Reset","RemoveLongcoat"}) do self:Control("AppearanceLayout/"..name).ButtonComponent.Enable=not busy end
 		local after=self:Control("AppearanceLayout/After")
-		after.ButtonComponent.Enable=not busy or (view.SnapshotRetryReady and not support:IsPaidBusy())
+		after.ButtonComponent.Enable=not busy
 		after.TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text(view.SnapshotRetryReady
-			and "ui.character.appearance.retry_snapshot" or "ui.character.appearance.after")
+			and "ui.support.domain_unavailable" or "ui.character.appearance.after")
 		self:Control("AppearanceLayout/RemoveLongcoat").Enable=view.OutfitMode=="LONGCOAT"
 		local tokens=view.Snapshot ~= nil and (view.Snapshot.appearanceTokens or 0) or 0
 			self:Control("AppearanceLayout/Cost").TextGUIRendererComponent.Text =
 				_PresentationCopyCatalogLogic:Text("ui.character.appearance.cost_prefix")
 				.. tostring(tokens) .. _PresentationCopyCatalogLogic:Text("ui.character.appearance.cost_suffix")
 		self:Control("AppearanceLayout/Cost").TextGUIRendererComponent.FontColor=Color.FromHexCode(tokens>0 and "#2B2F3A" or "#C94A3A")
-		local retry=support.PendingApply~=nil and support.PendingApply.retryReady==true
+		local retry=false
 		local save=self:Control("AppearanceLayout/Save")
 		save.ButtonComponent.Enable=retry or (not busy and tokens>0 and self.PresetRequestId=="" and support:CanApply(view:GetAppearanceContext()))
 		save.TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text(retry and "ui.character.appearance.retry_apply" or "ui.character.084")
@@ -310,46 +311,39 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestPage()
-		-- Caches bounded pages for this editor session and rejects late responses by request id.
 		local view=_CharacterDetailUILogic
 		local character=view:CurrentCharacter()
+		if character==nil then return end
 		if self.Page<1 then self.Page=self:SelectedPartPage() end
-		local key=character.characterId..":"..self:PageCategoryKey()..":"..tostring(self.Page)
+		local category=self:PageCategoryKey()
+		local characterId=character.characterId
+		local key=characterId..":"..category..":"..tostring(self.Page)
 		if key==self.PageKey then return end
+		_CharacterAppearanceRequestRecoveryLogic:Close(self._T.pageOwner)
 		self.PageKey=key; self.PageRequestId=""; self.PageData=(self.PageCache or {})[key]
 		if self.PageData~=nil then return end
 		local bridge=view:GetBridge()
 		if bridge==nil then self.PageKey=""; return end
 		self.PageRequestId="appearance-page-".._UtilLogic:NewGuid()
-		self.PageTimeout=self:GetOperationsPolicy().UI_APPEARANCE_TIMEOUT_SECONDS
-		_GameRequestBridgeCharacterLogic:RequestCharacterAppearancePage(bridge,character.characterId,self:PageCategoryKey(),self.Page,self.PageRequestId)
+		local id=self.PageRequestId
+		local owner=nil
+		local current=function() return self._T.pageOwner==owner and self.PageKey==key
+			and _UIScreenStateLogic.CurrentScreen=="APPEARANCE" and view:CurrentCharacter()~=nil
+			and view:CurrentCharacter().characterId==characterId end
+		local status=function() if current() then self:Control("AppearanceLayout/PageLabel").TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable") end end
+		owner=_CharacterAppearanceRequestRecoveryLogic:Track("AppearancePage",id,{current=current,visual=status,
+			expired=function() if current() then self.PageRequestId=""; status() end end,
+			read=function() if current() then self._T.pageReadCarry=owner.waitReads; self.PageKey=""; self:RequestPage() end end})
+		owner.waitReads=self._T.pageReadCarry or 0; self._T.pageReadCarry=nil; self._T.pageOwner=owner
+		_GameRequestBridgeCharacterLogic:RequestCharacterAppearancePage(bridge,character.characterId,category,self.Page,id)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Leaves a recoverable page after a throttled or lost read request.
-		if self.PresetRequestId~="" then
-			self.PresetTimeout-=delta
-			if self.PresetTimeout<=0 then
-				local pending=self.PresetPending
-				self.PresetRequestId=""; self.PresetPending=nil
-				local support=_CharacterAppearanceSelectionSupportLogic
-				if pending~=nil and support.PresetSourceSlot>0 and pending.slot==support.PresetSourceSlot then
-					-- The write may have changed this reference even if its acknowledgement was lost.
-					support:InvalidatePreview(_CharacterDetailUILogic:GetAppearanceContext())
-					log("DE-CHAR PRESET_SOURCE_TIMEOUT slot="..tostring(pending.slot))
-				end
-				_CharacterDetailUILogic.StatusText.Text=_PresentationCopyCatalogLogic:Text("ui.character.preset.retry")
-				self:Render()
-			end
+		local pending=self.PresetPending
+		if pending~=nil and pending.waitOwner~=nil and pending.waitOwner.nonblocking then
+			_CharacterAppearanceRequestRecoveryLogic:Recover(pending.waitOwner)
 		end
-		if self.PageRequestId=="" then return end
-		if _UIScreenStateLogic.CurrentScreen~="APPEARANCE" then self.PageRequestId=""; return end
-		self.PageTimeout-=delta
-		if self.PageTimeout>0 then return end
-		self.PageRequestId=""; self.PageKey=""
-			self:Control("AppearanceLayout/PageLabel").TextGUIRendererComponent.Text =
-				_PresentationCopyCatalogLogic:Text("ui.character.appearance.retry_load")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -460,22 +454,41 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		-- Escape/back dismisses an inner preset confirmation before leaving the editor.
 		if self.PresetConfirmMode=="" then return false end
 		self:ClosePresetConfirm()
-		self.PresetPending=nil
+		if self.PresetPending==nil or not self.PresetPending.sent then self.PresetPending=nil end
 		return true
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SendPresetSave()
-		-- One authenticated request marks Resources dirty; there is no per-click DataStorage request.
 		local pending=self.PresetPending
-		local bridge=_CharacterDetailUILogic:GetBridge()
-		if pending==nil or bridge==nil or self.PresetRequestId~="" then return end
+		local view=_CharacterDetailUILogic
+		local bridge=view:GetBridge()
+		if pending==nil or pending.sent or bridge==nil or self.PresetRequestId~="" then return end
+		pending.sent=true; pending.visit=view._T.metaVisitSerial or 0
 		self.PresetRequestId="appearance-preset-".._UtilLogic:NewGuid()
-		self.PresetTimeout=self:GetOperationsPolicy().UI_APPEARANCE_TIMEOUT_SECONDS
-		_CharacterDetailUILogic.StatusText.Text=_PresentationCopyCatalogLogic:Text("ui.character.preset.saving")
+		pending.id=self.PresetRequestId
+		view.StatusText.Text=_PresentationCopyCatalogLogic:Text("ui.character.preset.saving")
+		pending.waitOwner=_CharacterAppearanceRequestRecoveryLogic:Track("SaveAppearancePreset",pending.id,{
+			current=function() return self.PresetPending==pending end,bridge=function() return view:GetBridge() end,
+			storage="APPEARANCE_PRESET",request="RequestSaveAppearancePreset",
+			visual=function()
+				local support=_CharacterAppearanceSelectionSupportLogic
+				if support.PresetSourceSlot==pending.slot then support:InvalidatePreview(view:GetAppearanceContext()) end
+				if _UIScreenStateLogic.CurrentScreen=="APPEARANCE" then
+					self:ClosePresetConfirm(); view.StatusText.Text=_PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable"); self:Render()
+				end
+			end,
+			confirmed=function(ok)
+				if self.PresetPending~=pending then return end
+				self.PresetPending=nil; self.PresetRequestId=""
+				if _UIScreenStateLogic.CurrentScreen~="APPEARANCE" or pending.visit~=(view._T.metaVisitSerial or 0) then return end
+				_CharacterAppearanceSelectionSupportLogic:InvalidatePreview(view:GetAppearanceContext())
+				_UIRequestWaitLogic:DeferRead(pending.waitOwner,{current=function() return _UIScreenStateLogic.CurrentScreen=="APPEARANCE" and pending.visit==(view._T.metaVisitSerial or 0) end,
+					read=function() view:RequestAppearanceSnapshot(2); view._T.preserveAppearanceDraftRead=view.SnapshotRequestId end})
+			end})
 		self:Render()
 		_GameRequestBridgeCharacterLogic:RequestSaveAppearancePreset(bridge,pending.characterId,pending.slot,
-			pending.expectedRevision,pending.selectionCode,pending.wingCosmeticId,pending.useCurrent,self.PresetRequestId)
+			pending.expectedRevision,pending.selectionCode,pending.wingCosmeticId,pending.useCurrent,pending.id)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -503,6 +516,16 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		if self.PresetRequestId=="" then return end
 		local payload=_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "","SaveAppearancePreset")
 		if payload==nil or payload.requestId~=self.PresetRequestId then return end
+		local pending=self.PresetPending
+		if pending~=nil and pending.waitOwner~=nil then
+			if not envelope.ok and _CharacterAppearanceSelectionSupportLogic:IsRetryablePaidFailure(envelope.code or "") then
+				pending.waitOwner.nonblocking=true; _CharacterAppearanceRequestRecoveryLogic:Recover(pending.waitOwner); return
+			end
+			if pending.waitOwner.nonblocking or pending.visit~=(_CharacterDetailUILogic._T.metaVisitSerial or 0) or _UIScreenStateLogic.CurrentScreen~="APPEARANCE" then
+				_CharacterAppearanceRequestRecoveryLogic:Complete(pending.waitOwner,envelope.ok==true); return
+			end
+			_CharacterAppearanceRequestRecoveryLogic:Resolve(pending.waitOwner)
+		end
 		self.PresetRequestId=""; self.PresetPending=nil
 		local view=_CharacterDetailUILogic
 		local staleSource=false
@@ -541,8 +564,11 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 	method void ReceivePage(table envelope)
 		-- A page response cannot replace the character snapshot or another category's cards.
 		if _UIScreenStateLogic.CurrentScreen~="APPEARANCE" then return end
+		local owner=self._T.pageOwner
+		if owner~=nil and owner.ports.current~=nil and not owner.ports.current() then return end
 		local payload=_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "","AppearancePage")
 		if payload==nil or payload.requestId~=self.PageRequestId then return end
+		_CharacterAppearanceRequestRecoveryLogic:Resolve(self._T.pageOwner)
 		self.PageRequestId=""
 		if not envelope.ok then
 				self.PageKey=""; self:Control("AppearanceLayout/PageLabel").TextGUIRendererComponent.Text =

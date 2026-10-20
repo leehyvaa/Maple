@@ -3,11 +3,32 @@ script CharacterMetaLogic extends Logic
 	-- Legacy name retained: this SUPPORT is the bridge-facing meta request/result channel, not the domain owner.
 
 	property integer ClientSequence = 0
+	property table ObservedResultPort = nil
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Announces that this script is only the bridge-facing request channel; domain and application work stays in the owning layers.
 		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH CHARACTER_META_CHANNEL_READY layers=Domain,Application role=SUPPORT mode=EVENT_DRIVEN") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterObservedResultPort(table port)
+		self.ObservedResultPort=port
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ObserveResult(table result, string requestId, string userId)
+		-- Metadata is staged before transport; the existing request-finalization barrier proves completion.
+		if self.ObservedResultPort==nil or self.ObservedResultPort.stage==nil or result==nil then return end
+		local payload={}
+		if (result.payloadJson or "")~="" then
+			local ok,decoded=pcall(function() return _HttpService:JSONDecode(result.payloadJson) end)
+			if ok and type(decoded)=="table" then payload=decoded end
+		end
+		local id=requestId~="" and requestId or (payload.requestId or "")
+		if id=="" then return end
+		pcall(function() self.ObservedResultPort.stage(result.operation or "",result.ok==true,result.code or "UNKNOWN",
+			payload.resourceDataVersion or 0,id,userId) end)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -17,6 +38,7 @@ script CharacterMetaLogic extends Logic
 			self:ReceiveMetaResult("", false, "APPLICATION_RESULT_INVALID", "", userId)
 			return
 		end
+		self:ObserveResult(result, "", userId)
 		self:ReceiveMetaResult(result.operation or "", result.ok == true, result.code or "UNKNOWN",
 			result.payloadJson or "", userId)
 	end
@@ -73,6 +95,7 @@ script CharacterMetaLogic extends Logic
 			if decoded and type(value) == "table" then payload = value end
 		end
 		payload.requestId = requestId
+		self:ObserveResult(result, requestId, userId)
 		if result ~= nil and result.operationApplied ~= nil then payload.operationApplied = result.operationApplied end
 		self:ReceiveMetaResult(result ~= nil and result.operation or "Customize", result ~= nil and result.ok == true,
 			result ~= nil and result.code or "APPLICATION_RESULT_INVALID", _HttpService:JSONEncode(payload), userId)

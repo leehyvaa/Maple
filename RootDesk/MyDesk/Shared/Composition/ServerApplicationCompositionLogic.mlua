@@ -10,7 +10,17 @@ script ServerApplicationCompositionLogic extends Logic
 		self:InstallPaidRandomPolicyPorts()
 		self:InstallMarketSnapshotPorts()
 		self:InstallResilienceClientMetricPorts()
+		self:InstallCharacterMetaObservationPorts()
 		log("DE-ARCH SERVER_APPLICATION_PORTS_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallCharacterMetaObservationPorts()
+		_CharacterMetaLogic:RegisterObservedResultPort({stage=function(operation,ok,code,version,requestId,userId)
+			local owner=_UserService:GetUserEntityByUserId(userId)
+			local bridge=isvalid(owner) and owner:GetComponent("script.GameRequestBridgeComponent") or nil
+			if bridge~=nil then bridge:StageObservedResult(operation,ok,code,version,requestId,userId) end
+		end})
 	end
 
 	@ExecSpace("ServerOnly")
