@@ -444,6 +444,24 @@ List의 사용자 증가분은 별도 **2/분**이다. Get 절감을 Set 절감�
 
 모든 Tutorial 단계를 보존한다고 해석하지 않는다. 양쪽 소스의 기존 마이그레이션은 미완료 `SELECT_DUNGEON`을 `ENTER_EXPEDITION`으로 되돌린다. 실제 a23 cold load에서 이 변경과1회 쓰기를 확인했으므로 해당 입력을 위 보존 근거에서 제외했으며, 이 작업에서 수정하거나 면제하지 않았다. 엔진·JSON 순서·identity·시간·native 저장·최종 응답 전송과 일부 수집/정규화는 호스트 포트다. Resources의 실제 마이그레이션·전체 validator는 실행하지만 다른 영역의 모든 gameplay validator, 응답 metadata/client UI, 임의4KB 경계 계정, Maker 과금/C11 및 전체 P7를 포괄하지 않는다. 값 없는 비용 보고서는 임시 `reviews/tutorial-release-credit.json`, 실행 로그는 `reviews/tutorial-final-test.log`에 보관하며 `DE_TUTORIAL_COMPAT_REPORT`로 재생성한다. 제품 코드·스키마·재화/보상·카탈로그 변경은 없다.
 
+### 리그 상자 선택·정산 확인의 a23 비용·왕복 비교 — 호스트 모델
+
+`league_handler_phase_regression.py`의 `LeagueReleaseCompatibility`는 기존11개 장애 회귀와 별도로 추가한3개 비교이며, 최종 **3개 PASS / 188.433초**다. 파일의 총14개 정의 중 이번 실행은 새3개이며 기존11개를 다시 실행한 수치가 아니다. 공개13영역의 같은 저장 문자열을 실제 a23·후보 RPC→League 앱→UoW→coordinator→codec/layout/native RAM에 전달한다. 기존 `C_USER_LEAVE_PENDING`의 미리 정해진 GOLD 상자 입력을 재사용하며, 실제 `AddGoldOnce`의 금1,000 증가·동일 grant ID 영수증·`appliedOpOrder`를 검사한다. ACK 입력은 같은 실제 함수로 이미 지급된 상자를 사용한다. 시즌 생성/rollover·표시·identity·시간·일부 수집 검증은 명시적인 호스트 포트다.
+
+| 정상 요청/입력 | a23 → 후보 저장 값 합계 | 양쪽 native 저장 | 양쪽 Set/Get 모델 |
+|---|---:|---|---|
+| PICK / split | 2,791 → **2,895 B** | Transact1호출/3키 | **6 Set / 0 Get** |
+| PICK / bundle | 3,379 → **3,483 B** | Transact1호출/3키 | **6 Set / 0 Get** |
+| ACK / split·bundle | 327 → **327 B** | Batch1호출/1키 | **1 Set / 0 Get** |
+
+PICK의 증분104B는 기존 journal419B→안정된 grant ID와 `chestRecovery`를 포함한523B다. 각 저장 값은4,000B 이하이고 tier가 같아 이 대표 요청의 추가 크레딧은0이다. 후보의 기존 복구 플래그를 OFF/ON으로 공급한8표본이 대응하는 a23 기준과 호출·tier·크레딧이 같았으며, 원 action ID 재수신은 재지급/추가 I/O 0이다. 바이트 증가를0으로 표현하지 않으며, 임의 크기의 계정/보상·다른 tier는 이 결과로 승인하지 않는다.
+
+별도8조합(2저장 형태×PICK/ACK×OFF/ON)은 후보 저장→a23 실제 cold load→원 ID 중복 무쓰기→a23 설정 저장→반대 플래그 상태의 후보 cold load→원 ID 중복 무쓰기를 실행한다. Resources와 League의 실제 migration/validator,13영역 codec를 사용하고, 의도한 금/선택/영수증·설정/dataVersion 변경 외 논리 값, 대상 밖 물리 키 원문과 기존 journal 문자열을 보존한다. 새로운 cold 계정에는 격리/barrier가 남지 않음을 검사한다. 다른 영역의 모든 gameplay validator·일반 로그인 hook은 이 시험의 범위가 아니다.
+
+**정상 cold PICK의 추가 Get은 미해결이다.** 동일한 물리 입력으로 League의 실제 `OnBeginPlay` 로그인 hook까지 실행하면 a23는 BatchGet1호출/13 Get 모델, 후보는2호출/14 Get 모델이다. 후보가 이미 선택된 슬롯과 영수증이 함께 있어도523B journal을 추가로 읽는다. ACK 후 pending chest가 없으면 양쪽 모두1호출/13 Get이다. 이 추가1 Get은 시장 서버 고정 예산 예외에 포함되지 않으며, 전체 정상 추가0 또는 P7 통과로 처리하지 않는다. 미개봉 상자도 현재 소스상 같은 조회를 수행하지만 위 cold 비용 표본은 완료된 PICK/ACK다. 양의 영수증 쌍만으로 조회를 생략하는 제품 변경은 적용하지 않았다.
+
+이 결과는 호스트 모델이며 SDK 청구·Maker·전체 라이브 계정 롤백이 아니다. 비용과 cold 조회는 `DE_LEAGUE_RELEASE_REPORT`로 재생성하고, 원시 계정 값 없이 임시 `reviews/league-release-credit.json`, `league-release-final-test.log`에 보관한다. 조회 필요 조건·동일 원자 저장 근거·아직 증명하지 못한 모순 발생 경로는 `reviews/league-journal-read-boundary.md`에 분리했다. 제품·스키마·보상·카탈로그 변경은 없다.
+
 ### 공통 저장 진입점의 a23 비용·왕복 비교 — 호스트 모델
 
 [persistence_common_entry_regression.py](../../tools/msw/tests/resilience/persistence_common_entry_regression.py) **15개 PASS / 60.076초**와 기존 요청 예외 회귀 4개 **PASS / 8.905초**를 확인했다. 승인된 기존 로컬 사본 하나에서 실제 a23·후보의 자동 저장 타이머→PDB→coordinator→writer, `RunAccountOperation`의 원자 저장, `OnUserLeave`→`FlushOnLeave`를 실행했다. 같은 `PlayerCore.dataVersion` 변경을 적용했으며 후보의 복원력 플래그를 cold load 전부터 OFF 또는 ON으로 공급한 두 경우 모두 아래 native 포트 관찰값이 a23과 같았다. 초기 로드·사본 준비는 표의 비용 밖이다.

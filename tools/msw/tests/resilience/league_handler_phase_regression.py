@@ -3,9 +3,12 @@
 Reuses the League ACK fixture's synthetic, expanded JSON profile. Native storage,
 clock, identity/readiness, catalog/season projection and AddGoldOnce are explicit
 ports; RPC/auth/queue, League state, UoW, coordinator and recovery execute source.
-This is neither SDK/Maker execution nor a complete a23 account round trip.
+The separate release-compatibility class additionally executes a23/current
+writers and cold loaders on one public13-domain seed. Neither suite proves SDK/
+Maker execution, every gameplay validator, or all stored account shapes.
 """
 from pathlib import Path
+import hashlib
 import json
 import os
 import subprocess
@@ -16,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT))
 from tools.msw.tests.league import league_ack_persistence_regression as fixture
 from mlua_test_harness import method_bodies, lower_continue, lower_compound_assignments
+from tools.msw.tests.resilience import shop_native_recovery_regression as release_ports
 
 LIVE_BASE = "a23a64a6a1805e506e95f4705924e4008c46e1fd"
 
@@ -486,6 +490,320 @@ class LeagueHandlerPhases(unittest.TestCase):
                     assert(next(_GameRequestBridgeSupportLogic._T.requestQueues or {})==nil)
                     assert(#security_error_logs==0 and unexpectedNativeCalls==0)
                 """)
+
+
+class LeagueReleaseCompatibility(unittest.TestCase):
+    """Public full-account codec/writer proof for a frozen GOLD chest and plain ACK.
+
+    Actual RPC/app/UoW/Resources arithmetic/League validator and old/current
+    persistence execute. Season rollover, display projection, identity, native
+    storage/time and unrelated gameplay validators remain declared ports.
+    """
+
+    logical = release_ports.ShopReleaseCompatibility.logical
+
+    @classmethod
+    def setUpClass(cls):
+        release_ports.ShopReleaseCompatibility.setUpClass.__func__(cls)
+        cls.cold_measurements = []
+
+    @classmethod
+    def tearDownClass(cls):
+        report = os.environ.get("DE_LEAGUE_RELEASE_REPORT")
+        if report:
+            Path(report).write_text(json.dumps({
+                "release": LIVE_BASE, "nativeBillingMeasured": False,
+                "normal": cls.measurements, "cold": cls.cold_measurements,
+            }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        cls.old_tree.cleanup()
+
+    def make_case(self, *, old=False, bundled=False, physical=None, kind="PICK", enabled=True):
+        case = release_ports.ShopReleaseCompatibility.make_case(
+            self, old=old, bundled=bundled, physical=physical)
+        # The generic thirteen-domain fixture may attach its header validator to
+        # an existing singleton; install the authored League type independently.
+        case.h.classes.pop("PlayerLeagueComponent", None)
+        for name in ("PlayerLeagueComponent", "LeagueTicketPolicyLogic", "LeagueRewardChestDomainLogic",
+                     "LeagueSeasonRewardDomainLogic", "LeagueApplicationSupportLogic", "LeagueApplicationLogic",
+                     "PlayerResourceComponent", "PlayerResourceSupportLogic", "GameRequestBridgeLeagueLogic"):
+            case.h.load_class(name)
+        case.h.load_class("GameRequestBridgeSupportLogic")
+        case.h.load_class("GameRequestBridgeComponent", {"EncodeJsonSafe"})
+        source = self.old_root if old else ROOT
+        with (source / "RootDesk/MyDesk/Data/Catalogs/ResourceLedgerData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            stores = {row["itemId"]: row["store"] for row in release_ports.csv.DictReader(stream)}
+        self.assertEqual(stores["gold"], "GOLD")
+        case.lua.globals().leagueKind = kind
+        case.lua.globals().leagueEnabled = enabled
+        case.lua.execute("""
+            local oldLeague=components['script.PlayerLeagueComponent']
+            league=setmetatable({Entity=owner,_T={},CachedJson=''}, {__index=_PlayerLeagueComponent})
+            league:Hydrate(oldLeague.PayloadJson);components['script.PlayerLeagueComponent']=league
+            resources.AddGoldOnce=_PlayerResourceComponent.AddGoldOnce
+            grantCalls=0;local grant=resources.AddGoldOnce
+            resources.AddGoldOnce=function(self,...)
+                grantCalls=grantCalls+1;return grant(self,...)
+            end
+            _LeagueApplicationLogic.ResolveDomains=function()return {league=league,resources=resources,inventory=inventory}end
+            _LeagueApplicationLogic.ResolveProfile=function()return {}end
+            _LeagueApplicationLogic.EnsureSeason=function()return {ok=true,mutated=false}end
+            _LeagueCatalogLogic={EnsureLoaded=function()return true end,
+                GetRuleInteger=function(_,key)return ({TICKET_MAX=10,TICKET_HOLD_MAX=20})[key] or 0 end}
+            _ResourceLedgerCatalogLogic.GetStore=function(_,id)
+                assert(id=='gold','this representative fixture accepts only the authored GOLD store')
+                return 'GOLD'
+            end
+            _LeagueProjectionSupportLogic={BuildLeagueView=function()return {}end}
+            _DiamondLeagueRegistrationLogic={FlushPublication=function()return {ok=true}end}
+            _UtcSchedulePolicyLogic.NowUtcMs=function()return 1000 end
+            if compat_physical==nil then
+                local data=league:GetData()
+                -- Reuse the C_USER_LEAVE_PENDING public pre-rolled chest shape.
+                -- Season construction/rollover is explicitly outside this account-write comparison.
+                data.pendingSettlement={schemaVersion=1,active=true,settlementId='released-league-settlement',
+                    rewardChest={schemaVersion=1,grantOperationId='released-league-grant',pickedSlot=0,
+                        slots={{slot=1,itemId='gold',amount=300},{slot=2,itemId='gold',amount=1000},
+                            {slot=3,itemId='gold',amount=500}}}}
+                league:Store(data)
+                if leagueKind=='ACK'then
+                    assert(resources:AddGoldOnce('released-league-grant',1000).ok)
+                    local opened=league:GetData()
+                    opened.pendingSettlement.rewardChest.pickedSlot=2
+                    opened.pendingSettlement.rewardChest.pickedActionId='released-original-action'
+                    opened.pendingSettlement.rewardChest.pickedAtUtcMs=1000
+                    league:Store(opened)
+                end
+                assert(league:ValidatePayload())
+                local raw={}
+                for _,descriptor in ipairs(full_descriptors)do raw[descriptor.key]=components[descriptor.componentType].PayloadJson end
+                local registry=_PersistenceDomainRegistryLogic
+                local encoded=registry:EncodePayloads(raw);assert(encoded.ok,encoded.code)
+                stored=copy(encoded.values)
+                if compat_bundled then
+                    local layout=_PersistenceAccountLayoutLogic;local previous=layout.EnableBundleMigrations
+                    layout.EnableBundleMigrations=true
+                    local packed=layout:Prepare({bundles={},confirmed=copy(stored),physicalConfirmed=copy(stored)},
+                        encoded.values,registry:GetStorageKeys(),true)
+                    layout.EnableBundleMigrations=previous;assert(packed.ok,packed.code);stored=packed.values
+                end
+                local expanded=_PersistenceAccountLayoutLogic:Expand(stored,registry:GetStorageKeys())
+                assert(expanded.ok,expanded.code);coordinator._T.accountLayout=expanded.state
+                compat_before=copy(stored)
+            end
+            coordinator.DomainGenerations.League=1;coordinator.SavedDomainGenerations.League=1
+            coordinator.DomainGenerations.Resources=1;coordinator.SavedDomainGenerations.Resources=1
+            for _,id in ipairs({'RESILIENCE_REQUEST_EXCEPTION_GUARD_ENABLED','RESILIENCE_RECHECK_ENABLED',
+                'RESILIENCE_ROLLFORWARD_ENABLED','RESILIENCE_LIVE_RELOAD_ENABLED'})do flags[id]=leagueEnabled end
+            leagueNativeMethods={}
+            local transact=storage.TransactSetByInfoAndWait
+            storage.TransactSetByInfoAndWait=function(self,values)
+                table.insert(leagueNativeMethods,'TransactSetByInfoAndWait')
+                return transact(self,values)
+            end
+            storage.BatchSetAndWait=function(_,values)
+                table.insert(leagueNativeMethods,'BatchSetAndWait')
+                writes=writes+1;local keys={}
+                for key,raw in pairs(values)do
+                    stored[key]=raw;table.insert(keys,key)
+                    setBytes=setBytes+#raw;setCredits=setCredits+math.max(1,math.ceil(#raw/4000))
+                end
+                table.insert(submissions,copy(values));return 0,keys
+            end
+            tracked={};grantCalls=0
+            bridge.EncodeJsonSafe=_GameRequestBridgeComponent.EncodeJsonSafe
+            bridge.SendTrackedResult=function(_,operation,ok,code,message,raw,version,id,user)
+                assert(user==owner.PlayerComponent.UserId and id=='released-original-action')
+                table.insert(tracked,{operation=operation,ok=ok,code=code,raw=raw,id=id})
+            end
+            function leagueInvoke(kind)
+                if kind=='PICK'then
+                    _GameRequestBridgeLeagueLogic:RequestPickLeagueRewardChest(
+                        bridge,'released-league-settlement',2,'released-original-action')
+                else
+                    _GameRequestBridgeLeagueLogic:RequestAcknowledgeLeagueSettlement(
+                        bridge,'released-league-settlement','released-original-action')
+                end
+            end
+        """)
+        return case
+
+    def metrics(self, case):
+        measured = release_ports.ShopReleaseCompatibility.metrics(self, case)
+        measured["nativeWriteCalls"] = measured.pop("nativeTransactions")
+        measured["nativeMethods"] = list(case.lua.globals().leagueNativeMethods.values())
+        return measured
+
+    def assert_outcome(self, case, kind, before):
+        stored = dict(case.lua.globals().stored.items())
+        changed_keys = set(dict(case.lua.globals().submissions[1].items()))
+        for key, raw in case.lua.globals().compat_before.items():
+            if key not in changed_keys:
+                self.assertTrue(stored[key] == raw, "unrelated physical original changed")
+        after = self.logical(case, stored)
+        expected = json.loads(json.dumps(before))
+        league = expected["League"]
+        league["dataVersion"] += 1
+        if kind == "PICK":
+            chest = league["pendingSettlement"]["rewardChest"]
+            chest.update(pickedSlot=2, pickedAtUtcMs=1000, pickedActionId="released-original-action")
+            expected["Resources"]["gold"] += 1000
+            expected["Resources"]["appliedOps"]["released-league-grant"] = True
+            expected["Resources"]["appliedOpOrder"].append("released-league-grant")
+            expected["Resources"]["dataVersion"] += 1
+        else:
+            league["pendingSettlement"] = {"active": False}
+            league["lastAcknowledgedSettlementId"] = "released-league-settlement"
+        self.assertEqual(after, expected)
+        self.assertTrue(case.lua.globals().league.ValidatePayload(case.lua.globals().league))
+        return after
+
+    def compare_normal(self, bundled):
+        for kind in ("PICK", "ACK"):
+            with self.subTest(kind=kind, bundled=bundled):
+                old = self.make_case(old=True, bundled=bundled, kind=kind)
+                physical = dict(old.lua.globals().compat_before.items())
+                before = self.logical(old, physical)
+                old.lua.execute("leagueInvoke(leagueKind);assert(tracked[#tracked].ok,tracked[#tracked].code)")
+                expected = self.assert_outcome(old, kind, before)
+                baseline = self.metrics(old)
+                for enabled in (False, True):
+                    current = self.make_case(physical=physical, kind=kind, enabled=enabled)
+                    current.lua.execute("""
+                        leagueInvoke(leagueKind);assert(tracked[#tracked].ok,tracked[#tracked].code)
+                        assert(writes==1 and reads==0);assert_original_progress();assert_queue_clean()
+                    """)
+                    self.assertEqual(self.assert_outcome(current, kind, before), expected)
+                    measured = self.metrics(current)
+                    # Stable chest proof intentionally changes journal bytes; compare tiers/calls separately.
+                    for field in ("nativeWriteCalls", "nativeMethods", "nativeReads", "setCredits", "getCredits"):
+                        self.assertEqual(measured[field], baseline[field], field)
+                    current.lua.execute("""
+                        local calls=writes;local grants=grantCalls
+                        leagueInvoke(leagueKind);assert(tracked[#tracked].ok)
+                        assert(_HttpService:JSONDecode(tracked[#tracked].raw).duplicate==true)
+                        assert(writes==calls and reads==0 and grantCalls==grants)
+                    """)
+                    self.measurements.append({"kind": kind, "layout": "bundle" if bundled else "split",
+                        "flagsEnabled": enabled, "released": baseline, "candidate": measured,
+                        "additionalSetCredits": measured["setCredits"]-baseline["setCredits"],
+                        "additionalGetCredits": measured["getCredits"]-baseline["getCredits"],
+                        "additionalValueBytes": measured["valueBytes"]-baseline["valueBytes"]})
+
+    def test_pick_and_ack_same_split_input_match_a23_normal_credit_with_flags_off_on(self):
+        self.compare_normal(False)
+
+    def test_pick_and_ack_same_bundle_input_match_a23_normal_credit_with_flags_off_on(self):
+        self.compare_normal(True)
+
+    def cold_load(self, physical, *, old, kind, enabled, bundled=False, stage="AFTER_NEW_SAVE"):
+        import checkpoint_decode_failure_regression as codec_fixture
+        import presentation_repair_rollback_regression as rollback_fixture
+        helper = rollback_fixture.PresentationRepairRollbackRegression()
+        helper.old_root = self.old_root
+        with release_ports.patch.object(codec_fixture, "ROOT", self.old_root if old else ROOT):
+            case = helper.make_case(physical, old=old)
+        case.h.classes.pop("PlayerLeagueComponent", None)
+        for name in ("PlayerLeagueComponent", "LeagueTicketPolicyLogic", "LeagueApplicationLogic",
+                     "LeagueApplicationSupportLogic", "LiveOpsJournalStorageLogic"):
+            case.h.load_class(name)
+        case.lua.globals().leagueColdEnabled = enabled
+        case.lua.execute("""
+            local create=rewrite_new_session
+            rewrite_new_session=function()
+                create()
+                rewrite_components['script.PlayerLeagueComponent']=setmetatable(
+                    {Entity=rewrite_owner,_T={},CachedJson='',PayloadJson=''}, {__index=_PlayerLeagueComponent})
+                _LeagueApplicationLogic:OnBeginPlay()
+            end
+            leagueColdCalls={};leagueColdGetCredits=0;leagueColdGetBytes=0
+            local storage=rewrite_storages['rewrite-profile']
+            local read=storage.BatchGetAndWait
+            storage.BatchGetAndWait=function(self,keys)
+                local bytes,credits=0,0
+                for _,key in ipairs(keys)do
+                    local raw=rewrite_durable[key] or ''
+                    bytes=bytes+#raw;credits=credits+math.max(1,math.ceil(#raw/4000))
+                end
+                leagueColdGetBytes=leagueColdGetBytes+bytes
+                leagueColdGetCredits=leagueColdGetCredits+credits
+                table.insert(leagueColdCalls,{requestedKeys=#keys,valueBytes=bytes,getCredits=credits})
+                return read(self,keys)
+            end
+            _ResiliencePolicyLogic=_ResiliencePolicyLogic or {}
+            _ResiliencePolicyLogic.IsEnabled=function()return leagueColdEnabled end
+            rewrite_new_session()
+            rewrite_manager:LoadAndBootstrap()
+            assert(rewrite_manager.RequestReady and rewrite_manager.LoadSucceeded and rewrite_manager.LoadComplete)
+            assert(rewrite_writes==0 and rewrite_kicks==0 and #rewrite_unexpected_io==0)
+            assert(_PlayerResourceSupportLogic:SupportValidatePayload(
+                rewrite_components['script.PlayerResourceComponent']:GetData()))
+            assert(rewrite_components['script.PlayerLeagueComponent']:ValidatePayload())
+            assert(not rewrite_components['script.PlayerLeagueComponent']._T.loadIsolation)
+            assert(not rewrite_components['script.PlayerResourceComponent']._T.loadIsolation)
+            if rewrite_coordinator.GetBlockedDomains~=nil then
+                assert(next(rewrite_coordinator:GetBlockedDomains())==nil,'cold account remains blocked')
+            end
+        """)
+        self.assertEqual(dict(case.lua.globals().rewrite_durable.items()), physical)
+        report = {
+            "old": old, "kind": kind, "flagsEnabled": enabled, "layout": "bundle" if bundled else "split",
+            "stage": stage,
+            "inputSha256": hashlib.sha256(json.dumps(physical, sort_keys=True).encode()).hexdigest(),
+            "nativeGetCalls": int(case.lua.globals().rewrite_reads),
+            "getCredits": int(case.lua.globals().leagueColdGetCredits),
+            "getValueBytes": int(case.lua.globals().leagueColdGetBytes),
+            "nativeWriteCalls": int(case.lua.globals().rewrite_writes),
+        }
+        self.cold_measurements.append(report)
+        return case
+
+    def test_new_pick_and_ack_a23_cold_read_save_and_new_cold_read_preserve_account_and_receipts(self):
+        for bundled in (False, True):
+            for kind in ("PICK", "ACK"):
+                for enabled in (False, True):
+                    with self.subTest(bundled=bundled, kind=kind, enabled=enabled):
+                        current = self.make_case(bundled=bundled, kind=kind, enabled=enabled)
+                        before = self.logical(current, dict(current.lua.globals().stored.items()))
+                        current.lua.execute("leagueInvoke(leagueKind);assert(tracked[#tracked].ok)")
+                        saved = dict(current.lua.globals().stored.items())
+                        expected = self.assert_outcome(current, kind, before)
+                        loaded = self.cold_load(saved, old=True, kind=kind, enabled=enabled, bundled=bundled)
+                        self.assertEqual(self.logical(loaded, saved), expected)
+                        same_input = self.cold_load(saved, old=False, kind=kind,
+                                                    enabled=not enabled, bundled=bundled)
+                        self.assertEqual(self.logical(same_input, saved), expected)
+                        self.assertEqual(self.cold_measurements[-2]["inputSha256"],
+                                         self.cold_measurements[-1]["inputSha256"])
+                        old_writer = self.make_case(old=True, physical=saved, kind=kind)
+                        old_writer.lua.execute("""
+                            compat_guid=1000
+                            leagueInvoke(leagueKind);assert(tracked[#tracked].ok)
+                            assert(_HttpService:JSONDecode(tracked[#tracked].raw).duplicate==true)
+                            assert(writes==0 and reads==0 and grantCalls==0)
+                            local data=resources:CreateWorkingCopy()
+                            data.audioSettings.bgmVolume=0.25;data.dataVersion=data.dataVersion+1
+                            resources:ReplaceData(data);coordinator:MarkDomainDirty('Resources')
+                            assert(coordinator:SaveAtomicKeysAndWait({'Resources'},'ROLLBACK_COMPAT_SAVE'))
+                            assert(writes==1 and reads==0)
+                        """)
+                        old_saved = dict(old_writer.lua.globals().stored.items())
+                        written_keys = set(dict(old_writer.lua.globals().submissions[1].items()))
+                        for key, raw in saved.items():
+                            if key not in written_keys or key.startswith("opsjournal:"):
+                                self.assertTrue(old_saved[key] == raw, "old save changed an unrelated original")
+                        expected["Resources"]["audioSettings"]["bgmVolume"] = 0.25
+                        expected["Resources"]["dataVersion"] += 1
+                        self.assertEqual(self.logical(old_writer, old_saved), expected)
+                        reloaded = self.cold_load(old_saved, old=False, kind=kind, enabled=not enabled,
+                                                 bundled=bundled, stage="AFTER_OLD_SAVE")
+                        self.assertEqual(self.logical(reloaded, old_saved), expected)
+                        replay = self.make_case(physical=old_saved, kind=kind, enabled=not enabled)
+                        replay.lua.execute("""
+                            compat_guid=2000;leagueInvoke(leagueKind)
+                            assert(tracked[#tracked].ok and _HttpService:JSONDecode(tracked[#tracked].raw).duplicate)
+                            assert(writes==0 and reads==0 and grantCalls==0)
+                        """)
 
 
 if __name__ == "__main__":
