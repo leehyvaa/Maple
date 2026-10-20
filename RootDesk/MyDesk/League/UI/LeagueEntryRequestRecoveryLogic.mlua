@@ -206,6 +206,19 @@ script LeagueEntryRequestRecoveryLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnBusinessConfirmed(PersistenceBusinessConfirmedEvent event)
+		-- Only the exact whole-entry business family proves all manual or registration phases finished.
+		local owner=self.Intent
+		if owner==nil or owner.operation~="StartLeagueMatch" or owner.id~=event.RequestId then return end
+		if event.RequestOperation~="RequestStartLeagueMatch" then return end
+		local manual=event.Family=="MANUAL_RUNTIME" and event.StorageOperation=="LEAGUE_DISPATCH_RUNTIME"
+		local diamond=event.Family=="DIAMOND_REGISTRATION" and (event.StorageOperation=="DIAMOND_ROSTER_REGISTER"
+			or event.StorageOperation=="DIAMOND_ROSTER_REGISTERED")
+		if manual or diamond then self:Confirm(owner) end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Clear client-only observations when the engine ends this client session.
 		if self.Intent~=nil then _UIRequestWaitLogic:Close(self.Intent);_UIRequestWaitLogic:Close(self.Intent.observer) end

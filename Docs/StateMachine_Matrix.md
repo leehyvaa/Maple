@@ -975,7 +975,9 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 | 주력 미등록 | 본인 대원 3명 확정 | 개인 마커 저장·공개 발행 대기 | League forceSave; 진행권 미소비 |
 | 발행 대기 | 공개 발행 성공 | 고정 상대 확정 대기 | 익명 주력 공개; setupComplete는 아직 false |
 | 고정 상대 확정 대기 | 11팀 구성과 개인 저장 성공 | 등록 완료 | setupComplete=true forceSave; registrationOnly 응답 |
-| 발행/상대 저장 실패 | 재등록 요청 | 미완료 단계 재시도 | 이미 저장한 3명 유지; 경기 시작 없음 |
+| 개인 marker/완료 저장 ACK 유실 | 기존 계정 저장 복구의 exact 확인 | 같은 등록의 후속 단계 | 원 ID·공개 문자열·상대 구성 보존; 재등록·재차감 없음 |
+| 공개 발행/인덱스 결과 불명 | 백그라운드 body 확인 | exact body이면 인덱스/개인 완료만 진행 | 안정 body 재전송 없음; 1000005로 거절된 기존 낮은 version만 CAS |
+| 공개 body 없음·원문 충돌 | UNKNOWN/거절 확인 후에도 생성 증명 불가 또는 다른 version | 해당 등록 미확정·충돌 시 격리 | 다른 플레이 유지; absent만으로 새 Set하지 않음; 이 분기의 자동 완료는 미입증 |
 | 등록 완료 | 경기 출전 확정 | 기존 리그 경기 | 기존 진행권·pendingMatch 계약 |
 | 등록 완료·현재 다이아 | 주력 삭제·은퇴 후 리그 조회 | 주력 재선택·비활성 발행 대기 | setupComplete=false; version은 대기 진입 때만 증가; 개인 forceSave 후 공개 활성 0 |
 | 무효 주력 | 조회 없이 경기 신청 | 새 유효 3명 재등록 | registrationOnly; 진행권·경기 미생성; 확정 상대 보존 |

@@ -12,6 +12,111 @@ script DiamondLeagueRosterStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table PreparePublication(table snapshot)
+		-- Freeze the validated public bytes once, before the private registration can yield.
+		if not _SharedEndgameStorageLogic:EnsurePolicy() then return {ok=false,code="STORAGE_POLICY_NOT_READY"} end
+		local valid=_SharedEndgameStorageLogic:ValidatePublicPayload(snapshot)
+		if not valid.ok then return valid end
+		local frozen=valid.snapshot
+		if frozen.snapshotId~="snapshot:diamond:" .. tostring(frozen.publicOwnerId or "") then
+			return {ok=false,code="DIAMOND_SNAPSHOT_ID_INVALID"}
+		end
+		return {ok=true,phase="READY",snapshot=frozen,raw=valid.raw,
+			indexValue=frozen.active==true and frozen.leagueTierId=="DIAMOND" and 1 or 0}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SubmitPublication(table attempt)
+		-- One initial write keeps the healthy path's credit count unchanged; retries never call this entry.
+		if attempt==nil or attempt.ok~=true or attempt.phase~="READY" then
+			return {ok=false,code="DIAMOND_PUBLICATION_PHASE_INVALID",requiresRepair=true}
+		end
+		if attempt.alive~=nil and not attempt.alive() then return {ok=false,code="DIAMOND_OWNER_LEFT"} end
+		if not _SharedEndgameStorageLogic:IsDurableRelease() then
+			self.MakerRosters[attempt.snapshot.snapshotId]=_MasterDataValueLogic:CopyValue(attempt.snapshot)
+			attempt.phase="DONE"
+			return {ok=true,code="OK",durable=false}
+		end
+		local storage=_EndgameSnapshotStorageLogic:GetSnapshotStorage(self.StorageName)
+		if storage==nil then return {ok=false,code="STORAGE_POLICY_NOT_READY"} end
+		attempt.phase="BODY_UNKNOWN"
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation(
+			"DIAMOND_PUBLICATION", "SetByInfoAndWait", {attempt.raw},1,"",1) end)
+		local ran,code=pcall(function()
+			return storage:SetByInfoAndWait(DataStorageKeyInfo(attempt.snapshot.snapshotId,
+				tostring(attempt.snapshot.version),"PublicSnapshot"),attempt.raw)
+		end)
+		attempt.nativeCode=ran and code or -1
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,attempt.nativeCode,"") end)
+		if not ran or code~=0 then
+			if ran and code==1000005 then attempt.phase="BODY_REJECTED" end
+			return {ok=false,code="DIAMOND_BODY_" .. tostring(attempt.nativeCode),nativeCode=attempt.nativeCode}
+		end
+		attempt.phase="INDEX_PENDING"
+		return self:CompletePublicationIndex(attempt)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ConfirmPublication(table attempt)
+		-- Unknown Set results are read-only: an absent or older value cannot rule out a late original write.
+		if attempt==nil or attempt.ok~=true then return {ok=false,code="DIAMOND_PUBLICATION_MISSING",requiresRepair=true} end
+		if attempt.phase=="DONE" then return {ok=true,code="OK",duplicate=true} end
+		if attempt.alive~=nil and not attempt.alive() then return {ok=false,code="DIAMOND_OWNER_LEFT"} end
+		if attempt.phase=="READY" then return self:SubmitPublication(attempt) end
+		local storage=_EndgameSnapshotStorageLogic:GetSnapshotStorage(self.StorageName)
+		if storage==nil then return {ok=false,code="STORAGE_POLICY_NOT_READY"} end
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation(
+			"DIAMOND_PUBLICATION_CONFIRM","GetAndWait",nil,1,"",1) end)
+		local ran,code,raw=pcall(function()return storage:GetAndWait(attempt.snapshot.snapshotId)end)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,ran and code or -1,raw or "") end)
+		if not ran or (code~=0 and code~=1000002) then return {ok=false,code="DIAMOND_CONFIRM_" .. tostring(ran and code or -1)} end
+		if code==1000002 or raw==nil then return {ok=false,code="DIAMOND_PUBLICATION_UNCONFIRMED"} end
+		if raw~=attempt.raw then
+			local parsed,current=pcall(function()return _HttpService:JSONDecode(raw)end)
+			if not parsed or type(current)~="table" or current.publicOwnerId~=attempt.snapshot.publicOwnerId
+				or type(current.version)~="number" or current.version>=attempt.snapshot.version then
+				return {ok=false,code="DIAMOND_PUBLICATION_CONFLICT",requiresRepair=true}
+			end
+			if attempt.phase~="BODY_REJECTED" then return {ok=false,code="DIAMOND_PUBLICATION_UNCONFIRMED"} end
+			return self:ReplaceRejectedPublication(attempt,raw)
+		end
+		attempt.phase="INDEX_PENDING"
+		return self:CompletePublicationIndex(attempt)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReplaceRejectedPublication(table attempt, string expectedRaw)
+		-- A proven credit rejection may replace only the exact older body just observed, using native CAS.
+		if attempt.alive~=nil and not attempt.alive() then return {ok=false,code="DIAMOND_OWNER_LEFT"} end
+		local storage=_EndgameSnapshotStorageLogic:GetSnapshotStorage(self.StorageName)
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation(
+			"DIAMOND_PUBLICATION_RECOVER","UpdateByInfoAndWait",{attempt.raw},1,"",1) end)
+		attempt.phase="BODY_UNKNOWN"
+		local ran,code=pcall(function()return storage:UpdateByInfoAndWait(
+			DataStorageKeyInfo(attempt.snapshot.snapshotId,tostring(attempt.snapshot.version),"PublicSnapshot"),expectedRaw,attempt.raw)end)
+		attempt.nativeCode=ran and code or -1
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,attempt.nativeCode,"") end)
+		if ran and code==1000005 then attempt.phase="BODY_REJECTED" end
+		if not ran or code~=0 then return {ok=false,code="DIAMOND_RECOVER_" .. tostring(attempt.nativeCode),nativeCode=attempt.nativeCode} end
+		attempt.phase="INDEX_PENDING"
+		return self:CompletePublicationIndex(attempt)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CompletePublicationIndex(table attempt)
+		-- The secondary index is a discoverability hint; it never authorizes a grant or changes the body.
+		if attempt.alive~=nil and not attempt.alive() then return {ok=false,code="DIAMOND_OWNER_LEFT"} end
+		local ran,indexed=pcall(function()return _EndgameSnapshotStorageLogic:CommitPowerIndex(
+			self.StorageName,attempt.snapshot.snapshotId,attempt.indexValue,1)end)
+		if not ran or type(indexed)~="table" then return {ok=false,code="DIAMOND_INDEX_EXCEPTION"} end
+		if indexed.ok then attempt.phase="DONE" end
+		return indexed
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Query(string ownerId)
 		-- Queries only the dedicated Diamond membership index, then batch-loads its public rosters.
 		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.

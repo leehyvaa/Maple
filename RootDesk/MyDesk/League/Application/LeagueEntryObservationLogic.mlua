@@ -10,12 +10,12 @@ script LeagueEntryObservationLogic extends Logic
 		if type(data) ~= "table" or not data.hasSeason then return {ok=false,code="LOAD_NOT_READY"} end
 		local result = {ok=true,code="OK",league=self:BuildOptions(domains,data)}
 		if entryActionId == "" then return result end
-		if context == nil or context.actionId ~= entryActionId then return {ok=false,code="LEAGUE_ENTRY_ID_MISMATCH"} end
 		local marker = data.diamondRoster
 		if marker ~= nil and marker.registeredActionId == entryActionId and marker.setupComplete == true then
 			result.entry={registrationOnly=true,entryActionId=entryActionId}
 			return result
 		end
+		if context == nil or context.actionId ~= entryActionId then return {ok=false,code="LEAGUE_ENTRY_ID_MISMATCH"} end
 		local pending = data.pendingMatch
 		if pending == nil or pending.active ~= true or pending.clientActionId ~= entryActionId then
 			return {ok=false,code="LEAGUE_ENTRY_ID_MISMATCH"}

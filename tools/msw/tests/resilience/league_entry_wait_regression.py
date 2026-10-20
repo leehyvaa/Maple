@@ -13,7 +13,7 @@ class LeagueEntryWaitTests(unittest.TestCase):
         self.h=create_harness();self.lua=self.h.lua
         for name in ('LeagueEntryUILogic','LeagueEntryRequestRecoveryLogic','LeagueEntryObservationLogic','UIRequestWaitLogic'):
             self.h.load_class(name)
-        for name in ('OnObserved','OnWriteConfirmed'):load_authored_handler(self.h,'LeagueEntryRequestRecoveryLogic',name)
+        for name in ('OnObserved','OnWriteConfirmed','OnBusinessConfirmed'):load_authored_handler(self.h,'LeagueEntryRequestRecoveryLogic',name)
         load_authored_handler(self.h,'LeagueEntryUILogic','OnLeagueEntryRequestResult')
         self.lua.execute("""
             v=_LeagueEntryUILogic;r=_LeagueEntryRequestRecoveryLogic;bridge={};calls={};reads={};proofs={};entered={};enabled=true
@@ -77,6 +77,27 @@ class LeagueEntryWaitTests(unittest.TestCase):
     def test_duplicate_proof_does_not_postpone_the_reserved_read(self):
         self.lua.execute("v:StartMatch();tick(2);tick(2);proof(true);tick(1);proof(true);tick(1);assert(#reads==1 and #calls==1)")
 
+    def test_only_exact_whole_manual_business_proof_cancels_metadata_and_reads_same_entry(self):
+        self.lua.execute("""
+            v:StartMatch();local id=calls[1].id;tick(2)
+            local event={RequestId=id,RequestOperation='RequestStartLeagueMatch',Family='MANUAL_RUNTIME',StorageOperation='MANUAL_DISPATCH_RUNTIME'}
+            r:OnBusinessConfirmed(event);assert(not r.Intent.confirmed)
+            event.StorageOperation='LEAGUE_DISPATCH_RUNTIME';event.RequestOperation='RequestStartManualRun'
+            r:OnBusinessConfirmed(event);assert(not r.Intent.confirmed)
+            event.RequestOperation='RequestStartLeagueMatch';r:OnBusinessConfirmed(event);tick(2)
+            assert(#proofs==0 and #reads==1 and reads[1].original==id and #calls==1)
+            r:OnBusinessConfirmed(event);tick(2);assert(#reads==1)
+        """)
+
+    def test_diamond_whole_business_proof_uses_original_registration_id(self):
+        self.lua.execute("""
+            v:StartMatch();local id=calls[1].id;tick(2)
+            local event={RequestId=id,RequestOperation='RequestStartLeagueMatch',Family='DIAMOND_REGISTRATION',StorageOperation='DIAMOND_MEMBERSHIP_PENDING'}
+            r:OnBusinessConfirmed(event);assert(not r.Intent.confirmed)
+            event.StorageOperation='DIAMOND_ROSTER_REGISTERED';r:OnBusinessConfirmed(event);tick(2)
+            assert(#proofs==0 and #reads==1 and reads[1].original==id and #calls==1)
+        """)
+
     def test_actual_read_observer_has_no_storage_mutation_and_requires_current_runtime(self):
         self.lua.execute("""
             _DataStorageService=setmetatable({},{__index=function()error('storage forbidden')end})
@@ -94,6 +115,10 @@ class LeagueEntryWaitTests(unittest.TestCase):
             runtime=nil;result=_LeagueEntryObservationLogic:Observe({},'original',{actionId='original',autoProgress=false});assert(not result.ok)
             result=_LeagueEntryObservationLogic:Observe({},'original',nil);assert(not result.ok and result.code=='LEAGUE_ENTRY_ID_MISMATCH')
             result=_LeagueEntryObservationLogic:Observe({},'',nil);assert(result.ok and result.entry==nil)
+            data.diamondRoster={registeredActionId='registration',setupComplete=true}
+            result=_LeagueEntryObservationLogic:Observe({},'registration',nil)
+            assert(result.ok and result.entry.registrationOnly and result.entry.run==nil)
+            result=_LeagueEntryObservationLogic:Observe({},'old-registration',nil);assert(not result.ok)
         """)
 
 if __name__=='__main__':unittest.main()
