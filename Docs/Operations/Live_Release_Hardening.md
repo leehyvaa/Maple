@@ -843,7 +843,7 @@ B3는 실제 등록 목록과 manifest/test catalog를 양방향 대조한다. �
 |20| 리그상자 pick `LeagueMatchSettlementUILogic:577–599/604–696` |5초×최초+2재전송(최대약15초),같은settlement/slot/actionId | 마지막timeoutClearRequest+버튼복원(수동선택가능).pending응답이면flowdefer.늦은success는동일settlement이면업데이트하되opening은owned만.2초visual release와서버동결작업정산이우선 |
 |21| 리그정산 ACK `LeagueSettlementFlowLogic:145–167/184–235` |5초×3,frameclock;동일ACK ID | 소진후AckTimedOut+RestoreAckInput **수동재시도**.이후returnRemaining별watchdog.경제ACK와화면이탈분리;서버정산/조회자동화 |
 |22| 리그입장/프리셋 `LeagueEntryUILogic:79/748–779` |10초×3,start는동일request재송신.프리셋10초뒤freshread | start소진후entryRetry+ERROR수동,늦은id/visit구분.입장권차감불명은새start금지;2초뒤read-only상태 |
-|23| 성장선택큐 load/resolve `PostSettlementGrowthQueueLogic:145–186` |15초+read2회;PendingLoad/Resolve R,offerID | 소진시Active/Waitingfalse→정상route복귀,completion.Cancel pcall.선택권은서버보존.2초비차단후재진입없는자동정산 |
+|23| 성장선택큐 load/resolve `PostSettlementGrowthQueueLogic` | SDK 2초 비차단·10초 표시 해제, 원 offer·resolve ID 보존; 읽기 자동 재조회 최대 2회 | resolve 재전송 없이 원 요청 결과를 관측하며 늦은 응답으로 다른 화면을 재개방하지 않음. 전용 호스트 10건, 기존 response 8건·budget 4건 PASS; Maker 검증 NOT_RUN |
 |24| **원정대level알림ACK** `PostSettlementGrowthQueueLogic:628–658` |PendingAckRequest R,**ACKtimeout없음** | 응답에서만R제거.Load/HUD가다시Send해도R가남으면:631에서return.알림은계속살지만후속ACK정체위험.주기query/동일level재확인추가 |
 |25| SkillChoice/은퇴/선택거절 `SkillChoiceRequestRecoveryLogic` | 공통 2초/10초, 원 offer/job/character/ID 보존, metadata 1회+정확한 retirement snapshot 1회 | 무응답 mutation 재전송 0·선택권 자동 포기 0·같은 offer 자동 재open 0. 전용 10 호스트 PASS; Maker NOT_RUN |
 |26| SkillLoadout/stone/equip `SkillLoadoutUILogic` | 공통 2초/10초, 원 operation/character/ID 보존, metadata 1회+확정 후 snapshot 1회 | 무응답 mutation 재전송 0, 일반 snapshot을 원 소비 영수증으로 해석하지 않음. 전용 8 호스트 PASS; Maker NOT_RUN |
