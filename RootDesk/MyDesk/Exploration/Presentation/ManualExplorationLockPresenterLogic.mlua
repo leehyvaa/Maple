@@ -7,19 +7,15 @@ script ManualExplorationLockPresenterLogic extends Logic
 		self:Cancel()
 		self._T.saved = {}
 		local view = _ManualExplorationMiniGameMotionLogic
-		-- 2026-10-20: the title and instruction are hidden during play. The lock scene (dial and legend cards) is
-		-- lifted 110px into the freed top area, the dial is drawn 1.2x with the cards spread to x=+-400, and the
-		-- footer (counter-shifted inside the panel) and progress bar are widened (progress 880 -> 1080).
+		-- 2026-10-20: the title and instruction are hidden during play. The lock scene (the dial) is lifted 110px
+		-- into the freed top area and drawn 1.2x; the footer (counter-shifted inside the panel) and progress bar
+		-- are widened (progress 880 -> 1080). The side legend cards and captions were removed from the UI.
 		local lift = 110
 		-- name, x, y, width, height, UI scale (nil keeps it); rows without a position are hidden instead.
 		for _, row in ipairs({ { "LockPanel", 0, lift, 940, 420 }, { "LockPanel/Track", 0, 20, 392, 392, 1.2 },
 			{ "LockPanel/Footer", 0, -300 - lift, 1200, 240 }, { "LockPanel/Footer/Inset", 0, 0, 1196, 236 },
 			{ "LockPanel/Footer/TopLight", 0, 115, 1150, 2 }, { "LockPanel/Footer/ProgressBed", 0, 37, 1120, 70 },
 			{ "LockPanel/Footer/ProgressBed/Inset", 0, 0, 1116, 66 },
-			{ "LockPanel/Decor/GoodCard", -400, 63, 248, 116 }, { "LockPanel/Decor/PerfectCard", 400, 63, 248, 116 },
-			{ "LockPanel/Decor/OtherCard", -400, -76, 248, 112 }, { "LockPanel/Decor/DirectionCard", 400, -76, 248, 112 },
-			{ "LockPanel/LegendGood", -400, 85, 224, 40 }, { "LockPanel/LegendPerfect", 400, 85, 224, 40 },
-			{ "LockPanel/SideNoteLeft", -400, -76, 216, 90 }, { "LockPanel/SideNoteRight", 400, -76, 216, 90 },
 			{ "FeedbackText", 0, -209, 900, 38 }, { "ProgressTrack", 0, -280, 1080, 30 },
 			{ "ProgressTrack/Fill", 0, 0, 1, 30 },
 			{ "RoundText", 0, -246, 1080, 36 }, { "ScoreText", -346, -350, 246, 64 },
@@ -47,9 +43,20 @@ script ManualExplorationLockPresenterLogic extends Logic
 			end
 		end
 		self:ApplyChrome()
+		self:RaiseProgress()
 		self:Prepare()
-		log("[VRF] LOCK_UI_READY theme=starlight_vault lift=" .. tostring(lift) .. " dialScale=1.2 cardsX=400"
-			.. " progressWidth=1080 progressHeight=30 title=hidden instruction=hidden actionHeight=88")
+		log("[VRF] LOCK_UI_READY theme=starlight_vault lift=" .. tostring(lift) .. " dialScale=1.2 legends=removed"
+			.. " progressWidth=1080 progressHeight=30 progressFront=true title=hidden instruction=hidden actionHeight=88")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RaiseProgress()
+		-- The shared progress gauge is authored behind LockPanel, whose footer bed would cover it; draw it in front
+		-- for the round and the result screen. RestoreChrome puts the authored sibling order back.
+		local track = _ManualExplorationMiniGameMotionLogic:FindPart("ProgressTrack")
+		if not isvalid(track) then return end
+		if self._T.progressIndex == nil then self._T.progressIndex = _UILogic:GetSiblingIndex(track.UITransformComponent) end
+		_UILogic:SetSiblingIndex(track.UITransformComponent, 1000000)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -101,7 +108,12 @@ script ManualExplorationLockPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RestoreChrome()
-		-- Puts the shared frame visibility and authored colors back for the other minigames.
+		-- Puts the shared frame visibility, authored colors and progress gauge order back for the other minigames.
+		local track = _ManualExplorationMiniGameMotionLogic:FindPart("ProgressTrack")
+		if self._T.progressIndex ~= nil and isvalid(track) then
+			_UILogic:SetSiblingIndex(track.UITransformComponent, self._T.progressIndex)
+		end
+		self._T.progressIndex = nil
 		if self._T.chrome == nil and self._T.tints == nil then return end
 		log("[VRF] LOCK_CHROME_RESTORED parts=" .. tostring(#(self._T.chrome or {})))
 		for _, row in ipairs(self._T.chrome or {}) do
@@ -216,11 +228,22 @@ script ManualExplorationLockPresenterLogic extends Logic
 	method void Cancel()
 		-- Returns shared controls and typography on exit or retry; the themed chrome stays until RestoreChrome.
 		if self._T.saved == nil then return end
+		-- The fill keeps the round's progress ratio; only the track and fill dimensions go back to authored.
+		local view = _ManualExplorationMiniGameMotionLogic
+		local track, fill = view:FindPart("ProgressTrack"), view:FindPart("ProgressTrack/Fill")
+		local ratio = nil
+		if isvalid(track) and isvalid(fill) then
+			ratio = fill.UITransformComponent.RectSize.x / math.max(1, track.UITransformComponent.RectSize.x)
+		end
 		for _, row in ipairs(self._T.saved or {}) do
 			if isvalid(row.entity) then
 				if row.enabled ~= nil then row.entity.Enable = row.enabled end
 				row.entity.UITransformComponent.anchoredPosition = row.pos
-				row.entity.UITransformComponent.RectSize = row.size
+				local size = row.size
+				if row.entity == fill and ratio ~= nil and isvalid(track) then
+					size = Vector2(track.UITransformComponent.RectSize.x * ratio, size.y)
+				end
+				row.entity.UITransformComponent.RectSize = size
 				if row.scale ~= nil then row.entity.UITransformComponent.UIScale = row.scale end
 				local label = row.entity.TextGUIRendererComponent
 				if label ~= nil then

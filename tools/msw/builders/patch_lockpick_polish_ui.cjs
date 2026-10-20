@@ -3,6 +3,9 @@
 const BASE = 'ScreenRoot/ActivityRoot/MiniGamePopup/LockPanel';
 const SKIN = '2860136c06ab075439721c027de365af';
 const TYPE = 'MOD.Core.';
+// Side legend cards and captions retired on 2026-10-20 (removed with their children when present).
+const LEGEND_PARTS = ['Decor/GoodCard','Decor/PerfectCard','Decor/OtherCard','Decor/DirectionCard',
+  'LegendGood','LegendPerfect','SideNoteLeft','SideNoteRight'];
 // 2026-10-16 'starlight vault' theme: deep indigo surfaces, silver lock, cyan accents (replaces brass/teal).
 // Dial judge colors (green #54D16B / red #DB4D45) stay fixed because ManualExplorationLockPresenterLogic paints them.
 const V = { deep:'#121633', surface:'#1A2050', well:'#0E1230', rim:'#3B4590', violet:'#8C7BFF', cyan:'#6FE3FF',
@@ -25,23 +28,9 @@ function apply(b) {
   b.patch(p('Decor'), {display_order:0});
   // 2026-10-20: the minigame title is no longer shown, so the lock-only header plate is retired.
   if (b.find(p('Decor/Header'))) b.remove(p('Decor/Header'));
-  card('Decor/GoodCard', [-354,63], [248,116], V.goodRim, V.surface);
-  // 2026-10-15: the lock has no blue zone; this card now explains the red remainder.
-  card('Decor/PerfectCard', [354,63], [248,116], V.badRim, V.surface);
-  card('Decor/OtherCard', [-354,-76], [248,112], V.rim, V.surface);
-  card('Decor/DirectionCard', [354,-76], [248,112], V.rim, V.surface);
-  for (const [name,pos,size,font] of [
-    ['LegendGood',[-354,85],[224,40],28], ['LegendPerfect',[354,85],[224,40],28],
-    ['SideNoteLeft',[-354,-76],[216,90],24], ['SideNoteRight',[354,-76],[216,90],24]
-  ]) {
-    b.patch(p(name), {pos,rect_size:size});
-    b.patchComponent(p(name), TYPE+'TextGUIRendererComponent', {FontSize:font,MinSize:font-2,MaxSize:font});
-  }
-  for (const [name,color] of [['LegendGood','#54D16B'],['LegendPerfect','#DB4D45']]) {
-    b.patch(p(name+'/Swatch'), {pos:[0,-47],rect_size:[190,18]});
-    b.patchComponent(p(name+'/Swatch'), TYPE+'SpriteGUIRendererComponent', {Color:hex(color)});
-    b.patchComponent(p(name), TYPE+'TextGUIRendererComponent', {FontColor:hex(V.text)});
-  }
+  // 2026-10-20: the side legend cards and their captions ("초록 4회", "빨강 15회", "초록 한 칸 …",
+  // "회전 방향이 …") are retired; the footer progress gauge shows how far the lock has opened.
+  for (const name of LEGEND_PARTS) if (b.find(p(name))) b.remove(p(name));
   card('Footer', [0,-300], [1022,240], V.rim, V.deep, 1);
   plate('Footer/TopLight', [0,115], [974,2], V.cyan, 2);
   card('Footer/ProgressBed', [0,37], [944,70], V.rim, V.well, 2);
@@ -81,10 +70,7 @@ function apply(b) {
 }
 function hex(value) { const n=parseInt(value.slice(1),16);return {r:(n>>16)/255,g:((n>>8)&255)/255,b:(n&255)/255,a:1}; }
 function applyRedLegend(b) {
-  // Focused step: recolor only the right legend card for the green/red lock dial.
-  const p = name => `${BASE}/${name}`;
-  for (const [name,color] of [['Decor/PerfectCard','#9C4A44'],['Decor/PerfectCard/Inset','#3A1C1A'],['LegendPerfect/Swatch','#DB4D45']])
-    b.patchComponent(p(name), TYPE+'SpriteGUIRendererComponent', {Color:hex(color)});
+  // Focused step kept for existing build chains: the legend cards it recolored were retired on 2026-10-20.
   return b;
 }
 function applyVaultTheme(b) {
@@ -92,13 +78,10 @@ function applyVaultTheme(b) {
   const p = name => `${BASE}/${name}`;
   const sprite = (name, color) => b.patchComponent(p(name), TYPE+'SpriteGUIRendererComponent', {Color:hex(color)});
   const poly = (name, color) => b.patchComponent(p(name), TYPE+'PolygonGUIRendererComponent', {Color:hex(color)});
-  for (const [name,rim,fill] of [['Decor/GoodCard',V.goodRim,V.surface],
-    ['Decor/PerfectCard',V.badRim,V.surface],['Decor/OtherCard',V.rim,V.surface],['Decor/DirectionCard',V.rim,V.surface],
-    ['Footer',V.rim,V.deep],['Footer/ProgressBed',V.rim,V.well],['Footer/HitCard',V.rim,V.surface],
+  for (const [name,rim,fill] of [['Footer',V.rim,V.deep],['Footer/ProgressBed',V.rim,V.well],['Footer/HitCard',V.rim,V.surface],
     ['Footer/InputCard',V.rim,V.surface],['Footer/ActionRim',V.cyanSoft,V.rim]]) { sprite(name, rim); sprite(name+'/Inset', fill); }
   sprite('Footer/TopLight', V.cyan);
-  for (const name of ['LegendGood','LegendPerfect']) b.patchComponent(p(name), TYPE+'TextGUIRendererComponent', {FontColor:hex(V.text)});
-  for (const name of ['SideNoteLeft','SideNoteRight','Hint']) b.patchComponent(p(name), TYPE+'TextGUIRendererComponent', {FontColor:hex(V.muted)});
+  b.patchComponent(p('Hint'), TYPE+'TextGUIRendererComponent', {FontColor:hex(V.muted)});
   poly('Track/Disc', V.well); poly('Track/Mechanism', V.deep); poly('Track/Mechanism/Body', V.lockBody);
   poly('Track/Mechanism/Face', V.lockFace); poly('Track/Mechanism/Keyhole', V.deep); poly('Track/Mechanism/KeySlot', V.deep);
   poly('Track/Needle/Tip', V.needleTip); sprite('Track/Needle', V.cyan);

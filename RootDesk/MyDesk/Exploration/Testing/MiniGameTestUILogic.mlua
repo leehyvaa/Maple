@@ -281,7 +281,8 @@ script MiniGameTestUILogic extends Logic
 		view.MiniGameActionButton.Entity.Enable = false
 		local dto = _ManualExplorationActivityPresenterLogic:BuildMiniGameResult(self.Preview.kind, score)
 		_ManualExplorationActivityPresenterLogic:ApplyMiniGameResult(dto, view.MiniGameTitle, view.MiniGameInstruction, view.MiniGameScore)
-		_ManualExplorationMiniGameTimingLogic:SetProgress(1)
+		-- Same as the live CompleteMiniGame: a failed lock keeps its partial progress instead of a full gauge.
+		if dto.lockFailed ~= true then _ManualExplorationMiniGameTimingLogic:SetProgress(1) end
 		local result = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/TestControls/Result")
 		-- A failed lock reports -1; practice shows it as a failure with no score.
 		result.TextGUIRendererComponent.Text = self:Copy(score >= self.Preview.inputThreshold and "passed" or "failed")
