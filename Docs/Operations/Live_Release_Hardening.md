@@ -17,7 +17,9 @@
 
 순서는 1단계 게이트·위반 목록1시간, 2단계 위반만 수정2시간, 3단계 통합, 4단계 Maker·크레딧3시간이다. 사용자 정지 시간은 제외하며 단계 제한을 넘기면 연장하지 않고 PASS/FAIL/미검증을 보고하고 멈춘다. 1단계 재개 마감은 2026-10-20 12:21:46 UTC로 보수적으로 고정했다. 이전의 16~28시간 추정과 진행률65%는 현재 계획으로 사용하지 않는다.
 
-`C:/DungeonExplorers`·Maker 사용 금지는 해제됐지만 메인 폴더의 우편·안정성 WIP는 덮어쓰지 않는다. 격리 브랜치에 새 라이브를 먼저 병합하고, 메인 WIP와 섞이지 않는 통합 소스가 확정된 뒤 Maker 검증한다. 라이브 게시·운영 DB 접근은 승인 전 금지다.
+`C:/DungeonExplorers`·Maker 사용 금지는 해제됐지만 메인 폴더 파일을 직접 덮어쓰거나 복사하지 않는다. 사용자가 WIP70경로를 기준246의 로컬 `wip/mail-pending-20261020`에 커밋하고 완료를 알리면, 격리 `fix/live-resilience-design-20261020`에서 그 브랜치를 merge한다. CSV는 양쪽 행을 보존하고 DataSetManifestData MINIMUM을 실제 행수와 맞춘다. AccountResetOverlayUI는 UIBuilder로 양쪽 변경을 재적용하며 raw JSON 병합을 하지 않는다. 겹치는 시험3개의 양쪽 단언을 유지한다.
+
+병합 검증 뒤 Maker가 읽는 `C:/DungeonExplorers`의 체크아웃 전환은 **사용자에게 정확한 SHA를 요청하고 완료 통보를 받은 뒤** 진행한다. 에이전트가 직접 바꾸지 않는다. 후보→246→후보 롤백 때의 각 전환도 같은 절차다. 운영 DB 접근·라이브 게시·push는 금지다. 3단계 병합과 4단계 Maker 실측의 확인/미확인 결과를 따로 보고하며, 현재는 WIP 커밋 완료 통보 전이다.
 
 새 라이브 계약은 `Resources.displaySettings.schemaVersion=1`과 `mapLandmarks` 보존, 누락 기본값 BOSS=true/TREASURE=false/ALTAR=false, 설정 setter의 nil 인자 시 기존 값 유지, 6인자 표시 설정 RPC, 장착 무기만 표시, 휴식 노드 간격 보존이다. 자동 병합으로 끝내지 않고 저장 왕복과 호출 사슬을 검증한다.
 
