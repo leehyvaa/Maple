@@ -1,0 +1,233 @@
+@Logic
+script TutorialRequestRecoveryLogic extends Logic
+
+	property table Ports = nil
+	property table Entries = {}
+	property table Queued = nil
+	property integer Generation = 0
+	property string ConfirmedSignature = ""
+
+	@ExecSpace("ClientOnly")
+	method void Install(table ports)
+		-- The tutorial facade supplies values and presentation callbacks, never its mutable receiver.
+		self:Reset(0)
+		self.Ports = ports
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Reset(integer generation)
+		-- A new account/reset generation retires callbacks without declaring old writes unsuccessful.
+		for _,entry in pairs(self.Entries) do _UIRequestWaitLogic:Close(entry.owner) end
+		self.Entries, self.Queued, self.ConfirmedSignature = {}, nil, ""
+		self.Generation = generation
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Current(table entry)
+		-- Callback identity is scoped to one original request and one authoritative reset generation.
+		return self.Ports ~= nil and self.Entries[entry.operation] == entry and entry.generation == self.Generation
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsPending()
+		-- Only natural navigation may resume optional guidance after the original request is settled.
+		for _,entry in pairs(self.Entries) do
+			if not entry.finished and not entry.failed then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartGrant(integer generation)
+		-- Only the initial onboarding acknowledgement is submitted; a missing reply is never replay authority.
+		if self.Ports == nil then return end
+		if generation ~= self.Generation then self:Reset(generation) end
+		if self.Entries.TutorialGrant ~= nil then return end
+		self:Begin({operation="TutorialGrant",generation=generation})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Persist(table state)
+		-- Coalesce only unsent monotonic progress; an uncertain predecessor retains ordering.
+		if self.Ports == nil then return end
+		if state.generation ~= self.Generation then self:Reset(state.generation) end
+		state.signature = state.flowId .. ":" .. state.stepId .. ":" .. tostring(state.generation)
+			.. ":" .. tostring(state.completed) .. ":" .. tostring(state.skipped)
+		local active = self.Entries.TutorialPersist
+		if state.signature == self.ConfirmedSignature or (active ~= nil and active.signature == state.signature) then return end
+		state.operation = "TutorialPersist"
+		self.Queued = state
+		self:Pump()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Pump()
+		-- Unrelated gameplay can proceed while this optional progress queue waits for exact server proof.
+		if self.Queued == nil or self.Entries.TutorialPersist ~= nil or self.Ports == nil then return end
+		if self.Ports.canSend ~= nil and not self.Ports.canSend() then return end
+		local pending = self.Queued
+		self.Queued = nil
+		self:Begin(pending)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Begin(table entry)
+		-- Mandatory presentation deadlines remain active when automatic reconciliation is switched OFF.
+		entry.id, entry.owner, entry.attempts = "tutorial-" .. _UtilLogic:NewGuid(), {active=true}, 0
+		self.Entries[entry.operation] = entry
+		_UIRequestWaitLogic:Track(entry.owner, entry.operation, entry.id, {
+			visual=function()
+				if not self:Current(entry) then return end
+				entry.quiet = true
+				self.Ports.quiet()
+				self:ScheduleRead(entry)
+			end,
+			expired=function()
+				if not self:Current(entry) then return end
+				entry.expired, entry.quiet, entry.retryIn = true, true, nil
+				self.Ports.quiet()
+			end})
+		self:Send(entry)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Send(table entry)
+		-- Only a confirmed transient rejection may reach this path again, using the same ID and fields.
+		if not self:Current(entry) or entry.expired or entry.failed or entry.confirmed then return end
+		local bridge = self.Ports.bridge()
+		if bridge == nil then entry.quiet=true; self.Ports.quiet(); return end
+		entry.attempts += 1
+		bridge:InvalidateSnapshotCache(entry.operation)
+		if entry.operation == "TutorialGrant" then
+			_GameRequestBridgeTutorialLogic:RequestGrantStarterBundle(bridge, entry.generation, entry.id)
+		else
+			_GameRequestBridgeTutorialLogic:RequestPersist(bridge, entry.flowId, entry.stepId,
+				entry.completed, entry.skipped, entry.generation, entry.id)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleRead(table entry)
+		-- Reserve one metadata query and one post-proof snapshot; neither callback can submit a mutation.
+		if not self:Current(entry) or entry.failed or entry.finished then return end
+		if not entry.confirmed and entry.queryId ~= nil then return end
+		if entry.confirmed and (entry.operation ~= "TutorialGrant" or entry.readId ~= nil) then return end
+		_UIRequestWaitLogic:DeferRead(entry.owner, {
+			current=function() return self:Current(entry) and not entry.failed and not entry.finished end,
+			read=function()
+				local bridge = self.Ports.bridge()
+				if bridge == nil then return end
+				if entry.confirmed then
+					entry.readId = "tutorial-confirmed-" .. _UtilLogic:NewGuid()
+					bridge:RequestLoadCached(entry.readId, true)
+				elseif entry.queryId == nil then
+					entry.queryId = "tutorial-proof-" .. _UtilLogic:NewGuid()
+					_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge, entry.operation, entry.id, entry.queryId)
+				end
+			end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Confirm(table entry, table tutorialState)
+		-- Durable metadata permits progress completion; grant presentation still requires its matching snapshot.
+		if not self:Current(entry) or entry.finished then return end
+		entry.confirmed, entry.retryIn = true, nil
+		_UIRequestWaitLogic:Resolve(entry.owner, entry.id)
+		if entry.operation == "TutorialGrant" and (type(tutorialState) ~= "table"
+			or tutorialState.grantGeneration ~= entry.generation or tutorialState.rewardGranted ~= true) then
+			entry.quiet=true
+			self.Ports.quiet()
+			self:ScheduleRead(entry)
+			return
+		end
+		entry.finished = true
+		_UIRequestWaitLogic:Close(entry.owner)
+		if entry.operation == "TutorialPersist" then
+			self.ConfirmedSignature = entry.signature
+			self.Entries.TutorialPersist = nil
+			self:Pump()
+		else
+			self.Ports.apply(tutorialState, entry.quiet == true)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ObserveResult(string operation, table envelope)
+		-- Every business response is correlated; uncertainty is not a rejection or a retry instruction.
+		local entry = self.Entries[operation]
+		if entry == nil or envelope == nil or envelope.clientActionId ~= entry.id or entry.finished then return false end
+		if envelope.ok == true then
+			local payload = operation == "TutorialGrant" and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation) or nil
+			self:Confirm(entry, payload ~= nil and payload.tutorialState or nil)
+			return true
+		end
+		local code = envelope.code or ""
+		local transient = code == "LOAD_NOT_READY" or code == "ACCOUNT_BUSY" or code == "RATE_LIMITED"
+			or code == "STORAGE_UNAVAILABLE" or code == "STORAGE_READ_FAILED"
+		if transient and entry.attempts < 3 and not entry.expired and _UIRequestWaitLogic:Enabled() then
+			entry.retryIn = 2
+			return true
+		end
+		local uncertain = {SAVE_FAILED=true, ATOMIC_COMMIT_UNCERTAIN=true, PERSISTENCE_RECOVERING=true,
+			PERSISTENCE_DOMAIN_UNAVAILABLE=true, REQUEST_EXCEPTION=true, INTERNAL_ERROR=true}
+		entry.quiet = true
+		self.Ports.quiet()
+		if uncertain[code] then self:ScheduleRead(entry)
+		else entry.failed=true; entry.retryIn=nil; _UIRequestWaitLogic:Resolve(entry.owner,entry.id); self.Ports.reject(code) end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveSnapshot(table tutorialState)
+		-- A normal fresh load can complete onboarding without requesting or replaying a reward.
+		if tutorialState == nil then return end
+		local generation = math.max(1, math.floor(tonumber(tutorialState.grantGeneration) or 1))
+		if generation ~= self.Generation then self:Reset(generation); return end
+		local entry = self.Entries.TutorialGrant
+		if entry ~= nil and tutorialState.rewardGranted == true then
+			entry.finished, entry.confirmed, entry.retryIn = true, true, nil
+			_UIRequestWaitLogic:Resolve(entry.owner,entry.id)
+			_UIRequestWaitLogic:Close(entry.owner)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Frame-driven retries are finite and only follow an explicit transient rejection.
+		for _,entry in pairs(self.Entries) do
+			if entry.retryIn ~= nil then
+				entry.retryIn = math.max(0,entry.retryIn-math.max(0,delta))
+				if entry.retryIn == 0 and _UIRequestWaitLogic:Enabled() then entry.retryIn=nil; self:Send(entry) end
+			end
+			if entry.quiet and not entry.finished and not entry.failed then self:ScheduleRead(entry) end
+		end
+		self:Pump()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnObservedResult(PersistenceObservedResultEvent event)
+		-- Metadata is never routed through ApplyResult, so an old reward or snapshot cannot be presented twice.
+		local entry = self.Entries[event.Operation]
+		if entry == nil or entry.id ~= event.RequestId or entry.queryId ~= event.QueryId or not event.Known then return end
+		if event.Ok then self:Confirm(entry,nil)
+		else self:ObserveResult(event.Operation,{clientActionId=event.RequestId,ok=false,code=event.Code}) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		-- Account-write proof belongs only to the exact original tutorial RPC.
+		local expected = {TutorialGrant="RequestGrantStarterBundle",TutorialPersist="RequestPersist"}
+		for operation,entry in pairs(self.Entries) do
+			if entry.id == event.RequestId and expected[operation] == event.RequestOperation then self:Confirm(entry,nil); return end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- No session ownership or DB cleanup is created by this client-only owner.
+		self:Reset(0)
+		self.Ports = nil
+	end
+end

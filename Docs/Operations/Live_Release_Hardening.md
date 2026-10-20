@@ -793,8 +793,8 @@ B3는 실제 등록 목록과 manifest/test catalog를 양방향 대조한다. �
 |36| **상점일반GetShop** `ShopUILogic:561–575/1400` |PendingGetShopId;OnUpdate:552는shopOrder=nil이면return,**별도querytimeout없음** | 캐시/닫기가능하나미수신UI준비영구미완료가능.공통readdeadline+2초neutralUI |
 |37| 원정대profile GET/SET `ExpeditionProfileUILogic:318–338/388–416` |12초;pendingid+visit/context | retryReady수동,late다른화면은버림/새조회.동일멱등profile설정과UI재시도분리 |
 |38| 대화Start/Next/Choice `DungeonDialogUILogic:81–82/158–189/413–464` |12초;단일PendingRequestId.닫기cancelRPC | timeoutID제거·입력복원,lateID거절.2초대화반응/readonly조회,choice보상재요청주의 |
-|39| Tutorial시작ACK/LOAD/진행Persist `TutorialFlowLogic:1173–1205/1235–1274` |grant15초,send3/read3;persist15초,최대3+2초간격.세대/R | 결정오류SuspendGuidance.maintenanceblocked시persistclock도멈춤(:1238).2초안내/도움말격리,보고·경제grantgeneration보존 |
-|40| Tutorial target준비 `TutorialFlowLogic:797–820` |0.2초재탐색,10초로종료 | 저장진행advance없이guidance중지.비서버target대기이며화면부재/리소스부재도보고대상 |
+|39| Tutorial 시작ACK/진행Persist `TutorialRequestRecoveryLogic` |공통 2초/10초, metadata proof 1회+ACK 확정 후 snapshot 1회. 명시 일시 사전거절만 원 ID 총3시도 | 호스트 21회귀 PASS. 무응답 재전송0, 원 세대/값 유지, 확정 전 후속 progress 보류, 늦은 응답 화면 재개0. 정상 추가 DB0; Maker NOT_RUN |
+|40| Tutorial target 준비 `TutorialFlowLogic.ScheduleTargetRetry` |0.2초재탐색·최대10초, native timer 실패 시 frame fallback, 공통 대기 카운터 | 진행 advance 없이 안내만 중지. ReturnHome도 1회 예약으로 유한화. 기존 진행18·안내22 호스트 PASS; Maker NOT_RUN |
 |41| IntroCard seen ACK `FeatureIntroCardLogic:272–309/327–337` |8초무응답+2.1초pacing,카드별최대5send;새R | 로컬dismiss를재open하지않음.비차단;최종미확정보고·지문연결.경제grant와다른단조표식 |
 |42| **이벤트보드GetLiveOps** `LiveOpsEventBoardUILogic:55–61/181–196` |LatestRequestId+boardrevision,**timeout없음** | 늦은이전revision/R거절,Close가능.캐시없으면콘텐츠가안옴.공통readdeadline+최소상태표시 |
 |43| 음량·표시설정저장 `ClientAudioSettingsPersistenceLogic:15–41/79–102`; Display대응경로 |0.35초debounce,상관된실패응답에최대2retry;**무응답timer없음** | 즉시로컬설정효과로입력잠금없음.비차단이지만지속실패/무응답보고와최신설정저장상태표시필요 |

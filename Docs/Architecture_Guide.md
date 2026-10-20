@@ -226,6 +226,8 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 
 `DungeonDialogUILogic`은 인트로 예약 시 기존 프레젠테이션 버스로 `DIALOG/INTRO_QUEUED`를 알린다. `TutorialFlowLogic.OnTutorialSignal`이 자신의 안내 오버레이만 즉시 숨기며, 진행 상태는 변경하지 않는다. 대화 로직에서 튜토리얼 뷰로 향하는 직접 호출은 없다.
 
+`TutorialRequestRecoveryLogic`은 시작 ACK와 진행 저장의 원래 ID·세대·보낸 값을 보존한다. 무응답은 쓰기 재전송 사유가 아니며 metadata 결과 확인 1회와 시작 ACK 확인 후 snapshot 조회 1회 이내로 처리한다. 명시적인 일시적 사전 거절만 같은 ID로 총 3회 이내 재시도한다. `UIRequestWaitLogic`이 2초에 선택 안내를 숨기고 10초에 표시 대기를 정리하되, 미확정 업무는 보존한다. 늦은 응답으로 화면을 강제로 열지 않으며 자연스러운 다음 이동에서 확인된 안내를 이어간다. target 탐색도 최대 10초이며 native 타이머 등록 실패에는 프레임 시계를 쓴다. 이 클라이언트 분리는 tutorialState 형식·지급 세대·서버 영수증을 변경하지 않는다.
+
 `UniqueSkillEvolutionCatalogLogic`·`MonsterSkillCatalogLogic`의 로드 실패는 데이터셋·행·필드·사유를 남긴다. 모든 기존 거절 조건과 boolean 반환을 유지하며 전체 로드 성공 전에 캐시를 발행하지 않는다. 양쪽 실행 공간에서 사용하는 카탈로그이므로 실패 로그는 로컬 `log_error`로 남긴다.
 
 CheckBox·RadioButton·Switch·Toggle의 일반/Style 위젯은 `SetStyleByStruct`/`SetStyleStruct` 입력에 각각의 기존 StyleStruct 타입을 사용한다. getter 반환 타입과 일치하며 nil 방어와 필드 적용 동작은 유지한다.
