@@ -102,12 +102,6 @@ script OperatorWorkspaceUILogic extends Logic
 		self:PollDataRefresh(delta)
 		self:RenderDraftActions()
 		if self._T.readTimeouts == nil then self._T.readTimeouts = {} end
-		for _, key in ipairs({ "mailRequest", "restorePreviewRequest" }) do
-			if _OperatorWorkspaceViewSupportLogic:AdvanceReadTimeout(self._T.readTimeouts, key, self._T[key] or "", delta, self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS) then
-				self:ClearApproval()
-				_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:Reason("READ_TIMEOUT"))
-			end
-		end
 		for _, key in ipairs({ "formRequest", "resumeRequest", "cancelRequest" }) do
 			if _OperatorWorkspaceViewSupportLogic:AdvanceRequestTimeout(self._T.readTimeouts, key, self._T[key] or "", delta, self:GetPolicy().OPS_UI_COMMAND_TIMEOUT_SECONDS) then
 				-- A timeout is an unknown result. Keep its identity for a late reply, never resend it here.
@@ -120,23 +114,7 @@ script OperatorWorkspaceUILogic extends Logic
 				end
 			end
 		end
-		local reads = { "caseListRequest", "caseReadRequest", "bulkListRequest", "auditDetailRequest", "restrictionRequest", "statusRequest", "deliveryRequest" }
-		for _, key in ipairs(reads) do
-			if _OperatorWorkspaceViewSupportLogic:AdvanceReadTimeout(self._T.readTimeouts, key, self._T[key] or "", delta, self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS) then
-				self._T[key] = ""
-				self._T.nextGridPage = nil
-				local path = "PageHost/GridPage/Coverage"
-				if key == "restrictionRequest" then path = "PageHost/ActionPage/ErrorText"
-				elseif key == "statusRequest" or key == "deliveryRequest" then path = "PageHost/ResultPage/Body" end
-				_OperatorWorkspaceViewSupportLogic:SetText(path, _OperatorWorkspaceViewSupportLogic:Reason("READ_TIMEOUT"))
-				log_warning("DE-OPS WORKSPACE_READ_TIMEOUT kind=" .. key)
-			end
-		end
-		if self.PageId ~= "ACCOUNT_EXPORT" or (self._T.exportRequest or "") == "" then return end
-		self._T.exportRequestAge = (self._T.exportRequestAge or 0) + delta
-		if self._T.exportRequestAge < self:GetPolicy().OPS_UI_EXPORT_TIMEOUT_SECONDS then return end
-		self._T.exportRequest = ""
-		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ExportPage/Info", _OperatorWorkspaceViewSupportLogic:W("export_timeout"))
+
 	end
 
 	@ExecSpace("ClientOnly")
@@ -153,6 +131,8 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		-- End display read callbacks for the discarded workspace visit.
+		_OperatorReadWaitLogic:CloseAll(self._T)
 		-- Evict protected display data at the client session boundary.
 		self:ClearReadCache()
 		-- Release input listeners and grid callbacks along with the existing button listeners.
@@ -216,6 +196,8 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ClearApproval()
+		-- End only preview read observers; mutation identities remain separate.
+		_OperatorReadWaitLogic:Close(self._T,"mailRequest");_OperatorReadWaitLogic:Close(self._T,"restorePreviewRequest")
 		-- A reviewed server plan authorizes one draft, not the next form using these controls.
 		self._T.previewId = "" self._T.highRisk = false
 		self._T.approvedKind = "" self._T.approvedTarget = ""
@@ -727,6 +709,8 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetGrid()
+		-- End display read callbacks for the discarded workspace visit.
+		_OperatorReadWaitLogic:CloseAll(self._T)
 		-- Save public last-good presentation before invalidating the current query owner.
 		self:SaveReadView()
 		self._T.viewMeta = nil
@@ -1330,6 +1314,7 @@ script OperatorWorkspaceUILogic extends Logic
 			local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 			if bridge == nil then return end
 			self._T.restorePreviewRequest = "restore-preview-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+			self:TrackRead("restorePreviewRequest","PreviewOperatorRestore",self._T.restorePreviewRequest)
 			_GameRequestBridgeFeatureLogic:RequestPreviewOperatorRestore(bridge, _HttpService:JSONEncode({
 				sourceOperationId = self._T.restoreSource or "", reason = reason }), self._T.restorePreviewRequest)
 			return
@@ -1483,6 +1468,7 @@ script OperatorWorkspaceUILogic extends Logic
 			request.templateId="OPERATOR_CUSTOM"
 			request.assets={{kind=selected.kind,id=selected.id,quantity=quantity}}
 		end
+		self:TrackRead("mailRequest","PreviewOperatorCompensation",self._T.mailRequest)
 		_GameRequestBridgeFeatureLogic:RequestPreviewOperatorCompensation(bridge, _HttpService:JSONEncode(request), self._T.mailRequest)
 	end
 
@@ -1701,6 +1687,7 @@ script OperatorWorkspaceUILogic extends Logic
 		self:NavigatePage("ACCOUNT_EXPORT")
 		self._T.exportRequest = "export-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
 		self._T.exportRequestAge = 0
+		self:TrackRead("exportRequest","BeginOperatorAccountExport",self._T.exportRequest)
 		_GameRequestBridgeFeatureLogic:RequestBeginOperatorAccountExport(bridge, _HttpService:JSONEncode({ targetProfileCode = self.ProfileCode }), self._T.exportRequest)
 		self._T.exportPart = nil
 		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ExportPage/Data", "")
@@ -1774,6 +1761,7 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.auditDetailPage = self.PageId
 		self._T.auditDetailVisit = self.VisitId
 		self._T.auditDetailRequest = "audit-detail-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+		self:TrackRead("auditDetailRequest","GetOperatorAuditDetail",self._T.auditDetailRequest)
 		_GameRequestBridgeFeatureLogic:RequestGetOperatorAuditDetail(bridge, operationId, self._T.auditDetailRequest)
 	end
 
@@ -1907,6 +1895,7 @@ script OperatorWorkspaceUILogic extends Logic
 		if bridge == nil then return end
 		self._T.caseListRequest = "case-list-" .. _UtilLogic:NewGuid()
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("case_list_loading"))
+		self:TrackRead("caseListRequest","ExecuteOperatorForm",self._T.caseListRequest)
 		_GameRequestBridgeFeatureLogic:RequestExecuteOperatorForm(bridge, _HttpService:JSONEncode({ actionId = "opscase",
 			fields = { verb = "list", arg1 = cursor } }), self._T.caseListRequest)
 	end
@@ -1922,6 +1911,7 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PrimaryAction", false)
 		self._T.caseReadRequest = "case-read-" .. _UtilLogic:NewGuid()
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("case_record_loading"))
+		self:TrackRead("caseReadRequest","ExecuteOperatorForm",self._T.caseReadRequest)
 		_GameRequestBridgeFeatureLogic:RequestExecuteOperatorForm(bridge, _HttpService:JSONEncode({ actionId = "opscase",
 			fields = { verb = "read", arg1 = id } }), self._T.caseReadRequest)
 	end
@@ -2027,6 +2017,7 @@ script OperatorWorkspaceUILogic extends Logic
 		if bridge == nil then return end
 		self._T.bulkListRequest = "bulk-list-" .. _UtilLogic:NewGuid()
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("bulk_jobs_loading"))
+		self:TrackRead("bulkListRequest","ExecuteOperatorForm",self._T.bulkListRequest)
 		_GameRequestBridgeFeatureLogic:RequestExecuteOperatorForm(bridge, _HttpService:JSONEncode({
 			actionId = "opsbulk", fields = { verb = "list", arg1 = cursor } }), self._T.bulkListRequest)
 	end
@@ -2124,12 +2115,14 @@ script OperatorWorkspaceUILogic extends Logic
 		if bridge == nil then return end
 		if (self._T.deliveryId or "") ~= "" then
 			self._T.deliveryRequest = "delivery-status-" .. _UtilLogic:NewGuid()
+			self:TrackRead("deliveryRequest","GetOperatorCompensationStatus",self._T.deliveryRequest)
 			_GameRequestBridgeFeatureLogic:RequestGetOperatorCompensationStatus(bridge, _HttpService:JSONEncode({
 				targetProfileCode = self._T.resultProfile, deliveryId = self._T.deliveryId }), self._T.deliveryRequest)
 			return
 		end
 		if (self._T.operationId or "") == "" then return end
 		self._T.statusRequest = "status-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+		self:TrackRead("statusRequest","GetOperatorOperation",self._T.statusRequest)
 		_GameRequestBridgeFeatureLogic:RequestGetOperatorOperation(bridge, self._T.operationId, self._T.statusRequest)
 	end
 
@@ -2189,6 +2182,12 @@ script OperatorWorkspaceUILogic extends Logic
 		if next(expected) == nil then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or expected[envelope.clientActionId or ""] ~= true then return end
+		for _,field in ipairs(fields) do
+			if self._T[field]==envelope.clientActionId and self._T.operatorReadWait~=nil and self._T.operatorReadWait[field]~=nil then
+				if not _OperatorReadWaitLogic:Resolve(self._T,field,envelope.clientActionId) then self._T[field]="";return end
+				break
+			end
+		end
 		local payload = nil
 		if envelope.ok == true or (envelope.payloadJson ~= nil and envelope.payloadJson ~= "") then
 			payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
@@ -2414,6 +2413,7 @@ script OperatorWorkspaceUILogic extends Logic
 		if bridge == nil then return end
 		self._T.restrictionTarget = self.ProfileCode
 		self._T.restrictionRequest = "restriction-read-" .. _UtilLogic:NewGuid()
+		self:TrackRead("restrictionRequest","ExecuteOperatorForm",self._T.restrictionRequest)
 		_GameRequestBridgeFeatureLogic:RequestExecuteOperatorForm(bridge, _HttpService:JSONEncode({
 			actionId = "opsrestrict", fields = { profileCode = self.ProfileCode, scope = "read" } }), self._T.restrictionRequest)
 	end
@@ -2443,6 +2443,7 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.exportRequest = "export-part-" .. _UtilLogic:NewGuid()
 		self._T.exportRequestAge = 0
 		self._T.exportNextAllowed = _UtilLogic.ElapsedSeconds + 1.1
+		self:TrackRead("exportRequest","GetOperatorAccountExportPart",self._T.exportRequest)
 		_GameRequestBridgeFeatureLogic:RequestGetOperatorAccountExportPart(bridge, _HttpService:JSONEncode({
 			exportId = part.exportId, page = page }), self._T.exportRequest)
 	end
@@ -2851,6 +2852,37 @@ script OperatorWorkspaceUILogic extends Logic
 		if self.PageId == "ACCOUNTS" then self:RequestAccountsMode("", "AUTO")
 		else self:RequestSectionMode(self.Section, "", "AUTO") end
 		log("[VRF] OPS_AUTO_READ page=" .. self.PageId)
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void TrackRead(string key, string operation, string requestId)
+		-- Bound only authorized read presentation; no operation is inferred, resumed or canceled here.
+		local visit,page,version,profile=self.VisitId,self.PageId,self._T.pageVersion,self.ProfileCode
+		local player=_UserService.LocalPlayer
+		local current=function()
+			return self._T[key]==requestId and self.VisitId==visit and self.PageId==page and self._T.pageVersion==version
+				and self.ProfileCode==profile and isvalid(player) and _UserService.LocalPlayer==player
+				and self.AdminContext~=nil and self.AdminContext.ReadVisible()
+		end
+		local delayed=false
+		local visual=function()
+			delayed=true
+			local path="PageHost/GridPage/Coverage"
+			if key=="mailRequest" or key=="restorePreviewRequest" or key=="restrictionRequest" then path="PageHost/ActionPage/ErrorText"
+			elseif key=="statusRequest" or key=="deliveryRequest" then path="PageHost/ResultPage/Body"
+			elseif key=="exportRequest" then path="PageHost/ExportPage/Info" end
+			_OperatorWorkspaceViewSupportLogic:SetText(path,_OperatorWorkspaceViewSupportLogic:Reason("READ_TIMEOUT"))
+		end
+		_OperatorReadWaitLogic:Begin(self._T,key,operation,requestId,{current=current,visual=visual,expired=function(isCurrent)
+			if self._T[key]~=requestId then return end
+			self._T[key]=""
+			if isCurrent then
+				if not delayed then visual() end
+				if key=="mailRequest" or key=="restorePreviewRequest" then self:ClearApproval() end
+				self._T.nextGridPage=nil
+			end
+		end})
 	end
 
 end

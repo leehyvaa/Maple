@@ -12,6 +12,10 @@ class OperatorReadTimeoutTests(unittest.TestCase):
         fixture = workspace_fixture.OperatorWorkspaceTests()
         fixture.setUp()
         self.h = fixture.h
+        self.h.lua.execute('''
+            waiters=_UIRequestWaitLogic;waiters:OnEndPlay()
+            function advance(seconds)waiters:Advance(seconds);ui:OnUpdate(seconds);workspace:OnUpdate(seconds)end
+        ''')
 
     def test_lost_account_list_releases_paging_and_discards_late_reply(self):
         self.h.lua.execute(r'''
@@ -22,9 +26,9 @@ class OperatorReadTimeoutTests(unittest.TestCase):
             local dropped = ui.ListRequestId
             local calls = listCalls
             local old = lastEnvelope
-            ui:OnUpdate(29)
+            advance(2)
             assert(ui.ListRequestId == dropped and workspace:GridRequestPending())
-            ui:OnUpdate(1)
+            advance(8)
             assert(ui.ListRequestId == "" and not workspace:GridRequestPending())
             assert(listCalls == calls and workspace.Rows == rows, "timeout repeated a read or erased the last page")
             assert(controls["PageHost/GridPage/Coverage"].TextGUIRendererComponent.Text:find("다시 조회"))
@@ -41,7 +45,7 @@ class OperatorReadTimeoutTests(unittest.TestCase):
             workspace:SelectSection(2)
             local dropped = ui.DetailRequestId
             local calls = detailCalls
-            ui:OnUpdate(30)
+            advance(10)
             assert(ui.DetailRequestId == "" and workspace.ProfileCode == "PROFILE01")
             assert(not workspace:GridRequestPending() and detailCalls == calls)
             workspace:Refresh()
@@ -51,7 +55,7 @@ class OperatorReadTimeoutTests(unittest.TestCase):
             _GameRequestBridgeFeatureLogic.RequestListOperatorAudit = function() end
             workspace:RequestAudit("")
             local auditId = ui.AuditRequestId
-            ui:OnUpdate(30)
+            advance(10)
             assert(auditId ~= "" and ui.AuditRequestId == "" and not workspace:GridRequestPending())
             assert(controls["PageHost/GridPage/Coverage"].TextGUIRendererComponent.Text:find("다시 조회"))
         ''')
@@ -59,14 +63,14 @@ class OperatorReadTimeoutTests(unittest.TestCase):
     def test_replacement_read_gets_its_own_deadline(self):
         self.h.lua.execute(r'''
             install(2, "normal"); workspace:RequestAccounts("")
-            ui:OnUpdate(29)
+            advance(2)
             -- Frontend clicks coalesce the pending read; replace it through the actual request adapter.
             ui:RequestDirectory(workspace.SearchMode, workspace.SearchText, workspace.Cursor, workspace.Filters,
                 workspace.SortField, workspace.SortDirection, workspace.VisitId)
             local fresh = ui.ListRequestId
-            ui:OnUpdate(1)
+            advance(8)
             assert(ui.ListRequestId == fresh)
-            ui:OnUpdate(29)
+            advance(2)
             assert(ui.ListRequestId == "")
         ''')
 
@@ -75,11 +79,11 @@ class OperatorReadTimeoutTests(unittest.TestCase):
             install(1, "normal")
             local reads={"caseListRequest","caseReadRequest","bulkListRequest","auditDetailRequest","restrictionRequest","statusRequest","deliveryRequest"}
             local writes={"formRequest","restoreActionId","mailActionId","resumeRequest","cancelRequest"}
-            for _, key in ipairs(reads) do workspace._T[key]="lost-"..key end
+            for _, key in ipairs(reads) do workspace._T[key]="lost-"..key;workspace:TrackRead(key,"ExecuteOperatorForm",workspace._T[key]) end
             for _, key in ipairs(writes) do workspace._T[key]="keep-"..key end
             ui.PreviewRequestId="keep-preview"; ui.CommitRequestId="keep-commit"
             workspace._T.nextGridPage={rows={{profileCode="pending"}}}
-            workspace:OnUpdate(30)
+            advance(10)
             for _, key in ipairs(reads) do assert(workspace._T[key]=="") end
             for _, key in ipairs(writes) do assert(workspace._T[key]=="keep-"..key) end
             assert(workspace._T.nextGridPage==nil and commitCalls==0 and previewCalls==0)
@@ -96,7 +100,7 @@ class OperatorReadTimeoutTests(unittest.TestCase):
             _GameRequestBridgeFeatureLogic.RequestExecuteOperatorForm=function() calls=calls+1 end
             workspace:NavigatePage("CASE_LIST"); workspace:RequestCases("")
             local dropped=workspace._T.caseListRequest
-            workspace:OnUpdate(30)
+            advance(10)
             assert(not workspace:GridRequestPending() and calls==1)
             workspace:Refresh()
             assert(calls==2 and workspace._T.caseListRequest~="" and workspace._T.caseListRequest~=dropped)

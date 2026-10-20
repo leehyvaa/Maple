@@ -848,7 +848,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
             local dropped = submittedPartId
             workspace:OnAction("PageHost/ExportPage/Next")
             assert(partCalls == 1)
-            workspace:OnUpdate(15)
+            _UIRequestWaitLogic:Advance(10)
             assert(workspace._T.exportRequest == "" and _OperatorWorkspaceViewSupportLogic:Input("PageHost/ExportPage/Data"):find("keep%-me"))
             _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + 16
             workspace:OnAction("PageHost/ExportPage/Next")
