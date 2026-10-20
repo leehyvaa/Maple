@@ -48,7 +48,8 @@ script ResiliencePolicyLogic extends Logic
 	method boolean IsEnabled(string flagId)
 		-- Memory only: cold, unavailable, expired, or unknown policy always leaves new behavior OFF.
 		if not self:IsKnownFlag(flagId) then return false end
-		if flagId == "RESILIENCE_FAULT_INJECTION_ENABLED" and not Environment:IsMakerPlay() then return false end
+		if flagId == "RESILIENCE_FAULT_INJECTION_ENABLED"
+			and (Environment:IsPublishedPlay() or not Environment:IsMakerPlay()) then return false end
 		return _OperationalFlagLogic:IsCachedFeatureEnabled(flagId)
 	end
 end

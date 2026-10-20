@@ -140,7 +140,7 @@ node tools/msw/gate_report.cjs "<저장한-report.json>"
 
 기존 rollback 회귀는 `DE_RELEASED_SNAPSHOT`이 가리키는 이미 로컬에 있는 사본을 사용한다. 없으면 skip되므로 exit0만으로 합격 처리하지 않는다. `DE_ROLLBACK_REPORT`의 byte/credit는 호스트 모델이며 native 과금이 아니다. 기존 검사는 old mLua를 실행하지만 일부 native/도메인 port를 사용하므로 위 **Maker 왕복 리허설을 대신하지 않는다.**
 
-C 주입 장치는 설계상 서버 전용·Maker 코드 gate와 전용 flag gate로 이중 차단하고 Published에서는 항상 거절한다. 실제 계정 DB를 변경하는 대신 메모리 저장 포트에서 commit-완료/ACK-유실, 미commit/무응답, 지연, 손상, catalog/shared/transport 실패를 흉내 낸다. “실제로 저장됐는데 실패” 시나리오의 실제는 이 독립 포트의 durable 사본이며 운영 DB를 뜻하지 않는다. 정확한 주입 명령·fixture는 구현 전이므로 현재 실행법을 만들어 적지 않는다. UI는 Navigate, 모든 execute_script 뒤 normal 로그, 원문 복원·퇴장·타이머 정리를 확인한다.
+C 주입 장치는 설계상 서버 전용·Maker 코드 gate와 전용 flag gate로 이중 차단하고 Published에서는 항상 거절한다. 실제 계정 DB를 변경하는 대신 메모리 저장 포트에서 commit-완료/ACK-유실, 미commit/무응답, 지연, 손상, catalog/shared/transport 실패를 흉내 낸다. “실제로 저장됐는데 실패” 시나리오의 실제는 이 독립 포트의 durable 사본이며 운영 DB를 뜻하지 않는다. 호스트 `storage_fault_port.py`와 실제 `SharedStorageLogic` 설정·사용 시점의 Maker/flag/Published 보호는 구현했다. 공유 포트의 기존 단순 실패 주입을 전체 C용 Maker 독립 저장 포트로 간주하지 않는다. 그 통합 장치와 명령은 아직 미완료이므로 실행법을 만들어 적지 않는다. UI는 Navigate, 모든 execute_script 뒤 normal 로그, 원문 복원·퇴장·타이머 정리를 확인한다.
 
 대표 C 회귀는 라이브 사건 `6916e16b317f41a1a54e295ac9636c39`의 `LEAGUE_REWARD_CHEST / 1000001 / ATOMIC_COMMIT_UNCERTAIN`(PUBLISHED build `ece44eb58c-68652c6aaf31`)를 포함한다. **`LOAD_FAILED`·`WRITE_UNCERTAIN`·`REQUEST_EXCEPTION`을 경보 제목·eventType에서 구분**한다. `LoadComplete/LoadSucceeded/RequestReady`, 현재 request kind, 업무 stage는 BlockUnsafeSaves/FailLoad가 상태를 초기화하기 **전에** 캡처한다. terminal 전환에는 호출 지점 `file:line`, 요청 종류, stable rule ID가 필수다. 예외는 저장 단계·예외 위치·허용된 스택 요약을 별도로 기록하되 원문 값은 보내지 않는다. 알림의 초기화 이후 `false`나 남아 있는 bootstrap stage만으로 “접속 직후 신규 계정 장애”라고 진단하지 않는다. 이 사건의 실제 commit 여부·플랫폼 원인은 미확정이다.
 
@@ -243,7 +243,7 @@ Maker 작업 폴더는 `C:/DungeonExplorers`로 유지한다. 격리 폴더에�
 | `RESILIENCE_REQUEST_EXCEPTION_GUARD_ENABLED` | true | 새 요청 자동 복원 중지; 실패 범위 readonly와 오류 응답 유지 | 요청 직전 dirty/generation 보존; 경제 barrier·무강퇴 실패 종료는 유지 |
 | `RESILIENCE_REQUEST_FAILURE_SUPPRESSION_ENABLED` | true | 신규 반복 실패 억제 판정 중지; 이미 제한한 기능은 검증 뒤 별도 해제 | 공유 DB/전역 flag 자동 변경 없음; receipt·원문 불변 |
 | `RESILIENCE_CLIENT_WAIT_RECOVERY_ENABLED` | true | 새 자동 화면 재조회 중지; 소유 UI의 유한 timeout·비차단 안내 유지 | 표시 timeout은 서버 거래 취소가 아님; late 결과·서버 정산 보호 유지 |
-| `RESILIENCE_FAULT_INJECTION_ENABLED` | false | 새 주입 거절·기존 주입 정리 | 코드도 Maker를 요구, Published에서는 ON이어도 거절 |
+| `RESILIENCE_FAULT_INJECTION_ENABLED` | false | 새 주입 거절·기존 주입 적용 중지 | 코드도 Maker를 요구, Published에서는 미리 설정한 주입도 거절. 공유 포트 잔여 횟수는 OFF 중 소비하지 않고 OnEndPlay에서 제거 |
 | `RESILIENCE_MARKET_PERIODIC_ENABLED` | true | 새 서버 주기 REFRESH 중지; 기존 화면 진입 정산·in-flight 수습 유지 | 메모리 배지 snapshot 유지, 공유 schema/key 변경 없음 |
 | `RESILIENCE_LEGACY_TERMINAL_MIGRATION_ENABLED` | false | 새 legacy terminal 표현 변환 중지; 미수령 지급권과 원문은 보호 | 이미 변환한 a23 지원 header/draft reader 유지 |
 

@@ -90,8 +90,20 @@ script SharedStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean CanInjectFailure()
+		-- Faults require both Maker and a fresh memory-only operator flag; Published always wins.
+		if Environment:IsPublishedPlay() or not Environment:IsMakerPlay() then return false end
+		if _ResiliencePolicyLogic == nil then return false end
+		local available, enabled = pcall(function()
+			return _ResiliencePolicyLogic:IsEnabled("RESILIENCE_FAULT_INJECTION_ENABLED")
+		end)
+		return available and enabled == true
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean ConfigureFailureInjection(string operation, integer count)
-		if Environment:IsPublishedPlay() then return false end
+		-- Refuse setup outside the explicit Maker-only fault-injection contract.
+		if not self:CanInjectFailure() then return false end
 		if operation ~= "GET" and operation ~= "SET" and operation ~= "CAS" then return false end
 		self.FailureInjection[operation] = math.max(0, math.min(10, count))
 		return true
@@ -99,8 +111,10 @@ script SharedStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean ShouldInjectFailure(string operation)
+		-- Recheck the guard at consumption too, including preloaded state and flag changes.
 		local remaining = self.FailureInjection[operation] or 0
 		if remaining <= 0 then return false end
+		if not self:CanInjectFailure() then return false end
 		self.FailureInjection[operation] = remaining - 1
 		if not Environment:IsPublishedPlay() then log("DE-P2 STORAGE_FAILURE_INJECTED operation=" .. operation .. " remaining=" .. tostring(remaining - 1)) end
 		return true

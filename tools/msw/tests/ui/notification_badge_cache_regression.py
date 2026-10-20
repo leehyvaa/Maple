@@ -294,6 +294,7 @@ class MailDeliveryBadgeRegression(PersonalMailAckRegression):
     def test_notification_after_delivery_adds_no_storage_and_ack_failure_keeps_badge(self):
         self.install_online_driver()
         self.lua.execute('''
+            enableSharedFaultTest()
             assert(_SharedStorageLogic:ConfigureFailureInjection('CAS',3))
             personal:TryIngestOnline(owner,'recipient')
             assert(mailCount()==1 and saveAttempts==1 and badgePushes==1 and badgeCount==1)

@@ -129,7 +129,17 @@ class PersonalMailAckRegression(unittest.TestCase):
             }
             _DataStorageService = { GetGlobalDataStorage = function() return globalStorage end }
             setQueue({ delivery("first") })
+            function enableSharedFaultTest()
+                -- This fixture explicitly opts into the Maker-only injection flag; other policy stays unchanged.
+                Environment.IsMakerPlay=function() return true end
+                local originalPolicy=_ResiliencePolicyLogic
+                _ResiliencePolicyLogic={IsEnabled=function(_,id)
+                    if id=='RESILIENCE_FAULT_INJECTION_ENABLED' then return true end
+                    return originalPolicy~=nil and originalPolicy:IsEnabled(id) or false
+                end}
+            end
             function exhaustAck()
+                enableSharedFaultTest()
                 assert(_SharedStorageLogic:ConfigureFailureInjection("CAS", 3))
                 personal:Ingest(owner, "recipient")
                 assert(saveAttempts == 1 and mailCount() == 1)
@@ -325,6 +335,7 @@ class PersonalMailAckRegression(unittest.TestCase):
         self.lua.execute("""
             setQueue({frozenDelivery('frozen-first'), frozenDelivery('frozen-second')})
             _GeneralMailLogic:GetOperationsPolicy().MAILBOX_ENTRIES_MAX = 1
+            enableSharedFaultTest()
             assert(_SharedStorageLogic:ConfigureFailureInjection('CAS', 3))
             local first = personal:Ingest(owner, 'recipient')
             assert(first.ok and first.code == 'DELIVERY_ACK_DEFERRED')

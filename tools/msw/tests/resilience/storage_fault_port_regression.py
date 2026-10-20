@@ -9,6 +9,67 @@ from mlua_test_harness import create_harness
 from storage_fault_port import FaultClock, StorageFaultPort
 
 
+class AuthoredSharedStorageFaultGuard(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.shared = self.h.load_class('SharedStorageLogic')
+        self.policy = self.h.load_class('ResiliencePolicyLogic')
+        self.lua = self.h.lua
+        self.lua.execute('''
+            faultMaker=true;faultPublished=false;faultFlag=true
+            Environment.IsMakerPlay=function() return faultMaker end
+            Environment.IsPublishedPlay=function() return faultPublished end
+            _OperationalFlagLogic={IsCachedFeatureEnabled=function(_,id)
+                assert(id=='RESILIENCE_FAULT_INJECTION_ENABLED');return faultFlag end}
+            _DataStorageService=setmetatable({}, {__index=function() error('fault guard touched native storage') end})
+            log=function() end
+        ''')
+
+    def test_published_rejects_preloaded_fault_and_flag_even_with_maker_true(self):
+        self.lua.execute('''
+            faultPublished=true
+            _SharedStorageLogic.FailureInjection={GET=3,CAS=2}
+            assert(not _SharedStorageLogic:ShouldInjectFailure('GET'),'published used a preloaded fault')
+            assert(_SharedStorageLogic.FailureInjection.GET==3)
+            assert(not _SharedStorageLogic:ConfigureFailureInjection('CAS',9))
+            assert(_SharedStorageLogic.FailureInjection.CAS==2)
+            assert(not _ResiliencePolicyLogic:IsEnabled('RESILIENCE_FAULT_INJECTION_ENABLED'))
+        ''')
+
+    def test_only_maker_with_verified_flag_can_configure_or_consume(self):
+        self.lua.execute('''
+            for _,state in ipairs({{false,false},{false,true},{true,false}}) do
+                faultMaker,faultFlag=state[1],state[2]
+                _SharedStorageLogic.FailureInjection={GET=2}
+                assert(not _SharedStorageLogic:ConfigureFailureInjection('GET',7))
+                assert(not _SharedStorageLogic:ShouldInjectFailure('GET'))
+                assert(_SharedStorageLogic.FailureInjection.GET==2)
+            end
+            faultMaker,faultFlag=true,true
+            assert(_SharedStorageLogic:ConfigureFailureInjection('GET',15))
+            assert(_SharedStorageLogic.FailureInjection.GET==10)
+            assert(_SharedStorageLogic:ShouldInjectFailure('GET'))
+            faultFlag=false
+            assert(not _SharedStorageLogic:ShouldInjectFailure('GET'))
+            assert(_SharedStorageLogic.FailureInjection.GET==9)
+            faultFlag=true
+            for i=1,9 do assert(_SharedStorageLogic:ShouldInjectFailure('GET')) end
+            assert(not _SharedStorageLogic:ShouldInjectFailure('GET'))
+            assert(not _SharedStorageLogic:ConfigureFailureInjection('UNKNOWN',1))
+        ''')
+
+    def test_unavailable_policy_never_changes_normal_storage_decision(self):
+        self.lua.execute('''
+            _SharedStorageLogic.FailureInjection={GET=2}
+            _ResiliencePolicyLogic=nil
+            assert(not _SharedStorageLogic:ShouldInjectFailure('GET'))
+            assert(not _SharedStorageLogic:ConfigureFailureInjection('GET',5))
+            _ResiliencePolicyLogic={IsEnabled=function()error('unavailable policy')end}
+            assert(not _SharedStorageLogic:ShouldInjectFailure('GET'))
+            assert(_SharedStorageLogic.FailureInjection.GET==2)
+        ''')
+
+
 class StorageFaultPortRegression(unittest.TestCase):
     def test_guard_rejects_published_unknown_environment_and_disabled_flag(self):
         for maker, published, enabled in ((True, True, True), (False, False, True),
