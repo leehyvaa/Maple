@@ -391,6 +391,7 @@ Recovered resources use the shared validation and normalization boundary during 
 | `CARD_IDLE` | 카드 필름이 `COVERED`(팝업 뒤) | 없음 | 기다림. 3초 포기 시간을 쓰지 않음(팝업 자신의 카드는 먼저 열 수 있음) | `CARD_IDLE` |
 | `CARD_IDLE` | 화면이 안정된 뒤 3초 동안 필름이 강조할 대상이 하나도 보이지 않음(`MISSING`) | 없음 | 트리거 카드는 대기열에서 뺌(`WithdrawCard`, 서버 저장 없음), 화면 카드는 이번 세션만 확인 처리(`SkipForSession`, 서버 저장 없음). 튜토리얼이 막히지 않음 | `CARD_IDLE` |
 | `CARD_OPEN` | 필름 탭(`Close("TAP")`) 또는 ACTION 버튼 누름(`Close("ACTION")`) | 없음 | `FinishCard(key, true)`: 로컬 확인 표시 후 `RequestMarkIntroCardSeen` 저장(`TutorialIntroCard` 결과로 서버 상태 병합) | `CARD_IDLE` |
+| 소개 카드 읽음 저장 미확정 | 응답 없음·SAVE_FAILED | 원 cardKey·requestId 보존 | 필름은 닫힌 상태 유지, 원 요청 metadata 1회 또는 정확한 저장 확정으로만 완료. 침묵을 큐 거절로 간주해 재전송하지 않음. 명시적 일시 admission 거절만 같은 ID 총3시도, 후속 카드 저장은 선행 확인 뒤 진행 | 비차단 관측 또는 다음 카드 저장 |
 | `CARD_OPEN` | 여러 쪽 카드(`helpKey`가 `A\|B…`)의 마지막이 아닌 쪽을 탭(2026-10-11) | `HasNextPage(key)` | 확인 표시·저장 없이 `PageByCard[key]`+1(`DE-INTRO PAGE`), 카드는 대기 그대로 → 다음 갱신에 다음 쪽 필름 | `CARD_IDLE` → `CARD_OPEN` |
 | `CARD_OPEN` | 화면 이탈(`Close("SCREEN")`) 또는 대상 사라짐·팝업 가림(`Close("GONE")`) | 없음 | `FinishCard(key, false)`: 확인 표시 없이 숨김(다음에 다시 표시) | `CARD_IDLE` |
 

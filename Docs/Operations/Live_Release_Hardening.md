@@ -861,7 +861,7 @@ B3는 실제 등록 목록과 manifest/test catalog를 양방향 대조한다. �
 |38| 대화Start/Next/Choice `DungeonDialogUILogic:81–82/158–189/413–464` |12초;단일PendingRequestId.닫기cancelRPC | timeoutID제거·입력복원,lateID거절.2초대화반응/readonly조회,choice보상재요청주의 |
 |39| Tutorial 시작ACK/진행Persist `TutorialRequestRecoveryLogic` |공통 2초/10초, metadata proof 1회+ACK 확정 후 snapshot 1회. 명시 일시 사전거절만 원 ID 총3시도 | 호스트 21회귀 PASS. 무응답 재전송0, 원 세대/값 유지, 확정 전 후속 progress 보류, 늦은 응답 화면 재개0. 정상 추가 DB0; Maker NOT_RUN |
 |40| Tutorial target 준비 `TutorialFlowLogic.ScheduleTargetRetry` |0.2초재탐색·최대10초, native timer 실패 시 frame fallback, 공통 대기 카운터 | 진행 advance 없이 안내만 중지. ReturnHome도 1회 예약으로 유한화. 기존 진행18·안내22 호스트 PASS; Maker NOT_RUN |
-|41| IntroCard seen ACK `FeatureIntroCardLogic:272–309/327–337` |8초무응답+2.1초pacing,카드별최대5send;새R | 로컬dismiss를재open하지않음.비차단;최종미확정보고·지문연결.경제grant와다른단조표식 |
+|41| IntroCard seen ACK `FeatureIntroCardLogic` | 원 card·ID 보존, metadata1회; 2초/10초 공통계측, 정상추가조회0 | 무응답·SAVE_FAILED 재전송0, 명시적 admission거절만 원ID 총3시도. 로컬dismiss 유지·후속mark순서보호·OFF/재ON/세션종료. 전용13·기존welcome9 호스트 PASS; Maker NOT_RUN |
 |42| **이벤트보드GetLiveOps** `LiveOpsEventBoardUILogic:55–61/181–196` |LatestRequestId+boardrevision,**timeout없음** | 늦은이전revision/R거절,Close가능.캐시없으면콘텐츠가안옴.공통readdeadline+최소상태표시 |
 |43| 음량·표시설정저장 `ClientAudioSettingsPersistenceLogic:15–41/79–102`; Display대응경로 |0.35초debounce,상관된실패응답에최대2retry;**무응답timer없음** | 즉시로컬설정효과로입력잠금없음.비차단이지만지속실패/무응답보고와최신설정저장상태표시필요 |
 |44| Equipment spec hover조회 `EquipmentSpecPresenterLogic:32–45/65–94` |8초후다음hover에재요청,실패2회상한 | 전체UI잠금없음,template별캐시/R.다음hover를자동재시도의필수조건으로쓰는현재한계기록 |

@@ -10,19 +10,18 @@ script FeatureIntroCardLogic extends Logic
 	property string LatestRequestId = ""
 	-- Page each paged card shows next (cardKey -> 1-based index); a missing entry is page 1. Session-only.
 	property table PageByCard = nil
-	-- Cards read this session whose seen flag the server has not confirmed yet (cardKey -> true). A save the
-	-- request queue dropped (rate limit or a full queue send no reply) is sent again, so a read card never
-	-- returns at the next login (2026-10-12). Session-only; the server's seenCards stays the record.
+	-- Local dismissals survive uncertain replies; only confirmed server state clears these pending marks.
 	property table UnconfirmedSeen = nil
 	property number SeenSendAge = 0
 	property number SeenSendWait = 0
 	property string SeenSendKey = ""
-	-- Sends per card this session; a card the server keeps refusing stops after SEEN_SEND_LIMIT (no endless loop).
+	-- Counts the original attempt and bounded retries of explicitly rejected admission only.
 	property table SeenSendCount = nil
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Loads the first-entry catalog; cards wait for the account snapshot before they can open.
+		self:OnEndPlay()
 		-- Since 2026-10-05 a card is the screen's help film (HelpOverlayLogic draws it), so the old centered
 		-- card UI stays hidden.
 		self.SeenCards = {}
@@ -263,13 +262,13 @@ script FeatureIntroCardLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SendNextSeen()
-		-- One save in flight at a time, at most one every SEEN_SEND_GAP seconds: the server admits 4 at once and
-		-- refills one per 2s, and a refused save gets no reply.
+		-- Preserve each card's original intent and serialize successors behind an uncertain predecessor.
 		if self.LatestRequestId ~= "" or (self.SeenSendWait or 0) > 0 then return end
 		if self.SeenSendCount == nil then self.SeenSendCount = {} end
+		self._T.seenRequests=self._T.seenRequests or {}
 		local keys = {}
 		for key, waiting in pairs(self.UnconfirmedSeen or {}) do
-			if waiting == true and (self.SeenSendCount[key] or 0) < 5 then table.insert(keys, key) end
+			if waiting == true and self._T.seenRequests[key]==nil then table.insert(keys, key) end
 		end
 		if #keys == 0 then return end
 		table.sort(keys)
@@ -280,9 +279,81 @@ script FeatureIntroCardLogic extends Logic
 		self.SeenSendAge = 0
 		self.SeenSendWait = 2.1
 		self.SeenSendKey = keys[1]
-		self.SeenSendCount[keys[1]] = (self.SeenSendCount[keys[1]] or 0) + 1
+		local entry={key=keys[1],id=self.LatestRequestId,owner={active=true}}
+		self._T.seenRequests[entry.key]=entry
+		_UIRequestWaitLogic:Track(entry.owner,"TutorialIntroCard",entry.id,{
+			visual=function()entry.quiet=true;self:ObserveSeen(entry)end,
+			expired=function()entry.quiet=true;entry.expired=true;entry.retryIn=nil;self:ObserveSeen(entry)end})
+		self:SendSeenEntry(entry)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendSeenEntry(table entry)
+		-- Only initial submission or a confirmed transient admission rejection can send this frozen ID.
+		if entry.finished or entry.expired or self._T.seenRequests[entry.key]~=entry then return end
+		local player=_UserService.LocalPlayer
+		local bridge=isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge==nil then return end
+		self.SeenSendCount[entry.key]=(self.SeenSendCount[entry.key] or 0)+1
 		bridge:InvalidateSnapshotCache("TutorialIntroCard")
-		_GameRequestBridgeTutorialLogic:RequestMarkIntroCardSeen(bridge, keys[1], self.LatestRequestId)
+		_GameRequestBridgeTutorialLogic:RequestMarkIntroCardSeen(bridge,entry.key,entry.id)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveSeen(table entry)
+		-- Subscribe once to outcome metadata; no account reload or repeat seen mutation is required.
+		if entry.finished or entry.queryId~=nil then return end
+		_UIRequestWaitLogic:DeferRead(entry.owner,{current=function()return self._T.seenRequests[entry.key]==entry and not entry.finished end,
+			read=function()
+				local player=_UserService.LocalPlayer
+				local bridge=isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+				if bridge==nil then return end
+				entry.queryId="intro-proof:" .. _UtilLogic:NewGuid()
+				_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge,"TutorialIntroCard",entry.id,entry.queryId)
+			end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishSeen(table entry, boolean success)
+		-- Finish only the exact intent; an unsuccessful acknowledgement never reopens the local film.
+		if entry.finished then return end
+		entry.finished=true;entry.retryIn=nil
+		_UIRequestWaitLogic:Resolve(entry.owner,entry.id)
+		_UIRequestWaitLogic:Close(entry.owner)
+		if success and self.UnconfirmedSeen~=nil then self.UnconfirmedSeen[entry.key]=nil end
+		if self.LatestRequestId==entry.id then self.LatestRequestId="" end
+		self:SendNextSeen()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SeenProof(string requestId, string operation, string queryId, boolean known, boolean success)
+		-- Match write proof or subscribed whole-request metadata; unrelated tutorial writes are ignored.
+		if not known or (operation~="TutorialIntroCard" and operation~="RequestMarkIntroCardSeen") then return end
+		for _,entry in pairs(self._T.seenRequests or {}) do
+			if entry.id==requestId and (operation=="RequestMarkIntroCardSeen" or entry.queryId==queryId) then
+				self:FinishSeen(entry,success);return
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean SeenResponse(table envelope)
+		-- Missing replies are uncertain, not proof that the server dropped this write.
+		if envelope==nil then return false end
+		for _,entry in pairs(self._T.seenRequests or {}) do
+			if entry.id==envelope.clientActionId and not entry.finished then
+				if envelope.ok then self:FinishSeen(entry,true);return true end
+				local code=envelope.code or ""
+				local rejected=code=="RATE_LIMITED" or code=="ACCOUNT_BUSY" or code=="LOAD_NOT_READY" or code=="REQUEST_QUEUE_FULL"
+				if rejected and (self.SeenSendCount[entry.key] or 0)<3 and not entry.expired and _UIRequestWaitLogic:Enabled() then
+					entry.retryIn=2
+				elseif rejected or not _AutoRequestRecoveryLogic:Uncertain(code) then
+					self:FinishSeen(entry,false)
+				else entry.quiet=true;self:ObserveSeen(entry) end
+				return false
+			end
+		end
+		return false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -291,20 +362,25 @@ script FeatureIntroCardLogic extends Logic
 		local seen = tutorialState ~= nil and tutorialState.seenCards or nil
 		if type(seen) ~= "table" or self.UnconfirmedSeen == nil then return end
 		for cardKey, value in pairs(seen) do
-			if value == true then self.UnconfirmedSeen[cardKey] = nil end
+			if value == true then
+				self.UnconfirmedSeen[cardKey] = nil
+				local entry=(self._T.seenRequests or {})[cardKey]
+				if entry~=nil then self:FinishSeen(entry,true) end
+			end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Paces and retries unconfirmed seen saves. A save with no reply for 8s was dropped by the request queue.
+		-- Pace optional marks without blocking gameplay or replaying an uncertain predecessor.
 		if self.UnconfirmedSeen == nil then return end
-		if (self.SeenSendWait or 0) > 0 then self.SeenSendWait = math.max(0, self.SeenSendWait - delta) end
-		if self.LatestRequestId ~= "" then
-			self.SeenSendAge = (self.SeenSendAge or 0) + delta
-			if self.SeenSendAge < 8 then return end
-			log_warning("DE-INTRO SAVE_NO_REPLY request=" .. self.LatestRequestId)
-			self.LatestRequestId = ""
+		if (self.SeenSendWait or 0) > 0 then self.SeenSendWait = math.max(0, self.SeenSendWait - math.max(0,delta)) end
+		for _,entry in pairs(self._T.seenRequests or {}) do
+			if entry.retryIn~=nil and not entry.finished then
+				entry.retryIn=math.max(0,entry.retryIn-math.max(0,delta))
+				if entry.retryIn==0 and _UIRequestWaitLogic:Enabled() then entry.retryIn=nil;self:SendSeenEntry(entry) end
+			end
+			if entry.quiet then self:ObserveSeen(entry) end
 		end
 		self:SendNextSeen()
 	end
@@ -330,11 +406,7 @@ script FeatureIntroCardLogic extends Logic
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil then return end
 		if event.Action == "TutorialIntroCard" then
-			if envelope.clientActionId ~= self.LatestRequestId then return end
-			self.LatestRequestId = ""
-			-- A refused save stays unconfirmed and is sent again after the pacing gap.
-			if not envelope.ok then log_warning("DE-INTRO SAVE_FAILED code=" .. tostring(envelope.code)) return end
-			if self.UnconfirmedSeen ~= nil and self.SeenSendKey ~= "" then self.UnconfirmedSeen[self.SeenSendKey] = nil end
+			if not self:SeenResponse(envelope) then return end
 		elseif envelope.ok ~= true then
 			return
 		end
@@ -345,6 +417,29 @@ script FeatureIntroCardLogic extends Logic
 			self:ConfirmSeen(type(payload.tutorialState) == "table" and payload.tutorialState or nil)
 		end
 		if event.Action == "TutorialIntroCard" then self:SendNextSeen() end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnSeenObserved(PersistenceObservedResultEvent event)
+		-- Whole-request completion metadata belongs to the original intro-card acknowledgement.
+		self:SeenProof(event.RequestId,event.Operation,event.QueryId,event.Known,event.Ok)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnSeenWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		-- The one Resources write can confirm this monotonic non-economic seen marker.
+		self:SeenProof(event.RequestId,event.RequestOperation,"",true,true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- End the native client lifetime without writing or changing any saved seen flag.
+		for _,entry in pairs(self._T.seenRequests or {}) do _UIRequestWaitLogic:Close(entry.owner) end
+		self._T.seenRequests={}
+		self.LatestRequestId="";self.SeenSendKey="";self.SeenSendAge=0;self.SeenSendWait=0
+		self.UnconfirmedSeen={};self.SeenSendCount={};self.SnapshotReady=false;self.OpenCardKey=""
 	end
 
 	@ExecSpace("ClientOnly")
