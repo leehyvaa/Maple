@@ -26,6 +26,7 @@ class AncillaryClientWaitTests(unittest.TestCase):
                             ('NotificationBadgeLogic', 'OnBadgeRequestResult'),
                             ('PowerChangeFeedbackLogic', 'OnRequestResult')):
             load_authored_handler(cls.h, name, event)
+        cls.actual_power_presenter = cls.lua.globals()._PowerChangeFeedbackLogic.PresentDelta
 
     def setUp(self):
         self.lua.execute('''
@@ -77,7 +78,9 @@ class AncillaryClientWaitTests(unittest.TestCase):
           specs:OnEquipmentSpecsResult({Topic='REQUEST_RESULT',Action='GetEquipmentSpecs',PayloadJson={clientActionId=id,ok=true,payloadJson={specs={armor={slot='ARMOR',bonuses={hp=1}}}}}})
           waiters:Advance(100);specs:Prefetch('armor');specs:OnUpdate(100)
           assert(#calls==1 and specs:Get('armor').slot=='ARMOR')
-          specs:Prefetch('sword');specs:OnUpdate(.05);enabled=false;waiters:Advance(10);waiters:Advance(100)
+          specs:Prefetch('sword');specs:OnUpdate(.05);enabled=false
+          waiters:Advance(2);assert(specs.WaitOwners[calls[2].id].nonblocking)
+          waiters:Advance(8);waiters:Advance(100)
           assert(#calls==2 and specs.PendingIds.sword==nil)
           enabled=true;specs:Prefetch('bow');specs:OnUpdate(.05);waiters:Advance(10)
           specs:OnEndPlay();waiters:Advance(100);specs:OnUpdate(100)
@@ -193,6 +196,115 @@ class AncillaryClientWaitTests(unittest.TestCase):
           audio:OnUpdate(.35);callbacks[2]();assert(#calls==1)
           enabled=false;waiters:Advance(100);assert(#calls==1 and audio.SaveState=='UNCONFIRMED')
           audio:OnEndPlay();waiters:Advance(100);assert(#calls==1)
+        ''')
+
+    def test_equipment_payload_decode_exception_clears_exact_pending_without_hover_retry(self):
+        self.lua.execute('''
+          specs:Prefetch('sword');specs:OnUpdate(.05);local id=calls[1].id
+          _UIPresentationEventBusLogic.DecodeObject=function()error('SPEC_DECODE_EXCEPTION')end
+          local ok=pcall(function()
+            specs:OnEquipmentSpecsResult({Topic='REQUEST_RESULT',Action='GetEquipmentSpecs',
+              PayloadJson={clientActionId=id,ok=true,payloadJson={}}})
+          end)
+          assert(ok,'projection decode exception escaped')
+          waiters:Advance(100);specs:OnUpdate(100)
+          assert(specs.PendingIds.sword==nil and next(specs.RequestBatches)==nil)
+          assert(specs:Get('sword')==nil and #calls==1 and specs.FailureCounts.sword==1)
+          assert(next(waiters.PendingReads)==nil,'data error must not trigger an automatic retry')
+          specs:Prefetch('armor');specs:OnUpdate(.05)
+          _UIPresentationEventBusLogic.DecodeObject=function()return 27 end
+          specs:OnEquipmentSpecsResult({Topic='REQUEST_RESULT',Action='GetEquipmentSpecs',
+            PayloadJson={clientActionId=calls[2].id,ok=true,payloadJson={}}})
+          waiters:Advance(100);specs:OnUpdate(100)
+          assert(specs.PendingIds.armor==nil and specs:Get('armor')==nil and #calls==2)
+          assert(next(waiters.PendingReads)==nil)
+        ''')
+
+    def test_badge_off_deadlines_and_consumer_exception_preserve_last_known_counts(self):
+        self.lua.execute('''
+          enabled=false
+          badges:RequestRefresh('LOAD');local first=calls[1].id
+          waiters:Advance(2);assert(badges.SummaryWaitOwner.nonblocking)
+          waiters:Advance(8);waiters:Advance(100)
+          assert(badges.LatestSummaryRequestId=='' and #calls==1)
+          badges:OnBadgeRequestResult({Topic='REQUEST_RESULT',Action='NotificationBadgeSummary',
+            PayloadJson={clientActionId=first,ok=true,payloadJson={mailRevision=99,MAIL_UNCLAIMED=0}}})
+          assert(badges.SourceCounts.MAIL_UNCLAIMED.SERVER_SUMMARY==7)
+          badges:RequestRefresh('REAL_NAVIGATION');local id=calls[2].id
+          -- Execute actual SetSourceCount -> CountFor -> RenderAll; only native Enable assignment fails.
+          badges.ParentBindings={SAMPLE={root=setmetatable({},{__newindex=function()error('BADGE_RENDER_EXCEPTION')end})}}
+          local ok=pcall(function()
+            badges:OnBadgeRequestResult({Topic='REQUEST_RESULT',Action='NotificationBadgeSummary',
+              PayloadJson={clientActionId=id,ok=true,payloadJson={SAMPLE=1}}})
+          end)
+          assert(ok,'badge consumer exception escaped')
+          waiters:Advance(100)
+          assert(badges.LatestSummaryRequestId=='' and #calls==2)
+          assert(badges.SourceCounts.MAIL_UNCLAIMED.SERVER_SUMMARY==7)
+          badges:OnEndPlay();assert(next(waiters.PendingReads)==nil)
+        ''')
+
+    def test_actual_power_consumer_exception_consumes_only_original_cosmetic_capture(self):
+        self.lua.globals()._PowerChangeFeedbackLogic.PresentDelta = self.actual_power_presenter
+        self.lua.execute('''
+          enabled=false
+          _PowerChangeFeedbackSupportLogic.CollectReasonKeys=function()return {'test'}end
+          _ToastPresenterLogic.ShowLocalized=function()error('POWER_TOAST_EXCEPTION')end
+          local id=power:CaptureMutation({},'TEST','','test-');power:RequestFreshSnapshot(id)
+          waiters:Advance(2);assert(power._T.waitOwner.nonblocking)
+          local ok=pcall(function()
+            power:OnRequestResult({Topic='REQUEST_RESULT',Action='Load',
+              PayloadJson={clientActionId=calls[1].id,ok=true,payloadJson={}}})
+          end)
+          assert(ok,'actual power toast exception escaped')
+          assert(power.Pending==nil and #calls==1)
+          waiters:Advance(100);assert(#calls==1 and next(waiters.PendingReads)==nil)
+          power:OnEndPlay();assert(power._T.waitOwner==nil)
+        ''')
+
+    def test_audio_and_display_off_keep_two_second_feedback_and_exact_late_proof(self):
+        self.lua.execute('''
+          enabled=false
+          _ToastPresenterLogic.ShowLocalized=function()error('SETTINGS_TOAST_EXCEPTION')end
+          for _,settings in ipairs({audio,display})do settings:ScheduleSave();settings:OnUpdate(.35)end
+          local audioId,displayId=audio.PendingSaveRequestId,display.PendingSaveRequestId
+          waiters:Advance(2)
+          assert(audio.SaveState=='UNCONFIRMED' and display.SaveState=='UNCONFIRMED')
+          waiters:Advance(8);waiters:Advance(100)
+          assert(#calls==2 and next(waiters.PendingReads)==nil)
+          assert(audio.PendingSaveRequestId==audioId and display.PendingSaveRequestId==displayId)
+          assert(waiters.Entries[audioId]==nil and waiters.Entries[displayId]==nil)
+          audio:OnSettingsWriteConfirmed({RequestId=audioId,RequestOperation='RequestSetAudioSettings',StorageOperation='AUDIO_SETTINGS'})
+          display:OnSettingsWriteConfirmed({RequestId=displayId,RequestOperation='RequestSetDisplaySettings',StorageOperation='DISPLAY_SETTINGS'})
+          assert(audio.SaveState=='SAVED' and display.SaveState=='SAVED')
+          assert(audio.PendingMasterVolume==.5 and display.PendingReducedMotion==true and #calls==2)
+          audio:OnEndPlay();display:OnEndPlay()
+          assert(audio._T.waitOwner==nil and display._T.waitOwner==nil)
+        ''')
+
+    def test_settings_native_callback_transport_exception_keeps_original_intent_without_replay(self):
+        self.lua.execute('''
+          enabled=false
+          local callbacks={}
+          _TimerService.SetTimerOnce=function(_,fn)table.insert(callbacks,fn);return #callbacks end
+          _TimerService.ClearTimer=function()error('CLEAR_TIMER_EXCEPTION')end
+          _GameRequestBridgeAudioLogic.RequestSetAudioSettings=function(_,owner,m,b,s,id)
+            table.insert(calls,{operation='SetAudioSettings',id=id});error('SEND_EXCEPTION')
+          end
+          _GameRequestBridgeDisplayLogic.RequestSetDisplaySettings=function(_,owner,reduced,id)
+            table.insert(calls,{operation='SetDisplaySettings',id=id});error('SEND_EXCEPTION')
+          end
+          for _,settings in ipairs({audio,display})do
+            settings:ScheduleSave();local callback=callbacks[#callbacks]
+            assert(pcall(callback),'settings native callback escaped after recording original request')
+            local id=settings.PendingSaveRequestId;assert(id~='')
+            callback();settings:OnUpdate(1)
+            waiters:Advance(2);assert(settings.SaveState=='UNCONFIRMED')
+            waiters:Advance(8);assert(settings.PendingSaveRequestId==id)
+            settings:OnEndPlay();callback()
+          end
+          waiters:Advance(100)
+          assert(#calls==2 and next(waiters.PendingReads)==nil)
         ''')
 
 

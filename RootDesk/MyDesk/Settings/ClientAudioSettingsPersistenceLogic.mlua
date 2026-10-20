@@ -124,7 +124,11 @@ script ClientAudioSettingsPersistenceLogic extends Logic
 		if bridge == nil then return end
 		self.PendingSaveRequestId = "audio-settings-" .. _UtilLogic:NewGuid()
 		self:TrackSettingsSave(self.PendingSaveRequestId)
-		_GameRequestBridgeAudioLogic:RequestSetAudioSettings(bridge, self.PendingMasterVolume, self.PendingBGMVolume, self.PendingSFXVolume, self.PendingSaveRequestId)
+		local sent = pcall(function()
+			_GameRequestBridgeAudioLogic:RequestSetAudioSettings(bridge, self.PendingMasterVolume, self.PendingBGMVolume, self.PendingSFXVolume, self.PendingSaveRequestId)
+		end)
+		-- A transport exception is not proof of rejection; the existing deadline keeps this exact intent.
+		if not sent then log_warning("DE-AUDIO SETTINGS_SEND_UNCONFIRMED") end
 	end
 
 	@ExecSpace("ClientOnly")

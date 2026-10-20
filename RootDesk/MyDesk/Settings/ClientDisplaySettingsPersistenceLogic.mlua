@@ -122,7 +122,11 @@ script ClientDisplaySettingsPersistenceLogic extends Logic
 		if bridge == nil then return end
 		self.PendingSaveRequestId = "display-settings-" .. _UtilLogic:NewGuid()
 		self:TrackSettingsSave(self.PendingSaveRequestId)
-		_GameRequestBridgeDisplayLogic:RequestSetDisplaySettings(bridge, self.PendingReducedMotion, self.PendingSaveRequestId)
+		local sent = pcall(function()
+			_GameRequestBridgeDisplayLogic:RequestSetDisplaySettings(bridge, self.PendingReducedMotion, self.PendingSaveRequestId)
+		end)
+		-- A transport exception is not proof of rejection; the existing deadline keeps this exact intent.
+		if not sent then log_warning("DE-DISPLAY SETTINGS_SEND_UNCONFIRMED") end
 	end
 
 	@ExecSpace("ClientOnly")

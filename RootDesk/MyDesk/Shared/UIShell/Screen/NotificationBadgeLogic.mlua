@@ -209,15 +209,19 @@ script NotificationBadgeLogic extends Logic
 			if self.SummaryWaitOwner ~= nil then _UIRequestWaitLogic:Resolve(self.SummaryWaitOwner, self.LatestSummaryRequestId) end
 			self.LatestSummaryRequestId = ""
 			if not envelope.ok then log_warning("DE-UI BADGE_SUMMARY_FAILED code=" .. tostring(envelope.code)) return end
-			local counts = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
-			if counts == nil then return end
-			for badgeKey, count in pairs(counts) do
-				if badgeKey ~= "MAIL_UNCLAIMED" and badgeKey ~= "MARKET_ACTIVITY" and self.Definitions[badgeKey] ~= nil then
-					self:SetSourceCount("SERVER_SUMMARY", badgeKey, math.floor(tonumber(count) or 0))
+			-- Request ownership is already released; one display consumer cannot abort the event boundary.
+			local applied = pcall(function()
+				local counts = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+				if type(counts) ~= "table" then return end
+				for badgeKey, count in pairs(counts) do
+					if badgeKey ~= "MAIL_UNCLAIMED" and badgeKey ~= "MARKET_ACTIVITY" and self.Definitions[badgeKey] ~= nil then
+						self:SetSourceCount("SERVER_SUMMARY", badgeKey, math.floor(tonumber(count) or 0))
+					end
 				end
-			end
-			self:ApplyMailCount(math.floor(tonumber(counts.mailRevision) or 0), math.floor(tonumber(counts.MAIL_UNCLAIMED) or 0))
-			self:ApplyMarketCount(math.floor(tonumber(counts.marketRevision) or 0), math.floor(tonumber(counts.MARKET_ACTIVITY) or 0))
+				self:ApplyMailCount(math.floor(tonumber(counts.mailRevision) or 0), math.floor(tonumber(counts.MAIL_UNCLAIMED) or 0))
+				self:ApplyMarketCount(math.floor(tonumber(counts.marketRevision) or 0), math.floor(tonumber(counts.MARKET_ACTIVITY) or 0))
+			end)
+			if not applied then log_warning("DE-UI BADGE_SUMMARY_PRESENTATION_FAILED") return end
 			if not Environment:IsPublishedPlay() then log("DE-UI BADGE_SUMMARY_OK request=" .. tostring(envelope.clientActionId)) end
 			return
 		end

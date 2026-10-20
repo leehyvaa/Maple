@@ -116,8 +116,12 @@ script EquipmentSpecPresenterLogic extends Logic
 		if waitOwner ~= nil then _UIRequestWaitLogic:Resolve(waitOwner, requestId) end
 		self.WaitOwners[requestId] = nil
 		self.RequestBatches[requestId] = nil
-		local payload = envelope.ok == true and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action) or nil
-		local specs = payload ~= nil and type(payload.specs) == "table" and payload.specs or nil
+		-- This response already owns the batch. A decoder failure must still release every pending template.
+		local decoded, payload = pcall(function()
+			return envelope.ok == true and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action) or nil
+		end)
+		if not decoded then payload = nil log_warning("DE-REWARD EQUIPMENT_SPEC_DECODE_FAILED") end
+		local specs = type(payload) == "table" and type(payload.specs) == "table" and payload.specs or nil
 		local stored = 0
 		for _, id in ipairs(batch) do
 			local pending = self.PendingIds[id]

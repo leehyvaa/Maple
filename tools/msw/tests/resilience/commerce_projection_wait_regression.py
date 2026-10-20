@@ -85,5 +85,61 @@ class CommerceProjectionWaitTests(unittest.TestCase):
           assert(#calls==1 and view._T.snapshotRefresh==nil)
         ''')
 
+    def test_cancel_consumer_exception_cannot_strand_expired_or_completed_projection(self):
+        self.lua.execute('''
+          enabled=false
+          bridge.CancelLoadRetry=function()error('CANCEL_CONSUMER_EXCEPTION')end
+          view:NotifyPolicyChanged()
+          waiters:Advance(2);assert(view._T.snapshotRefresh.owner.nonblocking)
+          waiters:Advance(8)
+          assert(view._T.snapshotRefresh==nil,'cancel exception stranded hard-expired owner')
+          view:RefreshAfterMonthlyDaily();local id=calls[2]
+          assert(pcall(function()reply(id,true)end),'cancel exception escaped a confirmed read')
+          assert(view._T.snapshotRefresh==nil)
+          view:NotifyPolicyChanged()
+          assert(pcall(function()view:OnEndPlay()end),'cancel exception escaped teardown')
+          waiters:Advance(100);assert(view._T.snapshotRefresh==nil and #calls==3)
+          reply(id,true);assert(#calls==3 and next(waiters.PendingReads)==nil)
+        ''')
+
+    def test_off_before_notification_keeps_projection_nonblocking_without_optional_reads(self):
+        self.lua.execute('''
+          enabled=false
+          for _,notify in ipairs({'NotifyPolicyChanged','RefreshAfterMonthlyDaily'})do
+            view[notify](view);local state=view._T.snapshotRefresh
+            waiters:Advance(2);assert(state.owner.nonblocking)
+            waiters:Advance(8);assert(view._T.snapshotRefresh==nil)
+          end
+          waiters:Advance(100)
+          assert(#calls==2 and next(waiters.PendingReads)==nil)
+        ''')
+
+    def test_notification_consumer_exception_does_not_skip_independent_policy_event(self):
+        self.lua.execute('''
+          local attempted={}
+          _UIPresentationEventBusLogic.Publish=function(_,topic,action)
+            table.insert(attempted,action);error('COMMERCE_CONSUMER_EXCEPTION')
+          end
+          assert(pcall(function()view:NotifyPolicyChanged()end),'notification consumer escaped')
+          assert(attempted[1]=='SHOP_CHANGED' and attempted[2]=='POLICY_CHANGED')
+          enabled=false;waiters:Advance(10);assert(view._T.snapshotRefresh==nil and #calls==1)
+          assert(pcall(function()view:RefreshAfterMonthlyDaily()end))
+          assert(attempted[3]=='SHOP_CHANGED')
+          view:OnEndPlay();waiters:Advance(100);assert(#calls==2)
+        ''')
+
+    def test_transport_and_decode_exceptions_release_owner_without_paid_replay(self):
+        self.lua.execute('''
+          enabled=false
+          bridge.RequestLoadCached=function(_,id,fresh)table.insert(calls,id);error('TRANSPORT_EXCEPTION')end
+          assert(pcall(function()view:NotifyPolicyChanged()end),'projection transport escaped')
+          local id=calls[1]
+          _UIPresentationEventBusLogic.DecodePresentationEnvelope=function()error('ENVELOPE_EXCEPTION')end
+          assert(pcall(function()reply(id,true)end),'projection decode escaped')
+          waiters:Advance(2);assert(view._T.snapshotRefresh.owner.nonblocking)
+          waiters:Advance(8);waiters:Advance(100)
+          assert(view._T.snapshotRefresh==nil and #calls==1 and next(waiters.PendingReads)==nil)
+        ''')
+
 
 if __name__=='__main__':unittest.main()

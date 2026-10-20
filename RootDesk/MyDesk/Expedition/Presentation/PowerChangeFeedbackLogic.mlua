@@ -204,7 +204,12 @@ script PowerChangeFeedbackLogic extends Logic
 			if not self:HandleFreshLoad(originId, envelope.ok == true, snapshot) then
 				return
 			end
-			self:PresentDelta(originId, snapshot)
+			local presented = pcall(function() self:PresentDelta(originId, snapshot) end)
+			if not presented then
+				-- Discard only this cosmetic generation; no economic operation is replayed or undone.
+				self:ClearCurrentPending(originId, "PRESENTATION_FAILED")
+				log_warning("DE-POWER PRESENTATION_FAILED")
+			end
 			return
 		end
 		if self.Pending == nil or actionId == "" then
