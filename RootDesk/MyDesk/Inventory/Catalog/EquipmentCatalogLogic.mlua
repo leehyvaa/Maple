@@ -210,6 +210,16 @@ script EquipmentCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table GetOwned(string templateId)
+		-- Existing ownership may read an exact released definition; BuildInventoryItem and new grants keep Get.
+		if not self:EnsureLoaded() then return nil end
+		local canonical=_ReleasedOwnedCatalogLogic:Canonical("EQUIPMENT",templateId or "")
+		local current=self:Get(canonical~="" and canonical or templateId)
+		if current~=nil then return current end
+		return _ReleasedOwnedCatalogLogic:Get("EQUIPMENT",templateId or "")
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean ValidateCatalog()
 		-- Validates catalog before dependent work continues.
 		if not self:EnsureLoaded() or self.Templates == nil or self.TemplateOrder == nil

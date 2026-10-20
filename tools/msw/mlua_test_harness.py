@@ -503,7 +503,7 @@ def create_harness():
         })
     def catalog_table(_, name):
         # Native deployment companions are read from real authored CSV only, never a success stub.
-        if name not in catalog_tables and (name == 'CatalogReleaseIndexData' or str(name).startswith('RLS_')):
+        if name not in catalog_tables and (name in ('CatalogReleaseIndexData', 'ReleasedOwnedDefinitionData') or str(name).startswith('RLS_')):
             path = ROOT / 'RootDesk/MyDesk/Data/Catalogs' / (name + '.csv')
             if path.is_file():
                 with path.open(encoding='utf-8-sig', newline='') as stream:
@@ -517,6 +517,8 @@ def create_harness():
     if source_inventory.matches('CatalogReleasedSnapshotRepositoryLogic'):
         load_class('CatalogReleasedSnapshotRepositoryLogic')
         load_class('CatalogResiliencePortLogic')
+        if source_inventory.matches('ReleasedOwnedCatalogLogic'):
+            load_class('ReleasedOwnedCatalogLogic')
         load_class('PersistenceCompositionLogic', {'InstallCatalogResiliencePorts'})
         lua.execute('_PersistenceCompositionLogic:InstallCatalogResiliencePorts()')
     load_class('GameDataRepositoryLogic')
@@ -599,11 +601,16 @@ def create_harness():
     load_class('PersistenceHooksLogic')
     if source_inventory.matches('PersistenceResiliencePortLogic'):
         load_class('PersistenceResiliencePortLogic')
+        if source_inventory.matches('ReleasedOwnedWritePolicyLogic'):
+            load_class('ReleasedOwnedWritePolicyLogic')
+            load_class('ReleasedOwnedReadRecoveryLogic')
+            load_class('PersistenceCompositionLogic', {'InstallResilienceRecoveryPorts'})
+            lua.execute('_PersistenceCompositionLogic:InstallResilienceRecoveryPorts()')
     # New memory-only contracts are real authored dependencies; old exported releases lack them.
     if source_inventory.matches('ResiliencePolicyLogic'):
         for name in ('LiveOpsCatalogLogic', 'OperationalFlagLogic', 'ResiliencePolicyLogic'):
             load_class(name)
-    for name in ('ResilienceRequestDomainPolicyLogic', 'AccountAvailabilityPresentationLogic', 'LegacyTerminalReferenceStorageLogic', 'LegacyTerminalMigrationLogic',
+    for name in ('UIRequestWaitLogic', 'ManualRequestRecoveryLogic', 'FacilityRequestRecoveryLogic', 'HeadquartersLeagueRequestLogic', 'ResilienceRequestDomainPolicyLogic', 'AccountAvailabilityPresentationLogic', 'LegacyTerminalReferenceStorageLogic', 'LegacyTerminalMigrationLogic',
                  'PersistenceRecoverySupportLogic', 'PersistenceWritePipelineLogic'):
         if source_inventory.matches(name):
             load_class(name)

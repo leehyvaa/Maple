@@ -56,13 +56,13 @@ script SkillProjectionDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table LookupSlotSkill(string skillId)
-		return _SkillDefinitionCatalogLogic:GetSkill(skillId)
+		return _SkillDefinitionCatalogLogic:GetOwnedSkill(skillId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetFragmentYield(string skillId)
 		-- Compatibility method name; rewards are now mastery stones, never skill fragments.
-		local skill = _SkillDefinitionCatalogLogic:GetSkill(skillId)
+		local skill = _SkillDefinitionCatalogLogic:GetOwnedSkill(skillId)
 		if skill == nil then
 			return { id = "", amount = 0 }
 		end
@@ -163,7 +163,7 @@ script SkillProjectionDomainLogic extends Logic
 		local uniqueSkillOptions = {}
 		local uniqueSkillIds = _SkillDefinitionCatalogLogic:GetUniqueSkillIds()
 		for _, skillId in ipairs(uniqueSkillIds) do
-			local skill = _SkillDefinitionCatalogLogic:GetUniqueSkill(skillId)
+			local skill = _SkillDefinitionCatalogLogic:GetOwnedUniqueSkill(skillId)
 			table.insert(uniqueSkillOptions, { skillId = skillId, grade = skill.generation_grade,
 				kind = "UNIQUE", targetSelector = "SELF", cooldownSec = 0,
 				sourceFamily = skill.family or "", sourceKind = skill.sourceKind or "",

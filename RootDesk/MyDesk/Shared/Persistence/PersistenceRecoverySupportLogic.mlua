@@ -113,11 +113,13 @@ script PersistenceRecoverySupportLogic extends Logic
 		local audio = _ResiliencePolicyLogic:IsEnabled("RESILIENCE_REPAIR_AUDIO_V1_ENABLED")
 		local display = _ResiliencePolicyLogic:IsEnabled("RESILIENCE_REPAIR_DISPLAY_V1_ENABLED")
 		local legacy = _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LEGACY_TERMINAL_MIGRATION_ENABLED")
-		local signature = tostring(audio) .. ":" .. tostring(display) .. ":" .. tostring(legacy)
+		local owned = _ResiliencePolicyLogic:IsEnabled("RESILIENCE_OWNED_CATALOG_RECOVERY_ENABLED")
+		local signature = tostring(audio) .. ":" .. tostring(display) .. ":" .. tostring(legacy) .. ":" .. tostring(owned)
 		local eligible = false
-		for _,key in ipairs({"Resources","ActiveRun","PendingJobs"}) do
+		for _,key in ipairs({"Resources","ActiveRun","PendingJobs","Characters","Squads"}) do
 			local reason=(manager._T.loadIsolatedDomains or {})[key]
-			if reason~=nil and ((key=="Resources" and (audio or display)) or (key~="Resources" and legacy)) then
+			if reason~=nil and ((key=="Resources" and (audio or display)) or ((key=="ActiveRun" or key=="PendingJobs") and legacy)
+				or ((key=="Characters" or key=="Squads") and owned)) then
 				local target=context.owner:GetComponent(_PersistenceDomainRegistryLogic:GetDescriptor(key).componentType)
 				if target~=nil then
 					eligible=true
@@ -141,6 +143,12 @@ script PersistenceRecoverySupportLogic extends Logic
 			probe.nextCheckAt=_UtilLogic.ElapsedSeconds+10; return
 		end
 		context.memory.scopedRepairProbe = nil
+		local recovered,readResult=pcall(function()return _PersistenceResiliencePortLogic:TryRecoverOwnedRead(context.owner)end)
+		if recovered and type(readResult)=="table" and readResult.ok then
+			-- Rebuild the signature on the next memory observation; this path never submits a repair write.
+			context.memory.scopedRepairAttempt=nil
+			return
+		end
 		local planned, built = pcall(function() return _PersistenceResiliencePortLogic:BuildScopedRepair(context.owner) end)
 		context.memory.scopedRepairAttempt = probe.signature
 		if planned and type(built)=="table" and not built.ok and type(built.retryAfterSeconds)=="number" then

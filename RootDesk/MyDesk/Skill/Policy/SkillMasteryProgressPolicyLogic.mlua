@@ -35,6 +35,10 @@ script SkillMasteryProgressPolicyLogic extends Logic
 		-- cross several levels in a single call. Experience past the ceiling is reported as
 		-- `wasted` instead of being banked, because there is no level left to spend it on.
 		local maximum = math.max(1, _SkillGrowthRuleCatalogLogic:GetMasteryMaxLevel())
+		if level>maximum and level<=_ReleasedOwnedCatalogLogic:ReadLimit("masteryLevels",maximum) then
+			-- Current content cannot grow a retained upper tier, and a normal settlement cannot lower it either.
+			return {level=level,exp=exp,levelsGained=0,wasted=math.max(0,expAmount)}
+		end
 		local currentLevel = math.max(1, math.min(maximum, math.floor(level or 1)))
 		local currentExp = math.max(0, math.floor(exp or 0))
 		local remaining = math.max(0, math.floor(expAmount or 0))

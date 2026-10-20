@@ -2296,4 +2296,10 @@ develop에서 남긴 검증 기록(병합 작업에서 Maker 재실행하지 않
 
 미확정 계정 쓰기는 최초 문자열·실제 이전 값/부재 증거·참여 영역·요청 ID를 메모리에 동결한다. 전경의 반복 확인 대기를 제거하고 10→30→60→300초 간격으로 한 번씩 확인한다. timeout/exception 후의 이전 값 조회만으로 미저장을 확정하거나 쓰기를 취소하지 않는다. 개인 저장 확정은 `PersistenceWriteConfirmedEvent`, 그 뒤 공유 시장/연맹 정산 확정은 `PersistenceBusinessConfirmedEvent`로 구분한다. 연맹 공유 CAS 오류는 이미 확정한 기부 차감의 환불 근거가 아니며, 기존 DEBITED/GRANTED 영수증과 공유 지문으로 재진입한다. 새 계정·이관 bootstrap도 최초 payload를 다시 계산하지 않고 동일한 원문으로 자동 확인한 뒤 재로드한다. 현 단계는 호스트 검증이며 전체 배포 게이트·Maker 검증 완료를 뜻하지 않는다.
 
-2026-10-20의 핵심7영역·요청 예외·업무별 roll-forward·클라이언트 대기 복구는 위 문서의 **설계 승인안이며 미구현**이다. 요청 직전 메모리와 저장 완료 원문은 구분해야 한다. 저장 전 예외를 처리할 때 앞선 dirty 진행까지 과거 저장본으로 되돌리지 않으며, native 저장·공유 부작용 이후에는 업무 영수증과 참여 물리 키를 확인한다. 이 설계의 정상 추가DB0·2초 최초 화면 반응·구버전 왕복·18개 플래그 교차 및 단일 배포 조건은 [런북](Operations/Release_Runbook.md)의 미실행 게이트로 관리한다. 설계만으로 현재 코드가 이 계약을 충족한다고 보고하지 않는다.
+2026-10-20의 핵심7영역·요청 예외·업무별 roll-forward·클라이언트 대기 복구는 **격리 브랜치 구현과 호스트 검증 중**이다. 요청 직전 메모리와 저장 완료 원문은 구분한다. 저장 전 예외를 처리할 때 앞선 dirty 진행까지 과거 저장본으로 되돌리지 않으며, native 저장·공유 부작용 이후에는 업무 영수증과 참여 물리 키를 확인한다. 정상 추가DB0·2초 최초 화면 반응·구버전 왕복·21개 플래그 교차 및 단일 배포 조건은 [런북](Operations/Release_Runbook.md)의 전체 게이트로 관리한다. 호스트 통과를 Maker·게시 환경 완료로 확대하지 않는다.
+
+### 출시 보유 정의와 현재 획득 규칙의 분리 (2026-10-20)
+
+`ReleasedOwnedCatalogLogic`은 실제 a23a64a6 catalog parser에서 추출한 `ReleasedOwnedDefinitionData` 466행을 native CSV에서 읽고 지문을 검증한다. `GetOwned`/`GetOwnedSkill`/`GetOwnedUniqueSkill`은 현재 정의를 우선하고, 삭제된 exact released ID·고정 alias만 보충한다. 전투·장착·표시와 저장 검증의 보유분 읽기에 사용하며 신규 획득 pool·아이템 생성은 current API를 유지한다. 알 수 없는 ID는 추정하지 않는다. 읽기 ceiling은 a23에 존재한 값만 보존하고, UoW의 dirty/defer 전 및 최종 저장 수집 경계의 `ReleasedOwnedWritePolicyLogic`이 current 초과 값의 증가·새 보유를 거절한다. 현재 ceiling보다 높은 기존 숙련도는 정상 경험치 정산으로 내려가지 않으며 추가 성장은 멈춘다.
+
+필수 호환 reader는 플래그 OFF에서도 유지한다. `RESILIENCE_OWNED_CATALOG_RECOVERY_ENABLED=false`는 `ReleasedOwnedReadRecoveryLogic`의 새 세션 재해석만 중지한다. ON에서는 저장 완료 원문과 payload·격리 revision·generation을 다시 대조하여 Characters/Squads의 순수 검증이 통과한 범위만 메모리 교체한다. UNKNOWN/쓰기/요청/로딩/종료/관련 dirty 상태는 해제를 막고, Hydrate 예외는 기존 메모리로 복구한다. 다른 dirty와 격리는 유지한다. 정상·복구 모두 새 DB IO와 계정 저장 필드가 없다. 항목별 안전 read view가 존재하더라도 lossless 부분 writer가 입증되지 않은 손상 경제 영역은 계속 쓰기를 막는다.

@@ -487,10 +487,10 @@ script ManualProgressionCargoSupportLogic extends Logic
 		for index, sourceItem in ipairs(items or {}) do
 			local item = _AsyncSnapshotLogic:CopyValue(sourceItem)
 			if item.kind == "EQUIPMENT" then
-				local entry = _EquipmentCatalogLogic:Get(item.templateId or "")
+				local entry = _EquipmentCatalogLogic:GetOwned(item.templateId or "")
 				item.displayName = entry ~= nil and (entry.name or item.templateId) or item.templateId
 			elseif item.kind == "SKILL_STONE" then
-				local skill = _SkillDefinitionCatalogLogic:GetSkill(item.skillId or string.gsub(item.templateId or "", "^skill_stone%.", ""))
+				local skill = _SkillDefinitionCatalogLogic:GetOwnedSkill(item.skillId or string.gsub(item.templateId or "", "^skill_stone%.", ""))
 				item.displayName = skill ~= nil and (skill.name or item.templateId) or item.templateId
 			elseif item.kind == "GATHERING_MATERIAL" or item.kind == "MATERIAL" or item.kind == "CONSUMABLE" then
 				-- Clients resolve the existing templateId. Avoid translated/key copy in durable loot rows.

@@ -275,7 +275,7 @@ class CatalogSetResilienceRegression(unittest.TestCase):
             self.assertEqual(new['name'],entry['snapshotName'])
             self.assertEqual(released['UseService'],1 if old['serveronly'] else 0)
             self.assertEqual(released['UsePublish'],1)
-        self.assertEqual(len(ids),205)
+        self.assertEqual(len(ids),206)
 
     def test_live_runtime_off_cache_is_outside_catalog_cache_reset(self):
         self.h.load_class('LiveOpsCatalogLogic')

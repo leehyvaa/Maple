@@ -259,6 +259,16 @@ script MonsterSkillCatalogLogic extends Logic
 		return _MasterDataValueLogic:CopyValue(self.Rules[(self.LegacyIds or {})[id] or id])
 	end
 
+	method table GetOwned(string id)
+		-- Missing current monster skills may only use an exact released definition for existing ownership.
+		if not self:EnsureLoaded() then return nil end
+		local current=self:Get(id)
+		if current~=nil then return current end
+		if string.sub(id or "",1,14)~="skill_monster_" then return nil end
+		local retained=_ReleasedOwnedCatalogLogic:Get("SLOT",id)
+		return type(retained)=="table" and retained.monsterId~=nil and retained or nil
+	end
+
 	method table GetIds()
 		if not self:EnsureLoaded() then return {} end
 		return _MasterDataValueLogic:CopyValue(self.Order)
@@ -328,14 +338,14 @@ script MonsterSkillCatalogLogic extends Logic
 	end
 
 	method table GetPresentation(string id)
-		local rule = self:Get(id)
+		local rule = self:GetOwned(id)
 		if rule == nil then return nil end
 		return {skillId=rule.id,name=rule.name,sourceKind=rule.kind,casterRuid=rule.casterRuid,hitRuid=rule.hitRuid,
 			projectileRuid="",casterOriginX=0,coreAction="heal",iconRuid=rule.iconRuid,iconImageRuid=rule.iconRuid}
 	end
 
 	method string Describe(string id)
-		local rule = self:Get(id)
+		local rule = self:GetOwned(id)
 		if rule == nil then return "" end
 		local kind = _PresentationCopyCatalogLogic:Text(rule.kind == "PASSIVE" and "skill.kind.passive_short"
 			or rule.skillType == "ULTIMATE" and "skill.grade.ultimate" or "skill.kind.active_short")

@@ -240,7 +240,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 		if spec.bossSkillIds ~= nil and #spec.bossSkillIds > 0 then
 			return self:BuildBossTierLoadout(spec)
 		end
-		local book = _SkillDefinitionCatalogLogic:GetSkill(bookId)
+		local book = _SkillDefinitionCatalogLogic:GetOwnedSkill(bookId)
 		if book == nil or book.monsterId ~= monsterId then
 			log_error("DE-MONSTER-SKILL BOOK_MISSING id=" .. bookId)
 			return nil
@@ -268,7 +268,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 		local snapshot = {modifiers = _MasterDataValueLogic:CopyValue(spec.modifiers or {})}
 		local skills = {}
 		for _, skillId in ipairs(spec.bossSkillIds) do
-			local rule = _SkillDefinitionCatalogLogic:GetSkill(skillId)
+			local rule = _SkillDefinitionCatalogLogic:GetOwnedSkill(skillId)
 			if rule == nil or rule.monsterId ~= (spec.monsterId or "") then
 				log_error("DE-MONSTER-SKILL BOSS_TIER_MISSING id=" .. tostring(skillId))
 				return nil

@@ -926,3 +926,9 @@ Discord 연결 화면의 ui.p2.admin2.connection.collector_tab·discord_tab·dis
 `SoundVolumeData.csv`는 RUID별 `volumePercent`를 저장하며 누락값은 50이다. 50%는 기존 음량 그대로, 51%는 1.02배, 0%는 음소거이며 같은 RUID는 조절값을 공유한다. 기존 cue/track 기준 음량과 개인 master/bgm/sfx는 유지하고 `volumePercent / 50`을 추가로 곱한 뒤 최종 출력을 0~1로 제한한다. `StartSoundSimulator.cmd` 또는 기존 아트 저장 도구 실행 → Maker 사운드 시연 → 음량 조절 → **음량 저장** 순서로 사용한다. 저장 연결 실패 시 도구를 실행한 뒤 **저장 연결**을 누른다. `SoundVolumeData.csv`와 `.userdataset`을 함께 배포하며 기존 `AudioCueData.volumeScale`·`BGMTrackData.volume`은 50% 기준값이다. 저장 전 변경은 시연에만 적용되고 성공 ACK 뒤 현재 게임·다음 실행에 적용된다. 기존 개인 음량이나 계정 DB는 바뀌지 않는다.
 
 2026-10-20 영역 격리 안내: `LocaleCoreExperienceData`/`ContentLocaleKeys`에 `ui.support.domain_unavailable`을 추가했다. 데이터 검증 실패로 해당 기능이 제한될 때 사용하며 자동 재시도나 재확인 버튼을 요구하지 않는다. 가격/보상 테이블 변경과는 별도 배포 단위다.
+
+### 출시 보유 카탈로그 호환성 (2026-10-20)
+
+`ReleasedOwnedDefinitionData.csv/.userdataset`는 현재 밸런스 표가 아니다. `generate_released_owned_catalog.py`가 승인된 a23a64a6의 실제 parser를 실행해 만든 466행 고정 자료(장비82·슬롯스킬228·고유47·진화50·한도1·점수48·숙련도10)이며 임의 셀 편집·현재 CSV로 덮어쓰기를 금지한다. 별도 지문과 sourceRevision 검증 후 기존 보유분의 삭제 ID/축소 한도를 읽는 데만 사용한다. 신규 획득 pool과 아이템 생성은 현재 카탈로그를 사용한다. DataStorage 키·계정 저장 필드는 추가하지 않는다.
+
+`RESILIENCE_OWNED_CATALOG_RECOVERY_ENABLED` 기본 false는 격리된 세션의 메모리 재검증/자동 해제만 제어한다. 필수 a23 reader·원문 보존·현재 증가 제한은 OFF에서도 유지한다. 현재 데이터셋을 편집한 뒤 `generate_catalog_snapshot.cjs --publish`는 로컬 native RLS 사본을 갱신하는 저작 명령이며 라이브 배포가 아니다. 변경한 현재 표와 RLS/manifest/색인의 일치, 기존 보유 데이터의 실제 구버전 왕복 및 current 획득 거절을 각각 검증해야 한다.

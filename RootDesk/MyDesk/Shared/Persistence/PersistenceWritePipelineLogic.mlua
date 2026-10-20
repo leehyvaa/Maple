@@ -107,6 +107,17 @@ script PersistenceWritePipelineLogic extends Logic
 			end
 			values[key] = collected.values[key]
 		end
+		for _,key in ipairs(keys) do
+			if key=="Characters" or key=="Squads" then
+				local old=(context.memory.accountLayout.confirmed or {})[key]
+				local previous=old~=nil and _PersistenceDomainRegistryLogic:DecodePayloads({[key]=old},{key}) or {ok=true,values={}}
+				local nextValue=_PersistenceDomainRegistryLogic:DecodePayloads(values,{key})
+				if not previous.ok or not nextValue.ok or _PersistenceResiliencePortLogic:ValidateOwnedWrite(key,
+					previous.values[key] or "",nextValue.values[key] or "")~="OK" then
+					return {ok=false,code="CURRENT_CATALOG_WRITE_LIMIT"}
+				end
+			end
+		end
 		local report = context.byteReport(values, keys)
 		if report.overLimitKey ~= "" then
 			log_error("DE-PH3 PAYLOAD_LIMIT_EXCEEDED keys=" .. table.concat(report.overLimitKeys, ",")

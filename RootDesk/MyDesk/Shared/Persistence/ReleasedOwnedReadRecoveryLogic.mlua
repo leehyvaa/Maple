@@ -1,0 +1,103 @@
+@Logic
+script ReleasedOwnedReadRecoveryLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table TryRecover(Entity owner)
+		-- Reinterpret a verified original without writing; unknown schemas/IDs and unrelated isolation remain protected.
+		if not isvalid(owner) or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_OWNED_CATALOG_RECOVERY_ENABLED")
+			or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED") then return {ok=false,code="FEATURE_DISABLED"} end
+		local manager=owner:GetComponent("script.PlayerDBManagerComponent")
+		local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if manager==nil or save==nil or not manager.RequestReady or not manager.LoadComplete or not manager.LoadSucceeded
+			or manager.IsLoading or manager.UnsafeSession or save.Closing
+			or save.OperationInProgress or save.WriteInProgress or save._T.pendingWriteRecovery~=nil
+			or next(save._T.pendingWriteRecoveries or {})~=nil then return {ok=false,code="REPAIR_BUSY"} end
+		local layout=save._T.accountLayout
+		if layout==nil or layout.confirmed==nil then return {ok=false,code="ACCOUNT_LAYOUT_NOT_LOADED"} end
+		local prepared=self:CollectCandidates(owner,{manager=manager,save=save,layout=layout})
+		if #prepared==0 then return {ok=false,code="OWNED_SOURCE_NOT_RECOVERABLE"} end
+		if not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_OWNED_CATALOG_RECOVERY_ENABLED")
+			or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED")
+			or not manager.RequestReady or manager.IsLoading or manager.UnsafeSession or save.Closing
+			or save.OperationInProgress or save.WriteInProgress or save._T.pendingWriteRecovery~=nil
+			or next(save._T.pendingWriteRecoveries or {})~=nil then return {ok=false,code="REPAIR_BUSY"} end
+		-- Recheck every captured identity immediately before installation; no method above may authorize stale data.
+		for _,entry in ipairs(prepared) do
+			if entry.target.PayloadJson~=entry.payload or entry.target._T.loadIsolationRevision~=entry.revision
+				or layout.confirmed[entry.key]~=entry.raw or manager._T.loadIsolatedDomains[entry.key]~=entry.reason
+				or save.DomainGenerations[entry.key]~=entry.generation or save.SavedDomainGenerations[entry.key]~=entry.saved then
+				return {ok=false,code="OWNED_SOURCE_CHANGED"}
+			end
+		end
+		local installed=pcall(function()
+			for _,entry in ipairs(prepared) do entry.target:Hydrate(entry.logical) end
+		end)
+		if not installed then
+			for _,entry in ipairs(prepared) do
+				entry.target.PayloadJson=entry.payload
+				entry.target.CachedJson,entry.target.CachedData=entry.cachedJson,entry.cachedData
+				entry.target._T.loadIsolationView=entry.view
+			end
+			return {ok=false,code="OWNED_INSTALL_FAILED"}
+		end
+		local selected,retained={},{}
+		for _,entry in ipairs(prepared) do selected[entry.key]=true end
+		for key,_ in pairs(manager._T.loadIsolatedDomains or {}) do
+			if not selected[key] then
+				for _,dependent in ipairs(_PersistenceDomainRegistryLogic:LoadIsolationBlockedDomains(key)) do retained[dependent]=true end
+			end
+		end
+		for _,entry in ipairs(prepared) do
+			entry.target._T.loadIsolation,entry.target._T.loadIsolationView=nil,nil
+			manager._T.loadIsolatedDomains[entry.key]=nil
+			for _,dependent in ipairs(_PersistenceDomainRegistryLogic:LoadIsolationBlockedDomains(entry.key)) do
+				if not retained[dependent] and save._T.isolatedDomains[dependent]==entry.reason then save._T.isolatedDomains[dependent]=nil end
+			end
+		end
+		pcall(function()_ResilienceReportLogic:Record(owner,{eventType="REPAIRED",ruleId="CATALOG.RETAINED_SESSION_READ",
+			code="OWNED_SOURCE_REINTERPRETED",action="MEMORY_ONLY",evaluatedCount=#prepared,isolatedCount=0})end)
+		pcall(function()_PersistenceResiliencePortLogic:NotifyRecovery(owner,"PROFILE",{})end)
+		return {ok=true,code="OK",recoveredCount=#prepared}
+	end
+	@ExecSpace("ServerOnly")
+	method table CollectCandidates(Entity owner, table context)
+		-- Detached validation uses the confirmed raw and records the exact source/generation identity.
+		local manager,save,layout=context.manager,context.save,context.layout
+		local prepared={}
+		for _,key in ipairs({"Characters","Squads"}) do
+			local reason=(manager._T.loadIsolatedDomains or {})[key]
+			local target=owner:GetComponent(_PersistenceDomainRegistryLogic:GetDescriptor(key).componentType)
+			if reason~=nil and target~=nil and target._T.loadIsolation and type(layout.confirmed[key])=="string" then
+				-- Dirty data in a participating physical/dependency group must finish independently first.
+				local clean=true
+				for _,dependent in ipairs(_PersistenceDomainRegistryLogic:LoadIsolationBlockedDomains(key)) do
+					if save.DomainGenerations[dependent]~=save.SavedDomainGenerations[dependent] then clean=false end
+				end
+				if clean then
+					pcall(function()_ResilienceReportLogic:RecordRuleEvaluation("CATALOG.RETAINED_SESSION_READ",1)end)
+					local snapshot={key=key,target=target,reason=reason,raw=layout.confirmed[key],payload=target.PayloadJson,
+						revision=target._T.loadIsolationRevision,generation=save.DomainGenerations[key],saved=save.SavedDomainGenerations[key],
+						cachedJson=target.CachedJson,cachedData=_MasterDataValueLogic:CopyValue(target.CachedData),
+						view=_MasterDataValueLogic:CopyValue(target._T.loadIsolationView)}
+					local ran,valid=pcall(function()
+						local decoded=_PersistenceDomainRegistryLogic:DecodePayloads({[key]=snapshot.raw},{key})
+						if not decoded.ok then return false end
+						snapshot.logical=decoded.values[key]
+						if snapshot.payload~=snapshot.raw and snapshot.payload~=snapshot.logical then return false end
+						local data=_HttpService:JSONDecode(snapshot.logical)
+						if not target:ValidateData(data) then return false end
+						if key=="Characters" then
+							for _,character in ipairs(data.characters) do
+								if not _CharacterDomainLogic:PreflightCharacterSkills(character).ok then return false end
+							end
+						end
+						return true
+					end)
+					if ran and valid then table.insert(prepared,snapshot) end
+				end
+			end
+		end
+		return prepared
+	end
+
+end

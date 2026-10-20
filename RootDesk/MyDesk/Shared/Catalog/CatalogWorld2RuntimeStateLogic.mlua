@@ -8,6 +8,7 @@ script CatalogWorld2RuntimeStateLogic extends Logic
 		return {
 			ContentValidatorLogic=_MasterDataValueLogic:CopyValue({ExplorationBatchSamples=_ContentValidatorLogic.ExplorationBatchSamples,ManifestSummary=_ContentValidatorLogic.ManifestSummary,runtime=_ContentValidatorLogic._T}),
 			FeatureCatalogLogic=_MasterDataValueLogic:CopyValue({IsReady=_FeatureCatalogLogic.IsReady,Revision=_FeatureCatalogLogic.Revision,LastErrorCode=_FeatureCatalogLogic.LastErrorCode,runtime=_FeatureCatalogLogic._T}),
+			ReleasedOwnedCatalogLogic=_MasterDataValueLogic:CopyValue({SourceRevision=_ReleasedOwnedCatalogLogic.SourceRevision,ExpectedRows=_ReleasedOwnedCatalogLogic.ExpectedRows,Fingerprint=_ReleasedOwnedCatalogLogic.Fingerprint,runtime=_ReleasedOwnedCatalogLogic._T}),
 			SystemTextCatalogLogic=_MasterDataValueLogic:CopyValue({TextByKey=_SystemTextCatalogLogic.TextByKey,IsReady=_SystemTextCatalogLogic.IsReady,runtime=_SystemTextCatalogLogic._T}),
 			MasterDataRepositoryLogic=_MasterDataValueLogic:CopyValue({DungeonContentReady=_MasterDataRepositoryLogic.DungeonContentReady,IsReady=_MasterDataRepositoryLogic.IsReady,runtime=_MasterDataRepositoryLogic._T}),
 		}
@@ -18,8 +19,9 @@ script CatalogWorld2RuntimeStateLogic extends Logic
 		-- Applies only this catalog group cache; account state and native storage are untouched.
 		self:Apply0(snapshot.ContentValidatorLogic)
 		self:Apply1(snapshot.FeatureCatalogLogic)
-		self:Apply2(snapshot.SystemTextCatalogLogic)
-		self:Apply3(snapshot.MasterDataRepositoryLogic)
+		self:Apply2(snapshot.ReleasedOwnedCatalogLogic)
+		self:Apply3(snapshot.SystemTextCatalogLogic)
+		self:Apply4(snapshot.MasterDataRepositoryLogic)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -27,8 +29,9 @@ script CatalogWorld2RuntimeStateLogic extends Logic
 		-- Applies only this catalog group cache; account state and native storage are untouched.
 		self:Apply0({ExplorationBatchSamples=16,ManifestSummary=nil,runtime={}})
 		self:Apply1({IsReady=false,Revision=0,LastErrorCode="",runtime={}})
-		self:Apply2({TextByKey=nil,IsReady=false,runtime={}})
-		self:Apply3({DungeonContentReady=false,IsReady=false,runtime={}})
+		self:Apply2({SourceRevision="a23a64a6a1805e506e95f4705924e4008c46e1fd",ExpectedRows=466,Fingerprint=1320100215,runtime={}})
+		self:Apply3({TextByKey=nil,IsReady=false,runtime={}})
+		self:Apply4({DungeonContentReady=false,IsReady=false,runtime={}})
 	end
 
 	@ExecSpace("ClientOnly")
@@ -58,6 +61,16 @@ script CatalogWorld2RuntimeStateLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void Apply2(table row)
 		-- Applies only this catalog group cache; account state and native storage are untouched.
+		_ReleasedOwnedCatalogLogic.SourceRevision = _MasterDataValueLogic:CopyValue(row.SourceRevision)
+		_ReleasedOwnedCatalogLogic.ExpectedRows = _MasterDataValueLogic:CopyValue(row.ExpectedRows)
+		_ReleasedOwnedCatalogLogic.Fingerprint = _MasterDataValueLogic:CopyValue(row.Fingerprint)
+		for key, _ in pairs(_ReleasedOwnedCatalogLogic._T) do _ReleasedOwnedCatalogLogic._T[key] = nil end
+		for key, value in pairs(row.runtime or {}) do _ReleasedOwnedCatalogLogic._T[key] = _MasterDataValueLogic:CopyValue(value) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Apply3(table row)
+		-- Applies only this catalog group cache; account state and native storage are untouched.
 		_SystemTextCatalogLogic.TextByKey = _MasterDataValueLogic:CopyValue(row.TextByKey)
 		_SystemTextCatalogLogic.IsReady = _MasterDataValueLogic:CopyValue(row.IsReady)
 		for key, _ in pairs(_SystemTextCatalogLogic._T) do _SystemTextCatalogLogic._T[key] = nil end
@@ -65,7 +78,7 @@ script CatalogWorld2RuntimeStateLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void Apply3(table row)
+	method void Apply4(table row)
 		-- Applies only this catalog group cache; account state and native storage are untouched.
 		_MasterDataRepositoryLogic.DungeonContentReady = _MasterDataValueLogic:CopyValue(row.DungeonContentReady)
 		_MasterDataRepositoryLogic.IsReady = _MasterDataValueLogic:CopyValue(row.IsReady)

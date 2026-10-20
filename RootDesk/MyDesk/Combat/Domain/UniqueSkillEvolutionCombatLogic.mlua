@@ -45,16 +45,16 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		unit.evolutions = {}
 		unit.evolutionCastCursor = 1
 		local seen = {}
-		local rule = _UniqueSkillEvolutionCatalogLogic:Get(unit.uniqueSkillId or "", unit.uniqueSkillLevel or 1)
+		local rule = _UniqueSkillEvolutionCatalogLogic:GetOwned(unit.uniqueSkillId or "", unit.uniqueSkillLevel or 1)
 		if rule ~= nil then self:AddState(unit, rule) seen[rule.stageSkillId] = true end
 		for _, id in ipairs(unit.inheritedUniqueSkillIds or {}) do
-			local inherited = _UniqueSkillEvolutionCatalogLogic:Get(id, 1)
+			local inherited = _UniqueSkillEvolutionCatalogLogic:GetOwned(id, 1)
 			if inherited ~= nil and _SkillInheritanceCatalogLogic:IsAllowedLevel(inherited.stage) and not seen[inherited.stageSkillId] then
 				self:AddState(unit, inherited) seen[inherited.stageSkillId] = true
 			end
 		end
 		for _, id in ipairs(unit.ownedSlotUniqueSkillIds or {}) do
-			local owned = _UniqueSkillEvolutionCatalogLogic:Get(id, 1)
+			local owned = _UniqueSkillEvolutionCatalogLogic:GetOwned(id, 1)
 			if owned ~= nil and not seen[owned.stageSkillId] then
 				owned = _SkillMasteryScalingLogic:ScaleSlotUniqueRule(owned, (unit.skillMastery or {}).slot5 or 1)
 				self:AddState(unit, owned) seen[owned.stageSkillId] = true

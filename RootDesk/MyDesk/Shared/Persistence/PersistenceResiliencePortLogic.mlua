@@ -83,4 +83,22 @@ script PersistenceResiliencePortLogic extends Logic
 		return ports.apply(owner,plan)
 	end
 
+	@ExecSpace("ServerOnly")
+	method string ValidateOwnedWrite(string key, string previous, string nextRaw)
+		-- Composition supplies a pure semantic write guard; this port performs no storage calls.
+		local ports=self.ResilienceRecoveryPort
+		if ports==nil or ports.ownedWrite==nil then
+			return (key=="Characters" or key=="Squads") and "OWNED_WRITE_POLICY_UNAVAILABLE" or "OK"
+		end
+		return ports.ownedWrite(key,previous,nextRaw)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table TryRecoverOwnedRead(Entity owner)
+		-- The upper component helper revalidates original memory only; the port grants no write authority.
+		local ports=self.ResilienceRecoveryPort
+		if ports==nil or ports.ownedRead==nil then return {ok=false,code="OWNED_RECOVERY_UNAVAILABLE"} end
+		return ports.ownedRead(owner)
+	end
+
 end

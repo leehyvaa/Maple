@@ -59,7 +59,7 @@ script CharacterDataComponent extends Component
 			or not self:IsNonNegativeInteger(character.overflowExp)
 			or not self:IsNonNegativeInteger(character.promotion)
 			or type(character.potential) ~= "number" or character.potential < 0
-			or character.potential > lifecycleRule.promotionPotentialCap
+			or character.potential > _ReleasedOwnedCatalogLogic:ReadLimit("promotionPotentialCap",lifecycleRule.promotionPotentialCap)
 			or type(character.stats) ~= "table" or type(character.skillSlots) ~= "table"
 			or type(character.uniqueSkillId) ~= "string" or character.uniqueSkillId == ""
 			or not self:IsNonNegativeInteger(character.uniqueSkillLevel) or character.uniqueSkillLevel < 1
@@ -122,8 +122,13 @@ script CharacterDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidatePayload()
-		-- Validates payload before dependent work continues.
-		local data = self:GetData()
+		-- Validate the current authoritative read without publishing a detached compatibility draft.
+		return self:ValidateData(self:GetData())
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateData(table data)
+		-- The same invariants validate a detached loaded source before a memory-only recovery.
 		if type(data) ~= "table" or data.schemaVersion ~= 2
 			or not self:IsNonNegativeInteger(data.dataVersion) or data.dataVersion < 1
 			or type(data.characters) ~= "table" then
@@ -592,7 +597,7 @@ script CharacterDataComponent extends Component
 		local code = _UniqueSkillEvolutionCatalogLogic:ValidateFifthSlotSelection(character, skillId, hasActiveJob)
 		if code ~= "OK" then return { ok = false, code = code, version = data.dataVersion } end
 		local metadata = (character.skillSlotMetadata or {}).slot5 or {}
-		local existing = _UniqueSkillEvolutionCatalogLogic:Get(character.skillSlots.slot5 or "", metadata.inheritedLevel or 1)
+		local existing = _UniqueSkillEvolutionCatalogLogic:GetOwned(character.skillSlots.slot5 or "", metadata.inheritedLevel or 1)
 		if character.skillSlots.slot5 == skillId or (existing ~= nil and existing.stageSkillId == skillId) then
 			return { ok = true, code = "OK", version = data.dataVersion, mutated = false,
 				masteryRefundStones = 0, masteryPreserved = true }

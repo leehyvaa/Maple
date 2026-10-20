@@ -101,6 +101,13 @@ script PersistenceUnitOfWorkLogic extends Logic
 		-- Trusted application evidence from its existing receipt lookup; never supplied by a client payload.
 		unitOfWork.readWitnesses = commitOptions.readWitnesses
 		local changed = self:ChangedEntries(unitOfWork)
+		for _,entry in ipairs(changed) do
+			local limitCode=_PersistenceResiliencePortLogic:ValidateOwnedWrite(entry.domainKey,entry.payloadJson or "",entry.target.PayloadJson or "")
+			if limitCode~="OK" then
+				self:Rollback(unitOfWork)
+				return {ok=false,code=limitCode,mutated=false,changedEntries=changed}
+			end
+		end
 		if commitOptions.paidReceipt ~= nil and commitOptions.operatorReceipt ~= nil then
 			-- Reject before dirty marking or a no-op acknowledgement and restore the captured account state.
 			self:Rollback(unitOfWork)
