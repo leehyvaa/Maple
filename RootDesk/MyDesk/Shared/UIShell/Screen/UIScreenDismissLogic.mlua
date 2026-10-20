@@ -139,7 +139,7 @@ script UIScreenDismissLogic extends Logic
 		end
 		if source == "OUTSIDE" and entry.size == "L" then return end
 		if entry.size == "L" then
-			if _UIScreenHistoryLogic:IsRestoring() or _LeagueSettlementFlowLogic.PendingAckActionId ~= "" then return end
+			if _UIScreenHistoryLogic:IsRestoring() or _LeagueSettlementFlowLogic:IsAckPresentationBlocking() then return end
 			if entry.target ~= "" then
 				local target = _EntityService:GetEntityByPath(entry.target)
 				if not isvalid(target) or not target.EnabledInHierarchy or not target.ButtonComponent.Enable then return end
@@ -175,7 +175,7 @@ script UIScreenDismissLogic extends Logic
 		elseif action == "LEAGUE_STAGE_BACK" or action == "LEAGUE_BACK" or action == "RESULT_BACK" then
 			-- Legacy catalog keys share the common stack; only explicit confirmation sends ACK, and an open
 			-- season reward popup must be closed through its own confirm so the flow can finish.
-			if _LeagueSettlementFlowLogic.PendingAckActionId == "" and not _LeagueSettlementFlowLogic.PresentingReward then
+			if not _LeagueSettlementFlowLogic:IsAckPresentationBlocking() and not _LeagueSettlementFlowLogic.PresentingReward then
 				_UIScreenHistoryLogic:Back()
 			end
 		else
@@ -267,7 +267,7 @@ script UIScreenDismissLogic extends Logic
 		if self.InputCooldown > 0 or not _UITransitionStatusLogic:IsIdle() or _UIScreenHistoryLogic:IsRestoring() then return end
 		if not isvalid(entry.homeEntity) or not entry.homeEntity.EnabledInHierarchy then return end
 		if not entry.homeEntity.ButtonComponent.Enable or self:GetActiveEntry() ~= entry then return end
-		if _UIScreenHistoryLogic:Depth() <= 1 or _LeagueSettlementFlowLogic.PendingAckActionId ~= "" then return end
+		if _UIScreenHistoryLogic:Depth() <= 1 or _LeagueSettlementFlowLogic:IsAckPresentationBlocking() then return end
 		self.InputCooldown = 0.15
 		log("DE-UI HOME_SHORTCUT from=" .. _UIScreenHistoryLogic.Location .. " depth=" .. tostring(_UIScreenHistoryLogic:Depth()))
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")

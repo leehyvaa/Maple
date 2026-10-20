@@ -815,7 +815,7 @@ class WarehouseBackNavigation(unittest.TestCase):
             _UIScreenStateLogic={CurrentScreen='PRODUCT_HOME',CurrentProductSection='HOME',
                 Navigate=function(_,action)routes[#routes+1]=action end}
             _UITransitionStatusLogic={IsIdle=function()return true end}
-            _LeagueSettlementFlowLogic={PendingAckActionId=''}
+            _LeagueSettlementFlowLogic={PendingAckActionId='',IsAckPresentationBlocking=function()return false end}
             _UIScreenHistoryStateLogic={Capture=function()
                 local screen=_UIScreenStateLogic.CurrentScreen
                 return {screen=screen,location=screen..(screen=='PRODUCT_HOME' and ':HOME' or ':page')}

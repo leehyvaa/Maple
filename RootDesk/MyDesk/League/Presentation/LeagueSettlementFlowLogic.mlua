@@ -36,6 +36,7 @@ script LeagueSettlementFlowLogic extends Logic
 			return false
 		end
 		local settlement = leagueData.settlement
+		if self.PendingAckActionId ~= "" and self._T.ackBackground then return false end
 		if (self._T.deferredSettlements or {})[settlement.settlementId or ""] then
 			if settlement.rewardChest == nil or settlement.rewardChest.picked ~= true then return false end
 			self._T.deferredSettlements[settlement.settlementId] = nil
@@ -133,12 +134,54 @@ script LeagueSettlementFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearAckTracking()
 		-- Invalidates outstanding callbacks and releases the timer on completion or session end.
-		if self.AckTimerId > 0 then _TimerService:ClearTimer(self.AckTimerId) end
+		if self.AckTimerId > 0 then pcall(function() _TimerService:ClearTimer(self.AckTimerId) end) end
+		if self._T.ackWaitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.ackWaitOwner) end
+		self._T.ackWaitOwner, self._T.ackBackground = nil, false
 		self.AckTimerId = 0
 		self.PendingAckActionId = ""
 		self.AckTimedOut = false
 		self._T.ackRemaining = 0
 		self._T.ackRetries = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsAckPresentationBlocking()
+		-- A pending economic ACK blocks its own operation, not unrelated navigation after visual expiry.
+		return self.PendingAckActionId ~= "" and not self._T.ackBackground
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DeferAckPresentation()
+		-- Leave only the owned result screen; retain the immutable ACK and never invoke a late navigation callback.
+		if self.PendingAckActionId == "" or self._T.ackBackground then return end
+		self._T.ackBackground = true
+		pcall(function() self:RestoreAckInput() end)
+		local screen = _UIScreenStateLogic.CurrentScreen
+		if screen == "LEAGUE_MATCH_SETTLEMENT" or screen == "LEAGUE_STANDINGS_TRANSITION" then
+			_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+		end
+		log("[VRF] LEAGUE_ACK_BACKGROUND commitAssumed=false")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveAckWriteConfirmation(string requestId, string storageOperation)
+		-- Exact account proof completes this ACK without inventing season rewards or reopening an old stage.
+		if requestId == "" or requestId ~= self.PendingAckActionId or storageOperation ~= "LEAGUE_SETTLEMENT_ACK" then return end
+		if self._T.ackWaitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.ackWaitOwner, requestId) end
+		self:DeferAckPresentation()
+		self:ClearAckTracking()
+		self.ActiveFlow, self.PresentingReward = nil, false
+		self.AckReturnStage = ""
+		self._T.ackCompletion, self._T.returnRemaining = nil, nil
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnAckWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		-- Account-commit proof is sufficient only for the matching league ACK request family.
+		if event.RequestOperation == "RequestAcknowledgeLeagueSettlement" then
+			self:ObserveAckWriteConfirmation(event.RequestId, event.StorageOperation)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -154,7 +197,7 @@ script LeagueSettlementFlowLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnAckTimeout(string actionId)
-		-- Replays the same ACK at most twice; exhausted or rejected requests retain an explicit retry path.
+		-- Replays the same immutable ACK at most twice; exhaustion retains intent without a manual replay loop.
 		if self.ActiveFlow == nil or self.PendingAckActionId ~= actionId then return end
 		if (self._T.ackRetries or 0) < 2 then
 			self._T.ackRetries = (self._T.ackRetries or 0) + 1
@@ -163,7 +206,7 @@ script LeagueSettlementFlowLogic extends Logic
 		end
 		self.AckTimerId = 0
 		self.AckTimedOut = true
-		self:RestoreAckInput()
+		self:DeferAckPresentation()
 		log_warning("DE-LEAGUE SETTLEMENT_ACK_TIMEOUT actionId=" .. actionId)
 	end
 
@@ -182,8 +225,8 @@ script LeagueSettlementFlowLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestSettlementAck(string returnStage)
-		-- Captures one settlement ACK; an unknown outcome keeps the same request correlation on explicit retry.
-		if self.ActiveFlow == nil or (self.PendingAckActionId ~= "" and not self.AckTimedOut) then return end
+		-- Captures one settlement ACK; an unknown result can never create another request from a UI retry.
+		if self.ActiveFlow == nil or self.PendingAckActionId ~= "" then return end
 		self.AckReturnStage = returnStage
 		local player = _UserService.LocalPlayer
 		if not isvalid(player) or player:GetComponent("script.GameRequestBridgeComponent") == nil then
@@ -193,6 +236,13 @@ script LeagueSettlementFlowLogic extends Logic
 		if self.PendingAckActionId == "" then self.PendingAckActionId = "league-ack-" .. _UtilLogic:NewGuid() end
 		self.AckTimedOut = false
 		self._T.ackRetries = 0
+		self._T.ackBackground = false
+		local owner = {active=true}
+		self._T.ackWaitOwner = owner
+		_UIRequestWaitLogic:Track(owner, "AcknowledgeLeagueSettlement", self.PendingAckActionId, {
+			visual = function() if self._T.ackWaitOwner == owner then self:DeferAckPresentation() end end,
+			expired = function() if self._T.ackWaitOwner == owner then self:DeferAckPresentation() end end
+		})
 		self:SendSettlementAck()
 	end
 
@@ -359,12 +409,27 @@ script LeagueSettlementFlowLogic extends Logic
 		if envelope == nil or envelope.clientActionId ~= self.PendingAckActionId then
 			return
 		end
-
-		self:ClearAckTracking()
+		if self._T.ackWaitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.ackWaitOwner, self.PendingAckActionId) end
 
 		if envelope.ok ~= true then
 			log_warning("DE-LEAGUE SETTLEMENT_ACK_FAILED code=" .. tostring(envelope.code))
-			self:RestoreAckInput()
+			-- Only deterministic rejection proves the requested ACK was not applied. Unknown writes retain their ID.
+			local rejected = {LEAGUE_SETTLEMENT_NOT_PENDING=true, LEAGUE_SETTLEMENT_ID_MISMATCH=true, LEAGUE_REWARD_CHEST_UNOPENED=true}
+			if rejected[envelope.code] then
+				self:ClearAckTracking()
+				self:RestoreAckInput()
+			else
+				self.AckTimedOut = true
+				self:DeferAckPresentation()
+			end
+			return
+		end
+		local background = self._T.ackBackground == true
+		self:ClearAckTracking()
+		if background then
+			self.ActiveFlow, self.PresentingReward = nil, false
+			self.AckReturnStage = ""
+			self._T.ackCompletion, self._T.returnRemaining = nil, nil
 			return
 		end
 

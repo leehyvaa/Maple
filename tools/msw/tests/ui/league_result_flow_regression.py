@@ -13,7 +13,7 @@ class LeagueResultFlowRegression(unittest.TestCase):
         manual_routes.ManualSettlementRoute.setUp(self)
         for name in ('LeagueSettlementFlowLogic', 'LeagueMatchSettlementUILogic',
                      'LeagueStandingsTransitionUILogic', 'LeagueStandingsTransitionAnimatorLogic',
-                     'UIScreenRouteLogic', 'AutoExplorationUILogic', 'LeagueChestOpeningPresenterLogic'):
+                     'UIScreenRouteLogic', 'AutoExplorationUILogic', 'LeagueChestOpeningPresenterLogic', 'UIRequestWaitLogic'):
             self.h.load_class(name)
         source = (ROOT / 'RootDesk/MyDesk/League/Presentation/LeagueSettlementFlowLogic.mlua').read_text(encoding='utf-8-sig')
         source = source.replace('handler OnLeagueSettlementAckResult(', 'method void OnLeagueSettlementAckResult(')
@@ -163,16 +163,18 @@ class LeagueResultFlowRegression(unittest.TestCase):
             assert(points.Enable and summary.Enable,'reused regular view lost its points')
         ''')
 
-    def test_failed_ack_restores_confirm_and_retry_finishes_once(self):
+    def test_unknown_ack_releases_display_and_retains_original_id_without_manual_replay(self):
         self.lua.execute(r'''
             finished=0
             assert(flow:TryStartSettlementFlow(league,function()finished=finished+1 end))
             assertMatch();openStandings()
             standings:OnActionButtonClicked();assert(#ackRequests==1)
-            ack(false);assert(standings.ActionButtonEntity.ButtonComponent.Enable and flow.ActiveFlow~=nil)
-            standings:OnActionButtonClicked();assert(#ackRequests==2)
-            ack(true);assert(finished==1 and flow.ActiveFlow==nil)
-            ack(true);assert(finished==1)
+            local original=flow.PendingAckActionId
+            ack(false);assert(flow._T.ackBackground and not flow:IsAckPresentationBlocking())
+            assert(flow.ActiveFlow~=nil and flow.PendingAckActionId==original)
+            flow:RequestSettlementAck('STAGE2');flow:OnUpdate(100);assert(#ackRequests==1)
+            ack(true);assert(finished==0 and flow.ActiveFlow==nil and flow.PendingAckActionId=='')
+            ack(true);assert(finished==0)
         ''')
 
     def test_rank_animation_skip_does_not_send_server_ack(self):
@@ -186,15 +188,47 @@ class LeagueResultFlowRegression(unittest.TestCase):
 
 
 
-    def test_missing_ack_retries_same_id_then_manual_retry_remains_available(self):
+    def test_missing_ack_retries_same_id_in_background_with_no_manual_replay_loop(self):
         self.lua.execute("""
             assert(flow:TryStartSettlementFlow(league,nil));openStandings()
             standings:OnActionButtonClicked();local first=ackRequests[1]
+            _UIRequestWaitLogic:Advance(2);assert(flow._T.ackBackground and not flow:IsAckPresentationBlocking())
+            assert(routes[#routes]=='OPEN_PRODUCT_HOME')
             flow:OnUpdate(5);flow:OnUpdate(5);flow:OnUpdate(5);flow:OnUpdate(100)
             assert(#ackRequests==3 and flow.AckTimedOut and standings.ActionButtonEntity.ButtonComponent.Enable)
             for _,r in ipairs(ackRequests) do assert(r.id==first.id and r.action==first.action)end
-            standings:OnActionButtonClicked();assert(#ackRequests==4 and ackRequests[4].action==first.action)
+            flow:RequestSettlementAck('STAGE2');assert(#ackRequests==3)
+            local count=#routes
             ack(true);assert(flow.ActiveFlow==nil)
+            assert(#routes==count,'late ACK navigated back into an old presentation')
+        """)
+
+    def test_exact_account_ack_proof_clears_only_matching_intent_without_reward_replay(self):
+        self.lua.execute("""
+            finished=0
+            assert(flow:TryStartSettlementFlow(league,function()finished=finished+1 end));openStandings()
+            standings:OnActionButtonClicked();local id=flow.PendingAckActionId
+            _UIRequestWaitLogic:Advance(2)
+            flow:ObserveAckWriteConfirmation('other','LEAGUE_SETTLEMENT_ACK')
+            flow:ObserveAckWriteConfirmation(id,'LEAGUE_REWARD_CHEST')
+            assert(flow.PendingAckActionId==id)
+            local count=#routes
+            flow:ObserveAckWriteConfirmation(id,'LEAGUE_SETTLEMENT_ACK')
+            flow:OnUpdate(100);_UIRequestWaitLogic:Advance(100)
+            assert(flow.PendingAckActionId=='' and flow.ActiveFlow==nil and #ackRequests==1)
+            assert(finished==0 and #routes==count and not flow.PresentingReward)
+            flow:ObserveAckWriteConfirmation(id,'LEAGUE_SETTLEMENT_ACK');assert(#routes==count)
+        """)
+
+    def test_ack_defer_never_steals_another_screen_or_reopens_same_unconfirmed_settlement(self):
+        self.lua.execute("""
+            assert(flow:TryStartSettlementFlow(league,nil));openStandings()
+            standings:OnActionButtonClicked();local id=flow.PendingAckActionId
+            _UIScreenStateLogic.CurrentScreen='SHOP';local count=#routes
+            _UIRequestWaitLogic:Advance(10)
+            assert(not flow:IsAckPresentationBlocking() and #routes==count)
+            assert(not flow:TryStartSettlementFlow(league,nil) and flow.PendingAckActionId==id)
+            ack(true);assert(#routes==count and flow.ActiveFlow==nil)
         """)
 
     def test_presentation_exception_returns_after_confirmed_ack(self):
