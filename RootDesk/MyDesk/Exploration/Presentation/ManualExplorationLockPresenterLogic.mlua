@@ -7,26 +7,36 @@ script ManualExplorationLockPresenterLogic extends Logic
 		self:Cancel()
 		self._T.saved = {}
 		local view = _ManualExplorationMiniGameMotionLogic
-		for _, row in ipairs({ { "FeedbackText", 0, -211, 900, 38 }, { "ProgressTrack", 0, -278, 880, 12 },
-			{ "RoundText", 0, -247, 880, 30 }, { "ScoreText", -346, -350, 246, 64 },
+		-- 2026-10-20: thicker progress bar (26px) and larger progress text; the title is hidden during play.
+		for _, row in ipairs({ { "FeedbackText", 0, -209, 900, 38 }, { "ProgressTrack", 0, -280, 880, 26 },
+			{ "ProgressTrack/Fill", 0, 0, 1, 26 },
+			{ "RoundText", 0, -246, 880, 36 }, { "ScoreText", -346, -350, 246, 64 },
 			{ "ActionButton", 0, -348, 340, 88 }, { "InputHint", 346, -350, 246, 64 },
-			{ "Instruction", 0, 251, 920, 60 } }) do
+			{ "Instruction", 0, 251, 920, 60 }, { "GameTitle" }, { "Eyebrow" } }) do
 			local part = view:FindPart(row[1])
 			if isvalid(part) then
 				local transform, label = part.UITransformComponent, part.TextGUIRendererComponent
-				table.insert(self._T.saved, { entity = part, pos = transform.anchoredPosition, size = transform.RectSize,
+				-- Only title rows own Enable; the fill's Enable belongs to SetProgress.
+				table.insert(self._T.saved, { entity = part, enabled = row[2] == nil and part.Enable or nil,
+					pos = transform.anchoredPosition, size = transform.RectSize,
 					alignment = label ~= nil and label.HorizontalAlignment or nil,
 					fontSize = label ~= nil and label.FontSize or nil, minSize = label ~= nil and label.MinSize or nil,
 					maxSize = label ~= nil and label.MaxSize or nil })
-				transform.anchoredPosition = Vector2(row[2], row[3])
-				transform.RectSize = Vector2(row[4], row[5])
-				if label ~= nil then label.HorizontalAlignment = TextHorizontalAlignmentOption.Center end
-				if row[1] == "Instruction" then label.FontSize = 24 label.MinSize = 22 label.MaxSize = 24 end
+				if row[2] == nil then
+					-- Title rows: hidden until Cancel, so the result screen still shows the result title.
+					part.Enable = false
+				else
+					transform.anchoredPosition = Vector2(row[2], row[3])
+					transform.RectSize = Vector2(row[4], row[5])
+					if label ~= nil then label.HorizontalAlignment = TextHorizontalAlignmentOption.Center end
+					if row[1] == "Instruction" then label.FontSize = 24 label.MinSize = 22 label.MaxSize = 24 end
+					if row[1] == "RoundText" then label.FontSize = 30 label.MinSize = 26 label.MaxSize = 30 end
+				end
 			end
 		end
 		self:ApplyChrome()
 		self:Prepare()
-		log("[VRF] LOCK_UI_READY theme=starlight_vault progressWidth=880 actionHeight=88")
+		log("[VRF] LOCK_UI_READY theme=starlight_vault progressWidth=880 progressHeight=26 title=hidden actionHeight=88")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -195,6 +205,7 @@ script ManualExplorationLockPresenterLogic extends Logic
 		if self._T.saved == nil then return end
 		for _, row in ipairs(self._T.saved or {}) do
 			if isvalid(row.entity) then
+				if row.enabled ~= nil then row.entity.Enable = row.enabled end
 				row.entity.UITransformComponent.anchoredPosition = row.pos
 				row.entity.UITransformComponent.RectSize = row.size
 				local label = row.entity.TextGUIRendererComponent

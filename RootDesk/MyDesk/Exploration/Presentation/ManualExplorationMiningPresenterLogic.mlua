@@ -64,20 +64,23 @@ script ManualExplorationMiningPresenterLogic extends Logic
 		local variantB = self.MiningUIVariant == "B"
 		self:ApplyChrome(variantB)
 		-- The straight timing bar owns the strip between the ore and the footer, so hit feedback sits above the ore.
+		-- 2026-10-20: thicker progress bar and larger progress text so the round progress reads at a glance.
 		local layout = {
-			{ "FeedbackText", 0, 168, 900, 34 }, { "ProgressTrack", 0, -270, 864, 18 }, { "RoundText", -230, -234, 400, 34 },
-			{ "ScoreText", 328, -234, 210, 34 }, { "ActionButton", 0, -347, 480, 88 }, { "InputHint", 0, -347, 100, 34 } }
+			{ "FeedbackText", 0, 168, 900, 34 }, { "ProgressTrack", 0, -272, 864, 30 }, { "RoundText", -230, -232, 400, 40 },
+			{ "ScoreText", 328, -232, 210, 40 }, { "ActionButton", 0, -347, 480, 88 }, { "InputHint", 0, -347, 100, 34 } }
 		if variantB then
 			-- Split footer: wide strike button left; round, progress and the two status chips on the right.
 			layout = {
-				{ "FeedbackText", 0, -208, 900, 34 }, { "ProgressTrack", 265, -274, 420, 14 }, { "RoundText", 265, -244, 430, 28 },
+				{ "FeedbackText", 0, -208, 900, 34 }, { "ProgressTrack", 265, -276, 420, 24 }, { "RoundText", 265, -244, 430, 32 },
 				{ "ScoreText", 160, -350, 196, 56 }, { "ActionButton", -250, -318, 440, 100 }, { "InputHint", 380, -350, 196, 56 } }
 		end
 		for _, row in ipairs(layout) do self:PlaceStatus(row[1], row[2], row[3], row[4], row[5]) end
 		local bar = self:Part("MiningPanel/Bar")
 		if isvalid(bar) then
 			-- A's footer starts at y=-200 and B's taller footer at y=-180; the bar sits just above either.
-			bar.UITransformComponent.anchoredPosition = Vector2(0, variantB and -158 or -172)
+			bar.UITransformComponent.anchoredPosition = Vector2(0, variantB and -158 or -168)
+			-- 2026-10-20: the timing bar is drawn 1.2x (720x48); the needle and zones scale with it.
+			bar.UITransformComponent.UIScale = Vector3(1.2, 1.2, 1)
 			bar.Enable = true
 		end
 		local track = self:Part("ProgressTrack")
@@ -85,7 +88,7 @@ script ManualExplorationMiningPresenterLogic extends Logic
 			self._T.progressIndex = _UILogic:GetSiblingIndex(track.UITransformComponent)
 			_UILogic:SetSiblingIndex(track.UITransformComponent, 1000000)
 		end
-		self:PlaceStatus("ProgressTrack/Fill", 0, 0, 1, variantB and 14 or 18)
+		self:PlaceStatus("ProgressTrack/Fill", 0, 0, 1, variantB and 24 or 30)
 		local keycap = self:Part("ActionButton/MiningKeycap")
 		if isvalid(keycap) then self:Remember(keycap) keycap.Enable = not variantB end
 		if not variantB then
@@ -93,7 +96,7 @@ script ManualExplorationMiningPresenterLogic extends Logic
 			if isvalid(hint) then hint.Enable = false end
 			local shine = self:Part("ActionButton/TopShine")
 			if isvalid(shine) then self:Remember(shine) shine.Enable = false end
-			for _, row in ipairs({ { "RoundText", 26 }, { "ScoreText", 26 }, { "ActionButton", 32 }, { "FeedbackText", 26 } }) do
+			for _, row in ipairs({ { "RoundText", 32 }, { "ScoreText", 30 }, { "ActionButton", 32 }, { "FeedbackText", 26 } }) do
 				local part = self:Part(row[1])
 				if isvalid(part) then
 					part.TextGUIRendererComponent.FontSize = row[2]
@@ -116,7 +119,7 @@ script ManualExplorationMiningPresenterLogic extends Logic
 		end
 		if variantB then
 			-- B's chips are narrower than A's cards; Cancel restores the authored sizes captured by PlaceStatus.
-			for _, row in ipairs({ { "ScoreText", 28 }, { "InputHint", 24 } }) do
+			for _, row in ipairs({ { "RoundText", 30 }, { "ScoreText", 28 }, { "InputHint", 24 } }) do
 				local label = self:Part(row[1])
 				if isvalid(label) then
 					-- Pin the best-fit range too, otherwise the label collapses toward its authored minimum.
@@ -144,7 +147,8 @@ script ManualExplorationMiningPresenterLogic extends Logic
 		log("[VRF] MINING_ORBIT_BEGIN quadrant=NE gauge=straight_bar barY=" .. tostring(variantB and -158 or -172)
 			.. " feedbackY=" .. tostring(variantB and -208 or 168) .. " axe=avatar_" .. self.SwingAction .. " footer=center")
 		log("[VRF] MINING_UI_POLISH_READY variant=" .. (variantB and "B theme=ember_forge" or "A theme=brass_teal")
-			.. " progressWidth=" .. tostring(variantB and 420 or 864) .. " actionHeight=" .. tostring(variantB and 100 or 88)
+			.. " progressWidth=" .. tostring(variantB and 420 or 864) .. " progressHeight=" .. tostring(variantB and 24 or 30)
+			.. " barScale=1.2 title=hidden actionHeight=" .. tostring(variantB and 100 or 88)
 			.. " progressFront=true input=" .. (variantB and "chip" or "button_keycap"))
 	end
 
@@ -158,14 +162,17 @@ script ManualExplorationMiningPresenterLogic extends Logic
 				part.Enable = variantB == (string.sub(name, -1) == "B")
 			end
 		end
-		if not variantB then return end
-		for _, name in ipairs({ "HeaderPlate", "HeaderRule", "HeaderRuleRight", "HeaderGem", "Rivet1", "Rivet2", "Rivet3", "Rivet4" }) do
+		-- 2026-10-20: no title during play in either variant (the header plate goes with it); Cancel brings
+		-- them back for the result screen, which writes the result title into GameTitle.
+		for _, name in ipairs({ "GameTitle", "Eyebrow", "HeaderPlate", "HeaderRule", "HeaderRuleRight", "HeaderGem",
+			"Rivet1", "Rivet2", "Rivet3", "Rivet4" }) do
 			local part = self:Part(name)
 			if isvalid(part) then
 				self:Remember(part)
 				part.Enable = false
 			end
 		end
+		if not variantB then return end
 		self:Tint("GameTitle", "#FFE6C2", nil)
 		self:Tint("Eyebrow", "#F08A3C", nil)
 		self:Tint("Instruction", "#D9C3A8", nil)

@@ -3,16 +3,16 @@ script ManualExplorationArrowPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Begin()
-		-- 2026-10-16 layout: the 424px field is shown at UIScale 2 (848px) between two side cards (title on the
-		-- left card); the shared brass frame, rivets and header rules stay hidden through the result screen.
+		-- 2026-10-20 layout: the 424px field is shown at UIScale 2 (848px) with no side cards; score, time and a
+		-- thick progress bar sit centered under the field. The title, instruction, feedback and input hint are
+		-- hidden; Cancel brings the title back above the field for the result. The shared brass frame, rivets
+		-- and header rules stay hidden through the result screen.
 		self:RestoreLayout()
 		self._T.saved = {}
 		local view = _ManualExplorationMiniGameMotionLogic
 		-- name, x, y, width, height, font size (nil keeps the font)
-		for _, row in ipairs({ { "GameTitle", -700, 190, 360, 110, 32 }, { "Instruction", 700, 130, 340, 230, 22 },
-			{ "FeedbackText", 700, -80, 360, 60, 26 }, { "InputHint", 700, -220, 340, 110, 20 },
-			{ "ScoreText", -700, 30, 360, 64, 30 }, { "RoundText", -700, -70, 360, 64, 30 },
-			{ "ProgressTrack", -700, -170, 320, 12, nil } }) do
+		for _, row in ipairs({ { "ScoreText", -230, -432, 420, 48, 30 }, { "RoundText", 230, -432, 420, 48, 30 },
+			{ "ProgressTrack", 0, -484, 848, 26, nil }, { "ProgressTrack/Fill", 0, 0, 1, 26, nil } }) do
 			local part = view:FindPart(row[1])
 			if isvalid(part) then
 				self:Remember(part)
@@ -26,7 +26,8 @@ script ManualExplorationArrowPresenterLogic extends Logic
 		end
 		local hidden = 0
 		for _, name in ipairs({ "OuterFrame", "InnerFrame", "WellEdge", "GameWell", "Rivet1", "Rivet2", "Rivet3", "Rivet4",
-			"HeaderRule", "HeaderRuleRight", "HeaderGem", "HeaderPlate", "Eyebrow", "ArrowPanel/Decor" }) do
+			"HeaderRule", "HeaderRuleRight", "HeaderGem", "HeaderPlate", "Eyebrow", "ArrowPanel/Decor",
+			"GameTitle", "Instruction", "FeedbackText", "InputHint", "ArrowHud" }) do
 			local part = view:FindPart(name)
 			if isvalid(part) then
 				self:Remember(part)
@@ -38,19 +39,20 @@ script ManualExplorationArrowPresenterLogic extends Logic
 		self:Prepare()
 		self:ApplyRepresentativeAvatar()
 		local arrow = view:FindPart("ArrowPanel/Arrow1")
-		log("[VRF] ARROW_UI_READY layout=scaled_field arena=848x848 uiScale=2 arrowScale="
+		log("[VRF] ARROW_UI_READY layout=bottom_center_status arena=848x848 uiScale=2 arrowScale="
 			.. tostring(isvalid(arrow) and arrow.UITransformComponent.UIScale.x or -1) .. " hiddenChrome=" .. tostring(hidden)
-			.. " controls=arrows_wasd_drag")
+			.. " sideCards=false progress=848x26 controls=arrows_wasd_drag")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyField()
-		-- Enlarges the square field, opens the whole screen for dragging and shows the side cards.
+		-- Enlarges the square field and opens the whole screen for dragging.
 		local view = _ManualExplorationMiniGameMotionLogic
 		local panel = view:FindPart("ArrowPanel")
 		if isvalid(panel) then
 			self:Remember(panel)
-			panel.UITransformComponent.anchoredPosition = Vector2(0, -36)
+			-- Raised so the field (y 448..-400) leaves the bottom strip for the status row and progress bar.
+			panel.UITransformComponent.anchoredPosition = Vector2(0, 24)
 			panel.UITransformComponent.UIScale = Vector3(2, 2, 1)
 			-- 2026-10-16: the avatar and its hit flash are half of the scaled field's size (ARROW_HIT_HALF_* match).
 			for _, part in ipairs(panel.Children:ToTable()) do
@@ -71,13 +73,6 @@ script ManualExplorationArrowPresenterLogic extends Logic
 				local tint = renderer.Color
 				renderer.Color = Color(tint.r, tint.g, tint.b, 0)
 			end
-		end
-		local hud = view:FindPart("ArrowHud")
-		if isvalid(hud) then
-			self:Remember(hud)
-			hud.Enable = true
-			-- Drawn first so the shared texts and the field stay on top of the cards.
-			_UILogic:SetSiblingIndex(hud.UITransformComponent, 0)
 		end
 	end
 
@@ -132,6 +127,18 @@ script ManualExplorationArrowPresenterLogic extends Logic
 			if string.match(child.Name, "^Arrow%d+$") or string.match(child.Name, "^Telegraph%d+$") or child.Name == "HitFlash" then
 				child.Enable = false
 			end
+		end
+		-- The result screen writes the pass/fail title into GameTitle; show it above the field while the arrow
+		-- layout is active. RestoreLayout puts its authored position, size and font back (Remember ran in Begin).
+		local title = _ManualExplorationMiniGameMotionLogic:FindPart("GameTitle")
+		if self._T.saved ~= nil and isvalid(title) then
+			title.UITransformComponent.anchoredPosition, title.UITransformComponent.RectSize = Vector2(0, 492), Vector2(900, 64)
+			local label = title.TextGUIRendererComponent
+			if label ~= nil then
+				label.HorizontalAlignment = TextHorizontalAlignmentOption.Center
+				label.FontSize, label.MinSize, label.MaxSize = 36, 28, 36
+			end
+			title.Enable = true
 		end
 	end
 
