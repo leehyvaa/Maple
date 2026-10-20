@@ -91,6 +91,18 @@ six 게이트는 위 병합 SHA에서 14:00:54.762~14:08:58.588 UTC에 실제 �
 
 현재 Maker는 map01/Edit, group D3vBO/world ce68c2b7c6484eaa9b7651ffbf40fccb와 일치한다. MCP 설명의 Maker User/Global 로컬 저장소와 네이티브 실행 환경 검사를 근거로 테스트 환경을 확인하되, 초기화 도구는 실행하지 않는다. 공개 계정/운영 DB·게시·push는 금지다. 기존20분 driver의 제거된 API·완료 추정을 그대로 재사용하지 않으며 실제 Navigate와 확정 결과로 판단한다.
 
+### 4단계 abfe 실행·카탈로그 표현 차단 — 2026-10-21 01:09 KST
+
+사용자가 `abfe28bee9ef1c96d90e63eae556d08af22f8e01`로 전환했다. 메인 tracked 변경0을 확인했다. 사용자 touch·Refresh 뒤의00:44:34 MCP build는 **Error0 / Warning4 / Info2336**이며 변환 오류도 없었다. 경고3건은 string.match의 캡처 다중 반환·string.gsub의 사용하지 않는 두 번째 반환값 대입 경고다. 나머지 TrackChildSkillMutation은 현재 선언·콜백·호출이 모두4인자이고 반환형table이며 인자 누락이 아니다. 이전void 서명 캐시 가능성은 있으나 실제 런타임 반환 경계는 미검증이다. 반환값을 제거하거나 업무 코드를 바꾸지 않았다.
+
+00:59~01:09 Maker 실행에서 로그인은 PASS: LoadComplete/LoadSucceeded/RequestReady=true, UnsafeSession=false, 사용자1명, MakerPlay=true·PublishedPlay=false와 PRODUCT_HOME 전환을 확인했다. 시작 카탈로그 오류2건이 있어 전체 runtime Error0은 아니다. `OPEN_DUNGEON_EXPEDITION`의 전환 완료·정상 GetDispatchData·유효한 대원3명 선택까지 확인했지만, SetSquad는 DATA_RULE_INVALID로 거절돼 **출정 FAIL**이다. 정산·상점·시장 및20분 비교·새→246→새 왕복은 아직 미검증이다.
+
+첫 실패는 SkillSourcePresentationFallbackData의1행이다. 디스크4개 SkillSource CSV는 live246과 동일하고 정적 검증은 통과했지만, native GetCell의 fallbackKey/animationRuid/reference/slot/frameCount에는 CSV 바깥따옴표가 값으로 남았다. 따라서 `"5"`가 숫자가 아니고 `"caster"`가 허용 slot이 아니어서 SkillSourceCatalogLogic이 실패하고 CHARACTER 기능 차단이 SetSquad까지 적용됐다. 유저 데이터 손상으로 처리하거나 강퇴하지는 않았다.
+
+필수 C5 복구를 위해 **해당 CSV1개만** 최소 인용으로 정리했다. 실제172행×5열의 논리값·순서 완전 동일, UUID·저장 ID·RUID·수치 변경0, manifest 행수 변경0이다. 모든 셀에 쉼표·개행·따옴표가 없어 인용이 필요 없고,14162→12442바이트로 바깥따옴표만 제거됐다. 범용 parser·다른 CSV·원문 계정·메타데이터를 변경하지 않았다. 기존 DATA_EDIT_HERE.md에 native 읽기 제한을 기록했다. 새 SHA의 사용자 체크아웃·Refresh·실제 GetCell/카탈로그/출정 재검증 전에는 해결 PASS가 아니다.
+
+Play를 Edit로 종료했다. 초기 세션의 native 비용 로그는 보관했지만 정상20분 C11이 아니므로 비용 감소 근거로 사용하지 않는다. 자료는 외부 `reviews/phase4-bef9418a/`의 latest-build,01-login,05-dispatch-confirm,06-catalog-diagnostic-complete,07-fallback-row1,08-before-stop-metrics-complete,09-first-play-stop-normal과 `reviews/phase4-fallback-quote-minimal-feasibility.json`에 있다. 최초17:43:24 UTC 마감은 유지한다.
+
 ## 과거 진행 기록 — 위 최신 범위로 대체
 
 2026-10-20 19:03 진행률 보고 정정: 대화에서 반복한 "65%"는 이전 보고와 같은 분모·종료 기준으로 산정하지 않았으므로 철회한다. 아래 개별 PASS와 커밋 수는 배포 완료율이 아니다. 11:15 보고(`4ad7bb270`) 이후 RLS206쌍/전환 제거와 manifest 정합, P3 부분 writer 제외, 우편/초기화 로그인 오류 분리, 백업·확정 후 후처리 복구, 시장 주기 예산/90·180초 전환, 튜토리얼·리그 대표 저장/구버전 왕복 검증, 다수 UI 실제 응답 소비/종료 예외 수정을 진행했다. **전체 B3/C 최종 통과·clean feature/live4 통합·Maker 롤백/크레딧/런북 리허설은 여전히 미완료**다. 기존 범위 안에서도 개별 예외 검증을 반복 보강하며 통합 전환을 늦춘 점을 작업 관리 문제로 기록한다. 현재 수정 중인 연맹 응답, UI15, UI 보고 연결만 우선 마감하고, 다음 묶음 착수 전에 원래 필수 잔여 항목과 기존 실행 근거의 연결 부족을 구분해 고정한다. UI37은 읽기 조사만 했으며 제품/시험 변경은 없다. 새 권한이나 필수 게이트 면제를 뜻하지 않는다.

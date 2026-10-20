@@ -683,6 +683,8 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 현재 `MonsterDropData`는 678행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 등급별 1개씩인 신규 5개 스킬 중 던전 등급 상한까지 지닌 스킬마다 `BOSS_TIER_SKILL_STONE_CHANCE_BP`(역할×던전 등급×스킬 등급)로 각각 판정한다. 궁극 등급 보스 스킬석은 최상급에서만 나온다(테마·기여도 보정 전 히든 7%·차원 10%). CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
 
+`SkillSourcePresentationFallbackData.csv`는 현재 172행×5열의 논리값과 순서를 유지하며 최소 인용(QUOTE_MINIMAL)으로 저장한다. 이 표의 모든 셀에는 쉼표·줄바꿈·따옴표가 없어 바깥따옴표가 필요 없다. 2026-10-21 Maker에서 전체 인용 CSV를 `GetCell()`로 읽으면 `"5"`·`"caster"`의 따옴표까지 값에 남아 카탈로그 검증과 편성 요청을 차단한 사례를 확인했다. 재생성 시 ID·RUID·수치·출처를 바꾸지 말고, 디스크 CSV 파서 검사와 실제 Maker 셀 값 확인을 구분한다.
+
 몬스터 시연 공개 정보: `MonsterSkillData.dropSummary`는 `generate_monster_skills.cjs`가 `MonsterDropData`의 스킬석 행만 읽어 생성하는 표시 전용 요약이며, 수량 단위는 `개`를 사용한다. 직접 편집하지 않는다. 공개 연출명 `visualName`에서는 `메이플 원본` 접미사를 제거하고 영문 속성 코드를 한국어 속성명으로 표시하며, 원본의 리소스 출처와 RUID는 유지한다. `visualName`은 플레이어에게 보이는 문구이고 `SkillSourcePresentationFallbackData.presentationReference`는 원본 리소스 출처이므로 문자열 일치를 요구하지 않는다. 예를 들어 타이머 보스의 `시간 정지`는 공유 원본 `라만차 스피어`와 기존 RUID를 유지한다. 공개 이름을 바꾸어 리소스를 선택하거나 두 이름을 맞추기 위해 라이브 연출을 교체하지 않는다. 실제 판정은 서버 전용 `MonsterDropData`가 소유한다. 클라이언트 `MonsterSkillCatalogLogic`은 서버 전용 `MonsterFullData`를 읽지 않으며 서버에서만 ID 완전성을 대조한다.
 
 ### 고유스킬 선택과 전승 (2026-09-21)
