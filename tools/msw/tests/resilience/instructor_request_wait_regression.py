@@ -149,6 +149,64 @@ class InstructorRequestWaitTests(unittest.TestCase):
           assert(not picker and recovery.Intent==nil and #calls==0)
         ''')
 
+    def test_submitted_transport_exception_keeps_all_four_original_ids_and_off_deadlines(self):
+        for operation in ('AssignLifecycleInstructor','UnassignLifecycleInstructor','ReleaseLifecycleInstructor','InstructorTendency'):
+            with self.subTest(operation=operation):
+                self.setUp(); self.lua.globals().operation=operation
+                self.lua.execute('''
+                  enabled=false
+                  local target=operation=='InstructorTendency' and _GameRequestBridgeCharacterLogic or _GameRequestBridgeFacilityLogic
+                  local name=operation=='InstructorTendency' and 'RequestCharacterMetaInstructorTendency' or 'Request'..operation
+                  local send=target[name];target[name]=function(...)send(...);error('transport threw after submission')end
+                  assert(not pcall(function()begin(operation)end))
+                  local intent=recovery.Intent;assert(intent.submitted and #calls==1)
+                  waiters:Advance(1.99);assert(picker);waiters:Advance(.01);assert(not picker)
+                  waiters:Advance(7.99);assert(not intent.waitExpired);waiters:Advance(.01);assert(intent.waitExpired)
+                  support:SupportRetryInstructorRequest('default');begin(operation)
+                  assert(recovery.Intent==intent and #calls==1 and applied==0)
+                  recovery:OnEndPlay();waiters:Advance(100);assert(#calls==1 and temp.instructorRequest==nil)
+                ''')
+
+    def test_payload_decode_exception_preserves_confirmed_identity_and_bounded_snapshot(self):
+        self.lua.execute('''
+          local intent=begin();local decode=_UIPresentationEventBusLogic.DecodeObject
+          _UIPresentationEventBusLogic.DecodeObject=function()error('instructor response decode failed')end
+          assert(pcall(function()reply(intent.operation,intent.requestId,true,assigned())end))
+          assert(intent.confirmed and recovery.Intent==intent and not picker)
+          _UIPresentationEventBusLogic.DecodeObject=decode
+          waiters:Advance(2);assert(#calls==2 and calls[2].op=='Load')
+          reply('Load',calls[2].id,true,assigned())
+          assert(recovery.Intent==nil and applied==1 and not picker)
+          waiters:Advance(100);assert(#calls==2)
+        ''')
+
+    def test_confirmed_render_exception_cannot_retain_picker_or_replay_assignment(self):
+        for failing in ('SetSnapshot','RefreshDynamicSelections','RefreshInstructorRequest'):
+            with self.subTest(failing=failing):
+                self.setUp();self.lua.globals().failing=failing
+                self.lua.execute('''
+                  local intent=begin();context[failing]=function()error('instructor display consumer')end
+                  assert(pcall(function()reply(intent.operation,intent.requestId,true,assigned())end))
+                  assert(recovery.Intent==nil and temp.instructorRequest==nil and not picker)
+                  waiters:Advance(100);assert(#calls==1)
+                ''')
+
+    def test_status_exception_cannot_skip_confirmed_snapshot_and_foreign_decode_stays_unowned(self):
+        self.lua.execute('''
+          local intent=begin()
+          context.StatusText=setmetatable({},{__newindex=function()error('native status text unavailable')end})
+          assert(pcall(function()recovery:OnWriteConfirmed({RequestId=intent.requestId,
+            RequestOperation='RequestAssignLifecycleInstructor',StorageOperation='LIFECYCLE_INSTRUCTOR_ASSIGN'})end))
+          assert(intent.confirmed and not picker)
+          waiters:Advance(2);assert(#calls==2 and calls[2].op=='Load')
+          local decode=_UIPresentationEventBusLogic.DecodeObject
+          _UIPresentationEventBusLogic.DecodeObject=function()error('foreign unreadable envelope')end
+          assert(not reply('Load','foreign',true,'broken'))
+          assert(recovery.Intent==intent and intent.readId==calls[2].id and applied==0)
+          _UIPresentationEventBusLogic.DecodeObject=decode;reply('Load',calls[2].id,true,assigned())
+          assert(recovery.Intent==nil and #calls==2)
+        ''')
+
     def test_first_free_assignment_also_uses_original_observer_and_never_reselects(self):
         self.lua.execute('''
           support:SupportAssignFirstInstructor('default');local intent=recovery.Intent

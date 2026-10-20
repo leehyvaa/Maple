@@ -70,8 +70,11 @@ script MaintenanceInstructorRequestRecoveryLogic extends Logic
 		if self.Intent ~= intent then return end
 		intent.background = true
 		if not self:Current(intent) then return end
-		if intent.context.ReleaseInstructorWait ~= nil then intent.context.ReleaseInstructorWait() end
-		intent.context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.persistence_background")
+		local released=pcall(function()
+			if intent.context.ReleaseInstructorWait ~= nil then intent.context.ReleaseInstructorWait() end
+			intent.context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.persistence_background")
+		end)
+		if not released then log_warning("DE-UI INSTRUCTOR_WAIT_DISPLAY_FAILED") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -125,12 +128,17 @@ script MaintenanceInstructorRequestRecoveryLogic extends Logic
 		if intent.context.GetTemp().instructorRequest == intent then intent.context.GetTemp().instructorRequest = nil end
 		self.Intent = nil
 		if not current then return end
-		if payload ~= nil then
-			intent.context.SetSnapshot(payload)
-			if intent.operation == "ReleaseLifecycleInstructor" then intent.context.SetSelectedInstructorId("") end
-			intent.context.RefreshDynamicSelections()
-		end
-		intent.context.RefreshInstructorRequest(payload ~= nil)
+		-- The observation is complete; release its picker before any fallible roster rendering.
+		if intent.context.ReleaseInstructorWait ~= nil then pcall(intent.context.ReleaseInstructorWait) end
+		local rendered=pcall(function()
+			if payload ~= nil then
+				intent.context.SetSnapshot(payload)
+				if intent.operation == "ReleaseLifecycleInstructor" then intent.context.SetSelectedInstructorId("") end
+				intent.context.RefreshDynamicSelections()
+			end
+			intent.context.RefreshInstructorRequest(payload ~= nil)
+		end)
+		if not rendered then log_warning("DE-UI INSTRUCTOR_RESULT_DISPLAY_FAILED") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -138,7 +146,8 @@ script MaintenanceInstructorRequestRecoveryLogic extends Logic
 		-- Only the original response or its owned read can settle the instructor workflow.
 		local intent = self.Intent
 		if intent == nil then return false end
-		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", operation)
+		local decoded,payload=pcall(function() return _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", operation) end)
+		if not decoded then payload=nil; log_warning("DE-UI INSTRUCTOR_RESULT_DECODE_FAILED") end
 		local requestId = operation == "InstructorTendency" and type(payload) == "table" and tostring(payload.requestId or "")
 			or tostring(envelope.clientActionId or "")
 		if operation == "Load" then
