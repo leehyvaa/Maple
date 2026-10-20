@@ -123,13 +123,14 @@ script UIRequestWaitLogic extends Logic
 		for id, entry in pairs(self.Entries) do table.insert(activeEntries, {id=id, entry=entry}) end
 		local due = {}
 		for owner, pending in pairs(self.PendingReads) do
-			pending.remaining -= math.max(0, delta)
+			pending.remaining = math.max(0, pending.remaining - math.max(0, delta))
 			if pending.remaining <= 0 then table.insert(due, {owner=owner, pending=pending}) end
 		end
 		for _, item in ipairs(due) do
 			local owner, pending = item.owner, item.pending
-			self.PendingReads[owner] = nil
+			if owner.active == false then self.PendingReads[owner] = nil end
 			if owner.active ~= false and self:Enabled() then
+				self.PendingReads[owner] = nil
 				local current, permitted = true, true
 				if pending.ports.current ~= nil then current, permitted = pcall(pending.ports.current) end
 				if current and permitted then

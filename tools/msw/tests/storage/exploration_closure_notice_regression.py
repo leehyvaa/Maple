@@ -148,9 +148,9 @@ class ExplorationClosureNoticeRegression(unittest.TestCase):
             shown=overview(); assert(confirm().ok and overview()==nil)
         ''')
 
-    def test_client_waits_for_own_saved_ack_and_can_retry_after_failure(self):
-        self.h.load_class('HeadquartersExplorationEntryLogic', {'Present', 'FindExploration', 'ResetSession',
-            'BeginRequest', 'AcknowledgeDisconnectNotice', 'OnRequestResult', 'CompleteExit', 'Fail', 'IsHome'})
+    def test_client_keeps_unknown_ack_without_replay_and_only_fast_success_navigates(self):
+        self.h.load_class('HeadquartersExplorationEntryLogic')
+        self.h.load_class('UIRequestWaitLogic')
         load_authored_handler(self.h, 'HeadquartersExplorationEntryLogic', 'OnRequestResult')
         self.lua.execute(r'''
             isvalid=function(v)return v~=nil end
@@ -182,12 +182,14 @@ class ExplorationClosureNoticeRegression(unittest.TestCase):
                     PayloadJson=_HttpService:JSONEncode({clientActionId=id,ok=ok,code=ok and 'OK' or 'SAVE_FAILED'})})
             end
             reply('stale',true); assert(entry.Phase=='ACK_CLOSURE' and #navigations==0)
-            reply(requests[1].id,false); assert(entry.Phase=='IDLE' and button.Enable and #navigations==0)
+            reply(requests[1].id,false); assert(entry.Phase=='RECOVERING' and button.Enable and #navigations==0)
+            notices[1].onConfirm(); assert(#requests==1,'unknown ACK was reissued with a new id')
+            _UIRequestWaitLogic:Advance(10); assert(button.Enable and #timers==0)
+            reply(requests[1].id,true); assert(#navigations==0, 'late success must wait for post-proof read')
+            assert(entry._T.entryPending.confirmed)
+            entry:OnEndPlay()
             entry:Present(view); notices[#notices].onConfirm()
-            timers[#timers](); assert(entry.Phase=='IDLE' and button.Enable)
-            reply(requests[2].id,true); assert(#navigations==0, 'late success after timeout must not navigate')
-            entry:Present(view); notices[#notices].onConfirm()
-            reply(requests[3].id,true)
+            reply(requests[2].id,true)
             assert(entry.Phase=='IDLE' and #navigations==1 and navigations[1]=='OPEN_DUNGEON_EXPEDITION')
         ''')
 

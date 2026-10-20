@@ -6,6 +6,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / 'tools/msw'))
 from mlua_test_harness import create_harness
+sys.path.insert(0, str(ROOT / 'tools/msw/tests/ui'))
+from ui_request_ownership_regression import load_authored_handler
 
 
 class ClientWaitTests(unittest.TestCase):
@@ -25,6 +27,8 @@ class ClientWaitTests(unittest.TestCase):
         cls.h.load_class('ExpeditionMaintenanceUILogic', {'TrackMaintenanceWait', 'ScheduleMaintenanceRead', 'TrackMaintenanceMutation', 'AcceptMaintenanceMutation', 'ObserveMaintenanceWriteConfirmation'})
         cls.h.load_class('HeadquartersAlliancePresenterLogic', {'IsAllianceOperation', 'BeginRequest', 'TrackAllianceWait', 'OwnsResponse', 'ObserveAllianceBusinessConfirmation'})
         cls.h.load_class('PostSettlementGrowthQueueLogic', {'GetBridge', 'SendAcknowledgement', 'ScheduleAcknowledgementRead', 'ConfirmAcknowledgement'})
+        cls.h.load_class('HeadquartersExplorationEntryLogic')
+        load_authored_handler(cls.h, 'HeadquartersExplorationEntryLogic', 'OnRequestResult')
 
     def setUp(self):
         self.lua.execute('''
@@ -71,6 +75,93 @@ class ClientWaitTests(unittest.TestCase):
           waiters:Advance(2);waiters:Advance(10)
           assert(reads==2 and view._T.maintenanceLoadId=='' and view._T.snapshot.gold==17)
           assert(view.StatusText.Text=='ui.support.domain_unavailable')
+        ''')
+
+    def entry_fixture(self):
+        self.check('''
+          entry=_HeadquartersExplorationEntryLogic;entry._T={};entry.RequestId='';entry.Phase='IDLE';entry.TimeoutId=0
+          entryReads={};entryFullReads={};entryRoutes={};entryButton={Enable=false};local serial=0
+          entryBridge={RequestLoadCached=function(_,id)table.insert(entryFullReads,id)end}
+          _UtilLogic={NewGuid=function()serial=serial+1 return tostring(serial)end}
+          _TimerService={ClearTimer=function()error('NATIVE_TIMER_UNAVAILABLE')end,SetTimerOnce=function()error('NO_TIMER')end}
+          _UIScreenStateLogic.CurrentScreen='PRODUCT_HOME';_UIScreenStateLogic.Navigate=function(_,action)table.insert(entryRoutes,action)end
+          _GameRequestBridgeSessionLogic={RequestScreenData=function(_,bridge,scope,id)table.insert(entryReads,id)end}
+          _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,raw)return raw end,
+            DecodeObject=function(_,raw)return raw end}
+          _PostSettlementGrowthQueueLogic.Active=false
+          _NoticePopupLogic={Show=function()end}
+          _PresentationCopyCatalogLogic.FormatLegacy=function(_,text)return text end
+          entry.RegisteredContexts={default={ScreenRoot={Enable=true},GetCurrentScreen=function()return 'HOME' end,
+            ManualButton=entryButton,GetBridge=function()return entryBridge end}}
+          entry._T.entryRunId='old-run';entry._T.entryJobId=''
+        ''')
+
+    def test_entry_missing_mutation_releases_display_and_reserves_post_proof_read(self):
+        self.entry_fixture()
+        self.check('''
+          entry:BeginRequest('ABANDON');local original=entry.RequestId
+          waiters:Advance(2);assert(entryButton.Enable)
+          waiters:Advance(8);assert(entry.RequestId=='' and entry._T.entryPending.id==original)
+          waiters:Advance(2);local first=entry.RequestId
+          assert(#entryReads==1 and entry.Phase=='VERIFY_RECOVERY')
+          entry:OnRequestResult({Topic='REQUEST_RESULT',Action='GetDispatchData',PayloadJson={clientActionId=first,ok=true,payloadJson={}}})
+          assert(entry.Phase=='RECOVERING' and entry._T.entryPending.id==original and #entryRoutes==0)
+          entry:OnUpdate(100);waiters:Advance(100);assert(#entryReads==1)
+          entry:ObserveEntryConfirmation('wrong');assert(not entry._T.entryPending.confirmed)
+          entry:ObserveEntryConfirmation(original);waiters:Advance(2);assert(#entryReads==2)
+          entry:OnRequestResult({Topic='REQUEST_RESULT',Action='GetDispatchData',PayloadJson={clientActionId=entry.RequestId,ok=true,payloadJson={}}})
+          assert(entry.Phase=='IDLE' and entry._T.entryPending==nil and #entryRoutes==1)
+        ''')
+
+    def test_entry_navigation_keeps_intent_and_late_proof_never_reopens_other_screen(self):
+        self.entry_fixture()
+        self.check('''
+          entry:BeginRequest('ABANDON');local original=entry.RequestId
+          entry:ResetSession();assert(entry._T.entryPending.id==original and entry.Phase=='RECOVERING')
+          _UIScreenStateLogic.CurrentScreen='SHOP'
+          entry:ObserveEntryConfirmation(original);entry:OnUpdate(100);waiters:Advance(100)
+          assert(#entryReads==0 and #entryRoutes==0 and entry._T.entryPending.confirmed)
+          entry:OnEndPlay();assert(entry._T.entryPending==nil and entry.Phase=='IDLE')
+        ''')
+
+    def test_entry_unknown_failure_keeps_original_intent_and_preproof_read_cannot_finish(self):
+        self.entry_fixture()
+        self.check('''
+          entry:BeginRequest('ACK_CLOSURE');local original=entry.RequestId
+          entry:OnRequestResult({Topic='REQUEST_RESULT',Action='AcknowledgeExplorationClosure',
+            PayloadJson={clientActionId=original,ok=false,code='SAVE_FAILED'}})
+          assert(entry.Phase=='RECOVERING' and entryButton.Enable and entry._T.entryPending.id==original)
+          waiters:Advance(2);local stale=entry.RequestId;assert(#entryReads==1)
+          entry:ObserveEntryConfirmation(original)
+          entry:OnRequestResult({Topic='REQUEST_RESULT',Action='GetDispatchData',PayloadJson={clientActionId=stale,ok=true,payloadJson={}}})
+          assert(#entryRoutes==0)
+          waiters:Advance(2);assert(#entryReads==2 and entry.RequestId~=stale)
+        ''')
+
+    def test_entry_silent_reads_have_two_query_limit_without_native_timer_or_permanent_owner(self):
+        self.entry_fixture()
+        self.check('''
+          entry:BeginRequest('READ');waiters:Advance(10);waiters:Advance(2)
+          waiters:Advance(10);waiters:Advance(2);waiters:Advance(10)
+          entry:OnUpdate(100);waiters:Advance(100)
+          assert(#entryReads==2 and entry.Phase=='IDLE' and entry.RequestId=='' and entry._T.entryPending==nil)
+          assert(entryButton.Enable and #entryRoutes==0)
+        ''')
+
+    def test_entry_growth_recovery_preserves_full_snapshot_and_original_slot_identity(self):
+        self.entry_fixture()
+        self.check('''
+          local fullSeen=false
+          _PostSettlementGrowthQueueLogic.BeginWithCompletion=function(_,snapshot,completion)fullSeen=snapshot.full==true return true end
+          entry:BeginRequest('RECOVERY_LOAD');waiters:Advance(10);waiters:Advance(2)
+          assert(#entryFullReads==1 and #entryReads==0 and entry.Phase=='VERIFY_GROWTH_RECOVERY')
+          entry:OnRequestResult({Topic='REQUEST_RESULT',Action='Load',PayloadJson={clientActionId=entry.RequestId,ok=true,payloadJson={full=true}}})
+          assert(fullSeen and entry.Phase=='GROWTH')
+          entry:OnEndPlay();entry._T.entryRunId='old-run';entry._T.entryJobId=''
+          entry:BeginRequest('VERIFY');waiters:Advance(10);waiters:Advance(2)
+          entry:OnRequestResult({Topic='REQUEST_RESULT',Action='GetDispatchData',PayloadJson={clientActionId=entry.RequestId,ok=true,
+            payloadJson={activeRun={state='ACTIVE_WAITING_INPUT',run={runId='different-run'}}}}})
+          assert(entry.Phase=='IDLE' and entry._T.entryPending==nil and #entryRoutes==0)
         ''')
 
     def test_maintenance_timeout_releases_only_own_mutation_and_late_never_applies_payload(self):
@@ -383,6 +474,19 @@ class ClientWaitTests(unittest.TestCase):
           assert(not waiters:DeferRead(owner,ports))
           local closed={active=true};waiters:DeferRead(closed,ports);waiters:Close(closed)
           waiters:Advance(2);assert(reads==2)
+        ''')
+
+    def test_queued_read_pauses_off_and_resumes_once_without_extending_display_wait(self):
+        self.check('''
+          local owner={active=true};local reads=0;local expired=0
+          waiters:Track(owner,'GetShop','off-mid-flight',{expired=function()expired=expired+1 end})
+          assert(waiters:DeferRead(owner,{read=function()reads=reads+1 end}))
+          enabled=false;waiters:Advance(100)
+          assert(expired==1 and reads==0 and owner.nonblocking and waiters.PendingReads[owner]~=nil)
+          enabled=true;waiters:Advance(.1);waiters:Advance(100)
+          assert(reads==1 and owner.waitReads==1 and waiters.PendingReads[owner]==nil)
+          assert(waiters:DeferRead(owner,{read=function()reads=reads+1 end}))
+          enabled=false;waiters:Close(owner);enabled=true;waiters:Advance(100);assert(reads==1)
         ''')
 
     def test_event_board_missing_reply_finishes_with_finite_background_reads(self):

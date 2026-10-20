@@ -32,6 +32,8 @@ script HeadquartersExplorationEntryLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Dungeon sessions are not resumable: the HOME exploration button always leads to dungeon selection.
+		self._T.entryPending = nil
+		self.RequestId = ""
 		self:ResetSession()
 	end
 
@@ -103,15 +105,89 @@ script HeadquartersExplorationEntryLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BeginRequest(string phase)
-		-- A unique request id and bounded wait prevent duplicate commands and stale replies.
+		-- The shared frame clock bounds presentation even when native timer registration fails.
 		self.Phase = phase
 		self.RequestId = "exploration-entry-" .. _UtilLogic:NewGuid()
-		if self.TimeoutId > 0 then _TimerService:ClearTimer(self.TimeoutId) end
-		local expected = self.RequestId
-		self.TimeoutId = _TimerService:SetTimerOnce(function()
-			self.TimeoutId = 0
-			if self.RequestId == expected then self:Fail("REQUEST_TIMEOUT") end
-		end, 20)
+		if self.TimeoutId > 0 then pcall(function() _TimerService:ClearTimer(self.TimeoutId) end) end
+		self.TimeoutId = 0
+		if self._T.entryWaitOwner == nil then self._T.entryWaitOwner = {active=true} end
+		if phase ~= "VERIFY_RECOVERY" and phase ~= "VERIFY_GROWTH_RECOVERY" and self._T.entryPending == nil then self._T.entryWaitOwner.waitReads = 0 end
+		self:TrackEntryWait(phase, self.RequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TrackEntryWait(string phase, string requestId)
+		-- Display ownership is separate from the saved operation that may still be committing.
+		local owner = self._T.entryWaitOwner
+		local expected = requestId
+		_UIRequestWaitLogic:Track(owner, "ExplorationEntry_" .. phase, requestId, {
+			visual = function()
+				if self._T.entryWaitOwner ~= owner then return end
+				local context = self:GetContext("default")
+				if context ~= nil and isvalid(context.ManualButton) then context.ManualButton.Enable = true end
+			end,
+			expired = function()
+				if self._T.entryWaitOwner ~= owner or self.RequestId ~= expected then return end
+				if phase ~= "VERIFY_RECOVERY" and phase ~= "VERIFY_GROWTH_RECOVERY" then self._T.entryPending = {id=expected, phase=phase, confirmed=false} end
+				self.RequestId, self.Phase = "", "RECOVERING"
+				self:ScheduleEntryRecovery()
+			end
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleEntryRecovery()
+		-- Reserve the second read for exact mutation confirmation; no timeout reissues a cleanup mutation.
+		local owner, pending = self._T.entryWaitOwner, self._T.entryPending
+		if owner == nil or pending == nil or not self:IsHome() or self.RequestId ~= "" then return end
+		local readOnly = pending.phase == "READ" or pending.phase == "VERIFY" or pending.phase == "RECOVERY_LOAD"
+		if readOnly and (owner.waitReads or 0) >= 2 then
+			self._T.entryPending = nil
+			self:ResetSession()
+			return
+		end
+		if not readOnly and not pending.confirmed and (owner.waitReads or 0) >= 1 then return end
+		_UIRequestWaitLogic:DeferRead(owner, {current = function()
+			return self._T.entryWaitOwner == owner and self:IsHome() and self.RequestId == ""
+		end, read = function()
+			local context = self:GetContext("default")
+			local bridge = context ~= nil and context.GetBridge() or nil
+			if bridge == nil then return end
+			if pending.phase == "RECOVERY_LOAD" then
+				self:BeginRequest("VERIFY_GROWTH_RECOVERY")
+				bridge:RequestLoadCached(self.RequestId, true)
+			else
+				self:BeginRequest("VERIFY_RECOVERY")
+				_GameRequestBridgeSessionLogic:RequestScreenData(bridge, "DISPATCH_OVERVIEW", self.RequestId)
+			end
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveEntryConfirmation(string requestId)
+		-- Only a matching server proof permits the next cleanup step; another screen is never reopened.
+		local pending = self._T.entryPending
+		if pending == nil or pending.id ~= requestId then return end
+		pending.confirmed = true
+		-- Replace an already issued pre-proof read so its snapshot cannot be used as post-proof evidence.
+		if self.RequestId ~= "" and (self.Phase == "VERIFY_RECOVERY" or self.Phase == "VERIFY_GROWTH_RECOVERY") then
+			_UIRequestWaitLogic:Resolve(self._T.entryWaitOwner, self.RequestId)
+			self.RequestId, self.Phase = "", "RECOVERING"
+		end
+		self:ScheduleEntryRecovery()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Re-entering HOME or switching automatic reads ON resumes the bounded read budget, never a write.
+		if self.Phase == "RECOVERING" then self:ScheduleEntryRecovery() end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnEntryWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		-- The exact original request ID scopes account proof to this entry flow's frozen intent.
+		self:ObserveEntryConfirmation(event.RequestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -220,8 +296,22 @@ script HeadquartersExplorationEntryLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
-		-- Navigation invalidates owned replies.
-		if self.TimeoutId > 0 then _TimerService:ClearTimer(self.TimeoutId) end
+		-- Navigation drops display ownership but retains an unconfirmed mutation until exact server proof.
+		if self.TimeoutId > 0 then pcall(function() _TimerService:ClearTimer(self.TimeoutId) end) end
+		local readOnly = self.Phase == "READ" or self.Phase == "VERIFY" or self.Phase == "RECOVERY_LOAD" or self.Phase == "VERIFY_RECOVERY" or self.Phase == "VERIFY_GROWTH_RECOVERY"
+		if self.RequestId ~= "" and not readOnly and self.Phase ~= "IDLE" then
+			self._T.entryPending = self._T.entryPending or {id=self.RequestId, phase=self.Phase, confirmed=false}
+		end
+		local budget = self._T.entryWaitOwner ~= nil and (self._T.entryWaitOwner.waitReads or 0) or 0
+		if self._T.entryWaitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.entryWaitOwner) end
+		if self._T.entryPending ~= nil then
+			self._T.entryWaitOwner = {active=true, waitReads=budget}
+			self.RequestId, self.Phase, self.TimeoutId = "", "RECOVERING", 0
+			local context = self:GetContext("default")
+			if context ~= nil and isvalid(context.ManualButton) then context.ManualButton.Enable = true end
+			return
+		end
+		self._T.entryWaitOwner, self._T.entryPending = nil, nil
 		self.TimeoutId = 0
 		self.RequestId = ""
 		self.Phase = "IDLE"
@@ -240,16 +330,55 @@ script HeadquartersExplorationEntryLogic extends Logic
 	@EventSender("LocalPlayer")
 	handler OnRequestResult(UIPresentationEvent event)
 		-- Accepts only the exact operation/id owned by the current HOME entry request.
-		if self.RequestId == "" or not self:IsHome() then return end
+		if self.RequestId == "" and self._T.entryPending == nil then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope == nil or envelope.clientActionId ~= self.RequestId then return end
+		if envelope == nil then return end
 		local expected = { READ = "GetDispatchData", ABANDON = "ManualCommand", ACK_REPLAY = "ManualCommand",
-			CLAIM = "ClaimResult", CLAIM_AUTO = "ClaimAuto", CANCEL_AUTO = "CancelAuto", ACK_AUTO = "AcknowledgeAuto", VERIFY = "GetDispatchData", RECOVERY_LOAD = "Load", ACK_CLOSURE = "AcknowledgeExplorationClosure" }
+			CLAIM = "ClaimResult", CLAIM_AUTO = "ClaimAuto", CANCEL_AUTO = "CancelAuto", ACK_AUTO = "AcknowledgeAuto", VERIFY = "GetDispatchData", VERIFY_RECOVERY = "GetDispatchData", VERIFY_GROWTH_RECOVERY = "Load", RECOVERY_LOAD = "Load", ACK_CLOSURE = "AcknowledgeExplorationClosure" }
+		local pending = self._T.entryPending
+		if pending ~= nil and pending.id == envelope.clientActionId and event.Action == expected[pending.phase] then
+			_UIRequestWaitLogic:Resolve(self._T.entryWaitOwner, pending.id)
+			if envelope.ok == true then self:ObserveEntryConfirmation(pending.id) end
+			return
+		end
+		if envelope.clientActionId ~= self.RequestId or not self:IsHome() then return end
 		if event.Action ~= expected[self.Phase] then return end
+		if self._T.entryWaitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.entryWaitOwner, self.RequestId) end
+		local finishedRequestId = self.RequestId
 		if self.TimeoutId > 0 then _TimerService:ClearTimer(self.TimeoutId) end
 		self.TimeoutId = 0
 		self.RequestId = ""
+		if self.Phase == "VERIFY_GROWTH_RECOVERY" then
+			if envelope.ok ~= true then self.Phase = "RECOVERING" self:ScheduleEntryRecovery() return end
+			self._T.entryPending = nil
+			self.Phase = "RECOVERY_LOAD"
+		end
+		if self.Phase == "VERIFY_RECOVERY" then
+			self.Phase = "RECOVERING"
+			if envelope.ok ~= true or pending == nil then self:ScheduleEntryRecovery() return end
+			local overview = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+			if overview == nil then self:ScheduleEntryRecovery() return end
+			local readOnly = pending.phase == "READ" or pending.phase == "VERIFY" or pending.phase == "RECOVERY_LOAD"
+			if not readOnly and not pending.confirmed then return end
+			self._T.entryPending = nil
+			local found = self:FindExploration(overview)
+			if pending.phase ~= "READ" and ((found.run ~= nil and found.run.runId ~= self._T.entryRunId)
+				or (found.job ~= nil and found.job.jobId ~= self._T.entryJobId)) then self:Fail("EXPLORATION_SLOT_OCCUPIED") return end
+			if pending.phase == "ACK_CLOSURE" then self:CompleteExit() return end
+			self:Present(overview)
+			return
+		end
 		if envelope.ok ~= true then
+			local uncertain = {SAVE_FAILED=true, ATOMIC_COMMIT_UNCERTAIN=true, PERSISTENCE_DOMAIN_UNAVAILABLE=true,
+				PERSISTENCE_RECOVERING=true, REQUEST_EXCEPTION=true, INTERNAL_ERROR=true}
+			if uncertain[envelope.code] then
+				self._T.entryPending = {id=finishedRequestId, phase=self.Phase, confirmed=false}
+				self.Phase = "RECOVERING"
+				local context = self:GetContext("default")
+				if context ~= nil and isvalid(context.ManualButton) then context.ManualButton.Enable = true end
+				self:ScheduleEntryRecovery()
+				return
+			end
 			if (self.Phase == "CLAIM" or self.Phase == "CLAIM_AUTO" or self.Phase == "CANCEL_AUTO")
 				and envelope.code == "INVENTORY_FULL" then
 				self:ResetSession()
@@ -328,6 +457,8 @@ script HeadquartersExplorationEntryLogic extends Logic
 	method void OnEndPlay()
 		-- Releases pending timers between Maker sessions.
 		self._T.recoveryTicket = nil
+		self._T.entryPending = nil
+		self.RequestId = ""
 		self:ResetSession()
 	end
 end
