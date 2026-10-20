@@ -19,9 +19,24 @@
 
 `C:/DungeonExplorers`·Maker 사용 금지는 해제됐지만 메인 폴더 파일을 직접 덮어쓰거나 복사하지 않는다. 사용자가 전달한 `wip/mail-pending-20261020=2d77428a4e3a64abfa680ca894451b8cbb997748`의 부모는246이며 실제 diff는36경로다. 사전 WIP70경로 중34개는 줄바꿈 차이였고, 실제 겹침은 storage 시험3개뿐이다. CSV7개·AccountResetOverlayUI는 양쪽 내용 충돌이 없어 다시 작성하지 않는다. 격리 후보에서 merge하고 시험의 양쪽 보호 단언을 정본 정책에 맞춰 합친다.
 
-병합 검증 뒤 Maker가 읽는 `C:/DungeonExplorers`의 체크아웃 전환은 **사용자에게 정확한 SHA를 요청하고 완료 통보를 받은 뒤** 진행한다. 에이전트가 직접 바꾸지 않는다. 후보→246→후보 롤백 때의 각 전환도 같은 절차다. 운영 DB 접근·라이브 게시·push는 금지다. 3단계 병합과 4단계 Maker 실측의 확인/미확인 결과를 따로 보고한다.
+4단계에 한해 사용자가 자동 체크아웃을 승인했다. 전환 직전 tracked 변경0을 확인하고 `git -C C:/DungeonExplorers switch --detach <SHA>`만 사용한다. 허용 SHA는 bef9418a를 조상으로 갖는 후보 커밋 또는 live246이다. 생성 메타의 직접 수정·삭제, clean/reset/stash/브랜치·태그 조작·push는 금지다. 운영 DB 접근·라이브 게시도 금지다. 최종 후보에 detach 상태로 남긴다. 사용자는 마감을 1시간 연장해 **2026-10-21 03:43:24 KST(18:43:24 UTC)**로 변경했다.
 
 새 라이브 계약은 `Resources.displaySettings.schemaVersion=1`과 `mapLandmarks` 보존, 누락 기본값 BOSS=true/TREASURE=false/ALTAR=false, 설정 setter의 nil 인자 시 기존 값 유지, 6인자 표시 설정 RPC, 장착 무기만 표시, 휴식 노드 간격 보존이다. 자동 병합으로 끝내지 않고 저장 왕복과 호출 사슬을 검증한다.
+
+
+### 4단계 실제 검증 기록 — 2026-10-21, 후보83f2e2fe
+
+현재 검증 제품 SHA는 `83f2e2fe37a714ef6436680f97653153984effc5`다. 아래 결과는 과거 NOT_RUN 기록을 갱신하며, 전체 배포 준비 완료 선언이 아니다. 마감은 사용자 승인으로03:43:24 KST까지 연장됐다.
+
+- 새 빌드:02:08:10 Error0/Warning4. 롤백에서 후보 복귀 후에도03:21:16 새 빌드 Error0/Warning4를 Refresh 후40초 이상 기다려 확인했다. 구버전 서명을 참조한 캐시 오류는 내용 변경 없는 touch·Refresh로 해소했으며 추가 제품 수정은 없다.
+- 실제 핵심 흐름: 로그인→3명 편성·출정→NODE 전투 승리·정상 ACK·수동 탐험 복귀→항구 탈출·최종 정산→상점 구매→시장 입찰 PASS. 실제 Navigate 전환 완료와 확정 서버 응답을 확인했다. 정산 gold21000→21914, 상점 원정 토큰400→100(300차감), 시장 입찰17590 뒤 gold4324. 유료 상품 구매·시장 낙찰/환불의 네이티브 다중 서버 시험은 아니다.
+- 롤백: 후보 저장본을246으로 로드, 구버전 표시 설정 저장 ACK, 구버전 재접속 복원, 후보 재로드를 수행했다. 마지막246 저장본과 후보 재로드의13 PayloadJson 영역은 모두 의미상 동일했다. mapLandmarks 포함. 중간 차이였던 정상 성장 선택2건과 기존 Maker 전용 토큰/에너지 보충은 각각 기존 게임 경로로 설명됐다. 임의 값 수정·DB 초기화·운영 DB 접근은 하지 않았다. quarantine 별도 키와 장애 영수증 조합은 호스트 사본 검증이며 이번 native 계정에 강제 주입하지 않았다.
+- 호스트 최종 six 게이트:33/33 신규 실행 PASS, Server RPC184개 목록 오류0, 시작/종료 제품 해시동일. C1 보존·C2 단회 경제·C3 관측 장애4종·C4 요청/카탈로그 범위 보호를 검사했다. C3 네 사건과 C4 장애 주입의 Maker 재현은 미검증으로 남긴다.
+- 기준 측정:246에서1200초·명시 배지40회·설정4회·누락0. Get401/Set24 모델크레딧이며 ACCOUNT_INSPECTION_READ1건의 페이지 관측이 완결되지 않아 Get401은 총량 확정값이 아니다. 후보 같은1200초 측정 창은03:23:18~03:43:20이다. 최종 Get/Set·PASS/FAIL·완료 작업량은 외부 phase4-final-report.json 및 phase4-final-report.md를 따른다. 이 문서의 기준 값만으로 C6 통과를 선언하지 않는다. 역사적 C11 출정 반복 실측을 대신하지 않는다.
+- 생성 메타:246 Refresh 뒤 후보 전용62 codeblock이 자동 제거돼 directory2개만 남았고, 후보 Refresh가 다시62개를 생성했다. 에이전트의 수작업 삭제·수정·복사0. 최종 경로64개는 원래 목록과 같으며 directory2개 해시는 동일, codeblock62개 해시는 변경됐다. 원본 목록과 복귀 비교는 외부 generated-metadata-to-commit.json / generated-metadata-return-audit.json이다. 사용자가 최종 Maker 생성64개를 커밋해야 한다.
+- 정상 정산 전환 중 REQUEST_TIMEOUT 안내 뒤 같은 요청이 성공한 표시 현상은 다음 업데이트 목록에 기록한다. 스크립트 탐색 중 잘못된 메서드 호출/준비 전 assert2건은 검증 probe 오류로 원본 로그에 구분했으며 제품 Error0으로 숨기지 않는다.
+
+실행 증거는 시스템 임시 reviews/phase4-bef9418a의83f2-core-flow-normal.json,246-load-save-normal.json,246-clean-credit-runtime.json,20261021_023736·024633·024838·025414·025830·031925·032249/server_main.json 및246-to-candidate-reload-comparison.json이다. 실제 PUBLISHED에서 과거 SkillSource 실패가 발생했는지는 미확인이다.
 
 ### 1단계 완료 기록 — 2026-10-20 12:02:35 UTC
 
