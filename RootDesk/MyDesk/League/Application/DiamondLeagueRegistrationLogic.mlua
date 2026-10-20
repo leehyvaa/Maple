@@ -22,6 +22,8 @@ script DiamondLeagueRegistrationLogic extends Logic
 		-- Makes the private tier and pending publication durable before updating the shared membership.
 		local recovery=domains.league._T.diamondRegistrationRecovery
 		if recovery~=nil and not recovery.done then return {ok=false,code="PERSISTENCE_RECOVERING"} end
+		local input=data
+		data=_MasterDataValueLogic:CopyValue(data)
 		local marker = data.diamondRoster
 		if marker ~= nil and data.season ~= nil and data.season.tierId == "DIAMOND"
 			and not self:HasUsableMarker(domains, marker) then
@@ -33,19 +35,51 @@ script DiamondLeagueRegistrationLogic extends Logic
 			end
 		end
 		if data.diamondRoster == nil or data.diamondRoster.publicationPending ~= true then return { ok = true, code = "NO_PUBLICATION" } end
+		local record=self:PrepareMembership(owner,domains,data)
+		if not record.ok then return record end
 		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = domains.league, domainKey = _PersistenceDomainRegistryLogic.LeagueKey } })
 		if not unit.ok then return unit end
 		local loaded = domains.league:GetData()
 		if loaded == nil then return { ok = false, code = "LEAGUE_PAYLOAD_INVALID" } end
 		data.dataVersion = loaded.dataVersion
+		domains.league._T.diamondRegistrationRecovery=record
 		domains.league:Store(data)
+		record.markerRaw=domains.league.PayloadJson
 		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "DIAMOND_MEMBERSHIP_PENDING", forceSave = true })
-		if not committed.ok then return committed end
-		data.dataVersion = domains.league:GetData().dataVersion
-		local published = self:PublishMarker(domains, data)
-		if published.ok then domains.league:Store(data) end
+		if not committed.ok then
+			local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+			if save~=nil and save:CanWriteDomains({"League"}) then domains.league._T.diamondRegistrationRecovery=nil end
+			return committed
+		end
+		local published=self:AttemptFinalize(owner,record)
+		if published.ok then
+			-- Keep the synchronous caller's detached view consistent with the historical method contract.
+			input.diamondRoster=_MasterDataValueLogic:CopyValue(domains.league:GetData().diamondRoster)
+			input.dataVersion=domains.league:GetData().dataVersion
+		end
 		return published
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareMembership(Entity owner, table domains, table draft)
+		-- Freeze the original tier/member epoch and exact public bytes before the private native write.
+		local marker=self:BuildMarkerSnapshot(domains,draft)
+		if not marker.ok or marker.snapshot==nil then return marker end
+		local publication=_DiamondLeagueRosterStorageLogic:PreparePublication(marker.snapshot)
+		if not publication.ok then return publication end
+		publication.alive=function()
+			if not isvalid(owner) then return false end
+			local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+			return save~=nil and not save.Closing
+		end
+		local completion=_MasterDataValueLogic:CopyValue(draft)
+		completion.diamondRoster.publishedTier=publication.snapshot.leagueTierId
+		completion.diamondRoster.publicationPending=false
+		local identity=_PersistenceResiliencePortLogic:ReadRequestIdentity(owner)
+		return {ok=true,owner=owner,mode="MEMBERSHIP",reason="DIAMOND_MEMBERSHIP_PENDING",publication=publication,
+			completion=completion,requestId=identity.requestId or "",requestOperation=identity.requestOperation or "",
+			actionId=draft.diamondRoster.registeredActionId or "",phase="MARKER"}
 	end
 
 	@ExecSpace("ServerOnly")
@@ -126,9 +160,29 @@ script DiamondLeagueRegistrationLogic extends Logic
 			if save:CanWriteDomains({"League"}) then domains.league._T.diamondRegistrationRecovery=nil end
 			return committed
 		end
-		local completed=self:Finalize(owner)
-		if not completed.ok then self:QueueRegistration(owner,record) end
-		return completed
+		return self:AttemptFinalize(owner,record)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AttemptFinalize(Entity owner, table record)
+		-- A script exception after the private commit must retain the same continuation capability.
+		local completed,result=pcall(function() return self:Finalize(owner) end)
+		if not completed or type(result)~="table" then
+			self:ReportFinalizerFailure(owner,record,"FINALIZE",type(result))
+			result={ok=false,code="DIAMOND_FINALIZE_EXCEPTION"}
+		end
+		if not result.ok then self:QueueRegistration(owner,record) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReportFinalizerFailure(Entity owner, table record, string phase, string errorType)
+		-- Error values may contain private state; report only the trusted request identity and type.
+		pcall(function() _ResilienceReportLogic:Record(owner,{eventType="REQUEST_EXCEPTION",code="DIAMOND_FINALIZE_EXCEPTION",
+			ruleId="PERSIST.REQUEST.EXCEPTION",requestKind="BUSINESS_CONTINUATION",requestPhase="COMMITTED_POSTPROCESS",
+			requestOperation=record.requestOperation,requestId=record.requestId,action=phase,exceptionType=errorType,
+			failureLocation=phase=="LOCAL_STORE" and "League/Application/DiamondLeagueRegistrationLogic.mlua:CompleteMembership"
+				or "League/Application/DiamondLeagueRegistrationLogic.mlua:AttemptFinalize"}) end)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -169,7 +223,7 @@ script DiamondLeagueRegistrationLogic extends Logic
 		-- The already-confirmed private marker authorizes this existing business queue, not another registration.
 		local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		if save==nil or save.Closing then return end
-		save:QueueBusinessContinuation({confirmed={ok=true},reason="DIAMOND_ROSTER_REGISTER",requestId=record.requestId,
+		save:QueueBusinessContinuation({confirmed={ok=true},reason=record.reason or "DIAMOND_ROSTER_REGISTER",requestId=record.requestId,
 			requestOperation=record.requestOperation,incidentId=_UtilLogic:NewGuid()})
 	end
 
@@ -183,6 +237,7 @@ script DiamondLeagueRegistrationLogic extends Logic
 		if record==nil or record.owner~=owner then return {ok=false,code="DIAMOND_REGISTRATION_CAPABILITY_MISSING",requiresRepair=true} end
 		if record.done then return {ok=true,code="DIAMOND_ROSTER_REGISTERED",registrationOnly=true,duplicate=true} end
 		if save==nil or save.Closing or not save:CanWriteDomains({"League"}) then return {ok=false,code="PERSISTENCE_RECOVERING"} end
+		if record.mode=="MEMBERSHIP" and record.finalRaw~=nil then return self:CompleteMembership(owner,domains,record) end
 		if record.phase=="COMPLETION" then
 			if domains.league.PayloadJson~=record.completionRaw then return {ok=false,code="DIAMOND_COMPLETION_CHANGED",requiresRepair=true} end
 			record.done=true;record.completion=nil
@@ -192,6 +247,7 @@ script DiamondLeagueRegistrationLogic extends Logic
 		local published=_DiamondLeagueRosterStorageLogic:ConfirmPublication(record.publication)
 		if not published.ok then return published end
 		if not isvalid(owner) or save.Closing then return {ok=false,code="DIAMOND_OWNER_LEFT"} end
+		if record.mode=="MEMBERSHIP" then return self:CompleteMembership(owner,domains,record) end
 		local unit=_PersistenceUnitOfWorkLogic:Begin(owner,{{target=domains.league,domainKey=_PersistenceDomainRegistryLogic.LeagueKey}})
 		if not unit.ok then return unit end
 		record.completion.dataVersion=domains.league:GetData().dataVersion
@@ -202,5 +258,24 @@ script DiamondLeagueRegistrationLogic extends Logic
 		if not stored.ok then return stored end
 		record.done=true;record.completion=nil
 		return {ok=true,code="DIAMOND_ROSTER_REGISTERED",registrationOnly=true}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CompleteMembership(Entity owner, table domains, table record)
+		-- Clearing the publication flag keeps the historical deferred save, with no second native commit.
+		local league=domains.league
+		if record.finalRaw~=nil then
+			if league.PayloadJson~=record.finalRaw then return {ok=false,code="DIAMOND_COMPLETION_CHANGED",requiresRepair=true} end
+			_PersistenceHooksLogic:MarkDomainDirty(owner,_PersistenceDomainRegistryLogic.LeagueKey)
+		else
+			record.completion.dataVersion=league:GetData().dataVersion
+			local stored,failure=pcall(function() league:Store(record.completion) end)
+			-- Store has no yielding IO. A post-assignment dirty-hook error retains that exact produced raw value.
+			if league.PayloadJson~=record.markerRaw then record.finalRaw=league.PayloadJson end
+			if not stored then self:ReportFinalizerFailure(owner,record,"LOCAL_STORE",type(failure)) end
+			if not stored or record.finalRaw==nil then return {ok=false,code="DIAMOND_MEMBERSHIP_POSTPROCESS"} end
+		end
+		record.done=true;record.completion=nil
+		return {ok=true,code="OK"}
 	end
 end

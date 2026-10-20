@@ -3,6 +3,7 @@
 This host suite proves no blind stable-body rewrite. Missing UNKNOWN bodies remain
 unconfirmed (NOT evidence that every storage outage can be completed in-session).
 """
+import json
 import sys
 import subprocess
 import unittest
@@ -251,18 +252,7 @@ class DiamondRegistrationRecoveryTests(unittest.TestCase):
         ''')
 
     def test_current_saved_marker_round_trips_actual_a23_league_reader_writer(self):
-        old = subprocess.check_output(['git', 'show', 'a23a64a6:RootDesk/MyDesk/League/State/PlayerLeagueComponent.mlua'], cwd=ROOT).decode('utf-8-sig')
-        required = {'Hydrate', 'RestorePayload', 'GetData', 'ValidateStoredRecord', 'ValidateStoredRewardChest', 'ValidatePayload', 'Store'}
-        self.lua.execute('releasedLeague={_T={},Entity=owner,CachedJson=""}')
-        loaded = set()
-        for name, parameters, body in authored.method_bodies(old):
-            if name not in required:
-                continue
-            args = [item.strip().split()[-1] for item in parameters.split(',') if item.strip()]
-            body = authored.lower_continue(authored.lower_compound_assignments(body))
-            self.lua.globals().releasedLeague[name] = self.lua.eval('function(self,' + ','.join(args) + ')\n' + body + '\nend' if args else 'function(self)\n' + body + '\nend')
-            loaded.add(name)
-        self.assertEqual(loaded, required)
+        self.load_released_league()
         self.lua.execute('''
             assert(register().ok);assert_complete()
             local current=league.PayloadJson
@@ -275,6 +265,248 @@ class DiamondRegistrationRecoveryTests(unittest.TestCase):
             league:Hydrate(releasedLeague.PayloadJson);assert(league:ValidatePayload())
             assert(league:GetData().season.teams[1].power==100 and league:GetData().ticket.balance==7)
             assert(writes==2 and publicSets==1)
+        ''')
+
+    def load_released_league(self):
+        old = subprocess.check_output(['git', 'show', 'a23a64a6:RootDesk/MyDesk/League/State/PlayerLeagueComponent.mlua'], cwd=ROOT).decode('utf-8-sig')
+        required = {'Hydrate', 'RestorePayload', 'GetData', 'ValidateStoredRecord', 'ValidateStoredRewardChest', 'ValidatePayload', 'Store'}
+        self.lua.execute('releasedLeague={_T={},Entity=owner,CachedJson=""}')
+        loaded = set()
+        for name, parameters, body in authored.method_bodies(old):
+            if name not in required:
+                continue
+            args = [item.strip().split()[-1] for item in parameters.split(',') if item.strip()]
+            body = authored.lower_continue(authored.lower_compound_assignments(body))
+            self.lua.globals().releasedLeague[name] = self.lua.eval('function(self,' + ','.join(args) + ')\n' + body + '\nend' if args else 'function(self)\n' + body + '\nend')
+            loaded.add(name)
+        self.assertEqual(loaded, required)
+
+    def prepare_membership(self):
+        self.lua.execute('''
+            assert(register().ok);notices={}
+            membership=copy(league:GetData());membership.season.tierId='BRONZE'
+            membership.diamondRoster.version=2;membership.diamondRoster.publicationPending=true
+            local ports=_PersistenceResiliencePortLogic.ResilienceRecoveryPort
+            ports.identity=function()return {requestId='membership-original',requestOperation='RequestGetLeague'}end
+            function flush_membership()
+                return coordinator:RunAccountOperation('RequestGetLeague',false,function()
+                    return _DiamondLeagueRegistrationLogic:FlushPublication(owner,domains,membership)
+                end)
+            end
+            function assert_membership_complete()
+                assert(record().done and not league:GetData().diamondRoster.publicationPending)
+                assert(league:GetData().diamondRoster.publishedTier=='' and indexValue==0)
+                assert(manager.RequestReady and not manager.UnsafeSession and not coordinator.OperationInProgress)
+            end
+        ''')
+
+    def test_membership_private_ack_loss_resumes_frozen_publication_after_confirmation(self):
+        self.prepare_membership()
+        self.lua.execute('''
+            local native=storage.TransactSetByInfoAndWait;local count=0
+            storage.TransactSetByInfoAndWait=function(self,values)
+                count=count+1;local code,keys=native(self,values)
+                if count==1 then return 1000001,{}end;return code,keys
+            end
+            assert(not flush_membership().ok and publicSets==1)
+            _AsyncSnapshotLogic.Publish=function()error('membership projection must remain frozen')end
+            recover();assert(publicSets==1)
+            recover();assert_membership_complete()
+            assert(publicSets==2 and indexSets==2 and writes==3 and reads==1)
+            assert(notices[#notices].detail.requestId=='membership-original')
+        ''')
+
+    def test_membership_public_ack_loss_confirms_only_original_body_without_new_private_write(self):
+        self.prepare_membership()
+        self.lua.execute('''
+            local native=publicStorage.SetByInfoAndWait
+            publicStorage.SetByInfoAndWait=function(self,info,raw)native(self,info,raw);return 1000001 end
+            assert(not flush_membership().ok and publicSets==2 and indexSets==1)
+            _AsyncSnapshotLogic.Publish=function()error('must not recompute membership')end
+            recover();assert_membership_complete()
+            assert(publicSets==2 and publicReads==1 and indexSets==2 and writes==3)
+        ''')
+
+    def test_membership_normal_path_adds_no_native_confirmation_or_completion_write(self):
+        self.prepare_membership()
+        self.lua.execute('''
+            assert(flush_membership().ok);assert_membership_complete()
+            assert(publicSets==2 and indexSets==2 and publicReads==0 and writes==3)
+            assert(flush_membership().ok and publicSets==2 and writes==3)
+        ''')
+
+    def test_membership_prewrite_exception_keeps_prior_dirty_progress_and_has_no_public_effect(self):
+        self.prepare_membership()
+        self.lua.execute('''
+            resources.PayloadJson='{"gold":1234,"olderDirty":true}'
+            coordinator:MarkDomainDirty('Resources')
+            local before=league.PayloadJson;local generation=coordinator.DomainGenerations.Resources
+            _AsyncSnapshotLogic.Publish=function()error('private preparation value')end
+            assert(not flush_membership().ok)
+            assert(league.PayloadJson==before and resources.PayloadJson=='{"gold":1234,"olderDirty":true}')
+            assert(coordinator.DomainGenerations.Resources==generation and writes==2 and publicSets==1)
+            assert(manager.RequestReady and not manager.UnsafeSession and not coordinator.OperationInProgress)
+        ''')
+
+    def test_membership_late_public_write_waits_read_only_and_finishes_after_same_body_appears(self):
+        self.prepare_membership()
+        self.lua.execute('''
+            publicStorage.SetByInfoAndWait=function()publicSets=publicSets+1;return 1000001 end
+            assert(not flush_membership().ok)
+            local frozen=record().publication.raw
+            recover();assert(publicSets==2 and indexSets==1 and not record().done)
+            local native=publicStorage.GetAndWait
+            publicStorage.GetAndWait=function()publicReads=publicReads+1;return 1000006,nil end
+            recover();assert(publicSets==2 and indexSets==1 and manager.RequestReady)
+            publicStorage.GetAndWait=native
+            shared[record().publication.snapshot.snapshotId]=frozen
+            recover();assert_membership_complete()
+            assert(publicSets==2 and writes==3 and record().publication.raw==frozen)
+        ''')
+
+    def test_membership_post_store_exception_finishes_dirty_mark_without_second_store_or_publication(self):
+        self.prepare_membership()
+        self.lua.execute('''
+            local native=league.Store;local count=0;local reports=0
+            _ResilienceReportLogic.Record=function(_,entity,event)
+                assert(entity==owner and event.exceptionType=='string' and event.requestId=='membership-original')
+                assert(event.action=='LOCAL_STORE' and event.payloadJson==nil);reports=reports+1
+            end
+            league.Store=function(self,data)
+                count=count+1;native(self,data)
+                if count==2 then error('after exact local assignment')end
+            end
+            assert(not flush_membership().ok and record().finalRaw==league.PayloadJson)
+            local after=league.PayloadJson
+            recover();assert_membership_complete()
+            assert(league.PayloadJson==after and count==2 and writes==3 and publicSets==2 and indexSets==2 and reports==1)
+        ''')
+
+    def test_membership_off_and_owner_leave_never_rebuild_or_publish_a_new_epoch(self):
+        self.prepare_membership()
+        self.lua.execute('''
+            local native=publicStorage.SetByInfoAndWait
+            publicStorage.SetByInfoAndWait=function(self,info,raw)native(self,info,raw);return 1000001 end
+            assert(not flush_membership().ok)
+            local frozen=record().publication.raw
+            local flags={RESILIENCE_RECHECK_ENABLED=false}
+            _ResiliencePolicyLogic.IsEnabled=function(_,key)return flags[key]~=false end
+            coordinator:OnUpdate(1)
+            assert(publicReads==0 and publicSets==2 and record().publication.raw==frozen)
+            flags.RESILIENCE_RECHECK_ENABLED=true
+            coordinator.Closing=true
+            local result=_DiamondLeagueRegistrationLogic:Finalize(owner)
+            assert(not result.ok and publicReads==0 and publicSets==2 and indexSets==1)
+            assert(record().publication.raw==frozen and #notices==0)
+        ''')
+
+    def test_membership_normal_native_calls_and_saved_fields_match_actual_a23_flush(self):
+        self.prepare_membership()
+        old = subprocess.check_output(['git', 'show', 'a23a64a6:RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua'], cwd=ROOT).decode('utf-8-sig')
+        for name, parameters, body in authored.method_bodies(old):
+            if name not in {'FlushPublication', 'PublishMarker'}:
+                continue
+            args = [item.strip().split()[-1] for item in parameters.split(',') if item.strip()]
+            body = authored.lower_continue(authored.lower_compound_assignments(body))
+            self.lua.globals()._DiamondLeagueRegistrationLogic[name] = self.lua.eval('function(self,' + ','.join(args) + ')\n' + body + '\nend')
+        self.lua.execute('assert(flush_membership().ok)')
+        old_counts = tuple(self.lua.eval(name) for name in ('writes', 'publicSets', 'publicReads', 'indexSets'))
+        old_account = self.lua.globals().league.PayloadJson
+        old_body = dict(self.lua.globals().shared.items())
+        self.setUp()
+        self.prepare_membership()
+        self.lua.execute('assert(flush_membership().ok);assert_membership_complete()')
+        self.assertEqual(old_counts, tuple(self.lua.eval(name) for name in ('writes', 'publicSets', 'publicReads', 'indexSets')))
+        current_account = self.lua.globals().league.PayloadJson
+        self.assertTrue(json.loads(old_account) == json.loads(current_account), 'normal membership fields changed')
+        self.assertEqual(len(old_account.encode('utf-8')), len(current_account.encode('utf-8')))
+        current_body = dict(self.lua.globals().shared.items())
+        self.assertEqual(set(old_body), set(current_body))
+        for key, raw in old_body.items():
+            self.assertTrue(json.loads(raw) == json.loads(current_body[key]), 'normal public membership fields changed')
+            self.assertEqual(len(raw.encode('utf-8')), len(current_body[key].encode('utf-8')))
+        self.load_released_league()
+        self.lua.execute('''
+            releasedLeague:Hydrate(league.PayloadJson);assert(releasedLeague:ValidatePayload())
+            local old=releasedLeague:GetData()
+            assert(old.season.tierId=='BRONZE' and old.diamondRoster.publishedTier=='')
+            assert(not old.diamondRoster.publicationPending and old.diamondRoster.version==2)
+            assert(old.ticket.receipt=='old-ticket' and old.unknown.keep=='legacy-value')
+            releasedLeague:Store(old);league:Hydrate(releasedLeague.PayloadJson)
+            assert(league:ValidatePayload() and league:GetData().diamondRoster.memberIds[3]=='C3')
+            assert(league:GetData().ticket.balance==7 and writes==3)
+        ''')
+
+    def test_registration_prewrite_exception_preserves_prior_dirty_progress_without_native_submission(self):
+        self.lua.execute('''
+            resources.PayloadJson='{"gold":1234,"olderDirty":true}';coordinator:MarkDomainDirty('Resources')
+            local before=league.PayloadJson;local generation=coordinator.DomainGenerations.Resources
+            _LeagueTeamDomainLogic.BuildSeasonTeams=function()error('private roster value')end
+            assert(not register().ok and writes==0 and publicSets==0)
+            assert(league.PayloadJson==before and resources.PayloadJson=='{"gold":1234,"olderDirty":true}')
+            assert(coordinator.DomainGenerations.Resources==generation and manager.RequestReady and not manager.UnsafeSession)
+        ''')
+
+    def test_registration_and_membership_incomplete_success_ack_confirm_before_publication(self):
+        for membership in (False, True):
+            with self.subTest(membership=membership):
+                self.setUp()
+                if membership:
+                    self.prepare_membership()
+                self.lua.globals().membership_mode = membership
+                self.lua.execute('''
+                    local native=storage.TransactSetByInfoAndWait;local count=0;local beforePublic=publicSets
+                    storage.TransactSetByInfoAndWait=function(self,values)
+                        count=count+1;local code,keys=native(self,values)
+                        if count==1 then return 0,{}end;return code,keys
+                    end
+                    local result=membership_mode and flush_membership() or register()
+                    assert(not result.ok and publicSets==beforePublic and coordinator._T.pendingWriteRecovery~=nil)
+                    recover();assert(publicSets==beforePublic)
+                    recover()
+                    if membership_mode then assert_membership_complete() else assert_complete() end
+                    assert(reads==1 and publicSets==beforePublic+1 and manager.RequestReady)
+                ''')
+
+    def test_exception_after_publication_retains_original_registration_or_membership_continuation(self):
+        for membership in (False, True):
+            with self.subTest(membership=membership):
+                self.setUp()
+                if membership:
+                    self.prepare_membership()
+                self.lua.globals().membership_mode = membership
+                self.lua.execute('''
+                    local confirm=_DiamondLeagueRosterStorageLogic.ConfirmPublication;local injected=false;local reports=0
+                    _ResilienceReportLogic.Record=function(_,entity,event)
+                        assert(entity==owner and event.exceptionType=='string' and event.action=='FINALIZE')
+                        assert(event.requestId==(membership_mode and 'membership-original' or action));reports=reports+1
+                    end
+                    _DiamondLeagueRosterStorageLogic.ConfirmPublication=function(self,attempt)
+                        local result=confirm(self,attempt)
+                        if result.ok and not injected then injected=true;error('after original publication')end
+                        return result
+                    end
+                    local result=membership_mode and flush_membership() or register()
+                    assert(not result.ok and result.code=='DIAMOND_FINALIZE_EXCEPTION' and injected and reports==1)
+                    assert(coordinator._T.pendingBusinessContinuations.DIAMOND_REGISTRATION~=nil)
+                    local before=publicSets;recover()
+                    if membership_mode then assert_membership_complete() else assert_complete() end
+                    assert(publicSets==before and reports==1 and manager.RequestReady)
+                ''')
+
+    def test_finalize_exception_before_publication_keeps_confirmed_marker_and_queues_once(self):
+        self.lua.execute('''
+            local confirm=_DiamondLeagueRosterStorageLogic.ConfirmPublication;local injected=false
+            _DiamondLeagueRosterStorageLogic.ConfirmPublication=function(self,attempt)
+                if not injected then injected=true;error('before publication')end
+                return confirm(self,attempt)
+            end
+            local result=register()
+            assert(not result.ok and injected and writes==1 and publicSets==0)
+            local frozen=record().publication.raw
+            assert(coordinator._T.pendingBusinessContinuations.DIAMOND_REGISTRATION~=nil)
+            recover();assert_complete()
+            assert(record().publication.raw==frozen and writes==2 and publicSets==1 and indexSets==1)
         ''')
 
 
