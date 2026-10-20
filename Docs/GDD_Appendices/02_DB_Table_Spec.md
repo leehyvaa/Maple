@@ -77,7 +77,7 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 | `QuestProgress` | `QuestProgress`, `AchievementProgress`, `GameplayFactOutbox` |
 | 나머지 8개 키 | 각 도메인을 독립 저장. `PendingJobs`도 독립 유지 |
 
-묶음은 schema 1의 `ACCOUNT_BUNDLE_1`이며 각 도메인의 기존 저장 JSON을 내부에 보존한다. 4000바이트 단위 비용이 감소할 때만 `ACCOUNT_BUNDLE_PACKED_8191_1` 압축을 사용한다. 도메인별 schema·검증·크기 한도는 유지하고 묶음 원문은 280000바이트 이하다. 숫자 원문·null·빈 배열/객체·알 수 없는 필드를 보존한다.
+묶음은 schema 1의 `ACCOUNT_BUNDLE_1`이며 각 도메인의 기존 저장 JSON을 내부에 보존한다. 4000바이트 단위 비용이 감소할 때만 `ACCOUNT_BUNDLE_PACKED_8191_1` 압축을 사용한다. 도메인별 schema·검증·쓰기 크기 한도와 묶음 wire/압축 해제 후 원문 280000바이트 상한은 유지한다. `RESILIENCE_TOLERANT_READ_ENABLED`가 켜져 있으면 현재 쓰기 한도만 넘은 기존 멤버는 이 고정 상한 안에서 해독해 반환한다. bootstrap은 해당 영역과 물리 키·업무 의존 영역의 쓰기를 차단하고 `DOMAIN_ISOLATED`로 보고한다. 해독 불가 묶음이나 플래그 OFF는 기존 묶음 전체 격리를 유지한다. 운영 읽기는 확인된 멤버 원문을 열람할 수 있지만 `Prepare`의 쓰기 한도는 완화하지 않으며 부분 저장·기본값 대체·원문 수정은 하지 않는다. 정상 한도 이내 경로는 추가 정책 조회나 DB 호출이 없다. 숫자 원문·null·빈 배열/객체·알 수 없는 필드를 보존한다.
 
 부분 원자 저장이 QuestProgress·AchievementProgress·GameplayFactOutbox 중 하나를 선택하면 PlayerSaveCoordinatorComponent.IncludeBufferedExploration이 나머지 dirty 사실 도메인도 선택해 진행과 ACK를 함께 확정한다. 그 밖의 선택하지 않은 멤버는 마지막 저장 성공본으로 채운다. 관련 없는 미확정 메모리를 같이 저장하지 않는다. 물리 키 성공 ACK는 그 요청에서 선택한 논리 도메인에만 매핑하고, generation이 같은 경우만 dirty를 해제한다. 영수증·opsjournal은 묶음 밖에서 기존 원자 저장에 참여한다.
 
