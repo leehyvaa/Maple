@@ -532,10 +532,13 @@ script PlayerDBManagerComponent extends Component
 	method void ResumeConfirmedWriteRecovery()
 		-- Called only after the coordinator proved and reconciled this pending game transaction.
 		assert(self._T.writeRecoveryHeld == true, "RECOVERY_NOT_HELD")
-		self:EnsureAutosaveTimer()
 		self._T.writeRecoveryHeld = nil
-		self.UnsafeSession = false
-		self.LoadComplete, self.LoadSucceeded, self.RequestReady = true, true, true
+		-- A confirmed write is not proof that bootstrap safety hooks ran. Loaded sessions retain
+		-- their existing readiness; login alone publishes readiness after its ordered hooks.
+		if self.LoadComplete and self.LoadSucceeded and self.RequestReady
+			and self._T.persistenceTerminal ~= true and not _PersistenceHooksLogic:SaveCoordinatorState(self.Entity).closing then
+			self:EnsureAutosaveTimer()
+		end
 	end
 
 	@ExecSpace("Server")

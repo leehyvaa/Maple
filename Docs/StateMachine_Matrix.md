@@ -629,7 +629,7 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 
 ## 계정 작업 및 요청 복구 (2026-09-10)
 
-계정 요청 경계는 로드 중(`RequestReady=false`) → 로그인 훅 성공(`RequestReady=true`) → 계정 작업 점유(`OperationInProgress=true`) → 작업 종료 순서다. 로그인 훅 중 저장 결과가 불확실해 계정이 차단되면 `LoadComplete`·`LoadSucceeded`·`RequestReady`가 false로 유지되고, 뒤 훅과 autosave 등록·LOAD_OK를 실행하지 않는다. 접속 종료는 `Closing=true`로 신규 진입을 차단하고 진행 중 작업·저장을 배출한 뒤 최종 dirty 저장을 시도한다. 30초 대기 초과 또는 저장 실패를 성공으로 취급하지 않는다.
+계정 요청 경계는 로드 중(`RequestReady=false`) → 필수 안전 훅과 실행 가능한 로그인 훅 완료(`RequestReady=true`) → 계정 작업 점유(`OperationInProgress=true`) → 작업 종료 순서다. run-lock 저장 미확정은 Characters·ActiveRun·PendingJobs 보호와 해당 훅 보류로 제한한다. 같은 문자열의 저장이 확인되면 직렬 후처리가 미실행 훅만 재개하고, 그 뒤 자기 보호 범위를 해제한다. 완료·예외 훅의 메모리 진행표와 기존 미확정 거래는 플래그 OFF로 지우지 않는다. 일반 저장 복구는 로그인 훅을 건너뛰어 RequestReady를 켜지 않는다. 초기화 예약·필수 안전 훅 실패·소유자 소멸은 준비 상태를 열지 않는다. 접속 종료는 `Closing=true`로 신규 진입을 차단하고 진행 중 작업·저장을 배출한 뒤 최종 dirty 저장을 시도한다. 30초 대기 초과 또는 저장 실패를 성공으로 취급하지 않는다.
 
 각인 변경은 원요청 고정 → 2초 하위 대기 팝업 숨김 → 10초 표시 대기 해제 → 원요청 metadata/정확한 계정 저장 확정 → 필요 시 같은 방문·장비의 최신 스냅샷 순서다. metadata와 확정 후 조회는 합계 최대 2회이며 혼돈 재추첨·선택 대체·상속 재전송은 없다. 화면 종료는 표시 세션만 닫고 미확정 경제 원요청을 보존한다. 확정 후 화면 조회 예산만 소진되면 기존 표시값과 읽기 전용 안내를 유지한다.
 

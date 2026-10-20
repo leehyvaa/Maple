@@ -137,6 +137,9 @@ script PersistenceCompositionLogic extends Logic
 			end,
 			notify=function(owner,kind,detail)self:SendRecoveryNotification(owner,kind,detail)end,
 			business=function(owner,family)
+				if family=="BOOTSTRAP_HOOKS" then
+					return _PlayerBootstrapWorkflowSupportLogic:ResumeDeferredHooks(owner:GetComponent("script.PlayerDBManagerComponent"))
+				end
 				if family=="CHAMPIONS_SEASON" then return _ChampionsCommandRecoveryLogic:Finalize(owner) end
 				if family=="MANUAL_RUNTIME" then return _ManualRuntimeRecoveryLogic:Finalize(owner) end
 				if family=="AUTO_RUNTIME" then return _AutoRuntimeRecoveryLogic:Finalize(owner) end

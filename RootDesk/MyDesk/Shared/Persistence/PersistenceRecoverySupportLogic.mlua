@@ -5,8 +5,11 @@ script PersistenceRecoverySupportLogic extends Logic
 	method boolean HoldWriteRecovery(table context, table confirmation, table physical, table keys, table generations, table inlinePreparation, table result)
 		-- Preserve an immutable submitted transaction while its UoW restores request-before memory.
 		local manager = context.owner:GetComponent("script.PlayerDBManagerComponent")
+		local bootstrapRunLock = manager ~= nil and manager._T.bootstrapRunLockActive == true
+			and confirmation ~= nil and confirmation.reason == "LOAD_RUN_LOCK_RECONCILE"
+			and manager.LoadComplete and manager.LoadSucceeded
 		if confirmation == nil or confirmation.incidentId == ""
-			or context.closing() or manager == nil or not manager.RequestReady then return false end
+			or context.closing() or manager == nil or (not manager.RequestReady and not bootstrapRunLock) then return false end
 		local payloads = {}
 		for _, key in ipairs(keys) do
 			local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
@@ -21,6 +24,12 @@ script PersistenceRecoverySupportLogic extends Logic
 		end
 		confirmation.payloads, confirmation.inlinePreparation = payloads, inlinePreparation
 		confirmation.blockedDomains = context.closure(keys)
+		if bootstrapRunLock then
+			confirmation.bootstrapRunLock = true
+			-- The submitted document is Characters only; its consumers must not clean up the
+			-- active run/jobs while that exact roster string is still unconfirmed.
+			for key,_ in pairs(context.closure({"Characters","ActiveRun","PendingJobs"})) do confirmation.blockedDomains[key]=true end
+		end
 		local identity=_PersistenceResiliencePortLogic:ReadRequestIdentity(context.owner)
 		confirmation.requestId,confirmation.requestOperation=identity.requestId,identity.requestOperation
 		confirmation.requestContext = manager._T.resilienceRequestContext
@@ -330,7 +339,8 @@ script PersistenceRecoverySupportLogic extends Logic
 		local shared=write.kind=="SHARED" and write.submitted==true and write.reason=="CHAMPIONS_SHARED_WRITE"
 		if not runtime and not shared and (write.confirmed==nil or write.confirmed.ok~=true) then return end
 		local family, keys = nil, nil
-		if shared then family,keys="CHAMPIONS_SEASON",{}
+		if write.bootstrapRunLock then family,keys="BOOTSTRAP_HOOKS",{"Characters","ActiveRun","PendingJobs"}
+		elseif shared then family,keys="CHAMPIONS_SEASON",{}
 		elseif runtime then
 			family,keys="MANUAL_RUNTIME",{"ActiveRun"}
 			if write.reason=="LEAGUE_DISPATCH_RUNTIME" then table.insert(keys,"League") end
@@ -351,6 +361,10 @@ script PersistenceRecoverySupportLogic extends Logic
 		if pending==nil then
 			pending={family=family,keys=keys,reason=write.reason,incidentId=write.incidentId,
 				nextCheckAt=_UtilLogic.ElapsedSeconds+10,rounds=0,requests={}}
+			if family=="BOOTSTRAP_HOOKS" then
+				pending.reason="RequestBootstrapHooksRecovery"
+				pending.blockedDomains=context.closure(keys)
+			end
 			context.memory.pendingBusinessContinuations[family]=pending
 		else
 			pending.nextCheckAt=math.min(pending.nextCheckAt,_UtilLogic.ElapsedSeconds+10)
@@ -367,8 +381,11 @@ script PersistenceRecoverySupportLogic extends Logic
 		local pending = (context.memory.pendingBusinessContinuations or {})[family]
 		if pending == nil or pending.requiresRepair or context.closing() then return end
 		pending.nextCheckAt = _UtilLogic.ElapsedSeconds + 300
-		if context.operationBusy() or context.writeBusy() or not context.canWrite(pending.keys) then return end
+		if context.operationBusy() or context.writeBusy() then return end
 		if _ResiliencePolicyLogic == nil or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_ROLLFORWARD_ENABLED") then return end
+		-- Only this serialized continuation may pass its own post-commit hook barrier.
+		context.memory.bootstrapHooksExecuting = family=="BOOTSTRAP_HOOKS"
+		if not context.canWrite(pending.keys) then context.memory.bootstrapHooksExecuting=nil; return end
 		context.memory.continuationExecuting = true
 		local ran, result = pcall(function()
 			return context.runOperation(pending.reason, false, function()
@@ -376,6 +393,7 @@ script PersistenceRecoverySupportLogic extends Logic
 			end)
 		end)
 		context.memory.continuationExecuting = nil
+		context.memory.bootstrapHooksExecuting = nil
 		if ran and type(result) == "table" and result.ok then
 			context.memory.pendingBusinessContinuations[family] = nil
 			pcall(function()

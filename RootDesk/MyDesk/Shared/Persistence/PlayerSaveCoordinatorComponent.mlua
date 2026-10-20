@@ -59,6 +59,10 @@ script PlayerSaveCoordinatorComponent extends Component
 		for _, recovery in pairs(self._T.pendingWriteRecoveries or {}) do
 			for key, _ in pairs(recovery.blockedDomains or {}) do result[key] = "WRITE_UNCONFIRMED" end
 		end
+		local hooks = (self._T.pendingBusinessContinuations or {}).BOOTSTRAP_HOOKS
+		if hooks ~= nil and self._T.bootstrapHooksExecuting ~= true then
+			for key,_ in pairs(hooks.blockedDomains or {}) do result[key]="LOGIN_HOOK_DEFERRED" end
+		end
 		return result
 	end
 
@@ -617,7 +621,8 @@ script PlayerSaveCoordinatorComponent extends Component
 			if atomic then
 				-- The chest entitlement was frozen and committed by settlement already; unrelated later
 				-- exploration must not join this claim or become blocked by its uncertain response.
-				local participants = reason == "LEAGUE_REWARD_CHEST" and keys or self:IncludeBufferedExploration(keys)
+				local participants = (reason == "LEAGUE_REWARD_CHEST" or reason == "LOAD_RUN_LOCK_RECONCILE")
+					and keys or self:IncludeBufferedExploration(keys)
 				if not self:CanWriteDomains(participants) then return false end
 				return self:WriteAtomicKeysAndWait(participants, reason, receipt, operatorReceipt, archiveWrites)
 			end

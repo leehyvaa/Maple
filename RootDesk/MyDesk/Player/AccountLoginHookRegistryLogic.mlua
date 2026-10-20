@@ -15,31 +15,52 @@ script AccountLoginHookRegistryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean RunLogin(Entity owner, any canContinue)
+		-- Keep the public one-shot entry while bootstrap owns progress for this native entity only.
+		return self:RunLoginWithProgress(owner, {canContinue=canContinue}, {})
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunLoginWithProgress(Entity owner, table control, table progress)
 		-- Check required hooks before side effects and snapshot a stable order for this login.
 		-- The caller owns readiness; keep storage and component dependencies outside this registry.
+		local canContinue = control.canContinue
 		if type(canContinue) ~= "function" or not canContinue() then return false end
+		if progress.owner ~= nil and progress.owner ~= owner then return false end
+		progress.owner = owner
+		progress.completed, progress.deferred, progress.failed = progress.completed or {}, progress.deferred or {}, progress.failed or {}
 		for _, hookId in ipairs(self.RequiredHookIds) do
 			if self.Hooks[hookId] == nil then
 				log_error("DE-ACCOUNT LOGIN_HOOK_MISSING id=" .. hookId)
 				return false
 			end
 		end
-		local ordered = {}
-		for _, hook in pairs(self.Hooks) do table.insert(ordered, hook) end
-		table.sort(ordered, function(a, b)
-			if a.priority ~= b.priority then return a.priority < b.priority end
-			return a.id < b.id
-		end)
+		local ordered = progress.ordered
+		if ordered == nil then
+			ordered = {}
+			for _, hook in pairs(self.Hooks) do table.insert(ordered, hook) end
+			table.sort(ordered, function(a, b)
+				if a.priority ~= b.priority then return a.priority < b.priority end
+				return a.id < b.id
+			end)
+			progress.ordered = ordered
+		end
 		for _, hook in ipairs(ordered) do
+			if progress.completed[hook.id] then continue end
+			-- An exception may follow a side effect. A later pass must not blindly replay that hook.
+			if progress.failed[hook.id] then return false end
 			if _PersistenceDomainRegistryLogic:IsLoginHookUnavailable(owner, hook.id) then
+				if hook.id == "OPERATOR_ACCOUNT_RESET" then return false end
+				progress.deferred[hook.id] = true
 				log("[VRF] ACCOUNT_HOOK_DEFERRED id=" .. hook.id)
 				continue
 			end
 			local executed = pcall(function() hook.callback(owner) end)
 			if not executed then
+				progress.failed[hook.id] = true
 				log_error("DE-ACCOUNT LOGIN_HOOK_FAILED id=" .. hook.id)
 				return false
 			end
+			progress.completed[hook.id], progress.deferred[hook.id] = true, nil
 			if not canContinue() then return false end
 		end
 		log("DE-ACCOUNT LOGIN_HOOKS_DONE count=" .. tostring(#ordered))

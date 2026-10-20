@@ -177,7 +177,7 @@ script PersistenceWritePipelineLogic extends Logic
 			absentBefore = context.memory.activeWriteAttempt ~= nil and context.memory.activeWriteAttempt.absentBefore or nil }
 		pcall(function() _ResilienceReportLogic:Record(owner, { eventType = "WRITE_UNCERTAIN",
 			incidentId = incidentId, code = "ATOMIC_COMMIT_UNCERTAIN", nativeWriteCode = first.code,
-			ruleId = "PERSIST.ATOMIC.RESULT_UNKNOWN", requestKind = "USER_MUTATION",
+			ruleId = "PERSIST.ATOMIC.RESULT_UNKNOWN", requestKind = reason=="LOAD_RUN_LOCK_RECONCILE" and "LOGIN_BOOTSTRAP" or "USER_MUTATION",
 			requestOperation = reason, storageOperation = reason, userVisible = "PENDING_NONBLOCKING" }) end)
 		return first
 	end
@@ -417,7 +417,8 @@ script PersistenceWritePipelineLogic extends Logic
 			return false
 		end
 		if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(successKeys, committedKeys) then
-			if (code == 1000005 or code == 1000003 or code == 1000002) and successKeys ~= nil and #successKeys == 0 then return false end
+			local explicitReject=(code == 1000005 or code == 1000003 or code == 1000002) and successKeys ~= nil and #successKeys == 0
+			if explicitReject and reason~="LOAD_RUN_LOCK_RECONCILE" then return false end
 			local confirmation = confirmationResult ~= nil and confirmationResult.confirmation or nil
 			local recovery = confirmationResult ~= nil and confirmationResult.recovery or nil
 			if confirmation == nil then
@@ -428,6 +429,11 @@ script PersistenceWritePipelineLogic extends Logic
 					incidentId = _UtilLogic:NewGuid(), nativeCompleted = true,
 					journal = not singleKeyBatch and journal or nil,
 					storageMode = (singleKeyBatch or string.sub(reason or "", 1, 8) == "PERIODIC") and "BATCH" or "ATOMIC" }
+			end
+			if explicitReject then
+				confirmation.writeRejected=true
+				if code~=1000005 then confirmation.requiresRepair=true end
+				recovery={nextCheckDelay=60}
 			end
 			if _PersistenceRecoverySupportLogic:HoldWriteRecovery(context, confirmation, physical, keys, savedGenerations,
 				inlinePreparation, recovery or { nextCheckDelay = 10 }) then return false end

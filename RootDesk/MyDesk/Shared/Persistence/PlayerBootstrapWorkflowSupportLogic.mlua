@@ -208,7 +208,7 @@ script PlayerBootstrapWorkflowSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void Activate(PlayerDBManagerComponent manager, table keys, integer migratedKeyCount, table schemaMigration)
-		-- Activates save services after hydration and persists any run-lock repair before reporting load success.
+		-- Hydrate once; uncertain run-lock storage holds only its dependent domains while safety hooks finish.
 		local lockRepair = { changed = false }
 		local save = _PersistenceHooksLogic:SaveCoordinatorState(manager.Entity)
 		local blocked = save.blockedDomains or {}
@@ -226,13 +226,22 @@ script PlayerBootstrapWorkflowSupportLogic extends Logic
 			-- re-serializing and re-writing all eight account aggregates.
 			manager:MarkDomainDirty(_PersistenceDomainRegistryLogic.CharactersKey)
 			manager.LoginReconcileWriteCalls += 1
-			if not manager:SaveDomainsAtomicAndWait({ _PersistenceDomainRegistryLogic.CharactersKey },
-					"LOAD_RUN_LOCK_RECONCILE") then
-				manager:FailLoad("RUN_LOCK_RECONCILE_SAVE_FAILED")
-				return
+			manager._T.bootstrapRunLockActive = true
+			local priorContext=manager._T.resilienceRequestContext
+			manager._T.resilienceRequestContext={requestKind="LOGIN_BOOTSTRAP",requestOperation="LOAD_RUN_LOCK_RECONCILE",requestPhase="BEFORE_MUTATION"}
+			local saved = manager:SaveDomainsAtomicAndWait({ _PersistenceDomainRegistryLogic.CharactersKey }, "LOAD_RUN_LOCK_RECONCILE")
+			manager._T.bootstrapRunLockActive = nil
+			manager._T.resilienceRequestContext=priorContext
+			if not saved then
+				-- The write pipeline already retained the exact submitted bytes if submission was possible.
+				-- Validation/no-descriptor failure preserves the stored roster and isolates it without retrying.
+				if (_PersistenceHooksLogic:SaveCoordinatorState(manager.Entity).blockedDomains or {}).Characters==nil then
+					_PersistenceDomainRegistryLogic:IsolateForLoad(manager.Entity, "Characters", "RUN_LOCK_RECONCILE_SAVE_FAILED")
+				end
+				log_warning("DE-RUN_LOCK RECONCILE_DEFERRED scoped=true")
+			else
+				log("DE-RUN_LOCK RECONCILED count=" .. tostring(lockRepair.count) .. " runId=" .. tostring(lockRepair.runId))
 			end
-			log("DE-RUN_LOCK RECONCILED count=" .. tostring(lockRepair.count)
-				.. " runId=" .. tostring(lockRepair.runId))
 		end
 		-- A cost regression is an operational alert, not evidence that an acknowledged account failed to load.
 		local budgetObserved, writeBudget = pcall(function()
@@ -252,16 +261,18 @@ script PlayerBootstrapWorkflowSupportLogic extends Logic
 		local canContinue = function()
 			return isvalid(manager) and isvalid(owner) and manager.LoadComplete and manager.LoadSucceeded
 				and manager._T.accountResetDisconnectPending ~= true
+				and not _PersistenceHooksLogic:SaveCoordinatorState(owner).closing
 		end
 		local hookObservation = nil
 		manager._T.bootstrapMigrationStage = "LOGIN_HOOKS"
 		pcall(function() hookObservation = _DiagnosticLogLogic:BeginStorageObservation("LOGIN_HOOKS", "Activity", nil, 0, "", 1) end)
-		local hooksSucceeded = _AccountLoginHookRegistryLogic:RunLogin(owner, canContinue)
+		manager._T.bootstrapHookProgress = manager._T.bootstrapHookProgress or {owner=owner}
+		local hooksSucceeded = _AccountLoginHookRegistryLogic:RunLoginWithProgress(owner, {canContinue=canContinue}, manager._T.bootstrapHookProgress)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(hookObservation, hooksSucceeded and 0 or 1, "") end)
 		-- A hook may already have blocked unsafe saves or lost its owner while storage was pending.
 		-- Preserve that terminal outcome instead of reopening readiness or replacing its reason.
 		if not isvalid(manager) or not isvalid(owner) or not manager.LoadComplete or not manager.LoadSucceeded then return end
-		if manager._T.accountResetDisconnectPending then return end
+		if manager._T.accountResetDisconnectPending or _PersistenceHooksLogic:SaveCoordinatorState(owner).closing then return end
 		if not hooksSucceeded then
 			manager:FailLoad("LOGIN_HOOK_FAILED")
 			return
@@ -278,6 +289,27 @@ script PlayerBootstrapWorkflowSupportLogic extends Logic
 			end)
 		end
 		self:ObserveActivation(manager, keys, migratedKeyCount, schemaMigration)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResumeDeferredHooks(PlayerDBManagerComponent manager)
+		-- Resume only never-executed hooks for this native owner; no login fact or run-lock recalculation.
+		if manager==nil or not isvalid(manager) or not isvalid(manager.Entity) then return {ok=false,code="OWNER_GONE"} end
+		local owner=manager.Entity
+		local progress=manager._T.bootstrapHookProgress
+		if progress==nil or progress.owner~=owner then return {ok=false,code="LOGIN_PROGRESS_UNAVAILABLE",requiresRepair=true} end
+		local canContinue=function()
+			return isvalid(manager) and isvalid(owner) and manager.LoadComplete and manager.LoadSucceeded and manager.RequestReady
+				and manager._T.accountResetDisconnectPending~=true and not _PersistenceHooksLogic:SaveCoordinatorState(owner).closing
+		end
+		if not canContinue() then return {ok=false,code="LOGIN_NOT_READY"} end
+		local completed=_AccountLoginHookRegistryLogic:RunLoginWithProgress(owner,{canContinue=canContinue},progress)
+		if not completed then return {ok=false,code="LOGIN_HOOK_RECOVERY_FAILED",requiresRepair=next(progress.failed or {})~=nil} end
+		-- Any still-unavailable hook is held by a separate domain barrier: this continuation's
+		-- own barrier is excluded only inside its serialized callback. Do not extend a mail
+		-- isolation into a permanent Characters barrier after the run-lock cleanup completed.
+		log("[VRF] BOOTSTRAP_DEFERRED_HOOKS_DONE repeatedLoginFacts=0")
+		return {ok=true,code="OK"}
 	end
 
 	@ExecSpace("ServerOnly")

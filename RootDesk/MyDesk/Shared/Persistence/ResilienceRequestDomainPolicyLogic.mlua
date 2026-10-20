@@ -18,6 +18,8 @@ script ResilienceRequestDomainPolicyLogic extends Logic
 	method table BuildRules()
 		-- Authored RPC/app call paths and canonical storage reasons; no storage or catalog query.
 		local rules = {}
+		-- Dependency protection only: the run-lock native transaction remains Characters plus its existing journal.
+		self:AddRule(rules, "LOAD_RUN_LOCK_RECONCILE", "Characters ActiveRun PendingJobs", "Characters ActiveRun PendingJobs", "SELF")
 		self:AddRule(rules, "RequestLoad|RequestScreenData|RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSessionLogic.mlua#RequestLoad|RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSessionLogic.mlua#RequestScreenData", "", "", "SAFE_SHELL_REQUIRED")
 		self:AddRule(rules, "CommitChoice|CommitUnitOfWork|EnsureAutosaveTimer|ExecuteInvasionNext|ExecuteLeagueTicketRecharge", "", "", "SELF")
 		self:AddRule(rules, "FinalizeUnitOfWork|GetAllianceSocial|GetEquipmentSpecs|HandleTerminalLoadFailure|INVASION_NEXT", "", "", "SELF")

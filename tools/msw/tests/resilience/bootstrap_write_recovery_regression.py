@@ -88,9 +88,9 @@ class BootstrapWriteRecoveryRegression(unittest.TestCase):
             local context={player=owner.PlayerComponent,storage=rewrite_storages['rewrite-profile'],
                 legacyStorage=rewrite_storages['rewrite-user']}
             local loaded=rewrite_manager:LoadBootstrapStoragePayloads(context,
-                rewrite_manager:GetStorageKeys(),rewrite_manager:GetLegacyStorageKeys())
+                _PersistenceDomainRegistryLogic:GetStorageKeys(),_PersistenceDomainRegistryLogic:GetLegacyStorageKeys())
             assert(loaded.ok and next(context.canonicalBefore)==nil)
-            for _,key in ipairs(rewrite_manager:GetStorageKeys())do
+            for _,key in ipairs(_PersistenceDomainRegistryLogic:GetStorageKeys())do
                 assert(context.canonicalAbsent[key] and loaded.physicalValues[key]~=nil)
             end
             assert(rewrite_reads==2 and rewrite_writes==0)
