@@ -36,9 +36,11 @@ script ManualSettlementRequestRecoveryLogic extends Logic
 		-- Remove presentation barriers only; the economic intent is retained separately.
 		local view=owner.view
 		if view.GetClaimRequestId()~=owner.id then return end
-		view.SetClaimRequestPending(false)
-		view.SetUiState("CONTENT","")
-		if self:Current(owner) then view.ShowSettlementFailure(owner.runId,"REQUEST_PENDING") end
+		local released=pcall(function() view.SetClaimRequestPending(false) end)
+		local displayed=pcall(function() view.SetUiState("CONTENT","") end)
+		local shown=true
+		if self:Current(owner) then shown=pcall(function() view.ShowSettlementFailure(owner.runId,"REQUEST_PENDING") end) end
+		if not released or not displayed or not shown then log_warning("DE-SETTLEMENT WAIT_DISPLAY_FAILED") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -46,6 +48,7 @@ script ManualSettlementRequestRecoveryLogic extends Logic
 		-- One metadata subscription and one current receipt snapshot, with no ClaimResult replay.
 		if self.Owners[owner.runId]~=owner then return end
 		if owner.confirmed and not self:Current(owner) then self:Finish(owner);return end
+		if owner.deliveryAttempted then return end
 		if not owner.confirmed and owner.queryId~=nil then return end
 		if owner.confirmed and owner.readId~=nil then return end
 		_UIRequestWaitLogic:DeferRead(owner.observer,{current=function()return self.Owners[owner.runId]==owner end,
@@ -81,7 +84,7 @@ script ManualSettlementRequestRecoveryLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean Consume(string operation, table envelope)
-		-- Preserve the ordinary fast receipt path and consume only late/unknown owned responses.
+		-- Deliver the exact fast response once; only late/unknown replies need observation.
 		if envelope==nil or (operation~="ClaimResult" and operation~="ManualClaimState") then return false end
 		for _,owner in pairs(self.Owners) do
 			if operation=="ManualClaimState" and owner.readId==envelope.clientActionId then
@@ -89,9 +92,11 @@ script ManualSettlementRequestRecoveryLogic extends Logic
 			end
 			if operation=="ClaimResult" and owner.id==envelope.clientActionId then
 				if envelope.ok then
-					local result=_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,operation)
-					if not owner.background and self:Current(owner) and result~=nil and result.run~=nil and result.run.runId==owner.runId then
-						self:Finish(owner);return false
+					local decoded,result=pcall(function() return _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,operation) end)
+					if not decoded then result=nil log_warning("DE-SETTLEMENT CLAIM_DECODE_FAILED") end
+					if not owner.background and self:Current(owner) and type(result)=="table" and type(result.run)=="table" and result.run.runId==owner.runId then
+						owner.confirmed=true
+						self:Deliver(owner,envelope);return true
 					end
 					self:Confirm(owner)
 				elseif not owner.confirmed and not _AutoRequestRecoveryLogic:Uncertain(envelope.code) then
@@ -109,14 +114,38 @@ script ManualSettlementRequestRecoveryLogic extends Logic
 	method void ApplySnapshot(table owner, table envelope)
 		-- Only a current, confirmed, matching completed receipt may reach the existing settlement presenter.
 		if not owner.confirmed or not self:Current(owner) then return end
-		local result=envelope.ok and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,"ManualClaimState") or nil
-		if result==nil or result.run==nil or result.run.runId~=owner.runId or result.run.state~="CLAIMED" then
-			self:Release(owner);self:Finish(owner);return
+		local decoded,result=pcall(function()
+			return envelope.ok and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,"ManualClaimState") or nil
+		end)
+		if not decoded then result=nil log_warning("DE-SETTLEMENT RECEIPT_DECODE_FAILED") end
+		if type(result)~="table" or type(result.run)~="table" or result.run.runId~=owner.runId or result.run.state~="CLAIMED" then
+			-- A confirmed claim with an unusable receipt remains protected until this view leaves.
+			owner.background=true;self:Release(owner);return
 		end
-		self:Finish(owner)
-		owner.view.SetClaimRequestPending(true)
 		local response={ok=true,code="OK",clientActionId=owner.id,payloadJson=envelope.payloadJson,currentVersion=envelope.currentVersion}
-		_ExpeditionPresentationSupportLogic:SupportApplyExpeditionRequestEnvelope(owner.sessionKey,"ClaimResult",response)
+		self:Deliver(owner,response)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Deliver(table owner, table response)
+		-- Remove this observer only while the ordinary presenter consumes the same response.
+		-- Its reentry sees no owner, so it neither recurses nor creates an observation.
+		owner.deliveryAttempted=true
+		self:Finish(owner)
+		local delivered=pcall(function()
+			owner.view.SetClaimRequestPending(true)
+			_ExpeditionPresentationSupportLogic:SupportApplyExpeditionRequestEnvelope(owner.sessionKey,"ClaimResult",response)
+		end)
+		if not delivered then
+			-- The ordinary presenter must bypass this observer while consuming its exact response.
+			-- Restore only that same view's guard on delivery failure; never read or claim again.
+			if self.Owners[owner.runId]==nil and self:Current(owner) then
+				self.Owners[owner.runId]=owner
+				owner.background=true
+				self:Release(owner)
+			end
+			log_warning("DE-SETTLEMENT RECEIPT_DELIVERY_FAILED")
+		end
 	end
 
 	@ExecSpace("ClientOnly")

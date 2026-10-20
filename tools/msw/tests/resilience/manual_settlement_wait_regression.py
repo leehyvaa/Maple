@@ -13,8 +13,12 @@ class ManualSettlementWaitTests(unittest.TestCase):
             cls.h.load_class(name)
         cls.h.load_class('ExpeditionPresentationUILogic',{'OnResultClaim','ReleasePendingSettlementClaim'})
         cls.h.load_class('RewardSummaryUILogic',{'IsPendingSettlement','ShowSettlementFailure','ClosePendingSettlement','SetWindowPresentation','Confirm','OnUpdate'})
+        cls.reward_methods={name:cls.lua.globals()._RewardSummaryUILogic[name]
+                            for name in ('ResetSession','ApplyReceiptLayout')}
 
     def setUp(self):
+        for name, method in self.reward_methods.items():
+            self.lua.globals()._RewardSummaryUILogic[name]=method
         self.lua.execute('''
             function log()end;function log_warning()end;function isvalid(v)return v~=nil end
             helper=_ManualSettlementRequestRecoveryLogic;helper:OnEndPlay();waits=_UIRequestWaitLogic;waits:OnEndPlay()
@@ -31,6 +35,7 @@ class ManualSettlementWaitTests(unittest.TestCase):
             app.SettlementShown=false;app.PlayClick=function()end;app.GetBridge=function()return {}end;app.SetUiState=function()end
             reward=_RewardSummaryUILogic;reward._T={};reward.PresentationMode='SETTLEMENT_PENDING';reward.PendingSettlementRunId='run'
             reward.PendingSettlementRemaining=2;reward.CurrentSummary=nil;reward.ConfirmDebounceRemaining=0
+            reward.SettlementSequenceRunning=false;reward.SettlementPayload=nil;reward.Confirming=false
             reward.ScreenRoot={Enable=true};reward.RewardWindow={CanvasGroupComponent={GroupAlpha=0,Interactable=false}}
             reward.SubtitleText={Text=''};reward.EmptyText={Text=''}
             reward.ConfirmButton={Enable=false,Entity={TextGUIRendererComponent={Text=''}}};reward.SettlementCloseButton=nil
@@ -54,7 +59,7 @@ class ManualSettlementWaitTests(unittest.TestCase):
     def check(self,code):self.lua.execute(code)
 
     def test_fast_claim_keeps_presenter_and_does_not_add_observation(self):
-        self.check("start();assert(not consume('ClaimResult','claim',true));assert(not helper:Blocked('run') and #reads==0 and #proofs==0)")
+        self.check("start();assert(consume('ClaimResult','claim',true));assert(not helper:Blocked('run') and #reads==0 and #proofs==0 and #deliveries==1 and deliveries[1].clientActionId=='claim')")
 
     def test_two_second_wait_releases_cover_without_enabling_another_claim(self):
         self.check("start();tick(1.99);assert(holds.SETTLEMENT_CLAIM);tick(.01);assert(not holds.SETTLEMENT_CLAIM and reward.ConfirmButton.Enable and not app.ClaimRequestPending);app:OnResultClaim();assert(#claims==0 and helper:Blocked('run'))")
@@ -123,6 +128,140 @@ class ManualSettlementWaitTests(unittest.TestCase):
             history.entries.settlement=nil
             r=_ExplorationSettlementObservationLogic:Observe(owner,'run');assert(not r.ok and r.code=='SETTLEMENT_RECEIPT_UNAVAILABLE')
             data.state='PENDING';r=_ExplorationSettlementObservationLogic:Observe(owner,'run');assert(not r.ok and r.code=='PERSISTENCE_RECOVERING')
+        ''')
+
+    def install_actual_reward_cleanup(self):
+        self.lua.globals()._RewardSummaryUILogic.ResetSession=self.reward_methods['ResetSession']
+        self.check('''
+            reward.ApplyReceiptLayout=function()end -- Detached geometry port; CloseView/ResetSession remain authored.
+            reward.SettlementBreakdown=nil;reward.SettlementMesoPanel=nil
+            reward.SettlementCloseButton=nil;reward.CombatReportButton=nil
+            reward.EmptyText.Entity={Enable=true}
+            reward.RewardRecyclerEntity={RecycleScrollView={ChangedScroll=function()end,SetTotalCount=function()end}}
+            reward.SettlementRowOrigins={};reward.FadingCells={}
+            _TimerService={ClearTimer=function()error('NATIVE_TIMER_CANCEL_FAILURE')end}
+            _UISequentialItemConsumerLogic={Cancel=function()error('SEQUENCE_CONSUMER_FAILURE')end}
+            _UIFloatingIconFxLogic={CancelOwner=function()end}
+            _UIRollingNumberTickerLogic={Cancel=function()end}
+            _ItemDetailPopupLogic={Close=function()end}
+            _FeatureIntroCardLogic={WithdrawTrigger=function()end}
+        ''')
+
+    def test_actual_delivery_navigation_exception_retains_confirmed_claim_without_replay(self):
+        self.lua.globals()._ExpeditionPresentationSupportLogic=self.h.load_class(
+            'ExpeditionPresentationSupportLogic',{'SupportApplyExpeditionRequestEnvelope'})
+        self.lua.globals()._ManualRewardSummaryHandoffLogic=self.h.load_class(
+            'ManualRewardSummaryHandoffLogic',{'StageFinalSettlement'})
+        self.check('''
+            view.GetSnapshotJson=function()return '{}'end
+            _ExpeditionPresentationSupportLogic.PendingManualSettlement=nil
+            decoded={run={runId='run',state='CLAIMED'},cargo={gold=123}}
+            _UIScreenStateLogic.Navigate=function(_,action)
+                table.insert(routes,action);error('NATIVE_NAVIGATION_FAILURE')
+            end
+            start();tick(2);helper:AccountProof('claim','RequestClaimResult');tick(2)
+            local id=reads[1].id;local owner=helper.Owners.run
+            assert(pcall(function()consume('ManualClaimState',id,true)end),'actual delivery exception escaped')
+            assert(helper.Owners.run==owner and owner.confirmed and not app.ClaimRequestPending)
+            assert(_ManualRewardSummaryHandoffLogic.PendingFinalSettlement.cargo.gold==123)
+            app:OnResultClaim();assert(#claims==0 and #reads==1)
+            assert(#routes==1 and routes[1]=='OPEN_REWARD_SUMMARY')
+        ''')
+
+    def test_actual_fast_ack_navigation_exception_keeps_original_guard_without_observation(self):
+        self.lua.globals()._ExpeditionPresentationSupportLogic=self.h.load_class(
+            'ExpeditionPresentationSupportLogic',{'SupportApplyExpeditionRequestEnvelope'})
+        self.lua.globals()._ManualRewardSummaryHandoffLogic=self.h.load_class(
+            'ManualRewardSummaryHandoffLogic',{'StageFinalSettlement'})
+        self.check('''
+            view.GetSnapshotJson=function()return '{}'end
+            _ExpeditionPresentationSupportLogic.PendingManualSettlement=nil
+            decoded={run={runId='run',state='CLAIMED'},cargo={gold=123}}
+            _UIScreenStateLogic.Navigate=function(_,action)
+                table.insert(routes,action);error('NATIVE_NAVIGATION_FAILURE')
+            end
+            start();local owner=helper.Owners.run
+            assert(pcall(function()
+                _ExpeditionPresentationSupportLogic:SupportApplyExpeditionRequestEnvelope('default','ClaimResult',
+                    {clientActionId='claim',ok=true,code='OK',payloadJson='fixture'})
+            end),'actual fast response consumer escaped')
+            assert(helper.Owners.run==owner and owner.confirmed and not app.ClaimRequestPending)
+            assert(_ManualRewardSummaryHandoffLogic.PendingFinalSettlement.cargo.gold==123)
+            app:OnResultClaim();tick(2)
+            assert(#claims==0 and #reads==0 and #proofs==0 and #routes==1)
+        ''')
+
+    def test_claim_and_receipt_decoder_exceptions_never_create_success_or_another_claim(self):
+        self.check('''
+            policy=false;start()
+            _UIPresentationEventBusLogic.DecodeObject=function()error('DECODE_FAILURE')end
+            assert(pcall(function()consume('ClaimResult','claim',true)end))
+            assert(helper.Owners.run.confirmed and helper:Blocked('run') and #deliveries==0)
+            policy=true;tick(0);tick(2);assert(#reads==1)
+            assert(pcall(function()consume('ManualClaimState',reads[1].id,true)end))
+            app:OnResultClaim()
+            assert(helper:Blocked('run') and not app.ClaimRequestPending and #claims==0 and #deliveries==0)
+            assert(#reads==1 and #proofs==0)
+        ''')
+
+    def test_release_consumer_exception_cannot_skip_safe_failure_surface_or_observer(self):
+        self.check('''
+            view.SetUiState=function()error('VIEW_CONSUMER_FAILURE')end
+            start()
+            assert(pcall(function()consume('ClaimResult','claim',false,'SAVE_FAILED')end))
+            assert(not app.ClaimRequestPending and reward.PresentationMode=='SETTLEMENT_RECOVERING')
+            assert(reward.ConfirmButton.Enable and helper:Blocked('run'))
+            tick(2);assert(#proofs==1 and #claims==0)
+        ''')
+
+    def test_reveal_and_copy_failures_cannot_remove_two_and_ten_second_escape(self):
+        self.check('''
+            _UITransitionStatusLogic.SetRevealHold=function()error('REVEAL_CONSUMER_FAILURE')end
+            _PresentationCopyCatalogLogic.Text=function()error('COPY_CONSUMER_FAILURE')end
+            policy=false;start()
+            assert(pcall(function()tick(2)end))
+            assert(reward.PresentationMode=='SETTLEMENT_RECOVERING' and reward._T.pendingReturnRemaining~=nil)
+            assert(reward.ConfirmButton.Enable and not app.ClaimRequestPending)
+            assert(pcall(function()tick(8)end))
+            assert(not reward.ScreenRoot.Enable and #routes==1 and #claims==0 and #proofs==0)
+        ''')
+
+    def test_actual_close_cleanup_exception_and_navigation_failure_do_not_repeat_close_or_claim(self):
+        self.install_actual_reward_cleanup()
+        self.check('''
+            policy=false;start();tick(2)
+            reward.SequenceStepTimerId=7
+            reward._T.releaseSettlementClaim=function()error('CLAIM_RELEASE_CONSUMER_FAILURE')end
+            _AudioCueLogic.Play=function()error('AUDIO_CONSUMER_FAILURE')end
+            _UIScreenStateLogic.Navigate=function(_,action)table.insert(routes,action);error('NAVIGATION_FAILURE')end
+            assert(pcall(function()reward:ClosePendingSettlement()end))
+            assert(not reward.ScreenRoot.Enable and reward.PendingSettlementRunId=='' and not reward.SettlementSequenceRunning)
+            assert(reward.SequenceStepTimerId==0 and not holds.SETTLEMENT_CLAIM)
+            assert(reward.PresentationMode=='IMMEDIATE_REWARD' and reward._T.pendingReturnRemaining==nil)
+            tick(100);assert(#routes==1 and #claims==0 and #proofs==0)
+        ''')
+
+    def test_actual_final_render_and_close_exceptions_keep_receipt_and_consume_continuation_once(self):
+        self.install_actual_reward_cleanup()
+        self.check('''
+            reward.PresentationMode='FINAL_SETTLEMENT';reward.PendingSettlementRunId=''
+            reward.CurrentSummary={rows={}};reward.SettlementPayload={cargo={gold=123},newGold=1123}
+            reward.SettlementSequenceRunning=true;reward.SequenceStepTimerId=7;reward.ConfirmButton.Enable=false
+            reward.SettlementMesoLabel={Entity={}};reward.SettlementBreakdown={Entity={Enable=true}}
+            reward.SettlementMesoAmount=setmetatable({},{__newindex=function()error('TOTAL_RENDER_FAILURE')end})
+            _UIMotionSequenceSupportLogic={FormatInteger=function(_,n)return tostring(n)end}
+            local receipt=_HttpService:JSONEncode(reward.SettlementPayload)
+            continued,acquired=0,0
+            reward.OnSettlementCompleted=function()continued=continued+1 end
+            _RewardAcquireOverlayLogic={Show=function(_,rows)assert(rows[1].amount==123);acquired=acquired+1 end}
+            assert(pcall(function()reward:CompleteFinalSettlementPresentation()end))
+            assert(not reward.SettlementSequenceRunning and reward.SequenceStepTimerId==0 and reward.ConfirmButton.Enable)
+            assert(_HttpService:JSONEncode(reward.SettlementPayload)==receipt)
+            reward.ConfirmDebounceRemaining=0
+            assert(pcall(function()reward:Confirm()end))
+            reward:Confirm();tick(100)
+            assert(continued==1 and acquired==1 and not reward.ScreenRoot.Enable and #claims==0)
+            assert(reward.CurrentSummary==nil and reward.OnSettlementCompleted==nil)
         ''')
 
 if __name__=='__main__':unittest.main()
