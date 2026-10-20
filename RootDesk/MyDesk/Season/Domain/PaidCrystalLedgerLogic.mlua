@@ -119,9 +119,16 @@ script PaidCrystalLedgerLogic extends Logic
 		for operationId, prior in pairs(resourceData.appliedOps or {}) do
 			if type(operationId) == "string" and string.sub(operationId, 1, #receiptPrefix) == receiptPrefix then
 				if type(prior) ~= "table" then return { ok = false, code = "LEGACY_PAID_RECEIPT_INVALID" } end
+				-- Missing legacy fields can use their persisted authorities; conflicting recorded
+				-- identities cannot be overwritten to manufacture an apparently valid receipt.
+				local purchaseId = string.sub(operationId, #receiptPrefix + 1)
+				if (prior.ownerProfileCode ~= nil and prior.ownerProfileCode ~= coreData.ownerProfileCode)
+					or (prior.purchaseId ~= nil and prior.purchaseId ~= purchaseId) then
+					return { ok = false, code = "LEGACY_PAID_RECEIPT_INVALID" }
+				end
 				local receipt = _MasterDataValueLogic:CopyValue(prior)
 				receipt.schemaVersion = 1
-				receipt.purchaseId = string.sub(operationId, #receiptPrefix + 1)
+				receipt.purchaseId = purchaseId
 				receipt.ownerProfileCode = coreData.ownerProfileCode
 				receipt.benefitEpoch = 0
 				receipt.resetEpoch = 0
