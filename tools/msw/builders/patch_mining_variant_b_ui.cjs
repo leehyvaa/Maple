@@ -26,14 +26,9 @@ function apply(b) {
 
   b.empty(p('DecorB'), {pos:[0,0], rect_size:[1022,820], enable:false});
   b.patch(p('DecorB'), {display_order:0});
-  // Narrow hanging plaque instead of A's full-width brass header; rails carry the ember accent outward.
-  plate('DecorB/PlaqueShadow', [0,326], [716,142], '#050403', 0, .6);
-  inset('DecorB/Plaque', [0,334], [700,128], IRON, '#1C1612', 1);
-  plate('DecorB/Plaque/TopBar', [0,58], [694,6], EMBER, 1);
-  for (const [i, x] of [-1,1].entries()) {
-    plate(`DecorB/Wing${i}`, [x*428,334], [156,3], EMBER, 1, .55);
-    stud(`DecorB/WingStud${i}`, [x*503,334], SPARK);
-  }
+  // 2026-10-20: the minigame title is no longer shown, so the title plaque and its wings are retired.
+  for (const name of ['DecorB/PlaqueShadow','DecorB/Plaque','DecorB/Wing0','DecorB/Wing1','DecorB/WingStud0','DecorB/WingStud1'])
+    if (b.find(p(name))) b.remove(p(name));
   inset('DecorB/Ribbon', [0,251], [960,56], '#2A211B', '#100C0A', 2, .9);
   plate('DecorB/Ribbon/TipLeft', [-477,0], [6,56], EMBER, 1);
   plate('DecorB/Ribbon/TipRight', [477,0], [6,56], EMBER, 1);

@@ -23,9 +23,8 @@ function apply(b) {
   b.patch(BASE, {pos:[0,0]});
   b.empty(p('Decor'), {pos:[0,0],rect_size:[1022,820]});
   b.patch(p('Decor'), {display_order:0});
-  card('Decor/Header', [0,310], [1022,184], V.rim, V.deep);
-  plate('Decor/Header/Highlight', [0,88], [968,2], V.cyan, 2);
-  for (const x of [-483,483]) plate(`Decor/Header/Accent${x<0?'L':'R'}`, [x,0], [4,140], V.violet, 2);
+  // 2026-10-20: the minigame title is no longer shown, so the lock-only header plate is retired.
+  if (b.find(p('Decor/Header'))) b.remove(p('Decor/Header'));
   card('Decor/GoodCard', [-354,63], [248,116], V.goodRim, V.surface);
   // 2026-10-15: the lock has no blue zone; this card now explains the red remainder.
   card('Decor/PerfectCard', [354,63], [248,116], V.badRim, V.surface);
@@ -93,12 +92,11 @@ function applyVaultTheme(b) {
   const p = name => `${BASE}/${name}`;
   const sprite = (name, color) => b.patchComponent(p(name), TYPE+'SpriteGUIRendererComponent', {Color:hex(color)});
   const poly = (name, color) => b.patchComponent(p(name), TYPE+'PolygonGUIRendererComponent', {Color:hex(color)});
-  for (const [name,rim,fill] of [['Decor/Header',V.rim,V.deep],['Decor/GoodCard',V.goodRim,V.surface],
+  for (const [name,rim,fill] of [['Decor/GoodCard',V.goodRim,V.surface],
     ['Decor/PerfectCard',V.badRim,V.surface],['Decor/OtherCard',V.rim,V.surface],['Decor/DirectionCard',V.rim,V.surface],
     ['Footer',V.rim,V.deep],['Footer/ProgressBed',V.rim,V.well],['Footer/HitCard',V.rim,V.surface],
     ['Footer/InputCard',V.rim,V.surface],['Footer/ActionRim',V.cyanSoft,V.rim]]) { sprite(name, rim); sprite(name+'/Inset', fill); }
-  sprite('Decor/Header/Highlight', V.cyan); sprite('Footer/TopLight', V.cyan);
-  for (const side of ['L','R']) sprite('Decor/Header/Accent'+side, V.violet);
+  sprite('Footer/TopLight', V.cyan);
   for (const name of ['LegendGood','LegendPerfect']) b.patchComponent(p(name), TYPE+'TextGUIRendererComponent', {FontColor:hex(V.text)});
   for (const name of ['SideNoteLeft','SideNoteRight','Hint']) b.patchComponent(p(name), TYPE+'TextGUIRendererComponent', {FontColor:hex(V.muted)});
   poly('Track/Disc', V.well); poly('Track/Mechanism', V.deep); poly('Track/Mechanism/Body', V.lockBody);

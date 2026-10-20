@@ -10,7 +10,6 @@ function apply(b) {
  squareArena(b);
  for(const n of ['Hint','PhaseLabel'])b.patch(p(n),{enable:false});
  b.empty(p('Decor'),{rect_size:[1022,820]});b.patch(p('Decor'),{display_order:-2});
- plate('Decor/Header',[0,310],[1022,180],'#253C30');
  plate('Decor/Footer',[0,-308],[1022,184],'#142D29');
  plate('Decor/Footer/ScoreBed',[-256,-4],[444,58],'#203D33',1);
  plate('Decor/Footer/TimeBed',[256,-4],[444,58],'#203D33',1);
@@ -88,7 +87,8 @@ function pruneRetiredArt(b) {
    ...Array.from({length:8},(_,i)=>`Arena/Grass${i+8}`),
    ...[0,1].flatMap(side=>[0,1,2].map(i=>`Arena/Bamboo${side}${i}`)),
    ...Array.from({length:8},(_,i)=>[`Arena/LeafTop${i}`,`Arena/LeafBottom${i}`]).flat(),
-   'Decor/Header/Accent','Decor/Footer/Accent'];
+   // 2026-10-20: the minigame title is no longer shown, so its header plate is retired too.
+   'Decor/Header/Accent','Decor/Footer/Accent','Decor/Header'];
  for(const path of paths)if(b.find(BASE+'/'+path))b.remove(BASE+'/'+path);
  return b;
 }

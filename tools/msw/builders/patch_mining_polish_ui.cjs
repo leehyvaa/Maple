@@ -39,16 +39,9 @@ function apply(b) {
   b.empty(p('Decor'), {pos:[0,0], rect_size:[1022,820]});
   b.patch(p('Decor'), {display_order:0});
 
-  // A brass header and corner brackets frame the open dungeon landscape.
-  plate('Decor/HeaderShadow', [0,304], [1030,192], '#061216', 0, .65);
-  inset('Decor/Header', [0,310], [1022,184], '#92794D', '#122C32', 1);
-  plate('Decor/Header/Highlight', [0,88], [968,2], '#D6BD83', 2, .75);
-  plate('Decor/Header/AccentLeft', [-483,0], [4,140], '#58B4AB', 2);
-  plate('Decor/Header/AccentRight', [483,0], [4,140], '#58B4AB', 2);
-  for (const [i, x] of [-446,446].entries()) {
-    plate(`Decor/Header/Gem${i}`, [x,13], [14,14], '#DCC18B', 2);
-    b.patchComponent(p(`Decor/Header/Gem${i}`), 'MOD.Core.UITransformComponent', {UIRotation:{x:0,y:0,z:45}});
-  }
+  // Corner brackets frame the open dungeon landscape. 2026-10-20: the minigame title is no longer shown,
+  // so the brass title header and its shadow are retired.
+  for (const name of ['Decor/Header','Decor/HeaderShadow']) if (b.find(p(name))) b.remove(p(name));
   for (const [i, [x,y]] of [[-464,188],[464,188],[-464,-165],[464,-165]].entries()) {
     const sx=x<0?1:-1, sy=y<0?1:-1;
     b.empty(p(`Decor/Corner${i}`), {pos:[x,y],rect_size:[48,48]});
