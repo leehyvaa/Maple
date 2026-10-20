@@ -184,5 +184,121 @@ class HeadquartersPurchaseWaitTests(unittest.TestCase):
             assert(leagueState=='CONTENT' and #leagueCalls==3 and leagueRenders==0)
         ''')
 
+    def test_energy_native_render_failure_cannot_prevent_owned_submission_or_exact_off_expiry(self):
+        self.lua.execute('''
+            enabled=false;view:Open()
+            view.StatusText=setmetatable({},{__newindex=function()error('native energy status write')end})
+            assert(pcall(function()view:Confirm()end),'initial render prevented the owned submission')
+            local pending=view._T.energyRequest;local id=pending.requestId
+            assert(#purchaseRequests==1 and _UIRequestWaitLogic.Entries[id].owner==pending)
+            advance(1.5);assert(view.PopupRoot.Enable);advance(.5);assert(not view.PopupRoot.Enable)
+            advance(7.5);assert(_UIRequestWaitLogic.Entries[id]~=nil)
+            advance(.5);assert(_UIRequestWaitLogic.Retired[id].hard and view.StatusKey=='')
+            view:DispatchEnergyRequest();assert(#purchaseRequests==1 and view.PendingActionId==id and #proofs==0)
+        ''')
+
+    def test_energy_confirmed_hud_consumer_failure_cannot_leave_popup_or_replay_receipt(self):
+        self.lua.execute('''
+            view:Open();view:Confirm();local id=purchaseRequests[1]
+            view:GetContext('default').ApplyResourceHud=function()error('native HUD consumer')end
+            pcall(function()purchase_reply(id,true,'OK',{granted=100,hud={gold=1,energy={},wallet={}}})end)
+            assert(view.PendingActionId=='' and view._T.energyRequest==nil and not view.PopupRoot.Enable,
+                'confirmed response retired its waiter before releasing the popup')
+            purchase_reply(id,true,'OK');advance(30)
+            assert(#purchaseRequests==1 and #proofs==0 and #hudReads==0 and purchaseNotices==0)
+        ''')
+
+    def test_energy_exact_confirmation_before_display_timeout_closes_only_its_popup(self):
+        self.lua.execute('''
+            view:Open();view:Confirm();local id=purchaseRequests[1]
+            view:OnEnergyWriteConfirmed({RequestId=id,RequestOperation='RequestPurchaseEnergy',StorageOperation='ENERGY_PURCHASE'})
+            assert(view.PendingActionId=='' and not view.PopupRoot.Enable,'fast exact proof retired the waiter but left its modal')
+            advance(2);assert(#hudReads==1 and #purchaseRequests==1 and #proofs==0)
+            view:Open();view:Confirm();local nextId=purchaseRequests[2]
+            view:Cancel();view:OpenLeagueTicket({balance=1,rechargeCost=2,rechargeAmount=1,rechargeRemaining=3})
+            view:OnEnergyWriteConfirmed({RequestId=nextId,RequestOperation='RequestPurchaseEnergy',StorageOperation='ENERGY_PURCHASE'})
+            assert(view.PopupRoot.Enable and view:IsLeagueMode() and view.PendingActionId=='')
+        ''')
+
+    def test_energy_endplay_clears_intent_and_queued_observation_before_disconnect_failure(self):
+        self.lua.execute('''
+            view:Open();view:Confirm();local id=purchaseRequests[1];local pending=view._T.energyRequest
+            advance(2);assert(_UIRequestWaitLogic.PendingReads[pending]~=nil)
+            view._T.handlers={synthetic={button={Entity={DisconnectEvent=function()error('native disconnect')end}},connection=1}}
+            assert(pcall(function()view:OnEndPlay()end))
+            assert(view.PendingActionId=='' and view._T.energyRequest==nil and view._T.energyRefresh==nil)
+            assert(pending.active==false and next(view._T.handlers)==nil and not view.PopupRoot.Enable)
+            purchase_reply(id,true,'OK');advance(30)
+            assert(#purchaseRequests==1 and #proofs==0 and #hudReads==0 and hudApplies==0 and purchaseNotices==0)
+        ''')
+
+    def test_league_confirmed_state_render_failure_cannot_skip_reserved_refresh(self):
+        self.prepare_league()
+        self.lua.execute('''
+            presenter:SubmitTicketRecharge('default');local id=leagueCalls[1].id;local owner=recovery._T.pending
+            recovery.Ports.context.SetState=function(state)leagueState=state;error('native league state rendering')end
+            assert(pcall(function()recovery:OnRechargeConfirmed({RequestId=id,
+                RequestOperation='RequestRechargeLeagueTicket',StorageOperation='LEAGUE_TICKET_RECHARGE'})end))
+            assert(not recovery:HasPending() and leagueState=='CONTENT' and recovery._T.refresh==owner)
+            leagueTick(2);assert(#leagueCalls==2 and leagueCalls[2].op=='READ')
+            recovery:OnRechargeConfirmed({RequestId=id,RequestOperation='RequestRechargeLeagueTicket',StorageOperation='LEAGUE_TICKET_RECHARGE'})
+            leagueTick(30);assert(#leagueCalls==2 and #proofs==0)
+        ''')
+
+    def test_league_and_energy_submitted_transport_throw_preserve_exact_off_two_ten_deadlines(self):
+        for kind in ('ENERGY','LEAGUE_BUY','LEAGUE_READ'):
+            with self.subTest(kind=kind):
+                self.setUp();self.prepare_league();self.lua.globals().kind=kind
+                self.lua.execute('''
+                    enabled=false;nativeCalls=0
+                    _DataStorageService=setmetatable({},{__index=function()nativeCalls=nativeCalls+1;error('native IO forbidden')end})
+                    local target=kind=='ENERGY' and _GameRequestBridgeSessionLogic or _GameRequestBridgeLeagueLogic
+                    local name=kind=='ENERGY' and 'RequestPurchaseEnergy'
+                        or (kind=='LEAGUE_BUY' and 'RequestRechargeLeagueTicket' or 'RequestGetLeague')
+                    local send=target[name];target[name]=function(...)send(...);error('submitted transport')end
+                    if kind=='ENERGY' then view:Open()else leagueState='LOADING'end
+                    assert(not pcall(function()
+                        if kind=='ENERGY' then view:Confirm()
+                        elseif kind=='LEAGUE_BUY' then presenter:SubmitTicketRecharge('default')
+                        else presenter:RefreshLeague('default')end
+                    end))
+                    local owner=kind=='ENERGY' and view._T.energyRequest
+                        or (kind=='LEAGUE_BUY' and recovery._T.pending or recovery._T.read)
+                    local id=owner.requestId
+                    _UIRequestWaitLogic:Advance(1.5);assert(not owner.nonblocking)
+                    _UIRequestWaitLogic:Advance(.5);assert(owner.nonblocking)
+                    if kind=='ENERGY'then assert(not view.PopupRoot.Enable)else assert(leagueState=='CONTENT')end
+                    _UIRequestWaitLogic:Advance(7.5);assert(_UIRequestWaitLogic.Entries[id]~=nil)
+                    _UIRequestWaitLogic:Advance(.5);assert(_UIRequestWaitLogic.Retired[id].hard)
+                    if kind=='ENERGY' then view:Confirm();assert(#purchaseRequests==1 and view.PendingActionId==id)
+                    elseif kind=='LEAGUE_BUY'then presenter:SubmitTicketRecharge('default');assert(#leagueCalls==1 and recovery._T.pending==owner)
+                    else assert(#leagueCalls==1 and leagueRenders==0)end
+                    assert(#proofs==0 and #hudReads==0 and nativeCalls==0)
+                ''')
+
+    def test_actual_purchase_and_league_decode_failures_do_not_replay_or_keep_a_global_wait(self):
+        for kind in ('ENERGY','LEAGUE_BUY','LEAGUE_READ'):
+            with self.subTest(kind=kind):
+                self.setUp();self.prepare_league();self.lua.globals().kind=kind
+                self.lua.execute('''
+                    enabled=false
+                    if kind=='ENERGY'then view:Open();view:Confirm()
+                    elseif kind=='LEAGUE_BUY'then presenter:SubmitTicketRecharge('default')
+                    else leagueState='LOADING';presenter:RefreshLeague('default')end
+                    local id=kind=='ENERGY' and purchaseRequests[1] or leagueCalls[1].id
+                    local decoder=_UIPresentationEventBusLogic.DecodeObject
+                    _UIPresentationEventBusLogic.DecodeObject=function()error('actual response payload decoder')end
+                    local ok=pcall(function()
+                        if kind=='ENERGY'then purchase_reply(id,true,'OK',{})
+                        else leagueReply(kind=='LEAGUE_BUY' and 'RechargeLeagueTicket' or 'GetLeague',id,true,{league={}})end
+                    end)
+                    assert(not ok);_UIRequestWaitLogic:Advance(2);_UIRequestWaitLogic:Advance(8)
+                    if kind=='ENERGY'then assert(not view.PopupRoot.Enable and view.PendingActionId==id and #purchaseRequests==1)
+                    elseif kind=='LEAGUE_BUY'then assert(leagueState=='CONTENT' and recovery._T.pending.requestId==id and #leagueCalls==1)
+                    else assert(leagueState=='CONTENT' and recovery._T.read==nil and leagueTemp.hqReadIds.GetLeague==nil)end
+                    assert(#proofs==0 and #hudReads==0 and leagueRenders==0)
+                    _UIPresentationEventBusLogic.DecodeObject=decoder
+                ''')
+
 
 if __name__=='__main__':unittest.main()

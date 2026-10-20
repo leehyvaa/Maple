@@ -123,10 +123,20 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases every click connection made in OnBeginPlay.
-		for _, entry in pairs(self._T.handlers or {}) do
-			if isvalid(entry.button) then entry.button.Entity:DisconnectEvent(ButtonClickEvent, entry.connection) end
-		end
+		if self._T.energyRequest ~= nil then _UIRequestWaitLogic:Close(self._T.energyRequest) end
+		if self._T.energyRefresh ~= nil then _UIRequestWaitLogic:Close(self._T.energyRefresh) end
+		self._T.energyRequest = nil
+		self._T.energyRefresh = nil
+		self._T.energySequence = (self._T.energySequence or 0) + 1
+		self.PendingActionId = ""
+		self.StatusKey = ""
+		self.RegisteredContexts = nil
+		local handlers = self._T.handlers or {}
 		self._T.handlers = {}
+		if isvalid(self.PopupRoot) then pcall(function() self.PopupRoot.Enable = false end) end
+		for _, entry in pairs(handlers) do
+			if isvalid(entry.button) then pcall(function() entry.button.Entity:DisconnectEvent(ButtonClickEvent, entry.connection) end) end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -308,10 +318,11 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 		if pending==nil or pending.sent or bridge==nil or self.PendingActionId=="" then return end
 		pending.sent=true
 		self.StatusKey="SUBMITTING"
-		self:Render()
 		_UIRequestWaitLogic:Track(pending,"PurchaseEnergy",pending.requestId,{
 			visual=function() if self:IsOpen() and not self:IsLeagueMode() then self:Close("PENDING") end end,
 			expired=function() self.StatusKey=""; self:RecoverEnergy() end})
+		pcall(function() self:Render() end)
+		if self._T.energyRequest~=pending then return end
 		_GameRequestBridgeSessionLogic:RequestPurchaseEnergy(bridge,pending.bundles,pending.requestId)
 	end
 
@@ -357,6 +368,7 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 		if pending==nil or pending.requestId~=requestId then return end
 		pending.confirmed=true
 		self:FinishEnergy(requestId)
+		if not self:IsLeagueMode() then self:Close("CONFIRMED") end
 		self._T.energyRefresh=pending
 		self:RecoverEnergy()
 	end
@@ -444,6 +456,8 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 			return
 		end
 		self:FinishEnergy(pending.requestId)
+		-- The confirmed popup must be released before fallible HUD/notice consumers.
+		if envelope.ok == true and not self:IsLeagueMode() then self:Close("PURCHASED") end
 		local hud = result ~= nil and result.hud or nil
 		if type(hud) == "table" then
 			self:ApplyRule(hud.energyPurchase)

@@ -78,7 +78,8 @@ script HeadquartersLeagueRequestLogic extends Logic
 		self._T.pending=nil
 		local temp=self.Ports.context.GetTemp()
 		if (temp.hqMutationIds or {}).RechargeLeagueTicket==requestId then temp.hqMutationIds.RechargeLeagueTicket=nil end
-		if self:Home() then self.Ports.context.SetState("CONTENT","") end
+		-- Confirm must retain its reserved read even when the state renderer fails.
+		if self:Home() then pcall(function() self.Ports.context.SetState("CONTENT","") end) end
 	end
 
 	@ExecSpace("ClientOnly")
