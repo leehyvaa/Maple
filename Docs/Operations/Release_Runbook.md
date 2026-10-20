@@ -156,7 +156,31 @@ node tools/msw/gate_report.cjs "<저장한-report.json>"
 
 기존 rollback 회귀는 `DE_RELEASED_SNAPSHOT`이 가리키는 이미 로컬에 있는 사본을 사용한다. 없으면 skip되므로 exit0만으로 합격 처리하지 않는다. `DE_ROLLBACK_REPORT`의 byte/credit는 호스트 모델이며 native 과금이 아니다. 기존 검사는 old mLua를 실행하지만 일부 native/도메인 port를 사용하므로 위 **Maker 왕복 리허설을 대신하지 않는다.**
 
-C 주입 장치는 설계상 서버 전용·Maker 코드 gate와 전용 flag gate로 이중 차단하고 Published에서는 항상 거절한다. 실제 계정 DB를 변경하는 대신 메모리 저장 포트에서 commit-완료/ACK-유실, 미commit/무응답, 지연, 손상, catalog/shared/transport 실패를 흉내 낸다. “실제로 저장됐는데 실패” 시나리오의 실제는 이 독립 포트의 durable 사본이며 운영 DB를 뜻하지 않는다. 호스트 `storage_fault_port.py`와 실제 `SharedStorageLogic` 설정·사용 시점의 Maker/flag/Published 보호는 구현했다. 공유 포트의 기존 단순 실패 주입을 전체 C용 Maker 독립 저장 포트로 간주하지 않는다. 그 통합 장치와 명령은 아직 미완료이므로 실행법을 만들어 적지 않는다. UI는 Navigate, 모든 execute_script 뒤 normal 로그, 원문 복원·퇴장·타이머 정리를 확인한다.
+C1의 `ResilienceMakerFaultFixtureLogic`은 현행 `PersistenceRecoveryStepLogic.Resolve`에 독립 RAM `read/write/alive` 포트를 전달한다. 서버 전용이며 시작·사용·지연 복귀 때 Maker 코드 gate와 검증된 `RESILIENCE_FAULT_INJECTION_ENABLED`를 확인하고 Published에서는 항상 거절한다. 계정·native handle을 받지 않으며 종료/OFF 뒤 native fallback도 없다. “저장됐는데 ACK 유실”의 저장은 합성 RAM durable 사본을 뜻한다. 정상 플레이에서 비활성 fixture는 DB·timer 작업을 하지 않는다. 기존 `SharedStorageLogic`의 단순 실패 주입이나 Python `storage_fault_port.py`만으로 전체 C용 Maker 저장 격리를 주장하지 않는다.
+
+**C1 실행 상태: 호스트 회귀와 Maker 실행을 분리한다. 아래 절차는 최종 clean 통합 후 실행할 명령이며 아직 Maker NOT_RUN이다.** 새 `.mlua`는 Maker Refresh로 등록·자동 `.codeblock` 생성과 build 로그를 먼저 확인한다. 기존 `persistence_recovery_server.lua`는 옛 3회 확인 Resolve 호환 시험이며 현행 C1 대신 쓰지 않는다. 그 파일 하단의 실제 2키 read도 독립 RAM 비용과 구분한다.
+
+서버 검증은 기존 운영 경로로 준비된 **검증된 캐시의 fault flag ON**을 전제로 한다. fixture는 플래그 DB를 쓰거나 자신을 활성화하지 않는다. 아래 결과가 `FAULT_INJECTION_FORBIDDEN`이면 시험 미실행으로 기록하고 guard를 우회하지 않는다. Maker MCP 서버 실행 문맥에서 다음을 실행한 뒤 매번 normal 로그를 읽는다.
+
+```lua
+local r = _ResilienceMakerFaultFixtureLogic:RunCase("INCIDENT_6916_COMMITTED", 0)
+log("[VRF] C1_RUN_RETURN " .. _HttpService:JSONEncode(r))
+```
+
+`INCIDENT_6916_UNCOMMITTED`, `LATE_COMMIT`, `QUOTA_REJECTED`, `READ_QUOTA`, `READ_INTERNAL`, `READ_TIMEOUT`, `PARTIAL_ACK`, `WRITE_ACK_LOSS`, `WRITE_THROW`, `READ_THROW`, `CONFLICT`, `MALFORMED`, `USER_LEAVE`, `USER_LEAVE_WRITE`를 같은 API로 각각 실행한다. `[VRF] RESILIENCE_MAKER_STEP`의 `casePassed`는 안전 조건의 통과 여부이고 `resolved`는 거래 결과 확인 여부다. CONFLICT·예외·퇴장 사례에서 `casePassed=true`를 업무 성공으로 읽지 않는다. `scope=CURRENT_STEP_RAM_ONLY`, 원 요청 ID 유지, `appliedTransitions≤1`, `repeatedApplies=0`와 기대 `resolution`을 대조한다. 실제 계정 지급·native Coordinator/RPC·모든 77행 loader 검증을 이 결과로 대신하지 않는다.
+
+실제 지연은 다음을 **3·10·30초 각각**, `DELAY_READ`와 `DELAY_WRITE` 각각 실행한다. `_UtilLogic.ElapsedSeconds`와 실제 wait를 쓰므로 호스트 숫자 증가를 Maker 실측으로 바꾸지 않는다. 백그라운드 Step 완료 시간과 사용자 최초 응답 시간은 별도다.
+
+```lua
+local r = _ResilienceMakerFaultFixtureLogic:RunCase("DELAY_READ", 3)
+log("[VRF] C1_DELAY_RETURN " .. _HttpService:JSONEncode(r))
+```
+
+UI 대표 시험은 서버에서 `_ResilienceMakerFaultFixtureLogic:EnableClientProbe(3)`을 실행하고 normal 로그로 반환값을 확인한다. 이 메서드는 플래그를 켜는 API가 아니며 검증된 guard가 참일 때만 별도 ClientProbe 권한을 sync한다. 클라이언트에서 `_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")`를 실행하고 normal 로그의 `TRANSITION_DONE`·소유 화면을 확인한 다음 `tools/msw/fixtures/resilience/maker_ui_wait_probe.lua`를 클라이언트 실행 문맥으로 실행한다. 별도 ClientOnly `ResilienceMakerClientProbeLogic`이 실제 SDK 등록과 타이머 종료를 소유한다. `Open()` 직접 호출은 금지한다. sync가 아직 오지 않았으면 assertion을 실패/미실행으로 남기고 정상 전달 뒤 다시 시작한다.
+
+`[VRF] RESILIENCE_MAKER_UI scope=SDK_ONLY`의 STARTED → VISUAL → EXPIRED/DELAYED_METADATA 시각을 확인한다. 3·10·30초 권한을 각각 받아 반복하고, 30초 시험 중 다른 등록 화면으로 Navigate하여 `STALE_DROPPED`와 늦은 다른 화면 적용0을 확인한다. SDK 최초 visual callback이 2초를 넘거나 hard expiry가 10초를 넘으면 초과를 그대로 FAIL로 기록한다. 프레임 오차를 임의로 더해 PASS하지 않는다. 이 시험은 실제 UIWait/frame-clock 대표 경계이며 콘텐츠 mutator RPC를 발행하지 않고 성공 보상·저장·화면 전체 사용성을 주장하지 않는다.
+
+종료는 서버 `_ResilienceMakerFaultFixtureLogic:Close("MANUAL_END")`, 클라이언트 `_ResilienceMakerClientProbeLogic:Stop("MANUAL_END")` 및 play Stop으로 fixture를 닫는다. 검증 중 flag OFF·Published/비Maker 모의·UserLeave·EndPlay·이미 전달된 callback 재호출의 native 접근0은 영구 호스트 poison 회귀에도 있다. 실제 UserLeave·OnEndPlay와 client timer 정리는 최종 Maker 로그에서 따로 확인한다. 원 DB 불변은 fixture가 native capability를 받지 않는다는 경계에 한정되며, 다른 정상 게임 timer의 동작이나 전체 world DB 비용을 0으로 보고하지 않는다.
 
 대표 C 회귀는 라이브 사건 `6916e16b317f41a1a54e295ac9636c39`의 `LEAGUE_REWARD_CHEST / 1000001 / ATOMIC_COMMIT_UNCERTAIN`(PUBLISHED build `ece44eb58c-68652c6aaf31`)를 포함한다. **`LOAD_FAILED`·`WRITE_UNCERTAIN`·`REQUEST_EXCEPTION`을 경보 제목·eventType에서 구분**한다. `LoadComplete/LoadSucceeded/RequestReady`, 현재 request kind, 업무 stage는 BlockUnsafeSaves/FailLoad가 상태를 초기화하기 **전에** 캡처한다. terminal 전환에는 호출 지점 `file:line`, 요청 종류, stable rule ID가 필수다. 예외는 저장 단계·예외 위치·허용된 스택 요약을 별도로 기록하되 원문 값은 보내지 않는다. 알림의 초기화 이후 `false`나 남아 있는 bootstrap stage만으로 “접속 직후 신규 계정 장애”라고 진단하지 않는다. 이 사건의 실제 commit 여부·플랫폼 원인은 미확정이다.
 

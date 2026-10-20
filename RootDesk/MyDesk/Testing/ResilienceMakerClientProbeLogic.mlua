@@ -1,0 +1,76 @@
+@Logic
+script ResilienceMakerClientProbeLogic extends Logic
+
+	property table Current = nil
+
+	@ExecSpace("ClientOnly")
+	method boolean Available()
+		return Environment:IsMakerPlay() and not Environment:IsPublishedPlay()
+			and _ResilienceMakerFaultFixtureLogic.ClientProbeEnabled
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsCurrent(table probe)
+		return self.Current==probe and probe.owner.active and self:Available()
+			and _UIScreenStateLogic.CurrentLayer==probe.layer and _UIScreenStateLogic.CurrentScreen==probe.screen
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Report(table probe, string phase)
+		pcall(function()
+			log("[VRF] RESILIENCE_MAKER_UI scope=SDK_ONLY phase="..phase.." elapsed="
+				..tostring(_UtilLogic.ElapsedSeconds-probe.started).." sameOwner="..tostring(self:IsCurrent(probe))
+				.." economicRequest=false")
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Begin()
+		-- Navigate ownership must already be confirmed; no content screen or economic RPC is opened here.
+		if not self:Available() then return {ok=false,code="FAULT_INJECTION_FORBIDDEN"} end
+		local delay=_ResilienceMakerFaultFixtureLogic.ClientProbeDelay
+		if delay~=3 and delay~=10 and delay~=30 then return {ok=false,code="FIXTURE_DELAY_INVALID"} end
+		local layer,screen=_UIScreenStateLogic.CurrentLayer,_UIScreenStateLogic.CurrentScreen
+		if layer=="" or screen=="" then return {ok=false,code="NAVIGATE_OWNER_NOT_READY"} end
+		self:Stop("REPLACED")
+		local id="resilience-maker-ui-".._UtilLogic:NewGuid()
+		local probe={id=id,started=_UtilLogic.ElapsedSeconds,owner={active=true},layer=layer,screen=screen}
+		self.Current=probe
+		local accepted=_UIRequestWaitLogic:Track(probe.owner,"MAKER_FAULT_PROBE",id,{
+			visual=function()probe.visualAt=_UtilLogic.ElapsedSeconds;self:Report(probe,"VISUAL")end,
+			expired=function()probe.expiredAt=_UtilLogic.ElapsedSeconds;self:Report(probe,"EXPIRED")end})
+		if not accepted then self:Stop("SDK_REJECTED");return {ok=false,code="SDK_REJECTED"} end
+		local ran,timer=pcall(function() return _TimerService:SetTimerOnce(function()
+			local current=self:IsCurrent(probe)
+			if current then _UIRequestWaitLogic:Resolve(probe.owner,id) else _UIRequestWaitLogic:Close(probe.owner) end
+			self:Report(probe,current and "DELAYED_METADATA" or "STALE_DROPPED")
+			probe.owner.active=false;probe.timer=nil
+		end,delay) end)
+		if not ran or type(timer)~="number" or timer<=0 then self:Stop("TIMER_UNAVAILABLE");return {ok=false,code="TIMER_UNAVAILABLE"} end
+		probe.timer=timer
+		self:Report(probe,"STARTED")
+		return {ok=true,requestId=id,delaySeconds=delay,scope="SDK_ONLY"}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Stop(string reason)
+		local probe=self.Current
+		if probe==nil then return end
+		probe.owner.active=false;probe.owner.nonblocking=true
+		_UIRequestWaitLogic:Close(probe.owner)
+		if probe.timer~=nil and probe.timer>0 then pcall(function()_TimerService:ClearTimer(probe.timer)end) end
+		probe.timer=nil
+		self:Report(probe,reason)
+		self.Current=nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		if self.Current~=nil and not self:Available() then self:Stop("PERMISSION_REVOKED") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		self:Stop("END_PLAY")
+	end
+end
