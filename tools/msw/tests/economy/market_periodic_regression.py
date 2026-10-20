@@ -4,6 +4,8 @@ Two server instances are represented by distinct application/worker objects and
 an interleaved shared CAS port. This is not published multi-instance evidence.
 """
 import csv
+import json
+import os
 import subprocess
 import sys
 import unittest
@@ -13,6 +15,10 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / 'tools/msw'))
 from mlua_test_harness import method_bodies, lower_compound_assignments, lower_continue
 import market_outbox_credit_regression as market_fixture
+
+LIVE_BASE = 'a23a64a6a1805e506e95f4705924e4008c46e1fd'
+APP_PATH = 'RootDesk/MyDesk/Market/Application/TransferMarketApplicationLogic.mlua'
+BADGE_PATH = 'RootDesk/MyDesk/Shared/Presentation/NotificationBadgeProjectionLogic.mlua'
 
 
 class MarketPeriodicRegression(unittest.TestCase):
@@ -250,6 +256,263 @@ class MarketPeriodicRegression(unittest.TestCase):
             assert(#globalState().acquisitions.winner==1 and #globalState().refunds.loser==1)
             assert(globalUpdates==1)
         ''')
+
+    def install_credit_comparison(self):
+        """Use released badge/application bodies, with the same current V1 RAM port.
+
+        The shared market domain is byte-identical to a23. Account components,
+        timers, clock and daily NPC generation remain the fixture's explicit ports.
+        This is a path/cost comparison, not an old full server or SDK billing run.
+        """
+        self.h.load_class('PlayerResourceMarketDomainLogic')
+        old_app = subprocess.check_output(
+            ['git', 'show', f'{LIVE_BASE}:{APP_PATH}'], cwd=ROOT).decode('utf-8-sig')
+        old_badge = subprocess.check_output(
+            ['git', 'show', f'{LIVE_BASE}:{BADGE_PATH}'], cwd=ROOT).decode('utf-8-sig')
+        old_methods = {n: (p, b) for n, p, b in method_bodies(old_app)}
+        current_methods = {n: b for n, _, b in method_bodies(
+            (ROOT / APP_PATH).read_text(encoding='utf-8-sig'))}
+        # These are executed too, not replaced with success stubs. Fail when this
+        # comparison needs a new baseline review instead of silently mixing them.
+        for name in ('ReconcileBids', 'ReconcileReleaseOutbox', 'QueryMailbox',
+                     'SyncEntitlements', 'SyncEntitlementsClaiming',
+                     'SyncEntitlementBatch', 'ProjectAfterEntitlements',
+                     'WithAcquisitionMails', 'MailboxResult', 'Result'):
+            self.assertEqual(old_methods[name][1].strip(), current_methods[name].strip(), name)
+        domain_path = 'RootDesk/MyDesk/Market/TransferMarketLogic.mlua'
+        self.assertEqual(
+            subprocess.check_output(['git', 'show', f'{LIVE_BASE}:{domain_path}'],
+                                    cwd=ROOT).decode('utf-8-sig').replace('\r\n', '\n'),
+            (ROOT / domain_path).read_text(encoding='utf-8-sig'))
+        self.lua.execute('releasedApp=setmetatable({_T={}},{__index=app}); releasedBadge={}')
+        for name in ('ExecuteMarketCommand', 'FindCommittedReleases', 'QueryMailbox'):
+            parameters, body = old_methods[name]
+            arguments = ','.join(part.strip().split()[-1] for part in parameters.split(','))
+            self.lua.globals().releasedApp[name] = self.lua.eval(
+                f'function(self,{arguments})\n' +
+                lower_continue(lower_compound_assignments(body)) + '\nend')
+        for name, parameters, body in method_bodies(old_badge):
+            if name in ('BuildCountsJson', 'ReadCachedMailState'):
+                arguments = ','.join(part.strip().split()[-1] for part in parameters.split(','))
+                self.lua.globals().releasedBadge[name] = self.lua.eval(
+                    f'function(self,{arguments})\n' +
+                    lower_continue(lower_compound_assignments(body)) + '\nend')
+        self.lua.execute('''
+            currentApp=app
+            _ObjectiveProgressLogic={BuildSnapshot=function()return {}end}
+            for key,value in pairs(periodicCatalogRules)do marketRules[key]=value end
+            creditGuid=0
+            _UtilLogic.NewGuid=function()
+                creditGuid=creditGuid+1;return string.format('credit-fixture-%08d',creditGuid)
+            end
+            function creditOwner()
+                local subject=badgeOwner('winner')
+                subject.db.LoadComplete=true;subject.db.LoadSucceeded=true
+                subject.pending=pending;subject.coordinator=coordinator
+                subject.coordinator._T={}
+                subject.inventory={PayloadJson='{"items":{}}',RestorePayload=function(self,raw)self.PayloadJson=raw end}
+                subject.resource.PayloadJson='{"appliedOps":{}}'
+                subject.resource.RestorePayload=function(self,raw)self.PayloadJson=raw end
+                subject.character.PayloadJson='{"marketAcquisitionReceipts":{}}'
+                subject.character.RestorePayload=function(self,raw)self.PayloadJson=raw end
+                subject.character.GetData=function()return {marketAcquisitionReceipts={}}end
+                local original=subject.GetComponent
+                subject.GetComponent=function(self,name)
+                    if name=='script.PendingJobComponent' then return self.pending end
+                    if name=='script.PlayerSaveCoordinatorComponent' then return self.coordinator end
+                    if name=='script.PlayerInventoryComponent' then return self.inventory end
+                    return original(self,name)
+                end
+                return subject
+            end
+            nativeCreditTrace={}
+            local read,update=globalStorage.GetAndWait,globalStorage.UpdateAndWait
+            globalStorage.GetAndWait=function(self,key)
+                local code,raw=read(self,key)
+                assert(key==storage.StateKey and code==0 and type(raw)=='string')
+                table.insert(nativeCreditTrace,{group='Get',bytes=#raw,credit=math.max(1,math.ceil(#raw/4000))})
+                return code,raw
+            end
+            globalStorage.UpdateAndWait=function(self,key,expected,replacement)
+                assert(key==storage.StateKey and type(replacement)=='string')
+                local code,raw=update(self,key,expected,replacement)
+                assert(code==0,'the normal workload has no conflict or failure')
+                table.insert(nativeCreditTrace,{group='Set',bytes=#replacement,
+                    credit=math.max(1,math.ceil(#replacement/4000))})
+                return code,raw
+            end
+            -- Count before throwing: product pcall must not hide an unobserved path.
+            unexpectedNativeCalls=0
+            local rejectUnexpected=function()
+                unexpectedNativeCalls=unexpectedNativeCalls+1;error('unexpected native storage path')
+            end
+            globalStorage.BatchSetAndWait=rejectUnexpected
+            _DataStorageService.GetUserDataStorage=rejectUnexpected
+            setmetatable(globalStorage,{__index=function()return rejectUnexpected end})
+            setmetatable(_DataStorageService,{__index=function()return rejectUnexpected end})
+            local globalHandle=_DataStorageService.GetGlobalDataStorage
+            _DataStorageService.GetGlobalDataStorage=function(self,name)
+                if name~=storage.StorageName then return rejectUnexpected()end
+                return globalHandle(self,name)
+            end
+            function runCreditWindow(variant,users,badgePeriod,padded,due)
+                _TransferMarketApplicationLogic=variant=='a23' and releasedApp or currentApp
+                releasedApp._T={};currentApp._T={}
+                _ServerApplicationCompositionLogic:InstallMarketSnapshotPorts()
+                local subject=creditOwner()
+                _UserService.UserEntities.Values=users==0 and {} or {subject}
+                globalReads,globalUpdates,archiveWrites,localSaveCalls=0,0,0,0
+                unexpectedNativeCalls=0
+                nativeCreditTrace={};pushes={};alerts={}
+                globalRaw=_HttpService:JSONEncode(market:CreateState())
+                DateTime.UtcNow.Elapsed=1000;creditGuid=0
+                if due then
+                    seedAuction()
+                    local state=globalState()
+                    state.listings['listing:periodic'].auctionEndsAtUtcMs=301000
+                    setGlobalState(state)
+                end
+                if padded then
+                    local state=globalState()
+                    state.mails.offline={{mailId='synthetic-payload-tier',title='Fixture',
+                        message=string.rep('가',1400),sender='Fixture',createdAtUtcMs=1000,
+                        dueDateUtcMs=3600001,isRead=false}}
+                    setGlobalState(state)
+                end
+                local initialRaw=globalRaw
+                local schedule=timers[periodic.TimerId]
+                assert(schedule.period==90 and schedule.delay==22.5 and schedule.alive)
+                local nextTick=schedule.delay
+                local nextBadge=(users>0 and badgePeriod>0) and 0 or math.huge
+                local workerCalls,badgeCalls,lastBadge=0,0,-1
+                -- Virtual 20-minute half-open window; no sleeps/native timer claim.
+                while true do
+                    local workerAt=variant=='a23' and math.huge or nextTick
+                    local at=math.min(workerAt,nextBadge)
+                    if at>=1200 then break end
+                    DateTime.UtcNow.Elapsed=math.floor(1000+at*1000)
+                    if workerAt<=nextBadge then
+                        schedule.fn();workerCalls=workerCalls+1
+                        nextTick=nextTick+schedule.period
+                    else
+                        local badge=variant=='a23' and releasedBadge or projection
+                        local counts=_HttpService:JSONDecode(badge:BuildCountsJson(subject))
+                        lastBadge=counts.MARKET_ACTIVITY;badgeCalls=badgeCalls+1
+                        nextBadge=nextBadge+badgePeriod
+                    end
+                end
+                local result={variant=variant,users=users,badgePeriod=badgePeriod,
+                    padded=padded,due=due,durationSeconds=1200,workerCalls=workerCalls,
+                    badgeCalls=badgeCalls,lastBadge=lastBadge,initialBytes=#initialRaw,finalBytes=#globalRaw,
+                    Get={calls=0,bytes=0,credits=0},Set={calls=0,bytes=0,credits=0}}
+                for _,entry in ipairs(nativeCreditTrace)do
+                    local group=result[entry.group]
+                    group.calls=group.calls+1;group.bytes=group.bytes+entry.bytes
+                    group.credits=group.credits+entry.credit
+                end
+                assert(globalReads==result.Get.calls and globalUpdates==result.Set.calls)
+                assert(archiveWrites==0 and localSaveCalls==0 and waits==0)
+                assert(unexpectedNativeCalls==0,'unobserved native storage attempts')
+                assert(#alerts==((variant=='candidate' and users>0) and workerCalls or 0))
+                for _,alert in ipairs(alerts)do
+                    assert(alert.code=='OK' and (alert.outcome=='SUCCESS' or alert.outcome=='NO_CHANGE'))
+                end
+                if variant=='candidate' and users>0 then assert(currentApp._T.marketSnapshot~=nil)end
+                local state=globalState()
+                assert(state.storageCodec==nil,'V1 only; no V2/page billing claim')
+                if due then
+                    local listing=state.listings['listing:periodic']
+                    result.listingState=listing.state
+                    local rights=state.acquisitions.winner or {}
+                    result.acquisitions=#rights;result.refunds=#state.refunds.loser
+                    result.refundAmount=state.refunds.loser[1].amount
+                    result.winningBid=listing.currentBid
+                    if #rights>0 then
+                        assert(rights[1].listingId=='listing:periodic' and rights[1].state=='PENDING')
+                    end
+                else
+                    assert(globalRaw==initialRaw,'stable input must stay byte-identical')
+                end
+                _TransferMarketApplicationLogic=currentApp
+                return _HttpService:JSONEncode(result)
+            end
+        ''')
+
+    def compare_credit_window(self, users, badge_period, padded=False, due=False):
+        rows = [json.loads(self.lua.globals().runCreditWindow(
+            variant, users, badge_period, padded, due)) for variant in ('a23', 'candidate')]
+        old, current = rows
+        self.assertEqual(old['initialBytes'], current['initialBytes'])
+        self.assertEqual(old['badgeCalls'], current['badgeCalls'])
+        self.assertEqual(old['badgeCalls'], 40 if users and badge_period else 0)
+        self.assertEqual(old['workerCalls'], 0)
+        self.assertEqual(current['workerCalls'], 14)
+        # Fully loaded old QueryMailbox performs RECONCILE_RELEASES plus REFRESH.
+        self.assertEqual(old['Get']['calls'], old['badgeCalls'] * 2)
+        self.assertEqual(current['Get']['calls'], 14 if users else 0)
+        self.assertEqual(old['Set']['calls'], int(bool(due and users and badge_period)))
+        self.assertEqual(current['Set']['calls'], int(bool(due and users)))
+        for row in rows:
+            tier = 2 if padded else 1
+            self.assertGreater(row['initialBytes'], 4000 if padded else 0)
+            self.assertLessEqual(row['finalBytes'], 8000 if padded else 4000)
+            for group in ('Get', 'Set'):
+                self.assertEqual(row[group]['credits'], row[group]['calls'] * tier)
+                if row[group]['calls']:
+                    self.assertGreater(row[group]['bytes'], 0)
+            if due:
+                self.assertEqual(row['refunds'], 1)
+                self.assertEqual(row['refundAmount'], 100)
+                self.assertEqual(row['winningBid'], 200)
+                settled = row['Set']['calls'] == 1
+                self.assertEqual(row['listingState'], 'AWARDED' if settled else 'BIDDING')
+                self.assertEqual(row['acquisitions'], int(settled))
+        if users and badge_period:
+            self.assertEqual(old['lastBadge'], current['lastBadge'])
+            self.assertEqual(old['lastBadge'], int(due))
+        report = os.environ.get('DE_MARKET_CREDIT_REPORT')
+        if report:
+            with Path(report).open('a', encoding='utf-8') as stream:
+                for row in rows:
+                    stream.write(json.dumps({'liveBase': LIVE_BASE, **row}, ensure_ascii=False) + '\n')
+        return rows
+
+    def test_credit_quiet_twenty_minutes_adds_periodic_reads(self):
+        self.install_credit_comparison()
+        for padded in (False, True):
+            with self.subTest(padded=padded):
+                old, current = self.compare_credit_window(1, 0, padded)
+                self.assertEqual(old['Get']['credits'], 0)
+                self.assertGreater(current['Get']['credits'], 0, 'normal delta is not zero')
+
+    def test_credit_active_twenty_minutes_compares_same_badge_workload(self):
+        self.install_credit_comparison()
+        for padded in (False, True):
+            with self.subTest(padded=padded):
+                self.compare_credit_window(1, 30, padded)
+
+    def test_credit_zero_users_twenty_minutes_skips_all_storage(self):
+        self.install_credit_comparison()
+        for padded in (False, True):
+            with self.subTest(padded=padded):
+                old, current = self.compare_credit_window(0, 0, padded)
+                self.assertEqual(old['Get'], current['Get'])
+                self.assertEqual(old['Set'], current['Set'])
+        # A reporting pcall swallowing the port's error must still fail accounting.
+        self.lua.execute('''
+            _ResilienceReportLogic.ObserveMarketSettlement=function()
+                globalStorage:BatchSetAndWait({synthetic='unobserved'})
+            end
+        ''')
+        with self.assertRaisesRegex(Exception, 'unobserved native storage attempts'):
+            self.lua.globals().runCreditWindow('candidate', 1, 0, False, False)
+
+    def test_credit_due_auction_cost_preserves_single_unclaimed_right(self):
+        self.install_credit_comparison()
+        for users, badge_period in ((1, 0), (1, 30), (0, 0)):
+            for padded in (False, True):
+                with self.subTest(users=users, badge_period=badge_period, padded=padded):
+                    self.compare_credit_window(users, badge_period, padded, due=True)
 
 
 if __name__ == '__main__':
