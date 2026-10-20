@@ -70,13 +70,14 @@ script MiniGameTestUILogic extends Logic
 			table.insert(self.Connections, { entity = entity, eventType = "INPUT",
 				connection = entity:ConnectEvent(TextInputValueChangeEvent, function() self:Invalidate() end) })
 		end
-		for _, name in ipairs({ "Back", "Retry", "MiningVariant" }) do
+		for _, name in ipairs({ "Back", "Retry", "MiningVariant", "ArrowBackdrop" }) do
 			local entity = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/TestControls/" .. name)
 			local action = name
 			table.insert(self.Connections, { entity = entity, eventType = "BUTTON",
 				connection = entity:ConnectEvent(ButtonClickEvent, function()
 					if action == "Back" then self:Back()
 					elseif action == "MiningVariant" then self:ToggleMiningVariant()
+					elseif action == "ArrowBackdrop" then self:CycleArrowBackdrop()
 					elseif self.IsRunning and _UITransitionStatusLogic:IsIdle() then self:StartPractice() end
 				end) })
 		end
@@ -267,6 +268,27 @@ script MiniGameTestUILogic extends Logic
 		button.Enable = self.Preview ~= nil and self.Preview.kind == "MINING"
 		local isB = _ManualExplorationMiningPresenterLogic.MiningUIVariant == "B"
 		button.TextGUIRendererComponent.Text = self:Copy(isB and "mining_ui_b" or "mining_ui_a")
+		self:RefreshArrowBackdropButton()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleArrowBackdrop()
+		-- Steps the arrow-dodge arena to the next backdrop candidate in place; the round keeps running.
+		if not self.IsRunning or self.Preview == nil or self.Preview.kind ~= "ARROW_DODGE" then return end
+		_ManualExplorationArrowPresenterLogic:CycleBackdrop()
+		self:RefreshArrowBackdropButton()
+		log("[VRF] DE-MINIGAME_TEST ARROW_BACKDROP_TOGGLE slot=" .. _ManualExplorationArrowPresenterLogic:CurrentBackdropSlot())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshArrowBackdropButton()
+		-- Shown only for arrow-dodge practice, in MiningVariant's slot; the label names the backdrop and its place.
+		local button = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/TestControls/ArrowBackdrop")
+		if not isvalid(button) then return end
+		button.Enable = self.Preview ~= nil and self.Preview.kind == "ARROW_DODGE"
+		local presenter = _ManualExplorationArrowPresenterLogic
+		button.TextGUIRendererComponent.Text = self:Copy("arrow_bg_" .. presenter:CurrentBackdropSlot())
+			.. " (" .. tostring(presenter.BackdropIndex + 1) .. "/" .. tostring(#presenter:BackdropSlots()) .. ")"
 	end
 
 	@ExecSpace("ClientOnly")

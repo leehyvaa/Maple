@@ -1,5 +1,48 @@
 @Logic
 script ManualExplorationArrowPresenterLogic extends Logic
+	-- 2026-10-20 arena backdrop candidates. 0 keeps the authored forest clearing; 1..5 cover it with the
+	-- UI.ARROW_BACKDROP.<slot> sprite. Only the Maker practice run changes it (MiniGameTestUILogic).
+	property integer BackdropIndex = 0
+
+	@ExecSpace("ClientOnly")
+	method table BackdropSlots()
+		-- Order of the practice button cycle; the slot names match PresentationAssetData and arrow_bg_* copy.
+		return { "DEFAULT", "GRASS", "SAND", "PARQUET", "MOSS_STONE", "GRAVEL" }
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CurrentBackdropSlot()
+		local slots = self:BackdropSlots()
+		return slots[self.BackdropIndex + 1] or "DEFAULT"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleBackdrop()
+		-- Steps to the next candidate and shows it at once without restarting the round.
+		self.BackdropIndex = (self.BackdropIndex + 1) % #self:BackdropSlots()
+		self:ApplyBackdrop()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyBackdrop()
+		-- Arena/Backdrop is the last Arena child, so an enabled image draws over the clearing and grass.
+		local backdrop = _ManualExplorationMiniGameMotionLogic:FindPart("ArrowPanel/Arena/Backdrop")
+		if not isvalid(backdrop) then return end
+		local slot = self:CurrentBackdropSlot()
+		local ruid = slot ~= "DEFAULT" and _PresentationAssetCatalogLogic:GetRuid("UI.ARROW_BACKDROP." .. slot) or ""
+		if ruid ~= "" then backdrop.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+		backdrop.Enable = ruid ~= ""
+		-- The forest's pixel-art grass tufts still render above a sibling sprite, so they hide with a backdrop.
+		local tufts = 0
+		for _, child in ipairs(backdrop.Parent.Children:ToTable()) do
+			if string.match(child.Name, "^Grass%d+$") then
+				child.Enable = not backdrop.Enable
+				tufts += 1
+			end
+		end
+		log("[VRF] ARROW_BACKDROP slot=" .. slot .. " index=" .. tostring(self.BackdropIndex)
+			.. " enabled=" .. tostring(backdrop.Enable) .. " ruid=" .. ruid .. " tuftsHidden=" .. tostring(backdrop.Enable and tufts or 0))
+	end
 
 	@ExecSpace("ClientOnly")
 	method void Begin()
@@ -37,6 +80,7 @@ script ManualExplorationArrowPresenterLogic extends Logic
 			end
 		end
 		self:ApplyField()
+		self:ApplyBackdrop()
 		self:Prepare()
 		self:ApplyRepresentativeAvatar()
 		local arrow = view:FindPart("ArrowPanel/Arrow1")
