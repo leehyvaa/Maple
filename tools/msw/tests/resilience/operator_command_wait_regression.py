@@ -93,14 +93,14 @@ class OperatorCommandWaitTests(unittest.TestCase):
             authorize_connection();inputs[connection.Root..'Token']='private-credential'
             connection:Request('SAVE');local id=connection.RequestId
             assert(inputs[connection.Root..'Token']=='')
-            local record=_OperatorCommandWaitLogic:Current(connection._T,'connection')
+            local record=_OperatorCommandWaitLogic:Current(connection.RequestWaitScope,'connection')
             assert(record.token==nil and record.commandText==nil and record.payloadJson==nil)
             waiter:Advance(2);waiter:Advance(2);assert(#proofs==1 and #forms==2)
             waiter:Advance(10);waiter:Advance(2);waiter:Advance(100)
             assert(#proofs==2 and connection.RequestId==id and #forms==2)
             connection:Request('SAVE');assert(#forms==2)
             observed(connection,proofs[1],true,true,'CONNECTION_SAVED')
-            assert(connection.RequestId=='' and _OperatorCommandWaitLogic:Current(connection._T,'connection')==nil)
+            assert(connection.RequestId=='' and _OperatorCommandWaitLogic:Current(connection.RequestWaitScope,'connection')==nil)
         ''')
 
     def test_connection_unknown_failure_and_check_are_not_replayed_after_navigation(self):
@@ -187,10 +187,10 @@ class OperatorCommandWaitTests(unittest.TestCase):
             _UserService.LocalPlayer={GetComponent=function()error('new actor must not send old query')end}
             console:Execute();console:RequestCandidates('new');assert(not console.AuthorizationReady and #commands==0)
             waiter:Advance(2);assert(#proofs==0)
-            assert(_OperatorCommandWaitLogic:Current(connection._T,'connection')==nil)
+            assert(_OperatorCommandWaitLogic:Current(connection.RequestWaitScope,'connection')==nil)
             _UserService.LocalPlayer=actor;connection:ResetSession();authorize_connection();connection:Request('CHECK')
             connection:OnEndPlay();waiter:Advance(100)
-            assert(connection.RequestId=='' and #proofs==0 and connection._T.operatorIntents==nil)
+            assert(connection.RequestId=='' and #proofs==0 and connection.RequestWaitScope.operatorIntents==nil)
         ''')
 
     def test_connection_metadata_requires_completed_context_and_committed_units(self):
@@ -258,7 +258,7 @@ class OperatorCommandWaitTests(unittest.TestCase):
             assert(#proofs==1 and proofs[1].id==id,'display exception skipped the bounded original proof')
             assert(#forms==2 and connection.RequestId==id)
             assert(pcall(function()observed(connection,proofs[1],true,true,'CONNECTION_SAVED')end))
-            assert(connection.RequestId=='' and _OperatorCommandWaitLogic:Current(connection._T,'connection')==nil)
+            assert(connection.RequestId=='' and _OperatorCommandWaitLogic:Current(connection.RequestWaitScope,'connection')==nil)
             assert(inputs[connection.Root..'Token']=='')
             waiter:Advance(100);assert(#forms==2 and #proofs==1)
         ''')
@@ -273,7 +273,7 @@ class OperatorCommandWaitTests(unittest.TestCase):
             assert(pcall(function()
                 console_reply('ExecuteOperatorCommand',id,true,'OK',{report={kind='DE_ACCOUNT_DIRECTORY',cursor='next'}})
             end),'report consumer exception escaped')
-            assert(console.CommandRequestId=='' and _OperatorCommandWaitLogic:Current(console._T,'command')==nil)
+            assert(console.CommandRequestId=='' and _OperatorCommandWaitLogic:Current(console.RequestWaitScope,'command')==nil)
             assert(console.CollectPaused and console.CollectNext=='' and console.NextReportCommand=='')
             console:OnUpdate(100);waiter:Advance(100)
             assert(#commands==1 and #proofs==0)

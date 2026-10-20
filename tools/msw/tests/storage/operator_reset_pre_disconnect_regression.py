@@ -180,7 +180,7 @@ _OperationsPolicyCatalogLogic={GetRules=function()return {OPS_UI_RESET_TIMEOUT_S
 _OperatorWorkspaceViewSupportLogic={SetText=function(_,path,value)text=value end}
 ui.SetError=function()end
 _UserService={LocalPlayer={PlayerComponent={ProfileCode='target'}}}
-ui._T.operatorIntents={CommitRequest={id='same-request',actor=_UserService.LocalPlayer,
+ui.RequestWaitScope.operatorIntents={CommitRequest={id='same-request',actor=_UserService.LocalPlayer,
  ports={businessId='operation',targetProfileCode='target',current=function()return true end}}}
 local duration=0
 _ToastPresenterLogic={Clear=function()end,ShowText=function(_,message,args,severity,key,seconds)duration=seconds end}

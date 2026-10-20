@@ -70,7 +70,7 @@ class OperatorResetWaitTests(unittest.TestCase):
           reset:Commit();reset:Review();assert(#mutations==1 and #previews==1)
           waiters:Advance(4);waiters:Advance(2);waiters:Advance(100)
           assert(#queries==2 and #mutations==1 and serverFence.active)
-          assert(_OperatorCommandWaitLogic:Current(reset._T,'CommitRequest').id==id)
+          assert(_OperatorCommandWaitLogic:Current(reset.RequestWaitScope,'CommitRequest').id==id)
         ''')
 
     def test_published_job_acknowledges_acceptance_without_claiming_reset_completion(self):

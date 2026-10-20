@@ -1,5 +1,7 @@
 @Logic
 script OperatorWorkspaceUILogic extends Logic
+	-- One persistent Lua table owns these wait slots; never pass native _T as a table argument.
+	property table RequestWaitScope = {}
 
 	property table PolicyRules = nil
 	property number DataRefreshSeconds = 30
@@ -102,8 +104,8 @@ script OperatorWorkspaceUILogic extends Logic
 		self:PollDataRefresh(delta)
 		self:RenderDraftActions()
 		for _,slot in ipairs({"formRequest","resumeRequest","cancelRequest"}) do
-			local pending=_OperatorCommandWaitLogic:Current(self._T,slot)
-			if pending~=nil and not pending.ports.currentActor() then _OperatorCommandWaitLogic:Discard(self._T);break end
+			local pending=_OperatorCommandWaitLogic:Current(self.RequestWaitScope,slot)
+			if pending~=nil and not pending.ports.currentActor() then _OperatorCommandWaitLogic:Discard(self.RequestWaitScope);break end
 		end
 	end
 
@@ -119,7 +121,7 @@ script OperatorWorkspaceUILogic extends Logic
 				and isvalid(actor) and actor==_UserService.LocalPlayer
 				and self.AdminContext~=nil and self.AdminContext.ReadVisible()
 		end
-		_OperatorCommandWaitLogic:Begin(self._T,slot,operation,requestId,{
+		_OperatorCommandWaitLogic:Begin(self.RequestWaitScope,slot,operation,requestId,{
 			current=current,
 			businessId=businessId,businessProfile=businessProfile,
 			currentActor=function()return isvalid(actor) and actor==_UserService.LocalPlayer end,
@@ -154,7 +156,7 @@ script OperatorWorkspaceUILogic extends Logic
 	handler OnMutationObserved(PersistenceObservedResultEvent event)
 		-- Metadata proves only an original request acknowledgement, never a reconstructed report or asset grant.
 		for _,slot in ipairs({"formRequest","resumeRequest","cancelRequest"}) do
-			_OperatorCommandWaitLogic:Observed(self._T,slot,event.QueryId,event.Operation,event.RequestId,event.Known,event.Ok,event.Code)
+			_OperatorCommandWaitLogic:Observed(self.RequestWaitScope,slot,event.QueryId,event.Operation,event.RequestId,event.Known,event.Ok,event.Code)
 		end
 	end
 
@@ -166,7 +168,7 @@ script OperatorWorkspaceUILogic extends Logic
 		local envelope=_UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,event.Action,event.PayloadJson,"REQUEST_RESULT")
 		if envelope==nil or not envelope.ok then return end
 		for _,slot in ipairs({"resumeRequest","cancelRequest"}) do
-			local pending=_OperatorCommandWaitLogic:Current(self._T,slot)
+			local pending=_OperatorCommandWaitLogic:Current(self.RequestWaitScope,slot)
 			if pending~=nil and pending.queries[envelope.clientActionId] and pending.ports.currentActor() then
 				local payload=_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,event.Action)
 				local job=type(payload)=="table" and payload.operation or nil
@@ -175,7 +177,7 @@ script OperatorWorkspaceUILogic extends Logic
 				local terminal=job.state=="CANCELED" or (slot=="resumeRequest" and (job.state=="COMPLETED" or job.state=="COMMITTED"))
 				if not terminal then return end
 				local visible=pending.ports.current()
-				_OperatorCommandWaitLogic:Response(self._T,slot,pending.id,true,"OK",payload)
+				_OperatorCommandWaitLogic:Response(self.RequestWaitScope,slot,pending.id,true,"OK",payload)
 				if visible then self:ApplyCommit({operationId=job.id,effectState=job.state,auditState=job.auditState,
 					targetProfileCode=job.targetProfileCode},true,"OK") end
 				return
@@ -198,8 +200,8 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- End display read callbacks for the discarded workspace visit.
-		_OperatorReadWaitLogic:CloseAll(self._T)
-		_OperatorCommandWaitLogic:Discard(self._T)
+		_OperatorReadWaitLogic:CloseAll(self.RequestWaitScope)
+		_OperatorCommandWaitLogic:Discard(self.RequestWaitScope)
 		-- Evict protected display data at the client session boundary.
 		self:ClearReadCache()
 		-- Release input listeners and grid callbacks along with the existing button listeners.
@@ -264,7 +266,7 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearApproval()
 		-- End only preview read observers; mutation identities remain separate.
-		_OperatorReadWaitLogic:Close(self._T,"mailRequest");_OperatorReadWaitLogic:Close(self._T,"restorePreviewRequest")
+		_OperatorReadWaitLogic:Close(self.RequestWaitScope,"mailRequest");_OperatorReadWaitLogic:Close(self.RequestWaitScope,"restorePreviewRequest")
 		-- A reviewed server plan authorizes one draft, not the next form using these controls.
 		self._T.previewId = "" self._T.highRisk = false
 		self._T.previewDeliveryId = nil
@@ -778,7 +780,7 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetGrid()
 		-- End display read callbacks for the discarded workspace visit.
-		_OperatorReadWaitLogic:CloseAll(self._T)
+		_OperatorReadWaitLogic:CloseAll(self.RequestWaitScope)
 		-- Save public last-good presentation before invalidating the current query owner.
 		self:SaveReadView()
 		self._T.viewMeta = nil
@@ -1732,7 +1734,7 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SubmitForm(string actionId, table fields)
 		-- Omit empty fields: native JSONEncode cannot infer an empty Lua table's JSON type.
-		if (self._T.formRequest or "")~="" or _OperatorCommandWaitLogic:Current(self._T,"formRequest")~=nil then return end
+		if (self._T.formRequest or "")~="" or _OperatorCommandWaitLogic:Current(self.RequestWaitScope,"formRequest")~=nil then return end
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		local action = "form-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
@@ -2249,7 +2251,7 @@ script OperatorWorkspaceUILogic extends Logic
 		for _, field in ipairs(fields) do
 			local id = self._T[field]
 			if type(id) == "string" and id ~= "" then expected[id] = true end
-			local pending=_OperatorCommandWaitLogic:Current(self._T,field)
+			local pending=_OperatorCommandWaitLogic:Current(self.RequestWaitScope,field)
 			if pending~=nil and pending.operation==event.Action and pending.ports.currentActor() then expected[pending.id]=true end
 		end
 		for id, action in pairs(self._T.lateReplies or {}) do
@@ -2264,8 +2266,8 @@ script OperatorWorkspaceUILogic extends Logic
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or expected[envelope.clientActionId or ""] ~= true then return end
 		for _,field in ipairs(fields) do
-			if self._T[field]==envelope.clientActionId and self._T.operatorReadWait~=nil and self._T.operatorReadWait[field]~=nil then
-				if not _OperatorReadWaitLogic:Resolve(self._T,field,envelope.clientActionId) then self._T[field]="";return end
+			if self._T[field]==envelope.clientActionId and self.RequestWaitScope.operatorReadWait~=nil and self.RequestWaitScope.operatorReadWait[field]~=nil then
+				if not _OperatorReadWaitLogic:Resolve(self.RequestWaitScope,field,envelope.clientActionId) then self._T[field]="";return end
 				break
 			end
 		end
@@ -2275,10 +2277,10 @@ script OperatorWorkspaceUILogic extends Logic
 		end
 		local mutationSlots={ExecuteOperatorForm="formRequest",ResumeOperatorOperation="resumeRequest",CancelOperatorOperation="cancelRequest"}
 		local mutationSlot=mutationSlots[event.Action]
-		local pending=mutationSlot~=nil and _OperatorCommandWaitLogic:Current(self._T,mutationSlot) or nil
+		local pending=mutationSlot~=nil and _OperatorCommandWaitLogic:Current(self.RequestWaitScope,mutationSlot) or nil
 		if pending~=nil and pending.id==envelope.clientActionId then
 			local visible=pending.ports.current()
-			_OperatorCommandWaitLogic:Response(self._T,mutationSlot,envelope.clientActionId,envelope.ok,envelope.code,payload)
+			_OperatorCommandWaitLogic:Response(self.RequestWaitScope,mutationSlot,envelope.clientActionId,envelope.ok,envelope.code,payload)
 			if not visible then
 				self._T.lastLateResult={action=event.Action,requestId=envelope.clientActionId,payload=payload,ok=envelope.ok,code=envelope.code}
 				return
@@ -2548,7 +2550,7 @@ script OperatorWorkspaceUILogic extends Logic
 		-- The server permits cancellation only for this actor's not-yet-executed operation.
 		if self.PageId ~= "OPERATION_RESULT" or (self._T.operationId or "") == "" then return end
 		if self._T.resultEffect ~= "WAITING_TARGET" and self._T.resultEffect ~= "READY" then return end
-		if (self._T.cancelRequest or "") ~= "" or _OperatorCommandWaitLogic:Current(self._T,"cancelRequest")~=nil then return end
+		if (self._T.cancelRequest or "") ~= "" or _OperatorCommandWaitLogic:Current(self.RequestWaitScope,"cancelRequest")~=nil then return end
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		self._T.cancelRequest = "cancel-" .. _UtilLogic:NewGuid()
@@ -2574,7 +2576,7 @@ script OperatorWorkspaceUILogic extends Logic
 	method void ResumeOperation()
 		-- Uncertain jobs only reconcile receipts; the server never repeats their effect.
 		if self.PageId ~= "OPERATION_RESULT" or self._T.operationResumeVisible ~= true or (self._T.resumeRequest or "") ~= ""
-			or _OperatorCommandWaitLogic:Current(self._T,"resumeRequest")~=nil then return end
+			or _OperatorCommandWaitLogic:Current(self.RequestWaitScope,"resumeRequest")~=nil then return end
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		self._T.resumeRequest = "resume-" .. _UtilLogic:NewGuid()
@@ -2972,7 +2974,7 @@ script OperatorWorkspaceUILogic extends Logic
 			elseif key=="exportRequest" then path="PageHost/ExportPage/Info" end
 			_OperatorWorkspaceViewSupportLogic:SetText(path,_OperatorWorkspaceViewSupportLogic:Reason("READ_TIMEOUT"))
 		end
-		_OperatorReadWaitLogic:Begin(self._T,key,operation,requestId,{current=current,visual=visual,expired=function(isCurrent)
+		_OperatorReadWaitLogic:Begin(self.RequestWaitScope,key,operation,requestId,{current=current,visual=visual,expired=function(isCurrent)
 			if self._T[key]~=requestId then return end
 			self._T[key]=""
 			if isCurrent then

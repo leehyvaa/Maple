@@ -1,5 +1,7 @@
 @Logic
 script OperatorPlayerManagementUILogic extends Logic
+	-- One persistent Lua table owns these wait slots; never pass native _T as a table argument.
+	property table RequestWaitScope = {}
 
 	property table PolicyRules = nil
 
@@ -77,7 +79,7 @@ script OperatorPlayerManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearDetailCache()
 		-- Drops the open detail request so a closed screen cannot accept its late response.
-		_OperatorReadWaitLogic:Close(self._T,"detail")
+		_OperatorReadWaitLogic:Close(self.RequestWaitScope,"detail")
 		self.DetailRequestId = ""
 		self.SnapshotId = ""
 		self.SnapshotProfileCode = ""
@@ -101,7 +103,7 @@ script OperatorPlayerManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearApproval()
 		-- Drops any reviewed preview approval.
-		_OperatorReadWaitLogic:Close(self._T,"preview")
+		_OperatorReadWaitLogic:Close(self.RequestWaitScope,"preview")
 		self.PreviewRequestId = ""
 		self._T.previewId = ""
 		self._T.previewOperationId = nil
@@ -118,7 +120,7 @@ script OperatorPlayerManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearRequests()
 		-- Drops all outstanding read correlations.
-		_OperatorReadWaitLogic:CloseAll(self._T)
+		_OperatorReadWaitLogic:CloseAll(self.RequestWaitScope)
 		self.ListRequestId = ""
 		self.DetailRequestId = ""
 		self.AuditRequestId = ""
@@ -131,7 +133,7 @@ script OperatorPlayerManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearPresence()
 		-- Invalidate only the ephemeral display query when the screen, view or operator session changes.
-		_OperatorReadWaitLogic:Close(self._T,"presence")
+		_OperatorReadWaitLogic:Close(self.RequestWaitScope,"presence")
 		self._T.presenceKey, self._T.presenceRequestId, self._T.presenceTargets = "", "", nil
 		self._T.presenceAge, self._T.presencePendingAge = 0, 0
 	end
@@ -187,7 +189,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		if ctx == nil or targets == nil or not ctx.ScreenEnabled() or not ctx.CanInspect() then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self._T.presenceRequestId then return end
-		local current=_OperatorReadWaitLogic:Resolve(self._T,"presence",envelope.clientActionId)
+		local current=_OperatorReadWaitLogic:Resolve(self.RequestWaitScope,"presence",envelope.clientActionId)
 		self._T.presenceRequestId = ""
 		self._T.presenceAge = 0
 		if not current then return end
@@ -482,7 +484,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "ListOperatorPlayers" or self.ListRequestId == "" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.ListRequestId then return end
-		local currentRead=_OperatorReadWaitLogic:Resolve(self._T,"list",envelope.clientActionId)
+		local currentRead=_OperatorReadWaitLogic:Resolve(self.RequestWaitScope,"list",envelope.clientActionId)
 		self.ListRequestId = ""
 		if not currentRead then return end
 		if not self:ReadOwnerCurrent("list") then return end
@@ -526,7 +528,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "GetOperatorPlayerDetail" or self.DetailRequestId == "" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.DetailRequestId then return end
-		local currentRead=_OperatorReadWaitLogic:Resolve(self._T,"detail",envelope.clientActionId)
+		local currentRead=_OperatorReadWaitLogic:Resolve(self.RequestWaitScope,"detail",envelope.clientActionId)
 		self.DetailRequestId = ""
 		if not currentRead then return end
 		if not self:ReadOwnerCurrent("detail") then return end
@@ -562,7 +564,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		local ctx = self.Context
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.PreviewRequestId then return end
-		local currentRead=_OperatorReadWaitLogic:Resolve(self._T,"preview",envelope.clientActionId)
+		local currentRead=_OperatorReadWaitLogic:Resolve(self.RequestWaitScope,"preview",envelope.clientActionId)
 		self.PreviewRequestId = ""
 		if not currentRead then return end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
@@ -621,7 +623,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		local ctx = self.Context
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.AuditRequestId then return end
-		local currentRead=_OperatorReadWaitLogic:Resolve(self._T,"audit",envelope.clientActionId)
+		local currentRead=_OperatorReadWaitLogic:Resolve(self.RequestWaitScope,"audit",envelope.clientActionId)
 		self.AuditRequestId = ""
 		if not currentRead then return end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
@@ -724,7 +726,7 @@ script OperatorPlayerManagementUILogic extends Logic
 			else ctx.ApplyPreview(nil,false,"READ_TIMEOUT") end
 			if kind~="presence" then ctx.SetStatus(ctx.Copy("account_timeout")) end
 		end
-		_OperatorReadWaitLogic:Begin(self._T,kind,operation,requestId,{current=current,visual=visual,expired=function(isCurrent)
+		_OperatorReadWaitLogic:Begin(self.RequestWaitScope,kind,operation,requestId,{current=current,visual=visual,expired=function(isCurrent)
 			if kind=="list" then if self.ListRequestId~=requestId then return end;self.ListRequestId=""
 			elseif kind=="detail" then if self.DetailRequestId~=requestId then return end;self.DetailRequestId=""
 			elseif kind=="audit" then if self.AuditRequestId~=requestId then return end;self.AuditRequestId=""

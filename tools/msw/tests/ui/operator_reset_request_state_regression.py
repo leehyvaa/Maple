@@ -99,7 +99,7 @@ assert(transient~=ui:Reason('BACKUP_TRANSPORT_DISABLED',{}), 'temporary read fai
 assert(transient:find('잠시 후',1,true), 'transient reset Reason has no retry guidance')
 _OperationsPolicyCatalogLogic={GetRules=function()return {OPS_REASON_MIN=4,OPS_REASON_MAX=180}end}
 _UIPresentationEventBusLogic.DecodePresentationEnvelope=function(_,_,_,raw)return _HttpService:JSONDecode(raw)end
-_OperatorCommandWaitLogic:Discard(ui._T);_UIRequestWaitLogic:OnEndPlay()
+_OperatorCommandWaitLogic:Discard(ui.RequestWaitScope);_UIRequestWaitLogic:OnEndPlay()
 ui:ResetSession();ui.Visible=true;ui.RequestTimeoutSeconds=60
 ui.Selected={TUTORIAL=true}
 _OperatorWorkspaceViewSupportLogic:SetInput(ui.Root..'Target','TARGET1')

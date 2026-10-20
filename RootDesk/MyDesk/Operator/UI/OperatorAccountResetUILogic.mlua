@@ -1,5 +1,7 @@
 @Logic
 script OperatorAccountResetUILogic extends Logic
+	-- One persistent Lua table owns these wait slots; never pass native _T as a table argument.
+	property table RequestWaitScope = {}
 	-- Display order of the checkbox grid. The server owns the canonical scope list and rejects unknown ids.
 	property table ScopeOrder = { "TUTORIAL", "PROFILE", "ROSTER", "INVENTORY", "CURRENCY", "PURCHASE",
 		"FACILITY", "RUNS", "PROGRESS", "MAIL", "LEAGUE", "MARKET" }
@@ -64,8 +66,8 @@ script OperatorAccountResetUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- The reset blocker belongs to this connection, never a later play session.
-		_OperatorCommandWaitLogic:Discard(self._T)
-		_OperatorReadWaitLogic:CloseAll(self._T)
+		_OperatorCommandWaitLogic:Discard(self.RequestWaitScope)
+		_OperatorReadWaitLogic:CloseAll(self.RequestWaitScope)
 		_AccountMaintenanceOverlayLogic:Release("RESET", self.BlockedOperationId)
 		self.BlockedOperationId = ""
 		for _, binding in pairs(self.Handlers) do
@@ -95,20 +97,20 @@ script OperatorAccountResetUILogic extends Logic
 	method void OnUpdate(number delta)
 		-- The common SDK owns two/ten-second deadlines; progress cannot renew this display wait.
 		if self._T.requestActor~=nil and (not isvalid(self._T.requestActor) or self._T.requestActor~=_UserService.LocalPlayer) then
-			_OperatorCommandWaitLogic:Discard(self._T);self._T.requestActor=nil;self:ResetSession();return
+			_OperatorCommandWaitLogic:Discard(self.RequestWaitScope);self._T.requestActor=nil;self:ResetSession();return
 		end
 		if self.PreviewRequest~="" and self.RequestAge<2 then
 			self.RequestAge+=math.max(0,delta)
 			if self.RequestAge<2 then self:RenderPreviewCountdown() end
 		end
-		for _,slot in ipairs({"CommitRequest","StatusRequest","CancelRequest"}) do _OperatorCommandWaitLogic:Current(self._T,slot) end
+		for _,slot in ipairs({"CommitRequest","StatusRequest","CancelRequest"}) do _OperatorCommandWaitLogic:Current(self.RequestWaitScope,slot) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean HasPendingMutation()
 		-- Protect only the reset feature; no client timeout releases an authorized server reset fence.
 		for _,slot in ipairs({"CommitRequest","StatusRequest","CancelRequest"}) do
-			if _OperatorCommandWaitLogic:Current(self._T,slot)~=nil then return true end
+			if _OperatorCommandWaitLogic:Current(self.RequestWaitScope,slot)~=nil then return true end
 		end
 		return false
 	end
@@ -141,11 +143,11 @@ script OperatorAccountResetUILogic extends Logic
 			self:SetError("");self:Render()
 		end
 		if slot=="PreviewRequest" then
-			_OperatorReadWaitLogic:Begin(self._T,slot,operation,requestId,{current=current,
+			_OperatorReadWaitLogic:Begin(self.RequestWaitScope,slot,operation,requestId,{current=current,
 				visual=function()release(false)end,expired=function()release(true)end})
 			return
 		end
-		_OperatorCommandWaitLogic:Begin(self._T,slot,operation,requestId,{current=current,businessId=operationId,targetProfileCode=target,
+		_OperatorCommandWaitLogic:Begin(self.RequestWaitScope,slot,operation,requestId,{current=current,businessId=operationId,targetProfileCode=target,
 			release=function(record,hard)release(hard)end,
 			canCompleteFailure=function(code,payload)return type(payload)=="table" and payload.effectState=="NOT_STARTED" end,
 			read=function(action,originalId,queryId)
@@ -170,7 +172,7 @@ script OperatorAccountResetUILogic extends Logic
 	method void Enter()
 		-- Every visit starts unchecked and unapproved; a restored page never restores an approval.
 		self._T.visit=(self._T.visit or 0)+1
-		_OperatorReadWaitLogic:CloseAll(self._T)
+		_OperatorReadWaitLogic:CloseAll(self.RequestWaitScope)
 		self:Wire()
 		self._T.progressOperationId, self._T.progressStage = "", ""
 		self.Selected = {}
@@ -199,11 +201,11 @@ script OperatorAccountResetUILogic extends Logic
 		-- The workspace reports page changes so this page never names its facade back.
 		if not visible then
 			self._T.visit=(self._T.visit or 0)+1
-			_OperatorReadWaitLogic:CloseAll(self._T)
+			_OperatorReadWaitLogic:CloseAll(self.RequestWaitScope)
 			self.PreviewRequest=""
 			for _,slot in ipairs({"CommitRequest","StatusRequest","CancelRequest"}) do
-				local pending=_OperatorCommandWaitLogic:Current(self._T,slot)
-				if pending~=nil then self:ClearRequest(slot,pending.id);_OperatorCommandWaitLogic:CloseDisplay(self._T,slot) end
+				local pending=_OperatorCommandWaitLogic:Current(self.RequestWaitScope,slot)
+				if pending~=nil then self:ClearRequest(slot,pending.id);_OperatorCommandWaitLogic:CloseDisplay(self.RequestWaitScope,slot) end
 			end
 		end
 		self.Visible = visible
@@ -222,7 +224,7 @@ script OperatorAccountResetUILogic extends Logic
 		if key == nil then return end
 		local message = self:C(key)
 		if stage == "BACKUP_FAILED" and code ~= "" then message = message .. "\n" .. code end
-		local pending=_OperatorCommandWaitLogic:Current(self._T,"CommitRequest")
+		local pending=_OperatorCommandWaitLogic:Current(self.RequestWaitScope,"CommitRequest")
 		local matching = self.OperationId == operationId or (pending~=nil and pending.ports.businessId==operationId
 			and pending.ports.targetProfileCode==profileCode and pending.ports.current())
 		if self:IsVisible() and matching then
@@ -490,7 +492,7 @@ script OperatorAccountResetUILogic extends Logic
 				targetProfileCode = target, scopes = scopes, reason = reason, caseId = self:Field("CaseId") }), requestId)
 		end)
 		if not sent and self.PreviewRequest == requestId then
-			_OperatorReadWaitLogic:Close(self._T,"PreviewRequest")
+			_OperatorReadWaitLogic:Close(self.RequestWaitScope,"PreviewRequest")
 			self.PreviewRequest, self.RequestAge = "", 0
 			_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", self:C("preview_failed"))
 			self:SetError("")
@@ -663,7 +665,7 @@ script OperatorAccountResetUILogic extends Logic
 	handler OnResetObserved(PersistenceObservedResultEvent event)
 		-- Old previews lacking a business reference can observe only their exact in-memory request acknowledgement.
 		for _,slot in ipairs({"CommitRequest","StatusRequest","CancelRequest"}) do
-			_OperatorCommandWaitLogic:Observed(self._T,slot,event.QueryId,event.Operation,event.RequestId,event.Known,event.Ok,event.Code)
+			_OperatorCommandWaitLogic:Observed(self.RequestWaitScope,slot,event.QueryId,event.Operation,event.RequestId,event.Known,event.Ok,event.Code)
 		end
 	end
 
@@ -675,7 +677,7 @@ script OperatorAccountResetUILogic extends Logic
 		local envelope=_UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,event.Action,event.PayloadJson,"REQUEST_RESULT")
 		if envelope==nil or not envelope.ok then return end
 		for _,slot in ipairs({"CommitRequest","StatusRequest","CancelRequest"}) do
-			local pending=_OperatorCommandWaitLogic:Current(self._T,slot)
+			local pending=_OperatorCommandWaitLogic:Current(self.RequestWaitScope,slot)
 			if pending~=nil and pending.queries[envelope.clientActionId] then
 				local payload=_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,event.Action)
 				local job=type(payload)=="table" and payload.operation or nil
@@ -689,7 +691,7 @@ script OperatorAccountResetUILogic extends Logic
 				if not confirmed then return end
 				local visible=pending.ports.current()
 				-- This proves job acceptance only when the effect remains UNKNOWN; never relabel it as completed.
-				_OperatorCommandWaitLogic:Complete(self._T,slot,pending,true,"JOB_OBSERVED",false)
+				_OperatorCommandWaitLogic:Complete(self.RequestWaitScope,slot,pending,true,"JOB_OBSERVED",false)
 				if visible then
 					if slot=="CommitRequest" then self:ClearApproval() end
 					self._T.operationTarget=job.targetProfileCode
@@ -711,13 +713,13 @@ script OperatorAccountResetUILogic extends Logic
 			ResumeOperatorOperation = "StatusRequest", CancelOperatorOperation = "CancelRequest" }
 		local field = fields[event.Action]
 		local id = expected[event.Action] or ""
-		local pending=field~=nil and _OperatorCommandWaitLogic:Current(self._T,field) or nil
+		local pending=field~=nil and _OperatorCommandWaitLogic:Current(self.RequestWaitScope,field) or nil
 		if pending~=nil then id=pending.id end
 		if field == nil or id == "" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= id then return end
 		local current=true
-		if field=="PreviewRequest" then current=_OperatorReadWaitLogic:Resolve(self._T,field,id) end
+		if field=="PreviewRequest" then current=_OperatorReadWaitLogic:Resolve(self.RequestWaitScope,field,id) end
 		if field == "PreviewRequest" then self.PreviewRequest = ""
 		elseif field == "CommitRequest" then self.CommitRequest = ""
 		elseif field == "StatusRequest" then self.StatusRequest = ""
@@ -728,7 +730,7 @@ script OperatorAccountResetUILogic extends Logic
 		if pending~=nil then
 			current=pending.ports.current()
 			if current then self._T.operationTarget=pending.ports.targetProfileCode end
-			_OperatorCommandWaitLogic:Response(self._T,field,id,envelope.ok,envelope.code,payload)
+			_OperatorCommandWaitLogic:Response(self.RequestWaitScope,field,id,envelope.ok,envelope.code,payload)
 		end
 		log("DE-OPS RESET_UI_RESULT action=" .. event.Action .. " ok=" .. tostring(envelope.ok) .. " code=" .. tostring(envelope.code))
 		if not current or not self:IsVisible() then return end

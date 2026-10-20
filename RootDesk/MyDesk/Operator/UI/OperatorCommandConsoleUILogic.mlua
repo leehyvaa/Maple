@@ -1,5 +1,7 @@
 @Logic
 script OperatorCommandConsoleUILogic extends Logic
+	-- One persistent Lua table owns these wait slots; never pass native _T as a table argument.
+	property table RequestWaitScope = {}
 
 	property table PolicyRules = nil
 
@@ -71,8 +73,8 @@ script OperatorCommandConsoleUILogic extends Logic
 		-- Always revalidates this independently opened privileged surface on the server.
 		if not _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED") then return end
 		if self.ScreenRoot.Enable and self.AuthorizationRequestId~="" then return end
-		_OperatorReadWaitLogic:CloseAll(self._T)
-		_OperatorCommandWaitLogic:CloseDisplay(self._T,"command")
+		_OperatorReadWaitLogic:CloseAll(self.RequestWaitScope)
+		_OperatorCommandWaitLogic:CloseDisplay(self.RequestWaitScope,"command")
 		self._T.visit=(self._T.visit or 0)+1;self._T.consoleVisible=true;self._T.actor=_UserService.LocalPlayer
 		self.AuthorizationReady = false
 		self.AuthorizationRequestAge = 0
@@ -83,7 +85,7 @@ script OperatorCommandConsoleUILogic extends Logic
 		self.CandidateRecyclerEntity.RecycleScrollView:SetTotalCount(0, false)
 		self.ResultText.Text = ""
 		self.ReportOutput.Text="" self.NextReportCommand="" self.PendingConfirmedCommand=""
-		local pending=_OperatorCommandWaitLogic:Current(self._T,"command")
+		local pending=_OperatorCommandWaitLogic:Current(self.RequestWaitScope,"command")
 		self.CommandRequestId=pending~=nil and pending.id or ""
 		self.Collecting=false self.CollectPaused=true self.CollectBuffer="" self.CollectNext="" self.CollectNeedsCopy=false
 		self.AuthorizationRequestId = "commands:" .. _UtilLogic:NewGuid()
@@ -97,7 +99,7 @@ script OperatorCommandConsoleUILogic extends Logic
 	method void TrackRead(string slot, string requestId)
 		-- Authorization/autocomplete are bounded reads belonging only to this native player's current visit.
 		local visit=self._T.visit or 0;local actor=_UserService.LocalPlayer
-		_OperatorReadWaitLogic:Begin(self._T,slot,"GetOperatorCandidates",requestId,{
+		_OperatorReadWaitLogic:Begin(self.RequestWaitScope,slot,"GetOperatorCandidates",requestId,{
 			current=function()return self.ScreenRoot.Enable and self._T.consoleVisible==true
 				and (self._T.visit or 0)==visit and isvalid(actor) and actor==_UserService.LocalPlayer end,
 			visual=function()self.ResultText.Text=self:ResolveLocalized("ui.p2.command.result_timeout","")end,
@@ -230,7 +232,7 @@ script OperatorCommandConsoleUILogic extends Logic
 		self._T.commandVisit=visit;self._T.commandActor=actor
 		local current=function()return self.ScreenRoot.Enable and self._T.consoleVisible==true
 			and (self._T.visit or 0)==visit and isvalid(actor) and actor==_UserService.LocalPlayer end
-		return _OperatorCommandWaitLogic:Begin(self._T,"command","ExecuteOperatorCommand",requestId,{
+		return _OperatorCommandWaitLogic:Begin(self.RequestWaitScope,"command","ExecuteOperatorCommand",requestId,{
 			release=function(record,expired)
 				self.CollectPaused=true
 				if current() then self.ResultText.Text=self:ResolveLocalized("ui.p2.command.result_timeout","") end
@@ -253,7 +255,7 @@ script OperatorCommandConsoleUILogic extends Logic
 	method void Close()
 		-- Returns to the operator tool shell.
 		self._T.consoleVisible=false;self._T.visit=(self._T.visit or 0)+1
-		_OperatorReadWaitLogic:CloseAll(self._T);_OperatorCommandWaitLogic:CloseDisplay(self._T,"command")
+		_OperatorReadWaitLogic:CloseAll(self.RequestWaitScope);_OperatorCommandWaitLogic:CloseDisplay(self.RequestWaitScope,"command")
 		self.AuthorizationReady = false
 		self.AuthorizationRequestId = ""
 		self.AuthorizationRequestAge = 0
@@ -267,7 +269,7 @@ script OperatorCommandConsoleUILogic extends Logic
 	method void CloseUnauthorizedConsole(string code)
 		-- Revoke local input immediately; the screen owner completes the close transition.
 		self._T.consoleVisible=false;self._T.visit=(self._T.visit or 0)+1
-		_OperatorReadWaitLogic:CloseAll(self._T);_OperatorCommandWaitLogic:CloseDisplay(self._T,"command")
+		_OperatorReadWaitLogic:CloseAll(self.RequestWaitScope);_OperatorCommandWaitLogic:CloseDisplay(self.RequestWaitScope,"command")
 		self.AuthorizationReady = false
 		self.AuthorizationRequestId = ""
 		self.AuthorizationRequestAge = 0
@@ -284,7 +286,7 @@ script OperatorCommandConsoleUILogic extends Logic
 	method void ResetSession()
 		-- Hides this modal without disconnecting lifetime handlers.
 		self._T.consoleVisible=false;self._T.visit=(self._T.visit or 0)+1
-		_OperatorReadWaitLogic:CloseAll(self._T);_OperatorCommandWaitLogic:CloseDisplay(self._T,"command")
+		_OperatorReadWaitLogic:CloseAll(self.RequestWaitScope);_OperatorCommandWaitLogic:CloseDisplay(self.RequestWaitScope,"command")
 		self.ScreenRoot.Enable = false
 		self.AuthorizationRequestId = ""
 		self.AuthorizationRequestAge = 0
@@ -292,14 +294,14 @@ script OperatorCommandConsoleUILogic extends Logic
 		self.CandidateRequestId = ""
 		self.CandidateDebounceRemaining = 0
 		self.ReportOutput.Text="" self.NextReportCommand="" self.PendingConfirmedCommand=""
-		if _OperatorCommandWaitLogic:Current(self._T,"command")==nil then self.CommandRequestId="" end
+		if _OperatorCommandWaitLogic:Current(self.RequestWaitScope,"command")==nil then self.CommandRequestId="" end
 		self.Collecting=false self.CollectPaused=true self.CollectBuffer="" self.CollectNext="" self.CollectNeedsCopy=false
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases command console event handlers.
-		_OperatorReadWaitLogic:CloseAll(self._T);_OperatorCommandWaitLogic:Discard(self._T)
+		_OperatorReadWaitLogic:CloseAll(self.RequestWaitScope);_OperatorCommandWaitLogic:Discard(self.RequestWaitScope)
 		self.CommandRequestId="";self.AuthorizationRequestId="";self.CandidateRequestId="";self.History={}
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
 		self.ExecuteButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.execute)
@@ -322,7 +324,7 @@ script OperatorCommandConsoleUILogic extends Logic
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if event.Action == "GetOperatorCandidates" and self.AuthorizationRequestId ~= "" then
 			if envelope == nil or envelope.clientActionId ~= self.AuthorizationRequestId then return end
-			if not _OperatorReadWaitLogic:Resolve(self._T,"authorization",self.AuthorizationRequestId) then return end
+			if not _OperatorReadWaitLogic:Resolve(self.RequestWaitScope,"authorization",self.AuthorizationRequestId) then return end
 			self.AuthorizationRequestId = ""
 			self.AuthorizationRequestAge = 0
 			if not envelope.ok then self:CloseUnauthorizedConsole(envelope.code or "AUTHORIZATION_FAILED") return end
@@ -335,7 +337,7 @@ script OperatorCommandConsoleUILogic extends Logic
 		end
 		if event.Action == "GetOperatorCandidates" then
 			if envelope == nil or envelope.clientActionId ~= self.CandidateRequestId then return end
-			if not _OperatorReadWaitLogic:Resolve(self._T,"candidates",self.CandidateRequestId) then return end
+			if not _OperatorReadWaitLogic:Resolve(self.RequestWaitScope,"candidates",self.CandidateRequestId) then return end
 			self.CandidateRequestId = ""
 			if not envelope.ok then
 				if envelope.code == "FORBIDDEN" or envelope.code == "FEATURE_DISABLED" or envelope.code == "CONSOLE_MAKER_ONLY" then
@@ -353,9 +355,9 @@ script OperatorCommandConsoleUILogic extends Logic
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 			local current=self.ScreenRoot.Enable and self._T.consoleVisible==true and self._T.commandVisit==(self._T.visit or 0)
 				and isvalid(self._T.commandActor) and self._T.commandActor==_UserService.LocalPlayer
-			_OperatorCommandWaitLogic:Response(self._T,"command",self.CommandRequestId,envelope.ok==true,envelope.code or "UNKNOWN",payload)
+			_OperatorCommandWaitLogic:Response(self.RequestWaitScope,"command",self.CommandRequestId,envelope.ok==true,envelope.code or "UNKNOWN",payload)
 			if not current then return end
-			if _OperatorCommandWaitLogic:Current(self._T,"command")~=nil then
+			if _OperatorCommandWaitLogic:Current(self.RequestWaitScope,"command")~=nil then
 				self.CollectPaused=true;self.ResultText.Text=self:ResolveLocalized("ui.p2.command.result_timeout","");return
 			end
 			local displayed=pcall(function()
@@ -378,7 +380,7 @@ script OperatorCommandConsoleUILogic extends Logic
 	@EventSender("LocalPlayer")
 	handler OnObservedResult(PersistenceObservedResultEvent event)
 		-- Exact final metadata may retire an opaque intent even when its original screen is closed.
-		_OperatorCommandWaitLogic:Observed(self._T,"command",event.QueryId,event.RequestOperation,event.RequestId,
+		_OperatorCommandWaitLogic:Observed(self.RequestWaitScope,"command",event.QueryId,event.RequestOperation,event.RequestId,
 			event.Known,event.Ok,event.Code)
 	end
 
