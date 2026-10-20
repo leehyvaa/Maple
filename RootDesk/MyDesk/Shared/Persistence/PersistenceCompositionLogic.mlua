@@ -137,6 +137,7 @@ script PersistenceCompositionLogic extends Logic
 			end,
 			notify=function(owner,kind,detail)self:SendRecoveryNotification(owner,kind,detail)end,
 			business=function(owner,family)
+				if family=="CHAMPIONS_SEASON" then return _ChampionsCommandRecoveryLogic:Finalize(owner) end
 				if family=="MANUAL_RUNTIME" then return _ManualRuntimeRecoveryLogic:Finalize(owner) end
 				if family=="AUTO_RUNTIME" then return _AutoRuntimeRecoveryLogic:Finalize(owner) end
 				if family=="DIAMOND_REGISTRATION" then return _DiamondLeagueRegistrationLogic:Finalize(owner) end
@@ -329,6 +330,9 @@ script PersistenceCompositionLogic extends Logic
 		if bridge==nil or (detail.requestId or "")=="" then return end
 		if kind=="WRITE" then bridge:ReceiveWriteReconciliation(detail.requestId,detail.requestOperation or "",detail.reason or "",userId)
 		elseif kind=="BUSINESS" then
+			if detail.family=="CHAMPIONS_SEASON" and detail.requestRejected==true then
+				bridge:PublishRejectedChampionsResult(detail.requestId,detail.requestOperation or "");return
+			end
 			if detail.family=="MANUAL_RUNTIME" then bridge:PublishRecoveredRuntimeResult(detail.requestId,detail.requestOperation or "") end
 			if detail.family=="AUTO_RUNTIME" then bridge:PublishRecoveredAutoResult(detail.requestId,detail.requestOperation or "") end
 			bridge:ReceiveBusinessReconciliation(detail.requestId,detail.requestOperation or "",detail.reason or "",detail.family,userId)

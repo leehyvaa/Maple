@@ -15,6 +15,7 @@ class ChampionsRequestWaitTests(unittest.TestCase):
             self.h.load_class(name)
         load_authored_handler(self.h,'HeadquartersUILogic','OnHeadquartersRequestResult')
         load_authored_handler(self.h,'ChampionsRequestRecoveryLogic','OnObserved')
+        load_authored_handler(self.h,'ChampionsRequestRecoveryLogic','OnBusinessConfirmed')
         self.lua.execute("""
             v=_HeadquartersUILogic;r=_ChampionsRequestRecoveryLogic;reads={};proofs={};applied={};submitted=0;enabled=true
             v._T={championsSeason={seasonId='season1'},hqReadIds={},hqReadScreens={},hqMutationIds={},hqMutationScreens={}}
@@ -41,6 +42,20 @@ class ChampionsRequestWaitTests(unittest.TestCase):
 
     def test_fast_commands_keep_the_existing_view_path_without_additional_queries(self):
         self.lua.execute("begin('SubmitChampionsRound');reply('SubmitChampionsRound','original',true,{season={seasonId='season1'}});assert(#applied==1 and applied[1].op=='SubmitChampionsRound' and #reads==0 and #proofs==0 and r.Intent==nil)")
+
+    def test_exact_shared_business_proof_cancels_queued_metadata_and_reads_once_without_replay(self):
+        self.lua.execute("""
+            begin('SubmitChampionsRound');tick(2)
+            r:OnBusinessConfirmed({Family='MARKET_BIDS',RequestId='original',RequestOperation='RequestSubmitChampionsRound'})
+            r:OnBusinessConfirmed({Family='CHAMPIONS_SEASON',RequestId='other',RequestOperation='RequestSubmitChampionsRound'})
+            assert(not r.Intent.confirmed)
+            r:OnBusinessConfirmed({Family='CHAMPIONS_SEASON',RequestId='original',RequestOperation='RequestSubmitChampionsRound'})
+            tick(2);assert(#reads==1 and #proofs==0 and submitted==1)
+            r:OnBusinessConfirmed({Family='CHAMPIONS_SEASON',RequestId='original',RequestOperation='RequestSubmitChampionsRound'})
+            tick(2);assert(#reads==1)
+            reply('ObserveSeason',reads[1].id,true,{season={seasonId='season1'}})
+            assert(r.Intent==nil and #applied==1 and applied[1].op=='ObserveSeason')
+        """)
 
     def test_each_shared_command_retains_original_identity_and_releases_ui_at_two_seconds(self):
         for operation in ('RegisterSeason','JoinChampionsQueue','SubmitChampionsRound'):

@@ -327,9 +327,11 @@ script PersistenceRecoverySupportLogic extends Logic
 		if write==nil then return end
 		local runtime=write.kind=="RUNTIME" and write.committed==true
 			and (write.reason=="MANUAL_DISPATCH_RUNTIME" or write.reason=="LEAGUE_DISPATCH_RUNTIME" or write.reason=="AUTO_DISPATCH_RUNTIME")
-		if not runtime and (write.confirmed==nil or write.confirmed.ok~=true) then return end
+		local shared=write.kind=="SHARED" and write.submitted==true and write.reason=="CHAMPIONS_SHARED_WRITE"
+		if not runtime and not shared and (write.confirmed==nil or write.confirmed.ok~=true) then return end
 		local family, keys = nil, nil
-		if runtime then
+		if shared then family,keys="CHAMPIONS_SEASON",{}
+		elseif runtime then
 			family,keys="MANUAL_RUNTIME",{"ActiveRun"}
 			if write.reason=="LEAGUE_DISPATCH_RUNTIME" then table.insert(keys,"League") end
 			if write.reason=="AUTO_DISPATCH_RUNTIME" then family,keys="AUTO_RUNTIME",{"PendingJobs"} end
@@ -379,7 +381,8 @@ script PersistenceRecoverySupportLogic extends Logic
 			pcall(function()
 				for requestId,request in pairs(pending.requests or {}) do
 					_PersistenceResiliencePortLogic:NotifyRecovery(context.owner,"BUSINESS",{requestId=requestId,
-						requestOperation=request.operation,reason=request.storageOperation,family=family})
+						requestOperation=request.operation,reason=request.storageOperation,family=family,
+						requestRejected=result.requestRejected==true})
 				end
 			end)
 			log("[VRF] PERSIST_SHARED_CONTINUATION_DONE family=" .. family)

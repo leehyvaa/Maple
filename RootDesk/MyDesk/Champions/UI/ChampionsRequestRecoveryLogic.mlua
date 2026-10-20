@@ -166,7 +166,23 @@ script ChampionsRequestRecoveryLogic extends Logic
 		if event.Ok then
 			if owner.confirmed then return end
 			owner.confirmed=true;_UIRequestWaitLogic:CancelRead(owner.observer);self:Schedule(owner)
-		elseif not owner.confirmed then self:Finish(owner) end
+		elseif not owner.confirmed then
+			local current=self:Current(owner)
+			self:Finish(owner)
+			if current then self.Context.Failure(owner.operation,event.Code or "CHAMPIONS_COMMAND_REJECTED") end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnBusinessConfirmed(PersistenceBusinessConfirmedEvent event)
+		-- Exact shared-season proof can unlock its original intent; account-only proof cannot.
+		local owner=self.Intent
+		if owner==nil or owner.confirmed or event.Family~="CHAMPIONS_SEASON" or event.RequestId~=owner.id then return end
+		local operations={RegisterSeason="RequestRegisterChampionsRoster",JoinChampionsQueue="RequestJoinChampionsQueue",
+			SubmitChampionsRound="RequestSubmitChampionsRound",LeaveChampionsQueue="RequestLeaveChampionsQueue"}
+		if operations[owner.operation]~=event.RequestOperation then return end
+		owner.confirmed=true;_UIRequestWaitLogic:CancelRead(owner.observer);self:Schedule(owner)
 	end
 
 	@ExecSpace("ClientOnly")

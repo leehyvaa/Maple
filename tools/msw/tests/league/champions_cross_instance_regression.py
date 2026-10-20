@@ -99,6 +99,8 @@ def world(db, index):
     lua = h.lua
     for name in ('AsyncSnapshotLogic', 'SharedStoragePolicyCatalogLogic', 'SharedEndgameStorageLogic',
                  'SharedEndgameStorageSupportLogic', 'ChampionsSeasonPartStorageLogic',
+                 'ChampionsFrozenWriteStorageLogic', 'ChampionsCommandRecoveryLogic',
+                 'ChampionsFrozenReplayStorageLogic', 'ChampionsRoundRecoveryLogic',
                  'ChampionsReplayArchiveStorageLogic', 'ChampionsLeagueCatalogLogic',
                  'ChampionsLeaguePolicyLogic', 'ChampionsRegistrationDomainLogic',
                  'ChampionsMatchRosterDomainLogic', 'ChampionsBracketDomainLogic',
@@ -154,10 +156,14 @@ _AutoExplorationPolicyCatalogLogic.NormalizeStrategyPlan=function(_,plan)
 _EndgameApplicationSupportLogic={SupportListAvailableCharacters=function() return {} end,
     SupportTryGrantChampionsReward=function() return {ok=true,code='RESULTS_PENDING'} end}
 _RequestPayloadCodecLogic={DecodeRequestJson=function(_,raw) return _HttpService:JSONDecode(raw) end}
+_PersistenceResiliencePortLogic.ReadRequestIdentity=function()return {}end
 _SystemTextCatalogLogic={Get=function(_,key) return key end}
+save={_T={},Closing=false,QueueBusinessContinuation=function(_,write)save.queued=write end}
 owner={GetComponent=function(_,name)
+    if name=='script.PlayerSaveCoordinatorComponent' then return save end
     assert(name=='script.PlayerCoreDataComponent','only this instance local owner may be read')
-    return {GetOrCreatePublicOwnerId=function() return actorId end} end}
+    return {GetOrCreatePublicOwnerId=function() return actorId end,
+        GetData=function()return {publicOwnerId=actorId}end} end}
 _UserService.UserEntities.Values={owner}
 function registration(id)
     local roster={}

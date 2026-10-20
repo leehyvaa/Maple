@@ -1,0 +1,73 @@
+@Logic
+script ChampionsRoundRecoveryLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Advance(table season, integer now, boolean makerMode, table context)
+		local advanced=_ChampionsSeasonDomainLogic:AdvanceSchedule(season,now,makerMode)
+		if advanced==nil or not advanced.ok then return advanced or {ok=false,code="CHAMPIONS_SCHEDULE_ADVANCE_FAILED"} end
+		for _,match in ipairs(advanced.pendingRounds or {})do
+			_HeadlessCombatLogic:YieldSimulationFrame()
+			local result=self:Resolve(season,season.matches[match.matchId] or match,context)
+			if not result.ok then
+				if context.pendingRound~=nil then return result end
+				_ChampionsMatchDomainLogic:ExpireMatchForFailedRound(season,match,result.code)
+			end
+			advanced.changed=true
+		end
+		advanced.pendingRounds=nil
+		return advanced
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Submit(table season, string ownerToken, table plan, string actionId, integer now, table context)
+		local command=_ChampionsMatchDomainLogic:SubmitRound(season,ownerToken,plan,actionId,now)
+		if command==nil or not command.ok or command.pendingRound==nil then return command end
+		local match=command.pendingRound
+		command.pendingRound=nil
+		return self:Resolve(season,match,context)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Resolve(table season, table match, table context)
+		local prepared=_ChampionsMatchDomainLogic:PrepareRound(season,match)
+		if prepared==nil or not prepared.ok then return prepared or {ok=false,code="CHAMPIONS_SIMULATION_FAILED"} end
+		if context.alive~=nil and not context.alive() then return {ok=false,code="CHAMPIONS_OWNER_LEFT"} end
+		local key=_ChampionsReplayArchiveStorageLogic:CreateRoundArchiveKey()
+		local write=_ChampionsFrozenReplayStorageLogic:Prepare(key,prepared.shared.replay)
+		if not write.ok then return write end
+		write.alive=context.alive
+		local pending={prepared=prepared,write=write,matchId=match.matchId,round=match.roundIndex}
+		context.pendingRound=pending
+		local ran,result=pcall(function()return _ChampionsFrozenReplayStorageLogic:Submit(write)end)
+		if not ran or not result.ok then return {ok=false,code=ran and result.code or "CHAMPIONS_REPLAY_WRITE_EXCEPTION",retryable=true} end
+		return self:Apply(season,context)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Apply(table season, table context)
+		-- Apply to a detached copy; a local exception cannot partially add scores before the next attempt.
+		local pending=context.pendingRound
+		if pending==nil or not pending.write.confirmed then return {ok=false,code="CHAMPIONS_REPLAY_NOT_CONFIRMED"} end
+		if context.alive~=nil and not context.alive() then return {ok=false,code="CHAMPIONS_OWNER_LEFT"} end
+		local candidate=_MasterDataValueLogic:CopyValue(season)
+		local match=candidate.matches~=nil and candidate.matches[pending.matchId] or nil
+		if match==nil or match.roundIndex~=pending.round then return {ok=false,code="CHAMPIONS_ROUND_GENERATION_CHANGED",requiresRepair=true} end
+		local ran,result=pcall(function()return _ChampionsMatchDomainLogic:ApplyRound(candidate,match,pending.prepared,
+			pending.write.cacheKey,pending.write.durable)end)
+		if not ran then return {ok=false,code="CHAMPIONS_ROUND_APPLY_EXCEPTION",retryable=true} end
+		if not result.ok then return result end
+		for key,_ in pairs(season)do season[key]=nil end
+		for key,value in pairs(candidate)do season[key]=value end
+		context.pendingRound=nil
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Recover(table season, table context)
+		local pending=context.pendingRound
+		if pending==nil then return {ok=true,code="OK"} end
+		local result=_ChampionsFrozenReplayStorageLogic:Recover(pending.write)
+		if not result.ok then return result end
+		return self:Apply(season,context)
+	end
+end

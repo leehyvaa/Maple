@@ -5,13 +5,14 @@ script ChampionsSeasonPartStorageLogic extends Logic
 	property integer NotificationTimerId = 0
 
 	@ExecSpace("ServerOnly")
-	method table InitializeSeasonManifest(string storageName, string key, string raw)
+	method table InitializeSeasonManifest(string storageName, string key, string raw, table recovery)
 		-- Elect only the first writer of this shared game document; never own a player session.
 		if storageName ~= _SharedStoragePolicyCatalogLogic:GetString("SEASON_STORAGE_NAME")
 			or string.sub(key, 1, 7) ~= "season:" or #key <= 7 or #key > 100 then
 			return { ok = false, code = "SEASON_STORAGE_SCOPE_INVALID", durable = true }
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
+		if recovery~=nil then recovery.initializerStage="READ" end
 		-- Complete fallible reads before consuming the sole creation ticket.
 		local preflightObservation = nil
 		pcall(function() preflightObservation = _DiagnosticLogLogic:BeginStorageObservation("SEASON_CAS", "GetAndWait", nil, 1, "", 1) end)
@@ -25,22 +26,27 @@ script ChampionsSeasonPartStorageLogic extends Logic
 			return { ok = false, code = "SEASON_INITIALIZATION_READ_" .. tostring(existingCode), durable = true }
 		end
 		local counter = _DataStorageService:GetSortableDataStorage("DE_CHAMPIONS_INIT_V1")
+		if recovery~=nil then recovery.initializerStage="TICKET";recovery.nativeCode=-1 end
 		local observation = nil
 		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("SEASON_INITIALIZE", "IncreaseAndWait", nil, 1, "", 1) end)
 		local code, ticket = counter:IncreaseAndWait(key, 1)
+		if recovery~=nil then recovery.nativeCode=code;recovery.initializerTicket=ticket end
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 		if code ~= 0 then return { ok = false, code = "SEASON_INITIALIZER_" .. tostring(code), durable = true } end
 		if ticket ~= 1 then
 			return { ok = false, code = "SEASON_INITIALIZATION_PENDING", retryable = true, durable = true }
 		end
 		-- UpdateAndWait cannot create a missing key. Only this elected create may use Set.
+		if recovery~=nil then recovery.initializerStage="SET";recovery.nativeCode=-1 end
 		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("SEASON_INITIALIZE", "SetAndWait", { raw }, 1, "", 1) end)
 		local saveCode = storage:SetAndWait(key, raw)
+		if recovery~=nil then recovery.nativeCode=saveCode end
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, saveCode, "") end)
 		if saveCode == 0 then
 			log("DE-CHAMPIONS SHARED_SEASON_CREATED key=" .. key)
 			return { ok = true, code = "OK", token = raw, durable = true }
 		end
+		if recovery~=nil then return {ok=false,code="SEASON_INITIALIZATION_UNCONFIRMED",nativeCode=saveCode,durable=true} end
 		local reconcileObservation = nil
 		pcall(function() reconcileObservation = _DiagnosticLogLogic:BeginStorageObservation("SEASON_CAS", "GetAndWait", nil, 1, "", 1) end)
 		local readCode, current = storage:GetAndWait(key)
@@ -64,7 +70,7 @@ script ChampionsSeasonPartStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table CommitSeasonManifest(string storageName, string seasonId, string expectedToken, string raw)
+	method table CommitSeasonManifest(string storageName, string seasonId, string expectedToken, string raw, table recovery)
 		-- Publish one complete season revision shared by every one-player world instance.
 		local key = "season:" .. seasonId
 		if seasonId == "" or #key > 100 or storageName ~= _SharedStoragePolicyCatalogLogic:GetString("SEASON_STORAGE_NAME") then
@@ -75,15 +81,16 @@ script ChampionsSeasonPartStorageLogic extends Logic
 		end
 		local result = nil
 		if expectedToken == "" then
-			result = self:InitializeSeasonManifest(storageName, key, raw)
+			result = self:InitializeSeasonManifest(storageName, key, raw, recovery)
 		else
 			local storage = _DataStorageService:GetGlobalDataStorage(storageName)
 			local observation = nil
 			pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("SEASON_CAS", "UpdateAndWait", { raw }, 1, "", 1) end)
 			local code, value = storage:UpdateAndWait(key, expectedToken, raw)
+			if recovery~=nil then recovery.nativeCode=code end
 			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 			result = { ok = code == 0, code = code == 0 and "OK" or (code == 2000000 and "SEASON_STORAGE_CONFLICT" or "SEASON_SAVE_" .. tostring(code)),
-				token = value or "", conflict = code == 2000000, retryable = code == 2000000, durable = true }
+				token = value or "", nativeCode=code, conflict = code == 2000000, retryable = code == 2000000, durable = true }
 		end
 		if result.ok then
 			-- Notification failures cannot change the outcome of an already committed transaction.

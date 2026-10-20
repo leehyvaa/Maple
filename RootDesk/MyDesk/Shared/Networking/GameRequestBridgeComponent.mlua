@@ -321,6 +321,19 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method void PublishRejectedChampionsResult(string requestId, string requestOperation)
+		-- A retained pre-manifest rejection proves no user command was submitted; it is never a business confirmation.
+		local names={RequestRegisterChampionsRoster="RegisterSeason",RequestJoinChampionsQueue="JoinChampionsQueue",
+			RequestSubmitChampionsRound="SubmitChampionsRound",RequestLeaveChampionsQueue="LeaveChampionsQueue"}
+		local operation=names[requestOperation]
+		local save=self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		local record=save~=nil and save._T.championsLastResult or nil
+		if operation==nil or record==nil or record.owner~=self.Entity or not record.done or not record.rejected
+			or record.requestId~=requestId or record.requestOperation~=requestOperation or record.write~=nil then return end
+		self:PublishObservedCandidate({operation=operation,requestId=requestId,ok=false,code=record.rejectCode or "CHAMPIONS_COMMAND_REJECTED",version=0})
+	end
+
+	@ExecSpace("ServerOnly")
 	method void PublishObservedCandidate(table candidate)
 		-- Cache bounded completion metadata without replacing another in-flight request's staged candidate.
 		self:PruneObservedResults()

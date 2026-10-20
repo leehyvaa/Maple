@@ -1,0 +1,211 @@
+@Logic
+script ChampionsCommandRecoveryLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method boolean HasPending(Entity owner)
+		local save=owner~=nil and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
+		return save~=nil and save._T.championsPendingWrite~=nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Commit(Entity owner, string seasonId, string token, table season, string kind, string actionId, table target)
+		-- The shared CAS plan is frozen once and retained before I/O; unrelated account play remains available.
+		if not _SharedEndgameStorageLogic:IsDurableRelease() then
+			return _SharedEndgameStorageLogic:CompareAndSwapSeason(seasonId,token,season)
+		end
+		local save=owner~=nil and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
+		if save==nil or save.Closing then return {ok=false,code="PROFILE_NOT_LOADED"} end
+		if save._T.championsPendingWrite~=nil then return {ok=false,code="WRITE_UNCONFIRMED"} end
+		local write=_ChampionsFrozenWriteStorageLogic:Prepare(seasonId,token,season)
+		if not write.ok then return write end
+		local identity=_PersistenceResiliencePortLogic:ReadRequestIdentity(owner)
+		local core=owner:GetComponent("script.PlayerCoreDataComponent")
+		local data=core~=nil and core:GetData() or nil
+		local record={write=write,owner=owner,kind=kind,actionId=actionId,ownerToken=data~=nil and data.publicOwnerId or "",
+			season=season,target=target,requestId=identity.requestId or actionId,
+			requestOperation=identity.requestOperation or ""}
+		write.alive=function()return isvalid(owner) and not save.Closing and save._T.championsPendingWrite==record end
+		save._T.championsPendingWrite=record
+		local result=_ChampionsFrozenWriteStorageLogic:Submit(write)
+		if result.ok or result.conflict then save._T.championsPendingWrite=nil;return result end
+		self:Queue(owner,record)
+		return {ok=false,code="WRITE_UNCONFIRMED",nativeCode=result.nativeCode,durable=true}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Queue(Entity owner, table record)
+		local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save==nil or save.Closing then return end
+		save:QueueBusinessContinuation({kind="SHARED",submitted=true,reason="CHAMPIONS_SHARED_WRITE",
+			requestId=record.requestId,requestOperation=record.requestOperation,incidentId=_UtilLogic:NewGuid()})
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SameValue(table left, table right)
+		-- Structural equality avoids treating hash collisions or JSON member order as effect proof.
+		if type(left)~=type(right) then return false end
+		for key,value in pairs(left) do
+			if type(value)=="table" then
+				if type(right[key])~="table" or not self:SameValue(value,right[key]) then return false end
+			elseif value~=right[key] then return false end
+		end
+		for key,_ in pairs(right) do if left[key]==nil then return false end end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasEffect(table record, table current)
+		if current.seasonId~=record.season.seasonId then return false end
+		local expected=_ChampionsMatchDomainLogic:FindOwnerRegistration(record.season,record.ownerToken)
+		local observed=_ChampionsMatchDomainLogic:FindOwnerRegistration(current,record.ownerToken)
+		if expected==nil or observed==nil or observed.registrationId~=expected.registrationId then return false end
+		if record.kind=="REGISTER" then
+			local key=_ChampionsLeaguePolicyLogic:OperationKey(record.ownerToken,"REGISTER",record.actionId)
+			return current.appliedOps~=nil and current.appliedOps[key]==true and observed.league==expected.league
+				and self:SameValue(expected.roster or {},observed.roster or {})
+		end
+		if record.kind=="JOIN" then
+			local key=_ChampionsLeaguePolicyLogic:OperationKey(record.ownerToken,"JOIN_QUEUE",record.actionId)
+			local wanted=expected.queueReceipts~=nil and expected.queueReceipts[key] or nil
+			local receipt=observed.queueReceipts~=nil and observed.queueReceipts[key] or nil
+			return wanted~=nil and receipt~=nil and receipt.clientActionId==record.actionId
+				and receipt.ownerToken==record.ownerToken and self:SameValue(wanted,receipt)
+		end
+		if record.kind=="SUBMIT" and record.target~=nil then return self:HasRoundEffect(record,current) end
+		-- A different manifest after round submission/leave is not sufficient proof. Exact frozen manifest remains authoritative.
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasRoundEffect(table record, table current)
+		local target=record.target
+		local expected=record.season.matches~=nil and record.season.matches[target.matchId] or nil
+		local observed=current.matches~=nil and current.matches[target.matchId] or nil
+		if expected==nil or observed==nil then return false end
+		if expected.roundIndex==target.round and observed.roundIndex==target.round then
+			local wanted=expected.plans~=nil and expected.plans[record.ownerToken] or nil
+			local actual=observed.plans~=nil and observed.plans[record.ownerToken] or nil
+			return wanted~=nil and actual~=nil and self:SameValue(wanted,actual)
+		end
+		if expected.roundIndex<=target.round then return false end
+		for key,bundle in pairs(record.season.championshipReplayBundles or {}) do
+			if type(bundle)=="table" and bundle.matchId==target.matchId and bundle.roundIndex==target.round then
+				local actual=current.championshipReplayBundles~=nil and current.championshipReplayBundles[key] or nil
+				if actual~=nil and self:SameValue(bundle,actual) then return true end
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Finalize(Entity owner)
+		if not isvalid(owner) then return {ok=false,code="CHAMPIONS_OWNER_LEFT"} end
+		local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		local record=save~=nil and save._T.championsPendingWrite or nil
+		if save==nil or save.Closing then return {ok=false,code="CHAMPIONS_OWNER_LEFT"} end
+		if record==nil or record.owner~=owner then return {ok=false,code="CHAMPIONS_CAPABILITY_MISSING",requiresRepair=true} end
+		if record.mode=="ROUND" then return self:ResumeRound(owner,record) end
+		local result=_ChampionsFrozenWriteStorageLogic:Recover(record.write)
+		if result.conflict then
+			local loaded=_SharedEndgameStorageLogic:LoadSeasonRecord(record.write.seasonId)
+			if not loaded.ok then
+				local code=tostring(loaded.code or "")
+				local native=tonumber(string.match(code,"^SEASON_LOAD_(%d+)$") or string.match(code,"^SEASON_PART_LOAD_(%d+)$")
+					or string.match(code,"^SEASON_PART_PAGE_(%d+)$"))
+				loaded.requiresRepair=native~=1000001 and native~=1000004 and native~=1000005 and native~=1000006
+				return loaded
+			end
+			if not self:HasEffect(record,loaded.season) then return {ok=false,code="CHAMPIONS_EFFECT_UNPROVEN",requiresRepair=true} end
+			result={ok=true,code="OK"}
+		end
+		if not isvalid(owner) or save.Closing or save._T.championsPendingWrite~=record then return {ok=false,code="CHAMPIONS_OWNER_LEFT"} end
+		if result.ok then save._T.championsPendingWrite=nil end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Context(Entity owner, string seasonId, string token, table season, string kind, string actionId, table input, integer now)
+		local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		local identity=_PersistenceResiliencePortLogic:ReadRequestIdentity(owner)
+		local core=owner:GetComponent("script.PlayerCoreDataComponent")
+		local data=core~=nil and core:GetData() or nil
+		return {owner=owner,seasonId=seasonId,expectedToken=token,season=season,kind=kind,actionId=actionId,
+			input=_MasterDataValueLogic:CopyValue(input),now=now,stage="PRE",ownerToken=data~=nil and data.publicOwnerId or "",
+			requestId=identity.requestId or actionId,requestOperation=identity.requestOperation or "",
+			alive=function()return isvalid(owner) and save~=nil and not save.Closing end}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table HoldRound(Entity owner, table context, table result)
+		if context==nil or context.pendingRound==nil then return result end
+		local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save==nil or save.Closing then return {ok=false,code="CHAMPIONS_OWNER_LEFT"} end
+		local record={mode="ROUND",context=context,owner=owner,kind=context.kind,actionId=context.actionId,
+			ownerToken=context.ownerToken,season=context.season,requestId=context.requestId,requestOperation=context.requestOperation}
+		save._T.championsPendingWrite=record
+		context.alive=function()return isvalid(owner) and not save.Closing and save._T.championsPendingWrite==record end
+		context.pendingRound.write.alive=context.alive
+		self:Queue(owner,record)
+		return {ok=false,code="WRITE_UNCONFIRMED",durable=true,nativeCode=context.pendingRound.write.nativeCode}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ContinueCommand(table context)
+		-- Every input and the season copy belong to the original request. No live roster/reward is rebuilt.
+		local season=context.season
+		if context.stage=="SUBMIT" then context.stage="READY";return {ok=true,code="OK"} end
+		local advanced=_ChampionsRoundRecoveryLogic:Advance(season,context.now,false,context)
+		if not advanced.ok then return advanced end
+		if context.stage=="POST" then context.stage="READY";return {ok=true,code="OK"} end
+		local command=nil
+		if context.kind=="REGISTER" then
+			command=_ChampionsLeagueLogic:Register(season,context.input.registration,context.actionId,context.now)
+			if not command.ok then return command end
+			context.stage="POST"
+			local post=_ChampionsRoundRecoveryLogic:Advance(season,context.now,false,context)
+			if not post.ok then return post end
+		elseif context.kind=="JOIN" then
+			command=_ChampionsMatchDomainLogic:JoinQueue(season,context.ownerToken,context.now,false,context.actionId)
+		elseif context.kind=="SUBMIT" then
+			local match=_ChampionsMatchDomainLogic:FindActiveMatch(season,context.ownerToken)
+			context.target={matchId=match~=nil and match.matchId or "",round=match~=nil and match.roundIndex or 0}
+			context.stage="SUBMIT"
+			command=_ChampionsRoundRecoveryLogic:Submit(season,context.ownerToken,context.input.plan,context.actionId,context.now,context)
+		elseif context.kind=="LEAVE" then
+			local registration=_ChampionsMatchDomainLogic:FindOwnerRegistration(season,context.ownerToken)
+			local league=context.input.league~="" and context.input.league or (registration~=nil and registration.league or "TRACK_A")
+			local phase=context.input.phase~="" and context.input.phase or (season.leagueStates[league]~=nil and season.leagueStates[league].state or "PRELIMINARY")
+			command=_ChampionsLeagueLogic:LeaveQueue(season,league,phase,context.ownerToken)
+		else return {ok=false,code="CHAMPIONS_COMMAND_INVALID"} end
+		if command==nil or command.ok==false then return command or {ok=false,code="CHAMPIONS_COMMAND_INVALID"} end
+		context.stage="READY"
+		return {ok=true,code="OK"}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResumeRound(Entity owner, table record)
+		local context=record.context
+		if context.pendingRound~=nil then
+			local result=_ChampionsRoundRecoveryLogic:Recover(context.season,context)
+			if not context.alive() then return {ok=false,code="CHAMPIONS_OWNER_LEFT"} end
+			if not result.ok then return result end
+			return {ok=false,code="CHAMPIONS_COMMAND_CONTINUATION_PENDING"}
+		end
+		if context.stage~="READY" then
+			local result=self:ContinueCommand(context)
+			if not context.alive() then return {ok=false,code="CHAMPIONS_OWNER_LEFT"} end
+			if not result.ok then
+				if context.pendingRound~=nil then return result end
+				-- No season manifest for this request was submitted. The incidental archived round is not a user command receipt.
+				record.rejected=true;record.rejectCode=result.code;record.done=true
+				local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+				save._T.championsLastResult=record;save._T.championsPendingWrite=nil
+				return {ok=true,code="OK",requestRejected=true,rejectCode=result.code}
+			end
+		end
+		local write=_ChampionsFrozenWriteStorageLogic:Prepare(context.seasonId,context.expectedToken,context.season)
+		if not write.ok then return {ok=false,code=write.code,requiresRepair=true} end
+		write.alive=context.alive;record.write=write;record.target=context.target;record.mode="WRITE"
+		return {ok=false,code="SEASON_MANIFEST_PENDING"}
+	end
+end

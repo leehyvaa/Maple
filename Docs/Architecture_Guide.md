@@ -599,7 +599,11 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 
 시즌의 리플레이 메타데이터 정리는 `ChampionsMatchDomainLogic.PruneReplayBundles`가 소유한다. 실제 참가자별 최신 번들을 보호하고 남는 기본 보관 수(`REPLAY_BUNDLE_KEEP_COUNT`)에 과거 이력을 채운다. 보호 번들이 기본 수보다 많으면 모두 유지하며 AI 참조는 보호하지 않는다. 공동 번들은 모든 실제 viewer의 최신 참조에서 벗어난 뒤 정리한다. 누락·잘못 연결된 기존 소유자 인덱스는 보존된 번들로 복구한다. 아카이브 본문 저장 형식과 viewer 공개 경계는 유지한다.
 
-응답 복구는 `HeadquartersUILogic.BeginChampionsMutation`·`NeedsSeasonRefresh`·`RequestSeasonRefresh`가 소유한다. 프레젠터는 컨텍스트의 명령 시작 콜백을 사용하며 시각·요청 ID를 별도로 보관하지 않는다. 성공 DTO 전에는 재확인 상태를 유지하고, 명령 시간 초과에는 명령을 다시 보내지 않고 조회로 수렴한다. 화면 종료는 요청 소유권·복구 상태를 함께 버린다. 시즌 최초 생성은 실패할 수 있는 부재 조회를 마친 뒤 생성 카운터를 증가시킨다.
+응답 복구는 `ChampionsRequestRecoveryLogic`과 `HeadquartersUILogic`의 명령 시작·조회 콜백이 소유한다. 프레젠터는 컨텍스트의 명령 시작 콜백을 사용하며 시각·요청 ID를 별도로 보관하지 않는다. 화면 종료는 표시 소유권만 해제하고 미확정 원 명령 ID를 보존한다. 전체 요청 metadata 또는 정확한 `CHAMPIONS_SEASON` 업무 완료 증거 뒤 pure 조회 한 번으로 표시를 갱신하며 원 명령을 재전송하지 않는다. 시즌 최초 생성은 실패할 수 있는 부재 조회를 마친 뒤 생성 카운터를 증가시킨다.
+
+공유 쓰기 미확정은 `ChampionsCommandRecoveryLogic`이 기존 계정 업무 큐에 맡긴다. `ChampionsFrozenWriteStorageLogic`은 최초 조각 키·문자열·manifest·expected token을 유지한다. 확인된 동일 manifest는 완료이며, 아직 원 token인 CAS만 같은 조건과 같은 문자열로 재전송한다. 다른 writer의 갱신은 덮어쓰지 않고 등록·큐 영수증·원 라운드 plan 또는 아카이브 증거를 확인한다. 정상 경로 추가 DB 호출은 0이다. ACK 유실 후 이미 반영된 manifest의 호스트 추가 비용 모형은 Get 1·Set 0이며, 조각·리플레이 확인은 해당 키 수와 값 크기에 따라 달라진다. 실제 플랫폼 잔액이나 Maker 분당 비용을 이 모형으로 대신하지 않는다.
+
+`ChampionsRoundRecoveryLogic`과 `ChampionsFrozenReplayStorageLogic`은 최초 전투 결과·새 GUID 아카이브 문자열을 보존한다. 저장 후 점수 적용은 detached copy에서 완료한 뒤 시즌 작업 사본에 반영하므로 예외 뒤 점수를 재차 더하지 않는다. 부수 라운드 아카이브만 끝났고 원 사용자 명령은 manifest 제출 전에 확정 거절된 경우, 보관된 원 요청의 실패 metadata로 종결하며 성공 업무 이벤트를 보내지 않는다. 최초 생성 카운터 Increase의 ACK 자체가 불명인 경우에는 기존 영구 필드로 ticket 소유자를 증명할 수 없으므로 재발급·무조건 Set을 하지 않는다. 이 경우와 덮어쓴 후 필요한 영수증이 없어 결과를 증명할 수 없는 경우는 해당 업무 제한과 운영 확인이 남으며 자동 완료로 세지 않는다. 저장 schema·키 형식·기존 영수증은 변경하지 않는다.
 
 `ChampionsSeasonRefreshLogic.ObserveSeason`은 응답의 `serverNowUtcMs`와 일정으로 다음 단계·다음 월 대회 시작 시각을 예약한다. 본부 화면은 시즌 응답을 받은 시각과 함께 `HeadquartersUILogic.SeasonObservation`에 남기기만 하고, 갱신 로직의 Tick이 새 관찰을 한 번씩 `ObserveSeasonAt`으로 반영한다(예약 시각은 응답 수신 시각 기준으로 동일). 매칭/경기가 없어도 해당 경계에서 기존 요청 소유권을 거쳐 다시 조회하고, 그 전의 유휴 상태나 다른 화면에서는 추가 조회하지 않는다. `HeadquartersChampionsPresenterLogic.BuildActionState`는 선택한 트랙·등록 트랙·대기열·제출 완료·라운드 만료를 함께 검사하며, 명령 응답 대기 중에는 실행 버튼을 잠근다. 등록 후 후보는 `playerRegistration.rosterCandidates`의 고정 명단 표시 정보로 구성하고, 구형 응답은 `rosterMemberIds`와 현재 이름으로 보완한다. 은퇴한 원본 대원도 대회 등록 명단에서는 누락하지 않는다. 두 추가 필드는 조회 DTO 전용이며 저장 스키마·키·기존 명단·영수증은 바꾸지 않는다.
 
