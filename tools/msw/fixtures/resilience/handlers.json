@@ -6198,29 +6198,80 @@
       "testIds": []
     },
     {
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": [],
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeObservedResultLogic.mlua#RequestObservedResult",
       "entryKind": [
         "rpc"
       ],
       "handlerFile": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeObservedResultLogic.mlua",
       "handlerMethod": "RequestObservedResult",
-      "requestKind": "USER_MUTATION_OR_QUERY",
+      "requestKind": "AUTHENTICATED_READ_ONLY",
       "reason": [],
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeObservedResultLogic.mlua",
         "line": 4,
-        "methodSha256": "6ef663087736e05554f3312f1bac033e7d353ecf69a23fc7b220f8470ba5de12",
+        "methodSha256": "b4d8465c2812bd60a3f9bc9d2aa87a8bf584c2682512bbfefd22875f1d9d33d5",
         "execSpace": "Server"
-      }
+      },
+      "participants": {
+        "reads": [
+          "OWNER_RESULT_METADATA"
+        ],
+        "writes": [],
+        "authority": "No UoW or economic writer; read dependencies do not grant write authority"
+      },
+      "physicalKeyPolicy": "No account key is serialized or written. Only loaded authority is projected; no physical account access.",
+      "storageMode": "RAM_ONLY",
+      "receiptPolicy": "Observe only exact existing identity/receipt. Missing authority is UNKNOWN/failure, never a new mutation or fabricated completion.",
+      "testIds": [
+        "OBSERVED_RESULT_EXACT_IDENTITY_AUTHENTICATION_RATE_LIMIT_AND_UNKNOWN_ABSENCE",
+        "OBSERVED_RESULT_RESULT_IS_UNKNOWN_UNTIL_FINAL_COMPLETION_AND_REPLAY_HAS_NO_EFFECTS",
+        "OBSERVED_RESULT_PROOF_RPC_OBSERVER_AND_RESPONSE_EXCEPTIONS_REMAIN_LOCAL_AND_REPORTED",
+        "OBSERVED_RESULT_PROOF_RPC_DROP_AND_LATE_REPLY_DO_NOT_REPEAT_OR_REGRESS_ORIGINAL_EFFECT",
+        "OBSERVED_RESULT_COMPOSED_PROOF_REPORTER_FAILURE_IS_CONTAINED_AND_MISSING_PORT_IS_SAFE"
+      ],
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "OBSERVED_RESULT_EXACT_IDENTITY_AUTHENTICATION_RATE_LIMIT_AND_UNKNOWN_ABSENCE",
+            "OBSERVED_RESULT_PROOF_RPC_OBSERVER_AND_RESPONSE_EXCEPTIONS_REMAIN_LOCAL_AND_REPORTED",
+            "OBSERVED_RESULT_COMPOSED_PROOF_REPORTER_FAILURE_IS_CONTAINED_AND_MISSING_PORT_IS_SAFE"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "OBSERVED_RESULT_RESULT_IS_UNKNOWN_UNTIL_FINAL_COMPLETION_AND_REPLAY_HAS_NO_EFFECTS",
+            "OBSERVED_RESULT_PROOF_RPC_OBSERVER_AND_RESPONSE_EXCEPTIONS_REMAIN_LOCAL_AND_REPORTED",
+            "OBSERVED_RESULT_PROOF_RPC_DROP_AND_LATE_REPLY_DO_NOT_REPEAT_OR_REGRESS_ORIGINAL_EFFECT",
+            "OBSERVED_RESULT_COMPOSED_PROOF_REPORTER_FAILURE_IS_CONTAINED_AND_MISSING_PORT_IS_SAFE"
+          ]
+        },
+        "native_pending": {
+          "notApplicable": true,
+          "reason": "This exact observer has no native write, partial write acknowledgement or committed economic postprocess. Authored RPC and observer run with economic/native writes poisoned; a season native read is not a write commit.",
+          "evidenceCase": "OBSERVED_RESULT_EXACT_IDENTITY_AUTHENTICATION_RATE_LIMIT_AND_UNKNOWN_ABSENCE"
+        },
+        "partial_ack": {
+          "notApplicable": true,
+          "reason": "This exact observer has no native write, partial write acknowledgement or committed economic postprocess. Authored RPC and observer run with economic/native writes poisoned; a season native read is not a write commit.",
+          "evidenceCase": "OBSERVED_RESULT_EXACT_IDENTITY_AUTHENTICATION_RATE_LIMIT_AND_UNKNOWN_ABSENCE"
+        },
+        "committed_postprocess": {
+          "notApplicable": true,
+          "reason": "This exact observer has no native write, partial write acknowledgement or committed economic postprocess. Authored RPC and observer run with economic/native writes poisoned; a season native read is not a write commit.",
+          "evidenceCase": "OBSERVED_RESULT_EXACT_IDENTITY_AUTHENTICATION_RATE_LIMIT_AND_UNKNOWN_ABSENCE"
+        }
+      },
+      "flagCases": [],
+      "flagPolicy": "Mandatory memory proof RPC contains no resilience switch; bounded observer policy is tested separately.",
+      "rollbackCases": [],
+      "rollbackPolicy": "No durable change from this reader; does not claim old runtime understands new RPC. Existing storage reader compatibility has separate cases.",
+      "creditCase": "OBSERVED_RESULT_EXACT_IDENTITY_AUTHENTICATION_RATE_LIMIT_AND_UNKNOWN_ABSENCE",
+      "reviewStatus": "HOST_READER_PHASE_EVIDENCE",
+      "actualCallTarget": "GameRequestBridgeComponent.ObserveResultUntilKnown",
+      "failurePolicy": "Local pcall contains observer and send failures outside the account queue. Existing composed metric port reports sanitized exception type, request identity and symbolic source location; reporter failure is contained and account proofs remain unchanged.",
+      "limitations": [
+        "Native response timing and Maker RPC marshalling are NOT_RUN."
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeProfileLogic.mlua#RequestGetExpeditionProfile",
@@ -8097,6 +8148,382 @@
       "rollbackCases": [],
       "creditCase": null,
       "testIds": []
+    },
+    {
+      "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeExplorationLogic.mlua#RequestObserveManualClaim",
+      "entryKind": [
+        "rpc",
+        "rpc_application"
+      ],
+      "handlerFile": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeExplorationLogic.mlua",
+      "handlerMethod": "RequestObserveManualClaim",
+      "requestKind": "AUTHENTICATED_READ_ONLY",
+      "reason": [],
+      "sourceEvidence": {
+        "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeExplorationLogic.mlua",
+        "line": 251,
+        "methodSha256": "2c5b1b8c94d2491b49cc3e58eea884fa66147e4079b44d9d6205c62aba2408e3",
+        "execSpace": "Server"
+      },
+      "participants": {
+        "reads": [
+          "ActiveRun",
+          "RunHistory",
+          "Resources",
+          "League",
+          "PlayerCore",
+          "Characters",
+          "Squads",
+          "Inventory",
+          "PendingJobs"
+        ],
+        "writes": [],
+        "authority": "No UoW or economic writer; read dependencies do not grant write authority"
+      },
+      "physicalKeyPolicy": "No account key is serialized or written. Only loaded authority is projected; no physical account access.",
+      "storageMode": "RAM_ONLY",
+      "receiptPolicy": "Observe only exact existing identity/receipt. Missing authority is UNKNOWN/failure, never a new mutation or fabricated completion.",
+      "testIds": [
+        "HANDLER_READER_REQUESTOBSERVEMANUALCLAIM"
+      ],
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_READER_REQUESTOBSERVEMANUALCLAIM"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_READER_REQUESTOBSERVEMANUALCLAIM"
+          ]
+        },
+        "native_pending": {
+          "notApplicable": true,
+          "reason": "This exact observer has no native write, partial write acknowledgement or committed economic postprocess. Authored RPC and observer run with economic/native writes poisoned; a season native read is not a write commit.",
+          "evidenceCase": "HANDLER_READER_REQUESTOBSERVEMANUALCLAIM"
+        },
+        "partial_ack": {
+          "notApplicable": true,
+          "reason": "This exact observer has no native write, partial write acknowledgement or committed economic postprocess. Authored RPC and observer run with economic/native writes poisoned; a season native read is not a write commit.",
+          "evidenceCase": "HANDLER_READER_REQUESTOBSERVEMANUALCLAIM"
+        },
+        "committed_postprocess": {
+          "notApplicable": true,
+          "reason": "This exact observer has no native write, partial write acknowledgement or committed economic postprocess. Authored RPC and observer run with economic/native writes poisoned; a season native read is not a write commit.",
+          "evidenceCase": "HANDLER_READER_REQUESTOBSERVEMANUALCLAIM"
+        }
+      },
+      "flagCases": [
+        "HANDLER_READER_REQUESTOBSERVEMANUALCLAIM"
+      ],
+      "flagPolicy": "Mandatory reader/authentication remains available; recovery scheduler flag does not remove caller validation or create a writer. ON/OFF tested in the reader fixture.",
+      "rollbackCases": [],
+      "rollbackPolicy": "No durable change from this reader; does not claim old runtime understands new RPC. Existing storage reader compatibility has separate cases.",
+      "creditCase": "HANDLER_READER_REQUESTOBSERVEMANUALCLAIM",
+      "reviewStatus": "HOST_READER_PHASE_EVIDENCE",
+      "actualCallTarget": "ExplorationSettlementObservationLogic.Observe",
+      "failurePolicy": "Wrong/foreign ingress returns before dispatch. Read denial and missing authority preserve caller correlation. Queue exception recovery remains separately verified at its owner.",
+      "limitations": [
+        "Native response timing and Maker RPC marshalling are NOT_RUN."
+      ],
+      "faultScope": "Actual same RPC -> RunQueuedRequest -> RunAccountOperation -> observer throw / response throw; raw prior dirty text+generation preserved, queue/busy release, structured error capture. Silent response loss and authored elapsed 3/10/30-second transport delays retain state. Native wait and client frame budget remain Maker/separate client cases."
+    },
+    {
+      "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeExplorationLogic.mlua#RequestObserveLiveAuto",
+      "entryKind": [
+        "rpc",
+        "rpc_application"
+      ],
+      "handlerFile": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeExplorationLogic.mlua",
+      "handlerMethod": "RequestObserveLiveAuto",
+      "requestKind": "AUTHENTICATED_READ_ONLY",
+      "reason": [],
+      "sourceEvidence": {
+        "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeExplorationLogic.mlua",
+        "line": 264,
+        "methodSha256": "92b67053b3e96aa52dd036c627fa73759de568dd6786e7e33323055f2ede4108",
+        "execSpace": "Server"
+      },
+      "participants": {
+        "reads": [
+          "PendingJobs",
+          "ActiveRun",
+          "Resources"
+        ],
+        "writes": [],
+        "authority": "No UoW or economic writer; read dependencies do not grant write authority"
+      },
+      "physicalKeyPolicy": "No account key is serialized or written. Only loaded authority is projected; no physical account access.",
+      "storageMode": "RAM_ONLY",
+      "receiptPolicy": "Observe only exact existing identity/receipt. Missing authority is UNKNOWN/failure, never a new mutation or fabricated completion.",
+      "testIds": [
+        "HANDLER_READER_REQUESTOBSERVELIVEAUTO"
+      ],
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_READER_REQUESTOBSERVELIVEAUTO"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_READER_REQUESTOBSERVELIVEAUTO"
+          ]
+        },
+        "native_pending": {
+          "notApplicable": true,
+          "reason": "This exact observer has no native write, partial write acknowledgement or committed economic postprocess. Authored RPC and observer run with economic/native writes poisoned; a season native read is not a write commit.",
+          "evidenceCase": "HANDLER_READER_REQUESTOBSERVELIVEAUTO"
+        },
+        "partial_ack": {
+          "notApplicable": true,
+          "reason": "This exact observer has no native write, partial write acknowledgement or committed economic postprocess. Authored RPC and observer run with economic/native writes poisoned; a season native read is not a write commit.",
+          "evidenceCase": "HANDLER_READER_REQUESTOBSERVELIVEAUTO"
+        },
+        "committed_postprocess": {
+          "notApplicable": true,
+          "reason": "This exact observer has no native write, partial write acknowledgement or committed economic postprocess. Authored RPC and observer run with economic/native writes poisoned; a season native read is not a write commit.",
+          "evidenceCase": "HANDLER_READER_REQUESTOBSERVELIVEAUTO"
+        }
+      },
+      "flagCases": [
+        "HANDLER_READER_REQUESTOBSERVELIVEAUTO"
+      ],
+      "flagPolicy": "Mandatory reader/authentication remains available; recovery scheduler flag does not remove caller validation or create a writer. ON/OFF tested in the reader fixture.",
+      "rollbackCases": [],
+      "rollbackPolicy": "No durable change from this reader; does not claim old runtime understands new RPC. Existing storage reader compatibility has separate cases.",
+      "creditCase": "HANDLER_READER_REQUESTOBSERVELIVEAUTO",
+      "reviewStatus": "HOST_READER_PHASE_EVIDENCE",
+      "actualCallTarget": "LiveAutoExplorationApplicationLogic.Observe",
+      "failurePolicy": "Wrong/foreign ingress returns before dispatch. Read denial and missing authority preserve caller correlation. Queue exception recovery remains separately verified at its owner.",
+      "limitations": [
+        "Native response timing and Maker RPC marshalling are NOT_RUN."
+      ],
+      "faultScope": "Actual same RPC -> RunQueuedRequest -> RunAccountOperation -> observer throw / response throw; raw prior dirty text+generation preserved, queue/busy release, structured error capture. Silent response loss and authored elapsed 3/10/30-second transport delays retain state. Native wait and client frame budget remain Maker/separate client cases."
+    },
+    {
+      "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeExplorationLogic.mlua#RequestObserveAutoExploration",
+      "entryKind": [
+        "rpc",
+        "rpc_application"
+      ],
+      "handlerFile": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeExplorationLogic.mlua",
+      "handlerMethod": "RequestObserveAutoExploration",
+      "requestKind": "AUTHENTICATED_READ_ONLY",
+      "reason": [],
+      "sourceEvidence": {
+        "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeExplorationLogic.mlua",
+        "line": 277,
+        "methodSha256": "a0987c07bc92df495b4e6f36669a01e99501aaf357ba1dfc87bcf1fa92ec16b1",
+        "execSpace": "Server"
+      },
+      "participants": {
+        "reads": [
+          "PendingJobs",
+          "Resources"
+        ],
+        "writes": [],
+        "authority": "No UoW or economic writer; read dependencies do not grant write authority"
+      },
+      "physicalKeyPolicy": "No account key is serialized or written. Only loaded authority is projected; no physical account access.",
+      "storageMode": "RAM_ONLY",
+      "receiptPolicy": "Observe only exact existing identity/receipt. Missing authority is UNKNOWN/failure, never a new mutation or fabricated completion.",
+      "testIds": [
+        "HANDLER_READER_REQUESTOBSERVEAUTOEXPLORATION"
+      ],
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_READER_REQUESTOBSERVEAUTOEXPLORATION"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_READER_REQUESTOBSERVEAUTOEXPLORATION"
+          ]
+        },
+        "native_pending": {
+          "notApplicable": true,
+          "reason": "This exact observer has no native write, partial write acknowledgement or committed economic postprocess. Authored RPC and observer run with economic/native writes poisoned; a season native read is not a write commit.",
+          "evidenceCase": "HANDLER_READER_REQUESTOBSERVEAUTOEXPLORATION"
+        },
+        "partial_ack": {
+          "notApplicable": true,
+          "reason": "This exact observer has no native write, partial write acknowledgement or committed economic postprocess. Authored RPC and observer run with economic/native writes poisoned; a season native read is not a write commit.",
+          "evidenceCase": "HANDLER_READER_REQUESTOBSERVEAUTOEXPLORATION"
+        },
+        "committed_postprocess": {
+          "notApplicable": true,
+          "reason": "This exact observer has no native write, partial write acknowledgement or committed economic postprocess. Authored RPC and observer run with economic/native writes poisoned; a season native read is not a write commit.",
+          "evidenceCase": "HANDLER_READER_REQUESTOBSERVEAUTOEXPLORATION"
+        }
+      },
+      "flagCases": [
+        "HANDLER_READER_REQUESTOBSERVEAUTOEXPLORATION"
+      ],
+      "flagPolicy": "Mandatory reader/authentication remains available; recovery scheduler flag does not remove caller validation or create a writer. ON/OFF tested in the reader fixture.",
+      "rollbackCases": [],
+      "rollbackPolicy": "No durable change from this reader; does not claim old runtime understands new RPC. Existing storage reader compatibility has separate cases.",
+      "creditCase": "HANDLER_READER_REQUESTOBSERVEAUTOEXPLORATION",
+      "reviewStatus": "HOST_READER_PHASE_EVIDENCE",
+      "actualCallTarget": "FacilityJobApplicationLogic.ObserveAutoExploration",
+      "failurePolicy": "Wrong/foreign ingress returns before dispatch. Read denial and missing authority preserve caller correlation. Queue exception recovery remains separately verified at its owner.",
+      "limitations": [
+        "Native response timing and Maker RPC marshalling are NOT_RUN."
+      ],
+      "faultScope": "Actual same RPC -> RunQueuedRequest -> RunAccountOperation -> observer throw / response throw; raw prior dirty text+generation preserved, queue/busy release, structured error capture. Silent response loss and authored elapsed 3/10/30-second transport delays retain state. Native wait and client frame budget remain Maker/separate client cases."
+    },
+    {
+      "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua#RequestObserveLeagueEntry",
+      "entryKind": [
+        "rpc",
+        "rpc_application"
+      ],
+      "handlerFile": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua",
+      "handlerMethod": "RequestObserveLeagueEntry",
+      "requestKind": "AUTHENTICATED_READ_ONLY",
+      "reason": [],
+      "sourceEvidence": {
+        "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua",
+        "line": 41,
+        "methodSha256": "cb660905021560203015b24f2a473401c730cb8c2f1d7a0584ed94f3dc1a474d",
+        "execSpace": "Server"
+      },
+      "participants": {
+        "reads": [
+          "League",
+          "ActiveRun",
+          "Characters",
+          "Squads",
+          "Inventory",
+          "PlayerCore"
+        ],
+        "writes": [],
+        "authority": "No UoW or economic writer; read dependencies do not grant write authority"
+      },
+      "physicalKeyPolicy": "No account key is serialized or written. Only loaded authority is projected; no physical account access.",
+      "storageMode": "RAM_ONLY",
+      "receiptPolicy": "Observe only exact existing identity/receipt. Missing authority is UNKNOWN/failure, never a new mutation or fabricated completion.",
+      "testIds": [
+        "HANDLER_READER_REQUESTOBSERVELEAGUEENTRY"
+      ],
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_READER_REQUESTOBSERVELEAGUEENTRY"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_READER_REQUESTOBSERVELEAGUEENTRY"
+          ]
+        },
+        "native_pending": {
+          "notApplicable": true,
+          "reason": "This exact observer has no native write, partial write acknowledgement or committed economic postprocess. Authored RPC and observer run with economic/native writes poisoned; a season native read is not a write commit.",
+          "evidenceCase": "HANDLER_READER_REQUESTOBSERVELEAGUEENTRY"
+        },
+        "partial_ack": {
+          "notApplicable": true,
+          "reason": "This exact observer has no native write, partial write acknowledgement or committed economic postprocess. Authored RPC and observer run with economic/native writes poisoned; a season native read is not a write commit.",
+          "evidenceCase": "HANDLER_READER_REQUESTOBSERVELEAGUEENTRY"
+        },
+        "committed_postprocess": {
+          "notApplicable": true,
+          "reason": "This exact observer has no native write, partial write acknowledgement or committed economic postprocess. Authored RPC and observer run with economic/native writes poisoned; a season native read is not a write commit.",
+          "evidenceCase": "HANDLER_READER_REQUESTOBSERVELEAGUEENTRY"
+        }
+      },
+      "flagCases": [
+        "HANDLER_READER_REQUESTOBSERVELEAGUEENTRY"
+      ],
+      "flagPolicy": "Mandatory reader/authentication remains available; recovery scheduler flag does not remove caller validation or create a writer. ON/OFF tested in the reader fixture.",
+      "rollbackCases": [],
+      "rollbackPolicy": "No durable change from this reader; does not claim old runtime understands new RPC. Existing storage reader compatibility has separate cases.",
+      "creditCase": "HANDLER_READER_REQUESTOBSERVELEAGUEENTRY",
+      "reviewStatus": "HOST_READER_PHASE_EVIDENCE",
+      "actualCallTarget": "LeagueEntryObservationLogic.Observe",
+      "failurePolicy": "Wrong/foreign ingress returns before dispatch. Read denial and missing authority preserve caller correlation. Queue exception recovery remains separately verified at its owner.",
+      "limitations": [
+        "Native response timing and Maker RPC marshalling are NOT_RUN."
+      ],
+      "faultScope": "Actual same RPC -> RunQueuedRequest -> RunAccountOperation -> observer throw / response throw; raw prior dirty text+generation preserved, queue/busy release, structured error capture. Silent response loss and authored elapsed 3/10/30-second transport delays retain state. Native wait and client frame budget remain Maker/separate client cases."
+    },
+    {
+      "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestObserveSeason",
+      "entryKind": [
+        "rpc",
+        "rpc_application"
+      ],
+      "handlerFile": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua",
+      "handlerMethod": "RequestObserveSeason",
+      "requestKind": "AUTHENTICATED_READ_ONLY",
+      "reason": [],
+      "sourceEvidence": {
+        "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua",
+        "line": 57,
+        "methodSha256": "e1ca43036d84a8f179e913bf501496496643fc7781c908a3348d44f391416022",
+        "execSpace": "Server"
+      },
+      "participants": {
+        "reads": [
+          "PlayerCore",
+          "Characters",
+          "Inventory",
+          "Squads",
+          "SHARED_CHAMPIONS_SEASON"
+        ],
+        "writes": [],
+        "authority": "No UoW or economic writer; read dependencies do not grant write authority"
+      },
+      "physicalKeyPolicy": "No account key is serialized or written. Reads the canonical current shared season manifest/parts without changing schema.",
+      "storageMode": "SHARED_READ_ONLY",
+      "receiptPolicy": "Observe only exact existing identity/receipt. Missing authority is UNKNOWN/failure, never a new mutation or fabricated completion.",
+      "testIds": [
+        "HANDLER_READER_REQUESTOBSERVESEASON"
+      ],
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_READER_REQUESTOBSERVESEASON"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_READER_REQUESTOBSERVESEASON"
+          ]
+        },
+        "native_pending": {
+          "notApplicable": true,
+          "reason": "This exact observer has no native write, partial write acknowledgement or committed economic postprocess. Authored RPC and observer run with economic/native writes poisoned; a season native read is not a write commit.",
+          "evidenceCase": "HANDLER_READER_REQUESTOBSERVESEASON"
+        },
+        "partial_ack": {
+          "notApplicable": true,
+          "reason": "This exact observer has no native write, partial write acknowledgement or committed economic postprocess. Authored RPC and observer run with economic/native writes poisoned; a season native read is not a write commit.",
+          "evidenceCase": "HANDLER_READER_REQUESTOBSERVESEASON"
+        },
+        "committed_postprocess": {
+          "notApplicable": true,
+          "reason": "This exact observer has no native write, partial write acknowledgement or committed economic postprocess. Authored RPC and observer run with economic/native writes poisoned; a season native read is not a write commit.",
+          "evidenceCase": "HANDLER_READER_REQUESTOBSERVESEASON"
+        }
+      },
+      "flagCases": [
+        "HANDLER_READER_REQUESTOBSERVESEASON"
+      ],
+      "flagPolicy": "Mandatory reader/authentication remains available; recovery scheduler flag does not remove caller validation or create a writer. ON/OFF tested in the reader fixture.",
+      "rollbackCases": [],
+      "rollbackPolicy": "No durable change from this reader; does not claim old runtime understands new RPC. Existing storage reader compatibility has separate cases.",
+      "creditCase": "CHAMPIONS_REQUEST_WAIT_ACTUAL_NATIVE_SEASON_READ_PRESERVES_BYTES_AND_REPORTS_CREDIT_UNITS",
+      "reviewStatus": "HOST_READER_PHASE_EVIDENCE",
+      "actualCallTarget": "ChampionsSeasonObservationLogic.Observe",
+      "failurePolicy": "Wrong/foreign ingress returns before dispatch. Read denial and missing authority preserve caller correlation. Queue exception recovery remains separately verified at its owner.",
+      "limitations": [
+        "Native response timing and Maker RPC marshalling are NOT_RUN."
+      ],
+      "creditScope": "Actual shared storage manifest/part read bytes and Get units; RPC route proven separately by the composed reader case.",
+      "faultScope": "Actual same RPC -> RunQueuedRequest -> RunAccountOperation -> observer throw / response throw; raw prior dirty text+generation preserved, queue/busy release, structured error capture. Silent response loss and authored elapsed 3/10/30-second transport delays retain state. Native wait and client frame budget remain Maker/separate client cases."
     }
   ]
 }
