@@ -20,7 +20,6 @@ script PersistenceUnitOfWorkLogic extends Logic
 			return { ok = false, code = "PERSISTENCE_NOT_READY", entries = {} }
 		end
 		local entries = {}
-		local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		for _, participant in ipairs(participants or {}) do
 			local target = participant.target
 			local domainKey = participant.domainKey or ""
@@ -42,12 +41,12 @@ script PersistenceUnitOfWorkLogic extends Logic
 				target = target,
 				domainKey = domainKey,
 				payloadJson = target.PayloadJson or "",
-				savedGeneration = coordinator ~= nil and (coordinator.SavedDomainGenerations or {})[domainKey] or nil,
-				generation = coordinator ~= nil and (coordinator.DomainGenerations or {})[domainKey] or nil
+				savedGeneration = (save.savedDomainGenerations or {})[domainKey],
+				generation = (save.domainGenerations or {})[domainKey]
 			})
 		end
 		local unit = { ok = true, code = "OK", owner = owner, manager = manager, entries = entries, observationId = _UtilLogic:NewGuid() }
-		if coordinator ~= nil and coordinator._T ~= nil and coordinator._T.requestUnits ~= nil then table.insert(coordinator._T.requestUnits, unit) end
+		_PersistenceResiliencePortLogic:TrackRequestUnit(owner,unit)
 		return unit
 	end
 

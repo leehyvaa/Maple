@@ -10,7 +10,7 @@ function walk(dir) {
   return fs.readdirSync(dir, {withFileTypes:true}).flatMap(e => e.isDirectory()
     ? walk(path.join(dir,e.name)) : e.name.endsWith('.mlua') ? [path.join(dir,e.name)] : []);
 }
-const files = walk(desk).filter(p => p !== output && !p.endsWith('CatalogReleasedSnapshotLogic.mlua')).sort();
+const files = walk(desk).filter(p => p !== output && !p.endsWith('CatalogReleasedSnapshotRepositoryLogic.mlua')).sort();
 const methods = new Map(), labels = new Set(), rules = new Map();
 for (const file of files) {
   const text = fs.readFileSync(file, 'utf8');

@@ -1,0 +1,86 @@
+@Logic
+script PersistenceResiliencePortLogic extends Logic
+	property table ResilienceRecoveryPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterResilienceRecoveryPort(table callbacks)
+		-- Composition owns upward application and client dependencies; persistence keeps typed business boundaries.
+		self.ResilienceRecoveryPort=callbacks
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadResilienceState(Entity owner)
+		-- Return diagnostic and request facts copied by composition, never a mutable manager reference.
+		local ports=self.ResilienceRecoveryPort
+		if ports==nil or ports.state==nil then return {} end
+		return ports.state(owner)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadRequestIdentity(Entity owner)
+		-- The bridge's authenticated request identity is read at submission time.
+		local ports=self.ResilienceRecoveryPort
+		if ports==nil or ports.identity==nil then return {requestId="",requestOperation=""} end
+		return ports.identity(owner)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TrackRequestUnit(Entity owner, table unit)
+		-- Preserve one request's committed/deferred unit evidence without exposing the coordinator object.
+		local ports=self.ResilienceRecoveryPort
+		if ports~=nil and ports.trackUnit~=nil then ports.trackUnit(owner,unit) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SetProtectedShellBarrier(Entity owner, boolean enabled)
+		-- Only the existing game-data barrier changes; unrelated isolation reasons survive release.
+		local ports=self.ResilienceRecoveryPort
+		return ports~=nil and ports.shellBarrier~=nil and ports.shellBarrier(owner,enabled)==true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ProtectUnrecoverableWrite(Entity owner, string reason, string operation)
+		-- Scope an unconfirmed write from its submitted physical keys or proven request dependency set.
+		local ports=self.ResilienceRecoveryPort
+		return ports~=nil and ports.protectWrite~=nil and ports.protectWrite(owner,reason,operation)==true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void NotifyRecovery(Entity owner, string kind, table detail)
+		-- A notification never establishes durable authority; composition selects the existing targeted client RPC.
+		local ports=self.ResilienceRecoveryPort
+		if ports~=nil and ports.notify~=nil then ports.notify(owner,kind,detail) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunBusinessContinuation(Entity owner, string family)
+		-- Resume the existing business implementation selected by the composition root.
+		local ports=self.ResilienceRecoveryPort
+		if ports==nil or ports.business==nil then return {ok=false,code="RECOVERY_PORT_UNAVAILABLE"} end
+		return ports.business(owner,family)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildScopedRepair(Entity owner)
+		-- Missing wiring cannot authorize a repair or an economic default.
+		local ports=self.ResilienceRecoveryPort
+		if ports==nil or ports.plan==nil then return {ok=false,code="RECOVERY_PORT_UNAVAILABLE"} end
+		return ports.plan(owner)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateScopedRepair(Entity owner, table plan, boolean requireFlags)
+		-- Validate the frozen plan at the application boundary before submission and confirmed installation.
+		local ports=self.ResilienceRecoveryPort
+		return ports~=nil and ports.validate~=nil and ports.validate(owner,plan,requireFlags)==true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyScopedRepair(Entity owner, table plan)
+		-- Install only a storage-confirmed plan through the registered source-preserving finalizer.
+		local ports=self.ResilienceRecoveryPort
+		if ports==nil or ports.apply==nil then return {ok=false,code="RECOVERY_PORT_UNAVAILABLE"} end
+		return ports.apply(owner,plan)
+	end
+
+end

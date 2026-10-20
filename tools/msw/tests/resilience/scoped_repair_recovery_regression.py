@@ -38,7 +38,7 @@ class ScopedRepairRecovery(unittest.TestCase):
             repair_flags={};_ResiliencePolicyLogic.IsEnabled=function(_,flag)return repair_flags[flag]~=false end
             repair_mode='ACK';repair_store=true;repair_calls=0;repair_values={};repair_pushes=0
             _UtilLogic.ElapsedSeconds=0
-            rewrite_components['script.GameRequestBridgeSessionLogic']={NotifyProfileRecovered=function()repair_pushes=repair_pushes+1 end}
+            _GameRequestBridgeSessionLogic={NotifyProfileRecovered=function()repair_pushes=repair_pushes+1 end}
             local storage=rewrite_storages['rewrite-profile']
             storage.TransactSetAndWait=function(_,values)
                 repair_calls=repair_calls+1;table.insert(repair_values,copy(values))
@@ -127,8 +127,44 @@ class ScopedRepairRecovery(unittest.TestCase):
             repair_flags.RESILIENCE_REPAIR_DISPLAY_V1_ENABLED=true
             rewrite_coordinator:OnUpdate(1)
             assert(repair_calls==0 and rewrite_reads==1 and rewrite_coordinator._T.scopedRepairProbe~=nil)
-            rewrite_coordinator:TryScopedRepair();repair_assert_released()
+            _PersistenceRecoverySupportLogic:TryScopedRepair(rewrite_coordinator:BuildPersistenceContext());repair_assert_released()
             assert(repair_calls==1)
+        ''')
+
+    def test_independent_request_started_during_planning_defers_without_losing_probe(self):
+        self.lua.execute('''
+            local port=_PersistenceResiliencePortLogic.ResilienceRecoveryPort
+            local original=port.plan
+            port.plan=function(owner)
+                local result=original(owner)
+                rewrite_coordinator.OperationInProgress=true
+                return result
+            end
+            rewrite_coordinator:OnUpdate(1)
+            _PersistenceRecoverySupportLogic:TryScopedRepair(rewrite_coordinator:BuildPersistenceContext())
+            assert(repair_calls==0 and rewrite_coordinator._T.scopedRepairProbe~=nil)
+            assert(_PersistenceDomainRegistryLogic:IsLoadIsolated(rewrite_owner,'Resources'))
+            rewrite_coordinator.OperationInProgress=false;port.plan=original
+            _PersistenceRecoverySupportLogic:TryScopedRepair(rewrite_coordinator:BuildPersistenceContext())
+            repair_assert_released();assert(repair_calls==1)
+        ''')
+
+    def test_leave_during_native_repair_does_not_publish_or_resume_account(self):
+        self.lua.execute('''
+            local storage=rewrite_storages['rewrite-profile']
+            local native=storage.TransactSetAndWait
+            storage.TransactSetAndWait=function(self,values)
+                local code,keys=native(self,values)
+                rewrite_coordinator.Closing=true
+                return code,keys
+            end
+            local plan=repair_logic:BuildPlan(rewrite_owner).plan
+            local result=rewrite_coordinator:SubmitScopedRepair(plan)
+            assert(not result.ok and result.code=='REPAIR_CLOSING')
+            assert(repair_calls==1 and repair_pushes==0 and not rewrite_coordinator.WriteInProgress)
+            assert(_PersistenceDomainRegistryLogic:IsLoadIsolated(rewrite_owner,'Resources'))
+            assert(rewrite_coordinator._T.pendingWriteRecovery.confirmed.ok)
+            assert(rewrite_durable[plan.quarantineKey]==plan.before[plan.physical.mapping.Resources])
         ''')
 
 

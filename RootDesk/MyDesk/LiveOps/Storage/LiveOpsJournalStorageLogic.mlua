@@ -1,6 +1,13 @@
 @Logic
 script LiveOpsJournalStorageLogic extends Logic
 	property any AccountExportReadPort = nil
+	property table AccountObservationPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterAccountObservationPort(table callbacks)
+		-- The persistence root supplies immutable business metadata and the existing write-barrier query.
+		self.AccountObservationPort = callbacks
+	end
 
 	@ExecSpace("ServerOnly")
 	method void RegisterAccountExportReadPort(any callback)
@@ -66,14 +73,11 @@ script LiveOpsJournalStorageLogic extends Logic
 		local id=_UtilLogic:NewGuid()
 		local chestRecovery = nil
 		if reason == "LEAGUE_REWARD_CHEST" then
-			local league = owner:GetComponent("script.PlayerLeagueComponent")
-			local data = league ~= nil and league:GetData() or nil
-			local settlement = data ~= nil and data.pendingSettlement or nil
-			local chest = settlement ~= nil and settlement.rewardChest or nil
-			if chest == nil or type(chest.grantOperationId) ~= "string" or chest.grantOperationId == ""
-				or #chest.grantOperationId > 80 then return { ok = false, code = "CHEST_JOURNAL_ID_INVALID" } end
-			id = chest.grantOperationId
-			chestRecovery = { operationId = id, settlementId = settlement.settlementId, pickedSlot = chest.pickedSlot }
+			local port=self.AccountObservationPort
+			chestRecovery=port~=nil and port.chest~=nil and port.chest(owner) or nil
+			if chestRecovery == nil or type(chestRecovery.operationId) ~= "string" or chestRecovery.operationId == ""
+				or #chestRecovery.operationId > 80 then return { ok = false, code = "CHEST_JOURNAL_ID_INVALID" } end
+			id = chestRecovery.operationId
 		end
 		local document={kind="DE_ACCOUNT_JOURNAL",schemaVersion=1,eventId=id,profileCode=owner.PlayerComponent.ProfileCode,
 			worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
@@ -86,9 +90,23 @@ script LiveOpsJournalStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table WriteValuesBatch(Entity owner, table values, string reason, string site)
+		-- Preserve the reviewed Batch API and its credit observation at the native storage boundary.
+		local observation=nil
+		local source=site=="PLAYER_ATOMIC" and "PLAYER_ATOMIC" or "PLAYER_DIRTY"
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation(source,"BatchSetAndWait",values,0,reason,1) end)
+		local code,keys=_DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode):BatchSetAndWait(values)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+		return {code=code,keys=keys}
+	end
+
+	@ExecSpace("ServerOnly")
 	method table WriteBatch(Entity owner, table values, table journal, string reason)
 		-- Periodic dirty flush of already-committed in-memory state: one non-transactional tagged batch
 		-- (credit x1). Every value is a full idempotent document, so a partial failure is simply retried.
+		if journal==nil then
+			return self:WriteValuesBatch(owner,values,reason,"PLAYER_DIRTY")
+		end
 		local tagged={}
 		local count=1
 		for key, value in pairs(values) do
@@ -150,26 +168,27 @@ script LiveOpsJournalStorageLogic extends Logic
 		local code, pages = _DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode):BatchGetAndWait(keys)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 		if code ~= 0 then return { code = code } end
-		if pages == nil then return { code = -1 } end
+		if pages == nil then return { code = 0, invalid = true } end
 		local values, expected, seen = {}, {}, {}
 		for _, key in ipairs(keys) do expected[key] = true end
 		-- Transactions have at most 20 keys, fewer than the native first page size (25).
-		if not pages.IsLastPage then return { code = -1 } end
+		if not pages.IsLastPage then return { code = 0, invalid = true } end
 		local rows = pages:GetCurrentPageDatas()
-		if rows == nil then return { code = -1 } end
+		if rows == nil then return { code = 0, invalid = true } end
 		pcall(function() _DiagnosticLogLogic:ObserveStorageReadPage(observation, rows, true) end)
 		for index = 1, #rows do
 			local item = rows[index]
 			if item == nil or item.KeyInfo == nil or not expected[item.KeyInfo.Key]
-				or seen[item.KeyInfo.Key] then return { code = -1 } end
+				or seen[item.KeyInfo.Key] then return { code = 0, invalid = true } end
 			seen[item.KeyInfo.Key] = true
 			-- Native BatchGet can return an unwritten journal as nil/*0 instead of omitting it.
 			-- Preserve that exact absence shape; malformed rows never authorize a replay.
 			if item.Value == nil and item.KeyInfo.Version == "*0" then
 				-- Deliberately absent from values.
-			elseif type(item.Value) == "string" and item.Value ~= "" then
+			elseif type(item.Value) == "string" then
+				-- An empty stored value is present data, not a transient failure or proof of absence.
 				values[item.KeyInfo.Key] = item.Value
-			else return { code = -1 } end
+			else return { code = 0, invalid = true } end
 		end
 		return { code = 0, values = values }
 	end
@@ -188,13 +207,9 @@ script LiveOpsJournalStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean HasPendingAccountWrite(string profile)
 		-- Keep confirmation markers available while this instance's existing account write gate is held.
-		for _, owner in pairs(_UserService.UserEntities) do
-			if isvalid(owner) and owner.PlayerComponent ~= nil and owner.PlayerComponent.ProfileCode == profile then
-				local state = _PersistenceHooksLogic:SaveCoordinatorState(owner)
-				return state.writeInProgress == true or state.recoveryPending == true
-			end
-		end
-		return false
+		local port=self.AccountObservationPort
+		if port==nil or port.pending==nil then return true end
+		return port.pending(profile)
 	end
 
 	@ExecSpace("ServerOnly")

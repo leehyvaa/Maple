@@ -165,7 +165,7 @@ class ArchivePaginationTests(unittest.TestCase):
         self.lua.execute(r'''
             local save={WriteInProgress=true,recoveryPending=false}
             local owner={PlayerComponent={ProfileCode='profile'},GetComponent=function()return save end}
-            _UserService.UserEntities={user=owner}
+            _UserService.UserEntities={Values={owner}}
             _PersistenceHooksLogic:RegisterSaveCoordinatorStatePort(function(entity)
                 assert(entity==owner);return {writeInProgress=save.WriteInProgress,recoveryPending=save.recoveryPending}
             end)

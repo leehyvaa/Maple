@@ -105,6 +105,49 @@ class RecoveryStepRegression(unittest.TestCase):
         self.assertEqual(result['resolution'], 'CONFLICT')
         self.assertEqual(port.credits['Set'], 0)
 
+    def test_present_empty_and_changed_preimages_are_conflicts_not_retryable_reads(self):
+        for values in ({'Resources': '', 'League': 'before'},
+                       {'Resources': 'newer-generation', 'League': 'before'},
+                       {'League': 'before'}):
+            result, port = self.run_step(seed=values)
+            self.assertEqual(result['resolution'], 'CONFLICT')
+            self.assertFalse(result['ok'])
+            self.assertEqual(port.credits['Set'], 0)
+        result, port = self.run_step(seed={'Resources': 'before', 'opsjournal:frozen': ''},
+            expected={'Resources': 'after', 'opsjournal:frozen': 'receipt'}, journal='opsjournal:frozen')
+        self.assertEqual(result['resolution'], 'CONFLICT')
+        self.assertEqual(port.credits['Set'], 0)
+        for code in (1000002, 1000003):
+            result, port = self.run_step(read_code=code)
+            self.assertEqual(result['resolution'], 'READ_INVALID')
+            self.assertEqual(port.credits['Set'], 0)
+
+    def test_partial_frozen_values_remain_unknown_even_for_previously_absent_keys(self):
+        result, port = self.run_step(seed={'Resources': 'before', 'new-key': 'after'},
+            expected={'Resources': 'after', 'new-key': 'after'}, before={'Resources': 'before'},
+            absent={'new-key': True})
+        self.assertEqual(result['resolution'], 'UNKNOWN')
+        self.assertEqual(port.credits['Set'], 0)
+
+    def test_native_reader_preserves_empty_value_and_rejects_malformed_rows(self):
+        self.h.load_class('LiveOpsJournalStorageLogic', {'ReadRecoveryValues'})
+        self.lua.execute('''
+            recovery_test_rows={{KeyInfo={Key='opsjournal:frozen',Version='v1'},Value=''}}
+            _DataStorageService={GetUserDataStorage=function()
+                return {BatchGetAndWait=function()return 0,{IsLastPage=true,
+                    GetCurrentPageDatas=function()return recovery_test_rows end}end}
+            end}
+            local owner={PlayerComponent={ProfileCode='isolated-recovery-test'}}
+            local read=_LiveOpsJournalStorageLogic:ReadRecoveryValues(owner,{'opsjournal:frozen'})
+            assert(read.code==0 and read.values['opsjournal:frozen']=='')
+            recovery_test_rows={{KeyInfo={Key='opsjournal:frozen',Version='*0'}}}
+            read=_LiveOpsJournalStorageLogic:ReadRecoveryValues(owner,{'opsjournal:frozen'})
+            assert(read.code==0 and read.values['opsjournal:frozen']==nil)
+            recovery_test_rows={{KeyInfo={Key='opsjournal:frozen',Version='v1'},Value=42}}
+            read=_LiveOpsJournalStorageLogic:ReadRecoveryValues(owner,{'opsjournal:frozen'})
+            assert(read.code==0 and read.invalid==true and read.values==nil)
+        ''')
+
     def test_leave_after_read_and_slow_reads_do_not_create_second_write_or_sleep(self):
         result, port = self.run_step(leave_on_read=True)
         self.assertEqual(result['resolution'], 'CLOSING')

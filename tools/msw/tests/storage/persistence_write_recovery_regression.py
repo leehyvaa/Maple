@@ -21,7 +21,7 @@ class WriteRecoveryTests(unittest.TestCase):
                      'TutorialProgressSupportLogic'):
             cls.h.load_class(name)
 
-        cls.h.load_class('PlayerSaveCoordinatorComponent', {'WriteJournalWithRecovery'})
+        cls.h.load_class('PlayerSaveCoordinatorComponent', {'BuildPersistenceContext'})
 
     def setUp(self):
         self.lua.execute('''
@@ -209,9 +209,10 @@ class WriteRecoveryTests(unittest.TestCase):
             assert(_PersistenceWriteRecoveryLogic:CompareSnapshot(
                 {PlayerCore=expected.PlayerCore,['opsjournal:one']=expected['opsjournal:one']},
                 {PlayerCore=baseline.PlayerCore},'opsjournal:one',r.values)=='UNCHANGED')
-            for _,bad in ipairs({'',false,123})do rows[2].Value=bad;assert(read().code~=0)end
-            rows[2].Value=nil;rows[2].KeyInfo.Version='stored-version';assert(read().code~=0)
-            rows[2].KeyInfo.Version='*0';rows[3]=rows[2];assert(read().code~=0,'duplicate absent rows are invalid')
+            rows[2].Value='';assert(read().values['opsjournal:one']=='','empty stored string is present')
+            for _,bad in ipairs({false,123})do rows[2].Value=bad;assert(read().invalid==true)end
+            rows[2].Value=nil;rows[2].KeyInfo.Version='stored-version';assert(read().invalid==true)
+            rows[2].KeyInfo.Version='*0';rows[3]=rows[2];assert(read().invalid==true,'duplicate absent rows are invalid')
         ''')
 
     def test_late_committed_timeout_is_confirmed(self):
@@ -259,13 +260,15 @@ class WriteRecoveryTests(unittest.TestCase):
             local originalIncident=_PersistenceIncidentLogic
             _PersistenceIncidentLogic={Begin=function()return 'incident'end,Finish=function()end}
             wait=function()end
-            local r=save:WriteJournalWithRecovery(expected,
+            local r=_PersistenceWritePipelineLogic:WriteJournalWithRecovery(save:BuildPersistenceContext(),expected,
                 {key='opsjournal:one',raw=expected['opsjournal:one']},'SETTLEMENT_ACK')
-            assert(r.code==0 and #r.keys==3 and reads==1 and writes==1)
+            assert(r.code==1000004 and #r.keys==0 and reads==0 and writes==1)
+            assert(r.confirmation~=nil and r.confirmation.values.PlayerCore==expected.PlayerCore)
+            assert(r.recovery.resolution=='PENDING_BACKGROUND' and r.recovery.reads==0)
             assert(manager.LoadSucceeded and not manager.UnsafeSession)
-            assert(manager._T.persistenceIncidentId==nil)
+            assert(manager._T.persistenceIncidentId=='incident')
             nativeCode,reads,writes=0,0,0
-            local normal=save:WriteJournalWithRecovery(expected,
+            local normal=_PersistenceWritePipelineLogic:WriteJournalWithRecovery(save:BuildPersistenceContext(),expected,
                 {key='opsjournal:one',raw=expected['opsjournal:one']},'TUTORIAL_PROGRESS')
             _PersistenceIncidentLogic=originalIncident
             assert(normal.code==0 and #normal.keys==3 and reads==0 and writes==1)

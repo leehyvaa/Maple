@@ -12,7 +12,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 	method table BuildAvailability(Entity owner)
 		-- Availability is response metadata only; it never supplies persisted defaults or an economic value.
 		local state = _PersistenceDomainRegistryLogic:ReadIsolationState(owner)
-		local shell = _PersistenceHooksLogic:ReadResilienceState(owner).protectedShell == true
+		local shell = _PersistenceResiliencePortLogic:ReadResilienceState(owner).protectedShell == true
 		local result = { domains={}, protectedShell=shell }
 		for _, key in ipairs(_PersistenceDomainRegistryLogic:GetStorageKeys()) do
 			result.domains[key] = { readable=not shell and (state.loadIsolatedDomains or {})[key] == nil,

@@ -2,7 +2,7 @@
 
 출시 저장 보호의 현재 구현·게임 업무 복구·백업 대조·지원 롤백 기준은 [Live_Release_Hardening.md](Live_Release_Hardening.md)를 함께 따른다. 계정 접속·세션 소유권은 MSW 책임이다. 기존 `account-session:v1`과 계정 seed를 읽기·쓰기·삭제하거나 운영자가 잠금을 해제하는 절차를 만들지 않는다. 공유 게임 문서 최초 생성용 카운터는 [MSW 책임 경계](MSW_Responsibility_Boundary.md)에 따라 별도로 취급한다.
 
-> **2026-10-20 복구 체계 확장 DRAFT — 설계 승인 전.** 아래의 “통합 배포 게이트”, “기능별 킬 스위치”, “장애 플레이북 1~10”, “롤백·보상” 확장 절은 P0~P7+A·B·C와 추가 지시3(플레이 중 예외·미확정 쓰기·클라이언트 대기)의 승인안이다. 신규 플래그·단일 게이트·형식 코퍼스·회복 이벤트·실시간 수리/해제는 아직 구현·검증 완료가 아니다. 과거 검증 이력과 이번 리허설 `NOT_RUN`을 구분한다. 라이브 DB 접근·배포·운영 설정 변경은 별도 승인 전 금지다.
+> **2026-10-20 복구 체계 확장 — 설계 승인 후 구현 중.** P0~P7+A·B·C와 추가 지시3을 한 번에 배포한다. 전체 게이트·Maker 리허설은 아직 완료되지 않았다. 호스트 회귀 통과와 아래 리허설 `NOT_RUN`을 구분한다. Maker 검증은 clean feature/live4에 통합한 후 수행하며, 라이브 DB 접근·배포·운영 설정 변경은 별도 승인 전 금지다.
 
 ## Operations 문서 안내
 
@@ -434,16 +434,16 @@ a23이 원래 거부하던 손상 데이터를 후보가 격리해 받아 준 �
 
 | 플레이북 | 결과 | 경보 수신→switch→해소 시간 | 실제와 런북 차이·근거 |
 |---|---|---|---|
-| 1 로그인 실패율 | NOT_RUN | 미측정 | 구현/승인 전 |
-| 2 kick·terminal | NOT_RUN | 미측정 | 구현/승인 전 |
-| 3 2초 초과 | NOT_RUN | 미측정 | 구현/승인 전 |
-| 4 1000005 | NOT_RUN | 미측정 | 구현/승인 전 |
-| 5 catalog fallback | NOT_RUN | 미측정 | 구현/승인 전 |
-| 6 경제 격리 | NOT_RUN | 미측정 | 구현/승인 전 |
-| 7 결과 불명 장기화 | NOT_RUN | 미측정 | 구현/승인 전 |
-| 8 보고 불통 | NOT_RUN | 미측정 | 구현/승인 전 |
-| 9 배포 악화 | NOT_RUN | 미측정 | 구현/승인 전 |
-| 10 신규 fingerprint | NOT_RUN | 미측정 | 구현/승인 전 |
+| 1 로그인 실패율 | NOT_RUN | 미측정 | clean feature/live4 통합 후 Maker |
+| 2 kick·terminal | NOT_RUN | 미측정 | clean feature/live4 통합 후 Maker |
+| 3 2초 초과 | NOT_RUN | 미측정 | clean feature/live4 통합 후 Maker |
+| 4 1000005 | NOT_RUN | 미측정 | clean feature/live4 통합 후 Maker |
+| 5 catalog fallback | NOT_RUN | 미측정 | clean feature/live4 통합 후 Maker |
+| 6 경제 격리 | NOT_RUN | 미측정 | clean feature/live4 통합 후 Maker |
+| 7 결과 불명 장기화 | NOT_RUN | 미측정 | clean feature/live4 통합 후 Maker |
+| 8 보고 불통 | NOT_RUN | 미측정 | clean feature/live4 통합 후 Maker |
+| 9 배포 악화 | NOT_RUN | 미측정 | clean feature/live4 통합 후 Maker |
+| 10 신규 fingerprint | NOT_RUN | 미측정 | clean feature/live4 통합 후 Maker |
 | Maker 후보→a23→후보 rollback | NOT_RUN | 미측정 | 호스트 과거 4건과 구분 |
 
 실행 후에만 PASS/FAIL로 바꾸고 시나리오별 최초 응답 ms·Get/Set 모델/실측 구분·미확인 항목을 붙인다. 반복 로그/중간 사본은 시스템 임시 폴더, 실제 재사용 입력은 fixtures, 회귀는 tests에 둔다. 선택 근거만 [ReviewEvidence 보관 기준](ReviewEvidence/README.md)으로 연결하며 새 날짜별 런북을 추가하지 않는다.

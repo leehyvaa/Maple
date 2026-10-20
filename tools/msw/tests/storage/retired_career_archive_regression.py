@@ -306,8 +306,8 @@ class RetiredCareerArchiveRegression(unittest.TestCase):
 
     def test_coordinator_adds_pages_to_the_same_transaction_and_rejects_domain_keys(self):
         self.h.load_class("PlayerSaveCoordinatorComponent", {
-            "WriteAtomicKeysAndWait", "CollectWritePayloads", "PrepareResourcesForPersistence", "BuildByteReport",
-            "SnapshotGenerations", "CanUseSingleKeyBatch", "PrepareInlineCheckpoints", "AcknowledgeSaved",
+            "WriteAtomicKeysAndWait", "PrepareResourcesForPersistence", "BuildByteReport",
+            "SnapshotGenerations", "AcknowledgeSaved",
             "ConfirmExplorationPreparation", "IsDirty", "GetStorageKeys"})
         self.h.load_class("PersistenceAccountLayoutLogic", {"Groups", "Anchor"})
         self.run_lua(r'''
@@ -325,7 +325,7 @@ class RetiredCareerArchiveRegression(unittest.TestCase):
             _LiveOpsJournalStorageLogic = {
                 Prepare = function() return {ok = true, changeCount = 0, key = "opsjournal", raw = "{}", balances = {}} end}
             coord = _PlayerSaveCoordinatorComponent
-            coord.WriteJournalWithRecovery = function(self, values, journal, reason)
+            _LiveOpsJournalStorageLogic.Write = function(self, entity, values, journal, reason)
                 transacted = values
                 local keys = {} for key, _ in pairs(values) do table.insert(keys, key) end
                 return {code = 0, keys = keys}

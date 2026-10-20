@@ -1,6 +1,6 @@
 # 라이브 출시 보호 작업
 
-현재 코드 기준: `fix/storage-recovery-20261020` · `7e1ce194` (2026-10-20). 문서 앞부분의 날짜별 완료 기록은 당시 검증 범위이며, 신규 작업은 아래 **라이브 복원력 확대 설계 DRAFT**를 따른다. 설계 승인 전이며 이번 확장 코드와 Maker 롤백·플레이북 리허설은 아직 수행하지 않았다. 다른 작업의 변경을 보존하고 게시 환경 검증을 로컬 테스트로 대신하지 않는다.
+현재 구현 브랜치: `fix/live-resilience-design-20261020` (격리 작업 폴더). 사용자 승인한 P0~P7·추가 지시 A/B/C 및 일괄 배포 설계에 따라 구현·호스트 검증 중이다. 앞부분의 날짜별 기록은 당시 범위이며, 현재 상태는 아래 **라이브 복원력 확대 설계 — 승인 후 구현 중** 절을 따른다. 전체 B3/C, 신규 Maker 검증·롤백·플레이북 리허설·현재 통합 빌드 크레딧 재측정은 아직 완료되지 않았다.
 
 - [x] 운영 플래그 독립 갱신, 실패 시 차단, 신규 업무 차단과 정산 구분
 - [x] 기존 계정 도메인 누락 및 중첩 미래 스키마 보호
@@ -275,7 +275,17 @@ Maker 현재 작업 트리는 빌드 Error/Warning 0, 최종 13도메인 정상 
 
 사용자 추가 지시2에 따라 P0~P7+A/B/C 및 추가 지시3의 플레이 중 예외·미확정 쓰기·클라이언트 대기를 **모두 완성해 한 번 배포**하고 단계별 커밋만 분리한다. 상점 가격·드롭/보상 표 등 무관 변경은 포함하지 않는다. 킬 스위치 이름·기본값·OFF 동작과 플레이북 정본은 기존 [Release_Runbook.md](Release_Runbook.md#기능별-킬-스위치--draft--미구현)의 승인 전 설계 절이다. 신규 런북 파일은 만들지 않는다. 추가 지시3 원문까지 확인했으며 아래 신규 계정·업무·대기 조사와 함께 적용한다.
 
+동일 세션의 과거 탐험 변환: `LegacyTerminalMigrationLogic`의 고정 결과/원문 사본 계획도 동일 `SubmitScopedRepair` 경계를 사용한다. 경제 보상을 재계산하지 않으며, ActiveRun/PendingJobs의 원문·generation·격리 revision을 재검증하고 같은 transaction의 ACK/재조회 확인 후에만 해당 격리를 해제한다. 명시적으로 일시적인 외부 draft 조회 실패만 10초(1000005는 60초) 이후 재계획하며, 형식 오류는 같은 revision에서 반복 조회하지 않는다. 원문/변환본과 다른 영역의 dirty 상태 보존을 실제 Coordinator 호스트 회귀 5개로 확인했다. Maker의 새→a23→새 실행은 여전히 NOT_RUN이다.
+
+저장 책임 분리: `PlayerSaveCoordinatorComponent`는 계정 업무 직렬화·generation·퇴장 저장을 소유한다. `PersistenceRecoverySupportLogic`은 제한된 메모리 핸들과 명시적 상태/ACK 콜백을 받아 복구 예약·확인·완료를 수행하고, `PersistenceWritePipelineLogic`은 기존 participant와 영수증의 실제 저장 경계를 담당한다. raw Component를 table로 넘겨 타입·의존성 검사를 우회하지 않는다. `PersistenceResiliencePortLogic`은 상태 조회·업무 후속 처리·대상 클라이언트 알림·고정 수리 계획을 기존 composition root에 연결한다. 이 분리는 저장 키/형식·스키마·영수증 의미를 바꾸지 않는다.
+
+성공한 복구 조회에서 빈 문자열은 **존재하는 원문**이며, 미존재 `nil/*0`와 다르다. 저장값이 frozen 목표와 확인된 preimage 어느 쪽도 아니면 `CONFLICT`, 잘못된 native row/descriptor는 `READ_INVALID`로 보존·격리하고 자동 조회를 중단한다. 목표/이전 값 혼합이나 timeout/예외의 늦은 완료 가능성은 성공·미저장으로 추정하지 않는다. `recovery_step_regression.py` 10개, 분리 후 `request_exception_recovery_regression.py` 13개·리그 ACK/6916 10개·동맹 후속 처리 6개가 호스트에서 통과했다. 정상 계정 추가 DB 호출은 이 경로에서 없으며, 실제 지연·분당 크레딧은 통합 후 Maker에서 측정한다.
+
 ### P0 정정의 의미와 즉시 위험
+
+운영자 수리는 `OperatorTypedRepairLogic`·`OperatorRepairPlanLogic`과 기존 운영 ActionPage에 연결했다. SECURITY_ADMIN/ACCOUNT_REPAIR 권한 및 기본 OFF인 규칙 플래그를 확인하고, `PRESENTATION_SETTINGS_V1`·`LEGACY_TERMINAL_V1` 두 고정 계획만 preview→commit한다. 임의 경제값 수정은 지원하지 않는다. actor의 INTENT/BIND 감사 뒤 대상 원문 사본·고정 수정·영수증을 같은 transaction으로 제출한다. 자기 계정 수리는 기존 RPC가 업무 소유권을 반환한 뒤 한 번만 재검증하며, 여전히 busy이면 NOT_STARTED로 남긴다. 제출 후에는 스위치를 꺼도 같은 영수증 확인·감사를 마치며 재계산하지 않는다. 호스트 서버 15개·UI 10개 회귀가 통과했다. 설정 사본 fixture는 추가 비용 9 Set/8 Get(기존 명부 조회 제외), 정상 유저 경로 추가 0이며 Maker 실측은 아니다.
+
+로그인 훅의 후속 변경 보호: `GameplayFactOutboxLogic.Stage/Drain/OnAccountLogin`은 기존 load 격리뿐 아니라 쓰기 결과 불명 barrier도 공통 정책으로 검사한다. 미확정 outbox에 오늘 LOGIN fact를 추가하지 않으며, 저장 확인 뒤 기존 attendance timer에서 해당 날짜를 한 번만 처리한다. 이 경계는 이전 강퇴 상태에 의존하던 실제 누락을 수정한 것으로, 로그인 훅 20개 회귀에서 원문·generation·날짜 fact 보존과 같은 세션 재개를 확인했다. 운영 우편 회수 23개 회귀도 강퇴 대신 GeneralMail 보호를 유지하면서 기존 claim 금지·원문 보존을 확인했다.
 
 77행은 **77개 발생 사건/빈도**가 아니라 여러 leaf 원인을 묶은 코드 분류다. 원표의 A/B/K=49행을 라이브 장애의 49/77 비율로 해석하지 않는다. B는 불변식 위반 관측이며 과거 버그가 원인임을 증명하지 않는다. A/B/C/D/E/K는 결정적 content/형식 문제, T는 원시 코드·단계로 확인한 일시 인프라 문제에만 사용한다. 동일 wrapper 안의 다른 원인을 분리해 `causeCode/domain/item/ruleId`를 보존한다.
 

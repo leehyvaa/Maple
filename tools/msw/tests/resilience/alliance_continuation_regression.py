@@ -18,9 +18,9 @@ class AllianceContinuation(unittest.TestCase):
         self.fixture=base.AllianceDonationRegression();self.fixture.setUp()
         self.h,self.lua=self.fixture.h,self.fixture.lua
         self.h.load_class('EndgameApplicationSupportLogic', {'SupportDonateAlliance', 'ReconcileConfirmedAccountWrite'})
-        self.h.load_class('PlayerSaveCoordinatorComponent', {'QueueBusinessContinuation','ResumeBusinessContinuation','ScheduleWriteRecovery'})
+        self.h.load_class('PlayerSaveCoordinatorComponent', {'QueueBusinessContinuation','BuildPersistenceContext','ScheduleWriteRecovery'})
         self.lua.execute('''
-            for _,name in ipairs({'QueueBusinessContinuation','ResumeBusinessContinuation','ScheduleWriteRecovery'})do
+            for _,name in ipairs({'QueueBusinessContinuation','BuildPersistenceContext','ScheduleWriteRecovery'})do
                 coordinator[name]=_PlayerSaveCoordinatorComponent[name]
             end
             _ResiliencePolicyLogic={IsEnabled=function()return true end}
@@ -32,7 +32,7 @@ class AllianceContinuation(unittest.TestCase):
                 local pending=coordinator._T.pendingBusinessContinuations.ALLIANCE_FINANCIAL
                 assert(pending~=nil,'confirmed debit has no automatic continuation')
                 _UtilLogic.ElapsedSeconds=pending.nextCheckAt
-                coordinator:ResumeBusinessContinuation('ALLIANCE_FINANCIAL')
+                _PersistenceRecoverySupportLogic:ResumeBusinessContinuation(coordinator:BuildPersistenceContext(),'ALLIANCE_FINANCIAL')
             end
         ''')
 
@@ -73,6 +73,19 @@ class AllianceContinuation(unittest.TestCase):
             assert(coordinator._T.pendingBusinessContinuations.ALLIANCE_FINANCIAL.requiresRepair)
         ''')
 
+    def test_next_login_discovers_saved_debit_with_zero_discovery_io(self):
+        self.lua.execute('''
+            shared_mode='ERROR';assert(not donate().ok)
+            fresh_load();shared_mode='OK'
+            local beforeReads,beforeWrites=shared_reads,writes
+            _PersistenceRecoverySupportLogic:DiscoverSavedBusinessContinuations(coordinator:BuildPersistenceContext())
+            assert(shared_reads==beforeReads and writes==beforeWrites)
+            resume_alliance()
+            assert(balances().wallet==90 and balances().receipt=='COMMITTED' and balances().treasury==1010)
+            _PersistenceRecoverySupportLogic:DiscoverSavedBusinessContinuations(coordinator:BuildPersistenceContext())
+            assert(coordinator._T.pendingBusinessContinuations.ALLIANCE_FINANCIAL==nil)
+        ''')
+
 
 class AllianceShopContinuation(unittest.TestCase):
     @classmethod
@@ -83,10 +96,10 @@ class AllianceShopContinuation(unittest.TestCase):
         self.fixture=shop.AllianceShopCommitOutcome();self.fixture.setUp()
         self.h,self.lua=self.fixture.h,self.fixture.lua
         self.h.load_class('EndgameApplicationSupportLogic',{'ReconcileConfirmedAccountWrite'})
-        self.h.load_class('PlayerSaveCoordinatorComponent',{'QueueBusinessContinuation','ResumeBusinessContinuation'})
+        self.h.load_class('PlayerSaveCoordinatorComponent',{'QueueBusinessContinuation','BuildPersistenceContext'})
         self.lua.execute('''
             _ResiliencePolicyLogic={IsEnabled=function()return true end}
-            for _,name in ipairs({'QueueBusinessContinuation','ResumeBusinessContinuation'})do
+            for _,name in ipairs({'QueueBusinessContinuation','BuildPersistenceContext'})do
                 coordinator[name]=_PlayerSaveCoordinatorComponent[name]
             end
             shopAckFailure='OK';shopNotifications=0
@@ -105,7 +118,7 @@ class AllianceShopContinuation(unittest.TestCase):
                 local pending=coordinator._T.pendingBusinessContinuations.ALLIANCE_FINANCIAL
                 assert(pending~=nil,'durable shop grant has no automatic continuation')
                 _UtilLogic.ElapsedSeconds=pending.nextCheckAt
-                coordinator:ResumeBusinessContinuation('ALLIANCE_FINANCIAL')
+                _PersistenceRecoverySupportLogic:ResumeBusinessContinuation(coordinator:BuildPersistenceContext(),'ALLIANCE_FINANCIAL')
             end
         ''')
 

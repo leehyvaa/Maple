@@ -72,29 +72,27 @@ script PersistenceIncidentLogic extends Logic
 		record.bootstrapStage, record.accountKind = "NO_ACCOUNT_COMPONENT", "UNKNOWN"
 		if isvalid(owner) then
 			local enriched = pcall(function()
-				---@type PlayerDBManagerComponent
-				local manager = owner:GetComponent("script.PlayerDBManagerComponent")
-				if manager == nil then return end
-				local state = manager._T or {}
-				record.loadAttempt = manager.LoadAttempt or 0
-				record.loadComplete = manager.LoadComplete == true
-				record.requestReady = manager.RequestReady == true
-				record.preFailure = {LoadComplete=manager.LoadComplete == true, LoadSucceeded=manager.LoadSucceeded == true,
-					RequestReady=manager.RequestReady == true, IsLoading=manager.IsLoading == true,
-					UnsafeSession=manager.UnsafeSession == true, phase=state.bootstrapMigrationStage or "NOT_STARTED"}
-				record.bootstrapStage = state.bootstrapMigrationStage or "NOT_STARTED"
-				record.accountKind = state.bootstrapAccountKind or "UNKNOWN"
-				record.exceptionType = state.bootstrapExceptionType or ""
-				record.exceptionContext = state.bootstrapExceptionContext or ""
-				record.relatedIncidentId = state.persistenceIncidentId or ""
-				local snapshot = state.persistenceFailureSnapshot
-				if type(snapshot) == "table" then
+				local state=_PersistenceResiliencePortLogic:ReadResilienceState(owner)
+				if state.present~=true then return end
+				record.loadAttempt = state.loadAttempt or 0
+				record.loadComplete = state.loadComplete == true
+				record.requestReady = state.requestReady == true
+				record.preFailure = {LoadComplete=state.loadComplete == true, LoadSucceeded=state.loadSucceeded == true,
+					RequestReady=state.requestReady == true, IsLoading=state.isLoading == true,
+					UnsafeSession=state.unsafeSession == true, phase=state.bootstrapStage or "NOT_STARTED"}
+				record.bootstrapStage = state.bootstrapStage or "NOT_STARTED"
+				record.accountKind = state.accountKind or "UNKNOWN"
+				record.exceptionType = state.exceptionType or ""
+				record.exceptionContext = state.exceptionContext or ""
+				record.relatedIncidentId = state.relatedIncidentId or ""
+				local snapshot = state.snapshot
+				if type(snapshot) == "table" and type(snapshot.preFailure)=="table" then
 					-- Preserve facts captured before BlockUnsafeSaves resets readiness; never relabel them as login failure.
 					record.originEventType = snapshot.originEventType
 					record.preFailure = _ResilienceReportLogic:StateShape(snapshot.preFailure)
-					record.postTransition = _ResilienceReportLogic:StateShape({LoadComplete=manager.LoadComplete == true,
-						LoadSucceeded=manager.LoadSucceeded == true, RequestReady=manager.RequestReady == true,
-						IsLoading=manager.IsLoading == true, UnsafeSession=manager.UnsafeSession == true})
+					record.postTransition = _ResilienceReportLogic:StateShape({LoadComplete=state.loadComplete == true,
+						LoadSucceeded=state.loadSucceeded == true, RequestReady=state.requestReady == true,
+						IsLoading=state.isLoading == true, UnsafeSession=state.unsafeSession == true})
 					record.loadComplete = record.preFailure.LoadComplete
 					record.requestReady = record.preFailure.RequestReady
 					for _, key in ipairs({"requestKind", "requestOperation", "ruleLocation", "failureLocation",

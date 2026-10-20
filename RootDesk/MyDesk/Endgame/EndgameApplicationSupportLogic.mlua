@@ -530,10 +530,9 @@ script EndgameApplicationSupportLogic extends Logic
 		-- This path is reached only after an acknowledged personal save; no compensating grant follows unknown shared IO.
 		local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		if save==nil or save.QueueBusinessContinuation==nil or save._T.continuationExecuting then return end
-		local bridge=owner:GetComponent("script.GameRequestBridgeComponent")
+		local identity=_PersistenceResiliencePortLogic:ReadRequestIdentity(owner)
 		save:QueueBusinessContinuation({confirmed={ok=true},reason=reason,incidentId=_UtilLogic:NewGuid(),
-			requestId=bridge~=nil and bridge._T.authorizedRequestId or "",
-			requestOperation=bridge~=nil and bridge._T.activeOperation or ""})
+			requestId=identity.requestId,requestOperation=identity.requestOperation})
 		save:ScheduleWriteRecovery()
 	end
 

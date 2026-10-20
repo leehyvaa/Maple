@@ -4,6 +4,10 @@ script UIScreenCoordinatorLogic extends Logic
 	property boolean StartupPending = true
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- Atomically reset public catalog caches only after the server revision changes.
+		_GameDataRepositoryLogic:RegisterClientResetPort(function() _CatalogRuntimeStateLogic:ResetClient() end)
+		self:InstallResilienceWaitPorts()
+		self:InstallClientAvailabilityPorts()
 		-- Registers navigation handlers before the presentation bus starts routing.
 		local coordinator = self
 		self.ActionHandlers = {}
@@ -21,6 +25,24 @@ script UIScreenCoordinatorLogic extends Logic
 		_UIScreenShellPortsLogic:VerifyComplete(coordinator:CountRouteHandlers())
 		log("DE-UI COORDINATOR_READY dependencyDirection=coordinator-to-screens routes="
 			.. tostring(coordinator:CountRouteHandlers()))
+	end
+	@ExecSpace("ClientOnly")
+	method void InstallResilienceWaitPorts()
+		-- Bind policy and telemetry separately; missing either capability never disables finite UI cleanup.
+		_UIRequestWaitLogic:RegisterPolicyPort({enabled = function()
+			return _ResiliencePolicyLogic:IsClientWaitRecoveryEnabled()
+		end})
+		_UIRequestWaitLogic:RegisterReportPort({send = function(sequence, rows)
+			_ResilienceClientMetricBridgeLogic:ReportWindow(sequence, rows)
+		end})
+	end
+	@ExecSpace("ClientOnly")
+	method void InstallClientAvailabilityPorts()
+		-- Availability feedback belongs to the UI root, not to the lower network transport.
+		_GameRequestBridgeSupportLogic:RegisterClientAvailabilityPort({
+			unavailable=function() _ToastPresenterLogic:ShowLocalized("ui.support.domain_unavailable", nil, "WARNING", "persistence-domain-unavailable") end,
+			observe=function(operation, payloadJson) _AccountAvailabilityPresentationLogic:ObserveResult(operation, payloadJson) end
+		})
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportRegisterScreenActionHandlers(UIScreenCoordinatorLogic coordinator, table handlers)

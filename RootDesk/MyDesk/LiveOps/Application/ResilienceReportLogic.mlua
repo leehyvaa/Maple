@@ -2,6 +2,12 @@
 script ResilienceReportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method void RegisterDiagnosticStatePort(table callbacks)
+		-- The composition root supplies sanitized account facts; transport never depends on account components.
+		self._T.diagnosticStatePort=callbacks
+	end
+
+	@ExecSpace("ServerOnly")
 	method void InitializeMemory()
 		-- This reporter owns only bounded volatile diagnostics, never account state or storage handles.
 		if self._T.events ~= nil then return end
@@ -53,12 +59,10 @@ script ResilienceReportLogic extends Logic
 			SHADOW_WOULD_REJECT=true, SLOW_RESPONSE=true, TERMINAL=true}
 		if type(event) ~= "table" or allowed[event.eventType] ~= true then return nil end
 		local snapshot, context = {}, {}
-		if isvalid(owner) and owner.GetComponent ~= nil then
-			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
-			if manager ~= nil then
-				snapshot = manager._T.persistenceFailureSnapshot or {}
-				context = manager._T.resilienceRequestContext or {}
-			end
+		local statePort=self._T.diagnosticStatePort
+		if isvalid(owner) and statePort~=nil and statePort.read~=nil then
+			local state=statePort.read(owner)
+			snapshot,context=state.snapshot or {},state.context or {}
 		end
 		local result = {eventId=self:Token(event.eventId or _UtilLogic:NewGuid()), eventType=event.eventType,
 			code=self:Token(event.code or "UNKNOWN"), ruleId=self:Token(event.ruleId or "UNCLASSIFIED"),

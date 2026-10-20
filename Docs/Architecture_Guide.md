@@ -1585,6 +1585,8 @@ WarehousePresentationLogic.EquipmentStatLines는 0 수치를 제외하고 공격
 
 ### 출시 저장 보호 경계 (2026-09-20)
 
+`PlayerSaveCoordinatorComponent`는 업무 직렬화와 저장 generation을 유지하며 `BuildPersistenceContext`의 명시적 getter/setter·ACK·업무 호출만 `PersistenceRecoverySupportLogic`과 `PersistenceWritePipelineLogic`에 전달한다. 복구 helper는 원본 Component를 동적 proxy로 받지 않고, 퇴장 저장을 비동기로 이전하지 않는다. `PersistenceResiliencePortLogic`의 보고·수리·후속 업무·대상 RPC 포트는 `PersistenceCompositionLogic`이 설치한다. `LiveOpsJournalStorageLogic.AccountObservationPort`는 보관 삭제 전에 현재 쓰기 barrier를 확인하고, 리그 상자에는 이미 확정된 거래 ID의 복사 DTO만 제공한다. 빈 저장 문자열은 미존재로 바꾸지 않으며 충돌/형식 오류가 확인된 복구는 반복 조회 대신 격리를 유지한다.
+
 `PlayerDBManagerComponent`는 MSW가 생성한 계정 엔티티에서 읽기·완전성 확인·변환·검증을 수행한다. 자체 세션 토큰·소유자 목록·잠금 확보/해제는 없다. `PersistenceSessionOwnershipLogic`는 실행 코드 없는 호환용 빈 타입이다. 같은 컴포넌트의 중복 로드는 IsLoading으로 막는다. 기존 계정의 도메인 누락은 기본값 생성이 아닌 복구 필요 실패다. 불확실한 저장은 현재 엔티티의 gate를 닫으며 퇴장 저장은 `UserLeaveEvent` 호출 경계에서 끝낸다. 서버 수명·재접속은 [MSW 책임 경계](Operations/MSW_Responsibility_Boundary.md)를 따른다. `PersistenceRecoveryLogic`는 릴리스별 최초 마이그레이션 전 원본과 참조 그래프를 별도 키에 보관한다. 보관 실패 시 주 계정 쓰기를 막는다. 계정 묶음 릴리스의 `ReleaseId`는 `account-bundle-20260924`이며 물리 원본 바이트를 그대로 보관한 뒤 논리 도메인으로 확장해 참조 그래프를 검증한다. 이전 릴리스 사본은 덮어쓰지 않는다.
 
 `OperationalFlagLogic`는 공지 Revision과 독립된 저장 문서·알림·30초 재조회로 갱신한다. 오래된/실패한 조회로 신규 업무를 허용하지 않는다. `GameRequestBridgeSupportLogic`의 인증된 변경 요청은 `OperationalRequestApplicationLogic`에서 서버 작업명별 운영 차단을 확인한다. 기존 결제 전달·탐험/시설 정산·시장 우편 복구는 신규 업무와 구분한다. 상세 계약은 `Docs/Operations/Live_Release_Hardening.md`를 따른다.

@@ -8,7 +8,31 @@ script ServerApplicationCompositionLogic extends Logic
 		self:InstallOperatorPlayerDetailLogicPorts()
 		self:InstallPlayerBootstrapLogicPorts()
 		self:InstallPaidRandomPolicyPorts()
+		self:InstallMarketSnapshotPorts()
+		self:InstallResilienceClientMetricPorts()
 		log("DE-ARCH SERVER_APPLICATION_PORTS_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallResilienceClientMetricPorts()
+		-- The authenticated bridge receives only the producer's memory-only counter capability.
+		_ResilienceClientMetricBridgeLogic:RegisterCounterPort({record = function(metric, operation, amount)
+			_ResilienceReportLogic:RecordCounter(metric, operation, amount)
+		end})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallMarketSnapshotPorts()
+		-- A committed fresh market state publishes changed cached badges through one instance-owned observer.
+		_TransferMarketApplicationLogic:RegisterMarketSnapshotPort(function()
+			_NotificationBadgeProjectionLogic:PushMarketSnapshot()
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Dispose only this composition root's market observer; player data is not persisted here.
+		_TransferMarketApplicationLogic:RegisterMarketSnapshotPort(nil)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -40,7 +64,18 @@ script ServerApplicationCompositionLogic extends Logic
 	method void InstallPlayerBootstrapLogicPorts()
 		-- Supply bridge lifecycle capabilities before use and repair players already present.
 		_PlayerBootstrapLogic:RegisterBridgeFoundationPort({
-			Ensure = function(owner) return _PlayerRequestBridgeBootstrapSupportLogic:Ensure(owner) end,
+			Ensure = function(owner)
+				local ready = _PlayerRequestBridgeBootstrapSupportLogic:Ensure(owner)
+				if ready then
+					local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
+					bridge:RegisterResilienceMetricPort({counter=function(metric, operation, amount)
+						_ResilienceReportLogic:RecordCounter(metric, operation, amount)
+					end, response=function(operation, elapsedMs, failed)
+						_ResilienceReportLogic:ObserveResponse(operation, elapsedMs, failed)
+					end})
+				end
+				return ready
+			end,
 			Release = function(owner) _PlayerRequestBridgeBootstrapSupportLogic:Release(owner) end
 		})
 	end

@@ -1,0 +1,469 @@
+@Logic
+script PersistenceRecoverySupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method boolean HoldWriteRecovery(table context, table confirmation, table physical, table keys, table generations, table inlinePreparation, table result)
+		-- Preserve an immutable submitted transaction while its UoW restores request-before memory.
+		local manager = context.owner:GetComponent("script.PlayerDBManagerComponent")
+		if confirmation == nil or confirmation.incidentId == ""
+			or context.closing() or manager == nil or not manager.RequestReady then return false end
+		local payloads = {}
+		for _, key in ipairs(keys) do
+			local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
+			local target = descriptor ~= nil and context.owner:GetComponent(descriptor.componentType) or nil
+			if target == nil or target.RestorePayload == nil or type(target.PayloadJson) ~= "string" or target.PayloadJson == "" then return false end
+			payloads[key] = target.PayloadJson
+		end
+		confirmation.physical, confirmation.generations = physical, generations
+		confirmation.payloads, confirmation.inlinePreparation = payloads, inlinePreparation
+		confirmation.blockedDomains = context.closure(keys)
+		local identity=_PersistenceResiliencePortLogic:ReadRequestIdentity(context.owner)
+		confirmation.requestId,confirmation.requestOperation=identity.requestId,identity.requestOperation
+		confirmation.requestContext = manager._T.resilienceRequestContext
+		if confirmation.requestContext ~= nil then confirmation.requestContext.pendingCommit = true end
+		confirmation.rounds = 0
+		confirmation.nextCheckAt = _UtilLogic.ElapsedSeconds + (result.nextCheckDelay or 10)
+		context.memory.pendingWriteRecoveries = context.memory.pendingWriteRecoveries or {}
+		context.memory.pendingWriteRecoveries[confirmation.incidentId] = confirmation
+		if context.memory.pendingWriteRecovery == nil then context.memory.pendingWriteRecovery = confirmation end
+		manager:HoldUnconfirmedWrite()
+		self:NotifyWriteRecoveryPending(context, confirmation)
+		self:ScheduleWriteRecovery(context)
+		log("[VRF] PERSIST_RECOVERY_PENDING automatic=true reads=" .. tostring(result.reads or 0))
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void NotifyWriteRecoveryPending(table context, table recovery)
+		-- Display one non-blocking notice; the server owns reconciliation without a retry button.
+		local pending = recovery or context.memory.pendingWriteRecovery
+		if pending == nil or not isvalid(context.owner) or context.owner.PlayerComponent == nil then return end
+		local settlementId = ""
+		pcall(function()
+			local league = _HttpService:JSONDecode(pending.payloads.League or "")
+			settlementId = league.pendingSettlement.settlementId or ""
+		end)
+		pcall(function() _PersistenceResiliencePortLogic:NotifyRecovery(context.owner,"PENDING",
+			{incidentId=pending.incidentId,settlementId=settlementId}) end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ScheduleWriteRecovery(table context)
+		-- One instance-local timer services disjoint pending writes; total rounds have no expiry.
+		local pending = context.memory.pendingWriteRecovery
+		local repairProbe = context.memory.scopedRepairProbe
+		if pending == nil and repairProbe ~= nil then pending = repairProbe end
+		if pending ~= nil and pending.requiresRepair then pending = nil end
+		for _, candidate in pairs(context.memory.pendingWriteRecoveries or {}) do
+			if not candidate.requiresRepair and (pending == nil or candidate.nextCheckAt < pending.nextCheckAt) then pending = candidate end
+		end
+		if _ResiliencePolicyLogic ~= nil and _ResiliencePolicyLogic:IsEnabled("RESILIENCE_ROLLFORWARD_ENABLED") then
+			for _, candidate in pairs(context.memory.pendingBusinessContinuations or {}) do
+				if not candidate.requiresRepair and (pending == nil or candidate.nextCheckAt < pending.nextCheckAt) then pending = candidate end
+			end
+		end
+		if pending == nil or context.closing() or context.timerId() > 0 then return end
+		if _ResiliencePolicyLogic == nil or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_RECHECK_ENABLED") then return end
+		local delay = math.max(10, pending.nextCheckAt - _UtilLogic.ElapsedSeconds)
+		local scheduled, timerId = pcall(function() return _TimerService:SetTimerOnce(function()
+			if not context.alive() or context.closing() then return end
+			context.setTimerId(0)
+			if _ResiliencePolicyLogic == nil or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_RECHECK_ENABLED") then return end
+			pending.rounds = (pending.rounds or 0) + 1
+			if pending.kind == "REPAIR_PROBE" then self:TryScopedRepair(context)
+			elseif pending.family ~= nil then self:ResumeBusinessContinuation(context, pending.family)
+			else self:ResumeWriteRecovery(context, pending.incidentId) end
+			self:ScheduleWriteRecovery(context)
+		end, delay) end)
+		context.setTimerId(scheduled and type(timerId) == "number" and timerId or 0)
+		if context.timerId() == 0 then log_warning("DE-PERSIST RECOVERY_TIMER_UNAVAILABLE") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DiscoverSavedBusinessContinuations(table context)
+		-- A fresh login resumes existing confirmed financial receipts without querying storage on normal accounts.
+		if context.memory.savedBusinessDiscovered or context.operationBusy() or context.writeBusy() then return end
+		local state=_PersistenceHooksLogic:SaveCoordinatorState(context.owner)
+		if not state.requestReady or not context.canWrite({"Resources"}) then return end
+		if context.generations.Resources==nil or context.generations.Resources~=context.savedGenerations.Resources then return end
+		local resources=context.owner:GetComponent("script.PlayerResourceComponent")
+		local data=resources~=nil and resources:GetData() or nil
+		if data==nil then return end
+		context.memory.savedBusinessDiscovered=true
+		for id,entry in pairs(data.financialOps or {}) do
+			if type(id)=="string" and type(entry)=="table" then
+				local donation=string.sub(id,1,#"alliance-donate:")=="alliance-donate:" and entry.status=="DEBITED"
+				local shop=string.sub(id,1,#"alliance-shop:")=="alliance-shop:" and entry.status=="GRANTED" and entry.marketAckPending~=false
+				if donation or shop then
+					self:QueueBusinessContinuation(context, {confirmed={ok=true},reason=donation and "ALLIANCE_DONATION_COMMIT" or "ALLIANCE_SHOP_ACK",
+						incidentId=_UtilLogic:NewGuid()})
+					return
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ScheduleScopedRepair(table context)
+		-- Poll only in-memory policy/revision; actual planning and storage run from the background timer.
+		if context.memory.pendingWriteRecovery ~= nil or context.operationBusy() or context.writeBusy() then return end
+		local manager = context.owner:GetComponent("script.PlayerDBManagerComponent")
+		if manager == nil or not manager.RequestReady or _ResiliencePolicyLogic == nil then return end
+		if not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED") then return end
+		local audio = _ResiliencePolicyLogic:IsEnabled("RESILIENCE_REPAIR_AUDIO_V1_ENABLED")
+		local display = _ResiliencePolicyLogic:IsEnabled("RESILIENCE_REPAIR_DISPLAY_V1_ENABLED")
+		local legacy = _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LEGACY_TERMINAL_MIGRATION_ENABLED")
+		local signature = tostring(audio) .. ":" .. tostring(display) .. ":" .. tostring(legacy)
+		local eligible = false
+		for _,key in ipairs({"Resources","ActiveRun","PendingJobs"}) do
+			local reason=(manager._T.loadIsolatedDomains or {})[key]
+			if reason~=nil and ((key=="Resources" and (audio or display)) or (key~="Resources" and legacy)) then
+				local target=context.owner:GetComponent(_PersistenceDomainRegistryLogic:GetDescriptor(key).componentType)
+				if target~=nil then
+					eligible=true
+					signature=signature .. ":" .. key .. ":" .. tostring(reason) .. ":" .. tostring(target._T.loadIsolationRevision or 0)
+				end
+			end
+		end
+		if not eligible then context.memory.scopedRepairAttempt = nil; context.memory.scopedRepairProbe=nil; return end
+		if context.memory.scopedRepairAttempt == signature then return end
+		if context.memory.scopedRepairProbe~=nil and context.memory.scopedRepairProbe.signature==signature then return end
+		context.memory.scopedRepairProbe = { kind="REPAIR_PROBE", signature=signature,
+			nextCheckAt=_UtilLogic.ElapsedSeconds+10, rounds=0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TryScopedRepair(table context)
+		-- A deterministic validation failure is evaluated once per isolation/policy revision, without retry I/O.
+		local probe = context.memory.scopedRepairProbe
+		if probe == nil then return end
+		if context.operationBusy() or context.writeBusy() or context.memory.pendingWriteRecovery ~= nil then
+			probe.nextCheckAt=_UtilLogic.ElapsedSeconds+10; return
+		end
+		context.memory.scopedRepairProbe = nil
+		local planned, built = pcall(function() return _PersistenceResiliencePortLogic:BuildScopedRepair(context.owner) end)
+		context.memory.scopedRepairAttempt = probe.signature
+		if planned and type(built)=="table" and not built.ok and type(built.retryAfterSeconds)=="number" then
+			-- Only an explicitly classified transient reference read is retried; invalid stored data is evaluated once.
+			probe.nextCheckAt=_UtilLogic.ElapsedSeconds+math.max(10,built.retryAfterSeconds)
+			context.memory.scopedRepairProbe=probe
+			return
+		end
+		if not planned or type(built) ~= "table" or not built.ok then return end
+		local submitted=self:SubmitScopedRepair(context, built.plan)
+		if not submitted.ok and submitted.code=="REPAIR_BUSY" then
+			-- A reference read may yield while an independent request starts; contention is not bad data.
+			probe.nextCheckAt=_UtilLogic.ElapsedSeconds+10
+			context.memory.scopedRepairProbe=probe
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SubmitScopedRepair(table context, table plan)
+		-- Submit a validated representation/settings replacement and exact originals in one transaction.
+		local owner = context.owner
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		if context.closing() or context.operationBusy() or context.writeBusy() or manager == nil
+			or not manager.RequestReady or context.memory.pendingWriteRecovery ~= nil
+			or next(context.memory.pendingWriteRecoveries or {}) ~= nil then return {ok=false,code="REPAIR_BUSY"} end
+		if not _PersistenceResiliencePortLogic:ValidateScopedRepair(owner,plan,true) then return {ok=false,code="REPAIR_PLAN_INVALID"} end
+		local frozen = _MasterDataValueLogic:CopyValue(plan)
+		if not _PersistenceResiliencePortLogic:ValidateScopedRepair(owner,frozen,true) then return {ok=false,code="REPAIR_PLAN_INVALID"} end
+		local pending = {kind="SCOPED_REPAIR",plan=frozen,values=frozen.physical.values,before=frozen.before,
+			absentBefore=frozen.absentBefore,reason=frozen.operation or "PRESENTATION_SETTINGS_REPAIR",incidentId=_UtilLogic:NewGuid(),
+			code=-1,nativeCompleted=false,rounds=0,nextCheckAt=_UtilLogic.ElapsedSeconds+10,
+			blockedDomains=context.closure(frozen.domainKeys or {frozen.domainKey})}
+		-- Register before the native yield so an exception after durable ACK cannot lose the repair descriptor.
+		context.memory.pendingWriteRecoveries = context.memory.pendingWriteRecoveries or {}
+		context.memory.pendingWriteRecoveries[pending.incidentId] = pending
+		context.memory.pendingWriteRecovery = pending
+		manager:HoldUnconfirmedWrite()
+		context.setWriteBusy(true)
+		local ran, ack = pcall(function() return self:WriteScopedRepair(context, pending) end)
+		if not context.alive() then return {ok=false,code="REPAIR_OWNER_LEFT"} end
+		pending.nativeCompleted = ran and type(ack)=="table"
+		pending.code = pending.nativeCompleted and ack.code or -1
+		pending.writeRejected = pending.code==1000005 and ack.keys~=nil and #ack.keys==0
+		if pending.nativeCompleted and pending.code==0 and _PersistenceWriteRecoveryLogic:CompleteAck(frozen.physical.keys,ack.keys) then
+			pending.confirmed={ok=true,keys=frozen.physical.keys,resolution="ACKNOWLEDGED",reads=0,retries=0}
+		elseif pending.code==1000003 or pending.code==1000002 then pending.requiresRepair=true end
+		context.setWriteBusy(false)
+		if context.closing() then return {ok=false,code="REPAIR_CLOSING"} end
+		if pending.confirmed ~= nil then self:FinalizeScopedRepair(context, pending)
+		else
+			if pending.code==1000005 then pending.nextCheckAt=_UtilLogic.ElapsedSeconds+60 end
+			pcall(function() _ResilienceReportLogic:Record(owner,{eventType="WRITE_UNCERTAIN",code="REPAIR_COMMIT_UNCERTAIN",
+				ruleId="PERSIST.REPAIR.RESULT_UNKNOWN",nativeWriteCode=pending.code,incidentId=pending.incidentId,
+				requestKind="BACKGROUND_REPAIR",requestOperation=pending.reason,userVisible="FEATURE_UNAVAILABLE"}) end)
+		end
+		self:ScheduleWriteRecovery(context)
+		return {ok=context.memory.pendingWriteRecoveries[pending.incidentId]==nil,code=pending.confirmed~=nil and "CONFIRMED" or "REPAIR_PENDING"}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table WriteScopedRepair(table context, table pending)
+		-- The shared journal writer submits the same frozen strings and observes actual Transact credit usage.
+		return _LiveOpsJournalStorageLogic:Write(context.owner,pending.values,nil,pending.reason)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FinalizeScopedRepair(table context, table pending)
+		-- A proven durable repair is installed even after a switch is disabled; no unrelated state is restored.
+		if pending.confirmed == nil or pending.confirmed.ok ~= true then return false end
+		local ran, applied = pcall(function() return _PersistenceResiliencePortLogic:ApplyScopedRepair(context.owner,pending.plan) end)
+		if not ran or type(applied) ~= "table" or not applied.ok then
+			pending.applyFailures=(pending.applyFailures or 0)+1
+			pending.requiresRepair=(ran and type(applied)=="table") or pending.applyFailures>=3
+			pending.nextCheckAt=_UtilLogic.ElapsedSeconds+30
+			pcall(function() _ResilienceReportLogic:Record(context.owner,{eventType="DOMAIN_ISOLATED",code="REPAIR_APPLY_FAILED",
+				ruleId="PERSIST.REPAIR.APPLY",incidentId=pending.incidentId,requestKind="BACKGROUND_REPAIR",
+				requestOperation=pending.reason,userVisible="FEATURE_UNAVAILABLE"}) end)
+			return false
+		end
+		context.memory.pendingWriteRecoveries[pending.incidentId]=nil
+		if context.memory.pendingWriteRecovery==pending then context.memory.pendingWriteRecovery=nil end
+		local manager=context.owner:GetComponent("script.PlayerDBManagerComponent")
+		if manager ~= nil and next(context.memory.pendingWriteRecoveries)==nil then manager:ResumeConfirmedWriteRecovery() end
+		pcall(function()
+			_PersistenceResiliencePortLogic:NotifyRecovery(context.owner,"PROFILE",{})
+		end)
+		pcall(function() _ResilienceReportLogic:Record(context.owner,{eventType="ISOLATION_RELEASED",code="REPAIR_CONFIRMED",
+			ruleId="PERSIST.REPAIR.CONFIRMED",incidentId=pending.incidentId,requestKind="BACKGROUND_REPAIR",
+			requestOperation=pending.reason,userVisible="NONE"}) end)
+		log("[VRF] PERSIST_SCOPED_REPAIR_DONE operation=" .. pending.reason .. " originalPreserved=true")
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResumeScopedRepair(table context, table pending)
+		-- Confirm or safely replay one frozen repair per background round, without admitting economic writes.
+		if pending.confirmed~=nil then self:FinalizeScopedRepair(context, pending); return end
+		if not _PersistenceResiliencePortLogic:ValidateScopedRepair(context.owner,pending.plan,false) then pending.requiresRepair=true; return end
+		context.setWriteBusy(true)
+		local ran,result=pcall(function() return _PersistenceRecoveryStepLogic:Resolve({values=pending.values,
+			before=pending.before,absentBefore=pending.absentBefore,code=pending.code,nativeCompleted=pending.nativeCompleted,
+			writeRejected=pending.writeRejected,allowReplay=_ResiliencePolicyLogic:IsEnabled("RESILIENCE_ROLLFORWARD_ENABLED")}, {
+			alive=function() return context.alive() and not context.closing() and context.memory.pendingWriteRecoveries[pending.incidentId]==pending end,
+			read=function(keys) return _LiveOpsJournalStorageLogic:ReadRecoveryValues(context.owner,keys) end,
+			write=function(values) return self:WriteScopedRepair(context, pending) end}) end)
+		if not context.alive() then return end
+		context.setWriteBusy(false)
+		if context.closing() then return end
+		if not ran or type(result)~="table" then result={ok=false,resolution="RECOVERY_EXCEPTION"} end
+		pending.code=result.writeCode or pending.code
+		if (result.retries or 0)>0 then pending.nativeCompleted=result.writeCode~=-1 end
+		if result.writeRejected~=nil then pending.writeRejected=result.writeRejected end
+		if result.ok then pending.confirmed=result; self:FinalizeScopedRepair(context, pending); return end
+		if result.resolution=="CONFLICT" or result.resolution=="READ_INVALID" or result.resolution=="DESCRIPTOR_INVALID" then pending.requiresRepair=true end
+		local delay=(pending.rounds or 0)<=1 and 30 or ((pending.rounds or 0)==2 and 60 or 300)
+		pending.nextCheckAt=_UtilLogic.ElapsedSeconds+math.max(delay,result.nextCheckDelay or 10)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResumeWriteRecovery(table context, string incidentId)
+		-- One bounded server-owned round. Unrelated domains remain playable between rounds.
+		local pending = (context.memory.pendingWriteRecoveries or {})[incidentId] or context.memory.pendingWriteRecovery
+		if pending == nil or pending.incidentId ~= incidentId or context.closing() or pending.requiresRepair then return end
+		if context.operationBusy() or context.writeBusy() or _UtilLogic.ElapsedSeconds < pending.nextCheckAt then
+			pending.nextCheckAt = _UtilLogic.ElapsedSeconds + 10; return
+		end
+		local owner = context.owner
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		if manager == nil or manager._T.writeRecoveryHeld ~= true then return end
+		if pending.kind == "SCOPED_REPAIR" then self:ResumeScopedRepair(context, pending); return end
+		for key, _ in pairs(pending.payloads) do
+			if context.generations[key] ~= pending.generations[key] then
+				log_warning("DE-PERSIST RECOVERY_GENERATION_CHANGED")
+				pending.requiresRepair = true
+				pcall(function() _ResilienceReportLogic:Record(owner, { eventType = "DOMAIN_ISOLATED",
+					code = "RECOVERY_GENERATION_CHANGED", ruleId = "PERSIST.RECOVERY.GENERATION", incidentId = incidentId,
+					requestOperation = pending.reason, userVisible = "FEATURE_UNAVAILABLE" }) end)
+				self:NotifyWriteRecoveryPending(context, pending)
+				return
+			end
+		end
+		context.setWriteBusy(true)
+		local alive = function()
+			return context.alive() and isvalid(owner) and isvalid(manager) and not context.closing()
+				and ((context.memory.pendingWriteRecoveries or {})[incidentId] == pending or context.memory.pendingWriteRecovery == pending)
+				and manager._T.writeRecoveryHeld == true
+		end
+		local completed, result = pcall(function() return self:ResolveRecoveryRound(context,pending,{alive=alive}) end)
+		if not alive() then if context.alive() then context.setWriteBusy(false) end; return end
+		if not completed then result = { ok = false, resolution = "RECOVERY_EXCEPTION", nextCheckDelay = 10 } end
+		if result.resolution == "CONFLICT" or result.resolution == "DESCRIPTOR_INVALID" or result.resolution == "READ_INVALID" then
+			pending.requiresRepair = true
+			pcall(function() _ResilienceReportLogic:Record(owner, { eventType = "DOMAIN_ISOLATED",
+				code = result.resolution, ruleId = "PERSIST.RECOVERY.INVALID_STATE", incidentId = incidentId,
+				requestOperation = pending.reason, userVisible = "FEATURE_UNAVAILABLE" }) end)
+		end
+		pending.code = result.writeCode or pending.code
+		if (result.retries or 0) > 0 then pending.nativeCompleted = result.writeCode ~= -1 end
+		if result.writeRejected ~= nil then pending.writeRejected = result.writeRejected == true end
+		log("[VRF] PERSIST_RECOVERY_AUTO_ROUND round=" .. tostring(pending.rounds or 0)
+			.. " resolution=" .. tostring(result.resolution) .. " reads=" .. tostring(result.reads or 0))
+		local finalized = false
+		if result.ok then pending.confirmed = result end
+		if result.ok and _ResiliencePolicyLogic ~= nil and _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED") then
+			finalized = pcall(function() self:ApplyConfirmedWrite(context,pending,result) end)
+		end
+		context.setWriteBusy(false)
+		if finalized then
+			self:CompleteConfirmedRecovery(context,pending,result)
+		else
+			local round = pending.rounds or 1
+			local delay = round <= 1 and 30 or (round == 2 and 60 or 300)
+			pending.nextCheckAt = _UtilLogic.ElapsedSeconds + math.max(result.nextCheckDelay or 10, delay)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void QueueBusinessContinuation(table context, table write)
+		-- Shared effects resume from the proven account outbox/receipts; normal successful writes add no work.
+		if write == nil or write.confirmed == nil or write.confirmed.ok ~= true then return end
+		local family, keys = nil, nil
+		if string.sub(write.reason or "", 1, 11) == "MARKET_BID_" then family, keys = "MARKET_BIDS", { "Resources" }
+		elseif string.sub(write.reason or "", 1, 14) == "MARKET_RELEASE" then family, keys = "MARKET_RELEASES", { "PendingJobs" }
+		elseif write.reason == "MARKET_ENTITLEMENTS" or write.reason == "MARKET_REFUND_ACK" then
+			family, keys = "MARKET_ENTITLEMENTS", { "Resources", "Characters" }
+		elseif string.sub(write.reason or "",1,#"ALLIANCE_DONATION_")=="ALLIANCE_DONATION_"
+			or string.sub(write.reason or "",1,#"ALLIANCE_SHOP_")=="ALLIANCE_SHOP_" then
+			family, keys = "ALLIANCE_FINANCIAL", { "Resources" }
+		end
+		if family == nil then return end
+		context.memory.pendingBusinessContinuations = context.memory.pendingBusinessContinuations or {}
+		local pending=context.memory.pendingBusinessContinuations[family]
+		if pending==nil then
+			pending={family=family,keys=keys,reason=write.reason,incidentId=write.incidentId,
+				nextCheckAt=_UtilLogic.ElapsedSeconds+10,rounds=0,requests={}}
+			context.memory.pendingBusinessContinuations[family]=pending
+		else
+			pending.nextCheckAt=math.min(pending.nextCheckAt,_UtilLogic.ElapsedSeconds+10)
+		end
+		if (write.requestId or "")~="" then
+			pending.requests=pending.requests or {}
+			pending.requests[write.requestId]={operation=write.requestOperation or "",storageOperation=write.reason}
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResumeBusinessContinuation(table context, string family)
+		-- A single bounded scheduling round serializes the existing idempotent shared continuation.
+		local pending = (context.memory.pendingBusinessContinuations or {})[family]
+		if pending == nil or pending.requiresRepair or context.closing() then return end
+		pending.nextCheckAt = _UtilLogic.ElapsedSeconds + 300
+		if context.operationBusy() or context.writeBusy() or not context.canWrite(pending.keys) then return end
+		if _ResiliencePolicyLogic == nil or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_ROLLFORWARD_ENABLED") then return end
+		context.memory.continuationExecuting = true
+		local ran, result = pcall(function()
+			return context.runOperation(pending.reason, false, function()
+				return _PersistenceResiliencePortLogic:RunBusinessContinuation(context.owner,family)
+			end)
+		end)
+		context.memory.continuationExecuting = nil
+		if ran and type(result) == "table" and result.ok then
+			context.memory.pendingBusinessContinuations[family] = nil
+			pcall(function()
+				for requestId,request in pairs(pending.requests or {}) do
+					_PersistenceResiliencePortLogic:NotifyRecovery(context.owner,"BUSINESS",{requestId=requestId,
+						requestOperation=request.operation,reason=request.storageOperation,family=family})
+				end
+			end)
+			log("[VRF] PERSIST_SHARED_CONTINUATION_DONE family=" .. family)
+		else
+			local code = ran and type(result) == "table" and result.code or "CONTINUATION_EXCEPTION"
+			if code == "OPERATION_FINGERPRINT_CONFLICT" or code == "MARKET_STORAGE_CAPACITY"
+				or code == "MARKET_CATALOG_INVALID" or code == "MARKET_STORAGE_INVALID"
+				or code=="ALLIANCE_SCHEMA_UNSUPPORTED" or code=="ALLIANCE_PAYLOAD_INVALID" then pending.requiresRepair = true end
+			pcall(function() _ResilienceReportLogic:Record(context.owner, { eventType = "WRITE_UNCERTAIN",
+				code = code, ruleId = "PERSIST.SHARED.CONTINUATION_PENDING", incidentId = pending.incidentId,
+				requestKind = "BACKGROUND_RECOVERY", requestOperation = pending.reason, userVisible = "FEATURE_UNAVAILABLE" }) end)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveRecoveryRound(table context, table pending, table ports)
+		-- Recheck the frozen write once using only its recorded native submission facts.
+		local owner=context.owner
+		if pending.confirmed ~= nil then return pending.confirmed end
+		return _PersistenceRecoveryStepLogic:Resolve({ code = pending.code, reason = pending.reason,
+			values = pending.values, before = pending.before, journalKey = pending.journal ~= nil and pending.journal.key or "",
+			absentBefore = pending.absentBefore, nativeCompleted = pending.nativeCompleted,
+			writeRejected = pending.writeRejected, allowReplay = _ResiliencePolicyLogic ~= nil
+				and _ResiliencePolicyLogic:IsEnabled("RESILIENCE_ROLLFORWARD_ENABLED") }, {
+			alive = ports.alive, now = function() return _UtilLogic.ElapsedSeconds end,
+			read = function(keys) return _LiveOpsJournalStorageLogic:ReadRecoveryValues(owner, keys) end,
+			write = function(values)
+				if pending.storageMode == "BATCH" then
+						return _LiveOpsJournalStorageLogic:WriteBatch(owner, values, pending.journal, pending.reason)
+				end
+				return _LiveOpsJournalStorageLogic:Write(owner, values, pending.journal, pending.reason)
+			end })
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyConfirmedWrite(table context, table pending, table result)
+		-- Install only the proven participant generations; independent changes stay untouched.
+		local owner,incidentId=context.owner,pending.incidentId
+		local manager=owner:GetComponent("script.PlayerDBManagerComponent")
+		-- A foreign mutation or replaced participant cannot be silently overwritten on resume.
+		for key, raw in pairs(pending.payloads) do
+			assert(context.generations[key] == pending.generations[key], "RECOVERY_GENERATION_CHANGED")
+			local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
+			local target = descriptor ~= nil and owner:GetComponent(descriptor.componentType) or nil
+			assert(target ~= nil and target.RestorePayload ~= nil, "RECOVERY_PARTICIPANT_MISSING")
+		end
+		if result.ok then
+			for key, raw in pairs(pending.payloads) do
+				owner:GetComponent(_PersistenceDomainRegistryLogic:GetDescriptor(key).componentType):RestorePayload(raw)
+			end
+			local logical = _PersistenceAccountLayoutLogic:Acknowledge(context.memory.accountLayout, pending.physical, result.keys)
+			context.acknowledge(logical, pending.generations)
+			context.confirmExploration(pending.inlinePreparation, logical, pending.generations)
+			-- Preserve independent domains whose saves completed while this claim was pending.
+			for path, amount in pairs(pending.journal ~= nil and pending.journal.balances or {}) do
+				if pending.payloads[string.match(path, "^([^.]+)")] ~= nil then context.memory.liveOpsBalances[path] = amount end
+			end
+		end
+		-- Other disjoint pending writes retain their own barrier and frozen payload.
+		local remaining = false
+		for id, _ in pairs(context.memory.pendingWriteRecoveries or {}) do if id ~= incidentId then remaining = true end end
+		if not remaining then manager:ResumeConfirmedWriteRecovery() end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CompleteConfirmedRecovery(table context, table pending, table result)
+		-- Release this descriptor and publish completion evidence once, after participant installation.
+		local owner,incidentId=context.owner,pending.incidentId
+		local manager=owner:GetComponent("script.PlayerDBManagerComponent")
+		if context.timerId() > 0 then _TimerService:ClearTimer(context.timerId()); context.setTimerId(0) end
+		if context.memory.pendingWriteRecoveries ~= nil then context.memory.pendingWriteRecoveries[incidentId] = nil end
+		if context.memory.pendingWriteRecovery == pending then
+			context.memory.pendingWriteRecovery = nil
+			for _, candidate in pairs(context.memory.pendingWriteRecoveries or {}) do context.memory.pendingWriteRecovery = candidate; break end
+		end
+		self:QueueBusinessContinuation(context, pending)
+		if manager._T.persistenceIncidentId == incidentId then manager._T.persistenceIncidentId = nil end
+		if result.ok then pcall(function() _PersistenceHooksLogic:NoteAccountChanged(owner) end) end
+		pcall(function() _PersistenceIncidentLogic:Notify(owner, incidentId, "DONE") end)
+		pcall(function()
+			local requestContext = pending.requestContext
+			if requestContext ~= nil and requestContext.pendingReported and not requestContext.completionReported then
+				requestContext.completionReported = true
+				_ResilienceReportLogic:ObserveResponse(requestContext.responseOperation or requestContext.requestOperation,
+					requestContext.responseElapsedMs or 0, false)
+			end
+		end)
+		pcall(function()
+			_PersistenceResiliencePortLogic:NotifyRecovery(owner,"WRITE",pending)
+		end)
+		pcall(function() _PersistenceIncidentLogic:Record(owner, incidentId, pending.reason, pending.code,
+			"WRITE", "RECOVERED", result) end)
+		pcall(function() _ResilienceReportLogic:Record(owner, { eventType = (result.retries or 0) > 0 and "WRITE_ROLLFORWARD" or "ISOLATION_RELEASED",
+			incidentId = incidentId, code = result.resolution, ruleId = "PERSIST.WRITE.RECONCILED",
+			requestKind = "BACKGROUND_RECOVERY", requestOperation = pending.reason, userVisible = "NONE" }) end)
+		log("[VRF] PERSIST_RECOVERY_RESUMED committed=" .. tostring(result.ok) .. " ready=" .. tostring(manager.RequestReady))
+		if context.memory.pendingWriteRecovery == nil then manager._T.persistenceFailureSnapshot = nil end
+	end
+
+end

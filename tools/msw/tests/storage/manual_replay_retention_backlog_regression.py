@@ -139,7 +139,7 @@ class _ManualReplayRetentionBacklogBase(unittest.TestCase):
             "IncludeBufferedExploration", "GetDirtyKeys", "ConfirmExplorationPreparation",
             "GetAtomicOwnerWriteWitness", "CollectWritePayloads", "PrepareResourcesForPersistence", "WriteAtomicKeysAndWait"})
         selections["PlayerDBManagerComponent"] = {
-            "MarkDomainsDirty", "SaveDomainsAtomicAndWait", "BlockUnsafeSaves"}
+            "MarkDomainsDirty", "SaveDomainsAtomicAndWait", "BlockUnsafeSaves", "CapturePersistenceFailure"}
         selections["LiveOpsJournalStorageLogic"] = {"Balances", "Prepare", "Write"}
         selections["OperatorOperationReceiptLogic"] = {"Normalize"}
         cls.actual = {}

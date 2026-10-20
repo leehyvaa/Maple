@@ -98,30 +98,30 @@ class IncidentTests(unittest.TestCase):
     def test_reset_may_resume_same_job_after_failed_backup(self):
         self.check("overlay:SetClaim('RESET','r','reset',150);overlay:Release('RESET','r');overlay:SetClaim('RESET','r','retry',150);assert(overlay.Blocker.Enable and overlay.Message.Text=='retry')")
 
-    def test_disconnect_is_delayed_once_and_bootstrap_cannot_reopen(self):
+    def test_essential_read_disconnect_is_delayed_once_and_bootstrap_cannot_reopen(self):
         self.check('''
-            manager:HandleTerminalLoadFailure('ATOMIC_COMMIT_UNCERTAIN')
+            manager:HandleTerminalLoadFailure('BATCH_GET_1000006_EXHAUSTED')
             assert(kicks==0 and manager.TerminalNoticeTimerId>0 and overlay.Blocker.Enable)
             local id=manager.TerminalNoticeTimerId;assert(timers[id].delay==5)
-            local total=#timers;manager:HandleTerminalLoadFailure('OTHER');assert(#timers==total)
+            local total=#timers;manager:HandleTerminalLoadFailure('BATCH_GET_1000006_EXHAUSTED');assert(#timers==total)
             manager:LoadAndBootstrap();assert(not manager.RequestReady)
             timers[id].fn();assert(kicks==1)
         ''')
 
     def test_destroyed_entity_prevents_late_kick(self):
-        self.check("manager:HandleTerminalLoadFailure('CORRUPT');local id=manager.TerminalNoticeTimerId;owner.destroyed=true;timers[id].fn();assert(kicks==0)")
+        self.check("manager:HandleTerminalLoadFailure('BATCH_GET_1000006_EXHAUSTED');local id=manager.TerminalNoticeTimerId;owner.destroyed=true;timers[id].fn();assert(kicks==0)")
 
     def test_early_ui_failure_cannot_skip_report_or_terminal_disconnect(self):
         self.check('''
             local notify=incident.Notify
             incident.Notify=function()error('UI not initialized')end
-            manager:HandleTerminalLoadFailure('BOOTSTRAP_PAYLOAD_INCOMPLETE')
+            manager:HandleTerminalLoadFailure('BATCH_GET_1000006_EXHAUSTED')
             incident.Notify=notify
             assert(#incident.Pending==1 and incident.Pending[1].urgent)
             assert(timers[incident.TimerId].delay==.01)
             assert(timers[manager.TerminalNoticeTimerId].delay==5)
             timers[incident.TimerId].fn()
-            assert(#sent==1 and sent[1].incidents[1].resolution=='BOOTSTRAP_PAYLOAD_INCOMPLETE')
+            assert(#sent==1 and sent[1].incidents[1].resolution=='BATCH_GET_1000006_EXHAUSTED')
             timers[manager.TerminalNoticeTimerId].fn();assert(kicks==1)
         ''')
 
@@ -224,7 +224,7 @@ class IncidentTests(unittest.TestCase):
     def test_discord_queue_exception_cannot_skip_report_or_kick(self):
         self.check('''
             _SupportDiscordStorageLogic.QueueIncident=function()error('notification unavailable')end
-            manager:HandleTerminalLoadFailure('BOOTSTRAP_EXCEPTION')
+            manager:HandleTerminalLoadFailure('BATCH_GET_1000006_EXHAUSTED')
             assert(#incident.Pending==1 and manager.TerminalNoticeTimerId>0)
             timers[incident.TimerId].fn();assert(#sent==1)
             timers[manager.TerminalNoticeTimerId].fn();assert(kicks==1)
@@ -289,7 +289,7 @@ class IncidentTests(unittest.TestCase):
         ''')
 
     def test_unavailable_timer_keeps_fail_closed_disconnect(self):
-        self.check("_TimerService.SetTimerOnce=function()return 0 end;manager:HandleTerminalLoadFailure('CORRUPT');assert(kicks==1 and not manager.RequestReady)")
+        self.check("_TimerService.SetTimerOnce=function()return 0 end;manager:HandleTerminalLoadFailure('BATCH_GET_1000006_EXHAUSTED');assert(kicks==1 and not manager.RequestReady)")
 
     def test_collector_first_avoids_failed_game_datastore(self):
         self.check("incident:Record(owner,'case','TUTORIAL_PROGRESS',1000001,'WRITE','UNRESOLVED',{});incident:Flush();assert(#sent==1 and #saved==0 and #incident.Pending==0)")

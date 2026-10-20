@@ -10,17 +10,24 @@ script PersistenceRecoveryStepLogic extends Logic
 		if same then return "COMMITTED" end
 		local journalKey = request.journalKey or ""
 		if journalKey ~= "" and actual[journalKey] ~= nil then return "CONFLICT" end
-		for key, _ in pairs(request.values) do
+		local unchanged = true
+		for key, expected in pairs(request.values) do
 			if key ~= journalKey then
 				local before = (request.before or {})[key]
 				if type(before) == "string" then
-					if actual[key] ~= before then return "UNKNOWN" end
+					if actual[key] ~= before then
+						if actual[key] ~= expected then return "CONFLICT" end
+						unchanged = false
+					end
 				elseif (request.absentBefore or {})[key] == true then
-					if actual[key] ~= nil then return "CONFLICT" end
-				else return "UNKNOWN" end
+					if actual[key] ~= nil then
+						if actual[key] ~= expected then return "CONFLICT" end
+						unchanged = false
+					end
+				else unchanged = false end
 			end
 		end
-		return "UNCHANGED"
+		return unchanged and "UNCHANGED" or "UNKNOWN"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -48,7 +55,7 @@ script PersistenceRecoveryStepLogic extends Logic
 		if not readOk or type(snapshot) ~= "table" then result.resolution = "READ_EXCEPTION"; return result end
 		result.readCode = snapshot.code
 		if snapshot.code ~= 0 then
-			result.resolution = "READ_FAILED"
+			result.resolution = (snapshot.code==1000002 or snapshot.code==1000003) and "READ_INVALID" or "READ_FAILED"
 			if snapshot.code == 1000005 then result.nextCheckDelay = 60 end
 			return result
 		end

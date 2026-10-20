@@ -47,6 +47,7 @@ class LeagueAckPersistenceRegression(unittest.TestCase):
                 pendingMatch={active=false,legacyReceipt='entry-original'},unknown={keep='legacy-value'},
                 pendingSettlement={active=true,settlementId='after-chest',rewardChest={schemaVersion=1,grantOperationId='chest-original',pickedSlot=2,slots={{itemId='gold',amount=300},{itemId='gold',amount=1000},{itemId='gold',amount=500}}}}}))
             resources.PayloadJson='{"gold":1000,"wallet":{}}'
+            resources.GetData=function(self)return _HttpService:JSONDecode(self.PayloadJson)end
             resources.RestorePayload=function(self,raw)self.PayloadJson=raw end
             inventory={PayloadJson='{}',RestorePayload=function(self,raw)self.PayloadJson=raw end}
             local resolve=owner.GetComponent
@@ -153,9 +154,37 @@ class LeagueAckPersistenceRegression(unittest.TestCase):
 
     def test_chest_and_multi_domain_saves_remain_transactional(self):
         self.lua.execute('''
-            assert(not coordinator:CanUseSingleKeyBatch({'League'},'LEAGUE_REWARD_CHEST',nil))
-            assert(not coordinator:CanUseSingleKeyBatch({'League','Resources'},'LEAGUE_SETTLEMENT_ACK',nil))
-            assert(not coordinator:CanUseSingleKeyBatch({'League'},'LEAGUE_SETTLEMENT_ACK',receipt))
+            assert(not _PersistenceWritePipelineLogic:CanUseSingleKeyBatch(coordinator:BuildPersistenceContext(),{'League'},'LEAGUE_REWARD_CHEST',nil))
+            assert(not _PersistenceWritePipelineLogic:CanUseSingleKeyBatch(coordinator:BuildPersistenceContext(),{'League','Resources'},'LEAGUE_SETTLEMENT_ACK',nil))
+            assert(not _PersistenceWritePipelineLogic:CanUseSingleKeyBatch(coordinator:BuildPersistenceContext(),{'League'},'LEAGUE_SETTLEMENT_ACK',receipt))
+        ''')
+
+    def test_pending_same_id_ack_retransmission_never_submits_or_reads_again(self):
+        self.lua.execute('''
+            local original=storage.BatchSetAndWait
+            storage.BatchSetAndWait=function(self,values)
+                local code,keys=original(self,values)
+                return 1000001,{}
+            end
+            local reads=0
+            storage.BatchGetAndWait=function(_,keys)
+                reads=reads+1;local rows={}
+                for _,key in ipairs(keys)do if stored[key]~=nil then
+                    table.insert(rows,{KeyInfo={Key=key,Version='stored'},Value=stored[key]})end end
+                return 0,{IsLastPage=true,GetCurrentPageDatas=function()return rows end}
+            end
+            assert(ack().code=='SAVE_FAILED' and writes==1)
+            local pending=coordinator._T.pendingWriteRecovery;assert(pending~=nil)
+            for i=1,3 do
+                local again=ack()
+                assert(not again.ok and writes==1 and reads==0)
+                assert(coordinator._T.pendingWriteRecovery==pending)
+            end
+            _UtilLogic.ElapsedSeconds=pending.nextCheckAt;pending.rounds=1
+            coordinator:ResumeWriteRecovery(pending.incidentId)
+            assert(reads==1 and writes==1 and coordinator._T.pendingWriteRecovery==nil)
+            assert(league:GetPendingSettlement()==nil and manager.RequestReady)
+            assert(ack().duplicate and reads==1 and writes==1)
         ''')
 
     def exercise_live_incident_6916(self, branch):
