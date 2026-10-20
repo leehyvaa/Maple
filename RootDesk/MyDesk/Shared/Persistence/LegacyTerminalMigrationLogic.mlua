@@ -1,0 +1,511 @@
+@Logic
+script LegacyTerminalMigrationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table ObjectFields(table node)
+		-- Reject duplicate semantic field names before changing representation metadata.
+		if node == nil or node.kind ~= 2 then return nil end
+		local fields = {}
+		for _, field in ipairs(node.items) do
+			local name = _HttpService:JSONDecode("[" .. field.key .. "]")[1]
+			if type(name) ~= "string" or fields[name] ~= nil then return nil end
+			fields[name] = field
+		end
+		return fields
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SetMetadata(table node, string name, string raw)
+		local fields = self:ObjectFields(node)
+		if fields == nil then return false end
+		if fields[name] ~= nil then fields[name].value = {kind=0,raw=raw}
+		else
+			local wrapped = _HttpService:JSONEncode({name})
+			table.insert(node.items,{key=string.sub(wrapped,2,#wrapped-1),value={kind=0,raw=raw}})
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildManual(Entity owner, string raw, string copyId)
+		-- A finished frozen settlement is re-encoded, never simulated, granted or economically repaired.
+		local decoded,data = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not decoded or type(data) ~= "table" or type(data.run) ~= "table" then return {ok=false,code="LEGACY_TERMINAL_SHAPE"} end
+		local run = data.run
+		if run.storageModel == "EPHEMERAL_RUN_V1" or data.state == "NONE" then return {ok=true,changed=false} end
+		if (run.storageModel==nil or run.storageModel=="") and (data.state=="ACTIVE" or data.state=="ACTIVE_WAITING_INPUT")
+			and (run.settlementDraftStorageKey or "")=="" and run.settlement==nil then return {ok=true,changed=false} end
+		pcall(function() _ResilienceReportLogic:RecordRuleEvaluation("PERSIST.LEGACY_TERMINAL",1) end)
+		if run.storageModel ~= nil and run.storageModel ~= "" then return {ok=false,code="LEGACY_TERMINAL_FORMAT"} end
+		if data.state ~= "FINISHED_UNCLAIMED" and data.state ~= "CLAIMED" then return {ok=false,code="LEGACY_TERMINAL_STATE"} end
+		if run.transferredFromAuto == true then return {ok=false,code="LEGACY_TERMINAL_ORIGIN_UNPROVEN"} end
+		local profile = owner ~= nil and owner.PlayerComponent ~= nil and owner.PlayerComponent.ProfileCode or ""
+		if profile == "" or data.ownerProfileCode ~= profile or run.ownerProfileCode ~= profile
+			or run.schemaVersion ~= 1 or data.schemaVersion ~= 1 or type(run.runId) ~= "string" or run.runId == ""
+			or type(data.version) ~= "number" or data.version < 1 or data.version % 1 ~= 0 or run.version ~= data.version
+			or run.state ~= data.state or run.pendingBattle ~= nil then return {ok=false,code="LEGACY_TERMINAL_IDENTITY"} end
+		if type(run.settlement) ~= "table" or type(run.settlement.cargo) ~= "table"
+			or type(run.settlement.settlementId) ~= "string" or run.settlement.settlementId == ""
+			or run.settlementId ~= run.settlement.settlementId
+			or (data.state == "CLAIMED" and run.settlement.state ~= "COMPLETE") then
+			return {ok=false,code="LEGACY_TERMINAL_FROZEN_SETTLEMENT_REQUIRED"}
+		end
+		local validated = _ManualRewardSummaryDomainLogic:ValidateRunRecoveredResources(run.manual)
+		if not validated.ok then return {ok=false,code="LEGACY_TERMINAL_FROZEN_RESOURCES_INVALID"} end
+		local component = owner:GetComponent("script.PlayerRunStateComponent")
+		if component == nil or component.PayloadJson ~= raw or not component:ValidateData(data) then
+			return {ok=false,code="LEGACY_TERMINAL_VALIDATION"}
+		end
+		local parsed = _PersistenceRecordShapeCodecLogic:ParseJson(raw)
+		local fields = parsed.ok and self:ObjectFields(parsed.root) or nil
+		local runFields = fields ~= nil and fields.run ~= nil and self:ObjectFields(fields.run.value) or nil
+		if runFields == nil or copyId == "" or #copyId > 40 then return {ok=false,code="LEGACY_TERMINAL_RAW_INVALID"} end
+		local draftKey = "manual-settlement-draft:legacy:" .. copyId
+		local metadata = {storageModel='"EPHEMERAL_RUN_V1"',currentMode='"MANUAL"',originMode='"MANUAL"',headerRevision="1"}
+		for name,value in pairs(metadata) do
+			if run[name] ~= nil and run[name] ~= "" then return {ok=false,code="LEGACY_TERMINAL_METADATA_CONFLICT"} end
+			if not self:SetMetadata(fields.run.value,name,value) then return {ok=false,code="LEGACY_TERMINAL_RAW_INVALID"} end
+		end
+		if (run.settlementDraftStorageKey or "") ~= "" then return {ok=false,code="LEGACY_TERMINAL_EXISTING_DRAFT"} end
+		local wrapped = _HttpService:JSONEncode({draftKey})
+		if not self:SetMetadata(fields.run.value,"settlementDraftStorageKey",string.sub(wrapped,2,#wrapped-1)) then
+			return {ok=false,code="LEGACY_TERMINAL_RAW_INVALID"}
+		end
+		local fullRaw = _PersistenceAccountLayoutLogic:RenderJson(parsed.root)
+		local fullData = _HttpService:JSONDecode(fullRaw)
+		local header = component:BuildEphemeralHeader(fullData,"MANUAL","MANUAL","",1)
+		if header == nil then return {ok=false,code="LEGACY_TERMINAL_HEADER_INVALID"} end
+		local headerRaw = _HttpService:JSONEncode(header)
+		local draftRaw = '{"schemaVersion":1,"runData":' .. fullRaw .. '}'
+		if #draftRaw > 300000 or #headerRaw > 300000 then return {ok=false,code="LEGACY_TERMINAL_SIZE_LIMIT"} end
+		return {ok=true,changed=true,domain="ActiveRun",value=headerRaw,draftKey=draftKey,draftRaw=draftRaw,
+			copyKey="quarantine:terminal:" .. copyId .. ":ActiveRun",originalLogical=raw,runId=run.runId,version=data.version}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadPendingDrafts(table context, string raw)
+		-- Only legacy terminal references add one bounded read; healthy/active jobs never reach storage.
+		local parsed,data = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not parsed or type(data) ~= "table" or type(data.jobs) ~= "table" then return {ok=true,values={}} end
+		local keys,seen = {},{}
+		for _,job in pairs(data.jobs) do
+			if type(job)=="table" and job.jobType=="AUTO_EXPLORATION" and job.storageModel~="EPHEMERAL_RUN_V1"
+				and job.state=="CLAIMABLE" and type(job.settlementDraftStorageKey)=="string"
+				and string.sub(job.settlementDraftStorageKey,1,22)=="auto-settlement-draft:" then
+				local key=job.settlementDraftStorageKey
+				if #key<=100 and not seen[key] then seen[key]=true;table.insert(keys,key) end
+			end
+		end
+		if #keys==0 then return {ok=true,values={}} end
+		if #keys>8 then return {ok=false,code="LEGACY_TERMINAL_REFERENCE_LIMIT"} end
+		local storage=context.sourceStorage or context.storage
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation(
+			"LEGACY_TERMINAL_READ","BatchGetAndWait",nil,#keys,"LEGACY_TERMINAL_MIGRATION",1) end)
+		local called,code,pages=pcall(function() return storage:BatchGetAndWait(keys) end)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,called and code or -1,"") end)
+		if not called then return {ok=false,code="LEGACY_TERMINAL_READ_EXCEPTION",transient=true} end
+		if code~=0 or pages==nil then
+			return {ok=false,code="LEGACY_TERMINAL_READ_"..tostring(code),
+				transient=code==0 or code==1000001 or code==1000004 or code==1000005 or code==1000006}
+		end
+		local drained,result=pcall(function() return _MasterDataValueLogic:ReadStoragePages(pages,observation) end)
+		if not drained then return {ok=false,code="LEGACY_TERMINAL_READ_EXCEPTION",transient=true} end
+		if not result.ok then return {ok=false,code="LEGACY_TERMINAL_READ_"..tostring(result.code),
+			transient=result.code==1000001 or result.code==1000004 or result.code==1000005 or result.code==1000006} end
+		local values={}
+		for _,key in ipairs(keys) do values[key]=result.values[key] end
+		return {ok=true,values=values}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPending(Entity owner, string raw, string copyId, table drafts)
+		local parsed=_PersistenceRecordShapeCodecLogic:ParseJson(raw)
+		local fields=parsed.ok and self:ObjectFields(parsed.root) or nil
+		local jobs=fields~=nil and fields.jobs~=nil and self:ObjectFields(fields.jobs.value) or nil
+		local decoded,data=pcall(function() return _HttpService:JSONDecode(raw) end)
+		if jobs==nil or not decoded or type(data)~="table" or data.schemaVersion~=1 or type(data.jobs)~="table" then
+			return {ok=false,code="LEGACY_TERMINAL_PENDING_SHAPE"}
+		end
+		local count,draftRows,ids=0,{},{}
+		for key,job in pairs(data.jobs) do
+			if type(job)~="table" or job.jobType~="AUTO_EXPLORATION" or job.storageModel=="EPHEMERAL_RUN_V1"
+				or (job.state=="RUNNING" and (job.storageModel==nil or job.storageModel=="")
+					and (job.settlementDraftStorageKey or "")=="" and job.settlement==nil) then continue end
+			pcall(function() _ResilienceReportLogic:RecordRuleEvaluation("PERSIST.LEGACY_TERMINAL",1) end)
+			if (job.storageModel~=nil and job.storageModel~="") or (job.state~="CLAIMABLE" and job.state~="SETTLEMENT")
+				or type(job.jobId)~="string" or job.jobId=="" or ids[job.jobId] or type(job.snapshot)~="table"
+				or type(job.snapshot.memberIds)~="table" or type(job.result)~="table"
+				or type(job.settlementId)~="string" or job.settlementId=="" then
+				return {ok=false,code="LEGACY_TERMINAL_AUTO_IDENTITY"}
+			end
+			ids[job.jobId]=true
+			local profile=owner.PlayerComponent.ProfileCode
+			if job.ownerProfileCode~=nil and job.ownerProfileCode~=profile then return {ok=false,code="LEGACY_TERMINAL_AUTO_OWNER"} end
+			local copied=_MasterDataValueLogic:CopyValue(job)
+			if job.state=="SETTLEMENT" then
+				if job.result.status~="COMPLETE" or type(job.result.settlement)~="table"
+					or job.result.settlement.state~="COMPLETE" or job.result.settlement.settlementId~=job.settlementId
+					or job.settlement~=nil then return {ok=false,code="LEGACY_TERMINAL_AUTO_RECEIPT"} end
+			else
+				local draftRaw=drafts[job.settlementDraftStorageKey or ""]
+				local readable,draft=pcall(function() return _HttpService:JSONDecode(draftRaw or "") end)
+				if not readable or type(draft)~="table" or draft.schemaVersion~=1 or draft.jobId~=job.jobId
+					or type(draft.run)~="table" or draft.run.schemaVersion~=1 or draft.run.runId~=job.jobId
+					or draft.run.state~="FINISHED_UNCLAIMED" or type(draft.run.settlement)~="table"
+					or type(draft.run.settlement.cargo)~="table" or draft.run.settlement.settlementId~=job.settlementId
+					or type(draft.frozenSnapshot)~="table" or draft.frozenSnapshot.runId~=job.jobId
+					or type(draft.simulation)~="table" or draft.simulation.ok~=true
+					or type(draft.run.memberIds)~="table" or #draft.run.memberIds~=#job.snapshot.memberIds then
+					return {ok=false,code="LEGACY_TERMINAL_AUTO_FROZEN_INPUT_REQUIRED"}
+				end
+				if (draft.run.ownerProfileCode~=nil and draft.run.ownerProfileCode~=profile)
+					or (draft.frozenSnapshot.ownerProfileCode~=nil and draft.frozenSnapshot.ownerProfileCode~=profile) then
+					return {ok=false,code="LEGACY_TERMINAL_AUTO_OWNER"}
+				end
+				for i,id in ipairs(job.snapshot.memberIds) do
+					if draft.run.memberIds[i]~=id then return {ok=false,code="LEGACY_TERMINAL_AUTO_MEMBERS"} end
+				end
+				if job.settlement~=nil and _HttpService:JSONEncode(job.settlement)~=_HttpService:JSONEncode(draft.run.settlement) then
+					return {ok=false,code="LEGACY_TERMINAL_AUTO_SETTLEMENT_CONFLICT"}
+				end
+				local draftKey="auto-settlement-draft:legacy:"..copyId..":"..tostring(count+1)
+				copied.settlementDraftStorageKey=draftKey
+				table.insert(draftRows,{key=draftKey,raw=draftRaw})
+			end
+			local header=_PendingJobSupportLogic:SupportBuildEphemeralAutoHeader(copied)
+			if not _PendingJobSupportLogic:SupportValidateEphemeralAutoHeader(header) then return {ok=false,code="LEGACY_TERMINAL_AUTO_HEADER"} end
+			local node=_PersistenceRecordShapeCodecLogic:ParseJson(_HttpService:JSONEncode(header))
+			local nodeFields=node.ok and self:ObjectFields(node.root) or nil
+			local originalFields=self:ObjectFields(jobs[key].value)
+			if nodeFields==nil or originalFields==nil then return {ok=false,code="LEGACY_TERMINAL_AUTO_RAW"} end
+			-- Keep the exact completed result/receipt branch, including unknown fields and replay references.
+			nodeFields.result.value=originalFields.result.value
+			jobs[key].value=node.root
+			count+=1
+		end
+		if count==0 then return {ok=true,changed=false} end
+		local value=_PersistenceAccountLayoutLogic:RenderJson(parsed.root)
+		if #value>300000 then return {ok=false,code="LEGACY_TERMINAL_SIZE_LIMIT"} end
+		return {ok=true,changed=true,domain="PendingJobs",value=value,drafts=draftRows,
+			copyKey="quarantine:terminal:"..copyId..":PendingJobs",originalLogical=raw,migratedJobs=count}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean NeedsPreservationBarrier(string key, string raw)
+		local decoded,data=pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not decoded or type(data)~="table" then return false end
+		if key=="ActiveRun" and type(data.run)=="table" then
+			local run=data.run
+			if run.storageModel=="EPHEMERAL_RUN_V1" or data.state=="NONE" then return false end
+			return (run.storageModel~=nil and run.storageModel~="") or (data.state~="ACTIVE" and data.state~="ACTIVE_WAITING_INPUT")
+				or (run.settlementDraftStorageKey or "")~="" or run.settlement~=nil
+		end
+		if key=="PendingJobs" and type(data.jobs)=="table" then
+			for _,job in pairs(data.jobs) do
+				if type(job)=="table" and job.jobType=="AUTO_EXPLORATION" and job.storageModel~="EPHEMERAL_RUN_V1"
+					and (job.state~="RUNNING" or (job.storageModel~=nil and job.storageModel~="")
+						or (job.settlementDraftStorageKey or "")~="" or job.settlement~=nil) then return true end
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Stage(Entity owner, table payloads, table batch, table context)
+		-- OFF blocks new conversion writes; it never reopens a legacy settlement for recalculation or discard.
+		local registry = _PersistenceDomainRegistryLogic
+		if not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LEGACY_TERMINAL_MIGRATION_ENABLED") then
+			for _,key in ipairs({"ActiveRun","PendingJobs"}) do
+				if type(payloads[key])=="string" and self:NeedsPreservationBarrier(key,payloads[key])
+					and not registry:IsLoadIsolated(owner,key) then
+					if not registry:IsolateForLoad(owner,key,"LEGACY_TERMINAL_MIGRATION_DISABLED") then
+						return {ok=false,code="LEGACY_TERMINAL_BARRIER_FAILED"}
+					end
+				end
+			end
+			return {ok=true,changed=false}
+		end
+		local plans={}
+		for _,key in ipairs({"ActiveRun","PendingJobs"}) do
+			if registry:IsLoadIsolated(owner,key) then continue end
+			local descriptor=registry:GetDescriptor(key)
+			local component=owner:GetComponent(descriptor.componentType)
+			local raw=payloads[key]
+			if component==nil or type(raw)~="string" then continue end
+			local drafts={ok=true,values={}}
+			if key=="PendingJobs" then drafts=self:ReadPendingDrafts(context,raw) end
+			if not drafts.ok and drafts.transient then return drafts end
+			local executed,result=pcall(function()
+				if not drafts.ok then return drafts end
+				component:Hydrate(raw)
+				if key=="ActiveRun" then return self:BuildManual(owner,raw,_UtilLogic:NewGuid()) end
+				return self:BuildPending(owner,raw,_UtilLogic:NewGuid(),drafts.values)
+			end)
+			if not executed then result={ok=false,code="LEGACY_TERMINAL_PLAN_EXCEPTION"} end
+			if not result.ok then
+				if not registry:IsolateForLoad(owner,key,result.code) then return result end
+			elseif result.changed then table.insert(plans,result) end
+			if key=="PendingJobs" and drafts.ok then
+				component._T.legacyTerminalDraftCache={raw=raw,revision=component._T.loadIsolationRevision or 0,values=drafts.values}
+			end
+		end
+		batch.legacyTerminalArtifacts={}
+		for _,plan in ipairs(plans) do
+			if #registry:FilterLoadWritable(owner,{plan.domain})==0 then
+				if not registry:IsolateForLoad(owner,plan.domain,"LEGACY_TERMINAL_DEPENDENCY_UNAVAILABLE") then
+					return {ok=false,code="LEGACY_TERMINAL_BARRIER_FAILED"}
+				end
+				continue
+			end
+			local encoded=registry:EncodePayloads({[plan.domain]=plan.value},{plan.domain})
+			if not encoded.ok then return encoded end
+			payloads[plan.domain]=plan.value
+			owner:GetComponent(registry:GetDescriptor(plan.domain).componentType):Hydrate(plan.value)
+			_PersistenceBootstrapWriteBatchLogic:Stage(batch,encoded.values,{plan.domain},"legacyTerminal")
+			table.insert(batch.legacyTerminalArtifacts,plan)
+		end
+		return {ok=true,changed=#batch.legacyTerminalArtifacts>0}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AddArtifacts(table physical, table batch, table context)
+		-- Frozen draft, original physical source and account header participate in the same native transaction.
+		if #(batch.legacyTerminalArtifacts or {}) > 0
+			and not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LEGACY_TERMINAL_MIGRATION_ENABLED") then
+			return {ok=false,code="LEGACY_TERMINAL_MIGRATION_DISABLED"}
+		end
+		return self:AppendArtifacts(physical,batch,context)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AppendArtifacts(table physical, table batch, table context)
+		-- Pure append also validates a previously confirmed plan after the writer switch was disabled.
+		local additions,migratedCount = {},0
+		for _,plan in ipairs(batch.legacyTerminalArtifacts or {}) do
+			if physical.selected~=nil and physical.selected[plan.domain]==nil then continue end
+			local anchor = _PersistenceAccountLayoutLogic:Anchor(plan.domain)
+			local source = context.layout.bundles[anchor] == true and anchor or plan.domain
+			local original = context.originalPayloads[source]
+			if type(original) ~= "string" or original == "" or #original > 300000
+				or #plan.copyKey > 100 or physical.values[plan.copyKey] ~= nil then
+				return {ok=false,code="LEGACY_TERMINAL_ARTIFACT_INVALID"}
+			end
+			table.insert(additions,{key=plan.copyKey,raw=original})
+			local drafts=plan.drafts or {{key=plan.draftKey,raw=plan.draftRaw}}
+			for _,draft in ipairs(drafts) do
+				if type(draft.key)~="string" or #draft.key>100 or type(draft.raw)~="string" or #draft.raw>300000
+					or physical.values[draft.key]~=nil then return {ok=false,code="LEGACY_TERMINAL_ARTIFACT_INVALID"} end
+				table.insert(additions,draft)
+			end
+			migratedCount+=1
+		end
+		if #physical.keys+#additions > 20 then return {ok=false,code="LEGACY_TERMINAL_KEY_LIMIT"} end
+		for _,item in ipairs(additions) do physical.values[item.key]=item.raw;table.insert(physical.keys,item.key) end
+		return {ok=true,added=additions,migratedCount=migratedCount}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SameTable(table left, table right)
+		if type(left)~="table" or type(right)~="table" then return false end
+		for key,value in pairs(left) do
+			if type(value)=="table" then
+				if not self:SameTable(value,right[key]) then return false end
+			elseif value~=right[key] then return false end
+		end
+		for key,_ in pairs(right) do if left[key]==nil then return false end end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BlockedFor(table keys)
+		local set,result={},{}
+		for _,key in ipairs(keys) do
+			for _,blocked in ipairs(_PersistenceDomainRegistryLogic:LoadIsolationBlockedDomains(key)) do set[blocked]=true end
+		end
+		for key,_ in pairs(set) do table.insert(result,key) end
+		table.sort(result)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildScopedPlan(Entity owner)
+		-- Called only by the serialized background repair probe, never by OnUpdate or a client read.
+		if not isvalid(owner) or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LEGACY_TERMINAL_MIGRATION_ENABLED")
+			or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED") then return {ok=false,code="LEGACY_REPAIR_DISABLED"} end
+		local manager=owner:GetComponent("script.PlayerDBManagerComponent")
+		local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if manager==nil or save==nil then return {ok=false,code="LEGACY_REPAIR_OWNER"} end
+		local plan={ruleId="PERSIST.LEGACY_TERMINAL",operation="LEGACY_TERMINAL_MIGRATION",
+			flagId="RESILIENCE_LEGACY_TERMINAL_MIGRATION_ENABLED",domainKeys={},originalPayloads={},newPayloads={},
+			sourceIsolationIdentities={},sourceGenerations={},frozenDrafts={},artifacts={},copyId=_UtilLogic:NewGuid()}
+		for _,key in ipairs({"ActiveRun","PendingJobs"}) do
+			local reason=(manager._T.loadIsolatedDomains or {})[key]
+			if type(reason)~="string" or string.sub(reason,1,16)~="LEGACY_TERMINAL_" then continue end
+			local component=owner:GetComponent(_PersistenceDomainRegistryLogic:GetDescriptor(key).componentType)
+			if component==nil or not self:NeedsPreservationBarrier(key,component.PayloadJson) then continue end
+			local raw,revision=component.PayloadJson,component._T.loadIsolationRevision or 0
+			local generation=save.DomainGenerations[key] or 0
+			if generation~=(save.SavedDomainGenerations[key] or 0) then return {ok=false,code="LEGACY_REPAIR_SOURCE_DIRTY"} end
+			plan.originalPayloads[key]=raw
+			plan.sourceIsolationIdentities[key]={reason=reason,revision=revision}
+			plan.sourceGenerations[key]=generation
+			local built=nil
+			if key=="ActiveRun" then built=self:BuildManual(owner,raw,plan.copyId)
+			else
+				local cached=component._T.legacyTerminalDraftCache
+				if cached==nil or cached.raw~=raw or cached.revision~=revision then
+					local read=self:ReadPendingDrafts({storage=_DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode)},raw)
+					if not read.ok then
+						if read.transient then read.retryAfterSeconds=string.find(read.code,"1000005",1,true) and 60 or 10 end
+						return read
+					end
+					cached={raw=raw,revision=revision,values=read.values};component._T.legacyTerminalDraftCache=cached
+				end
+				plan.frozenDrafts=_MasterDataValueLogic:CopyValue(cached.values)
+				built=self:BuildPending(owner,raw,plan.copyId,plan.frozenDrafts)
+			end
+			if not built.ok then return built end
+			if not built.changed then return {ok=false,code="LEGACY_REPAIR_NO_CHANGE"} end
+			table.insert(plan.domainKeys,key);plan.newPayloads[key]=built.value;table.insert(plan.artifacts,built)
+		end
+		if #plan.domainKeys==0 then return {ok=false,code="LEGACY_REPAIR_NOT_ISOLATED"} end
+		plan.domainKey=plan.domainKeys[1]
+		plan.sourceBlockedDomains=self:BlockedFor(plan.domainKeys)
+		local encoded=_PersistenceDomainRegistryLogic:EncodePayloads(plan.newPayloads,plan.domainKeys)
+		if not encoded.ok then return encoded end
+		local physical=_PersistenceAccountLayoutLogic:Prepare(save._T.accountLayout,encoded.values,plan.domainKeys,false)
+		if not physical.ok then return physical end
+		plan.before,plan.absentBefore={},{}
+		for _,key in ipairs(physical.keys) do
+			local raw=(save._T.accountLayout.physicalConfirmed or {})[key]
+			if type(raw)~="string" or raw=="" then return {ok=false,code="LEGACY_REPAIR_PREIMAGE"} end
+			plan.before[key]=raw
+		end
+		local added=self:AppendArtifacts(physical,{legacyTerminalArtifacts=plan.artifacts},
+			{layout=save._T.accountLayout,originalPayloads=save._T.accountLayout.physicalConfirmed})
+		if not added.ok then return added end
+		for _,item in ipairs(added.added) do plan.absentBefore[item.key]=true end
+		plan.physical=physical
+		if not self:ValidateScopedPlan(owner,plan,true) then return {ok=false,code="LEGACY_REPAIR_SOURCE_CHANGED"} end
+		return {ok=true,plan=plan}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateScopedPlan(Entity owner, table plan, boolean requireFlags)
+		-- Revalidation consumes only pinned loaded bytes/read evidence, with no new storage or economic calculation.
+		if not isvalid(owner) or type(plan)~="table" or plan.ruleId~="PERSIST.LEGACY_TERMINAL"
+			or plan.operation~="LEGACY_TERMINAL_MIGRATION" or type(plan.domainKeys)~="table"
+			or #plan.domainKeys<1 or #plan.domainKeys>2 or type(plan.copyId)~="string" then return false end
+		if requireFlags and (not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LEGACY_TERMINAL_MIGRATION_ENABLED")
+			or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED")) then return false end
+		local manager=owner:GetComponent("script.PlayerDBManagerComponent")
+		local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if manager==nil or save==nil then return false end
+		local values,artifacts,seen={},{},{}
+		for _,key in ipairs(plan.domainKeys) do
+			if (key~="ActiveRun" and key~="PendingJobs") or seen[key] then return false end
+			seen[key]=true
+			local component=owner:GetComponent(_PersistenceDomainRegistryLogic:GetDescriptor(key).componentType)
+			local identity=(plan.sourceIsolationIdentities or {})[key]
+			if component==nil or type(identity)~="table" or (manager._T.loadIsolatedDomains or {})[key]~=identity.reason
+				or (component._T.loadIsolationRevision or 0)~=identity.revision or component.PayloadJson~=plan.originalPayloads[key]
+				or (save.DomainGenerations[key] or 0)~=plan.sourceGenerations[key]
+				or (save.SavedDomainGenerations[key] or 0)~=plan.sourceGenerations[key] then return false end
+			local built=nil
+			if key=="ActiveRun" then built=self:BuildManual(owner,plan.originalPayloads[key],plan.copyId)
+			else
+				local cached=component._T.legacyTerminalDraftCache
+				if cached==nil or cached.raw~=plan.originalPayloads[key] or cached.revision~=identity.revision
+					or not self:SameTable(cached.values,plan.frozenDrafts) then return false end
+				built=self:BuildPending(owner,plan.originalPayloads[key],plan.copyId,plan.frozenDrafts)
+			end
+			if not built.ok or not built.changed or built.value~=plan.newPayloads[key] then return false end
+			values[key]=built.value;table.insert(artifacts,built)
+		end
+		if not self:SameTable(values,plan.newPayloads) or not self:SameTable(artifacts,plan.artifacts)
+			or not self:SameTable(self:BlockedFor(plan.domainKeys),plan.sourceBlockedDomains) then return false end
+		local encoded=_PersistenceDomainRegistryLogic:EncodePayloads(values,plan.domainKeys)
+		if not encoded.ok then return false end
+		local physical=_PersistenceAccountLayoutLogic:Prepare(save._T.accountLayout,encoded.values,plan.domainKeys,false)
+		if not physical.ok then return false end
+		local before={}
+		for _,key in ipairs(physical.keys) do
+			before[key]=plan.before[key]
+			if type(before[key])~="string" or before[key]=="" then return false end
+			if requireFlags and (save._T.accountLayout.physicalConfirmed or {})[key]~=before[key] then return false end
+		end
+		if not self:SameTable(before,plan.before) then return false end
+		local added=self:AppendArtifacts(physical,{legacyTerminalArtifacts=artifacts},{layout=save._T.accountLayout,originalPayloads=before})
+		if not added.ok then return false end
+		local absent={}
+		for _,item in ipairs(added.added) do absent[item.key]=true end
+		return self:SameTable(absent,plan.absentBefore) and self:SameTable(physical,plan.physical)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyScopedConfirmed(Entity owner, table plan)
+		if not isvalid(owner) or type(plan)~="table" or type(plan.domainKeys)~="table" then return {ok=false,code="LEGACY_REPAIR_INVALID"} end
+		local manager=owner:GetComponent("script.PlayerDBManagerComponent")
+		local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		local leader=owner:GetComponent(_PersistenceDomainRegistryLogic:GetDescriptor(plan.domainKeys[1]).componentType)
+		if manager==nil or save==nil or leader==nil then return {ok=false,code="LEGACY_REPAIR_OWNER"} end
+		local marker=leader._T.legacyTerminalApply
+		local same=marker~=nil and marker.plan.copyId==plan.copyId and self:SameTable(marker.plan.newPayloads,plan.newPayloads)
+		if same and marker.done then return {ok=true,alreadyApplied=true,domainKeys=plan.domainKeys} end
+		if not same then
+			if not self:ValidateScopedPlan(owner,plan,false) then return {ok=false,code="LEGACY_REPAIR_SOURCE_CHANGED"} end
+			marker={plan=_MasterDataValueLogic:CopyValue(plan),generations={},dataGeneration=(save.DataGeneration or 0)+1,done=false}
+			for _,key in ipairs(plan.domainKeys) do marker.generations[key]=(save.DomainGenerations[key] or 0)+1 end
+			leader._T.legacyTerminalApply=marker
+		end
+		local frozen=marker.plan
+		for _,key in ipairs(frozen.domainKeys) do
+			local component=owner:GetComponent(_PersistenceDomainRegistryLogic:GetDescriptor(key).componentType)
+			local identity=frozen.sourceIsolationIdentities[key]
+			if (component._T.loadIsolationRevision or 0)~=identity.revision
+				or (manager._T.loadIsolatedDomains or {})[key]~=identity.reason
+				or (component.PayloadJson~=frozen.originalPayloads[key] and component.PayloadJson~=frozen.newPayloads[key]) then
+				return {ok=false,code="LEGACY_REPAIR_SOURCE_CHANGED"}
+			end
+		end
+		local retained,selected,reasons={},{},{}
+		for _,key in ipairs(frozen.domainKeys) do selected[key]=true;reasons[frozen.sourceIsolationIdentities[key].reason]=true end
+		for key,_ in pairs(manager._T.loadIsolatedDomains or {}) do
+			if not selected[key] then for _,blocked in ipairs(_PersistenceDomainRegistryLogic:LoadIsolationBlockedDomains(key)) do retained[blocked]=true end end
+		end
+		for _,key in ipairs(frozen.domainKeys) do
+			owner:GetComponent(_PersistenceDomainRegistryLogic:GetDescriptor(key).componentType):Hydrate(frozen.newPayloads[key])
+		end
+		_PersistenceAccountLayoutLogic:Acknowledge(save._T.accountLayout,frozen.physical,frozen.physical.keys)
+		for _,key in ipairs(frozen.domainKeys) do
+			save.DomainGenerations[key],save.SavedDomainGenerations[key]=marker.generations[key],marker.generations[key]
+		end
+		save.DataGeneration=math.max(save.DataGeneration or 0,marker.dataGeneration)
+		-- Release only this plan's barriers after all fallible operations; other dirty memory is untouched.
+		for _,key in ipairs(frozen.domainKeys) do
+			local component=owner:GetComponent(_PersistenceDomainRegistryLogic:GetDescriptor(key).componentType)
+			component._T.loadIsolation,component._T.loadIsolationView=nil,nil
+			manager._T.loadIsolatedDomains[key]=nil
+		end
+		for _,key in ipairs(frozen.sourceBlockedDomains) do
+			if not retained[key] and reasons[(save._T.isolatedDomains or {})[key]] then save._T.isolatedDomains[key]=nil end
+		end
+		marker.done=true
+		pcall(function() _ResilienceReportLogic:Record(owner,{eventType="REPAIRED",ruleId="PERSIST.LEGACY_TERMINAL",
+			code="LEGACY_TERMINAL_REPRESENTATION_CONFIRMED",domain="Account",action="FORMAT_MIGRATED",evaluatedCount=#frozen.domainKeys}) end)
+		return {ok=true,domainKeys=frozen.domainKeys}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReportConfirmed(Entity owner, table pending)
+		-- Neither staging nor an uncertain ACK is a completed migration.
+		if pending == nil or pending.confirmed == nil or pending.confirmed.ok ~= true
+			or (pending.legacyTerminalMigrationCount or 0) < 1 or pending.legacyTerminalReported then return end
+		pending.legacyTerminalReported = true
+		pcall(function() _ResilienceReportLogic:Record(owner,{eventType="REPAIRED",ruleId="PERSIST.LEGACY_TERMINAL",
+			code="LEGACY_TERMINAL_REPRESENTATION_CONFIRMED",domain="Account",action="FORMAT_MIGRATED",
+			eventId=pending.incidentId .. ":LEGACY_TERMINAL",incidentId=pending.incidentId,
+			evaluatedCount=pending.legacyTerminalMigrationCount,isolatedCount=0}) end)
+	end
+end

@@ -1,12 +1,18 @@
 @Logic
 script PlayerClientSnapshotProjectorLogic extends Logic
+	property table ObservationPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterObservationPort(table port)
+		-- Projection consumes an injected observation capability, never a storage or transport service.
+		self.ObservationPort = port
+	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildAvailability(Entity owner)
 		-- Availability is response metadata only; it never supplies persisted defaults or an economic value.
 		local state = _PersistenceDomainRegistryLogic:ReadIsolationState(owner)
-		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
-		local shell = manager ~= nil and manager._T ~= nil and manager._T.protectedShell == true
+		local shell = _PersistenceHooksLogic:ReadResilienceState(owner).protectedShell == true
 		local result = { domains={}, protectedShell=shell }
 		for _, key in ipairs(_PersistenceDomainRegistryLogic:GetStorageKeys()) do
 			result.domains[key] = { readable=not shell and (state.loadIsolatedDomains or {})[key] == nil,
@@ -31,8 +37,8 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		if availability.domains[key] ~= nil then
 			availability.domains[key].readable,availability.domains[key].writable = false,false
 		end
-		pcall(function() _ResilienceReportLogic:Record(owner,{eventType="DOMAIN_ISOLATED",
-			ruleId="PERSIST.PROJECTION.SECTION",domain=key,code="PROJECTION_UNAVAILABLE",action="HIDE_READ_VIEW"}) end)
+		pcall(function() if self.ObservationPort~=nil then self.ObservationPort.record(owner,{eventType="DOMAIN_ISOLATED",
+			ruleId="PERSIST.PROJECTION.SECTION",domain=key,code="PROJECTION_UNAVAILABLE",action="HIDE_READ_VIEW"}) end end)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -48,7 +54,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			components[key] = component
 			local status = availability.domains[key]
 			if status ~= nil and status.readable and component ~= nil then
-				pcall(function() _ResilienceReportLogic:RecordRuleEvaluation("PERSIST.PROJECTION.SECTION",1) end)
+				pcall(function() if self.ObservationPort~=nil then self.ObservationPort.rule("PERSIST.PROJECTION.SECTION",1) end end)
 				local ok, value = pcall(function() return component:GetData() end)
 				if ok and type(value) == "table" then data[key] = value
 				else self:MarkProjectionUnavailable(owner,availability,key) end

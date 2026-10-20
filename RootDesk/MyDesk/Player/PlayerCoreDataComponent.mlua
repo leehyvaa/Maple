@@ -179,7 +179,18 @@ script PlayerCoreDataComponent extends Component
 		-- Display only. A command cannot obtain this table through CreateWorkingCopy or save it.
 		if _ResiliencePolicyLogic == nil or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_ITEM_ISOLATION_ENABLED") then return nil end
 		if self._T.loadIsolationView == nil then
-			self._T.loadIsolationView = _PersistenceIsolatedReadViewLogic:Build(self.Entity, "PlayerCore", self.PayloadJson, nil)
+			self._T.loadIsolationView = _PersistenceIsolatedReadViewLogic:Build("PlayerCore", self.PayloadJson, nil)
+			local view=self._T.loadIsolationView
+			local metrics=view~=nil and view.isolationMetrics or nil
+			if metrics~=nil then
+				view.isolationMetrics=nil
+				pcall(function()
+					_ResilienceReportLogic:RecordRuleEvaluation("PERSIST.ITEM.READ_VIEW",metrics.evaluatedCount)
+					if metrics.isolatedCount>0 then _ResilienceReportLogic:Record(self.Entity,{eventType="ITEM_ISOLATED",
+						ruleId="PERSIST.ITEM.READ_VIEW",domain="PlayerCore",code="INVALID_ITEM_HIDDEN",action="HIDE_READ_VIEW",
+						itemPath=metrics.itemPath,evaluatedCount=metrics.evaluatedCount,isolatedCount=metrics.isolatedCount}) end
+				end)
+			end
 		end
 		return self._T.loadIsolationView
 	end

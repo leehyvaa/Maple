@@ -64,6 +64,22 @@ class LegacyTerminalPreservation(unittest.TestCase):
     def test_normal_active_disconnect_policy_remains_zero_reward_discard(self):
         self.fixture.test_login_discards_pre_ephemeral_active_run_and_auto_job()
 
+    def test_unknown_storage_model_is_not_assumed_to_be_disposable_active_progress(self):
+        run = self.fixture._run_state()
+        self.lua.globals().futureRun = run
+        self.lua.globals().futureData = self.fixture._manual_full_data()
+        self.lua.execute('''
+            futureData.run.storageModel='FUTURE_RUN_V9'
+            local raw=_HttpService:JSONEncode(futureData);futureRun:RestorePayload(raw)
+            local result=futureRun:PrepareEphemeralDisconnectAbandon()
+            assert(result.ok and result.preserved and not result.changed and futureRun.PayloadJson==raw)
+            local data={schemaVersion=1,dataVersion=1,jobs={schemaVersion=1,
+                job={jobId='job',jobType='AUTO_EXPLORATION',state='RUNNING',storageModel='FUTURE_RUN_V9'}}}
+            local pending={CreateWorkingCopy=function()return data end,ReplaceData=function()error('must preserve unknown format')end}
+            local auto=_PendingJobSupportLogic:SupportPrepareEphemeralDisconnectAbandon(pending)
+            assert(auto.ok and not auto.changed and data.jobs.job.storageModel=='FUTURE_RUN_V9')
+        ''')
+
     def test_real_login_cleanup_preserves_legacy_terminal_without_claim_or_lock_clear(self):
         run = self.fixture._run_state()
         self.h.load_class('PlayerBootstrapLogic', {'RecoverEphemeralExplorationOnLogin'})

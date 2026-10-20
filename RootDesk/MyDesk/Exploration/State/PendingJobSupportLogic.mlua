@@ -1182,6 +1182,7 @@ script PendingJobSupportLogic extends Logic
 					return { ok = false, code = "EPHEMERAL_TERMINAL_NOT_SETTLED", changed = false }
 				end
 			elseif type(job) == "table" and job.jobType == "AUTO_EXPLORATION" and job.state == "RUNNING"
+				and (job.storageModel == nil or job.storageModel == "")
 				and (job.settlementDraftStorageKey or "") == "" and type(job.settlement) ~= "table" then
 				-- Preserve legacy terminal rights even when no modern draft key exists yet.
 				table.insert(removed, { jobId = tostring(job.jobId or ""), legacy = true,

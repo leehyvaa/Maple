@@ -117,10 +117,10 @@ class CoreDomainLoadIsolation(unittest.TestCase):
     def test_no_core_read_projection_ever_fabricates_currency_or_identity(self):
         self.lua.execute('''
             local view=_PersistenceIsolatedReadViewLogic
-            assert(view:Build(nil,'Resources','{"schemaVersion":4,"gold":123}',nil)==nil)
-            assert(view:Build(nil,'PlayerCore','{"schemaVersion":2,"publicOwnerId":"old"}',nil)==nil)
-            assert(view:Build(nil,'ActiveRun','{"schemaVersion":1,"state":"CLAIMED"}',nil)==nil)
-            assert(view:Build(nil,'Inventory','{"schemaVersion":99,"items":{}}',nil)==nil)
+            assert(view:Build('Resources','{"schemaVersion":4,"gold":123}',nil)==nil)
+            assert(view:Build('PlayerCore','{"schemaVersion":2,"publicOwnerId":"old"}',nil)==nil)
+            assert(view:Build('ActiveRun','{"schemaVersion":1,"state":"CLAIMED"}',nil)==nil)
+            assert(view:Build('Inventory','{"schemaVersion":99,"items":{}}',nil)==nil)
         ''')
 
     def test_character_collision_group_is_entirely_hidden_and_raw_is_unchanged(self):
@@ -129,7 +129,7 @@ class CoreDomainLoadIsolation(unittest.TestCase):
                 ..'{"characterId":"one","marketAssetId":"same"},'
                 ..'{"characterId":"two","marketAssetId":"same"},'
                 ..'{"characterId":"good","marketAssetId":"unique"}]}'
-            local result=_PersistenceIsolatedReadViewLogic:Build(nil, 'Characters',raw,function()return true end)
+            local result=_PersistenceIsolatedReadViewLogic:Build('Characters',raw,function()return true end)
             assert(result.unavailable and #result.characters==1 and result.characters[1].characterId=='good')
             result.characters[1].characterId='changed-view'
             assert(_HttpService:JSONDecode(raw).characters[3].characterId=='good')
@@ -139,7 +139,7 @@ class CoreDomainLoadIsolation(unittest.TestCase):
         self.lua.execute('''
             local raw='{"schemaVersion":2,"dataVersion":3,"items":{"item":{"templateId":"x","kind":"EQUIPMENT"}},'
                 ..'"equippedByCharacter":"damaged","stackables":{"known":2,"negative":-1},"appliedOps":{"receipt":true}}'
-            local view=_PersistenceIsolatedReadViewLogic:Build(nil, 'Inventory',raw,nil)
+            local view=_PersistenceIsolatedReadViewLogic:Build('Inventory',raw,nil)
             assert(view.unavailable and view.items.item.templateId=='x' and view.stackables.known==2)
             assert(view.equippedByCharacter==nil and view.appliedOps==nil and view.stackables.negative==nil)
         ''')
@@ -147,6 +147,9 @@ class CoreDomainLoadIsolation(unittest.TestCase):
     def test_healthy_and_isolated_evaluations_report_without_storage_or_private_values(self):
         self.lua.execute('''
             observed_events={};observed_rules={}
+            _PersistenceDomainRegistryLogic:RegisterObservationPort({
+                record=function(owner,event)_ResilienceReportLogic:Record(owner,event)end,
+                rule=function(rule,n)_ResilienceReportLogic:RecordRuleEvaluation(rule,n)end})
             _ResilienceReportLogic={
                 Record=function(_,owner,event)table.insert(observed_events,event)end,
                 RecordRuleEvaluation=function(_,rule,n)observed_rules[rule]=(observed_rules[rule] or 0)+n end}
@@ -172,7 +175,10 @@ class CoreDomainLoadIsolation(unittest.TestCase):
                 RecordRuleEvaluation=function(_,rule,n)assert(rule=='PERSIST.ITEM.READ_VIEW');denominator=denominator+n end}
             local raw='{"schemaVersion":2,"characters":[{"characterId":"private-duplicate"},'
                 ..'{"characterId":"private-duplicate"},{"characterId":"private-valid"}]}'
-            local view=_PersistenceIsolatedReadViewLogic:Build(rewrite_owner,'Characters',raw,function()return true end)
+            local target=rewrite_components['script.CharacterDataComponent']
+            target.ValidateCharacter=function()return true end;target.PayloadJson=raw
+            _ResiliencePolicyLogic.IsEnabled=function()return true end
+            local view=target:GetIsolatedReadView()
             assert(#view.characters==1 and denominator==3 and #events==1)
             assert(events[1].evaluatedCount==3 and events[1].isolatedCount==2 and events[1].itemPath=='characters[*]')
             assert(not string.find(_HttpService:JSONEncode(events[1]),'private',1,true))

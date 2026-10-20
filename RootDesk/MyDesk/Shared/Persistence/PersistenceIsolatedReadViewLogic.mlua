@@ -15,7 +15,7 @@ script PersistenceIsolatedReadViewLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table Build(Entity owner, string domain, string raw, any validateCharacter)
+	method table Build(string domain, string raw, any validateCharacter)
 		-- This detached display projection is NEVER a save payload or a command working copy.
 		local parsed, data = pcall(function() return _HttpService:JSONDecode(raw) end)
 		if not parsed or type(data) ~= "table" then return nil end
@@ -97,14 +97,7 @@ script PersistenceIsolatedReadViewLogic extends Logic
 		elseif domain == "PendingJobs" then
 			evaluated,retained,path = self:CountEntries(type(data.jobs)=="table" and data.jobs or {}),self:CountEntries(view.jobs),"jobs[*]"
 		end
-		pcall(function()
-			_ResilienceReportLogic:RecordRuleEvaluation("PERSIST.ITEM.READ_VIEW",evaluated)
-			if evaluated > retained then
-				_ResilienceReportLogic:Record(owner,{eventType="ITEM_ISOLATED",ruleId="PERSIST.ITEM.READ_VIEW",
-					domain=domain,code="INVALID_ITEM_HIDDEN",action="HIDE_READ_VIEW",itemPath=path,
-					evaluatedCount=evaluated,isolatedCount=evaluated-retained})
-			end
-		end)
+		view.isolationMetrics={evaluatedCount=evaluated,isolatedCount=evaluated-retained,itemPath=path}
 		return view
 	end
 end

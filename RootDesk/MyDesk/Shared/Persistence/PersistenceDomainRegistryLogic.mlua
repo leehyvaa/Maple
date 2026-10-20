@@ -3,6 +3,18 @@ script PersistenceDomainRegistryLogic extends Logic
 
 	property any LoadIsolationPort = nil
 	property any LoadIsolationStatePort = nil
+	property table ObservationPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterObservationPort(table port)
+		-- Composition injects reporting; schema metadata never names a storage/transport service.
+		self.ObservationPort = port
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ObserveRule(string ruleId, number count)
+		pcall(function() if self.ObservationPort~=nil then self.ObservationPort.rule(ruleId,count) end end)
+	end
 
 	property string PlayerCoreKey = "PlayerCore"
 
@@ -285,7 +297,7 @@ script PersistenceDomainRegistryLogic extends Logic
 			-- component's own ValidatePayload already asserts its schemaVersion below, so parsing the
 			-- payload again here would only re-derive a value that call is about to check. Domains
 			-- registered with validate=false have no such gate, so they are checked explicitly.
-			pcall(function() _ResilienceReportLogic:RecordRuleEvaluation("PERSIST.LOAD.DOMAIN",1) end)
+			self:ObserveRule("PERSIST.LOAD.DOMAIN",1)
 			local checked, valid = pcall(function()
 				component:Hydrate(logicalJson)
 				return self:MatchesSchemaVersion(logicalJson, descriptor)
@@ -415,9 +427,9 @@ script PersistenceDomainRegistryLogic extends Logic
 			component._T.loadIsolationRevision = (component._T.loadIsolationRevision or 0) + 1
 			component._T.loadIsolationView = nil
 		end
-		pcall(function() _ResilienceReportLogic:Record(owner, {eventType="DOMAIN_ISOLATED",
+		pcall(function() if self.ObservationPort~=nil then self.ObservationPort.record(owner, {eventType="DOMAIN_ISOLATED",
 			ruleId="PERSIST.LOAD.DOMAIN",domain=key,code="PERSISTENCE_DOMAIN_UNAVAILABLE",causeCode=reason,
-			action="READ_ONLY",evaluatedCount=#group,isolatedCount=#group}) end)
+			action="READ_ONLY",evaluatedCount=#group,isolatedCount=#group}) end end)
 		log("[VRF] ACCOUNT_DOMAIN_ISOLATED key=" .. key .. " reason=" .. reason .. " retry=false")
 		return true
 	end
@@ -437,7 +449,7 @@ script PersistenceDomainRegistryLogic extends Logic
 		local result = { ok = true, values = {}, rewriteKeys = {}, legacyKeys = {}, unwrappedKeys = {}, cleanCount = 0 }
 		for _, key in ipairs(keys) do
 			if not self:IsLoadIsolated(owner, key) then
-				pcall(function() _ResilienceReportLogic:RecordRuleEvaluation("PERSIST.LOAD.DOMAIN",1) end)
+				self:ObserveRule("PERSIST.LOAD.DOMAIN",1)
 				local decodedOk, decoded = pcall(function() return self:DecodePayloads(payloads, { key }) end)
 				if not decodedOk then decoded = { ok = false, code = "PERSIST_CODEC_EXCEPTION", key = key } end
 				if not decoded.ok then
