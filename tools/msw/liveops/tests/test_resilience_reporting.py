@@ -152,6 +152,26 @@ class ResilienceCollectorTests(unittest.TestCase):
         self.assertIn('PB2', body['content'])
         self.assertEqual(body['allowed_mentions'], {'parse': []})
 
+    def test_catalog_invalid_is_immediate_sev2_feature_block_and_economic_override_is_sev1(self):
+        event = dict(self.event(event_type='CATALOG_INVALID'), ruleId='CATALOG.FEATURE_AVAILABILITY',
+                     domain='feature', code='REQUIRED_ROW_MISSING', action='FEATURE_BLOCKED')
+        self.archive.ingest(self.doc(events=[event]))
+        with self.archive.connect() as db:
+            content = json.loads(db.execute('SELECT body FROM alerts').fetchone()[0])['content']
+        self.assertIn('SEV2 PB5 카탈로그 기능 차단 CATALOG_INVALID', content)
+        self.assertNotIn('fallback', content)
+        economic = dict(event, eventId='economic-event', code='ECONOMIC_OWNERSHIP_INVALID', severity='SEV1')
+        self.archive.ingest(self.doc('economic', events=[economic]))
+        with self.archive.connect() as db:
+            contents = [json.loads(row[0])['content'] for row in db.execute('SELECT body FROM alerts')]
+        self.assertTrue(any('SEV1 PB5 카탈로그 기능 차단 CATALOG_INVALID' in value for value in contents))
+
+    def test_legacy_catalog_fallback_remains_ingestible_and_labeled_as_old_producer(self):
+        self.archive.ingest(self.doc(events=[self.event(event_type='CATALOG_FALLBACK')]))
+        with self.archive.connect() as db:
+            content = json.loads(db.execute('SELECT body FROM alerts').fetchone()[0])['content']
+        self.assertIn('PB5 구버전 카탈로그 fallback CATALOG_FALLBACK', content)
+
     def test_patch_without_traffic_cannot_verify_and_recurrence_regresses(self):
         self.archive.ingest(self.doc(events=[self.event()]))
         root = self.engine.status(self.archive)['rules'][0]['rootFingerprint']

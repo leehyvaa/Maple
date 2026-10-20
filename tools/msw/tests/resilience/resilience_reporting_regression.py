@@ -79,6 +79,21 @@ class ResilienceProducerTests(unittest.TestCase):
             event.isolatedCount = value
             self.assertIsNone(self.report.EventShape(self.report, None, event).isolatedCount)
 
+    def test_catalog_invalid_reaches_existing_transport_without_data_or_fallback_claim(self):
+        event = self.lua.table_from(dict(eventType='CATALOG_INVALID', ruleId='CATALOG.FEATURE_AVAILABILITY',
+            code='REQUIRED_ROW_MISSING', domain='feature', action='FEATURE_BLOCKED', payload='SENTINEL_SECRET'))
+        self.report.Record(self.report, None, event)
+        self.warm()
+        self.report.Flush(self.report)
+        doc = json.loads(self.lua.globals().sent[1])
+        validate_document(doc)
+        emitted = doc['resilienceEvents'][0]
+        self.assertEqual(emitted['eventType'], 'CATALOG_INVALID')
+        self.assertEqual(emitted['action'], 'FEATURE_BLOCKED')
+        self.assertNotIn('SENTINEL_SECRET', self.lua.globals().sent[1])
+        event.eventType = 'CATALOG_FALLBACK'
+        self.assertEqual(self.report.EventShape(self.report, None, event).eventType, 'CATALOG_FALLBACK')
+
     def test_heartbeat_counts_native_dictionary_values_without_iterating_opaque_dictionary(self):
         self.lua.execute('''
           _UserService.UserEntities=setmetatable({Values={{alive=true},{alive=false},{alive=true}}},

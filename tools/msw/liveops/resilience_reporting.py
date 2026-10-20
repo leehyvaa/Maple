@@ -19,7 +19,7 @@ DEFAULT_CONFIG = dict(version=1, minimum_samples=100, watch_minimum_samples=30,
                       market_coalesce_seconds=1800, previous_builds={}, build_successors={})
 EVENT_TYPES = set(('LOAD_FAILED WRITE_UNCERTAIN REQUEST_EXCEPTION REPAIRED ITEM_ISOLATED '
                   'DOMAIN_ISOLATED ISOLATION_RELEASED WRITE_ROLLFORWARD '
-                  'WRITE_ROLLBACK_COMPENSATED RETRY_RECOVERED CATALOG_FALLBACK '
+                  'WRITE_ROLLBACK_COMPENSATED RETRY_RECOVERED CATALOG_INVALID CATALOG_FALLBACK '
                   'SHADOW_WOULD_REJECT SLOW_RESPONSE TERMINAL').split())
 METRICS = set(('login_attempted login_succeeded login_failed login_degraded request_completed '
                'request_failed request_slow request_max_ms request_inflight request_unknown '
@@ -266,6 +266,11 @@ class ResilienceEngine:
             economic = event.get('severity') == 'SEV1'
             severity = 'SEV1' if terminal or economic or regression else 'SEV2'
             playbook = 'PB2' if terminal else ('PB1' if event['eventType'] in ('WRITE_UNCERTAIN', 'WRITE_ROLLFORWARD') else 'PB3')
+            if event['eventType'] == 'CATALOG_INVALID':
+                playbook = 'PB5 카탈로그 기능 차단'
+            elif event['eventType'] == 'CATALOG_FALLBACK':
+                # Retain old producer ingestion without claiming the new build restores a full catalog copy.
+                playbook = 'PB5 구버전 카탈로그 fallback'
             detail = (f"{severity} {playbook} {'REGRESSION ' if regression else ''}{event['eventType']} "
                       f"rule={event['ruleId']} code={event['code']} build={event['build']}\n"
                       f"root={root[:16]} fingerprint={fingerprint[:16]} incident={event.get('incidentId', '')}\n"
@@ -323,7 +328,7 @@ class ResilienceEngine:
             details[native] = details.get(native, 0)+1
         severity = 'SEV1' if code == '1000005' else 'SEV2'
         playbook = ('PB4 크레딧 소진' if code == '1000005' else
-                    'PB5 카탈로그 fallback' if code == 'MARKET_CATALOG_INVALID' else
+                    'PB5 카탈로그 기능 차단' if code == 'MARKET_CATALOG_INVALID' else
                     'PB7 결과 불명 쓰기 장기화')
         content = (f"{severity} {playbook} MARKET_PERIODIC_SETTLEMENT alertCode={code} "
                    f"servers={len({r[0] for r in rows})} occurrences={len(rows)} window=30m "
