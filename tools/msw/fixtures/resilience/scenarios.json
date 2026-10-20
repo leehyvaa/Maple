@@ -21133,6 +21133,199 @@
   "currentReleasePolicy": {
     "catalogs": "Canonical catalogs only; no RLS, last-good snapshot, or historical economic definition fallback. Validate deployment inputs and restrict affected features; preserve immutable storage codec ID/alias readers.",
     "isolation": "Core domain/key readonly isolation remains. Per-item partial writers are excluded from this release; historical item-level recommendations below are not implementation evidence.",
-    "credits": "No increase in normal per-user variable Get/Set cost. Separately approved fixed market instance budget: at most one periodic query per 90 seconds with users, zero periodic IO without users, writes only on change; operational slow mode selects catalog 180 seconds. A 3-credit read costs 2/minute/instance at 90 seconds or 1 at 180. Idle one-user servers need not have lower total Get than old event-driven badges. Full matched C11 and Maker billing verification remains pending."
+    "credits": "Release criterion: matched native workload/duration versus live-20261020 (24652947a) must reduce actual total Get AND Set credits. Existing equal per-operation models do not satisfy this and do not prove a full C11 failure. Separately approved market fixed instance budget remains at most one query per 90 seconds with users, zero periodic IO without users, writes only on change, live slow mode 180 seconds; a 3-credit read is 2/minute/instance or 1 at 180. Maker matched totals remain NOT_RUN until hashed evidence is supplied.",
+    "releaseGate": "Six explicit release criteria and 184 actual Server RPC inventory only; historical 1451-case extended audit is retained but not implicitly added to the six-criterion release scope."
+  },
+  "sixCriteriaRelease": {
+    "schemaVersion": 1,
+    "expectedServerRpcCount": 184,
+    "criteria": [
+      {
+        "id": "DATA_PRESERVATION",
+        "requirement": "Representative current-live legacy/bundle account load, repair, save and old/current reload preserve original data, receipts, settings, quarantined raw bytes and partial-ACK generations. Host PASS and separately verified Maker candidate-to-live246 load/save/reload-to-candidate rollback rehearsal are both required.",
+        "tests": [
+          {
+            "file": "tools/msw/tests/resilience/synthetic_corpus_regression.py",
+            "method": "SyntheticCorpusRegression.test_normal_corpus_load_supplement_save_reload_preserves_all_domains"
+          },
+          {
+            "file": "tools/msw/tests/resilience/rollback_corpus_regression.py",
+            "method": "ResilienceRollbackCorpus.test_old_new_old_new_legacy_preserves_repair_and_receipts"
+          },
+          {
+            "file": "tools/msw/tests/resilience/rollback_corpus_regression.py",
+            "method": "ResilienceRollbackCorpus.test_old_new_old_new_bundle_preserves_repair_and_receipts"
+          },
+          {
+            "file": "tools/msw/tests/storage/core_domain_load_isolation_regression.py",
+            "method": null
+          },
+          {
+            "file": "tools/msw/tests/storage/player_settings_preservation_regression.py",
+            "method": null
+          },
+          {
+            "file": "tools/msw/tests/storage/presentation_repair_rollback_regression.py",
+            "method": "PresentationRepairRollbackRegression.test_quarantine_bounds_reject_before_mutating_batch"
+          },
+          {
+            "file": "tools/msw/tests/resilience/persistence_common_entry_regression.py",
+            "method": "PersistenceCommonEntryRegression.test_actual_autosave_partial_ack_preserves_unsaved_generation_for_next_tick"
+          }
+        ]
+      },
+      {
+        "id": "ECONOMIC_ONCE",
+        "requirement": "Paid receipts, market/account/shared continuation, mail delivery/claim and incident 6916 preserve single economic effects through unknown outcomes. Selected actual host paths; not all SKUs or native billing.",
+        "tests": [
+          {
+            "file": "tools/msw/tests/resilience/paid_purchase_recovery_regression.py",
+            "method": "PaidPurchaseRecovery.test_normal_and_duplicate_preserve_permanent_receipt_without_regrant"
+          },
+          {
+            "file": "tools/msw/tests/resilience/paid_purchase_recovery_regression.py",
+            "method": "PaidPurchaseRecovery.test_unknown_write_protects_economic_scope_and_replays_only_frozen_strings"
+          },
+          {
+            "file": "tools/msw/tests/resilience/paid_purchase_recovery_regression.py",
+            "method": "PaidPurchaseRecovery.test_native_exception_never_blindly_replays_and_late_commit_is_reconciled"
+          },
+          {
+            "file": "tools/msw/tests/resilience/paid_purchase_recovery_regression.py",
+            "method": "PaidPurchaseRecovery.test_empty_or_conflicting_receipt_never_grants_or_overwrites"
+          },
+          {
+            "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+            "method": "MarketContinuationContracts.test_unknown_bid_debit_resumes_account_and_shared_receipt_without_second_debit"
+          },
+          {
+            "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+            "method": "MarketContinuationContracts.test_unknown_refund_resumes_only_ack_after_exact_account_confirmation"
+          },
+          {
+            "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+            "method": "MarketContinuationContracts.test_acknowledged_refund_with_shared_failure_registers_automatic_continuation"
+          },
+          {
+            "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+            "method": "MarketContinuationContracts.test_acknowledged_bid_then_shared_outage_resumes_original_bid_automatically"
+          },
+          {
+            "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+            "method": "MarketContinuationContracts.test_release_unknown_account_write_and_known_commit_activation_outage_keep_one_removal"
+          },
+          {
+            "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+            "method": "MarketContinuationContracts.test_won_member_unknown_import_then_shared_ack_never_reimports_or_loses_foreign_refund"
+          },
+          {
+            "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+            "method": "MarketContinuationContracts.test_fresh_hydrated_owner_discovers_saved_bid_refund_and_release_without_native_scan"
+          },
+          {
+            "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+            "method": "MarketContinuationContracts.test_healthy_discovery_and_repeated_frames_add_no_native_calls_or_recovery_work"
+          },
+          {
+            "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+            "method": "MarketContinuationContracts.test_confirmation_read_failure_keeps_original_bid_and_blocks_shared_submission_until_proven"
+          },
+          {
+            "file": "tools/msw/tests/resilience/market_continuation_contract_regression.py",
+            "method": "MarketContinuationContracts.test_discovery_skips_dirty_isolated_and_off_work_without_forgetting_existing_receipts"
+          },
+          {
+            "file": "tools/msw/tests/resilience/shared_mail_continuation_regression.py",
+            "method": null
+          },
+          {
+            "file": "tools/msw/tests/league/league_ack_persistence_regression.py",
+            "method": "LeagueAckPersistenceRegression.test_live_incident_6916_outcomes_preserve_single_grant_without_kick"
+          },
+          {
+            "file": "tools/msw/tests/league/league_ack_persistence_regression.py",
+            "method": "LeagueAckPersistenceRegression.test_live_incident_6916_first_response_within_two_seconds"
+          }
+        ],
+        "scope": "Ten current market continuation cases selected explicitly. Historical a23-only shared-writer fixture remains extended; this does not claim current-live whole-account/native mixed-server verification."
+      },
+      {
+        "id": "LIVE_INCIDENTS",
+        "requirement": "Eight existing live-incident reproductions: chest 6916, tutorial unknown ACK, mandatory RESET inbox, partial returning profile and full new account.",
+        "tests": [
+          {
+            "file": "tools/msw/tests/league/league_ack_persistence_regression.py",
+            "method": "LeagueAckPersistenceRegression.test_live_incident_6916_outcomes_preserve_single_grant_without_kick"
+          },
+          {
+            "file": "tools/msw/tests/league/league_ack_persistence_regression.py",
+            "method": "LeagueAckPersistenceRegression.test_live_incident_6916_first_response_within_two_seconds"
+          },
+          {
+            "file": "tools/msw/tests/resilience/tutorial_handler_phase_regression.py",
+            "method": "TutorialHandlerPhases.test_each_rpc_unknown_commit_and_incomplete_ack_confirm_without_second_business_write"
+          },
+          {
+            "file": "tools/msw/tests/resilience/tutorial_handler_phase_regression.py",
+            "method": "TutorialHandlerPhases.test_each_rpc_confirmation_failure_and_flags_keep_original_pending_without_duplicate"
+          },
+          {
+            "file": "tools/msw/tests/resilience/operator_reset_login_recovery_regression.py",
+            "method": "OperatorResetLoginRecoveryTests.test_transient_inbox_read_rechecks_without_reloading_account_or_repeating_prior_reward"
+          },
+          {
+            "file": "tools/msw/tests/resilience/operator_reset_login_recovery_regression.py",
+            "method": "OperatorResetLoginRecoveryTests.test_actual_shared_adapter_preserves_transient_native_code_and_existing_retry_cost"
+          },
+          {
+            "file": "tools/msw/tests/resilience/synthetic_corpus_regression.py",
+            "method": "SyntheticCorpusRegression.test_returning_thirteen_domain_account_with_missing_league_is_never_recreated"
+          },
+          {
+            "file": "tools/msw/tests/resilience/synthetic_corpus_regression.py",
+            "method": "SyntheticCorpusRegression.test_new_account_full_bootstrap_save_and_cold_reload"
+          }
+        ]
+      },
+      {
+        "id": "FAILURE_CONTAINMENT",
+        "requirement": "Actual request-exception and catalog/login-catalog guards preserve original data and prevent blanket kicks; 14+14+8 existing host cases.",
+        "tests": [
+          {
+            "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+            "method": null
+          },
+          {
+            "file": "tools/msw/tests/resilience/catalog_feature_availability_regression.py",
+            "method": null
+          },
+          {
+            "file": "tools/msw/tests/resilience/login_catalog_guard_regression.py",
+            "method": null
+          }
+        ]
+      },
+      {
+        "id": "MAKER_CORE_FLOW",
+        "requirement": "Verified Maker build with zero errors and actual login, dispatch, settlement, shop and market flows on the exact candidate. Missing runtime artifacts are NOT_RUN.",
+        "tests": []
+      },
+      {
+        "id": "MATCHED_CREDITS",
+        "requirement": "Same native workload and duration versus selected current-live base; actual total Get AND Set credits must each decrease. Per-operation equality/models and unmatched historical runs do not establish this criterion.",
+        "tests": []
+      }
+    ],
+    "runtimeEvidenceContract": {
+      "environment": "MAKER",
+      "candidate": "exact full candidate commit SHA",
+      "liveBase": "exact resolved --live-base SHA",
+      "sourceSha256": "gate engine-input fingerprint",
+      "evidence": "Each artifact is an absolute existing file path and sha256; declarations or empty paths cannot pass. Build/flow and before/after credit evidence are checked separately.",
+      "credits": "measurementKind=NATIVE_CREDIT_TOTALS; before.base, after.candidate; equal scenario, workloadSha256 and durationSeconds; getCredits and setCredits are actual totals.",
+      "rollback": "rollback.base equals selected live base; status PASS plus actual hashed artifact(s) documenting Maker candidate ? live246 load/save/reload ? candidate. Host success alone never passes criterion 1."
+    },
+    "scope": "Default six only. Existing cases remain available under --scope extended. 184 Server RPC inventory is not per-RPC execution proof.",
+    "hostEvidenceContract": "Host import requires the selected live base to be an ancestor of recorded sourceHead, unchanged product/test/probe source since that run, current test hash, original passing unittest log hashes/count and zero skipped cases. Documentation/tool-only follow-up commits do not erase that provenance. Runtime import requires exact candidate/liveBase/product fingerprint. Runner PASS_REUSED is rejected."
   }
 }

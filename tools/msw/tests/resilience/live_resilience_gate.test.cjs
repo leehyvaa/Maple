@@ -164,3 +164,91 @@ test("handler flag, rollback and credit evidence cannot pass with empty or unrel
     fs.rmSync(resolved, { recursive: true, force: true });
   }
 });
+
+test("six release scope is exactly six criteria and 184 Server RPCs, preserving extended cases", () => {
+  const root=path.resolve(__dirname,'../../../..');
+  const manifest=JSON.parse(fs.readFileSync(path.join(root,'tools/msw/fixtures/resilience/scenarios.json'),'utf8'));
+  assert(gate.validSixContract(manifest.sixCriteriaRelease));
+  assert.equal(manifest.cases.length,1451);
+  assert.equal(manifest.sixCriteriaRelease.criteria[2].tests.length,8);
+  assert.equal(manifest.sixCriteriaRelease.criteria[3].tests.length,3);
+  const changed=structuredClone(manifest.sixCriteriaRelease); changed.expectedServerRpcCount=185;
+  assert.equal(gate.validSixContract(changed),false);
+  changed.expectedServerRpcCount=184; changed.criteria[5].tests=[{file:'invented.py'}];
+  assert.equal(gate.validSixContract(changed),false);
+});
+
+test("runtime evidence requires exact candidate, live base, source and real hashed artifacts", () => {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'de-six-runtime-'));
+  try {
+    const log=path.join(root,'maker.log'); fs.writeFileSync(log,'Actual local test evidence fixture');
+    const evidence=[{path:log,sha256:gate.sha(fs.readFileSync(log))}];
+    const context={candidate:'c'.repeat(40),base:'b'.repeat(40),sourceSha256:'a'.repeat(64),productClean:true};
+    const runtime={environment:'MAKER',candidate:context.candidate,liveBase:context.base,sourceSha256:context.sourceSha256,
+      build:{errorCount:0,evidence},flows:Object.fromEntries(['LOGIN','DISPATCH','SETTLEMENT','SHOP','MARKET'].map(x=>[x,{status:'PASS',evidence}]))};
+    assert.equal(gate.makerFlowStatus(runtime,context),'PASS');
+    assert.equal(gate.makerRollbackStatus(runtime,context),'NOT_RUN');
+    runtime.rollback={base:context.base,status:'PASS',evidence};
+    assert.equal(gate.makerRollbackStatus(runtime,context),'PASS');
+    runtime.rollback.base='a23';assert.equal(gate.makerRollbackStatus(runtime,context),'NOT_RUN');
+    runtime.rollback.base=context.base;runtime.rollback.evidence=[];assert.equal(gate.makerRollbackStatus(runtime,context),'NOT_RUN');
+    for (const field of ['candidate','liveBase','sourceSha256','environment']) {
+      const changed=structuredClone(runtime);changed[field]='old';assert.equal(gate.makerFlowStatus(changed,context),'NOT_RUN');
+    }
+    assert.equal(gate.makerFlowStatus(runtime,{...context,productClean:false}),'NOT_RUN');
+    runtime.flows.MARKET.evidence=[{path:log,sha256:'0'.repeat(64)}];
+    assert.equal(gate.makerFlowStatus(runtime,context),'NOT_RUN');
+    runtime.flows.MARKET.evidence=evidence;fs.writeFileSync(log,'changed');
+    assert.equal(gate.makerFlowStatus(runtime,context),'NOT_RUN');
+  } finally { assert.equal(path.dirname(path.resolve(root)),path.resolve(os.tmpdir()));fs.rmSync(root,{recursive:true,force:true}); }
+});
+
+test("native credits require same base workload duration and strictly lower actual Get and Set totals", () => {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'de-six-credits-'));
+  try {
+    const log=path.join(root,'credits.log');fs.writeFileSync(log,'native total fixture');
+    const evidence=[{path:log,sha256:gate.sha(fs.readFileSync(log))}];
+    const context={candidate:'c'.repeat(40),base:'b'.repeat(40),sourceSha256:'a'.repeat(64),productClean:true};
+    const reading={scenario:'C11',durationSeconds:1200,workloadSha256:'d'.repeat(64),getCredits:100,setCredits:100,evidence};
+    const runtime={environment:'MAKER',candidate:context.candidate,liveBase:context.base,sourceSha256:context.sourceSha256,
+      credits:{measurementKind:'NATIVE_CREDIT_TOTALS',scenario:'C11',before:{...reading,base:context.base},after:{...reading,candidate:context.candidate,getCredits:90,setCredits:90}}};
+    assert.equal(gate.matchedCreditStatus(runtime,context),'PASS');
+    for (const change of [r=>r.credits.before.base='a23',r=>r.credits.after.candidate='old',r=>r.credits.after.durationSeconds=1199,
+      r=>r.credits.after.workloadSha256='e'.repeat(64),r=>r.credits.measurementKind='MODEL',r=>r.credits.before.evidence=[]]) {
+      const r=structuredClone(runtime);change(r);assert.equal(gate.matchedCreditStatus(r,context),'NOT_RUN');
+    }
+    for (const key of ['getCredits','setCredits']) { const r=structuredClone(runtime);r.credits.after[key]=100;assert.equal(gate.matchedCreditStatus(r,context),'FAIL'); }
+    assert.equal(gate.matchedCreditStatus(null,context),'NOT_RUN');
+  } finally { assert.equal(path.dirname(path.resolve(root)),path.resolve(os.tmpdir()));fs.rmSync(root,{recursive:true,force:true}); }
+});
+
+test("saved unittest imports reject old candidate, wrong base, changed test, skipped and unproven subset", () => {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'de-six-import-'));
+  try {
+    fs.mkdirSync(path.join(root,'tests'));const file='tests/check.py';fs.writeFileSync(path.join(root,file),'# fixture');
+    const log=path.join(root,'run.log');fs.writeFileSync(log,'test_one (fixture.Check.test_one) ... ok\nRan 1 test in 0.1s\n\nOK\n');
+    const exec=require('node:child_process').execFileSync;
+    const git=args=>exec('git',args,{cwd:root,encoding:'utf8',windowsHide:true}).trim();
+    git(['init','--quiet']);git(['add','tests/check.py']);git(['-c','user.name=Gate fixture','-c','user.email=gate@example.invalid','commit','--quiet','-m','fixture']);
+    const candidate=git(['rev-parse','HEAD']);
+    const context={candidate,base:candidate,sourceSha256:'a'.repeat(64),productClean:true};
+    const test={file,method:'Check.test_one'};
+    const proof={test,sourceHead:context.candidate,candidate:context.candidate,liveBase:context.base,sourceSha256:context.sourceSha256,
+      status:'PASS',exitCode:0,executedCases:1,skippedCases:0,testSha256:gate.sha(fs.readFileSync(path.join(root,file))),logs:[{path:log,sha256:gate.sha(fs.readFileSync(log))}]};
+    assert(gate.verifySavedExecution(root,test,proof,context));
+    for (const change of [p=>p.sourceHead='3e81a022',p=>p.candidate='old',p=>p.liveBase='a23',p=>p.sourceSha256='old',p=>p.skippedCases=1,
+      p=>p.executedCases=2,p=>p.testSha256='old',p=>p.logs[0].sha256='old',p=>p.status='PASS_REUSED']) {
+      const p=structuredClone(proof);change(p);assert.equal(gate.verifySavedExecution(root,test,p,context),false);
+    }
+    assert.equal(gate.verifySavedExecution(root,{file,method:null},proof,context),false);
+    assert.equal(gate.verifySavedExecution(root,test,proof,{...context,productClean:false}),false);
+    fs.writeFileSync(path.join(root,'notes.md'),'documentation only');git(['add','notes.md']);git(['-c','user.name=Gate fixture','-c','user.email=gate@example.invalid','commit','--quiet','-m','notes']);
+    assert(gate.verifySavedExecution(root,test,proof,{...context,candidate:git(['rev-parse','HEAD'])}));
+    const beforeEngine=gate.sourceFingerprint(root);
+    fs.mkdirSync(path.join(root,'Global'));fs.writeFileSync(path.join(root,'Global','engine.config'),'changed');git(['add','Global/engine.config']);
+    assert.notEqual(gate.sourceFingerprint(root),beforeEngine);
+    assert.equal(gate.verifySavedExecution(root,test,proof,context),false);
+    assert.equal(gate.verifiedUnittestOutput('Ran 1 test in 0.1s\nOK (skipped=1)',1),false);
+    assert.equal(gate.verifiedUnittestOutput('Ran 0 tests in 0.1s\nOK',0),false);
+  } finally { assert.equal(path.dirname(path.resolve(root)),path.resolve(os.tmpdir()));fs.rmSync(root,{recursive:true,force:true}); }
+});

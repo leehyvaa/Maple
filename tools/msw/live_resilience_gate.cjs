@@ -33,13 +33,20 @@ function walk(root, relative, extension) {
 function safeRelative(file) {
   return typeof file === "string" && !path.isAbsolute(file) && !file.includes("\\") && !file.split("/").includes("..");
 }
+const PRODUCT_PATHS = ["RootDesk", "Global", "map", "ui", "NativeScripts", "Environment"];
+function productFiles(root) {
+  return git(root, ["ls-files", "--cached", "--others", "--exclude-standard", "--", ...PRODUCT_PATHS])
+    .split(/\r?\n/).filter(Boolean).filter(file => fs.existsSync(path.join(root,file))).sort();
+}
 function sourceFingerprint(root) {
   const hash = crypto.createHash("sha256");
-  for (const file of [...walk(root, "RootDesk/MyDesk", ".mlua"), ...walk(root, "RootDesk/MyDesk", ".csv")].sort()) {
-    hash.update(file + "\0"); hash.update(normal(fs.readFileSync(path.join(root, file), "utf8"))); hash.update("\0");
-  }
+  for (const file of productFiles(root)) hash.update(file + "\0").update(fs.readFileSync(path.join(root,file))).update("\0");
   return hash.digest("hex");
 }
+function productIsClean(root) {
+  return !git(root,["status","--porcelain","--untracked-files=all","--",...PRODUCT_PATHS]).trim();
+}
+
 function parseCsv(raw) {
   // RFC4180 quoted commas, CRLF, embedded newlines and doubled quotes.
   const rows = []; let row = [], value = "", quoted = false;
@@ -226,12 +233,15 @@ function parseArgs(args) {
     if (flag === "--help") out.help = true;
     else if (flag === "--scan-only") out.execute = false;
     else {
-      const key = { "--live-base": "base", "--summary": "summary", "--snapshot": "snapshot", "--state": "state" }[flag];
+      const key = { "--live-base": "base", "--summary": "summary", "--snapshot": "snapshot", "--state": "state",
+        "--scope": "scope", "--evidence": "evidence", "--runtime-evidence": "runtimeEvidence", "--deadline-utc": "deadlineUtc" }[flag];
       if (!key || !args[i + 1] || args[i + 1].startsWith("--")) throw new Error("Invalid argument: " + flag);
       out[key] = args[++i];
     }
   }
-  if (!out.help && !out.base) throw new Error("--live-base is required (currently a23a64a6)");
+  if (!out.help && !out.base) throw new Error("--live-base is required (currently live-20261020 / 24652947a)");
+  if (out.scope && !["six", "extended"].includes(out.scope)) throw new Error("Invalid release scope");
+  if (out.deadlineUtc && !Number.isFinite(Date.parse(out.deadlineUtc))) throw new Error("Invalid deadline UTC");
   return out;
 }
 function applySupplementalCases(definitions, results, issues) {
@@ -267,9 +277,152 @@ function checkGeneratedArtifacts(root, spawn = spawnSync) {
   });
 }
 
+function verifiedArtifacts(artifacts) {
+  if (!Array.isArray(artifacts) || artifacts.length === 0) return false;
+  return artifacts.every(item => {
+    try { return path.isAbsolute(item.path) && /^[a-f0-9]{64}$/.test(item.sha256) && sha(fs.readFileSync(item.path)) === item.sha256; }
+    catch (_) { return false; }
+  });
+}
+function verifiedUnittestOutput(output, expectedCount) {
+  const runs = [...output.matchAll(/Ran (\d+) tests? in /g)];
+  return runs.length === 1 && Number(runs[0][1]) === expectedCount && expectedCount > 0 && /^OK\s*$/m.test(output)
+    && !/^FAILED\b|^ERROR:|^FAIL:|\bskipped=[1-9]|expected failures=[1-9]|unexpected successes=[1-9]/m.test(output);
+}
+function verifySavedExecution(root, test, check, context) {
+  // Only explicit current-candidate evidence imports are reusable. Runner cache is never source evidence.
+  if (!context || !context.productClean || !check || check.status !== "PASS" || check.exitCode !== 0 || check.skippedCases !== 0 || !(check.executedCases > 0)) return false;
+  if (check.liveBase !== context.base || !check.sourceHead || (check.sourceSha256 && check.sourceSha256 !== context.sourceSha256)) return false;
+  if (check.test?.file !== test.file || (check.test.method && check.test.method !== test.method)) return false;
+  try {
+    const observedHead=revision(root,check.sourceHead);
+    // Documentation/tool commits may follow a run. Product inputs and the executing test must still be identical.
+    git(root,["merge-base","--is-ancestor",context.base,observedHead]);
+    if (git(root,["diff","--name-only",observedHead,"--",...PRODUCT_PATHS,test.file,"tools/msw/lib","tools/msw/probes"]).trim()) return false;
+    if (check.candidate && revision(root,check.candidate) !== observedHead) return false;
+    if (check.testSha256 !== sha(fs.readFileSync(path.join(root, test.file))) || !verifiedArtifacts(check.logs)) return false;
+    const output = check.logs.map(log => fs.readFileSync(log.path,"utf8")).join("\n");
+    if (!verifiedUnittestOutput(output,check.runExecutedCases || check.executedCases)) return false;
+    if (check.test.method && check.runExecutedCases > check.executedCases) {
+      const [type,method] = check.test.method.split(".");
+      if (!output.split(/\r?\n/).some(line => line.startsWith(method + " (") && line.includes(type + ".") && /\.\.\. ok$/.test(line))) return false;
+    }
+    return true;
+  } catch (_) { return false; }
+}
+function runtimeEnvelopeMatches(runtime, context) {
+  return !!runtime && context.productClean && runtime.environment === "MAKER" && runtime.candidate === context.candidate
+    && runtime.liveBase === context.base && runtime.sourceSha256 === context.sourceSha256;
+}
+function makerFlowStatus(runtime, context) {
+  if (!runtimeEnvelopeMatches(runtime,context)) return "NOT_RUN";
+  const build=runtime.build, flows=runtime.flows || {};
+  if (!verifiedArtifacts(build?.evidence)) return "NOT_RUN";
+  if (build.errorCount > 0) return "FAIL";
+  if (build.errorCount !== 0) return "NOT_RUN";
+  for (const name of ["LOGIN","DISPATCH","SETTLEMENT","SHOP","MARKET"]) {
+    if (!verifiedArtifacts(flows[name]?.evidence)) return "NOT_RUN";
+    if (flows[name].status === "FAIL") return "FAIL";
+    if (flows[name].status !== "PASS") return "NOT_RUN";
+  }
+  return "PASS";
+}
+function makerRollbackStatus(runtime, context) {
+  if (!runtimeEnvelopeMatches(runtime,context) || runtime.rollback?.base !== context.base || !verifiedArtifacts(runtime.rollback?.evidence)) return "NOT_RUN";
+  return runtime.rollback.status === "PASS" ? "PASS" : runtime.rollback.status === "FAIL" ? "FAIL" : "NOT_RUN";
+}
+function matchedCreditStatus(runtime, context) {
+  if (!runtimeEnvelopeMatches(runtime,context)) return "NOT_RUN";
+  const cost=runtime.credits, before=cost?.before, after=cost?.after;
+  const matched=cost?.measurementKind === "NATIVE_CREDIT_TOTALS" && cost?.scenario && before?.scenario === cost.scenario && after?.scenario === cost.scenario
+    && before?.base === context.base && after?.candidate === context.candidate
+    && /^[a-f0-9]{64}$/.test(before?.workloadSha256 || "") && before.workloadSha256 === after?.workloadSha256
+    && before?.durationSeconds === after?.durationSeconds && verifiedArtifacts(before?.evidence) && verifiedArtifacts(after?.evidence)
+    && [before,after].every(v=>Number.isFinite(v.durationSeconds) && v.durationSeconds > 0 && Number.isFinite(v.getCredits) && v.getCredits >= 0 && Number.isFinite(v.setCredits) && v.setCredits >= 0);
+  if (!matched) return "NOT_RUN";
+  return after.getCredits < before.getCredits && after.setCredits < before.setCredits ? "PASS" : "FAIL";
+}
+function validSixContract(definitions) {
+  const ids=["DATA_PRESERVATION","ECONOMIC_ONCE","LIVE_INCIDENTS","FAILURE_CONTAINMENT","MAKER_CORE_FLOW","MATCHED_CREDITS"];
+  return definitions?.expectedServerRpcCount === 184 && definitions.criteria?.length === 6
+    && definitions.criteria.every((criterion,i)=>criterion.id === ids[i] && Array.isArray(criterion.tests)
+      && (i < 4 ? criterion.tests.length > 0 : criterion.tests.length === 0));
+}
+
+function runSixCriteria(options, root, dependencies = {}) {
+  // User-directed release contract: six outcomes and actual Server RPCs only. Internal callbacks/UI audits are deferred.
+  const base = revision(root, options.base), candidate = git(root, ["rev-parse", "HEAD"]).trim();
+  const sourceAtStart = sourceFingerprint(root), started = Date.now();
+  const deadline = options.deadlineUtc ? Date.parse(options.deadlineUtc) : started + 3600000;
+  const definitions = readJson(root, FIXTURES + "/scenarios.json").sixCriteriaRelease;
+  if (!validSixContract(definitions)) throw new Error("SIX_CRITERIA_CONTRACT_MISSING");
+  const inventory = scanEntries(root).filter(row => row.sourceEvidence.execSpace === "Server");
+  const inventoryIssues = inventory.length === definitions.expectedServerRpcCount ? [] : [{code:"SERVER_RPC_INVENTORY_CHANGED",expected:definitions.expectedServerRpcCount,actual:inventory.length}];
+  const imported = options.evidence ? JSON.parse(fs.readFileSync(options.evidence, "utf8")) : {checks:[]};
+  const runtime = options.runtimeEvidence ? JSON.parse(fs.readFileSync(options.runtimeEvidence, "utf8")) : null;
+  const context = {candidate,base,sourceSha256:sourceAtStart,productClean:productIsClean(root)};
+  if (!context.productClean) inventoryIssues.push({code:"PRODUCT_TREE_DIRTY"});
+  const registered = new Map(readJson(root, "tools/msw/tests/test_catalog.json").tests.map(t => [t.file,t]));
+  const executed = new Map(), criteria = [], env = {...process.env,PYTHONDONTWRITEBYTECODE:"1",PYTHONUTF8:"1",DE_RESILIENCE_LIVE_BASE:base};
+  if (options.snapshot) env.DE_RELEASED_SNAPSHOT = path.resolve(options.snapshot);
+  const boundedSpawn = (command, argv, settings) => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return {status:null,error:new Error("STAGE_TIME_LIMIT")};
+    return (dependencies.spawn || spawnSync)(command, argv, {...settings,timeout:Math.min(settings?.timeout || remaining, remaining)});
+  };
+  for (const criterion of definitions.criteria) {
+    const checks = [];
+    for (const test of criterion.tests || []) {
+      const key = test.file + "::" + (test.method || "");
+      if (!executed.has(key)) {
+        let result;
+        if (!safeRelative(test.file) || !registered.has(test.file)) result = {status:"FAIL",reason:"TEST_NOT_REGISTERED"};
+        else {
+          const saved = (imported.checks || []).find(c => verifySavedExecution(root,test,c,context));
+          if (saved) result = {status:"PASS",origin:"VERIFIED_SAVED_EXECUTION",sourceHead:saved.sourceHead,executedCases:saved.executedCases,logs:saved.logs,limitations:saved.limitations || []};
+          else if (!options.execute || Date.now() >= deadline) result = {status:"NOT_RUN",reason:Date.now() >= deadline ? "STAGE_TIME_LIMIT" : "EXECUTION_DISABLED"};
+          else {
+            try {
+              const output = [];
+              const run = runner.runSelected({test:registered.get(test.file),options:{caseName:test.method || null,state:null},rootDir:root,env,spawn:boundedSpawn,emit:text=>output.push(text)});
+              const text = output.join("\n");
+              const pass = run.status === "PASS_NEW" && run.exitCode === 0 && (run.skippedCases || 0) === 0 && verifiedUnittestOutput(text,run.executedCases);
+              result = {status:pass?"PASS":"FAIL",origin:run.status,executedCases:run.executedCases,exitCode:run.exitCode,elapsedMs:run.elapsedMs,output:text.slice(-24000)};
+            } catch(error) { result = {status:"FAIL",reason:error.message}; }
+          }
+        }
+        executed.set(key,result);
+      }
+      checks.push({test,...executed.get(key)});
+    }
+    let status = checks.some(c=>c.status === "FAIL") ? "FAIL" : checks.some(c=>c.status !== "PASS") ? "NOT_RUN" : "PASS";
+    if (criterion.id === "MAKER_CORE_FLOW") status = makerFlowStatus(runtime,context);
+    if (criterion.id === "MATCHED_CREDITS") status = matchedCreditStatus(runtime,context);
+    criteria.push({id:criterion.id,requirement:criterion.requirement,status,checks,
+      ...(criterion.id === "DATA_PRESERVATION" ? {hostStatus:status,makerRollback:makerRollbackStatus(runtime,context)} : {})});
+  }
+  const sourceAtEnd = sourceFingerprint(root);
+  if (!productIsClean(root) || git(root,["rev-parse","HEAD"]).trim() !== candidate) inventoryIssues.push({code:"CANDIDATE_CHANGED_DURING_GATE"});
+  if (sourceAtEnd !== sourceAtStart) inventoryIssues.push({code:"PRODUCT_SOURCE_CHANGED_DURING_GATE"});
+  const ok = !inventoryIssues.length && criteria.every(c=>c.status === "PASS" && (!c.makerRollback || c.makerRollback === "PASS"));
+  const summary = {schemaVersion:1,gate:"LIVE_SIX_CRITERIA",candidate,liveBase:base,sourceSha256:sourceAtStart,sourceAtEndSha256:sourceAtEnd,
+    startedUtc:new Date(started).toISOString(),finishedUtc:new Date().toISOString(),deadlineUtc:new Date(deadline).toISOString(),ok,
+    status:ok?"PASS":criteria.some(c=>c.status === "FAIL" || c.makerRollback === "FAIL") || inventoryIssues.length?"FAIL":"PENDING_RUNTIME_OR_UNEXECUTED",
+    deploymentAuthorized:false,serverRpcCount:inventory.length,serverRpcInventory:inventory,inventoryIssues,
+    inventoryMeaning:"Actual Server RPC inventory only; registration does not claim per-RPC execution or economic phase coverage.",
+    criteria,hostChecks:executed.size,hostPass:[...executed.values()].filter(v=>v.status === "PASS").length,
+    deferred:"Internal callback/UI evidence matrices, full shadow wiring, noncritical UI faults and playbook expansion are not release blockers under the latest user contract."};
+  const target = path.resolve(options.summary || path.join(os.tmpdir(),"de-live-six-"+Date.now()+".json"));
+  fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,JSON.stringify(summary,null,2)+"\n");
+  console.log(JSON.stringify({status:summary.status,ok,serverRpcCount:inventory.length,hostChecks:summary.hostChecks,hostPass:summary.hostPass,
+    criteria:criteria.map(({id,status,hostStatus,makerRollback})=>({id,status,...(hostStatus?{hostStatus,makerRollback}:{})})),summary:target},null,2));
+  return summary;
+}
+
 function main(args, dependencies = {}) {
   const options = parseArgs(args);
-  if (options.help) { console.log("node tools/msw/live_resilience_gate.cjs --live-base a23a64a6 [--summary TEMP/report.json] [--snapshot LOCAL_COPY] [--scan-only]\nHost-only. Missing, skipped and NOT_RUN cases fail release readiness. Maker/runtime evidence remains separate."); return { ok: false, status: "NOT_RUN" }; }
+  if (options.help) { console.log("node tools/msw/live_resilience_gate.cjs --live-base live-20261020 [--scope six|extended] [--evidence TEMP/host.json] [--runtime-evidence TEMP/maker.json] [--deadline-utc ISO_UTC] [--summary TEMP/report.json] [--snapshot LOCAL_COPY] [--scan-only]\nDefault six: latest six release criteria and actual Server RPC inventory only. Extended is the deferred historical audit. Missing/NOT_RUN evidence cannot pass release readiness; no Maker or native DB is invoked by this tool."); return { ok: false, status: "NOT_RUN" }; }
+  if ((options.scope || "six") === "six") return runSixCriteria(options, dependencies.root || ROOT, dependencies);
   const root = dependencies.root || ROOT, base = revision(root, options.base);
   const sourceAtStart = sourceFingerprint(root);
   const definitions = readJson(root, FIXTURES + "/scenarios.json");
@@ -339,7 +492,7 @@ function main(args, dependencies = {}) {
   console.log(JSON.stringify({ status: summary.status, ok: summary.ok, coverage: summary.coverage, issueCount: issues.length, summary: target }, null, 2));
   return summary;
 }
-module.exports = { parseArgs, parseCsv, catalogRisks, scanEntries, checkCoverage, checkRows, diffRisks, applySupplementalCases, checkGeneratedArtifacts, main, sha, STAGES };
+module.exports = { parseArgs, parseCsv, catalogRisks, scanEntries, checkCoverage, checkRows, diffRisks, applySupplementalCases, checkGeneratedArtifacts, verifySavedExecution, verifiedArtifacts, verifiedUnittestOutput, runtimeEnvelopeMatches, makerFlowStatus, makerRollbackStatus, matchedCreditStatus, validSixContract, sourceFingerprint, productIsClean, runSixCriteria, main, sha, STAGES };
 if (require.main === module) {
   try { if (!main(process.argv.slice(2)).ok) process.exitCode = 1; }
   catch (error) { console.error("LIVE_RESILIENCE_GATE_ERROR " + error.message); process.exitCode = 1; }
