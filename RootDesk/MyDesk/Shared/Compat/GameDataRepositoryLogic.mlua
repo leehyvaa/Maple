@@ -1,13 +1,144 @@
 @Logic
 script GameDataRepositoryLogic extends Logic
 
-	@ExecSpace("ServerOnly")
+	@Sync
+	property string PublicRevision = ""
+
 	method any GetTable(string dataSetName)
-		-- Centralizes read-only access to authored project data sets.
+		-- A server consumes one validated revision. Client presentation follows the synced public subset.
 		if dataSetName == nil or dataSetName == "" then
 			return nil
 		end
+		if dataSetName == "CatalogReleaseIndexData" or string.sub(dataSetName, 1, 4) == "RLS_" then
+			return _CatalogReleasedSnapshotRepositoryLogic:GetCompanion(dataSetName)
+		end
+		if self:IsClient() then
+			self:ApplyClientRevision()
+			if string.sub(self.PublicRevision, 1, 9) == "RELEASED:" then return self:ReleasedTable(dataSetName) end
+		else
+			if self:IsBootstrapTable(dataSetName) then return self:ReleasedTable(dataSetName) end
+			local source = self._T.workingSource or self._T.activeSource
+			if source ~= nil then
+				if source.kind == "RELEASED" then return self:ReleasedTable(dataSetName) end
+				return source.tables[dataSetName] or nil
+			end
+		end
 		return _DataService:GetTable(dataSetName)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyClientRevision()
+		if self._T.clientRevision == self.PublicRevision then return end
+		local reset = self._T.clientResetPort
+		if type(reset) ~= "function" then return end
+		self._T.clientRevision = self.PublicRevision
+		self._T.releasedViews = nil
+		local cleared = pcall(reset)
+		if not cleared then log_warning("DE-DATA CATALOG_CLIENT_CACHE_RESET_FAILED") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterClientResetPort(any reset)
+		self._T.clientResetPort = reset
+		self:ApplyClientRevision()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Existing cached catalog consumers may not call GetTable again, so observe the synced revision here.
+		self:ApplyClientRevision()
+	end
+
+	method boolean IsBootstrapTable(string name)
+		-- These read-only definitions let verified runtime OFF overrides load even when candidate CSV is broken.
+		return name == "OperationsPolicyData" or name == "OperationalFlagData"
+			or name == "LiveOpsEventData" or name == "GMMessageData"
+	end
+
+	method table MatrixView(table matrix)
+		if type(matrix) ~= "table" or type(matrix.columns) ~= "table" or type(matrix.rows) ~= "table" then return nil end
+		local columns, rows = {}, matrix.rows
+		for index, name in ipairs(matrix.columns) do columns[name] = index end
+		-- Only primitive cells escape this read-only view; callers cannot mutate the backing revision.
+		return {GetRowCount=function() return #rows end, GetCell=function(_, row, column)
+			local cells, index = rows[row], type(column) == "number" and column or columns[column]
+			if cells == nil or index == nil then return nil end
+			return cells[index]
+		end, FindRow=function(_, column, value)
+			local index = columns[column]
+			if index == nil then return nil end
+			for _, cells in ipairs(rows) do
+				if cells[index] == value then
+					return {Count=function() return #matrix.columns end,
+						GetItem=function(_, key) return cells[columns[key]] end}
+				end
+			end
+			return nil
+		end}
+	end
+
+	method any ReleasedTable(string name)
+		-- Native read-only handles preserve public/private metadata without a second decoded matrix.
+		return _CatalogReleasedSnapshotRepositoryLogic:GetNative(name)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean BeginCandidate()
+		local tables = {}
+		for _, name in ipairs(_CatalogReleasedSnapshotRepositoryLogic:Names()) do
+			if self:IsBootstrapTable(name) then
+				tables[name] = self:ReleasedTable(name)
+			else
+				local native = _DataService:GetTable(name)
+				if native ~= nil then
+					local columns, rows = _CatalogReleasedSnapshotRepositoryLogic:Columns(name), {}
+					for row = 1, native:GetRowCount() do
+						local cells = {}
+						for index, column in ipairs(columns) do cells[index] = native:GetCell(row, column) end
+						table.insert(rows, cells)
+					end
+					tables[name] = self:MatrixView({columns=columns,rows=rows})
+				end
+			end
+		end
+		self._T.generation = (self._T.generation or 0) + 1
+		self._T.workingSource = {kind="CANDIDATE",tables=tables,
+			revision=_CatalogReleasedSnapshotRepositoryLogic.Revision .. ":" .. tostring(self._T.generation)}
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BeginReleased()
+		-- Reject an incomplete deployment snapshot before selecting it as the working source.
+		if not _CatalogReleasedSnapshotRepositoryLogic:VerifyAll() then error("CATALOG_RELEASE_SET_INVALID") end
+		self._T.workingSource = {kind="RELEASED",revision=_CatalogReleasedSnapshotRepositoryLogic.Revision}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CommitWorking()
+		self._T.activeSource = self._T.workingSource
+		self._T.workingSource = nil
+		self.PublicRevision = self._T.activeSource.kind .. ":" .. self._T.activeSource.revision
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DiscardWorking()
+		self._T.workingSource = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsManagedValidation()
+		return self._T.workingSource ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasActiveRevision()
+		return self._T.activeSource ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ActiveKind()
+		return self._T.activeSource ~= nil and self._T.activeSource.kind or "UNVERIFIED"
 	end
 
 end

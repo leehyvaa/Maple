@@ -13,7 +13,7 @@ script UIPresentationFeatureCatalogLogic extends Logic
 
 	method table BuildTransitionRoutes()
 		-- Validates the actual route policy: crossfade only, without obsolete loading holds or style branches.
-		local dataSet = _DataService:GetTable("UITransitionRouteData")
+		local dataSet = _GameDataRepositoryLogic:GetTable("UITransitionRouteData")
 		if dataSet == nil then return nil end
 		local routes = {}
 		for row = 1, dataSet:GetRowCount() do
@@ -31,7 +31,7 @@ script UIPresentationFeatureCatalogLogic extends Logic
 
 	method table BuildBGMTracks()
 		-- Validates per-track entry/loop offsets alongside the existing playback policy.
-		local dataSet = _DataService:GetTable("BGMTrackData")
+		local dataSet = _GameDataRepositoryLogic:GetTable("BGMTrackData")
 		if dataSet == nil then return nil end
 		local tracksByState = {}
 		local seen = {}
@@ -61,7 +61,7 @@ script UIPresentationFeatureCatalogLogic extends Logic
 	end
 
 	method table BuildBadgeDefinitions()
-		local dataSet = _DataService:GetTable("NotificationBadgeData")
+		local dataSet = _GameDataRepositoryLogic:GetTable("NotificationBadgeData")
 		if dataSet == nil then return nil end
 		local definitions = {}
 		for row = 1, dataSet:GetRowCount() do
@@ -123,7 +123,7 @@ script UIPresentationFeatureCatalogLogic extends Logic
 		-- A `NONE` target is a hidden waiting step: it never shows the overlay and only completes by navigation.
 		-- A `CONFIRM` step is a centered message with a confirm button; pressing it advances and takes the
 		-- expectedAction route (2026-10-11). requiredScreen may list several screens joined by "|".
-		local dataSet = _DataService:GetTable("TutorialStepData")
+		local dataSet = _GameDataRepositoryLogic:GetTable("TutorialStepData")
 		if dataSet == nil then return nil end
 		local allowedScreens = { PRODUCT_HOME = true, SCOUT = true, DUNGEON_EXPEDITION = true,
 			MANUAL_DUNGEON = true, OBJECTIVES = true, MANAGEMENT = true, MEMBER_DETAIL = true }
@@ -190,7 +190,7 @@ script UIPresentationFeatureCatalogLogic extends Logic
 		-- (a HelpOverlayData screenKey), so the first visit and the "?" replay explain the same way (2026-10-05).
 		-- `pages` holds one film per page when enabled, none when disabled. A helpKey of several films joined by
 		-- "|" is a paged card: each tap turns one page and the card is seen after its last (2026-10-11 league welcome).
-		local dataSet = _DataService:GetTable("FeatureIntroCardData")
+		local dataSet = _GameDataRepositoryLogic:GetTable("FeatureIntroCardData")
 		if dataSet == nil then return nil end
 		local cardsByKey, cardKeyByScreen = {}, {}
 		for row = 1, dataSet:GetRowCount() do
@@ -229,7 +229,7 @@ script UIPresentationFeatureCatalogLogic extends Logic
 		-- pressable button), FRAME draws one frame with no copy, NOTE writes copy with an arrow to its target
 		-- inside another hole (several features under one frame), TAG writes a one-line name right under its
 		-- target (no arrow, no frame).
-		local dataSet = _DataService:GetTable("HelpOverlayData")
+		local dataSet = _GameDataRepositoryLogic:GetTable("HelpOverlayData")
 		if dataSet == nil then return nil end
 		local screens = {}
 		for row = 1, dataSet:GetRowCount() do

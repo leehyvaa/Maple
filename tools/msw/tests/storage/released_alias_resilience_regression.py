@@ -1,6 +1,7 @@
 """Released codec dictionaries survive mutable CSV faults with no storage IO."""
 import csv
 import io
+import json
 import subprocess
 import sys
 import unittest
@@ -19,6 +20,9 @@ class ReleasedAliasResilienceRegression(unittest.TestCase):
         connect_actual_codec(self.h)
         self.h.load_class('ContentValidatorLogic', {'BuildIdSet', 'ValidateDataSetManifest'})
         self.lua = self.h.lua
+        self.fixture = json.loads((ROOT / 'tools/msw/fixtures/resilience/released_alias_faults.json').read_text(encoding='utf-8'))
+        self.lua.globals().logical = json.dumps(self.fixture['logical'],separators=(',',':'))
+        self.lua.globals().unknownFingerprint = self.fixture['unknownFingerprint']
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/PersistenceCodecAliasData.csv').open(encoding='utf-8-sig', newline='') as stream:
             self.rows = list(csv.DictReader(stream))
         self.lua.execute('''
@@ -29,7 +33,6 @@ class ReleasedAliasResilienceRegression(unittest.TestCase):
             _DataStorageService=setmetatable({},{__index=function()error('catalog must not access storage')end})
             _SharedStorageLogic=setmetatable({},{__index=function()error('catalog must not access shared storage')end})
             releasedWire={}
-            logical='{"schemaVersion":1,"dataVersion":7,"gold":123,"currentRun":{"runId":"kept","phase":"ACTIVE"},"unknown":{"future":false},"receipt":"opaque"}'
             for name in pairs(alias.FingerprintsByCodec)do
                 local result=codec:EncodePayload(logical,{codecId=name,schemaVersion=1})
                 assert(result.ok,result.code);releasedWire[name]=result.storedJson
@@ -66,8 +69,7 @@ class ReleasedAliasResilienceRegression(unittest.TestCase):
 
     def test_added_alias_keeps_all_seven_released_readers_and_writers(self):
         rows = [dict(row) for row in self.rows]
-        rows.append(dict(codecId='CHARACTERS_TEXT_KEYS_3', aliasOrder='105', propertyName='futureAddedField',
-                         maintainerNote='candidate only', enabled='true'))
+        rows.append(dict(self.fixture['addedAlias']))
         self.install(rows)
         self.assert_preserved()
         self.lua.execute("assert(alias.LastErrorCode=='PERSIST_CODEC_RELEASED_DICTIONARY_ACTIVE' and #aliasEvents==1)")
@@ -75,7 +77,7 @@ class ReleasedAliasResilienceRegression(unittest.TestCase):
     def test_deleted_reordered_disabled_and_malformed_aliases_preserve_existing_payloads(self):
         variants = []
         variants.append(self.rows[:-1])
-        for field, value in (('propertyName', 'differentField'), ('enabled', 'false'), ('aliasOrder', '999')):
+        for field, value in self.fixture['edits']:
             rows = [dict(row) for row in self.rows]
             rows[0][field] = value
             variants.append(rows)
@@ -102,7 +104,7 @@ class ReleasedAliasResilienceRegression(unittest.TestCase):
     def test_unknown_fingerprint_is_rejected_without_interpreting_current_dictionary(self):
         self.lua.execute('''
             for name,raw in pairs(releasedWire)do
-                local wrapper=_HttpService:JSONDecode(raw);wrapper.aliasFingerprint=1
+                local wrapper=_HttpService:JSONDecode(raw);wrapper.aliasFingerprint=unknownFingerprint
                 local result=codec:DecodePayload(_HttpService:JSONEncode(wrapper),{codecId=name,schemaVersion=1})
                 assert(not result.ok and result.code=='PERSIST_CODEC_ALIAS_CATALOG')
             end
@@ -131,6 +133,7 @@ class ReleasedAliasResilienceRegression(unittest.TestCase):
                 for byte in (row['aliasOrder'] + ':' + row['propertyName'] + ';').encode('utf-8'):
                     fingerprint = (fingerprint * 131 + byte) % 2147483647
             self.assertEqual(fingerprint, self.lua.globals().alias.FingerprintsByCodec[name])
+            self.assertEqual(fingerprint, self.fixture['fingerprints'][name])
 
 
 if __name__ == '__main__':

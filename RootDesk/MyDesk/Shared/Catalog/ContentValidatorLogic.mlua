@@ -12,13 +12,26 @@ script ContentValidatorLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table EffectivePersistenceCatalog(string dataSetName)
+		if dataSetName == "PersistenceCodecAliasData" then
+			return _PersistenceCodecAliasCatalogLogic:EffectiveValidationSummary()
+		end
+		if (dataSetName == "PersistenceRuntimePolicyData" or dataSetName == "RequestRateLimitData")
+			and _PersistenceRuntimePolicyCatalogLogic.CatalogReady == true then
+			local summary = _PersistenceRuntimePolicyCatalogLogic:EffectiveValidationSummary(dataSetName)
+			if summary.source == "LAST_GOOD" or summary.source == "RELEASED_BASELINE" then return summary end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildIdSet(string dataSetName, string column)
 		-- Builds a unique simple or comma-delimited composite key set and rejects incomplete or duplicate rows.
-		if dataSetName == "PersistenceCodecAliasData" and column == "codecId,aliasOrder" then
-			local effective = _PersistenceCodecAliasCatalogLogic:EffectiveValidationSummary()
+		local effective = self:EffectivePersistenceCatalog(dataSetName)
+		if effective ~= nil then
 			return effective.ok and effective.ids or nil
 		end
-		local dataSet = _DataService:GetTable(dataSetName)
+		local dataSet = _GameDataRepositoryLogic:GetTable(dataSetName)
 		if dataSet == nil or column == nil or column == "" then
 			return nil
 		end
@@ -58,7 +71,7 @@ script ContentValidatorLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ValidateDataSetManifest()
 		-- Treats the manifest as the source of truth for required tables, row cardinality, and primary keys.
-		local manifest = _DataService:GetTable("DataSetManifestData")
+		local manifest = _GameDataRepositoryLogic:GetTable("DataSetManifestData")
 		if manifest == nil then
 			return { ok = false, code = "DATASET_MANIFEST_MISSING", dataSetName = "DataSetManifestData" }
 		end
@@ -104,15 +117,15 @@ script ContentValidatorLogic extends Logic
 					dataSetName = dataSetName, cardinalityMode = cardinalityMode,
 					expected = manifest:GetRowCount(), actual = minRows }
 			end
-			local dataSet = _DataService:GetTable(dataSetName)
-			if dataSet == nil and dataSetName ~= "PersistenceCodecAliasData" then
+			local dataSet = _GameDataRepositoryLogic:GetTable(dataSetName)
+			local effective = self:EffectivePersistenceCatalog(dataSetName)
+			if dataSet == nil and effective == nil then
 				return { ok = false, code = "DATASET_MISSING", dataSetName = dataSetName }
 			end
 			local count = dataSet ~= nil and dataSet:GetRowCount() or 0
-			if dataSetName == "PersistenceCodecAliasData" then
-				local effective = _PersistenceCodecAliasCatalogLogic:EffectiveValidationSummary()
+			if effective ~= nil then
 				if not effective.ok then return effective end
-				count, minRows, primaryKey = effective.count, effective.count, "codecId,aliasOrder"
+				count, minRows = effective.count, effective.count
 			end
 			if cardinalityMode == "EXACT" and count ~= minRows then
 				return { ok = false, code = "ROW_COUNT_NOT_EXACT", dataSetName = dataSetName,
@@ -151,7 +164,7 @@ script ContentValidatorLogic extends Logic
 		}
 		local referenced = 0
 		for _, source in ipairs(sources) do
-			local dataSet = _DataService:GetTable(source[1])
+			local dataSet = _GameDataRepositoryLogic:GetTable(source[1])
 			for row = 1, dataSet:GetRowCount() do
 				local key = dataSet:GetCell(row, source[2])
 				if catalog[key] ~= true then
@@ -166,14 +179,14 @@ script ContentValidatorLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ValidateSkillVisualMappings(table skillIds)
 		local skillContracts = {}
-		local skillCatalog = _DataService:GetTable("SkillCatalogData")
+		local skillCatalog = _GameDataRepositoryLogic:GetTable("SkillCatalogData")
 		for row = 1, skillCatalog:GetRowCount() do
 			local id = skillCatalog:GetCell(row, "skillId")
 			skillContracts[id] = { skillClass = skillCatalog:GetCell(row, "skillClass"),
 				legacyAlias = skillCatalog:GetCell(row, "legacyAlias") or "",
 				displayName = skillCatalog:GetCell(row, "displayName") or "" }
 		end
-		local skillPresentation = _DataService:GetTable("SkillPresentationData")
+		local skillPresentation = _GameDataRepositoryLogic:GetTable("SkillPresentationData")
 		local mappedPresentationIds = {}
 		for row = 1, skillPresentation:GetRowCount() do
 			local id = skillPresentation:GetCell(row, "skillId")
@@ -191,7 +204,7 @@ script ContentValidatorLogic extends Logic
 				return { ok = false, code = "SKILL_PRESENTATION_MISSING", id = id }
 			end
 		end
-		local skills = _DataService:GetTable("SkillVisualData")
+		local skills = _GameDataRepositoryLogic:GetTable("SkillVisualData")
 		local mappedSkillIds = {}
 		for row = 1, skills:GetRowCount() do
 			local id = skills:GetCell(row, "skillId")
@@ -230,12 +243,12 @@ script ContentValidatorLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ValidateMonsterVisualMappings(table monsterIds)
 		local monsterContracts = {}
-		local monsterDefinitions = _DataService:GetTable("MonsterFullData")
+		local monsterDefinitions = _GameDataRepositoryLogic:GetTable("MonsterFullData")
 		for row = 1, monsterDefinitions:GetRowCount() do
 			local id = monsterDefinitions:GetCell(row, "monsterId")
 			monsterContracts[id] = monsterDefinitions:GetCell(row, "localeKey") or ""
 		end
-		local monsters = _DataService:GetTable("MonsterVisualData")
+		local monsters = _GameDataRepositoryLogic:GetTable("MonsterVisualData")
 		local mappedMonsterIds = {}
 		for row = 1, monsters:GetRowCount() do
 			local id = monsters:GetCell(row, "monsterId")
@@ -277,7 +290,7 @@ script ContentValidatorLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ValidateAvatarVisualMappings(table starterAvatarIds)
-		local avatars = _DataService:GetTable("AvatarVisualData")
+		local avatars = _GameDataRepositoryLogic:GetTable("AvatarVisualData")
 		local mappedAvatarIds = {}
 		for row = 1, avatars:GetRowCount() do
 			local templateId = avatars:GetCell(row, "templateId")
@@ -312,7 +325,7 @@ script ContentValidatorLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ValidateEquipmentVisualMappings(table equipmentIds)
-		local equipment = _DataService:GetTable("EquipmentVisualData")
+		local equipment = _GameDataRepositoryLogic:GetTable("EquipmentVisualData")
 		local mappedEquipmentIds = {}
 		local allowedAvatarSlots = { BODY = true, CAP = true, CAPE = true, COAT = true,
 			EAR_ACCESSORY = true, EYE_ACCESSORY = true, FACE_ACCESSORY = true, FACE = true, GLOVE = true,
@@ -392,9 +405,9 @@ script ContentValidatorLogic extends Logic
 			return { ok = false, code = "CHARACTER_GENERATION_CATALOG_INVALID" }
 		end
 		local names = _CharacterGenerationCatalogLogic:NonLegacyNameCount()
-		local nameData = _DataService:GetTable("CharacterNamePoolData")
-		local partData = _DataService:GetTable("AvatarPartPoolData")
-		local ruleData = _DataService:GetTable("CharacterGenerationRuleData")
+		local nameData = _GameDataRepositoryLogic:GetTable("CharacterNamePoolData")
+		local partData = _GameDataRepositoryLogic:GetTable("AvatarPartPoolData")
+		local ruleData = _GameDataRepositoryLogic:GetTable("CharacterGenerationRuleData")
 		if nameData == nil or partData == nil or ruleData == nil then
 			return { ok = false, code = "CHARACTER_GENERATION_DATASET_MISSING" }
 		end
@@ -410,7 +423,7 @@ script ContentValidatorLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ValidateBalanceTargets()
 		-- Validates balance target bounds, uniqueness, priority, and data-authored hard-gate flags.
-		local dataSet = _DataService:GetTable("BalanceTargetData")
+		local dataSet = _GameDataRepositoryLogic:GetTable("BalanceTargetData")
 		local ids = {}
 		local hardGateCount = 0
 		for row = 1, dataSet:GetRowCount() do
@@ -442,7 +455,7 @@ script ContentValidatorLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ValidateMonetizationPolicy()
 		-- Enforces zero paid competitive power and validates the operator-facing grant contract.
-		local dataSet = _DataService:GetTable("MonetizationPolicyData")
+		local dataSet = _GameDataRepositoryLogic:GetTable("MonetizationPolicyData")
 		if dataSet == nil then
 			return { ok = false, code = "MONETIZATION_POLICY_MISSING" }
 		end
@@ -474,7 +487,7 @@ script ContentValidatorLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ValidateMonsterDropSkillStoneCoverage(table monsterIds, table hiddenBossMonsterIds)
 		-- Validates canonical per-monster skill-stone references and required BASE/HIDDEN coverage.
-		local skillData = _DataService:GetTable("SkillCatalogData")
+		local skillData = _GameDataRepositoryLogic:GetTable("SkillCatalogData")
 		local canonicalSkillStoneIds = {}
 		for row = 1, skillData:GetRowCount() do
 			if skillData:GetCell(row, "enabled") == "true" and skillData:GetCell(row, "skillClass") == "SLOT" then
@@ -483,7 +496,7 @@ script ContentValidatorLogic extends Logic
 		end
 		if not _MonsterSkillCatalogLogic:EnsureLoaded() then return { ok = false, code = "MONSTER_SKILL_CATALOG_INVALID" } end
 		for _, skillId in ipairs(_MonsterSkillCatalogLogic:GetIds()) do canonicalSkillStoneIds[skillId] = true end
-		local monsterDrops = _DataService:GetTable("MonsterDropData")
+		local monsterDrops = _GameDataRepositoryLogic:GetTable("MonsterDropData")
 		local monsterDropCoverage = {}
 		local baseSkillStoneCoverage = {}
 		local hiddenSkillStoneCoverage = {}
@@ -553,14 +566,14 @@ script ContentValidatorLogic extends Logic
 		if monsterIds == nil or dungeonIds == nil or eventIds == nil or choiceIds == nil or trapIds == nil then
 			return { ok = false, code = "DUNGEON_CONTENT_ID_DUPLICATE" }
 		end
-		local dungeonPools = _DataService:GetTable("DungeonMonsterPoolData")
+		local dungeonPools = _GameDataRepositoryLogic:GetTable("DungeonMonsterPoolData")
 		for row = 1, dungeonPools:GetRowCount() do
 			if dungeonIds[dungeonPools:GetCell(row, "dungeonId")] ~= true
 				or monsterIds[dungeonPools:GetCell(row, "monsterId")] ~= true then
 				return { ok = false, code = "DUNGEON_MONSTER_POOL_REF_INVALID" }
 			end
 		end
-		local hiddenBossPools = _DataService:GetTable("DungeonHiddenBossPoolData")
+		local hiddenBossPools = _GameDataRepositoryLogic:GetTable("DungeonHiddenBossPoolData")
 		local hiddenBossDungeonCoverage = {}
 		local hiddenBossMonsterIds = {}
 		for row = 1, hiddenBossPools:GetRowCount() do
@@ -578,7 +591,7 @@ script ContentValidatorLogic extends Logic
 				return { ok = false, code = "HIDDEN_BOSS_POOL_COVERAGE_INVALID" }
 			end
 		end
-		local dimensionalBossPools = _DataService:GetTable("DungeonDimensionalBossPoolData")
+		local dimensionalBossPools = _GameDataRepositoryLogic:GetTable("DungeonDimensionalBossPoolData")
 		local dimensionalBossDungeonCoverage = {}
 		local dimensionalBossMonsterIds = {}
 		for row = 1, dimensionalBossPools:GetRowCount() do
@@ -598,26 +611,26 @@ script ContentValidatorLogic extends Logic
 		end
 		local monsterDropResult = self:ValidateMonsterDropSkillStoneCoverage(monsterIds, hiddenBossMonsterIds)
 		if not monsterDropResult.ok then return monsterDropResult end
-		local encounterPools = _DataService:GetTable("MonsterEncounterPoolData")
+		local encounterPools = _GameDataRepositoryLogic:GetTable("MonsterEncounterPoolData")
 		for row = 1, encounterPools:GetRowCount() do
 			if monsterIds[encounterPools:GetCell(row, "monsterId")] ~= true then
 				return { ok = false, code = "MONSTER_ENCOUNTER_POOL_REF_INVALID" }
 			end
 		end
-		local choices = _DataService:GetTable("EventChoiceData")
+		local choices = _GameDataRepositoryLogic:GetTable("EventChoiceData")
 		for row = 1, choices:GetRowCount() do
 			if eventIds[choices:GetCell(row, "eventId")] ~= true then
 				return { ok = false, code = "EVENT_CHOICE_REF_INVALID" }
 			end
 		end
-		local eventPools = _DataService:GetTable("EventPoolData")
+		local eventPools = _GameDataRepositoryLogic:GetTable("EventPoolData")
 		for row = 1, eventPools:GetRowCount() do
 			if eventIds[eventPools:GetCell(row, "eventId")] ~= true
 				or dungeonIds[eventPools:GetCell(row, "dungeonId")] ~= true then
 				return { ok = false, code = "EVENT_POOL_REF_INVALID" }
 			end
 		end
-		local trapPools = _DataService:GetTable("TrapPoolData")
+		local trapPools = _GameDataRepositoryLogic:GetTable("TrapPoolData")
 		for row = 1, trapPools:GetRowCount() do
 			if trapIds[trapPools:GetCell(row, "trapId")] ~= true then
 				return { ok = false, code = "TRAP_POOL_REF_INVALID" }
@@ -641,7 +654,7 @@ script ContentValidatorLogic extends Logic
 		if not manifest.ok then
 			return manifest
 		end
-		local choices = _DataService:GetTable("EventChoiceData")
+		local choices = _GameDataRepositoryLogic:GetTable("EventChoiceData")
 		local eventIds = self:BuildIdSet("EventData", "eventId")
 		if eventIds == nil then
 			return { ok = false, code = "EVENT_ID_DUPLICATE" }

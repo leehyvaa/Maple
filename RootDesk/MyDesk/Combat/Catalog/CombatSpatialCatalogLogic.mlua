@@ -25,7 +25,7 @@ script CombatSpatialCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer ManifestRows(string dataSetName)
-		local manifest = _DataService:GetTable("DataSetManifestData")
+		local manifest = _GameDataRepositoryLogic:GetTable("DataSetManifestData")
 		if manifest == nil then
 			return -1
 		end
@@ -114,7 +114,7 @@ script CombatSpatialCatalogLogic extends Logic
 			self.DeploymentRules = _HttpService:JSONDecode(self.DeploymentRulesJson)
 			return self.DeploymentRules
 		end
-		local spatial = _DataService:GetTable("CombatSpatialRuleData")
+		local spatial = _GameDataRepositoryLogic:GetTable("CombatSpatialRuleData")
 		local rules = spatial ~= nil and self:LoadSpatialRules(spatial) or nil
 		local deployment = rules ~= nil and self:BuildDeploymentRules(rules) or nil
 		if deployment == nil then
@@ -200,8 +200,8 @@ script CombatSpatialCatalogLogic extends Logic
 		if self.IsReady then
 			return true
 		end
-		local spatial = _DataService:GetTable("CombatSpatialRuleData")
-		local weapons = _DataService:GetTable("WeaponReachRuleData")
+		local spatial = _GameDataRepositoryLogic:GetTable("CombatSpatialRuleData")
+		local weapons = _GameDataRepositoryLogic:GetTable("WeaponReachRuleData")
 		if spatial == nil or weapons == nil
 			or self:ManifestRows("CombatSpatialRuleData") ~= spatial:GetRowCount()
 			or self:ManifestRows("WeaponReachRuleData") ~= weapons:GetRowCount() then

@@ -501,7 +501,25 @@ def create_harness():
             'GetRowCount': lambda _, rows=records: len(rows),
             'GetCell': lambda _, index, column, rows=records: rows[int(index) - 1][column],
         })
-    lua.globals()._DataService = lua.table_from({'GetTable': lambda _, name: catalog_tables.get(name)})
+    def catalog_table(_, name):
+        # Native deployment companions are read from real authored CSV only, never a success stub.
+        if name not in catalog_tables and (name == 'CatalogReleaseIndexData' or str(name).startswith('RLS_')):
+            path = ROOT / 'RootDesk/MyDesk/Data/Catalogs' / (name + '.csv')
+            if path.is_file():
+                with path.open(encoding='utf-8-sig', newline='') as stream:
+                    records = list(csv.DictReader(stream))
+                catalog_tables[name] = lua.table_from({
+                    'GetRowCount': lambda _, rows=records: len(rows),
+                    'GetCell': lambda _, index, column, rows=records: rows[int(index)-1].get(column, ''),
+                })
+        return catalog_tables.get(name)
+    lua.globals()._DataService = lua.table_from({'GetTable': catalog_table})
+    if source_inventory.matches('CatalogReleasedSnapshotRepositoryLogic'):
+        load_class('CatalogReleasedSnapshotRepositoryLogic')
+        load_class('CatalogResiliencePortLogic')
+        load_class('PersistenceCompositionLogic', {'InstallCatalogResiliencePorts'})
+        lua.execute('_PersistenceCompositionLogic:InstallCatalogResiliencePorts()')
+    load_class('GameDataRepositoryLogic')
     load_class('MasterDataValueLogic')
     # Both clocks and roaming drivers share the authored, storage-free placement queries.
     load_class('ExplorationRunQueryLogic', {'GetPlayerPreparationStopReason', 'IsBossMovementLocked'})
@@ -579,6 +597,13 @@ def create_harness():
     load_class('PlayerClientSnapshotProjectorLogic', {'CopyValue', 'ProjectInventory', 'ProjectPendingJobs', 'BuildScreenDataJson', 'BuildJson', 'BuildExpeditionHeader', 'ProjectClinicQuotes'})
     # Aggregates, the save coordinator and the DB manager reach the layers above only through this hub.
     load_class('PersistenceHooksLogic')
+    # New memory-only contracts are real authored dependencies; old exported releases lack them.
+    if source_inventory.matches('ResiliencePolicyLogic'):
+        for name in ('LiveOpsCatalogLogic', 'OperationalFlagLogic', 'ResiliencePolicyLogic'):
+            load_class(name)
+    for name in ('ResilienceRequestDomainPolicyLogic', 'AccountAvailabilityPresentationLogic', 'LegacyTerminalMigrationLogic'):
+        if source_inventory.matches(name):
+            load_class(name)
 
     from types import SimpleNamespace
     return SimpleNamespace(lua=lua, classes=classes, load_class=load_class, compiled=lambda: compiled)

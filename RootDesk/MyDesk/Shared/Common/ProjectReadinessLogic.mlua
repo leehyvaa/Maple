@@ -16,6 +16,24 @@ script ProjectReadinessLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- A verified flag can arrive after cold startup. Observe memory only and attempt the immutable set once.
+		if self.IsReady or not self._T.candidateRejected or self._T.releasedRejected
+			or self._T.recoveryChecking then return end
+		local checked, enabled = pcall(function()
+			return _ResiliencePolicyLogic:IsEnabled("RESILIENCE_CATALOG_FALLBACK_ENABLED")
+		end)
+		if not checked or enabled ~= true then return end
+		self._T.recoveryChecking = true
+		local executed = pcall(function() self:EnsureReady() end)
+		self._T.recoveryChecking = false
+		if not executed then
+			self._T.releasedRejected = true
+			self.LastCode = "CATALOG_BACKGROUND_RECOVERY_EXCEPTION"
+		end
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean Require(boolean condition, string code)
 		-- Performs require within the script's declared authority.
 		if condition then
@@ -54,6 +72,84 @@ script ProjectReadinessLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureReady()
+		if self.IsReady then return true end
+		-- A deterministic CSV rejection is not re-parsed on every player polling tick.
+		if self._T.candidateRejected then
+			local enabled, allowed = pcall(function()
+				return _ResiliencePolicyLogic:IsEnabled("RESILIENCE_CATALOG_FALLBACK_ENABLED")
+			end)
+			if not enabled or allowed ~= true or self._T.releasedRejected then return false end
+		end
+		return self:RefreshCatalogs()
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RefreshCatalogs()
+		-- All typed caches and all cross-catalog checks see one working revision; no account writes occur here.
+		local previous = _CatalogRuntimeStateLogic:Capture()
+		local hadActive = _GameDataRepositoryLogic:HasActiveRevision()
+		local cause = self.LastCode
+		if not self._T.candidateRejected or hadActive then
+			self.IsReady = false
+			local checked, valid = pcall(function()
+				_GameDataRepositoryLogic:BeginCandidate()
+				_CatalogRuntimeStateLogic:Reset()
+				return self:ValidateWorkingSet()
+			end)
+			if checked and valid == true then
+				_GameDataRepositoryLogic:CommitWorking()
+				self._T.candidateRejected, self._T.releasedRejected = false, false
+				return true
+			end
+			cause = checked and self.LastCode or "CATALOG_CANDIDATE_EXCEPTION"
+			self._T.candidateRejected = true
+			_GameDataRepositoryLogic:DiscardWorking()
+			_CatalogRuntimeStateLogic:Restore(previous)
+		end
+		if hadActive then
+			-- Turning fallback OFF cannot discard the active validated reader or mutate its economic definitions.
+			self.IsReady, self.LastCode = true, "CATALOG_LAST_GOOD_ACTIVE"
+			self:ReportFallback(cause)
+			return true
+		end
+		local checkedFlag, allowed = pcall(function()
+			return _ResiliencePolicyLogic:IsEnabled("RESILIENCE_CATALOG_FALLBACK_ENABLED")
+		end)
+		if not checkedFlag or allowed ~= true then
+			self.IsReady, self.LastCode = false, cause
+			return false
+		end
+		self.IsReady = false
+		local checked, valid = pcall(function()
+			_GameDataRepositoryLogic:BeginReleased()
+			_CatalogRuntimeStateLogic:Reset()
+			return self:ValidateWorkingSet()
+		end)
+		if checked and valid == true then
+			_GameDataRepositoryLogic:CommitWorking()
+			self.LastCode = "CATALOG_RELEASED_SET_ACTIVE"
+			self:ReportFallback(cause)
+			return true
+		end
+		self._T.releasedRejected = true
+		_GameDataRepositoryLogic:DiscardWorking()
+		_CatalogRuntimeStateLogic:Restore(previous)
+		self.IsReady = false
+		self.LastCode = checked and self.LastCode or "CATALOG_RELEASED_SET_EXCEPTION"
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReportFallback(string cause)
+		if self._T.reportedCause == cause then return end
+		self._T.reportedCause = cause
+		pcall(function() _ResilienceReportLogic:Record(nil, {eventType="CATALOG_FALLBACK",
+			code=self.LastCode,causeCode=cause,domain="CATALOG_SET",ruleId="CATALOG.ATOMIC_SET",
+			ruleLocation="Shared/Common/ProjectReadinessLogic:RefreshCatalogs"}) end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateWorkingSet()
 		-- Ensures the ready contract is loaded and valid before use.
 		if self.IsReady then
 			return true
@@ -105,6 +201,8 @@ script ProjectReadinessLogic extends Logic
 		) then
 			return nil
 		end
+		local typed = _CatalogRuntimeStateLogic:ValidateTypedOwners()
+		if not self:Require(typed.ok == true, (typed.code or "CATALOG_TYPED_OWNER_INVALID") .. (typed.owner or "")) then return nil end
 		local validation = _ContentValidatorLogic:ValidateAll()
 		if not self:Require(validation.ok == true, validation.code or "CONTENT_VALIDATION_FAILED") then
 			log_error("DE-PH10 STARTUP_CONTENT_FAILED code=" .. tostring(validation.code)

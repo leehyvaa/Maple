@@ -27,7 +27,7 @@ script SkillShowcasePresetBridgeLogic extends Logic
 	method string Catalog()
 		-- Expose only Maker art-picker labels and native attack presentation metadata.
 		local result = {ok=true,monsters={},weapons={}}
-		local monsters = _DataService:GetTable("MonsterFullData")
+		local monsters = _GameDataRepositoryLogic:GetTable("MonsterFullData")
 		for row=1,monsters:GetRowCount() do
 			local id = monsters:GetCell(row,"monsterId")
 			local basic = _HttpService:JSONDecode(monsters:GetCell(row,"basicAttackJson") or "{}")
@@ -35,7 +35,7 @@ script SkillShowcasePresetBridgeLogic extends Logic
 				attackIntervalMs=tonumber(monsters:GetCell(row,"attackIntervalMs")) or 1000,projectile=basic.projectile==true,
 				projectileKind=monsters:GetCell(row,"damageType")=="MAGICAL" and "MAGIC" or "ARROW"}
 		end
-		local weapons = _DataService:GetTable("EquipmentCatalogData")
+		local weapons = _GameDataRepositoryLogic:GetTable("EquipmentCatalogData")
 		for row=1,weapons:GetRowCount() do
 			if weapons:GetCell(row,"slot")=="WEAPON" then result.weapons[weapons:GetCell(row,"templateId")]={name=weapons:GetCell(row,"displayName")} end
 		end

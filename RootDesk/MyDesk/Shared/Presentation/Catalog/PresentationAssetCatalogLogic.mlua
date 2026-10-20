@@ -212,7 +212,7 @@ script PresentationAssetCatalogLogic extends Logic
 		-- AvatarVisualData is intentionally server-only: clients receive the resolved
 		-- renderAppearance DTO and must not query a server-only UserDataSet.
 		if self:IsServer() then
-			avatarVisualData = _DataService:GetTable("AvatarVisualData")
+			avatarVisualData = _GameDataRepositoryLogic:GetTable("AvatarVisualData")
 			if avatarVisualData == nil then
 				return { ok = false }
 			end
@@ -289,7 +289,7 @@ script PresentationAssetCatalogLogic extends Logic
 		if self.IsReady and self.Entries ~= nil then
 			return true
 		end
-		local dataSet = _DataService:GetTable("PresentationAssetData")
+		local dataSet = _GameDataRepositoryLogic:GetTable("PresentationAssetData")
 		if dataSet == nil then
 			return _ValidationResultLogic:FailFalse("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
 		end
@@ -298,11 +298,11 @@ script PresentationAssetCatalogLogic extends Logic
 			return _ValidationResultLogic:FailFalse("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
 		end
 		local entries = assetResult.entries
-		local skillPresentation = _DataService:GetTable("SkillPresentationData")
+		local skillPresentation = _GameDataRepositoryLogic:GetTable("SkillPresentationData")
 		if skillPresentation == nil then
 			return _ValidationResultLogic:FailFalse("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
 		end
-		local skillVisualData = _DataService:GetTable("SkillVisualData")
+		local skillVisualData = _GameDataRepositoryLogic:GetTable("SkillVisualData")
 		if skillVisualData == nil then
 			return _ValidationResultLogic:FailFalse("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
 		end
@@ -315,7 +315,7 @@ script PresentationAssetCatalogLogic extends Logic
 		local skillLocaleKeys = skillResult.skillLocaleKeys
 		local skillVisuals = skillResult.skillVisuals
 		local skillVisualAliases = skillResult.skillVisualAliases
-		local equipmentVisualData = _DataService:GetTable("EquipmentVisualData")
+		local equipmentVisualData = _GameDataRepositoryLogic:GetTable("EquipmentVisualData")
 		if equipmentVisualData == nil then
 			return _ValidationResultLogic:FailFalse("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
 		end
@@ -326,7 +326,7 @@ script PresentationAssetCatalogLogic extends Logic
 		local equipmentVisuals = equipResult.equipmentVisuals
 		local equipmentVisualAliases = equipResult.equipmentVisualAliases
 		local avatarVisuals = equipResult.avatarVisuals
-		local monsterVisuals = _DataService:GetTable("MonsterVisualData")
+		local monsterVisuals = _GameDataRepositoryLogic:GetTable("MonsterVisualData")
 		if monsterVisuals == nil then
 			return _ValidationResultLogic:FailFalse("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
 		end

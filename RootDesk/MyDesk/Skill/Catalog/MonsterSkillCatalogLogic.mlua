@@ -111,12 +111,12 @@ script MonsterSkillCatalogLogic extends Logic
 	method boolean EnsureLoaded()
 		-- Clients load the public skill projection; only servers validate the private monster catalog.
 		if self.Rules ~= nil then return true end
-		local data = _DataService:GetTable("MonsterSkillData")
+		local data = _GameDataRepositoryLogic:GetTable("MonsterSkillData")
 		if data == nil or data:GetRowCount() < 1 then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(0) .. " column=catalog reason=MISSING_OR_EMPTY") return false end
 		local validateMonsters = self:IsServer()
 		local expected, covered, rules, order, visualOwners, bossSlots, tierSkills = {}, {}, {}, {}, {}, {}, {}
 		if validateMonsters then
-			local monsters = _DataService:GetTable("MonsterFullData")
+			local monsters = _GameDataRepositoryLogic:GetTable("MonsterFullData")
 			if monsters == nil or data:GetRowCount() < monsters:GetRowCount() then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(0) .. " column=monsterId reason=MONSTER_COVERAGE_COUNT") return false end
 			for row = 1, monsters:GetRowCount() do expected[monsters:GetCell(row,"monsterId")] = true end
 		end

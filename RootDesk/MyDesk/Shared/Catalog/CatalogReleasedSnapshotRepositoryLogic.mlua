@@ -1,0 +1,130 @@
+@Logic
+script CatalogReleasedSnapshotRepositoryLogic extends Logic
+
+	property string Revision = "6d13b6f99f4cf4e1ae43cd1b5896eea0ab8e50a4e0295e840e751bca619e466f"
+	property integer ExpectedCount = 205
+	property number IndexFingerprint = 1275397176
+
+	method boolean EnsureLoaded()
+		-- The native index identifies one immutable deployment set; never substitute authored CSV here.
+		if self._T.index ~= nil then return true end
+		local native = _DataService:GetTable("CatalogReleaseIndexData")
+		if native == nil or native:GetRowCount() ~= self.ExpectedCount then return false end
+		local indexSpec = {rows=self.ExpectedCount,checksum=self.IndexFingerprint,
+			columns={"logicalName","snapshotName","rowCount","columnsJson","fingerprint","serverOnly","revision"}}
+		local checked, valid = pcall(function() return self:VerifyTable(native, indexSpec) end)
+		if not checked or not valid then return false end
+		local infos, names = {}, {}
+		for row = 1, native:GetRowCount() do
+			local info = self:ReadIndexRow(native, row)
+			if info == nil or infos[info.name] ~= nil then return false end
+			infos[info.name] = info
+			table.insert(names, info.name)
+		end
+		self._T.index, self._T.names = infos, names
+		self._T.verified = {}
+		return true
+	end
+
+	method table ReadIndexRow(any native, integer row)
+		-- Only declarations are public; private values stay in server-only native datasets.
+		local name = native:GetCell(row, "logicalName")
+		local snapshotName = native:GetCell(row, "snapshotName")
+		local rows = tonumber(native:GetCell(row, "rowCount"))
+		local checksum = tonumber(native:GetCell(row, "fingerprint"))
+		local private = native:GetCell(row, "serverOnly")
+		if type(name) ~= "string" or name == "" or snapshotName ~= "RLS_" .. name
+			or native:GetCell(row, "revision") ~= self.Revision
+			or rows == nil or rows < 0 or rows % 1 ~= 0
+			or checksum == nil or checksum < 0 or checksum >= 2147483647 or checksum % 1 ~= 0
+			or (private ~= "true" and private ~= "false") then return nil end
+		local decoded, columns = pcall(function() return _HttpService:JSONDecode(native:GetCell(row, "columnsJson")) end)
+		if not decoded or type(columns) ~= "table" or #columns == 0 then return nil end
+		local seen = {}
+		for _, column in ipairs(columns) do
+			if type(column) ~= "string" or column == "" or seen[column] then return nil end
+			seen[column] = true
+		end
+		return {name=name,snapshotName=snapshotName,rows=rows,columns=columns,checksum=checksum,private=private=="true"}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Names()
+		-- Return a copy so a caller cannot change the canonical inventory.
+		if not self:EnsureLoaded() then error("CATALOG_RELEASE_INDEX_INVALID") end
+		local result = {}
+		for index, name in ipairs(self._T.names) do result[index] = name end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Columns(string name)
+		-- Return copied header names for immutable candidate capture.
+		if not self:EnsureLoaded() or self._T.index[name] == nil then return nil end
+		local result = {}
+		for index, column in ipairs(self._T.index[name].columns) do result[index] = column end
+		return result
+	end
+
+	method boolean IsPublic(string name)
+		-- Preserve the original native server-only boundary in both execution spaces.
+		return self:EnsureLoaded() and self._T.index[name] ~= nil and not self._T.index[name].private
+	end
+
+	method number Mix(number hash, string value)
+		-- Length-prefixed UTF-8 cells match the builder; native newline normalization is harmless.
+		local normalized = string.gsub(string.gsub(value, "\r\n", "\n"), "\r", "\n")
+		local bytes = tostring(#normalized) .. ":" .. normalized
+		for index = 1, #bytes do hash = (hash * 131 + string.byte(bytes, index)) % 2147483647 end
+		return hash
+	end
+
+	method boolean VerifyTable(any native, table info)
+		-- Check every cell before exposing this deployment table.
+		if native == nil or native:GetRowCount() ~= info.rows then return false end
+		local hash = self:Mix(self:Mix(17, tostring(#info.columns)), tostring(info.rows))
+		for _, column in ipairs(info.columns) do hash = self:Mix(hash, column) end
+		for row = 1, info.rows do
+			for _, column in ipairs(info.columns) do
+				local value = native:GetCell(row, column)
+				if type(value) ~= "string" then return false end
+				hash = self:Mix(hash, value)
+			end
+		end
+		return hash == info.checksum
+	end
+
+	method any GetNative(string name)
+		-- Missing or mismatched companions are unavailable; never substitute another revision.
+		if not self:EnsureLoaded() then return nil end
+		local info = self._T.index[name]
+		if info == nil or (self:IsClient() and info.private) then return nil end
+		if self._T.verified[name] ~= nil then return self._T.verified[name] end
+		local native = _DataService:GetTable(info.snapshotName)
+		local checked, valid = pcall(function() return self:VerifyTable(native, info) end)
+		if not checked or not valid then return nil end
+		self._T.verified[name] = native
+		return native
+	end
+
+	method any GetCompanion(string name)
+		-- Manifest checks companions without mixing them into the selected gameplay source.
+		if name == "CatalogReleaseIndexData" then
+			if not self:EnsureLoaded() then return nil end
+			return _DataService:GetTable(name)
+		end
+		if string.sub(name, 1, 4) == "RLS_" then return self:GetNative(string.sub(name, 5)) end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean VerifyAll()
+		-- Cold fallback requires the complete verified set before committing typed catalogs.
+		if not self:EnsureLoaded() then return false end
+		for _, name in ipairs(self._T.names) do
+			if self:GetNative(name) == nil then return false end
+		end
+		return true
+	end
+
+end

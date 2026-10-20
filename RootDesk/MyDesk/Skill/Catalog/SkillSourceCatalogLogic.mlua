@@ -165,10 +165,10 @@ script SkillSourceCatalogLogic extends Logic
 		if self.IsReady then
 			return true
 		end
-		local source = _DataService:GetTable("SkillSourceData")
-		local visual = _DataService:GetTable("SkillSourceVisualData")
-		local animations = _DataService:GetTable("SkillSourceAnimationData")
-		local fallbacks = _DataService:GetTable("SkillSourcePresentationFallbackData")
+		local source = _GameDataRepositoryLogic:GetTable("SkillSourceData")
+		local visual = _GameDataRepositoryLogic:GetTable("SkillSourceVisualData")
+		local animations = _GameDataRepositoryLogic:GetTable("SkillSourceAnimationData")
+		local fallbacks = _GameDataRepositoryLogic:GetTable("SkillSourcePresentationFallbackData")
 		if source == nil or visual == nil or animations == nil or fallbacks == nil or source:GetRowCount() < 1
 			or source:GetRowCount() ~= visual:GetRowCount() then
 			return false
@@ -233,8 +233,8 @@ script SkillSourceCatalogLogic extends Logic
 
 	method boolean LoadResourceRows(table byKey, table byAnimationKey)
 		-- Validates resource candidates and clip foreign keys before publishing the cache.
-		local visual = _DataService:GetTable("SkillSourceVisualData")
-		local animations = _DataService:GetTable("SkillSourceAnimationData")
+		local visual = _GameDataRepositoryLogic:GetTable("SkillSourceVisualData")
+		local animations = _GameDataRepositoryLogic:GetTable("SkillSourceAnimationData")
 		local animationKeys = {}
 		for row = 1, visual:GetRowCount() do
 			local key = visual:GetCell(row, "sourceSkillKey")

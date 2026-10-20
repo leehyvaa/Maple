@@ -1,5 +1,11 @@
 # 게임 데이터 편집 시작점
 
+라이브 카탈로그 복원력: 서버의 카탈로그 읽기는 `GameDataRepositoryLogic`을 통과한다. `ProjectReadinessLogic`은 후보 UserDataSet 전체와 typed 카탈로그·교차 참조를 같은 revision으로 검사한 뒤 한 번에 채택한다. 실패한 후보는 이전 검증 묶음을 지우지 않는다. cold 서버의 배포 기준 묶음 전환은 검증된 `RESILIENCE_CATALOG_FALLBACK_ENABLED`를 따르며, 운영 OFF를 읽기 위한 OperationsPolicy·OperationalFlag·LiveOpsEvent·GMMessage의 읽기 전용 기준 정의와 이미 활성화된 안전한 reader는 OFF에서도 유지한다. 클라이언트는 하나의 동기화된 revision에 맞춰 공개 표만 전환하고 `serveronly=true` 표를 읽을 수 없다. 계정 DB·보상·영수증을 이 과정에서 재작성하지 않는다.
+
+CSV 또는 공개/서버 전용 메타데이터를 바꾸면 `node tools/msw/builders/generate_catalog_snapshot.cjs --publish`로 같은 로컬 배포의 `RLS_*.csv/.userdataset`, `CatalogReleaseIndexData`, `CatalogReleasedSnapshotRepositoryLogic.mlua`의 revision, 카탈로그 캐시 접근부와 `tools/msw/fixtures/resilience/catalog_release_manifest.json`을 갱신한다. `--publish`는 로컬 authoring 파일 생성이며 라이브 배포가 아니다. 생성물을 직접 수정하지 않는다. `--check`는 최신성 검사이며, `python tools/msw/tests/storage/catalog_set_resilience_regression.py`가 실제 전체 준비 검사와 cold/warm·ON/OFF·클라이언트 경계를 검증한다. UserDataSet 205개를 같은 서버 전용/공개 설정으로 복제하고 검증 인덱스 1개를 추가한다. LocaleDataSet 8개는 네이티브 LocalizationService 소유로 남고 CSV 구문·해시 검사만 한다. 신규 데이터셋과 .mlua의 Maker 등록, 실제 native cold 시간과 메모리는 통합 후 별도 검증한다. 호스트 검사는 Maker 빌드·런타임 측정을 대신하지 않는다.
+
+`PersistenceCodecAliasData`의 기존 `(codecId, fingerprint)`는 출시된 저장 사전이다. 기존 codec의 행을 추가·삭제·재정렬해도 reader/writer는 `PersistenceCodecAliasCatalogLogic`의 출시 사전을 사용한다. 새 사전은 새 codec ID와 reader 호환 검증을 먼저 추가해야 한다. 새 정책 한도 감소 검사는 `RESILIENCE_SHADOW_ENABLED`에서 관측하고 `RESILIENCE_ENFORCE_ENABLED`에서 후보를 거부한다. 기존 경제 안전 검사와 원문 보호는 shadow 대상이 아니다.
+
 시작 대원(2026-10-19): `CharacterTemplateData.csv`와 `CharacterGenerationRuleData.STARTER_BASE_ABILITY`는 기존 42 프리셋을 유지한다. 힘/민첩/지능/체력/감각/행운 순서로 전위 10/5/4/10/7/6, 정찰 5/10/4/6/11/6, 마법 4/5/11/6/9/7이다. `StarterAppearanceData.csv`는 신규 계정의 최초 3명에게만 적용한다. 기존 계정의 외형·스탯·성장분을 보정하거나 없는 대원을 다시 지급하지 않는다. 스카우트의 `SCOUT_*` 무작위 생성 규칙은 유지한다.
 
 레벨업 스킬(2026-10-13): 무작위 몬스터 스킬 습득은 제거했다. 신규 레벨업은 교관 전승 판정만으로 스킬 습득 UI를 연다. `LevelGrowthData.generalSkillChance`, `SkillGradeRollData`, `SkillSystemRuleData`의 `OFFER_CANDIDATE_COUNT`·`FAIL_STREAK_*`·`FIRST_SKILL_GUARANTEE_*`·일반 추첨 seed 설정은 구형 데이터/도구 호환용으로 남으며 신규 레벨업에 적용되지 않는다. 값을 바꿔도 몬스터 스킬 레벨업 습득이 재활성화되지 않는다. 전승 확률·보조제·교관 스탯 보너스·승급 고유스킬은 유지한다. 이미 저장된 일반 후보·미결 전승·장착 스킬·숙련도·영수증은 보존한다.

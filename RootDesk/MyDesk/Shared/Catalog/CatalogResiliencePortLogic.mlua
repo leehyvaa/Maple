@@ -1,0 +1,42 @@
+@Logic
+script CatalogResiliencePortLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void RegisterPolicyPort(any callback)
+		-- The server composition root supplies a verified read-only flag lookup.
+		self._T.policyPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterReportPort(any callback)
+		-- The server composition root supplies bounded telemetry; catalogs never write storage.
+		self._T.reportPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterRulePort(any callback)
+		-- The server composition root supplies a memory-only rule denominator counter.
+		self._T.rulePort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsEnabled(string flag)
+		-- Until composition and verified policy exist, optional behavior remains off.
+		if type(self._T.policyPort) ~= "function" then return false end
+		local ok, enabled = pcall(self._T.policyPort, flag)
+		return ok and enabled == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Record(table event)
+		-- Reporting failures cannot invalidate a validated catalog reader.
+		if type(self._T.reportPort) == "function" then pcall(self._T.reportPort, event) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordRuleEvaluation(string ruleId, number count)
+		-- Evaluation counters share the existing bounded producer transport.
+		if type(self._T.rulePort) == "function" then pcall(self._T.rulePort, ruleId, count) end
+	end
+
+end

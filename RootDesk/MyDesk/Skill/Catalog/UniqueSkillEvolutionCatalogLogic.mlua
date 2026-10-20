@@ -13,7 +13,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		-- Server progression is authoritative; the client only projects stages from the public skill table.
 		if self.MaximumStage > 0 then return self.MaximumStage end
 		if self:IsClient() then
-			local skills = _DataService:GetTable("UniqueSkillEvolutionData")
+			local skills = _GameDataRepositoryLogic:GetTable("UniqueSkillEvolutionData")
 			if skills == nil or skills:GetRowCount() < 1 then
 				log_error("DE-DATA UNIQUE_STAGE_RULE_INVALID reason=PUBLIC_SKILL_DATA_MISSING") return 0
 			end
@@ -28,7 +28,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 			self.MaximumStage = maximum
 			return maximum
 		end
-		local data = _DataService:GetTable("PromotionProgressionData")
+		local data = _GameDataRepositoryLogic:GetTable("PromotionProgressionData")
 		local minimum = _DataSetManifestCatalogLogic:GetDeclaredMinimum("PromotionProgressionData")
 		if data == nil or minimum < 1 or data:GetRowCount() < minimum then
 			log_error("DE-DATA UNIQUE_STAGE_RULE_INVALID reason=PROMOTION_DATA_MISSING")
@@ -57,7 +57,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		if self.Families ~= nil then return true end
 		local maximumStage = self:GetMaximumStage()
 		if maximumStage < 1 then return false end
-		local data = _DataService:GetTable("UniqueSkillEvolutionData")
+		local data = _GameDataRepositoryLogic:GetTable("UniqueSkillEvolutionData")
 		local minimum = 1
 		if not self:IsClient() then minimum = _DataSetManifestCatalogLogic:GetDeclaredMinimum("UniqueSkillEvolutionData") end
 		if data == nil or minimum < 1 or data:GetRowCount() < minimum then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(0) .. " column=catalog reason=MISSING_OR_TOO_SMALL") return false end
