@@ -216,6 +216,8 @@ class ResilienceCollectorTests(unittest.TestCase):
         self.market(6, '1000004')
         self.assertEqual(len(self.rows('alerts')), 1)
         self.assertEqual(len(self.rows('resilience_market')), 1)
+        with self.archive.connect() as db:
+            self.assertIn('SEV2 PB7', db.execute('SELECT body FROM alerts').fetchone()[0])
 
     def test_market_immediate_coalesces_instances_builds_and_edits_one_message(self):
         self.market(1, '1000005', at=1000)
@@ -228,6 +230,7 @@ class ResilienceCollectorTests(unittest.TestCase):
         self.assertEqual(worker.tick(1090), 'SENT')
         self.assertEqual(len(calls), 2)
         self.assertIn('servers=2 occurrences=2', calls[-1]['content'])
+        self.assertIn('SEV1 PB4', calls[-1]['content'])
         with self.archive.connect() as db:
             self.assertEqual(db.execute('SELECT message_id,revision,delivered_revision FROM alerts').fetchone(), ('456', 2, 2))
 
@@ -253,6 +256,8 @@ class ResilienceCollectorTests(unittest.TestCase):
         self.assertEqual(len(self.rows('alerts')), 1)
         self.market(3, 'MARKET_CATALOG_INVALID', 'instance3', at=3599)
         self.assertEqual(len(self.rows('alerts')), 2)
+        with self.archive.connect() as db:
+            self.assertTrue(all('SEV2 PB5' in row[0] for row in db.execute('SELECT body FROM alerts')))
 
 
 if __name__ == '__main__':

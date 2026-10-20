@@ -321,7 +321,11 @@ class ResilienceEngine:
         for producer, build, native in rows:
             builds[build] = builds.get(build, 0)+1
             details[native] = details.get(native, 0)+1
-        content = (f"{'SEV1' if immediate else 'SEV2'} PB3 MARKET_PERIODIC_SETTLEMENT alertCode={code} "
+        severity = 'SEV1' if code == '1000005' else 'SEV2'
+        playbook = ('PB4 크레딧 소진' if code == '1000005' else
+                    'PB5 카탈로그 fallback' if code == 'MARKET_CATALOG_INVALID' else
+                    'PB7 결과 불명 쓰기 장기화')
+        content = (f"{severity} {playbook} MARKET_PERIODIC_SETTLEMENT alertCode={code} "
                    f"servers={len({r[0] for r in rows})} occurrences={len(rows)} window=30m "
                    f"builds={canonical(builds)} details={canonical(details)}")
         identity = digest([scope, 'MARKET', [code, bucket]])
