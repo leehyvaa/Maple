@@ -72,16 +72,21 @@ def load_authored_handler(harness, class_name, handler_name):
 class UIArchitectureRegressionTests(unittest.TestCase):
     def test_champions_open_uses_the_same_correlated_read_as_refresh(self):
         harness = create_harness()
-        harness.load_class("HeadquartersUILogic", {"Open", "RefreshSeason"})
+        harness.load_class("ChampionsRequestRecoveryLogic")
+        harness.load_class("HeadquartersUILogic", {"Open", "RefreshSeason", "RequestSeasonRefresh", "InstallChampionsRecovery"})
         harness.lua.execute("""
             local view = _HeadquartersUILogic
             local bridge, calls = {}, 0
             _EntityService={GetEntityByPath=function() return nil end}
             _UtilLogic.ElapsedSeconds=0
+            _UIScreenStateLogic={CurrentScreen='PRODUCT_HOME'}
+            _UIRequestWaitLogic:RegisterPolicyPort({enabled=function()return true end})
             view.ScreenRoot = {Enable=false}
             view.EnsureInitialized = function() end
             view.GetBridge = function() return bridge end
             view.SetState = function() end
+            view.RefreshChampionsActionButtons=function()end
+            view.ShowToast=function()end
             view.Navigate = function(self,screen) self.CurrentScreen=screen end
             _HeadquartersEnergyPurchaseUILogic = {Close=function(self,reason) assert(reason == 'HQ_OPEN') end}
             _PresentationCopyCatalogLogic = {Text=function(self,key) return key end}
@@ -95,8 +100,12 @@ class UIArchitectureRegressionTests(unittest.TestCase):
             local firstId = view._T.hqReadIds.GetSeason
             view:RefreshSeason()
             assert(calls == 1, "A pending season read must be coalesced")
-            _UtilLogic.ElapsedSeconds=_UIPresentationRuleCatalogLogic:GetNumber("CHAMPIONS_READ_TIMEOUT_SECONDS")
-            view:RefreshSeason()
+            _GameRequestBridgeSeasonLogic.RequestObserveSeason=function(self,owner,season,requestId)
+                assert(owner==bridge and season=='' and requestId==view._T.hqReadIds.GetSeason)
+                calls=calls+1
+            end
+            _UIRequestWaitLogic:Advance(2)
+            _UIRequestWaitLogic:Advance(2)
             assert(calls == 2 and view._T.hqReadIds.GetSeason ~= firstId)
         """)
 
@@ -104,6 +113,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
     def setUpClass(cls):
         cls.harness = create_harness()
         cls.harness.load_class("UIRequestWaitLogic")
+        cls.harness.load_class("ChampionsRequestRecoveryLogic")
         cls.harness.load_class("HeadquartersAlliancePresenterLogic", {"IsAllianceOperation"})
         cls.lua = cls.harness.lua
         cls.maintenance = cls.harness.load_class("ExpeditionMaintenanceUILogic", {"OnUpdate"})
@@ -339,7 +349,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
             """
         )
         view.OnHeadquartersRequestResult(view, self._event("GetSeason"))
-        self.assertIsNone(view._T.hqReadIds.GetSeason)
+        self.assertEqual(view._T.hqReadIds.GetSeason, "season-current")
         self.assertEqual(self.lua.globals()._test_decode_calls, 0)
 
     def test_headquarters_records_resource_id_before_dispatch_and_reset_invalidates_it(self):

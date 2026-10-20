@@ -1,0 +1,186 @@
+@Logic
+script ChampionsRequestRecoveryLogic extends Logic
+
+	property table Context = nil
+	property table Intent = nil
+	property table ReadOwner = nil
+	property integer Visit = 0
+	property boolean ViewUnavailable = false
+
+	@ExecSpace("ClientOnly")
+	method void Install(table context)
+		-- Bind a small presentation interface independent from parent screen lifetime.
+		self.Context=context
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Leave()
+		-- Closing a view detaches rendering without granting a second shared mutation.
+		self.Visit+=1
+		self.ViewUnavailable=false
+		if self.ReadOwner~=nil then _UIRequestWaitLogic:Close(self.ReadOwner);self.ReadOwner=nil end
+		if self.Intent~=nil then self.Intent.background=true;_UIRequestWaitLogic:Close(self.Intent);self:Schedule(self.Intent) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Current(table owner)
+		-- Only the still-owned championship view may receive late data or replay navigation.
+		return self.Context~=nil and self.Context.Current() and owner.visit==self.Visit
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Begin(string operation, string id)
+		-- Freeze original command identity; metadata proves the whole shared operation.
+		if self.Intent~=nil or self.Context==nil or self.ViewUnavailable then return false end
+		if self.ReadOwner~=nil then _UIRequestWaitLogic:Close(self.ReadOwner);self.ReadOwner=nil end
+		local season=self.Context.Season() or {}
+		local owner={operation=operation,id=id,visit=self.Visit,seasonId=season.seasonId or "",active=true,observer={active=true}}
+		self.Intent=owner
+		_UIRequestWaitLogic:Track(owner,operation,id,{visual=function()self:Release(owner);self:Schedule(owner)end,
+			expired=function()self:Release(owner);self:Schedule(owner)end})
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Release(table owner)
+		-- The screen becomes nonblocking at two seconds; mutation permission remains separate.
+		owner.background=true
+		if owner==self.ReadOwner then self.ViewUnavailable=true end
+		if self:Current(owner) then
+			self.Context.State("CONTENT","");self.Context.Render()
+			if not owner.notified and (owner.waitReads or 0)==0 then
+				owner.notified=true;self.Context.Notice(_PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable"))
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Read(boolean background, boolean pure, integer carry)
+		-- The normal schedule is unchanged; fault retries never advance a season or grant rewards.
+		local context=self.Context
+		if context==nil or not context.Current() or self.Intent~=nil then return false end
+		if self.ReadOwner~=nil and not pure then return false end
+		local bridge=context.Bridge()
+		if bridge==nil then return false end
+		if self.ReadOwner~=nil then _UIRequestWaitLogic:Close(self.ReadOwner) end
+		local owner={id="season-get-".._UtilLogic:NewGuid(),visit=self.Visit,active=true,waitReads=carry or 0,backgroundRead=background}
+		self.ReadOwner=owner
+		_UIRequestWaitLogic:Track(owner,"GetSeason",owner.id,{visual=function()self:Release(owner);self:RetryRead(owner)end,
+			expired=function()self:Release(owner);self:RetryRead(owner)end})
+		context.ReadStarted(owner.id,background)
+		if not background then context.State("LOADING",_PresentationCopyCatalogLogic:Text("ui.headquarters.066")) end
+		if pure then _GameRequestBridgeSeasonLogic:RequestObserveSeason(bridge,"",owner.id)
+		else _GameRequestBridgeSeasonLogic:RequestGetSeason(bridge,owner.id) end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RetryRead(table owner)
+		-- Carry at most two automatic queries across replacement IDs; repeated failures never reset it.
+		_UIRequestWaitLogic:DeferRead(owner,{current=function()return self.ReadOwner==owner and self:Current(owner) and self.Intent==nil end,
+			read=function()self:Read(true,true,owner.waitReads)end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Schedule(table owner)
+		-- One original metadata subscription followed by one pure season query after whole-operation proof.
+		if self.Intent~=owner then return end
+		if owner.confirmed and not self:Current(owner) then self:Finish(owner);return end
+		if owner.confirmed and owner.readId~=nil then return end
+		if not owner.confirmed and owner.queryId~=nil then return end
+		_UIRequestWaitLogic:DeferRead(owner.observer,{current=function()return self.Intent==owner end,read=function()
+			local bridge=self.Context.Bridge();if bridge==nil then return end
+			if owner.confirmed then
+				owner.readId="season-confirmed-".._UtilLogic:NewGuid()
+				_GameRequestBridgeSeasonLogic:RequestObserveSeason(bridge,owner.seasonId,owner.readId)
+			else
+				owner.queryId="season-proof-".._UtilLogic:NewGuid()
+				_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge,owner.operation,owner.id,owner.queryId)
+			end
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Finish(table owner)
+		-- Retire only this original command; never alter the user's current roster or strategy draft.
+		if self.Intent~=owner then return end
+		_UIRequestWaitLogic:Resolve(owner,owner.id);_UIRequestWaitLogic:Close(owner.observer);self.Intent=nil
+		self.Context.ClearMutation(owner.operation,owner.id)
+		if self:Current(owner) then self.Context.Render() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Consume(string operation, table envelope)
+		-- Process command correlation before parent visibility so detached completion cannot affect another visit.
+		if envelope==nil or self.Context==nil then return end
+		local owner=self.Intent
+		if operation=="ObserveSeason" and owner~=nil and owner.readId==envelope.clientActionId then
+			local current=self:Current(owner)
+			local result=envelope.ok and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,operation) or nil
+			self:Finish(owner)
+			if current and type(result)=="table" and type(result.season)=="table" then
+				self.ViewUnavailable=false;self.Context.Apply("ObserveSeason",result)
+			elseif current then
+				self.ViewUnavailable=true
+				self.ReadOwner={id=owner.readId,visit=owner.visit,active=true,waitReads=2,background=true}
+				self.Context.Render()
+			end
+			return
+		end
+		if operation=="GetSeason" or operation=="ObserveSeason" then self:ApplyRead(envelope);return end
+		if owner==nil or owner.operation~=operation or owner.id~=envelope.clientActionId then return end
+		local result=envelope.ok and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,operation) or nil
+		if envelope.ok and type(result)=="table" and type(result.season)=="table" then
+			local current=self:Current(owner);local fast=not owner.background
+			self:Finish(owner)
+			if current then self.Context.Apply(fast and operation or "ObserveSeason",result) end
+			return
+		end
+		local code=tostring(envelope.code or "")
+		local unknown=envelope.ok or code=="SAVE_FAILED" or code=="ATOMIC_COMMIT_UNCERTAIN" or code=="WRITE_UNCONFIRMED"
+			or code=="REQUEST_EXCEPTION" or code=="PERSISTENCE_DOMAIN_UNAVAILABLE" or string.find(code,"100000",1,true)~=nil
+			or string.find(code,"CAS_",1,true)~=nil or string.find(code,"UNCONFIRMED",1,true)~=nil
+		if unknown or owner.confirmed then self:Release(owner);self:Schedule(owner);return end
+		local current=self:Current(owner);self:Finish(owner)
+		if current then self.Context.Failure(operation,code);self.Context.State("CONTENT","") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyRead(table envelope)
+		-- Any authoritative season projection updates display only; it does not prove a mutation outcome.
+		local owner=self.ReadOwner
+		if owner==nil or owner.id~=envelope.clientActionId or not self:Current(owner) then return end
+		local result=envelope.ok and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,"GetSeason") or nil
+		if type(result)~="table" or type(result.season)~="table" then self:Release(owner);self:RetryRead(owner);return end
+		_UIRequestWaitLogic:Resolve(owner,owner.id);_UIRequestWaitLogic:CancelRead(owner);self.ReadOwner=nil
+		self.ViewUnavailable=false
+		if self.Intent==nil then self.Context.Apply(owner.background and "ObserveSeason" or "GetSeason",result) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnObserved(PersistenceObservedResultEvent event)
+		-- Account write proof is intentionally unused because championship completion belongs to shared state.
+		local owner=self.Intent
+		if owner==nil or event.RequestId~=owner.id or event.Operation~=owner.operation or event.QueryId~=owner.queryId or not event.Known then return end
+		if event.Ok then
+			if owner.confirmed then return end
+			owner.confirmed=true;_UIRequestWaitLogic:CancelRead(owner.observer);self:Schedule(owner)
+		elseif not owner.confirmed then self:Finish(owner) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Resume paused queries after the verified flag returns without renewing UI deadlines.
+		if self.Intent~=nil and self.Intent.background then self:Schedule(self.Intent) end
+		if self.ReadOwner~=nil and self.ReadOwner.background then self:RetryRead(self.ReadOwner) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Release all client-only callbacks when the platform ends the client session.
+		if self.Intent~=nil then _UIRequestWaitLogic:Close(self.Intent);_UIRequestWaitLogic:Close(self.Intent.observer) end
+		if self.ReadOwner~=nil then _UIRequestWaitLogic:Close(self.ReadOwner) end
+		self.Intent,self.ReadOwner,self.Context=nil,nil,nil
+	end
+end

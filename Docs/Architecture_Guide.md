@@ -601,7 +601,7 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 
 2026-10-08 코드 검토: 신규 호스트 회귀 10개와 관련 경합·보상·요청 소유권·결산 전이 검사를 통과했다. 챔피언십 v5 저장본의 v6 보정·재로드와 리그 구형 필드·고정 보상·미지급 대기열 보존은 기존 합성 사본 회귀로 확인했다. 운영 DB나 실제 유저 사본에는 접근하지 않았고, 사용자 요청에 따라 Maker 빌드·런타임·실화면은 검증하지 않았다. 일괄 실행기는 기존 미등록 테스트로 시작하지 못해 관련 파일을 개별 실행했으며 전체 프로젝트 검사 통과를 뜻하지 않는다.
 
-챔피언십은 최대 인원 1의 서로 다른 월드 인스턴스에서 공용 시즌을 읽고 CAS로 갱신한다. `ChampionsSeasonPartStorageLogic`이 시즌 최초 생성·manifest 갱신·저장 완료 알림을 소유한다. 최초 생성용 `DE_CHAMPIONS_INIT_V1`은 공용 게임 문서에만 적용한다. `ChampionsSeasonChangedEvent`는 시즌 ID만 담은 무효화 힌트이며, UI 소유 `ChampionsSeasonRefreshLogic`이 각 인스턴스에서 이를 받아 인증된 기존 조회 경로로 최신 결과를 가져온다. 알림 최소 5초·대기/경기 재확인 15초·조회 만료 30초는 `UIPresentationRuleData`로 조정한다. 저장 계층은 UI를 참조하지 않으며 대회 참가자 Entity를 같은 인스턴스에서 찾지 않는다. 상세 저장·경합 계약은 TDD §18.3을 따른다.
+챔피언십은 최대 인원 1의 서로 다른 월드 인스턴스에서 공용 시즌을 읽고 CAS로 갱신한다. `ChampionsSeasonPartStorageLogic`이 시즌 최초 생성·manifest 갱신·저장 완료 알림을 소유한다. 최초 생성용 `DE_CHAMPIONS_INIT_V1`은 공용 게임 문서에만 적용한다. `ChampionsSeasonChangedEvent`는 시즌 ID만 담은 무효화 힌트이며, `ChampionsSeasonRefreshLogic`의 정상 알림 최소 5초·대기/경기 재확인 15초 주기는 유지한다. `ChampionsRequestRecoveryLogic`은 SDK 2초 비차단·10초 표시 해제와 원 명령 metadata 관측을 소유하고, 실패한 조회를 최대 2번만 pure observer로 복구한다. `ChampionsSeasonObservationLogic`은 계정 identity를 생성하지 않고 기존 shared season/parts를 읽어 owner DTO만 투영하며 시즌 진행·보상 지급·새 저장을 하지 않는다. 계정 저장 확정만으로 shared 명령을 해제하지 않는다. 정상 추가 DB는 0이며 등록 1개 합성 시즌의 actual storage adapter 호스트 측정은 pure 조회당 Get 3크레딧·Set 0(2,448B, root Get 1 + part BatchGet 2)이었다. 실제 시즌 비용은 조각 수·값 크기에 비례하고 Maker 실측은 별도다. 저장 계층은 UI를 참조하지 않으며 대회 참가자 Entity를 같은 인스턴스에서 찾지 않는다. 상세 저장·경합 계약은 TDD §18.3을 따른다.
 
 첫 LiveOps 로딩이 실행 중이면 다른 `EnsureLoaded()` 호출은 그 로딩의 완료를 기다립니다. 0.05초의 대기는 스케줄러 양보이며 저장소를 재조회하지 않습니다. 로딩 중이라는 이유로 readiness를 실패시키지 않고, 원래 로딩 실패나 세션 종료는 실패로 전달합니다.
 

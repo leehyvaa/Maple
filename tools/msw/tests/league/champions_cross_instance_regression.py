@@ -382,89 +382,39 @@ class CrossInstanceChampions(unittest.TestCase):
         self.assertEqual(json.loads(h.lua.globals().savedProjectionSource),
                          json.loads(h.lua.globals().reloadedProjectionSource))
 
-    def test_idle_hint_read_lost_response_is_retried(self):
-        h=create_harness()
+    def test_idle_hint_read_lost_response_uses_bounded_pure_retry(self):
+        sys.path.insert(0,str(ROOT/'tools/msw/tests/resilience'))
+        from champions_request_wait_regression import ChampionsRequestWaitTests
+        fixture=ChampionsRequestWaitTests();fixture.setUp();h=fixture.h
         h.load_class('ChampionsSeasonRefreshLogic')
-        h.load_class('HeadquartersUILogic',{'RequestSeasonRefresh','NeedsSeasonRefresh'})
-        h.lua.execute(r'''
-            _UtilLogic.ElapsedSeconds=100
-            _UIScreenStateLogic={CurrentLayer='MODAL',CurrentScreen='PRODUCT_HOME'}
-            local view=_HeadquartersUILogic
-            view.CurrentScreen='CHAMPIONS';view.GetBridge=function() return {} end
-            view.GetSeason=function() return {seasonId='S',playerMatch={}} end
-            local count=0
-            _GameRequestBridgeSeasonLogic={RequestGetSeason=function() count=count+1 end}
+        h.lua.execute("""
+            _UIScreenStateLogic.CurrentLayer='MODAL'
+            _UIPresentationRuleCatalogLogic.GetNumber=function(_,key)return ({CHAMPIONS_REFRESH_TICK_SECONDS=5,CHAMPIONS_REFRESH_FALLBACK_SECONDS=15,CHAMPIONS_READ_TIMEOUT_SECONDS=30})[key]end
             local sync=_ChampionsSeasonRefreshLogic
-            sync:InvalidateSeason('S');sync:Tick();assert(count==1)
-            _UtilLogic.ElapsedSeconds=131
-            sync:Tick();sync:Tick();sync:Tick()
-            assert(count==2,'idle hint response loss permanently stopped automatic refresh')
-        ''')
+            sync:InvalidateSeason('season1');sync:Tick();assert(#reads==1 and reads[1].legacy)
+            tick(2);tick(2);assert(#reads==2 and not reads[2].legacy)
+            for i=1,10 do tick(10);tick(2);sync:Tick()end
+            assert(#reads==3 and r.ViewUnavailable and submitted==0)
+        """)
 
-    def test_command_timeout_reconciles_without_resending_or_accepting_late_reply(self):
-        sys.path.insert(0, str(ROOT / 'tools/msw/tests/ui'))
-        from ui_request_ownership_regression import load_authored_handler
-        h=create_harness()
+    def test_command_timeout_observes_original_without_resending_or_late_navigation(self):
+        sys.path.insert(0,str(ROOT/'tools/msw/tests/resilience'))
+        from champions_request_wait_regression import ChampionsRequestWaitTests
+        fixture=ChampionsRequestWaitTests();fixture.setUp();h=fixture.h
         h.load_class('ChampionsSeasonRefreshLogic')
-        h.load_class('HeadquartersUILogic',{'RequestSeasonRefresh','NeedsSeasonRefresh',
-            'BeginChampionsMutation','RefreshChampionsActionButtons','ShowChampionsRequestFailure',
-            'GetPresenterContext','HandleHeadquartersSeasonResult'})
-        h.load_class('HeadquartersChampionsPresenterLogic',{'JoinQueue','BuildActionState'})
-        load_authored_handler(h,'HeadquartersUILogic','OnHeadquartersRequestResult')
-        h.lua.execute(r'''
-            _UtilLogic.ElapsedSeconds=100
-            _UIScreenStateLogic={CurrentLayer='MODAL',CurrentScreen='PRODUCT_HOME'}
-            local view=_HeadquartersUILogic
-            view.CurrentScreen='CHAMPIONS';view.GetBridge=function() return {} end
-            view.SelectedLeague='TRACK_A'
-            view.GetSeason=function() return {seasonId='S',playerMatch={},
-                leagues={TRACK_A={state='PRELIMINARY'}},playerRegistration={registered=true,league='TRACK_A'}} end
-            view.RegisterSeasonButton=nil;view.JoinChampionsQueueButton=nil;view.SubmitChampionsRoundButton=nil
-            view.SetState=function() end
-            _PresentationCopyCatalogLogic={Text=function(_,key) return key end}
-            local reads,commands=0,0
-            _GameRequestBridgeSeasonLogic={RequestGetSeason=function() reads=reads+1 end,
-                RequestJoinChampionsQueue=function() commands=commands+1 end}
-            local context=view:GetPresenterContext()
-            _HeadquartersChampionsPresenterLogic:JoinQueue(context)
-            local commandId=view._T.hqMutationIds.JoinChampionsQueue
-            assert(commandId and commands==1 and view:NeedsSeasonRefresh())
-            _HeadquartersChampionsPresenterLogic:JoinQueue(context)
-            assert(commands==1,'pending command was duplicated')
+        h.lua.execute("""
+            _UIScreenStateLogic.CurrentLayer='MODAL'
+            _UIPresentationRuleCatalogLogic.GetNumber=function(_,key)return ({CHAMPIONS_REFRESH_TICK_SECONDS=5,CHAMPIONS_REFRESH_FALLBACK_SECONDS=15,CHAMPIONS_READ_TIMEOUT_SECONDS=30})[key]end
+            begin('JoinChampionsQueue');tick(2);tick(2)
             local sync=_ChampionsSeasonRefreshLogic
-            sync:Tick();sync:Tick();sync:Tick();assert(reads==0)
-            _UtilLogic.ElapsedSeconds=131;sync:Tick()
-            assert(reads==1 and commands==1,'timeout must issue only a read')
-            assert(view._T.hqMutationIds.JoinChampionsQueue==nil)
-            _HeadquartersChampionsPresenterLogic:JoinQueue(context)
-            assert(commands==1,'uncertain command allowed another mutation before reconciliation')
-            view.ScreenRoot={Enable=true}
-            _HeadquartersAlliancePresenterLogic={IsAllianceOperation=function() return false end}
-            local payload={season={seasonId='S',playerMatch={},playerRegistration={}}}
-            local envelope={clientActionId=commandId,ok=true,payloadJson='fixture'}
-            local decoded=0
-            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function() return envelope end,
-                DecodeObject=function() decoded=decoded+1;return payload end}
-            view:OnHeadquartersRequestResult({Action='JoinChampionsQueue',Topic='REQUEST_RESULT'})
-            assert(decoded==0 and view:NeedsSeasonRefresh(),'late command was accepted')
-            -- Failed read retains reconciliation even though this player was previously idle.
-            envelope={clientActionId=view._T.hqReadIds.GetSeason,ok=false,code='TEMPORARY'}
-            view.FormatErrorMessage=function() return '' end
-            view:OnHeadquartersRequestResult({Action='GetSeason',Topic='REQUEST_RESULT'})
-            assert(view:NeedsSeasonRefresh())
-            _UtilLogic.ElapsedSeconds=147;sync:Tick();sync:Tick();sync:Tick();assert(reads==2)
-            -- Successful real response handling clears the retry condition; visual ports are inert.
-            _HeadquartersChampionsPresenterLogic.CaptureSeasonPayload=function() end
-            _HeadquartersChampionsPresenterLogic.RefreshStrategySummary=function() end
-            view.UpdateLeagueButtons=function() end
-            view.BuildHeadquartersSeasonLines=function() return {} end
-            view.RegisterSeasonButton=nil;view.JoinChampionsQueueButton=nil;view.SubmitChampionsRoundButton=nil
-            view.ChampionsBody={Text=''}
-            envelope={clientActionId=view._T.hqReadIds.GetSeason,ok=true,payloadJson='fixture'}
-            view:OnHeadquartersRequestResult({Action='GetSeason',Topic='REQUEST_RESULT'})
-            assert(decoded==1 and not view:NeedsSeasonRefresh() and not view._T.championsCommandUncertain)
-            _UtilLogic.ElapsedSeconds=200;for i=1,6 do sync:Tick() end;assert(reads==2)
-        ''')
+            for i=1,10 do sync:Tick()end
+            assert(#reads==0 and #proofs==1 and r.Intent.id=='original')
+            proof(false,false);begin('JoinChampionsQueue','new');assert(submitted==1)
+            reply('JoinChampionsQueue','original',true,{season={seasonId='season1'}})
+            assert(r.Intent==nil and #applied==1 and applied[1].op=='ObserveSeason')
+            reply('JoinChampionsQueue','original',true,{season={seasonId='season1'}})
+            assert(#applied==1 and #reads==0 and submitted==1)
+        """)
 
     def test_notification_transport_exception_is_isolated_after_commit(self):
         h=world(self.db,1)
@@ -619,47 +569,29 @@ class CrossInstanceChampions(unittest.TestCase):
         h.lua.execute("local season=_ChampionsLeagueLogic:CreateSeasonState('TEST');local r=_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST','',season);assert(r.ok);local r2=_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST',r.token,season);assert(r2.ok);assert(#notifications==0);_ChampionsSeasonPartStorageLogic:FlushSeasonNotifications();assert(#notifications==1 and notifications[1]=='TEST')")
 
     def test_visible_observer_and_request_ownership(self):
-        h=create_harness()
+        sys.path.insert(0,str(ROOT/'tools/msw/tests/resilience'))
+        from champions_request_wait_regression import ChampionsRequestWaitTests
+        fixture=ChampionsRequestWaitTests();fixture.setUp();h=fixture.h
         h.load_class('ChampionsSeasonRefreshLogic')
-        h.load_class('HeadquartersUILogic',{'RequestSeasonRefresh','NeedsSeasonRefresh'})
-        h.lua.execute(r'''
-            _UtilLogic.ElapsedSeconds=100
-            _UIScreenStateLogic={CurrentLayer='MODAL',CurrentScreen='PRODUCT_HOME'}
-            local view=_HeadquartersUILogic
-            view.CurrentScreen='CHAMPIONS'
-            view.GetBridge=function() return {} end
-            view.SetState=function() error('background refresh must not flash loading') end
-            local season={seasonId='S',playerMatch={queued=true}}
-            view.GetSeason=function() return season end
-            local requests=0
-            _GameRequestBridgeSeasonLogic={RequestGetSeason=function() requests=requests+1 end}
+        h.lua.execute("""
+            _UIScreenStateLogic.CurrentLayer='MODAL'
+            _UIPresentationRuleCatalogLogic.GetNumber=function(_,key)return ({CHAMPIONS_REFRESH_TICK_SECONDS=5,CHAMPIONS_REFRESH_FALLBACK_SECONDS=15,CHAMPIONS_READ_TIMEOUT_SECONDS=30})[key]end
+            v._T.championsSeason.playerMatch={queued=true}
             local sync=_ChampionsSeasonRefreshLogic
-            sync:Tick();sync:Tick();assert(requests==0);sync:Tick();assert(requests==1)
-            sync:InvalidateSeason('S');sync:InvalidateSeason('OTHER');sync:Tick();assert(requests==1,'overlapping request')
-            assert(sync.DirtySeasonId=='S','foreign season erased current invalidation')
-            _UtilLogic.ElapsedSeconds=131;sync:Tick();assert(requests==2,'lost response must recover')
-            view._T.hqReadIds.GetSeason=nil
-            _UtilLogic.ElapsedSeconds=140
-            view._T.hqMutationIds={SubmitChampionsRound='pending'}
-            sync:InvalidateSeason('S');sync:Tick();assert(requests==2,'must preserve pending submit')
-            view._T.hqMutationIds={};sync:Tick();assert(requests==3)
-            view._T.hqReadIds.GetSeason=nil;_UtilLogic.ElapsedSeconds=160
-            _UIScreenStateLogic.CurrentScreen='AUTO_REPLAY';sync:InvalidateSeason('S')
-            for i=1,6 do sync:Tick() end;assert(requests==3,'hidden championship may not steal replay screen')
-            _UIScreenStateLogic.CurrentScreen='PRODUCT_HOME';sync:Tick();assert(requests==4)
-            view._T.hqReadIds.GetSeason=nil;_UtilLogic.ElapsedSeconds=180
-            view._T.championsNeedsRefresh=false -- An accepted server DTO has completed the read.
-            season.playerMatch={};sync:InvalidateSeason('OTHER')
-            for i=1,6 do sync:Tick() end;assert(requests==4,'idle season and foreign hints must not poll')
-        ''')
-
+            sync:Tick();sync:Tick();assert(#reads==0);sync:Tick();assert(#reads==1)
+            sync:InvalidateSeason('season1');sync:InvalidateSeason('OTHER');sync:Tick();assert(#reads==1 and sync.DirtySeasonId=='season1')
+            _UIScreenStateLogic.CurrentScreen='AUTO_REPLAY';tick(20);tick(2);for i=1,6 do sync:Tick()end
+            assert(#reads==1,'hidden championship must not refresh or steal replay screen')
+            _UIScreenStateLogic.CurrentScreen='PRODUCT_HOME';tick(2);tick(2)
+            assert(#reads==2 and not reads[2].legacy)
+        """)
 
 class ChampionsFrontFlowRegression(unittest.TestCase):
     """Authored response, roster and observer paths with native UI/network ports."""
 
     def setUp(self):
         self.h = create_harness()
-        for name in ('HeadquartersUILogic', 'HeadquartersChampionsPresenterLogic', 'ChampionsSeasonRefreshLogic'):
+        for name in ('HeadquartersUILogic', 'HeadquartersChampionsPresenterLogic', 'ChampionsSeasonRefreshLogic','ChampionsRequestRecoveryLogic','UIRequestWaitLogic'):
             self.h.load_class(name)
         self.lua = self.h.lua
         self.lua.execute(r'''
@@ -677,7 +609,7 @@ class ChampionsFrontFlowRegression(unittest.TestCase):
             view.RegisterSeasonButton={Enable=true};view.JoinChampionsQueueButton={Enable=true}
             view.SubmitChampionsRoundButton={Enable=true}
             view.GetBridge=function()return {}end
-            view.SetState=function()end;view.UpdateLeagueButtons=function()end
+            view.SetState=function()end;view.UpdateLeagueButtons=function()end;view.ShowToast=function()end
             view.GetChampionsRosterButtons=function()return {}end
             view.EnsureStrategySelection=function()return {}end
             presenter.RefreshStrategySummary=function()end
@@ -789,7 +721,7 @@ class ChampionsFrontFlowRegression(unittest.TestCase):
             presenter:SubmitRound(view:GetPresenterContext());assert(commands==0)
         ''')
 
-    def test_failed_command_is_visible_but_background_read_does_not_spam(self):
+    def test_definitive_failure_is_visible_but_unknown_and_background_replies_do_not_spam(self):
         sys.path.insert(0, str(ROOT / 'tools/msw/tests/ui'))
         from ui_request_ownership_regression import load_authored_handler
         load_authored_handler(self.h,'HeadquartersUILogic','OnHeadquartersRequestResult')
@@ -798,7 +730,7 @@ class ChampionsFrontFlowRegression(unittest.TestCase):
             _HeadquartersAlliancePresenterLogic={IsAllianceOperation=function()return false end}
             notices=0;_NoticePopupLogic={Show=function()notices=notices+1 end}
             view.FormatErrorMessage=function()return 'localized error'end
-            local envelope={ok=false,code='TEMPORARY',clientActionId='join'}
+            local envelope={ok=false,code='CHAMPIONS_MATCH_NOT_FOUND',clientActionId='join'}
             _UIPresentationEventBusLogic={DecodePresentationEnvelope=function()return envelope end}
             view:OnHeadquartersRequestResult({Topic='REQUEST_RESULT',Action='JoinChampionsQueue'})
             assert(notices==1,'published command error was only written to hidden StateText')
@@ -806,11 +738,15 @@ class ChampionsFrontFlowRegression(unittest.TestCase):
             envelope.clientActionId=view._T.hqReadIds.GetSeason
             view:OnHeadquartersRequestResult({Topic='REQUEST_RESULT',Action='GetSeason'})
             assert(notices==1,'background poll failure showed another popup')
+            envelope.ok=true;envelope.payloadJson='fixture'
+            _UIPresentationEventBusLogic.DecodeObject=function()return {season=season}end
+            view:OnHeadquartersRequestResult({Topic='REQUEST_RESULT',Action='GetSeason'})
             assert(view:BeginChampionsMutation('SubmitChampionsRound','malformed'))
             envelope={ok=true,clientActionId='malformed',payloadJson='invalid'}
             _UIPresentationEventBusLogic.DecodeObject=function()return nil end
             view:OnHeadquartersRequestResult({Topic='REQUEST_RESULT',Action='SubmitChampionsRound'})
-            assert(notices==2,'malformed command reply failed silently')
+            assert(notices==1 and _ChampionsRequestRecoveryLogic.Intent.id=='malformed',
+                'an unknown command must retain its identity without another blocking popup')
         ''')
 
 

@@ -54,6 +54,19 @@ script GameRequestBridgeSeasonLogic extends Logic
 
 
 	@ExecSpace("Server")
+	method void RequestObserveSeason(GameRequestBridgeComponent bridge, string seasonId, string requestId)
+		-- Bound automatic recovery to a read-only shared season observation for the owning caller.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge,senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({seasonId,requestId}) then return end
+		local callerUserId=senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge,callerUserId,"RequestObserveSeason",function()
+			_GameRequestBridgeSupportLogic:DispatchJsonRead(bridge,"ObserveSeason",callerUserId,requestId,function()
+				return _ChampionsSeasonObservationLogic:Observe(bridge.Entity,seasonId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestRegisterSeason(GameRequestBridgeComponent s, string league, string clientActionId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
