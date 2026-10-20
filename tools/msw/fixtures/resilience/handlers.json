@@ -781,18 +781,87 @@
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua",
         "line": 21,
-        "methodSha256": "1f63945bfde0704d3e909276d442f38221f7d045ee79ff0a9a104dce3db06c09",
+        "methodSha256": "606d7e3f5c878156101e3f3447d16861b9a04618cdfe5225036376614dcc241a",
         "execSpace": "ServerOnly"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "participants": {
+        "reads": [
+          "League",
+          "Characters",
+          "Inventory",
+          "PlayerCore"
+        ],
+        "writes": [
+          "League",
+          "SHARED_DIAMOND_BODY",
+          "SHARED_DIAMOND_INDEX"
+        ],
+        "authority": "Actual UoW controls private League commit; public body is the frozen owned marker epoch, never a regenerated registration."
+      },
+      "physicalKeyPolicy": "Existing League serialization/journal and stable snapshot:diamond:<publicOwnerId> plus existing membership index. No new persisted field/key. Private confirmation precedes public body; private final completion remains existing force-save for registration and deferred Store for membership.",
+      "storageMode": "ACCOUNT_ATOMIC_THEN_FROZEN_SHARED_PUBLICATION",
+      "receiptPolicy": "Exact private marker/completion raw, original request identity and frozen public bytes. Ambiguous body writes are observed; proven quota rejection may CAS an exact older body. Missing body is not an absent-write proof.",
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "DIAMOND_REGISTRATION_MEMBERSHIP_PREWRITE_EXCEPTION_KEEPS_PRIOR_DIRTY_PROGRESS_AND_HAS_NO_PUBLIC_EFFECT"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "DIAMOND_REGISTRATION_MEMBERSHIP_PRIVATE_ACK_LOSS_RESUMES_FROZEN_PUBLICATION_AFTER_CONFIRMATION",
+            "DIAMOND_REGISTRATION_MEMBERSHIP_PUBLIC_ACK_LOSS_CONFIRMS_ONLY_ORIGINAL_BODY_WITHOUT_NEW_PRIVATE_WRITE",
+            "DIAMOND_REGISTRATION_MEMBERSHIP_LATE_PUBLIC_WRITE_WAITS_READ_ONLY_AND_FINISHES_AFTER_SAME_BODY_APPEARS"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "DIAMOND_REGISTRATION_REGISTRATION_AND_MEMBERSHIP_INCOMPLETE_SUCCESS_ACK_CONFIRM_BEFORE_PUBLICATION"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "DIAMOND_REGISTRATION_MEMBERSHIP_POST_STORE_EXCEPTION_FINISHES_DIRTY_MARK_WITHOUT_SECOND_STORE_OR_PUBLICATION",
+            "DIAMOND_REGISTRATION_EXCEPTION_AFTER_PUBLICATION_RETAINS_ORIGINAL_REGISTRATION_OR_MEMBERSHIP_CONTINUATION"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "DIAMOND_REGISTRATION_MEMBERSHIP_PRIVATE_ACK_LOSS_RESUMES_FROZEN_PUBLICATION_AFTER_CONFIRMATION",
+            "DIAMOND_REGISTRATION_MEMBERSHIP_NORMAL_PATH_ADDS_NO_NATIVE_CONFIRMATION_OR_COMPLETION_WRITE"
+          ]
+        }
+      },
+      "flagCases": [
+        "DIAMOND_REGISTRATION_RECOVERY_OFF_PRESERVES_ORIGINAL_PLAN_AND_ON_CONFIRMS_WITHOUT_NEW_MUTATION",
+        "DIAMOND_REGISTRATION_MEMBERSHIP_OFF_AND_OWNER_LEAVE_NEVER_REBUILD_OR_PUBLISH_A_NEW_EPOCH"
+      ],
+      "rollbackCases": [
+        "DIAMOND_REGISTRATION_RECOVERY_CURRENT_SAVED_MARKER_ROUND_TRIPS_ACTUAL_A23_LEAGUE_READER_WRITER",
+        "DIAMOND_REGISTRATION_MEMBERSHIP_NORMAL_NATIVE_CALLS_AND_SAVED_FIELDS_MATCH_ACTUAL_A23_FLUSH"
+      ],
+      "creditCase": "DIAMOND_REGISTRATION_MEMBERSHIP_NORMAL_NATIVE_CALLS_AND_SAVED_FIELDS_MATCH_ACTUAL_A23_FLUSH",
+      "testIds": [
+        "DIAMOND_REGISTRATION_EXCEPTION_AFTER_PUBLICATION_RETAINS_ORIGINAL_REGISTRATION_OR_MEMBERSHIP_CONTINUATION",
+        "DIAMOND_REGISTRATION_MEMBERSHIP_LATE_PUBLIC_WRITE_WAITS_READ_ONLY_AND_FINISHES_AFTER_SAME_BODY_APPEARS",
+        "DIAMOND_REGISTRATION_MEMBERSHIP_NORMAL_NATIVE_CALLS_AND_SAVED_FIELDS_MATCH_ACTUAL_A23_FLUSH",
+        "DIAMOND_REGISTRATION_MEMBERSHIP_NORMAL_PATH_ADDS_NO_NATIVE_CONFIRMATION_OR_COMPLETION_WRITE",
+        "DIAMOND_REGISTRATION_MEMBERSHIP_OFF_AND_OWNER_LEAVE_NEVER_REBUILD_OR_PUBLISH_A_NEW_EPOCH",
+        "DIAMOND_REGISTRATION_MEMBERSHIP_POST_STORE_EXCEPTION_FINISHES_DIRTY_MARK_WITHOUT_SECOND_STORE_OR_PUBLICATION",
+        "DIAMOND_REGISTRATION_MEMBERSHIP_PREWRITE_EXCEPTION_KEEPS_PRIOR_DIRTY_PROGRESS_AND_HAS_NO_PUBLIC_EFFECT",
+        "DIAMOND_REGISTRATION_MEMBERSHIP_PRIVATE_ACK_LOSS_RESUMES_FROZEN_PUBLICATION_AFTER_CONFIRMATION",
+        "DIAMOND_REGISTRATION_MEMBERSHIP_PUBLIC_ACK_LOSS_CONFIRMS_ONLY_ORIGINAL_BODY_WITHOUT_NEW_PRIVATE_WRITE",
+        "DIAMOND_REGISTRATION_RECOVERY_CURRENT_SAVED_MARKER_ROUND_TRIPS_ACTUAL_A23_LEAGUE_READER_WRITER",
+        "DIAMOND_REGISTRATION_RECOVERY_OFF_PRESERVES_ORIGINAL_PLAN_AND_ON_CONFIRMS_WITHOUT_NEW_MUTATION",
+        "DIAMOND_REGISTRATION_REGISTRATION_AND_MEMBERSHIP_INCOMPLETE_SUCCESS_ACK_CONFIRM_BEFORE_PUBLICATION"
+      ],
+      "reviewStatus": "HOST_APPLICATION_PHASE_EVIDENCE",
+      "limitations": [
+        "This is the direct application entry, not complete RequestStartLeagueMatch RPC/UI coverage.",
+        "Native IO/clock and roster generation use declared host ports; Maker NOT_RUN.",
+        "Unknown/credit-rejected absent stable body is not blindly recreated; automatic completion for that branch remains unproven.",
+        "Frozen capability is in-session, not a new durable intent across process loss."
+      ]
     },
     {
       "id": "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua#Register",
@@ -803,24 +872,88 @@
       "handlerMethod": "Register",
       "requestKind": "DIRECT_CALLBACK_OR_WRITE",
       "reason": [
-        "DIAMOND_ROSTER_REGISTER",
-        "DIAMOND_ROSTER_REGISTERED"
+        "DIAMOND_ROSTER_REGISTER"
       ],
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua",
-        "line": 89,
-        "methodSha256": "ecda09c3bd794a8feb8767b62b52a84f06c073a04b6f8d8d47255c43a924fe41",
+        "line": 133,
+        "methodSha256": "4816df3488277e21418993b2c997dd841c8bbbaea1b348676427a5b96b99cd55",
         "execSpace": "ServerOnly"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "participants": {
+        "reads": [
+          "League",
+          "Characters",
+          "Inventory",
+          "PlayerCore"
+        ],
+        "writes": [
+          "League",
+          "SHARED_DIAMOND_BODY",
+          "SHARED_DIAMOND_INDEX"
+        ],
+        "authority": "Actual UoW controls private League commit; public body is the frozen owned marker epoch, never a regenerated registration."
+      },
+      "physicalKeyPolicy": "Existing League serialization/journal and stable snapshot:diamond:<publicOwnerId> plus existing membership index. No new persisted field/key. Private confirmation precedes public body; private final completion remains existing force-save for registration and deferred Store for membership.",
+      "storageMode": "ACCOUNT_ATOMIC_THEN_FROZEN_SHARED_PUBLICATION",
+      "receiptPolicy": "Exact private marker/completion raw, original request identity and frozen public bytes. Ambiguous body writes are observed; proven quota rejection may CAS an exact older body. Missing body is not an absent-write proof.",
+      "stageCases": {
+        "native_pending": {
+          "caseIds": [
+            "DIAMOND_REGISTRATION_RECOVERY_PRIVATE_MARKER_ACK_LOSS_FREEZES_ROSTER_AND_RESUMES_AFTER_EXACT_ACCOUNT_CONFIRMATION",
+            "DIAMOND_REGISTRATION_RECOVERY_PUBLIC_ACK_LOSS_CONFIRMS_IDENTICAL_BYTES_AND_ONLY_FINISHES_INDEX"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "DIAMOND_REGISTRATION_REGISTRATION_AND_MEMBERSHIP_INCOMPLETE_SUCCESS_ACK_CONFIRM_BEFORE_PUBLICATION"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "DIAMOND_REGISTRATION_EXCEPTION_AFTER_PUBLICATION_RETAINS_ORIGINAL_REGISTRATION_OR_MEMBERSHIP_CONTINUATION"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "DIAMOND_REGISTRATION_RECOVERY_NORMAL_REGISTRATION_HAS_TWO_ACCOUNT_WRITES_AND_NO_CONFIRMATION_READ",
+            "DIAMOND_REGISTRATION_RECOVERY_PRIVATE_MARKER_ACK_LOSS_FREEZES_ROSTER_AND_RESUMES_AFTER_EXACT_ACCOUNT_CONFIRMATION"
+          ]
+        },
+        "prewrite": {
+          "caseIds": [
+            "DIAMOND_REGISTRATION_REGISTRATION_PREWRITE_EXCEPTION_PRESERVES_PRIOR_DIRTY_PROGRESS_WITHOUT_NATIVE_SUBMISSION"
+          ]
+        }
+      },
+      "flagCases": [
+        "DIAMOND_REGISTRATION_RECOVERY_OFF_PRESERVES_ORIGINAL_PLAN_AND_ON_CONFIRMS_WITHOUT_NEW_MUTATION",
+        "DIAMOND_REGISTRATION_MEMBERSHIP_OFF_AND_OWNER_LEAVE_NEVER_REBUILD_OR_PUBLISH_A_NEW_EPOCH"
+      ],
+      "rollbackCases": [
+        "DIAMOND_REGISTRATION_RECOVERY_CURRENT_SAVED_MARKER_ROUND_TRIPS_ACTUAL_A23_LEAGUE_READER_WRITER",
+        "DIAMOND_REGISTRATION_MEMBERSHIP_NORMAL_NATIVE_CALLS_AND_SAVED_FIELDS_MATCH_ACTUAL_A23_FLUSH"
+      ],
+      "creditCase": "DIAMOND_REGISTRATION_RECOVERY_NORMAL_NATIVE_CALL_COUNT_MATCHES_ACTUAL_A23_REGISTRATION",
+      "testIds": [
+        "DIAMOND_REGISTRATION_EXCEPTION_AFTER_PUBLICATION_RETAINS_ORIGINAL_REGISTRATION_OR_MEMBERSHIP_CONTINUATION",
+        "DIAMOND_REGISTRATION_MEMBERSHIP_NORMAL_NATIVE_CALLS_AND_SAVED_FIELDS_MATCH_ACTUAL_A23_FLUSH",
+        "DIAMOND_REGISTRATION_MEMBERSHIP_OFF_AND_OWNER_LEAVE_NEVER_REBUILD_OR_PUBLISH_A_NEW_EPOCH",
+        "DIAMOND_REGISTRATION_RECOVERY_CURRENT_SAVED_MARKER_ROUND_TRIPS_ACTUAL_A23_LEAGUE_READER_WRITER",
+        "DIAMOND_REGISTRATION_RECOVERY_NORMAL_REGISTRATION_HAS_TWO_ACCOUNT_WRITES_AND_NO_CONFIRMATION_READ",
+        "DIAMOND_REGISTRATION_RECOVERY_OFF_PRESERVES_ORIGINAL_PLAN_AND_ON_CONFIRMS_WITHOUT_NEW_MUTATION",
+        "DIAMOND_REGISTRATION_RECOVERY_PRIVATE_MARKER_ACK_LOSS_FREEZES_ROSTER_AND_RESUMES_AFTER_EXACT_ACCOUNT_CONFIRMATION",
+        "DIAMOND_REGISTRATION_RECOVERY_PUBLIC_ACK_LOSS_CONFIRMS_IDENTICAL_BYTES_AND_ONLY_FINISHES_INDEX",
+        "DIAMOND_REGISTRATION_REGISTRATION_AND_MEMBERSHIP_INCOMPLETE_SUCCESS_ACK_CONFIRM_BEFORE_PUBLICATION",
+        "DIAMOND_REGISTRATION_REGISTRATION_PREWRITE_EXCEPTION_PRESERVES_PRIOR_DIRTY_PROGRESS_WITHOUT_NATIVE_SUBMISSION"
+      ],
+      "reviewStatus": "HOST_APPLICATION_PHASE_EVIDENCE",
+      "limitations": [
+        "This is the direct application entry, not complete RequestStartLeagueMatch RPC/UI coverage.",
+        "Native IO/clock and roster generation use declared host ports; Maker NOT_RUN.",
+        "Unknown/credit-rejected absent stable body is not blindly recreated; automatic completion for that branch remains unproven.",
+        "Frozen capability is in-session, not a new durable intent across process loss."
+      ]
     },
     {
       "id": "RootDesk/MyDesk/League/Application/LeagueApplicationLogic.mlua#AcknowledgeSettlement",
@@ -3070,15 +3203,92 @@
         "methodSha256": "ba6159fc1dfa13c701939b67eefc447b5d89de44443c2fbd2f89623bfd31142e",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_A_MASTERY_BOTH_RPC_FORMS_REJECT_STALE_SECOND_ROW_BEFORE_ANY_DEBIT",
+            "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RESTORE_PARTIAL_PLAN_AND_KEEP_POSTCOMMIT_AUTHORITY"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RECONCILE_ORIGINAL_BATCH_AND_REJECT_CHANGED_REPLAY"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RECONCILE_ORIGINAL_BATCH_AND_REJECT_CHANGED_REPLAY"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RESTORE_PARTIAL_PLAN_AND_KEEP_POSTCOMMIT_AUTHORITY"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RESTORE_PARTIAL_PLAN_AND_KEEP_POSTCOMMIT_AUTHORITY"
+          ]
+        }
+      },
+      "participants": {
+        "reads": [
+          "Inventory",
+          "Characters"
+        ],
+        "writes": [
+          "Inventory",
+          "Characters"
+        ],
+        "authority": "These are reviewed participants for the supported inputs. Actual UoW entries and runtime physical descriptor remain write authority; this manifest never grants writes."
+      },
+      "physicalKeyPolicy": "Actual UoW/coordinator builds the atomic physical descriptor, including the account journal. These fixtures use existing expanded logical-key layout (plus journal key); frozen values and exact preimages/ACKs control recovery. Grouped layout and all codec variants require separate actual account evidence.",
+      "storageMode": "ATOMIC_FOR_EXECUTED_MUTATION_NOOP_DUPLICATE_WRITES_ZERO",
+      "receiptPolicy": "Inventory.appliedOps and itemUseBindings bind operationId to mastery-spend fingerprint. Same ID changed spend is REQUEST_CONFLICT; completed receipt never spends again.",
+      "inputScope": "mastery_stone, one owned actor, slot1+slot3 validated batch; both current and legacy RPC forms",
+      "flagCases": "UNREVIEWED",
+      "rollbackCases": "UNREVIEWED",
+      "creditCase": "UNREVIEWED",
+      "reviewStatus": "HOST_FIVE_STAGES_SUPPORTED_INPUTS_PARTIAL_RELEASE_POLICY",
+      "flagPolicy": "Only the explicitly referenced partial flag tests exist. Full applicable capability/flag cross-product is not independently established for this endpoint.",
+      "rollbackPolicy": "No full a23 per-handler account roundtrip is proven. Do not substitute in-memory rollback/replay or generic codec tests for this field.",
+      "creditPolicy": "Current synthetic native calls/bytes are measured separately. Full release additional-I/O/credit delta versus a23 remains UNREVIEWED.",
+      "partialFlagCaseIds": [
+        "HANDLER_A_MASTERY_BOTH_RPC_FORMS_PAUSE_RECHECK_WITHOUT_LOSING_THE_FROZEN_BATCH"
+      ],
+      "currentNativeObservation": {
+        "status": "SYNTHETIC_NATIVE_PAYLOAD_MODEL_NOT_MAKER_MEASUREMENT",
+        "file": "handler-a-native-credit-model.json",
+        "family": "MASTERY",
+        "normalCalls": {
+          "Set": 1,
+          "Get": 0
+        },
+        "tierBytes": 4000,
+        "transactionFactor": 2,
+        "confirmationGetCredits": 3,
+        "normalTransactionSetCredits": 6,
+        "alreadyCommittedAdditionalSetCredits": 0,
+        "provenUnchangedInternalErrorReplaySetCredits": 6,
+        "limits": "Test-only change adds no runtime I/O. Counts are not full-release delta versus a23, and synthetic expanded JSON byte model is not actual account layout or Maker credit measurement."
+      },
+      "testIds": [
+        "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS",
+        "HANDLER_A_MASTERY_BOTH_RPC_FORMS_PAUSE_RECHECK_WITHOUT_LOSING_THE_FROZEN_BATCH",
+        "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RECONCILE_ORIGINAL_BATCH_AND_REJECT_CHANGED_REPLAY",
+        "HANDLER_A_MASTERY_BOTH_RPC_FORMS_REJECT_STALE_SECOND_ROW_BEFORE_ANY_DEBIT",
+        "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RESTORE_PARTIAL_PLAN_AND_KEEP_POSTCOMMIT_AUTHORITY"
+      ],
+      "limitations": [
+        "HOST only; Maker/native scheduling and publication NOT_RUN.",
+        "Support applies only to the input and fault cases named here.",
+        "Read recorder/ingress rejection is not a successful economic operation proof."
+      ],
+      "unreviewedGateFields": [
+        "flagCases",
+        "rollbackCases",
+        "creditCase"
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua#RequestUseMasteryStones",
@@ -3096,15 +3306,92 @@
         "methodSha256": "9c37072821cf5c6e4e995859c5a3fc4fb22c9d5875bc331867904652b8585af4",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_A_MASTERY_BOTH_RPC_FORMS_REJECT_STALE_SECOND_ROW_BEFORE_ANY_DEBIT",
+            "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RESTORE_PARTIAL_PLAN_AND_KEEP_POSTCOMMIT_AUTHORITY"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RECONCILE_ORIGINAL_BATCH_AND_REJECT_CHANGED_REPLAY"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RECONCILE_ORIGINAL_BATCH_AND_REJECT_CHANGED_REPLAY"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RESTORE_PARTIAL_PLAN_AND_KEEP_POSTCOMMIT_AUTHORITY"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RESTORE_PARTIAL_PLAN_AND_KEEP_POSTCOMMIT_AUTHORITY"
+          ]
+        }
+      },
+      "participants": {
+        "reads": [
+          "Inventory",
+          "Characters"
+        ],
+        "writes": [
+          "Inventory",
+          "Characters"
+        ],
+        "authority": "These are reviewed participants for the supported inputs. Actual UoW entries and runtime physical descriptor remain write authority; this manifest never grants writes."
+      },
+      "physicalKeyPolicy": "Actual UoW/coordinator builds the atomic physical descriptor, including the account journal. These fixtures use existing expanded logical-key layout (plus journal key); frozen values and exact preimages/ACKs control recovery. Grouped layout and all codec variants require separate actual account evidence.",
+      "storageMode": "ATOMIC_FOR_EXECUTED_MUTATION_NOOP_DUPLICATE_WRITES_ZERO",
+      "receiptPolicy": "Inventory.appliedOps and itemUseBindings bind operationId to mastery-spend fingerprint. Same ID changed spend is REQUEST_CONFLICT; completed receipt never spends again.",
+      "inputScope": "mastery_stone, one owned actor, slot1+slot3 validated batch; both current and legacy RPC forms",
+      "flagCases": "UNREVIEWED",
+      "rollbackCases": "UNREVIEWED",
+      "creditCase": "UNREVIEWED",
+      "reviewStatus": "HOST_FIVE_STAGES_SUPPORTED_INPUTS_PARTIAL_RELEASE_POLICY",
+      "flagPolicy": "Only the explicitly referenced partial flag tests exist. Full applicable capability/flag cross-product is not independently established for this endpoint.",
+      "rollbackPolicy": "No full a23 per-handler account roundtrip is proven. Do not substitute in-memory rollback/replay or generic codec tests for this field.",
+      "creditPolicy": "Current synthetic native calls/bytes are measured separately. Full release additional-I/O/credit delta versus a23 remains UNREVIEWED.",
+      "partialFlagCaseIds": [
+        "HANDLER_A_MASTERY_BOTH_RPC_FORMS_PAUSE_RECHECK_WITHOUT_LOSING_THE_FROZEN_BATCH"
+      ],
+      "currentNativeObservation": {
+        "status": "SYNTHETIC_NATIVE_PAYLOAD_MODEL_NOT_MAKER_MEASUREMENT",
+        "file": "handler-a-native-credit-model.json",
+        "family": "MASTERY",
+        "normalCalls": {
+          "Set": 1,
+          "Get": 0
+        },
+        "tierBytes": 4000,
+        "transactionFactor": 2,
+        "confirmationGetCredits": 3,
+        "normalTransactionSetCredits": 6,
+        "alreadyCommittedAdditionalSetCredits": 0,
+        "provenUnchangedInternalErrorReplaySetCredits": 6,
+        "limits": "Test-only change adds no runtime I/O. Counts are not full-release delta versus a23, and synthetic expanded JSON byte model is not actual account layout or Maker credit measurement."
+      },
+      "testIds": [
+        "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS",
+        "HANDLER_A_MASTERY_BOTH_RPC_FORMS_PAUSE_RECHECK_WITHOUT_LOSING_THE_FROZEN_BATCH",
+        "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RECONCILE_ORIGINAL_BATCH_AND_REJECT_CHANGED_REPLAY",
+        "HANDLER_A_MASTERY_BOTH_RPC_FORMS_REJECT_STALE_SECOND_ROW_BEFORE_ANY_DEBIT",
+        "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RESTORE_PARTIAL_PLAN_AND_KEEP_POSTCOMMIT_AUTHORITY"
+      ],
+      "limitations": [
+        "HOST only; Maker/native scheduling and publication NOT_RUN.",
+        "Support applies only to the input and fault cases named here.",
+        "Read recorder/ingress rejection is not a successful economic operation proof."
+      ],
+      "unreviewedGateFields": [
+        "flagCases",
+        "rollbackCases",
+        "creditCase"
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua#RequestExchangeSkillFragments",
@@ -3200,15 +3487,97 @@
         "methodSha256": "0f640d4546e56be1eee96a04d90871d092b056ee8c26dae1f8b8d7245273dc3a",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_A_REFINE_PREWRITE_EXCEPTION_RESTORES_PRIOR_DIRTY_PROGRESS_WITHOUT_NATIVE_CALLS"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_A_REFINE_NATIVE_UNCERTAINTY_RECONCILES_EXACT_PAYLOADS_WITHOUT_REROLL",
+            "HANDLER_A_REFINE_NATIVE_EXCEPTION_BEFORE_COMMIT_NEVER_REPLAYS_UNTIL_LATE_VALUE_PROOF"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_A_REFINE_NATIVE_UNCERTAINTY_RECONCILES_EXACT_PAYLOADS_WITHOUT_REROLL"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "HANDLER_A_REFINE_COMMITTED_PROJECTION_EXCEPTION_KEEPS_AUTHORITY_AND_DUPLICATE_IS_FREE"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_A_REFINE_POSTCOMMIT_RESPONSE_EXCEPTION_KEEPS_CONFIRMED_VALUE_AND_RECEIPT"
+          ]
+        }
+      },
+      "participants": {
+        "reads": [
+          "Inventory",
+          "Characters",
+          "Resources"
+        ],
+        "writes": [
+          "Inventory",
+          "Characters",
+          "Resources"
+        ],
+        "authority": "These are reviewed participants for the supported inputs. Actual UoW entries and runtime physical descriptor remain write authority; this manifest never grants writes."
+      },
+      "physicalKeyPolicy": "Actual UoW/coordinator builds the atomic physical descriptor, including the account journal. These fixtures use existing expanded logical-key layout (plus journal key); frozen values and exact preimages/ACKs control recovery. Grouped layout and all codec variants require separate actual account evidence.",
+      "storageMode": "ATOMIC_FOR_EXECUTED_MUTATION_NOOP_DUPLICATE_WRITES_ZERO",
+      "receiptPolicy": "Inventory applied operation suppresses another draw; Resources refine:<actionId> retains the debit. Frozen full transaction values and original journal are replayed without re-roll.",
+      "inputScope": "one bound owned blade socket1, protectDowngrade=false, current refine stone and gold cost",
+      "flagCases": "UNREVIEWED",
+      "rollbackCases": "UNREVIEWED",
+      "creditCase": "UNREVIEWED",
+      "reviewStatus": "HOST_FIVE_STAGES_SUPPORTED_INPUTS_PARTIAL_RELEASE_POLICY",
+      "flagPolicy": "Only the explicitly referenced partial flag tests exist. Full applicable capability/flag cross-product is not independently established for this endpoint.",
+      "rollbackPolicy": "No full a23 per-handler account roundtrip is proven. Do not substitute in-memory rollback/replay or generic codec tests for this field.",
+      "creditPolicy": "Current synthetic native calls/bytes are measured separately. Full release additional-I/O/credit delta versus a23 remains UNREVIEWED.",
+      "partialFlagCaseIds": [
+        "HANDLER_A_REFINE_RECHECK_SWITCH_OFF_HOLDS_ORIGINAL_INTENT_THEN_ON_RESUMES_ONCE"
+      ],
+      "currentNativeObservation": {
+        "status": "SYNTHETIC_NATIVE_PAYLOAD_MODEL_NOT_MAKER_MEASUREMENT",
+        "file": "handler-a-native-credit-model.json",
+        "family": "REFINE",
+        "normalCalls": {
+          "Set": 1,
+          "Get": 0
+        },
+        "tierBytes": 4000,
+        "transactionFactor": 2,
+        "confirmationGetCredits": 4,
+        "normalTransactionSetCredits": 8,
+        "alreadyCommittedAdditionalSetCredits": 0,
+        "provenUnchangedInternalErrorReplaySetCredits": 8,
+        "limits": "Test-only change adds no runtime I/O. Counts are not full-release delta versus a23, and synthetic expanded JSON byte model is not actual account layout or Maker credit measurement."
+      },
+      "testIds": [
+        "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS",
+        "HANDLER_A_REFINE_COMMITTED_PROJECTION_EXCEPTION_KEEPS_AUTHORITY_AND_DUPLICATE_IS_FREE",
+        "HANDLER_A_REFINE_NATIVE_EXCEPTION_BEFORE_COMMIT_NEVER_REPLAYS_UNTIL_LATE_VALUE_PROOF",
+        "HANDLER_A_REFINE_NATIVE_UNCERTAINTY_RECONCILES_EXACT_PAYLOADS_WITHOUT_REROLL",
+        "HANDLER_A_REFINE_NORMAL_NATIVE_COMMIT_AND_DUPLICATE_KEEP_ONE_DRAW_ONE_DEBIT",
+        "HANDLER_A_REFINE_POSTCOMMIT_RESPONSE_EXCEPTION_KEEPS_CONFIRMED_VALUE_AND_RECEIPT",
+        "HANDLER_A_REFINE_PREWRITE_EXCEPTION_RESTORES_PRIOR_DIRTY_PROGRESS_WITHOUT_NATIVE_CALLS",
+        "HANDLER_A_REFINE_RECHECK_SWITCH_OFF_HOLDS_ORIGINAL_INTENT_THEN_ON_RESUMES_ONCE"
+      ],
+      "limitations": [
+        "HOST only; Maker/native scheduling and publication NOT_RUN.",
+        "Support applies only to the input and fault cases named here.",
+        "Read recorder/ingress rejection is not a successful economic operation proof."
+      ],
+      "unreviewedGateFields": [
+        "flagCases",
+        "rollbackCases",
+        "creditCase"
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua#RequestPrepareChaosEngraving",
@@ -3408,15 +3777,83 @@
         "methodSha256": "19fc72a32b1167f2c6d677f3506e782f58e39a8adbefb38413f44ff1c4ac8b76",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_A_PAID_RPC_PREWRITE_EXCEPTION_RESTORES_BOTH_DOMAINS_AND_PRIOR_DIRTY_PROGRESS"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_A_PAID_RPC_UNKNOWN_KEEPS_FROZEN_VALUES_AND_RECONCILES_WITHOUT_SECOND_DEBIT"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_A_PAID_RPC_UNKNOWN_KEEPS_FROZEN_VALUES_AND_RECONCILES_WITHOUT_SECOND_DEBIT"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "HANDLER_A_PAID_RPC_PROJECTION_AND_TRANSPORT_EXCEPTIONS_PRESERVE_THE_CONFIRMED_CHANGE"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_A_PAID_RPC_PROJECTION_AND_TRANSPORT_EXCEPTIONS_PRESERVE_THE_CONFIRMED_CHANGE"
+          ]
+        }
+      },
+      "participants": {
+        "reads": [
+          "Characters",
+          "Resources"
+        ],
+        "writes": [
+          "Characters",
+          "Resources"
+        ],
+        "authority": "These are reviewed participants for the supported inputs. Actual UoW entries and runtime physical descriptor remain write authority; this manifest never grants writes."
+      },
+      "physicalKeyPolicy": "Actual UoW/coordinator builds the atomic physical descriptor, including the account journal. These fixtures use existing expanded logical-key layout (plus journal key); frozen values and exact preimages/ACKs control recovery. Grouped layout and all codec variants require separate actual account evidence.",
+      "storageMode": "ATOMIC_FOR_EXECUTED_MUTATION_NOOP_DUPLICATE_WRITES_ZERO",
+      "receiptPolicy": "CharacterMeta appliedOps plus Resources rename:<id>/appearance:<id> wallet receipts; retained wallet receipt prevents replayed mutation after metadata FIFO eviction.",
+      "inputScope": "one owned actor, valid unique display name or valid current parts selection, no wing",
+      "flagCases": "UNREVIEWED",
+      "rollbackCases": "UNREVIEWED",
+      "creditCase": "UNREVIEWED",
+      "reviewStatus": "HOST_FIVE_STAGES_SUPPORTED_INPUTS_PARTIAL_RELEASE_POLICY",
+      "flagPolicy": "Only the explicitly referenced partial flag tests exist. Full applicable capability/flag cross-product is not independently established for this endpoint.",
+      "rollbackPolicy": "No full a23 per-handler account roundtrip is proven. Do not substitute in-memory rollback/replay or generic codec tests for this field.",
+      "creditPolicy": "Current synthetic native calls/bytes are measured separately. Full release additional-I/O/credit delta versus a23 remains UNREVIEWED.",
+      "partialFlagCaseIds": [
+        "HANDLER_A_PAID_RPC_UNKNOWN_KEEPS_FROZEN_VALUES_AND_RECONCILES_WITHOUT_SECOND_DEBIT",
+        "HANDLER_A_FAILED_ATOMIC_SAVE_RESTORES_BOTH_DOMAINS_AND_RETRY_COMMITS_ONCE"
+      ],
+      "currentNativeObservation": {
+        "status": "CALL_COUNTS_ONLY_NOT_BYTE_CREDITS",
+        "testIds": [
+          "A.character_handler_phase_regression.test_paid_rpc_unknown_keeps_frozen_values_and_reconciles_without_second_debit"
+        ],
+        "observed": "Initial Set=1/Get=0. Recovery Get=1. Replay Set=1 only completed InternalError+exact unchanged baseline; already committed error/throw/ACK paths extra Set=0."
+      },
+      "testIds": [
+        "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS",
+        "HANDLER_A_FAILED_ATOMIC_SAVE_RESTORES_BOTH_DOMAINS_AND_RETRY_COMMITS_ONCE",
+        "HANDLER_A_PAID_RPC_PREWRITE_EXCEPTION_RESTORES_BOTH_DOMAINS_AND_PRIOR_DIRTY_PROGRESS",
+        "HANDLER_A_PAID_RPC_PROJECTION_AND_TRANSPORT_EXCEPTIONS_PRESERVE_THE_CONFIRMED_CHANGE",
+        "HANDLER_A_PAID_RPC_UNKNOWN_KEEPS_FROZEN_VALUES_AND_RECONCILES_WITHOUT_SECOND_DEBIT"
+      ],
+      "limitations": [
+        "HOST only; Maker/native scheduling and publication NOT_RUN.",
+        "Support applies only to the input and fault cases named here.",
+        "Read recorder/ingress rejection is not a successful economic operation proof."
+      ],
+      "unreviewedGateFields": [
+        "flagCases",
+        "rollbackCases",
+        "creditCase"
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua#RequestCharacterMetaCustomize",
@@ -3460,15 +3897,83 @@
         "methodSha256": "91cbf3066b5590a2946df41ebef6be38317970e2bcbdd72100545f257f680cdd",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_A_PAID_RPC_PREWRITE_EXCEPTION_RESTORES_BOTH_DOMAINS_AND_PRIOR_DIRTY_PROGRESS"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_A_PAID_RPC_UNKNOWN_KEEPS_FROZEN_VALUES_AND_RECONCILES_WITHOUT_SECOND_DEBIT"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_A_PAID_RPC_UNKNOWN_KEEPS_FROZEN_VALUES_AND_RECONCILES_WITHOUT_SECOND_DEBIT"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "HANDLER_A_PAID_RPC_PROJECTION_AND_TRANSPORT_EXCEPTIONS_PRESERVE_THE_CONFIRMED_CHANGE"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_A_PAID_RPC_PROJECTION_AND_TRANSPORT_EXCEPTIONS_PRESERVE_THE_CONFIRMED_CHANGE"
+          ]
+        }
+      },
+      "participants": {
+        "reads": [
+          "Characters",
+          "Resources"
+        ],
+        "writes": [
+          "Characters",
+          "Resources"
+        ],
+        "authority": "These are reviewed participants for the supported inputs. Actual UoW entries and runtime physical descriptor remain write authority; this manifest never grants writes."
+      },
+      "physicalKeyPolicy": "Actual UoW/coordinator builds the atomic physical descriptor, including the account journal. These fixtures use existing expanded logical-key layout (plus journal key); frozen values and exact preimages/ACKs control recovery. Grouped layout and all codec variants require separate actual account evidence.",
+      "storageMode": "ATOMIC_FOR_EXECUTED_MUTATION_NOOP_DUPLICATE_WRITES_ZERO",
+      "receiptPolicy": "CharacterMeta appliedOps plus Resources rename:<id>/appearance:<id> wallet receipts; retained wallet receipt prevents replayed mutation after metadata FIFO eviction.",
+      "inputScope": "one owned actor, valid unique display name or valid current parts selection, no wing",
+      "flagCases": "UNREVIEWED",
+      "rollbackCases": "UNREVIEWED",
+      "creditCase": "UNREVIEWED",
+      "reviewStatus": "HOST_FIVE_STAGES_SUPPORTED_INPUTS_PARTIAL_RELEASE_POLICY",
+      "flagPolicy": "Only the explicitly referenced partial flag tests exist. Full applicable capability/flag cross-product is not independently established for this endpoint.",
+      "rollbackPolicy": "No full a23 per-handler account roundtrip is proven. Do not substitute in-memory rollback/replay or generic codec tests for this field.",
+      "creditPolicy": "Current synthetic native calls/bytes are measured separately. Full release additional-I/O/credit delta versus a23 remains UNREVIEWED.",
+      "partialFlagCaseIds": [
+        "HANDLER_A_PAID_RPC_UNKNOWN_KEEPS_FROZEN_VALUES_AND_RECONCILES_WITHOUT_SECOND_DEBIT",
+        "HANDLER_A_FAILED_ATOMIC_SAVE_RESTORES_BOTH_DOMAINS_AND_RETRY_COMMITS_ONCE"
+      ],
+      "currentNativeObservation": {
+        "status": "CALL_COUNTS_ONLY_NOT_BYTE_CREDITS",
+        "testIds": [
+          "A.character_handler_phase_regression.test_paid_rpc_unknown_keeps_frozen_values_and_reconciles_without_second_debit"
+        ],
+        "observed": "Initial Set=1/Get=0. Recovery Get=1. Replay Set=1 only completed InternalError+exact unchanged baseline; already committed error/throw/ACK paths extra Set=0."
+      },
+      "testIds": [
+        "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS",
+        "HANDLER_A_FAILED_ATOMIC_SAVE_RESTORES_BOTH_DOMAINS_AND_RETRY_COMMITS_ONCE",
+        "HANDLER_A_PAID_RPC_PREWRITE_EXCEPTION_RESTORES_BOTH_DOMAINS_AND_PRIOR_DIRTY_PROGRESS",
+        "HANDLER_A_PAID_RPC_PROJECTION_AND_TRANSPORT_EXCEPTIONS_PRESERVE_THE_CONFIRMED_CHANGE",
+        "HANDLER_A_PAID_RPC_UNKNOWN_KEEPS_FROZEN_VALUES_AND_RECONCILES_WITHOUT_SECOND_DEBIT"
+      ],
+      "limitations": [
+        "HOST only; Maker/native scheduling and publication NOT_RUN.",
+        "Support applies only to the input and fault cases named here.",
+        "Read recorder/ingress rejection is not a successful economic operation proof."
+      ],
+      "unreviewedGateFields": [
+        "flagCases",
+        "rollbackCases",
+        "creditCase"
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua#RequestCharacterAppearancePreview",
@@ -3478,7 +3983,7 @@
       ],
       "handlerFile": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua",
       "handlerMethod": "RequestCharacterAppearancePreview",
-      "requestKind": "USER_MUTATION_OR_QUERY",
+      "requestKind": "AUTHENTICATED_READ_ONLY",
       "reason": [],
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua",
@@ -3486,15 +3991,65 @@
         "methodSha256": "a1c43c45d812f7f7d671d5503c039040dc8c19331810a70661791fbc5102e4aa",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_A_LEGACY_APPEARANCE_PREVIEW_RPC_IS_READ_ONLY",
+            "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_A_LEGACY_APPEARANCE_PREVIEW_RPC_IS_READ_ONLY"
+          ]
+        },
+        "native_pending": {
+          "notApplicable": true,
+          "reason": "Executed successful read poisons native storage and UoW Begin/Commit; no durable mutation stage exists.",
+          "evidenceCase": "HANDLER_A_LEGACY_APPEARANCE_PREVIEW_RPC_IS_READ_ONLY"
+        },
+        "partial_ack": {
+          "notApplicable": true,
+          "reason": "Executed successful read poisons native storage and UoW Begin/Commit; no durable mutation stage exists.",
+          "evidenceCase": "HANDLER_A_LEGACY_APPEARANCE_PREVIEW_RPC_IS_READ_ONLY"
+        },
+        "committed_postprocess": {
+          "notApplicable": true,
+          "reason": "Executed successful read poisons native storage and UoW Begin/Commit; no durable mutation stage exists.",
+          "evidenceCase": "HANDLER_A_LEGACY_APPEARANCE_PREVIEW_RPC_IS_READ_ONLY"
+        }
+      },
+      "participants": {
+        "reads": [
+          "Characters",
+          "Resources"
+        ],
+        "writes": [],
+        "authority": "No runtime UoW/write authority is created by this endpoint."
+      },
+      "physicalKeyPolicy": "No account key is serialized or written by the executed endpoint; native storage and UoW Begin/Commit are poisoned.",
+      "storageMode": "RAM_ONLY",
+      "receiptPolicy": "No new receipt or economic outcome is created; the read does not infer an absent result as a completed mutation.",
+      "flagCases": [
+        "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS",
+        "HANDLER_A_LEGACY_APPEARANCE_PREVIEW_RPC_IS_READ_ONLY"
+      ],
       "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "creditCase": "HANDLER_A_LEGACY_APPEARANCE_PREVIEW_RPC_IS_READ_ONLY",
+      "flagPolicy": "Mandatory reader remains available with policy IsEnabled returning false and true; this does not test unrelated mutation flags.",
+      "rollbackPolicy": "N/A to account writes: executed path leaves exact loaded account text unchanged and cannot call storage/UoW. No old-runtime new-RPC compatibility claim.",
+      "creditPolicy": "Poisoned storage/UoW ports prove zero native account I/O for the exact executed path.",
+      "reviewStatus": "HOST_READ_ONLY_SUPPORTED_INPUTS",
+      "testIds": [
+        "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS",
+        "HANDLER_A_LEGACY_APPEARANCE_PREVIEW_RPC_IS_READ_ONLY"
+      ],
+      "limitations": [
+        "HOST only; Maker/native scheduling and publication NOT_RUN.",
+        "Support applies only to the input and fault cases named here.",
+        "Read recorder/ingress rejection is not a successful economic operation proof."
+      ],
+      "unreviewedGateFields": []
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua#RequestCharacterAppearancePartsPreview",
@@ -3504,7 +4059,7 @@
       ],
       "handlerFile": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua",
       "handlerMethod": "RequestCharacterAppearancePartsPreview",
-      "requestKind": "USER_MUTATION_OR_QUERY",
+      "requestKind": "AUTHENTICATED_READ_ONLY",
       "reason": [],
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua",
@@ -3512,15 +4067,65 @@
         "methodSha256": "3af6ff95622a04c33074a25d7461c8fb5ec8a6deb9cb3ed69b9329b0104ca9df",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_A_PARTS_PREVIEW_RPC_IS_READ_ONLY_AND_CHECKS_OWNED_WING",
+            "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_A_PARTS_PREVIEW_RPC_IS_READ_ONLY_AND_CHECKS_OWNED_WING"
+          ]
+        },
+        "native_pending": {
+          "notApplicable": true,
+          "reason": "Executed successful read poisons native storage and UoW Begin/Commit; no durable mutation stage exists.",
+          "evidenceCase": "HANDLER_A_PARTS_PREVIEW_RPC_IS_READ_ONLY_AND_CHECKS_OWNED_WING"
+        },
+        "partial_ack": {
+          "notApplicable": true,
+          "reason": "Executed successful read poisons native storage and UoW Begin/Commit; no durable mutation stage exists.",
+          "evidenceCase": "HANDLER_A_PARTS_PREVIEW_RPC_IS_READ_ONLY_AND_CHECKS_OWNED_WING"
+        },
+        "committed_postprocess": {
+          "notApplicable": true,
+          "reason": "Executed successful read poisons native storage and UoW Begin/Commit; no durable mutation stage exists.",
+          "evidenceCase": "HANDLER_A_PARTS_PREVIEW_RPC_IS_READ_ONLY_AND_CHECKS_OWNED_WING"
+        }
+      },
+      "participants": {
+        "reads": [
+          "Characters",
+          "Resources"
+        ],
+        "writes": [],
+        "authority": "No runtime UoW/write authority is created by this endpoint."
+      },
+      "physicalKeyPolicy": "No account key is serialized or written by the executed endpoint; native storage and UoW Begin/Commit are poisoned.",
+      "storageMode": "RAM_ONLY",
+      "receiptPolicy": "No new receipt or economic outcome is created; the read does not infer an absent result as a completed mutation.",
+      "flagCases": [
+        "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS",
+        "HANDLER_A_PARTS_PREVIEW_RPC_IS_READ_ONLY_AND_CHECKS_OWNED_WING"
+      ],
       "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "creditCase": "HANDLER_A_PARTS_PREVIEW_RPC_IS_READ_ONLY_AND_CHECKS_OWNED_WING",
+      "flagPolicy": "Mandatory reader remains available with policy IsEnabled returning false and true; this does not test unrelated mutation flags.",
+      "rollbackPolicy": "N/A to account writes: executed path leaves exact loaded account text unchanged and cannot call storage/UoW. No old-runtime new-RPC compatibility claim.",
+      "creditPolicy": "Poisoned storage/UoW ports prove zero native account I/O for the exact executed path.",
+      "reviewStatus": "HOST_READ_ONLY_SUPPORTED_INPUTS",
+      "testIds": [
+        "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS",
+        "HANDLER_A_PARTS_PREVIEW_RPC_IS_READ_ONLY_AND_CHECKS_OWNED_WING"
+      ],
+      "limitations": [
+        "HOST only; Maker/native scheduling and publication NOT_RUN.",
+        "Support applies only to the input and fault cases named here.",
+        "Read recorder/ingress rejection is not a successful economic operation proof."
+      ],
+      "unreviewedGateFields": []
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua#RequestCharacterAppearancePage",
@@ -3530,7 +4135,7 @@
       ],
       "handlerFile": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua",
       "handlerMethod": "RequestCharacterAppearancePage",
-      "requestKind": "USER_MUTATION_OR_QUERY",
+      "requestKind": "AUTHENTICATED_READ_ONLY",
       "reason": [],
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua",
@@ -3538,15 +4143,65 @@
         "methodSha256": "5378fd28393161ec706fc321c5c262c0679be6f287adcd9aa69df1e5c82dab8b",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_A_APPEARANCE_PAGE_RPC_IS_READ_ONLY_AND_REJECTS_UNKNOWN_CATEGORY",
+            "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_A_APPEARANCE_PAGE_RPC_IS_READ_ONLY_AND_REJECTS_UNKNOWN_CATEGORY"
+          ]
+        },
+        "native_pending": {
+          "notApplicable": true,
+          "reason": "Executed successful read poisons native storage and UoW Begin/Commit; no durable mutation stage exists.",
+          "evidenceCase": "HANDLER_A_APPEARANCE_PAGE_RPC_IS_READ_ONLY_AND_REJECTS_UNKNOWN_CATEGORY"
+        },
+        "partial_ack": {
+          "notApplicable": true,
+          "reason": "Executed successful read poisons native storage and UoW Begin/Commit; no durable mutation stage exists.",
+          "evidenceCase": "HANDLER_A_APPEARANCE_PAGE_RPC_IS_READ_ONLY_AND_REJECTS_UNKNOWN_CATEGORY"
+        },
+        "committed_postprocess": {
+          "notApplicable": true,
+          "reason": "Executed successful read poisons native storage and UoW Begin/Commit; no durable mutation stage exists.",
+          "evidenceCase": "HANDLER_A_APPEARANCE_PAGE_RPC_IS_READ_ONLY_AND_REJECTS_UNKNOWN_CATEGORY"
+        }
+      },
+      "participants": {
+        "reads": [
+          "Characters",
+          "Resources"
+        ],
+        "writes": [],
+        "authority": "No runtime UoW/write authority is created by this endpoint."
+      },
+      "physicalKeyPolicy": "No account key is serialized or written by the executed endpoint; native storage and UoW Begin/Commit are poisoned.",
+      "storageMode": "RAM_ONLY",
+      "receiptPolicy": "No new receipt or economic outcome is created; the read does not infer an absent result as a completed mutation.",
+      "flagCases": [
+        "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS",
+        "HANDLER_A_APPEARANCE_PAGE_RPC_IS_READ_ONLY_AND_REJECTS_UNKNOWN_CATEGORY"
+      ],
       "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "creditCase": "HANDLER_A_APPEARANCE_PAGE_RPC_IS_READ_ONLY_AND_REJECTS_UNKNOWN_CATEGORY",
+      "flagPolicy": "Mandatory reader remains available with policy IsEnabled returning false and true; this does not test unrelated mutation flags.",
+      "rollbackPolicy": "N/A to account writes: executed path leaves exact loaded account text unchanged and cannot call storage/UoW. No old-runtime new-RPC compatibility claim.",
+      "creditPolicy": "Poisoned storage/UoW ports prove zero native account I/O for the exact executed path.",
+      "reviewStatus": "HOST_READ_ONLY_SUPPORTED_INPUTS",
+      "testIds": [
+        "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS",
+        "HANDLER_A_APPEARANCE_PAGE_RPC_IS_READ_ONLY_AND_REJECTS_UNKNOWN_CATEGORY"
+      ],
+      "limitations": [
+        "HOST only; Maker/native scheduling and publication NOT_RUN.",
+        "Support applies only to the input and fault cases named here.",
+        "Read recorder/ingress rejection is not a successful economic operation proof."
+      ],
+      "unreviewedGateFields": []
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua#RequestGetEquipmentSpecs",
@@ -3556,7 +4211,7 @@
       ],
       "handlerFile": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua",
       "handlerMethod": "RequestGetEquipmentSpecs",
-      "requestKind": "USER_MUTATION_OR_QUERY",
+      "requestKind": "AUTHENTICATED_READ_ONLY",
       "reason": [],
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua",
@@ -3564,15 +4219,62 @@
         "methodSha256": "fc6cca0431218671496e1ca5962af225c32fedbbb12d3d88286128e611fe7122",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_A_EQUIPMENT_SPECS_RPC_IS_READ_ONLY_AND_BOUNDS_REQUEST",
+            "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_A_EQUIPMENT_SPECS_RPC_IS_READ_ONLY_AND_BOUNDS_REQUEST"
+          ]
+        },
+        "native_pending": {
+          "notApplicable": true,
+          "reason": "Executed successful read poisons native storage and UoW Begin/Commit; no durable mutation stage exists.",
+          "evidenceCase": "HANDLER_A_EQUIPMENT_SPECS_RPC_IS_READ_ONLY_AND_BOUNDS_REQUEST"
+        },
+        "partial_ack": {
+          "notApplicable": true,
+          "reason": "Executed successful read poisons native storage and UoW Begin/Commit; no durable mutation stage exists.",
+          "evidenceCase": "HANDLER_A_EQUIPMENT_SPECS_RPC_IS_READ_ONLY_AND_BOUNDS_REQUEST"
+        },
+        "committed_postprocess": {
+          "notApplicable": true,
+          "reason": "Executed successful read poisons native storage and UoW Begin/Commit; no durable mutation stage exists.",
+          "evidenceCase": "HANDLER_A_EQUIPMENT_SPECS_RPC_IS_READ_ONLY_AND_BOUNDS_REQUEST"
+        }
+      },
+      "participants": {
+        "reads": [],
+        "writes": [],
+        "authority": "No runtime UoW/write authority is created by this endpoint."
+      },
+      "physicalKeyPolicy": "No account key is serialized or written by the executed endpoint; native storage and UoW Begin/Commit are poisoned.",
+      "storageMode": "RAM_ONLY",
+      "receiptPolicy": "No new receipt or economic outcome is created; the read does not infer an absent result as a completed mutation.",
+      "flagCases": [
+        "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS",
+        "HANDLER_A_EQUIPMENT_SPECS_RPC_IS_READ_ONLY_AND_BOUNDS_REQUEST"
+      ],
       "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "creditCase": "HANDLER_A_EQUIPMENT_SPECS_RPC_IS_READ_ONLY_AND_BOUNDS_REQUEST",
+      "flagPolicy": "Mandatory reader remains available with policy IsEnabled returning false and true; this does not test unrelated mutation flags.",
+      "rollbackPolicy": "N/A to account writes: executed path leaves exact loaded account text unchanged and cannot call storage/UoW. No old-runtime new-RPC compatibility claim.",
+      "creditPolicy": "Poisoned storage/UoW ports prove zero native account I/O for the exact executed path.",
+      "reviewStatus": "HOST_READ_ONLY_SUPPORTED_INPUTS",
+      "testIds": [
+        "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS",
+        "HANDLER_A_EQUIPMENT_SPECS_RPC_IS_READ_ONLY_AND_BOUNDS_REQUEST"
+      ],
+      "limitations": [
+        "HOST only; Maker/native scheduling and publication NOT_RUN.",
+        "Support applies only to the input and fault cases named here.",
+        "Read recorder/ingress rejection is not a successful economic operation proof."
+      ],
+      "unreviewedGateFields": []
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua#RequestSaveAppearancePreset",
@@ -4371,15 +5073,91 @@
         "methodSha256": "39a9b0e9ba18ad6311bc7df88ea21d08e8d6cca452fd5f5fdad3d751f3a2fde9",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_A_SCOUT_START_AND_CANCEL_RESTORE_TENTATIVE_COST_OR_PRESERVE_CONFIRMED_JOB"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_A_SCOUT_START_AND_CANCEL_RECONCILE_ORIGINAL_COST_AND_REFUND_ONCE"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_A_SCOUT_START_AND_CANCEL_RECONCILE_ORIGINAL_COST_AND_REFUND_ONCE"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "HANDLER_A_SCOUT_START_AND_CANCEL_RESTORE_TENTATIVE_COST_OR_PRESERVE_CONFIRMED_JOB"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_A_SCOUT_START_AND_CANCEL_RESTORE_TENTATIVE_COST_OR_PRESERVE_CONFIRMED_JOB"
+          ]
+        }
+      },
+      "participants": {
+        "reads": [
+          "PendingJobs",
+          "Resources",
+          "Inventory",
+          "Characters"
+        ],
+        "writes": [
+          "PendingJobs",
+          "Resources",
+          "Inventory"
+        ],
+        "authority": "These are reviewed participants for the supported inputs. Actual UoW entries and runtime physical descriptor remain write authority; this manifest never grants writes."
+      },
+      "physicalKeyPolicy": "Actual UoW/coordinator builds the atomic physical descriptor, including the account journal. These fixtures use existing expanded logical-key layout (plus journal key); frozen values and exact preimages/ACKs control recovery. Grouped layout and all codec variants require separate actual account evidence.",
+      "storageMode": "ATOMIC_FOR_EXECUTED_MUTATION_NOOP_DUPLICATE_WRITES_ZERO",
+      "receiptPolicy": "Lifecycle action/job IDs plus original resource debit/refund receipts; frozen job sequence/costSnapshot/refund and journal survive recovery without new allocation or duplicate refund.",
+      "inputScope": "SCOUT slot1 paid by scout_ticket; cancellation of that same RUNNING JOB_1. No HEAL/PROMOTE/RETIRE or inventory-payment branch is claimed.",
+      "flagCases": "UNREVIEWED",
+      "rollbackCases": "UNREVIEWED",
+      "creditCase": "UNREVIEWED",
+      "reviewStatus": "HOST_FIVE_STAGES_SUPPORTED_INPUTS_PARTIAL_RELEASE_POLICY",
+      "flagPolicy": "Only the explicitly referenced partial flag tests exist. Full applicable capability/flag cross-product is not independently established for this endpoint.",
+      "rollbackPolicy": "No full a23 per-handler account roundtrip is proven. Do not substitute in-memory rollback/replay or generic codec tests for this field.",
+      "creditPolicy": "Current synthetic native calls/bytes are measured separately. Full release additional-I/O/credit delta versus a23 remains UNREVIEWED.",
+      "partialFlagCaseIds": [
+        "HANDLER_A_SCOUT_START_AND_CANCEL_PAUSE_RECHECK_WITHOUT_DUPLICATE_ALLOCATION_OR_REFUND"
+      ],
+      "currentNativeObservation": {
+        "status": "SYNTHETIC_NATIVE_PAYLOAD_MODEL_NOT_MAKER_MEASUREMENT",
+        "file": "handler-a-facility-native-credit-model.json",
+        "family": "SCOUT_START",
+        "normalNativeCalls": {
+          "Set": 1,
+          "Get": 0
+        },
+        "normalModeledSetCredits": 6,
+        "confirmationModeledGetCredits": 3,
+        "alreadyCommittedAdditionalSetCredits": 0,
+        "provenUnchangedReplayModeledSetCredits": 6,
+        "tierBytes": 4000
+      },
+      "testIds": [
+        "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS",
+        "HANDLER_A_SCOUT_START_AND_CANCEL_PAUSE_RECHECK_WITHOUT_DUPLICATE_ALLOCATION_OR_REFUND",
+        "HANDLER_A_SCOUT_START_AND_CANCEL_RECONCILE_ORIGINAL_COST_AND_REFUND_ONCE",
+        "HANDLER_A_SCOUT_START_AND_CANCEL_RESTORE_TENTATIVE_COST_OR_PRESERVE_CONFIRMED_JOB"
+      ],
+      "limitations": [
+        "HOST only; Maker/native scheduling and publication NOT_RUN.",
+        "Support applies only to the input and fault cases named here.",
+        "Read recorder/ingress rejection is not a successful economic operation proof."
+      ],
+      "unreviewedGateFields": [
+        "flagCases",
+        "rollbackCases",
+        "creditCase"
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeFacilityLogic.mlua#RequestClaimLifecycleJob",
@@ -4449,15 +5227,91 @@
         "methodSha256": "b2fdd557a425ebecf4dd4ac564c4c1fe2ca830f49c1ff2b7d20fcdc7d4f4eebd",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_A_UPGRADE_PREWRITE_AND_CONFIRMED_RESPONSE_FAULTS_PRESERVE_THE_RIGHT_STATE"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_A_UPGRADE_UNKNOWN_RECONCILES_FROZEN_COST_AND_RECEIPT_WITHOUT_SECOND_LEVEL",
+            "HANDLER_A_UPGRADE_NATIVE_THROW_WAITS_FOR_LATE_PROOF_WITHOUT_REPLAY"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_A_UPGRADE_UNKNOWN_RECONCILES_FROZEN_COST_AND_RECEIPT_WITHOUT_SECOND_LEVEL"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "HANDLER_A_UPGRADE_PREWRITE_AND_CONFIRMED_RESPONSE_FAULTS_PRESERVE_THE_RIGHT_STATE"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_A_UPGRADE_PREWRITE_AND_CONFIRMED_RESPONSE_FAULTS_PRESERVE_THE_RIGHT_STATE"
+          ]
+        }
+      },
+      "participants": {
+        "reads": [
+          "PendingJobs",
+          "Resources",
+          "PlayerCore"
+        ],
+        "writes": [
+          "PendingJobs",
+          "Resources"
+        ],
+        "authority": "These are reviewed participants for the supported inputs. Actual UoW entries and runtime physical descriptor remain write authority; this manifest never grants writes."
+      },
+      "physicalKeyPolicy": "Actual UoW/coordinator builds the atomic physical descriptor, including the account journal. These fixtures use existing expanded logical-key layout (plus journal key); frozen values and exact preimages/ACKs control recovery. Grouped layout and all codec variants require separate actual account evidence.",
+      "storageMode": "ATOMIC_FOR_EXECUTED_MUTATION_NOOP_DUPLICATE_WRITES_ZERO",
+      "receiptPolicy": "Lifecycle.appliedOps binds original action; facility-level resource cost receipts retain the debit. Recovery uses exact frozen cost/level/receipts rather than running the upgrade again.",
+      "inputScope": "scout facility level1 -> 2, current CSV gold and low_ore cost",
+      "flagCases": "UNREVIEWED",
+      "rollbackCases": "UNREVIEWED",
+      "creditCase": "UNREVIEWED",
+      "reviewStatus": "HOST_FIVE_STAGES_SUPPORTED_INPUTS_PARTIAL_RELEASE_POLICY",
+      "flagPolicy": "Only the explicitly referenced partial flag tests exist. Full applicable capability/flag cross-product is not independently established for this endpoint.",
+      "rollbackPolicy": "No full a23 per-handler account roundtrip is proven. Do not substitute in-memory rollback/replay or generic codec tests for this field.",
+      "creditPolicy": "Current synthetic native calls/bytes are measured separately. Full release additional-I/O/credit delta versus a23 remains UNREVIEWED.",
+      "partialFlagCaseIds": [
+        "HANDLER_A_UPGRADE_RECHECK_OFF_PRESERVES_INTENT_THEN_ON_RECONCILES_ONCE"
+      ],
+      "currentNativeObservation": {
+        "status": "SYNTHETIC_NATIVE_PAYLOAD_MODEL_NOT_MAKER_MEASUREMENT",
+        "file": "handler-a-facility-native-credit-model.json",
+        "family": "FACILITY_UPGRADE",
+        "normalNativeCalls": {
+          "Set": 1,
+          "Get": 0
+        },
+        "normalModeledSetCredits": 6,
+        "confirmationModeledGetCredits": 3,
+        "alreadyCommittedAdditionalSetCredits": 0,
+        "provenUnchangedReplayModeledSetCredits": 6,
+        "tierBytes": 4000
+      },
+      "testIds": [
+        "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS",
+        "HANDLER_A_UPGRADE_NATIVE_THROW_WAITS_FOR_LATE_PROOF_WITHOUT_REPLAY",
+        "HANDLER_A_UPGRADE_PREWRITE_AND_CONFIRMED_RESPONSE_FAULTS_PRESERVE_THE_RIGHT_STATE",
+        "HANDLER_A_UPGRADE_RECHECK_OFF_PRESERVES_INTENT_THEN_ON_RECONCILES_ONCE",
+        "HANDLER_A_UPGRADE_UNKNOWN_RECONCILES_FROZEN_COST_AND_RECEIPT_WITHOUT_SECOND_LEVEL"
+      ],
+      "limitations": [
+        "HOST only; Maker/native scheduling and publication NOT_RUN.",
+        "Support applies only to the input and fault cases named here.",
+        "Read recorder/ingress rejection is not a successful economic operation proof."
+      ],
+      "unreviewedGateFields": [
+        "flagCases",
+        "rollbackCases",
+        "creditCase"
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeFacilityLogic.mlua#RequestCancelLifecycleJob",
@@ -4475,15 +5329,91 @@
         "methodSha256": "26c079a1d8db38dcdeca55e292a959d1be0c27cbdb14dc755a1a0e4ddd6448a1",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_A_SCOUT_START_AND_CANCEL_RESTORE_TENTATIVE_COST_OR_PRESERVE_CONFIRMED_JOB"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_A_SCOUT_START_AND_CANCEL_RECONCILE_ORIGINAL_COST_AND_REFUND_ONCE"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_A_SCOUT_START_AND_CANCEL_RECONCILE_ORIGINAL_COST_AND_REFUND_ONCE"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "HANDLER_A_SCOUT_START_AND_CANCEL_RESTORE_TENTATIVE_COST_OR_PRESERVE_CONFIRMED_JOB"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_A_SCOUT_START_AND_CANCEL_RESTORE_TENTATIVE_COST_OR_PRESERVE_CONFIRMED_JOB"
+          ]
+        }
+      },
+      "participants": {
+        "reads": [
+          "PendingJobs",
+          "Resources",
+          "Inventory",
+          "Characters"
+        ],
+        "writes": [
+          "PendingJobs",
+          "Resources",
+          "Inventory"
+        ],
+        "authority": "These are reviewed participants for the supported inputs. Actual UoW entries and runtime physical descriptor remain write authority; this manifest never grants writes."
+      },
+      "physicalKeyPolicy": "Actual UoW/coordinator builds the atomic physical descriptor, including the account journal. These fixtures use existing expanded logical-key layout (plus journal key); frozen values and exact preimages/ACKs control recovery. Grouped layout and all codec variants require separate actual account evidence.",
+      "storageMode": "ATOMIC_FOR_EXECUTED_MUTATION_NOOP_DUPLICATE_WRITES_ZERO",
+      "receiptPolicy": "Lifecycle action/job IDs plus original resource debit/refund receipts; frozen job sequence/costSnapshot/refund and journal survive recovery without new allocation or duplicate refund.",
+      "inputScope": "SCOUT slot1 paid by scout_ticket; cancellation of that same RUNNING JOB_1. No HEAL/PROMOTE/RETIRE or inventory-payment branch is claimed.",
+      "flagCases": "UNREVIEWED",
+      "rollbackCases": "UNREVIEWED",
+      "creditCase": "UNREVIEWED",
+      "reviewStatus": "HOST_FIVE_STAGES_SUPPORTED_INPUTS_PARTIAL_RELEASE_POLICY",
+      "flagPolicy": "Only the explicitly referenced partial flag tests exist. Full applicable capability/flag cross-product is not independently established for this endpoint.",
+      "rollbackPolicy": "No full a23 per-handler account roundtrip is proven. Do not substitute in-memory rollback/replay or generic codec tests for this field.",
+      "creditPolicy": "Current synthetic native calls/bytes are measured separately. Full release additional-I/O/credit delta versus a23 remains UNREVIEWED.",
+      "partialFlagCaseIds": [
+        "HANDLER_A_SCOUT_START_AND_CANCEL_PAUSE_RECHECK_WITHOUT_DUPLICATE_ALLOCATION_OR_REFUND"
+      ],
+      "currentNativeObservation": {
+        "status": "SYNTHETIC_NATIVE_PAYLOAD_MODEL_NOT_MAKER_MEASUREMENT",
+        "file": "handler-a-facility-native-credit-model.json",
+        "family": "SCOUT_CANCEL",
+        "normalNativeCalls": {
+          "Set": 1,
+          "Get": 0
+        },
+        "normalModeledSetCredits": 6,
+        "confirmationModeledGetCredits": 3,
+        "alreadyCommittedAdditionalSetCredits": 0,
+        "provenUnchangedReplayModeledSetCredits": 6,
+        "tierBytes": 4000
+      },
+      "testIds": [
+        "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS",
+        "HANDLER_A_SCOUT_START_AND_CANCEL_PAUSE_RECHECK_WITHOUT_DUPLICATE_ALLOCATION_OR_REFUND",
+        "HANDLER_A_SCOUT_START_AND_CANCEL_RECONCILE_ORIGINAL_COST_AND_REFUND_ONCE",
+        "HANDLER_A_SCOUT_START_AND_CANCEL_RESTORE_TENTATIVE_COST_OR_PRESERVE_CONFIRMED_JOB"
+      ],
+      "limitations": [
+        "HOST only; Maker/native scheduling and publication NOT_RUN.",
+        "Support applies only to the input and fault cases named here.",
+        "Read recorder/ingress rejection is not a successful economic operation proof."
+      ],
+      "unreviewedGateFields": [
+        "flagCases",
+        "rollbackCases",
+        "creditCase"
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeFacilityLogic.mlua#RequestAssignLifecycleInstructor",
@@ -4501,15 +5431,88 @@
         "methodSha256": "b4b274256907a933f1f724ebce626a03fefbdc8be3d93ef0f67c563ac65790f4",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_A_INSTRUCTOR_BOTH_RPC_FORMS_RESTORE_TENTATIVE_LINKS_OR_PRESERVE_COMMITTED_LINKS"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_A_INSTRUCTOR_BOTH_RPC_FORMS_RECONCILE_LINKS_AND_RECEIPTS_ONCE"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_A_INSTRUCTOR_BOTH_RPC_FORMS_RECONCILE_LINKS_AND_RECEIPTS_ONCE"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "HANDLER_A_INSTRUCTOR_BOTH_RPC_FORMS_RESTORE_TENTATIVE_LINKS_OR_PRESERVE_COMMITTED_LINKS"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_A_INSTRUCTOR_BOTH_RPC_FORMS_RESTORE_TENTATIVE_LINKS_OR_PRESERVE_COMMITTED_LINKS"
+          ]
+        }
+      },
+      "participants": {
+        "reads": [
+          "PendingJobs",
+          "Characters"
+        ],
+        "writes": [
+          "PendingJobs",
+          "Characters"
+        ],
+        "authority": "These are reviewed participants for the supported inputs. Actual UoW entries and runtime physical descriptor remain write authority; this manifest never grants writes."
+      },
+      "physicalKeyPolicy": "Actual UoW/coordinator builds the atomic physical descriptor, including the account journal. These fixtures use existing expanded logical-key layout (plus journal key); frozen values and exact preimages/ACKs control recovery. Grouped layout and all codec variants require separate actual account evidence.",
+      "storageMode": "ATOMIC_FOR_EXECUTED_MUTATION_NOOP_DUPLICATE_WRITES_ZERO",
+      "receiptPolicy": "Lifecycle appliedOps protects the action; lifecycle instructor/assignment and character instructorId links are committed together and duplicates do not mutate them.",
+      "inputScope": "one available INSTRUCTOR_1 and one owned starter actor; unassign fixture begins from one real confirmed assignment",
+      "flagCases": "UNREVIEWED",
+      "rollbackCases": "UNREVIEWED",
+      "creditCase": "UNREVIEWED",
+      "reviewStatus": "HOST_FIVE_STAGES_SUPPORTED_INPUTS_PARTIAL_RELEASE_POLICY",
+      "flagPolicy": "Only the explicitly referenced partial flag tests exist. Full applicable capability/flag cross-product is not independently established for this endpoint.",
+      "rollbackPolicy": "No full a23 per-handler account roundtrip is proven. Do not substitute in-memory rollback/replay or generic codec tests for this field.",
+      "creditPolicy": "Current synthetic native calls/bytes are measured separately. Full release additional-I/O/credit delta versus a23 remains UNREVIEWED.",
+      "partialFlagCaseIds": [
+        "HANDLER_A_INSTRUCTOR_BOTH_RPC_FORMS_PAUSE_RECHECK_THEN_RESUME_ORIGINAL_LINKS"
+      ],
+      "currentNativeObservation": {
+        "status": "SYNTHETIC_NATIVE_PAYLOAD_MODEL_NOT_MAKER_MEASUREMENT",
+        "file": "handler-a-facility-native-credit-model.json",
+        "family": "INSTRUCTOR_ASSIGN",
+        "normalNativeCalls": {
+          "Set": 1,
+          "Get": 0
+        },
+        "normalModeledSetCredits": 6,
+        "confirmationModeledGetCredits": 3,
+        "alreadyCommittedAdditionalSetCredits": 0,
+        "provenUnchangedReplayModeledSetCredits": 6,
+        "tierBytes": 4000
+      },
+      "testIds": [
+        "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS",
+        "HANDLER_A_INSTRUCTOR_BOTH_RPC_FORMS_PAUSE_RECHECK_THEN_RESUME_ORIGINAL_LINKS",
+        "HANDLER_A_INSTRUCTOR_BOTH_RPC_FORMS_RECONCILE_LINKS_AND_RECEIPTS_ONCE",
+        "HANDLER_A_INSTRUCTOR_BOTH_RPC_FORMS_RESTORE_TENTATIVE_LINKS_OR_PRESERVE_COMMITTED_LINKS"
+      ],
+      "limitations": [
+        "HOST only; Maker/native scheduling and publication NOT_RUN.",
+        "Support applies only to the input and fault cases named here.",
+        "Read recorder/ingress rejection is not a successful economic operation proof."
+      ],
+      "unreviewedGateFields": [
+        "flagCases",
+        "rollbackCases",
+        "creditCase"
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeFacilityLogic.mlua#RequestUnassignLifecycleInstructor",
@@ -4527,15 +5530,88 @@
         "methodSha256": "a82a80e478b8bc7dbfa7c1ee9a38db6f66b5473762558f64ac7a118488d6b9ab",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_A_INSTRUCTOR_BOTH_RPC_FORMS_RESTORE_TENTATIVE_LINKS_OR_PRESERVE_COMMITTED_LINKS"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_A_INSTRUCTOR_BOTH_RPC_FORMS_RECONCILE_LINKS_AND_RECEIPTS_ONCE"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_A_INSTRUCTOR_BOTH_RPC_FORMS_RECONCILE_LINKS_AND_RECEIPTS_ONCE"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "HANDLER_A_INSTRUCTOR_BOTH_RPC_FORMS_RESTORE_TENTATIVE_LINKS_OR_PRESERVE_COMMITTED_LINKS"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_A_INSTRUCTOR_BOTH_RPC_FORMS_RESTORE_TENTATIVE_LINKS_OR_PRESERVE_COMMITTED_LINKS"
+          ]
+        }
+      },
+      "participants": {
+        "reads": [
+          "PendingJobs",
+          "Characters"
+        ],
+        "writes": [
+          "PendingJobs",
+          "Characters"
+        ],
+        "authority": "These are reviewed participants for the supported inputs. Actual UoW entries and runtime physical descriptor remain write authority; this manifest never grants writes."
+      },
+      "physicalKeyPolicy": "Actual UoW/coordinator builds the atomic physical descriptor, including the account journal. These fixtures use existing expanded logical-key layout (plus journal key); frozen values and exact preimages/ACKs control recovery. Grouped layout and all codec variants require separate actual account evidence.",
+      "storageMode": "ATOMIC_FOR_EXECUTED_MUTATION_NOOP_DUPLICATE_WRITES_ZERO",
+      "receiptPolicy": "Lifecycle appliedOps protects the action; lifecycle instructor/assignment and character instructorId links are committed together and duplicates do not mutate them.",
+      "inputScope": "one available INSTRUCTOR_1 and one owned starter actor; unassign fixture begins from one real confirmed assignment",
+      "flagCases": "UNREVIEWED",
+      "rollbackCases": "UNREVIEWED",
+      "creditCase": "UNREVIEWED",
+      "reviewStatus": "HOST_FIVE_STAGES_SUPPORTED_INPUTS_PARTIAL_RELEASE_POLICY",
+      "flagPolicy": "Only the explicitly referenced partial flag tests exist. Full applicable capability/flag cross-product is not independently established for this endpoint.",
+      "rollbackPolicy": "No full a23 per-handler account roundtrip is proven. Do not substitute in-memory rollback/replay or generic codec tests for this field.",
+      "creditPolicy": "Current synthetic native calls/bytes are measured separately. Full release additional-I/O/credit delta versus a23 remains UNREVIEWED.",
+      "partialFlagCaseIds": [
+        "HANDLER_A_INSTRUCTOR_BOTH_RPC_FORMS_PAUSE_RECHECK_THEN_RESUME_ORIGINAL_LINKS"
+      ],
+      "currentNativeObservation": {
+        "status": "SYNTHETIC_NATIVE_PAYLOAD_MODEL_NOT_MAKER_MEASUREMENT",
+        "file": "handler-a-facility-native-credit-model.json",
+        "family": "INSTRUCTOR_UNASSIGN",
+        "normalNativeCalls": {
+          "Set": 1,
+          "Get": 0
+        },
+        "normalModeledSetCredits": 6,
+        "confirmationModeledGetCredits": 3,
+        "alreadyCommittedAdditionalSetCredits": 0,
+        "provenUnchangedReplayModeledSetCredits": 6,
+        "tierBytes": 4000
+      },
+      "testIds": [
+        "HANDLER_A_ALL_CHARACTER_AND_FACILITY_RPC_INGRESS_REJECTS_FOREIGN_OR_UNLOADED_OWNERS",
+        "HANDLER_A_INSTRUCTOR_BOTH_RPC_FORMS_PAUSE_RECHECK_THEN_RESUME_ORIGINAL_LINKS",
+        "HANDLER_A_INSTRUCTOR_BOTH_RPC_FORMS_RECONCILE_LINKS_AND_RECEIPTS_ONCE",
+        "HANDLER_A_INSTRUCTOR_BOTH_RPC_FORMS_RESTORE_TENTATIVE_LINKS_OR_PRESERVE_COMMITTED_LINKS"
+      ],
+      "limitations": [
+        "HOST only; Maker/native scheduling and publication NOT_RUN.",
+        "Support applies only to the input and fault cases named here.",
+        "Read recorder/ingress rejection is not a successful economic operation proof."
+      ],
+      "unreviewedGateFields": [
+        "flagCases",
+        "rollbackCases",
+        "creditCase"
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeFacilityLogic.mlua#RequestReleaseLifecycleInstructor",
@@ -7586,15 +8662,96 @@
         "methodSha256": "b11f2752234a8e2ea663853b17e96def08a4d694ae5e1e52810821812c506d9d",
         "execSpace": "ServerOnly"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_A_REFINE_PREWRITE_EXCEPTION_RESTORES_PRIOR_DIRTY_PROGRESS_WITHOUT_NATIVE_CALLS"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_A_REFINE_NATIVE_UNCERTAINTY_RECONCILES_EXACT_PAYLOADS_WITHOUT_REROLL",
+            "HANDLER_A_REFINE_NATIVE_EXCEPTION_BEFORE_COMMIT_NEVER_REPLAYS_UNTIL_LATE_VALUE_PROOF"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_A_REFINE_NATIVE_UNCERTAINTY_RECONCILES_EXACT_PAYLOADS_WITHOUT_REROLL"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "HANDLER_A_REFINE_COMMITTED_PROJECTION_EXCEPTION_KEEPS_AUTHORITY_AND_DUPLICATE_IS_FREE"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_A_REFINE_POSTCOMMIT_RESPONSE_EXCEPTION_KEEPS_CONFIRMED_VALUE_AND_RECEIPT"
+          ]
+        }
+      },
+      "participants": {
+        "reads": [
+          "Inventory",
+          "Characters",
+          "Resources"
+        ],
+        "writes": [
+          "Inventory",
+          "Characters",
+          "Resources"
+        ],
+        "authority": "These are reviewed participants for the supported inputs. Actual UoW entries and runtime physical descriptor remain write authority; this manifest never grants writes."
+      },
+      "physicalKeyPolicy": "Actual UoW/coordinator builds the atomic physical descriptor, including the account journal. These fixtures use existing expanded logical-key layout (plus journal key); frozen values and exact preimages/ACKs control recovery. Grouped layout and all codec variants require separate actual account evidence.",
+      "storageMode": "ATOMIC_FOR_EXECUTED_MUTATION_NOOP_DUPLICATE_WRITES_ZERO",
+      "receiptPolicy": "Inventory applied operation suppresses another draw; Resources refine:<actionId> retains the debit. Frozen full transaction values and original journal are replayed without re-roll.",
+      "inputScope": "one bound owned blade socket1, protectDowngrade=false, current refine stone and gold cost",
+      "flagCases": "UNREVIEWED",
+      "rollbackCases": "UNREVIEWED",
+      "creditCase": "UNREVIEWED",
+      "reviewStatus": "HOST_FIVE_STAGES_SUPPORTED_INPUTS_PARTIAL_RELEASE_POLICY",
+      "flagPolicy": "Only the explicitly referenced partial flag tests exist. Full applicable capability/flag cross-product is not independently established for this endpoint.",
+      "rollbackPolicy": "No full a23 per-handler account roundtrip is proven. Do not substitute in-memory rollback/replay or generic codec tests for this field.",
+      "creditPolicy": "Current synthetic native calls/bytes are measured separately. Full release additional-I/O/credit delta versus a23 remains UNREVIEWED.",
+      "partialFlagCaseIds": [
+        "HANDLER_A_REFINE_RECHECK_SWITCH_OFF_HOLDS_ORIGINAL_INTENT_THEN_ON_RESUMES_ONCE"
+      ],
+      "currentNativeObservation": {
+        "status": "SYNTHETIC_NATIVE_PAYLOAD_MODEL_NOT_MAKER_MEASUREMENT",
+        "file": "handler-a-native-credit-model.json",
+        "family": "REFINE",
+        "normalCalls": {
+          "Set": 1,
+          "Get": 0
+        },
+        "tierBytes": 4000,
+        "transactionFactor": 2,
+        "confirmationGetCredits": 4,
+        "normalTransactionSetCredits": 8,
+        "alreadyCommittedAdditionalSetCredits": 0,
+        "provenUnchangedInternalErrorReplaySetCredits": 8,
+        "limits": "Test-only change adds no runtime I/O. Counts are not full-release delta versus a23, and synthetic expanded JSON byte model is not actual account layout or Maker credit measurement."
+      },
+      "testIds": [
+        "HANDLER_A_REFINE_COMMITTED_PROJECTION_EXCEPTION_KEEPS_AUTHORITY_AND_DUPLICATE_IS_FREE",
+        "HANDLER_A_REFINE_NATIVE_EXCEPTION_BEFORE_COMMIT_NEVER_REPLAYS_UNTIL_LATE_VALUE_PROOF",
+        "HANDLER_A_REFINE_NATIVE_UNCERTAINTY_RECONCILES_EXACT_PAYLOADS_WITHOUT_REROLL",
+        "HANDLER_A_REFINE_NORMAL_NATIVE_COMMIT_AND_DUPLICATE_KEEP_ONE_DRAW_ONE_DEBIT",
+        "HANDLER_A_REFINE_POSTCOMMIT_RESPONSE_EXCEPTION_KEEPS_CONFIRMED_VALUE_AND_RECEIPT",
+        "HANDLER_A_REFINE_PREWRITE_EXCEPTION_RESTORES_PRIOR_DIRTY_PROGRESS_WITHOUT_NATIVE_CALLS",
+        "HANDLER_A_REFINE_RECHECK_SWITCH_OFF_HOLDS_ORIGINAL_INTENT_THEN_ON_RESUMES_ONCE"
+      ],
+      "limitations": [
+        "HOST only; Maker/native scheduling and publication NOT_RUN.",
+        "Support applies only to the input and fault cases named here.",
+        "Read recorder/ingress rejection is not a successful economic operation proof."
+      ],
+      "unreviewedGateFields": [
+        "flagCases",
+        "rollbackCases",
+        "creditCase"
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Skill/Application/SkillEquipmentApplicationLogic.mlua#PrepareChaosEngraving",
@@ -7721,15 +8878,91 @@
         "methodSha256": "3b9a10923bf055b04aa08235eae21d76afa14152d5a439392fc2903129a27801",
         "execSpace": "ServerOnly"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_A_MASTERY_BOTH_RPC_FORMS_REJECT_STALE_SECOND_ROW_BEFORE_ANY_DEBIT",
+            "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RESTORE_PARTIAL_PLAN_AND_KEEP_POSTCOMMIT_AUTHORITY"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RECONCILE_ORIGINAL_BATCH_AND_REJECT_CHANGED_REPLAY"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RECONCILE_ORIGINAL_BATCH_AND_REJECT_CHANGED_REPLAY"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RESTORE_PARTIAL_PLAN_AND_KEEP_POSTCOMMIT_AUTHORITY"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RESTORE_PARTIAL_PLAN_AND_KEEP_POSTCOMMIT_AUTHORITY"
+          ]
+        }
+      },
+      "participants": {
+        "reads": [
+          "Inventory",
+          "Characters"
+        ],
+        "writes": [
+          "Inventory",
+          "Characters"
+        ],
+        "authority": "These are reviewed participants for the supported inputs. Actual UoW entries and runtime physical descriptor remain write authority; this manifest never grants writes."
+      },
+      "physicalKeyPolicy": "Actual UoW/coordinator builds the atomic physical descriptor, including the account journal. These fixtures use existing expanded logical-key layout (plus journal key); frozen values and exact preimages/ACKs control recovery. Grouped layout and all codec variants require separate actual account evidence.",
+      "storageMode": "ATOMIC_FOR_EXECUTED_MUTATION_NOOP_DUPLICATE_WRITES_ZERO",
+      "receiptPolicy": "Inventory.appliedOps and itemUseBindings bind operationId to mastery-spend fingerprint. Same ID changed spend is REQUEST_CONFLICT; completed receipt never spends again.",
+      "inputScope": "mastery_stone, one owned actor, slot1+slot3 validated batch; both current and legacy RPC forms",
+      "flagCases": "UNREVIEWED",
+      "rollbackCases": "UNREVIEWED",
+      "creditCase": "UNREVIEWED",
+      "reviewStatus": "HOST_FIVE_STAGES_SUPPORTED_INPUTS_PARTIAL_RELEASE_POLICY",
+      "flagPolicy": "Only the explicitly referenced partial flag tests exist. Full applicable capability/flag cross-product is not independently established for this endpoint.",
+      "rollbackPolicy": "No full a23 per-handler account roundtrip is proven. Do not substitute in-memory rollback/replay or generic codec tests for this field.",
+      "creditPolicy": "Current synthetic native calls/bytes are measured separately. Full release additional-I/O/credit delta versus a23 remains UNREVIEWED.",
+      "partialFlagCaseIds": [
+        "HANDLER_A_MASTERY_BOTH_RPC_FORMS_PAUSE_RECHECK_WITHOUT_LOSING_THE_FROZEN_BATCH"
+      ],
+      "currentNativeObservation": {
+        "status": "SYNTHETIC_NATIVE_PAYLOAD_MODEL_NOT_MAKER_MEASUREMENT",
+        "file": "handler-a-native-credit-model.json",
+        "family": "MASTERY",
+        "normalCalls": {
+          "Set": 1,
+          "Get": 0
+        },
+        "tierBytes": 4000,
+        "transactionFactor": 2,
+        "confirmationGetCredits": 3,
+        "normalTransactionSetCredits": 6,
+        "alreadyCommittedAdditionalSetCredits": 0,
+        "provenUnchangedInternalErrorReplaySetCredits": 6,
+        "limits": "Test-only change adds no runtime I/O. Counts are not full-release delta versus a23, and synthetic expanded JSON byte model is not actual account layout or Maker credit measurement."
+      },
+      "testIds": [
+        "HANDLER_A_MASTERY_BOTH_RPC_FORMS_PAUSE_RECHECK_WITHOUT_LOSING_THE_FROZEN_BATCH",
+        "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RECONCILE_ORIGINAL_BATCH_AND_REJECT_CHANGED_REPLAY",
+        "HANDLER_A_MASTERY_BOTH_RPC_FORMS_REJECT_STALE_SECOND_ROW_BEFORE_ANY_DEBIT",
+        "HANDLER_A_MASTERY_BOTH_RPC_FORMS_RESTORE_PARTIAL_PLAN_AND_KEEP_POSTCOMMIT_AUTHORITY"
+      ],
+      "limitations": [
+        "HOST only; Maker/native scheduling and publication NOT_RUN.",
+        "Support applies only to the input and fault cases named here.",
+        "Read recorder/ingress rejection is not a successful economic operation proof."
+      ],
+      "unreviewedGateFields": [
+        "flagCases",
+        "rollbackCases",
+        "creditCase"
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Skill/Application/SkillEquipmentApplicationLogic.mlua#DismantleEquipment",
@@ -7873,7 +9106,7 @@
       ],
       "handlerFile": "RootDesk/MyDesk/Skill/Testing/SkillShowcasePresetBridgeLogic.mlua",
       "handlerMethod": "Request",
-      "requestKind": "USER_MUTATION_OR_QUERY",
+      "requestKind": "PUBLISHED_EXCLUDED",
       "reason": [],
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/Skill/Testing/SkillShowcasePresetBridgeLogic.mlua",
@@ -7881,15 +9114,59 @@
         "methodSha256": "43e4e8afd222323d364ea8b09514280dd4dbf4580f1a77db098f7a560f016a6d",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
+      "stageCases": {
+        "prewrite": {
+          "notApplicable": true,
+          "reason": "Published entry is excluded before any action by executed environment guard.",
+          "evidenceCase": "HANDLER_A_ART_PRESET_RPC_CANNOT_RUN_IN_PUBLISHED_OR_NONMAKER_ENVIRONMENT"
+        },
+        "native_pending": {
+          "notApplicable": true,
+          "reason": "Published entry is excluded before any action by executed environment guard.",
+          "evidenceCase": "HANDLER_A_ART_PRESET_RPC_CANNOT_RUN_IN_PUBLISHED_OR_NONMAKER_ENVIRONMENT"
+        },
+        "partial_ack": {
+          "notApplicable": true,
+          "reason": "Published entry is excluded before any action by executed environment guard.",
+          "evidenceCase": "HANDLER_A_ART_PRESET_RPC_CANNOT_RUN_IN_PUBLISHED_OR_NONMAKER_ENVIRONMENT"
+        },
+        "committed_postprocess": {
+          "notApplicable": true,
+          "reason": "Published entry is excluded before any action by executed environment guard.",
+          "evidenceCase": "HANDLER_A_ART_PRESET_RPC_CANNOT_RUN_IN_PUBLISHED_OR_NONMAKER_ENVIRONMENT"
+        },
+        "response": {
+          "notApplicable": true,
+          "reason": "Published entry is excluded before any action by executed environment guard.",
+          "evidenceCase": "HANDLER_A_ART_PRESET_RPC_CANNOT_RUN_IN_PUBLISHED_OR_NONMAKER_ENVIRONMENT"
+        }
+      },
+      "participants": {
+        "reads": [],
+        "writes": [],
+        "authority": "No runtime UoW/write authority is created by this endpoint."
+      },
+      "physicalKeyPolicy": "No account key is serialized or written by the executed endpoint; native storage and UoW Begin/Commit are poisoned.",
+      "storageMode": "PUBLISHED_EXCLUDED",
+      "receiptPolicy": "No new receipt or economic outcome is created; the read does not infer an absent result as a completed mutation.",
+      "flagCases": [
+        "HANDLER_A_ART_PRESET_RPC_CANNOT_RUN_IN_PUBLISHED_OR_NONMAKER_ENVIRONMENT"
+      ],
       "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "creditCase": "HANDLER_A_ART_PRESET_RPC_CANNOT_RUN_IN_PUBLISHED_OR_NONMAKER_ENVIRONMENT",
+      "flagPolicy": "Published/non-Maker hard exclusion is independent of recovery flags; executed before any HTTP/storage/catalog/respond.",
+      "rollbackPolicy": "N/A to account writes: executed path leaves exact loaded account text unchanged and cannot call storage/UoW. No old-runtime new-RPC compatibility claim.",
+      "creditPolicy": "Poisoned storage/UoW ports prove zero native account I/O for the exact executed path.",
+      "reviewStatus": "HOST_PUBLISHED_EXCLUSION",
+      "testIds": [
+        "HANDLER_A_ART_PRESET_RPC_CANNOT_RUN_IN_PUBLISHED_OR_NONMAKER_ENVIRONMENT"
+      ],
+      "limitations": [
+        "HOST only; Maker/native scheduling and publication NOT_RUN.",
+        "Support applies only to the input and fault cases named here.",
+        "Read recorder/ingress rejection is not a successful economic operation proof."
+      ],
+      "unreviewedGateFields": []
     },
     {
       "id": "RootDesk/MyDesk/Squad/Application/SquadApplicationLogic.mlua#SetSquad",
@@ -8524,6 +9801,102 @@
       ],
       "creditScope": "Actual shared storage manifest/part read bytes and Get units; RPC route proven separately by the composed reader case.",
       "faultScope": "Actual same RPC -> RunQueuedRequest -> RunAccountOperation -> observer throw / response throw; raw prior dirty text+generation preserved, queue/busy release, structured error capture. Silent response loss and authored elapsed 3/10/30-second transport delays retain state. Native wait and client frame budget remain Maker/separate client cases."
+    },
+    {
+      "id": "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua#Finalize",
+      "entryKind": [
+        "business_write"
+      ],
+      "handlerFile": "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua",
+      "handlerMethod": "Finalize",
+      "requestKind": "DIRECT_CALLBACK_OR_WRITE",
+      "reason": [
+        "DIAMOND_ROSTER_REGISTERED"
+      ],
+      "sourceEvidence": {
+        "file": "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua",
+        "line": 231,
+        "methodSha256": "63e72c508d712a1d08b8bd75f526eb7b914410fb38cae54fb5a919c46370a57c",
+        "execSpace": "ServerOnly"
+      },
+      "participants": {
+        "reads": [
+          "League",
+          "Characters",
+          "Inventory",
+          "PlayerCore"
+        ],
+        "writes": [
+          "League",
+          "SHARED_DIAMOND_BODY",
+          "SHARED_DIAMOND_INDEX"
+        ],
+        "authority": "Actual UoW controls private League commit; public body is the frozen owned marker epoch, never a regenerated registration."
+      },
+      "physicalKeyPolicy": "Existing League serialization/journal and stable snapshot:diamond:<publicOwnerId> plus existing membership index. No new persisted field/key. Private confirmation precedes public body; private final completion remains existing force-save for registration and deferred Store for membership.",
+      "storageMode": "ACCOUNT_ATOMIC_THEN_FROZEN_SHARED_PUBLICATION",
+      "receiptPolicy": "Exact private marker/completion raw, original request identity and frozen public bytes. Ambiguous body writes are observed; proven quota rejection may CAS an exact older body. Missing body is not an absent-write proof.",
+      "stageCases": {
+        "native_pending": {
+          "caseIds": [
+            "DIAMOND_REGISTRATION_RECOVERY_PRIVATE_MARKER_ACK_LOSS_FREEZES_ROSTER_AND_RESUMES_AFTER_EXACT_ACCOUNT_CONFIRMATION",
+            "DIAMOND_REGISTRATION_RECOVERY_PUBLIC_ACK_LOSS_CONFIRMS_IDENTICAL_BYTES_AND_ONLY_FINISHES_INDEX"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "DIAMOND_REGISTRATION_RECOVERY_COMPLETION_ACK_LOSS_NEVER_REPUBLISHES_OR_REBUILDS"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "DIAMOND_REGISTRATION_MEMBERSHIP_POST_STORE_EXCEPTION_FINISHES_DIRTY_MARK_WITHOUT_SECOND_STORE_OR_PUBLICATION",
+            "DIAMOND_REGISTRATION_EXCEPTION_AFTER_PUBLICATION_RETAINS_ORIGINAL_REGISTRATION_OR_MEMBERSHIP_CONTINUATION"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "DIAMOND_REGISTRATION_RECOVERY_NORMAL_REGISTRATION_HAS_TWO_ACCOUNT_WRITES_AND_NO_CONFIRMATION_READ",
+            "DIAMOND_REGISTRATION_RECOVERY_PRIVATE_MARKER_ACK_LOSS_FREEZES_ROSTER_AND_RESUMES_AFTER_EXACT_ACCOUNT_CONFIRMATION"
+          ]
+        },
+        "prewrite": {
+          "caseIds": [
+            "DIAMOND_REGISTRATION_FINALIZE_EXCEPTION_BEFORE_PUBLICATION_KEEPS_CONFIRMED_MARKER_AND_QUEUES_ONCE",
+            "DIAMOND_REGISTRATION_RECOVERY_CHANGED_PRIVATE_MARKER_IS_PRESERVED_WITHOUT_STALE_COMPLETION_WRITE"
+          ]
+        }
+      },
+      "flagCases": [
+        "DIAMOND_REGISTRATION_RECOVERY_OFF_PRESERVES_ORIGINAL_PLAN_AND_ON_CONFIRMS_WITHOUT_NEW_MUTATION",
+        "DIAMOND_REGISTRATION_MEMBERSHIP_OFF_AND_OWNER_LEAVE_NEVER_REBUILD_OR_PUBLISH_A_NEW_EPOCH"
+      ],
+      "rollbackCases": [
+        "DIAMOND_REGISTRATION_RECOVERY_CURRENT_SAVED_MARKER_ROUND_TRIPS_ACTUAL_A23_LEAGUE_READER_WRITER",
+        "DIAMOND_REGISTRATION_MEMBERSHIP_NORMAL_NATIVE_CALLS_AND_SAVED_FIELDS_MATCH_ACTUAL_A23_FLUSH"
+      ],
+      "creditCase": "DIAMOND_REGISTRATION_RECOVERY_NORMAL_NATIVE_CALL_COUNT_MATCHES_ACTUAL_A23_REGISTRATION",
+      "testIds": [
+        "DIAMOND_REGISTRATION_EXCEPTION_AFTER_PUBLICATION_RETAINS_ORIGINAL_REGISTRATION_OR_MEMBERSHIP_CONTINUATION",
+        "DIAMOND_REGISTRATION_FINALIZE_EXCEPTION_BEFORE_PUBLICATION_KEEPS_CONFIRMED_MARKER_AND_QUEUES_ONCE",
+        "DIAMOND_REGISTRATION_MEMBERSHIP_NORMAL_NATIVE_CALLS_AND_SAVED_FIELDS_MATCH_ACTUAL_A23_FLUSH",
+        "DIAMOND_REGISTRATION_MEMBERSHIP_OFF_AND_OWNER_LEAVE_NEVER_REBUILD_OR_PUBLISH_A_NEW_EPOCH",
+        "DIAMOND_REGISTRATION_MEMBERSHIP_POST_STORE_EXCEPTION_FINISHES_DIRTY_MARK_WITHOUT_SECOND_STORE_OR_PUBLICATION",
+        "DIAMOND_REGISTRATION_RECOVERY_CHANGED_PRIVATE_MARKER_IS_PRESERVED_WITHOUT_STALE_COMPLETION_WRITE",
+        "DIAMOND_REGISTRATION_RECOVERY_COMPLETION_ACK_LOSS_NEVER_REPUBLISHES_OR_REBUILDS",
+        "DIAMOND_REGISTRATION_RECOVERY_CURRENT_SAVED_MARKER_ROUND_TRIPS_ACTUAL_A23_LEAGUE_READER_WRITER",
+        "DIAMOND_REGISTRATION_RECOVERY_NORMAL_REGISTRATION_HAS_TWO_ACCOUNT_WRITES_AND_NO_CONFIRMATION_READ",
+        "DIAMOND_REGISTRATION_RECOVERY_OFF_PRESERVES_ORIGINAL_PLAN_AND_ON_CONFIRMS_WITHOUT_NEW_MUTATION",
+        "DIAMOND_REGISTRATION_RECOVERY_PRIVATE_MARKER_ACK_LOSS_FREEZES_ROSTER_AND_RESUMES_AFTER_EXACT_ACCOUNT_CONFIRMATION",
+        "DIAMOND_REGISTRATION_RECOVERY_PUBLIC_ACK_LOSS_CONFIRMS_IDENTICAL_BYTES_AND_ONLY_FINISHES_INDEX"
+      ],
+      "reviewStatus": "HOST_APPLICATION_PHASE_EVIDENCE",
+      "limitations": [
+        "This is the direct application entry, not complete RequestStartLeagueMatch RPC/UI coverage.",
+        "Native IO/clock and roster generation use declared host ports; Maker NOT_RUN.",
+        "Unknown/credit-rejected absent stable body is not blindly recreated; automatic completion for that branch remains unproven.",
+        "Frozen capability is in-session, not a new durable intent across process loss."
+      ]
     }
   ]
 }
