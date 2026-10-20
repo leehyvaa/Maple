@@ -24,6 +24,9 @@ class BootstrapBackupRecovery(unittest.TestCase):
             _UtilLogic.NewGuid=function() sequence=sequence+1;return 'backup-guid-'..sequence end
             function guidCount() return sequence end
             backupIO={};backupFault=nil;backupFaultHits=0;backupGone=false
+            backupEvents={}
+            _ResilienceReportLogic={} -- observation sink; authored backup/coordinator decisions remain unchanged
+            _ResilienceReportLogic.Record=function(_,owner,event) table.insert(backupEvents,copy(event)) end
             flags={}
             _ResiliencePolicyLogic.IsEnabled=function(_,key) return flags[key]~=false end
             -- These unrelated schemas must also satisfy the actual terminal preflight reader.
@@ -154,6 +157,21 @@ class BootstrapBackupRecovery(unittest.TestCase):
             local _,writes=backupCounts();assert(writes==18)
         ''')
 
+    def test_write_error_and_confirmation_read_error_keep_separate_native_provenance(self):
+        self.lua.execute('''
+            local copied=nil;local failedRead=false
+            backupFault=function(kind,key,raw)
+                if copied==nil and kind=='SET' then copied=key;rewrite_durable[key]=raw;return 1000001 end
+                if key==copied and kind=='GET' and not failedRead then failedRead=true;return 1000006 end
+            end
+            startBackup();assertScoped();fireBootstrap()
+            local event=backupEvents[#backupEvents]
+            assert(event.code=='BACKUP_VERIFY_FAILED' and event.nativeWriteCode==1000001 and event.confirmationReadCode==1000006)
+            assert(event.failureLocation=='Shared/Persistence/PlayerBootstrapCommitSupportLogic.mlua:NoteBackupFailure')
+            fireBootstrap()
+            assert(rewrite_manager._T.pendingBootstrapCommit==nil and rewrite_writes==1 and rewrite_kicks==0)
+        ''')
+
     def test_source_read_retry_revisits_failed_reference_without_recopying_roots(self):
         self.lua.execute('''
             backupFault=function(kind,key) if kind=='GET' and key=='manual-replay:stored-run-2' then return 1000004 end end
@@ -194,6 +212,8 @@ class BootstrapBackupRecovery(unittest.TestCase):
             local manifest=pending.context.recoveryPlan.manifestRaw
             local _,writes=backupCounts()
             for i=1,3 do fireBootstrap();local _,after=backupCounts();assert(after==writes and rewrite_writes==0) end
+            local event=backupEvents[#backupEvents]
+            assert(event.code=='BACKUP_MANIFEST_UNCERTAIN' and event.nativeWriteCode==1000004 and event.confirmationReadCode==1000002)
             assert(rewrite_manager.RequestReady and rewrite_manager._T.pendingBootstrapCommit==pending)
             rewrite_durable['recovery:'.._PersistenceRecoveryLogic.ReleaseId]=manifest
             fireBootstrap()

@@ -169,7 +169,8 @@ script PlayerBootstrapCommitSupportLogic extends Logic
   pending.nextCheckAt=_UtilLogic.ElapsedSeconds+math.max(pending.rounds==0 and 10 or (pending.rounds==1 and 30 or (pending.rounds==2 and 60 or 300)),result.nextCheckDelay or 10)
   manager._T.persistenceNativeCode,manager._T.persistenceOperation=result.nativeCode or -1,"BOOTSTRAP_BACKUP"
   pcall(function() _ResilienceReportLogic:Record(manager.Entity,{eventType="DOMAIN_ISOLATED",incidentId=pending.incidentId,
-   code=result.code,confirmationReadCode=result.nativeCode or -1,ruleId="PERSIST.BOOTSTRAP.BACKUP",requestKind="LOGIN_BOOTSTRAP",
+   code=result.code,nativeWriteCode=result.nativeWriteCode or -1,confirmationReadCode=result.confirmationReadCode or -1,
+   ruleId="PERSIST.BOOTSTRAP.BACKUP",requestKind="LOGIN_BOOTSTRAP",
    failureLocation="Shared/Persistence/PlayerBootstrapCommitSupportLogic.mlua:NoteBackupFailure",
    requestOperation="BOOTSTRAP_BACKUP",requestPhase=result.phase or "VALIDATE",action=pending.requiresRepair and "PRESERVE_FOR_REPAIR" or "BACKGROUND_RECHECK",userVisible="DOMAIN_READ_ONLY"}) end)
  end

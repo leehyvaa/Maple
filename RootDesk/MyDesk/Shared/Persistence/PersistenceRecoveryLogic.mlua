@@ -267,7 +267,9 @@ script PersistenceRecoveryLogic extends Logic
 		-- Retain native provenance; deterministic source/byte conflicts never become retryable reads.
 		local transient = nativeCode == -1 or nativeCode == 1000001 or nativeCode == 1000004
 			or nativeCode == 1000005 or nativeCode == 1000006
+		local writing=phase=="COPY_WRITE" or phase=="MANIFEST_WRITE"
 		return {ok=false,code=code,nativeCode=nativeCode,phase=phase,retryable=transient,
+			nativeWriteCode=writing and nativeCode or -1,confirmationReadCode=not writing and nativeCode or -1,
 			requiresRepair=not transient,nextCheckDelay=nativeCode==1000005 and 60 or 10}
 	end
 
@@ -349,6 +351,7 @@ script PersistenceRecoveryLogic extends Logic
 			if plan.phase=="COPY_WRITE" then
 				plan.phase="COPY_VERIFY"
 				local saved=self:BackupWrite(storageContext,entry.backupKey,raw,"RECOVERY_COPY_WRITE")
+				if type(saved.code)=="number" then plan.copyWriteCode=saved.code end
 				if not saved.ok then
 					if type(saved.code)~="number" then return saved end
 					return self:BackupFailure("BACKUP_COPY_FAILED",saved.code,"COPY_WRITE")
@@ -357,12 +360,15 @@ script PersistenceRecoveryLogic extends Logic
 			local read=self:BackupRead(storageContext,entry.backupKey,"RECOVERY_COPY_READ")
 			if not read.ok then
 				if type(read.code)~="number" then return read end
-				return self:BackupFailure("BACKUP_VERIFY_FAILED",read.code,"COPY_VERIFY")
+				local failed=self:BackupFailure("BACKUP_VERIFY_FAILED",read.code,"COPY_VERIFY")
+				failed.nativeWriteCode=plan.copyWriteCode or -1
+				return failed
 			end
 			if read.code==1000002 or read.raw==nil or read.raw=="" then
 				-- This server-generated immutable key has no competing account writer; late writes have identical bytes.
 				plan.phase="COPY_WRITE"
-				return self:BackupFailure("BACKUP_COPY_PENDING",1000001,"COPY_VERIFY")
+				return {ok=false,code="BACKUP_COPY_PENDING",nativeCode=read.code,confirmationReadCode=read.code,
+					phase="COPY_VERIFY",retryable=true,nextCheckDelay=10}
 			end
 			if read.raw~=raw then return {ok=false,code="BACKUP_VERIFY_MISMATCH",phase="COPY_VERIFY",requiresRepair=true} end
 			plan.index=plan.index+1
@@ -394,7 +400,9 @@ script PersistenceRecoveryLogic extends Logic
 			local read=self:BackupRead(storageContext,plan.manifestKey,"RECOVERY_MANIFEST_READ")
 			if not read.ok then
 				if type(read.code)~="number" then return read end
-				return self:BackupFailure("BACKUP_MANIFEST_READ_FAILED",read.code,plan.phase)
+				local failed=self:BackupFailure("BACKUP_MANIFEST_READ_FAILED",read.code,plan.phase)
+				if plan.phase=="MANIFEST_VERIFY" then failed.nativeWriteCode=plan.manifestWriteCode or -1 end
+				return failed
 			end
 			if read.code==0 and read.raw~=nil and read.raw~="" then
 				if plan.manifestRaw~=nil and read.raw==plan.manifestRaw then plan.phase="DONE"; return {ok=true} end
@@ -403,7 +411,9 @@ script PersistenceRecoveryLogic extends Logic
 			if plan.phase=="MANIFEST_VERIFY" and (plan.manifestNativeCompleted~=true
 				or (plan.manifestWriteCode~=1000001 and plan.manifestWriteCode~=1000005)) then
 				-- Unlike a unique copy key, this release pointer is shared across reconnects. Absence cannot cancel a late write.
-				return self:BackupFailure("BACKUP_MANIFEST_UNCERTAIN",1000001,"MANIFEST_VERIFY")
+				return {ok=false,code="BACKUP_MANIFEST_UNCERTAIN",nativeCode=plan.manifestWriteCode or -1,
+					nativeWriteCode=plan.manifestWriteCode or -1,confirmationReadCode=read.code,
+					phase="MANIFEST_VERIFY",retryable=true,nextCheckDelay=10}
 			end
 			plan.phase=plan.manifestRaw~=nil and "MANIFEST_WRITE" or "GATHER"
 		end
