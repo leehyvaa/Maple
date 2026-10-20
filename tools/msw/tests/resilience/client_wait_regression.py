@@ -893,6 +893,77 @@ class ClientWaitTests(unittest.TestCase):
                   assert(not view._T.waitOwner.active and next(waiters.PendingReads)==nil and maintenanceReads==1 and nativeAttempts==0)
                 ''')
 
+    def maintenance_read_response_fixture(self):
+        self.h.load_class('ExpeditionMaintenanceUILogic', {'OnUpdate', 'ApplyLoadedSnapshot', 'HandleChildSkillMutationResult', 'OnEndPlay'})
+        self.h.load_class('ExpeditionMaintenanceLifecycleSupportLogic', {'SupportHandleCharacterActionResult'})
+        load_authored_handler(self.h, 'ExpeditionMaintenanceUILogic', 'OnMaintenanceRequestResult')
+        self.check('''
+          maintenance=setmetatable({_T={waitOwner={active=true},maintenanceLoadId='maintenance-original',maintenanceLoading=true},
+            ScreenRoot={Enable=true},StatusText={Text=''},ActiveSkillTooltipIndex=0,PolicyEditorMode='PRESET',
+            CustomCharacterId='',CurrentTab='CHARACTER',SnapshotLoadSerial=0,Snapshot={marker='ORIGINAL'}},
+            {__index=_ExpeditionMaintenanceUILogic})
+          local serial=0;readCalls=0;renderCalls=0;decodeCalls=0;nativeAttempts=0;responseFault='NONE'
+          _UtilLogic={ElapsedSeconds=100,NewGuid=function()serial=serial+1;return tostring(serial)end}
+          maintenance.Bridge={RequestLoadCached=function()readCalls=readCalls+1 end}
+          maintenance.RefreshDynamicSelections=function()end
+          maintenance.Render=function()renderCalls=renderCalls+1;if responseFault=='RENDER'then error('MAINTENANCE_RENDER')end end
+          _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,value)
+            if responseFault=='ENVELOPE'then error('MAINTENANCE_ENVELOPE')end;return value end,
+            DecodeObject=function(_,value)decodeCalls=decodeCalls+1
+              if responseFault=='PAYLOAD'then error('MAINTENANCE_PAYLOAD')end;return value end}
+          _ExpeditionMaintenanceInteractionSupportLogic={PendingEquipmentAction='',SupportOnEndPlay=function()end}
+          _UITransitionStatusLogic={IsSwapSettled=function()return true end}
+          _DataStorageService=setmetatable({},{__index=function()nativeAttempts=nativeAttempts+1;error('NO_CLIENT_DB')end})
+          -- Load is not a lifecycle character action: execute that actual early return, not a success stub.
+          _ExpeditionMaintenanceLifecycleSupportLogic.GetContext=function()error('LOAD_MUST_NOT_ENTER_CHARACTER_ACTION')end
+          function maintenanceResult(id,payload)
+            maintenance:OnMaintenanceRequestResult({Topic='REQUEST_RESULT',Action='Load',
+              PayloadJson={clientActionId=id,ok=true,payloadJson=payload}})
+          end
+          maintenance:TrackMaintenanceWait('Load','maintenance-original',true)
+        ''')
+
+    def test_maintenance_actual_deferred_load_decode_and_render_exceptions_release_read_display(self):
+        for fault in ('ENVELOPE','PAYLOAD','RENDER'):
+            with self.subTest(fault=fault):
+                self.maintenance_read_response_fixture()
+                self.lua.globals().responseFault=fault
+                self.check('''
+                  local original=maintenance.Snapshot
+                  local received=pcall(function()maintenanceResult('maintenance-original',{marker='CURRENT'})end)
+                  assert(received==(responseFault~='ENVELOPE'))
+                  if responseFault~='ENVELOPE'then
+                    assert(maintenance._T.maintenancePendingPayload~=nil and decodeCalls==0)
+                    assert(not pcall(function()maintenance:OnUpdate(.1)end))
+                    assert(maintenance._T.maintenancePendingPayload==nil and not maintenance._T.maintenanceLoading)
+                  end
+                  enabled=false;waiters:Advance(2);waiters:Advance(8)
+                  assert(maintenance._T.maintenanceLoadId=='' and not maintenance._T.maintenanceLoading)
+                  assert(waiters.Entries['maintenance-original']==nil and readCalls==0 and nativeAttempts==0)
+                  if responseFault~='RENDER'then assert(maintenance.Snapshot==original)
+                  else assert(maintenance.Snapshot.marker=='CURRENT' and renderCalls==1)end
+                  maintenance:OnEndPlay();waiters:Advance(100);assert(next(waiters.PendingReads)==nil)
+                  waiters:OnEndPlay();_UIScreenCoordinatorLogic:InstallResilienceWaitPorts()
+                ''')
+
+    def test_maintenance_actual_old_load_and_closed_owner_cannot_replace_current_snapshot(self):
+        self.maintenance_read_response_fixture()
+        self.check('''
+          local oldOwner=maintenance._T.waitOwner
+          maintenance:OnEndPlay();maintenance.ScreenRoot.Enable=false
+          maintenanceResult('maintenance-original',{marker='CLOSED'})
+          assert(decodeCalls==0 and maintenance.Snapshot.marker=='ORIGINAL')
+          maintenance._T.waitOwner={active=true};maintenance.ScreenRoot.Enable=true
+          maintenance._T.maintenanceLoadId='new-visit';maintenance._T.maintenanceLoading=true
+          maintenance:TrackMaintenanceWait('Load','new-visit',true)
+          maintenanceResult('maintenance-original',{marker='OLD'})
+          assert(maintenance._T.maintenanceLoadId=='new-visit' and decodeCalls==0)
+          maintenanceResult('new-visit',{marker='NEW'})
+          maintenance:OnUpdate(.1)
+          assert(maintenance.Snapshot.marker=='NEW' and not maintenance._T.maintenanceLoading)
+          assert(decodeCalls==1 and renderCalls==1 and readCalls==0 and nativeAttempts==0 and not oldOwner.active)
+        ''')
+
     def level_notice_fixture(self):
         # Authored level callback, Notice completion and ACK owners; UI/transport are ports.
         self.lua.execute('Vector2=function(x,y)return {x=x,y=y}end;Vector3=function(x,y,z)return {x=x,y=y,z=z}end;Color=function(r,g,b,a)return {r=r,g=g,b=b,a=a}end')
