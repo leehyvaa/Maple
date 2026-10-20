@@ -277,7 +277,8 @@ script GameRequestBridgeComponent extends Component
 		if context == nil or context.pendingCommit then return end
 		local rejected = {INVENTORY_FULL=true, BLOCKED_USER_CHOICE=true, EXPLORATION_SLOT_OCCUPIED=true,
 			LEAGUE_SETTLEMENT_NOT_PENDING=true, LEAGUE_SETTLEMENT_ID_MISMATCH=true, LEAGUE_REWARD_CHEST_UNOPENED=true}
-		if (ok and code ~= "OK") or (not ok and not rejected[code]) then return end
+		local connectionAck=operation=="ExecuteOperatorForm" and (code=="CONNECTION_SAVED" or code=="CONNECTION_VERIFIED")
+		if (ok and code ~= "OK" and not connectionAck) or (not ok and not rejected[code]) then return end
 		self._T.observedResultCandidate = {operation=operation, requestId=requestId, ok=ok, code=code,
 			version=version, context=context, units=save ~= nil and save._T.requestUnits or nil}
 	end

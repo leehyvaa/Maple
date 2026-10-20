@@ -1,0 +1,118 @@
+@Logic
+script OperatorCommandWaitLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method table Current(table scope, string slot)
+		-- The private intent survives presentation teardown but never contains command text or credentials.
+		local record=(scope.operatorIntents or {})[slot]
+		if record~=nil and (not isvalid(record.actor) or record.actor~=_UserService.LocalPlayer) then
+			_UIRequestWaitLogic:Close(record);_UIRequestWaitLogic:Close(record.observer)
+			if record.queryOwner~=nil then _UIRequestWaitLogic:Close(record.queryOwner) end
+			scope.operatorIntents[slot]=nil
+			return nil
+		end
+		return record
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Begin(table scope, string slot, string operation, string requestId, table ports)
+		-- A new request cannot replace an unconfirmed operator intent.
+		if self:Current(scope,slot)~=nil or not isvalid(_UserService.LocalPlayer) then return false end
+		scope.operatorIntents=scope.operatorIntents or {}
+		local record={id=requestId,operation=operation,actor=_UserService.LocalPlayer,ports=ports,active=true,observer={active=true},queries={}}
+		scope.operatorIntents[slot]=record
+		_UIRequestWaitLogic:Track(record,operation,requestId,{visual=function()
+			if self:Current(scope,slot)~=record then return end
+			ports.release(record,false)
+			self:Observe(scope,slot,record)
+		end,expired=function()
+			if self:Current(scope,slot)~=record then return end
+			ports.release(record,true)
+			self:Observe(scope,slot,record)
+		end})
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Observe(table scope, string slot, table record)
+		-- At most two metadata reads share one observer budget; no command or credential write is replayed.
+		if self:Current(scope,slot)~=record or record.queryPending then return end
+		_UIRequestWaitLogic:DeferRead(record.observer,{current=function()return self:Current(scope,slot)==record end,
+			read=function()
+				local queryId="ops-proof-".._UtilLogic:NewGuid()
+				record.queries[queryId]=true;record.queryPending=true;record.pendingQueryId=queryId
+				local owner={active=true};record.queryOwner=owner
+				_UIRequestWaitLogic:Track(owner,"ObserveOperatorCommand",queryId,{expired=function()
+					if self:Current(scope,slot)~=record or record.queryOwner~=owner then return end
+					_UIRequestWaitLogic:Close(owner);record.queryOwner=nil;record.queryPending=false
+					self:Observe(scope,slot,record)
+				end})
+				record.ports.read(record.operation,record.id,queryId)
+			end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanCompleteFailure(table record, string code, table payload)
+		-- Unrecognized failures are uncertain; only a reviewed pre-effect response can end an intent.
+		if record.ports.canCompleteFailure==nil then return false end
+		local ran,allowed=pcall(function()return record.ports.canCompleteFailure(code,payload)end)
+		return ran and allowed==true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Response(table scope, string slot, string requestId, boolean ok, string code, table payload)
+		-- Only the original server reply can terminate this intent; an ambiguous failure retains it.
+		local record=self:Current(scope,slot)
+		if record==nil or record.id~=requestId then return false end
+		local state=type(payload)=="table" and payload.effectState or ""
+		local unknown=code=="OPERATION_OUTCOME_UNKNOWN" or code=="OPERATOR_RESULT_UNCONFIRMED"
+			or state=="UNKNOWN" or state=="UNCONFIRMED" or state=="EXECUTION_RESERVED"
+		if not unknown and (ok or self:CanCompleteFailure(record,code,payload)) then self:Complete(scope,slot,record,ok,code,false)
+		else record.ports.release(record,true);self:Observe(scope,slot,record) end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Observed(table scope, string slot, string queryId, string operation, string requestId, boolean known, boolean ok, string code)
+		-- A late proof from either issued query is valid only for the same immutable request and operation.
+		local record=self:Current(scope,slot)
+		if record==nil or record.id~=requestId or record.operation~=operation or not record.queries[queryId] then return end
+		if record.pendingQueryId==queryId then
+			record.queryPending=false
+			if record.queryOwner~=nil then _UIRequestWaitLogic:Resolve(record.queryOwner,queryId);_UIRequestWaitLogic:Close(record.queryOwner);record.queryOwner=nil end
+		end
+		local unknown=code=="OPERATION_OUTCOME_UNKNOWN" or code=="OPERATOR_RESULT_UNCONFIRMED"
+		if known and not unknown and (ok or self:CanCompleteFailure(record,code,nil)) then self:Complete(scope,slot,record,ok,code,true)
+		else self:Observe(scope,slot,record) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Complete(table scope, string slot, table record, boolean ok, string code, boolean metadata)
+		-- Metadata confirms command acknowledgement, never reconstructs reports, grants or next export steps.
+		if self:Current(scope,slot)~=record then return end
+		_UIRequestWaitLogic:Resolve(record,record.id)
+		_UIRequestWaitLogic:Close(record);_UIRequestWaitLogic:Close(record.observer)
+		if record.queryOwner~=nil then _UIRequestWaitLogic:Close(record.queryOwner) end
+		scope.operatorIntents[slot]=nil
+		record.ports.complete(record,ok,code,metadata)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CloseDisplay(table scope, string slot)
+		-- Leaving the page cancels its visual callbacks while bounded acknowledgement observation continues.
+		local record=self:Current(scope,slot)
+		if record==nil then return end
+		_UIRequestWaitLogic:Close(record)
+		self:Observe(scope,slot,record)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Discard(table scope)
+		-- Native client teardown retires all memory-only callbacks; it has no server or persistence side effects.
+		for _,record in pairs(scope.operatorIntents or {}) do
+			_UIRequestWaitLogic:Close(record);_UIRequestWaitLogic:Close(record.observer)
+			if record.queryOwner~=nil then _UIRequestWaitLogic:Close(record.queryOwner) end
+		end
+		scope.operatorIntents=nil
+	end
+end
