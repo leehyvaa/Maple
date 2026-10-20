@@ -301,12 +301,12 @@ script PlayerBootstrapWorkflowSupportLogic extends Logic
 			manager:FailLoad("PLAYER_ID_MISSING")
 			return false
 		end
-		-- Catalog checks precede all storage access: exceptions use the existing bounded readiness retry.
+		-- Only storage-contract catalog failures prevent loading; unrelated feature catalogs retain their own guard.
 		local readinessOk, ready = pcall(function() return _ProjectReadinessLogic:EnsureReady() end)
 		if not readinessOk then
 			log_error("DE-PERSIST CATALOG_READINESS_EXCEPTION errorType=" .. type(ready))
 		end
-		if not readinessOk or not ready then
+		if not readinessOk or (not ready and _ProjectReadinessLogic.BootstrapReady~=true) then
 			manager:FailLoad("CATALOG_NOT_READY")
 			return false
 		end

@@ -2,135 +2,85 @@
 script CatalogRuntimeStateLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method table Capture()
-		-- Coordinates all typed catalog groups as one revision.
-		local result = {}
-		for key, value in pairs(_CatalogEconomy1RuntimeStateLogic:Capture()) do result[key] = value end
-		for key, value in pairs(_CatalogEconomy2RuntimeStateLogic:Capture()) do result[key] = value end
-		for key, value in pairs(_CatalogCharacterRuntimeStateLogic:Capture()) do result[key] = value end
-		for key, value in pairs(_CatalogCombat1RuntimeStateLogic:Capture()) do result[key] = value end
-		for key, value in pairs(_CatalogCombat2RuntimeStateLogic:Capture()) do result[key] = value end
-		for key, value in pairs(_CatalogWorld1RuntimeStateLogic:Capture()) do result[key] = value end
-		for key, value in pairs(_CatalogWorld2RuntimeStateLogic:Capture()) do result[key] = value end
-		for key, value in pairs(_CatalogPresentation1RuntimeStateLogic:Capture()) do result[key] = value end
-		for key, value in pairs(_CatalogPresentation2RuntimeStateLogic:Capture()) do result[key] = value end
-		for key, value in pairs(_CatalogPersistenceRuntimeStateLogic:Capture()) do result[key] = value end
+	method table ValidateTypedOwners()
+		-- Check every canonical typed owner; a failed feature cannot conceal independent valid catalogs.
+		local result={ok=true,count=0,failures={}}
+		self:Check(result,"AllianceCatalogLogic",function()return _AllianceCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"ChampionsLeagueCatalogLogic",function()return _ChampionsLeagueCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"CharacterGenerationCatalogLogic",function()return _CharacterGenerationCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"CharacterLifecycleCatalogLogic",function()return _CharacterLifecycleCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"CharacterProgressionRepositoryLogic",function()return _CharacterProgressionRepositoryLogic:EnsureLoaded()end)
+		self:Check(result,"CharacterRelationshipCatalogLogic",function()return _CharacterRelationshipCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"CharacterTemplateCatalogLogic",function()return _CharacterTemplateCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"PersonalityCatalogLogic",function()return _PersonalityCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"StarterAppearanceCatalogLogic",function()return _StarterAppearanceCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"CombatDefinitionRepositoryLogic",function()return _CombatDefinitionRepositoryLogic:EnsureLoaded()end)
+		self:Check(result,"CombatRuntimeCatalogLogic",function()return _CombatRuntimeCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"CombatSpatialCatalogLogic",function()return _CombatSpatialCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"DialogCatalogLogic",function()return _DialogCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"ResourceLedgerCatalogLogic",function()return _ResourceLedgerCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"PresentationEffectCatalogLogic",function()return _PresentationEffectCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"ExpeditionPresentationRuleCatalogLogic",function()return _ExpeditionPresentationRuleCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"AutoExplorationPolicyCatalogLogic",function()return _AutoExplorationPolicyCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"ContentBuildCatalogLogic",function()return _ContentBuildCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"DungeonContentRepositoryLogic",function()return _DungeonContentRepositoryLogic:EnsureLoaded()end)
+		self:Check(result,"ExplorationRuleCatalogLogic",function()return _ExplorationRuleCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"ManualExplorationPresentationCatalogLogic",function()return _ManualExplorationPresentationCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"MutationCatalogLogic",function()return _MutationCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"SnapshotMatchCatalogLogic",function()return _SnapshotMatchCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"TreasureChestRewardCatalogLogic",function()return _TreasureChestRewardCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"FacilityPresentationRuleCatalogLogic",function()return _FacilityPresentationRuleCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"EquipmentCatalogLogic",function()return _EquipmentCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"InventoryOperationCatalogLogic",function()return _InventoryOperationCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"ItemUseCatalogLogic",function()return _ItemUseCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"WeaponSourceCatalogLogic",function()return _WeaponSourceCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"LeagueCatalogLogic",function()return _LeagueCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"LeagueEmblemCatalogLogic",function()return _LeagueEmblemCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"MailCatalogLogic",function()return _MailCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"MarketCatalogLogic",function()return _MarketCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"ObjectiveCatalogLogic",function()return _ObjectiveCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"OperatorCatalogLogic",function()return _OperatorCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"CalendarRuleCatalogLogic",function()return _CalendarRuleCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"MonetizationCatalogLogic",function()return _MonetizationCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"ResourceEconomyCatalogLogic",function()return _ResourceEconomyCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"SystemTextCatalogLogic",function()return _SystemTextCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"MasterDataRepositoryLogic",function()return _MasterDataRepositoryLogic:EnsureLoaded()end)
+		self:Check(result,"PersistenceCodecAliasCatalogLogic",function()return _PersistenceCodecAliasCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"PersistenceDomainRegistryLogic",function()return _PersistenceDomainRegistryLogic:EnsureLoaded()end)
+		self:Check(result,"PersistenceRuntimePolicyCatalogLogic",function()return _PersistenceRuntimePolicyCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"GrowthItemCatalogLogic",function()return _GrowthItemCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"PartyStatusHudPresentationCatalogLogic",function()return _PartyStatusHudPresentationCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"PresentationAssetCatalogLogic",function()return _PresentationAssetCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"PresentationAssetVariantCatalogLogic",function()return _PresentationAssetVariantCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"ScreenShakeCatalogLogic",function()return _ScreenShakeCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"UIMotionPresetCatalogLogic",function()return _UIMotionPresetCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"UIPresentationRuleCatalogLogic",function()return _UIPresentationRuleCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"UIScreenFocusPolicyCatalogLogic",function()return _UIScreenFocusPolicyCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"SharedStoragePolicyCatalogLogic",function()return _SharedStoragePolicyCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"CombatSkillCatalogLogic",function()return _CombatSkillCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"MonsterSkillCatalogLogic",function()return _MonsterSkillCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"SkillCatalogLogic",function()return _SkillCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"SkillCompatibilityCatalogLogic",function()return _SkillCompatibilityCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"SkillDefinitionCatalogLogic",function()return _SkillDefinitionCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"SkillEconomyCatalogLogic",function()return _SkillEconomyCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"SkillGrowthRuleCatalogLogic",function()return _SkillGrowthRuleCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"SkillInheritanceCatalogLogic",function()return _SkillInheritanceCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"SkillSourceCatalogLogic",function()return _SkillSourceCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"UniqueSkillEvolutionCatalogLogic",function()return _UniqueSkillEvolutionCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"SquadRuleCatalogLogic",function()return _SquadRuleCatalogLogic:EnsureLoaded()end)
+		self:Check(result,"SupportPolicyCatalogLogic",function()return _SupportPolicyCatalogLogic:EnsureLoaded()end)
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
-	method void Restore(table snapshot)
-		-- Coordinates all typed catalog groups as one revision.
-		_CatalogEconomy1RuntimeStateLogic:Restore(snapshot)
-		_CatalogEconomy2RuntimeStateLogic:Restore(snapshot)
-		_CatalogCharacterRuntimeStateLogic:Restore(snapshot)
-		_CatalogCombat1RuntimeStateLogic:Restore(snapshot)
-		_CatalogCombat2RuntimeStateLogic:Restore(snapshot)
-		_CatalogWorld1RuntimeStateLogic:Restore(snapshot)
-		_CatalogWorld2RuntimeStateLogic:Restore(snapshot)
-		_CatalogPresentation1RuntimeStateLogic:Restore(snapshot)
-		_CatalogPresentation2RuntimeStateLogic:Restore(snapshot)
-		_CatalogPersistenceRuntimeStateLogic:Restore(snapshot)
+	method void Check(table result, string ownerName, any probe)
+		-- Exceptions are deterministic catalog failures, not account data or infrastructure retries.
+		result.count+=1
+		local executed,valid=pcall(probe)
+		if executed and valid==true then return end
+		local code=executed and "CATALOG_TYPED_OWNER_INVALID" or "CATALOG_TYPED_OWNER_EXCEPTION"
+		if result.ok then result.code,result.owner=code,ownerName end
+		result.ok=false
+		table.insert(result.failures,{owner=ownerName,code=code})
 	end
-
-	@ExecSpace("ServerOnly")
-	method void Reset()
-		-- Coordinates all typed catalog groups as one revision.
-		_CatalogEconomy1RuntimeStateLogic:Reset()
-		_CatalogEconomy2RuntimeStateLogic:Reset()
-		_CatalogCharacterRuntimeStateLogic:Reset()
-		_CatalogCombat1RuntimeStateLogic:Reset()
-		_CatalogCombat2RuntimeStateLogic:Reset()
-		_CatalogWorld1RuntimeStateLogic:Reset()
-		_CatalogWorld2RuntimeStateLogic:Reset()
-		_CatalogPresentation1RuntimeStateLogic:Reset()
-		_CatalogPresentation2RuntimeStateLogic:Reset()
-		_CatalogPersistenceRuntimeStateLogic:Reset()
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ResetClient()
-		-- Coordinates all typed catalog groups as one revision.
-		_CatalogEconomy1RuntimeStateLogic:ResetClient()
-		_CatalogEconomy2RuntimeStateLogic:ResetClient()
-		_CatalogCharacterRuntimeStateLogic:ResetClient()
-		_CatalogCombat1RuntimeStateLogic:ResetClient()
-		_CatalogCombat2RuntimeStateLogic:ResetClient()
-		_CatalogWorld1RuntimeStateLogic:ResetClient()
-		_CatalogWorld2RuntimeStateLogic:ResetClient()
-		_CatalogPresentation1RuntimeStateLogic:ResetClient()
-		_CatalogPresentation2RuntimeStateLogic:ResetClient()
-		_CatalogPersistenceRuntimeStateLogic:ResetClient()
-	end
-
-	@ExecSpace("ServerOnly")
-	method table ValidateTypedOwners()
-		-- Coordinates all typed catalog groups as one revision.
-		if not _AllianceCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="AllianceCatalogLogic"} end
-		if not _ChampionsLeagueCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="ChampionsLeagueCatalogLogic"} end
-		if not _CharacterGenerationCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="CharacterGenerationCatalogLogic"} end
-		if not _CharacterLifecycleCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="CharacterLifecycleCatalogLogic"} end
-		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="CharacterProgressionRepositoryLogic"} end
-		if not _CharacterRelationshipCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="CharacterRelationshipCatalogLogic"} end
-		if not _CharacterTemplateCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="CharacterTemplateCatalogLogic"} end
-		if not _PersonalityCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="PersonalityCatalogLogic"} end
-		if not _StarterAppearanceCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="StarterAppearanceCatalogLogic"} end
-		if not _CombatDefinitionRepositoryLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="CombatDefinitionRepositoryLogic"} end
-		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="CombatRuntimeCatalogLogic"} end
-		if not _CombatSpatialCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="CombatSpatialCatalogLogic"} end
-		if not _DialogCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="DialogCatalogLogic"} end
-		if not _ResourceLedgerCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="ResourceLedgerCatalogLogic"} end
-		if not _PresentationEffectCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="PresentationEffectCatalogLogic"} end
-		if not _ExpeditionPresentationRuleCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="ExpeditionPresentationRuleCatalogLogic"} end
-		if not _AutoExplorationPolicyCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="AutoExplorationPolicyCatalogLogic"} end
-		if not _ContentBuildCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="ContentBuildCatalogLogic"} end
-		if not _DungeonContentRepositoryLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="DungeonContentRepositoryLogic"} end
-		if not _ExplorationRuleCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="ExplorationRuleCatalogLogic"} end
-		if not _ManualExplorationPresentationCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="ManualExplorationPresentationCatalogLogic"} end
-		if not _MutationCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="MutationCatalogLogic"} end
-		if not _SnapshotMatchCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="SnapshotMatchCatalogLogic"} end
-		if not _TreasureChestRewardCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="TreasureChestRewardCatalogLogic"} end
-		if not _FacilityPresentationRuleCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="FacilityPresentationRuleCatalogLogic"} end
-		if not _EquipmentCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="EquipmentCatalogLogic"} end
-		if not _InventoryOperationCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="InventoryOperationCatalogLogic"} end
-		if not _ItemUseCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="ItemUseCatalogLogic"} end
-		if not _WeaponSourceCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="WeaponSourceCatalogLogic"} end
-		if not _LeagueCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="LeagueCatalogLogic"} end
-		if not _LeagueEmblemCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="LeagueEmblemCatalogLogic"} end
-		if not _MailCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="MailCatalogLogic"} end
-		if not _MarketCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="MarketCatalogLogic"} end
-		if not _ObjectiveCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="ObjectiveCatalogLogic"} end
-		if not _OperatorCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="OperatorCatalogLogic"} end
-		if not _CalendarRuleCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="CalendarRuleCatalogLogic"} end
-		if not _MonetizationCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="MonetizationCatalogLogic"} end
-		if not _ResourceEconomyCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="ResourceEconomyCatalogLogic"} end
-		if not _SystemTextCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="SystemTextCatalogLogic"} end
-		if not _MasterDataRepositoryLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="MasterDataRepositoryLogic"} end
-		if not _PersistenceCodecAliasCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="PersistenceCodecAliasCatalogLogic"} end
-		if not _PersistenceDomainRegistryLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="PersistenceDomainRegistryLogic"} end
-		if not _PersistenceRuntimePolicyCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="PersistenceRuntimePolicyCatalogLogic"} end
-		if not _GrowthItemCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="GrowthItemCatalogLogic"} end
-		if not _PartyStatusHudPresentationCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="PartyStatusHudPresentationCatalogLogic"} end
-		if not _PresentationAssetCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="PresentationAssetCatalogLogic"} end
-		if not _PresentationAssetVariantCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="PresentationAssetVariantCatalogLogic"} end
-		if not _ScreenShakeCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="ScreenShakeCatalogLogic"} end
-		if not _UIMotionPresetCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="UIMotionPresetCatalogLogic"} end
-		if not _UIPresentationRuleCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="UIPresentationRuleCatalogLogic"} end
-		if not _UIScreenFocusPolicyCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="UIScreenFocusPolicyCatalogLogic"} end
-		if not _SharedStoragePolicyCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="SharedStoragePolicyCatalogLogic"} end
-		if not _CombatSkillCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="CombatSkillCatalogLogic"} end
-		if not _MonsterSkillCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="MonsterSkillCatalogLogic"} end
-		if not _SkillCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="SkillCatalogLogic"} end
-		if not _SkillCompatibilityCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="SkillCompatibilityCatalogLogic"} end
-		if not _SkillDefinitionCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="SkillDefinitionCatalogLogic"} end
-		if not _SkillEconomyCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="SkillEconomyCatalogLogic"} end
-		if not _SkillGrowthRuleCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="SkillGrowthRuleCatalogLogic"} end
-		if not _SkillInheritanceCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="SkillInheritanceCatalogLogic"} end
-		if not _SkillSourceCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="SkillSourceCatalogLogic"} end
-		if not _UniqueSkillEvolutionCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="UniqueSkillEvolutionCatalogLogic"} end
-		if not _SquadRuleCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="SquadRuleCatalogLogic"} end
-		if not _SupportPolicyCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_TYPED_OWNER_INVALID",owner="SupportPolicyCatalogLogic"} end
-		return {ok=true,count=64}
-	end
-
 end

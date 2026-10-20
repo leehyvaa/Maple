@@ -329,16 +329,16 @@ A2 초기 제안은 로그인 실패율 1% 또는 비교 가능한 이전 빌드
 7. **상태 갱신:** 해당 rule과 전체 quota 관측을 분리해 PATCHED→VERIFIED; 단순 수집 공백을0건으로 세지 않는다.
 8. **사후 기록:** 정상 추가Get/Set0, 장애1회/분/세션 누적 비용과 무한 세션 재확인의 총비용은 유한 상한이 없음을 명시한다.
 
-### 플레이북 5 · 카탈로그 fallback 발생 — DRAFT
+### 플레이북 5 · 카탈로그 기능 차단 — DRAFT
 
-1. **확인(5분):** 실패한 데이터셋·rule·배포SHA·선택된 last-good revision과 적용 기능을 확인한다. 새 인스턴스에 유효 fallback이 없는 경우도 구분한다.
-2. **즉시 조치:** 잘못된 신규 writer/규칙 전환을 중지하고 검증된 활성 snapshot/과거 codec reader를 유지한다. CATALOG_FALLBACK OFF로 활성 사전을 버리지 않는다.
+1. **확인(5분):** `CATALOG_INVALID`의 데이터셋/owner·rule·배포SHA·차단된 기능을 확인한다. 로드된 유저 데이터 손상으로 단정하지 않는다. 구버전의 `CATALOG_FALLBACK` 수신은 이전 빌드 사건으로 구분한다.
+2. **즉시 조치:** 서버의 해당 기능 차단을 유지한다. 경제 이상이 확인되면 기존 해당 기능의 신규 업무 스위치를 끈다. 이번 후보에는 전체 카탈로그 사본 전환이나 fallback 스위치가 없다. 동결 저장 코덱 사전과 원문 보호는 끄지 않는다.
 3. **유저 공지:** 실제 제한 기능만 점검중으로 안내한다. 전체 계정 데이터 오류로 표시하지 않는다.
 4. **원인 진단:** live-base 대비 ID삭제·maxBytes/MaximumStage/멤버수 축소·schema변경·alias(codecId,fingerprint)를 확인한다. `reloadcatalog`는 FeatureCatalog만 reload하며 전체 codec 복구 도구가 아니다.
-5. **패치:** 출시 사전/ID 호환 매핑을 복원하고 새 codec이면 reader-first로 처리한다. fingerprint 검사를 삭제해 다른 의미로 해독하지 않는다.
-6. **검증:** B3 CSVdiff·과거 wrapper fixture·잘못된 사전 주입·new-instance fallback·ON/OFF 및 old/new 왕복을 확인한다.
-7. **상태 갱신:** fallback 해소와 기존 계정 정상 read/write를 확인해 PATCHED로 표시하고 충분한coverage 뒤 VERIFIED.
-8. **사후 기록:** 거부한 candidate와 사용한 last-good 지문·유효 reader 목록을 남긴다. 유저 원문은 재작성하지 않는다.
+5. **패치:** 잘못된 정본 CSV/검증 코드를 수정하고 기존 ID·별칭의 저장 해석을 유지한다. 삭제된 정의의 효과나 금액을 추정하지 않는다. 새 codec이면 reader-first로 처리하며 fingerprint 검사를 삭제해 다른 의미로 해독하지 않는다.
+6. **검증:** B3 CSVdiff·manifest 행수/MINIMUM·과거 wrapper fixture·잘못된 CSV 주입을 확인한다. 잘못된 시장/리그 표로 독립된 탐험·설정·보호 홈이 차단되지 않고 강퇴0이며, 해당 기능만 거부되는지 검증한다. old/new 왕복과 수정한 정본의 전체 typed/content 검사도 통과해야 한다.
+7. **상태 갱신:** 기능 차단 해소와 기존 계정 정상 read/write를 확인해 PATCHED로 표시하고 승인된 coverage 기준 뒤 VERIFIED로 전환한다.
+8. **사후 기록:** 실패한 정본 지문·코드 위치·영향 기능·원문 보존·새 검증 결과를 남긴다. 런타임 사본으로 바꿔 해결했다고 기록하지 않으며 유저 원문을 재작성하지 않는다.
 
 ### 플레이북 6 · 경제 데이터 격리 — DRAFT
 
@@ -473,7 +473,7 @@ P3 항목 단위 부분 저장은 이번 배포 검증 대상에서 제외하고
 
 `TransferMarketPeriodicLogic`는 서버 인스턴스마다 한 작업으로 `MARKET_SETTLEMENT_INTERVAL_SECONDS`(기본90초,30~600초)를 사용한다. 시작 시각만 무작위로 분산한다. 접속자0명·스위치OFF는 I/O0, 변경 없는 REFRESH는 write0, CAS 충돌은 같은 주기에서 재시도하지 않는다. 성공한 정산 상태와 이 서버의 입찰/수령/방출 CAS 결과는 메모리 snapshot을 교체한다. 배지 요청은 이를 읽고 변경된 접속자에게만 push한다. 시장·우편함 열기/닫기의 기존 정산과 실제 시장 UI/입찰/수령의 fresh read는 유지한다.
 
-**승인된 실패 경보:** 일시 코드1000001/1000004/1000006은 연속3회 실패 시 경보한다. 디코드 실패·조각 누락, `MARKET_STORAGE_CAPACITY`, `MARKET_CATALOG_INVALID`, 1000005는 첫 발생 즉시 경보한다. CAS 충돌·접속자0명의 skip은 실패에 합산하지 않는다. 수집기는 world+environment+alert code를 기준으로30분 동안 같은 Discord 경보 한 건을 갱신하고, 발생 횟수·서로 다른 서버 수를 누적한다. server/build별로 중복 경보를 만들지 않는다. 1000005는 `SEV1 PB4 크레딧 소진`, 카탈로그 오류는 `SEV2 PB5 카탈로그 fallback`, 나머지 정산 실패는 `SEV2 PB7 결과 불명 쓰기 장기화`로 메시지 첫 줄에서 안내한다. 즉시 경보 조건과 SEV 등급은 별개이며, 실제 경제 이상·다수 접속 장애가 확인되면 SEV1로 올린다. 조치·경보 누적은 로컬 fake transport 검증이며 실제 채널 리허설은 미실행이다.
+**승인된 실패 경보:** 일시 코드1000001/1000004/1000006은 연속3회 실패 시 경보한다. 디코드 실패·조각 누락, `MARKET_STORAGE_CAPACITY`, `MARKET_CATALOG_INVALID`, 1000005는 첫 발생 즉시 경보한다. CAS 충돌·접속자0명의 skip은 실패에 합산하지 않는다. 수집기는 world+environment+alert code를 기준으로30분 동안 같은 Discord 경보 한 건을 갱신하고, 발생 횟수·서로 다른 서버 수를 누적한다. server/build별로 중복 경보를 만들지 않는다. 1000005는 `SEV1 PB4 크레딧 소진`, 카탈로그 오류는 `SEV2 PB5 카탈로그 기능 차단`, 나머지 정산 실패는 `SEV2 PB7 결과 불명 쓰기 장기화`로 메시지 첫 줄에서 안내한다. 즉시 경보 조건과 SEV 등급은 별개이며, 실제 경제 이상·다수 접속 장애가 확인되면 SEV1로 올린다. 조치·경보 누적은 로컬 fake transport 검증이며 실제 채널 리허설은 미실행이다.
 
 - UI의 실패 응답만으로 환불하지 않는다. 로컬 `DEBITED` 금융 의도와 전역 operation의 매물·금액·소유권 지문, COMMITTED/COMPENSATED 결정을 대조한다. 판단이 불확실하면 미완료 상태를 유지하고 로그인/시장/우편 복구 경로로 재확인한다.
 - 전역 결정을 확인하고 로컬 결과를 저장한 뒤 ACK한다. 미확정 입찰·ACK 전 기록·환불 영수증·방출 outbox는 일반 이력 정리 대상에서 제외한다. 로컬 저장이 확인되지 않은 방출은 활성화하지 않고, 다른 계정의 예약을 임의 정리하지 않는다. 방출은 실제 대원 제거를 확인해야 보상/outbox를 쓰며 공용 lastActionId를 방출 중복 증거로 사용하지 않는다.

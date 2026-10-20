@@ -624,7 +624,8 @@ script GameRequestBridgeComponent extends Component
 		if not _CoreSchemaLogic:IsOperationId(clientActionId) then
 			return "INVALID_PAYLOAD"
 		end
-		if not _ProjectReadinessLogic:EnsureReady() then
+		if requireLoad and not _ProjectReadinessLogic:EnsureReady()
+			and (_ProjectReadinessLogic.BootstrapReady~=true or not _ProjectReadinessLogic:AllowsOperation(self._T.activeOperation or "")) then
 			return "DATA_RULE_INVALID"
 		end
 		local owner = self.Entity:GetComponent("script.PlayerIdentityComponent")

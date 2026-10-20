@@ -2,51 +2,36 @@
 script ProjectReadinessLogic extends Logic
 
 	property boolean IsReady = false
-
+	property boolean BootstrapReady = false
 	property string LastCode = ""
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		-- Initializes project readiness logic and its owned runtime resources.
-		if self:EnsureReady() then
-			log("DE-ARCH PROJECT_READY source=MANIFEST_AND_TYPED_CATALOGS")
-		else
-			log_error("DE-ARCH PROJECT_NOT_READY code=" .. tostring(self.LastCode))
-		end
+		-- Full validation still fails the release gate; runtime admission is limited to the affected capability.
+		if self:EnsureReady() then log("DE-ARCH PROJECT_READY source=CANONICAL_TYPED_CATALOGS")
+		else log_error("DE-ARCH PROJECT_FEATURES_UNAVAILABLE code="..tostring(self.LastCode)) end
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
-		-- A verified flag can arrive after cold startup. Observe memory only and attempt the immutable set once.
-		if self.IsReady or not self._T.candidateRejected or self._T.releasedRejected
-			or self._T.recoveryChecking then return end
-		local checked, enabled = pcall(function()
-			return _ResiliencePolicyLogic:IsEnabled("RESILIENCE_CATALOG_FALLBACK_ENABLED")
-		end)
-		if not checked or enabled ~= true then return end
-		self._T.recoveryChecking = true
-		local executed = pcall(function() self:EnsureReady() end)
-		self._T.recoveryChecking = false
-		if not executed then
-			self._T.releasedRejected = true
-			self.LastCode = "CATALOG_BACKGROUND_RECOVERY_EXCEPTION"
-		end
+		-- Only delayed diagnostics are retried; deterministic CSV failures never restart catalog or account loading.
+		self:ReportFailures()
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean Require(boolean condition, string code)
-		-- Performs require within the script's declared authority.
-		if condition then
-			return true
-		end
-		self.LastCode = code
-		log_error("DE-ARCH PROJECT_READINESS_INVALID code=" .. code)
-		return nil
+		-- Compatibility helper for explicit validation callers.
+		if condition then return true end
+		self.LastCode=code
+		log_error("DE-ARCH PROJECT_READINESS_INVALID code="..code)
+		return false
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateBasisPointConvention()
 		-- Enforces one project-wide BP denominator without coupling the owning catalogs to each other.
+		local unavailable=self._T.invalidOwners or {}
+		if unavailable.CombatDefinitionRepositoryLogic then return true end
 		local canonical = _CombatDefinitionRepositoryLogic:GetCombatInteger("BASIS_POINTS")
 		if canonical <= 0 then
 			self.LastCode = "BASIS_POINTS_CANONICAL_INVALID"
@@ -54,16 +39,17 @@ script ProjectReadinessLogic extends Logic
 			return nil
 		end
 		local consumers = {
-			{ source = "RESOURCE_SETTLEMENT", value = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS") },
-			{ source = "EXPLORATION", value = _ExplorationRuleCatalogLogic:GetInteger("BASIS_POINTS_FULL") },
-			{ source = "CHAMPIONS_LEAGUE", value = _ChampionsLeagueCatalogLogic:GetRuleInteger("BASIS_POINTS_DENOMINATOR") },
-			{ source = "SNAPSHOT_MATCH", value = _SnapshotMatchCatalogLogic:GetRuleInteger("BASIS_POINTS_DENOMINATOR") }
+			{ source = "RESOURCE_SETTLEMENT", owner="ResourceEconomyCatalogLogic", read = function()return _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")end },
+			{ source = "EXPLORATION", owner="ExplorationRuleCatalogLogic", read = function()return _ExplorationRuleCatalogLogic:GetInteger("BASIS_POINTS_FULL")end },
+			{ source = "CHAMPIONS_LEAGUE", owner="ChampionsLeagueCatalogLogic", read = function()return _ChampionsLeagueCatalogLogic:GetRuleInteger("BASIS_POINTS_DENOMINATOR")end },
+			{ source = "SNAPSHOT_MATCH", owner="SnapshotMatchCatalogLogic", read = function()return _SnapshotMatchCatalogLogic:GetRuleInteger("BASIS_POINTS_DENOMINATOR")end }
 		}
 		for _, consumer in ipairs(consumers) do
-			if consumer.value ~= canonical then
+			local value=not unavailable[consumer.owner] and consumer.read() or canonical
+			if value ~= canonical then
 				self.LastCode = "BASIS_POINTS_MISMATCH_" .. consumer.source
 				log_error("DE-ARCH BASIS_POINTS_MISMATCH source=" .. consumer.source
-					.. " expected=" .. tostring(canonical) .. " actual=" .. tostring(consumer.value))
+					.. " expected=" .. tostring(canonical) .. " actual=" .. tostring(value))
 				return nil
 			end
 		end
@@ -72,153 +58,104 @@ script ProjectReadinessLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureReady()
+		-- Cache a deterministic validation result; only an explicit refresh validates canonical content again.
+		if self._T.validationFinished then return self.IsReady end
 		if self.IsReady then return true end
-		-- A deterministic CSV rejection is not re-parsed on every player polling tick.
-		if self._T.candidateRejected then
-			local enabled, allowed = pcall(function()
-				return _ResiliencePolicyLogic:IsEnabled("RESILIENCE_CATALOG_FALLBACK_ENABLED")
-			end)
-			if not enabled or allowed ~= true or self._T.releasedRejected then return false end
-		end
 		return self:RefreshCatalogs()
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean RefreshCatalogs()
-		-- All typed caches and all cross-catalog checks see one working revision; no account writes occur here.
-		local previous = _CatalogRuntimeStateLogic:Capture()
-		local hadActive = _GameDataRepositoryLogic:HasActiveRevision()
-		local cause = self.LastCode
-		if not self._T.candidateRejected or hadActive then
-			self.IsReady = false
-			local checked, valid = pcall(function()
-				_GameDataRepositoryLogic:BeginCandidate()
-				_CatalogRuntimeStateLogic:Reset()
-				return self:ValidateWorkingSet()
-			end)
-			if checked and valid == true then
-				_GameDataRepositoryLogic:CommitWorking()
-				self._T.candidateRejected, self._T.releasedRejected = false, false
-				return true
-			end
-			cause = checked and self.LastCode or "CATALOG_CANDIDATE_EXCEPTION"
-			self._T.candidateRejected = true
-			_GameDataRepositoryLogic:DiscardWorking()
-			_CatalogRuntimeStateLogic:Restore(previous)
-		end
-		if hadActive then
-			-- Turning fallback OFF cannot discard the active validated reader or mutate its economic definitions.
-			self.IsReady, self.LastCode = true, "CATALOG_LAST_GOOD_ACTIVE"
-			self:ReportFallback(cause)
-			return true
-		end
-		local checkedFlag, allowed = pcall(function()
-			return _ResiliencePolicyLogic:IsEnabled("RESILIENCE_CATALOG_FALLBACK_ENABLED")
-		end)
-		if not checkedFlag or allowed ~= true then
-			self.IsReady, self.LastCode = false, cause
-			return false
-		end
-		self.IsReady = false
-		local checked, valid = pcall(function()
-			_GameDataRepositoryLogic:BeginReleased()
-			_CatalogRuntimeStateLogic:Reset()
-			return self:ValidateWorkingSet()
-		end)
-		if checked and valid == true then
-			_GameDataRepositoryLogic:CommitWorking()
-			self.LastCode = "CATALOG_RELEASED_SET_ACTIVE"
-			self:ReportFallback(cause)
-			return true
-		end
-		self._T.releasedRejected = true
-		_GameDataRepositoryLogic:DiscardWorking()
-		_CatalogRuntimeStateLogic:Restore(previous)
-		self.IsReady = false
-		self.LastCode = checked and self.LastCode or "CATALOG_RELEASED_SET_EXCEPTION"
-		return false
-	end
-
-	@ExecSpace("ServerOnly")
-	method void ReportFallback(string cause)
-		if self._T.reportedCause == cause then return end
-		self._T.reportedCause = cause
-		pcall(function() _ResilienceReportLogic:Record(nil, {eventType="CATALOG_FALLBACK",
-			code=self.LastCode,causeCode=cause,domain="CATALOG_SET",ruleId="CATALOG.ATOMIC_SET",
-			ruleLocation="Shared/Common/ProjectReadinessLogic:RefreshCatalogs"}) end)
+		-- No catalog copies, revision switching, default restoration or persistence writes.
+		self.IsReady,self.BootstrapReady=false,false
+		self._T.blockedFeatures,self._T.failures,self._T.pendingReports,self._T.invalidOwners={},{},{},{}
+		self._T.validationFinished=false
+		local checked,valid=pcall(function()return self:ValidateWorkingSet()end)
+		if not checked then self:BlockFailure("PersistenceDomainRegistryLogic","CATALOG_VALIDATION_EXCEPTION","",nil) end
+		self._T.validationFinished=true
+		self.IsReady=checked and valid==true
+		self.BootstrapReady=self._T.blockedFeatures.BOOTSTRAP==nil
+		if self.IsReady then self.LastCode="OK" end
+		self:ReportFailures()
+		return self.IsReady
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateWorkingSet()
-		-- Ensures the ready contract is loaded and valid before use.
-		if self.IsReady then
-			return true
-		end
-		local registry = _PersistenceDomainRegistryLogic:ValidateRegistry()
-		if not (
-			self:Require(_PersistenceRuntimePolicyCatalogLogic:EnsureLoaded(), "PERSISTENCE_RUNTIME_POLICY_INVALID")
-			and self:Require(registry.ok == true, registry.code or "PERSISTENCE_REGISTRY_INVALID")
-			and self:Require(_CharacterTemplateCatalogLogic:EnsureLoaded(), "CHARACTER_TEMPLATE_INVALID")
-			and self:Require(_CharacterGenerationCatalogLogic:EnsureLoaded(), "CHARACTER_GENERATION_INVALID")
-			and self:Require(_SystemTextCatalogLogic:EnsureLoaded(), "SYSTEM_TEXT_CATALOG_INVALID")
-			and self:Require(_CharacterRelationshipCatalogLogic:EnsureLoaded(), "CHARACTER_RELATIONSHIP_INVALID")
-			and self:Require(_PersonalityCatalogLogic:EnsureLoaded(), "PERSONALITY_CATALOG_INVALID")
-			and self:Require(_CharacterLifecycleCatalogLogic:EnsureLoaded(), "CHARACTER_LIFECYCLE_CATALOG_INVALID")
-			and self:Require(_MasterDataRepositoryLogic:EnsureLoaded(), "MASTER_REPOSITORY_INVALID")
-			and self:Require(_CombatRuntimeCatalogLogic:EnsureLoaded(), "COMBAT_RUNTIME_CATALOG_INVALID")
-			and self:Require(_SkillCatalogLogic:EnsureLoaded(), "SKILL_CATALOG_INVALID")
-			and self:Require(_SkillCompatibilityCatalogLogic:EnsureLoaded(), "SKILL_COMPATIBILITY_INVALID")
-			and self:Require(_ItemUseCatalogLogic:EnsureLoaded(), "ITEM_USE_CATALOG_INVALID")
-			and self:Require(_ContentBuildCatalogLogic:EnsureLoaded(), "CONTENT_BUILD_INVALID")
-			and self:Require(_GrowthPolicyRulesLogic:BuildRuleSnapshot() ~= nil, "GROWTH_POLICY_RULES_INVALID")
-			and self:Require(_ResourceEconomyCatalogLogic:EnsureLoaded(), "RESOURCE_ECONOMY_INVALID")
-			and self:Require(_AllianceCatalogLogic:EnsureLoaded(), "ALLIANCE_CATALOG_INVALID")
-			and self:Require(_MarketCatalogLogic:EnsureLoaded(), "MARKET_CATALOG_INVALID")
-			and self:Require(_EquipmentCatalogLogic:EnsureLoaded(), "EQUIPMENT_CATALOG_INVALID")
-			and self:Require(_WeaponSourceCatalogLogic:EnsureLoaded(), "WEAPON_SOURCE_CATALOG_INVALID")
-			and self:Require(_CharacterDomainLogic ~= nil, "CHARACTER_DOMAIN_MISSING")
-			and self:Require(_InventoryOperationCatalogLogic:EnsureLoaded(), "INVENTORY_OPERATION_CATALOG_INVALID")
-			and self:Require(_ExplorationRuleCatalogLogic:EnsureLoaded(), "EXPLORATION_RULE_CATALOG_INVALID")
-			and self:Require(_AutoExplorationPolicyCatalogLogic:EnsureLoaded(), "AUTO_EXPLORATION_POLICY_INVALID")
-			and self:Require(_ChampionsLeagueCatalogLogic:EnsureLoaded(), "CHAMPIONS_LEAGUE_CATALOG_INVALID")
-			and self:Require(_SnapshotMatchCatalogLogic:EnsureLoaded(), "SNAPSHOT_MATCH_CATALOG_INVALID")
-			and self:ValidateBasisPointConvention()
-			and self:Require(_SharedStoragePolicyCatalogLogic:EnsureLoaded(), "SHARED_STORAGE_POLICY_INVALID")
-			and self:Require(_SquadRuleCatalogLogic:EnsureLoaded(), "SQUAD_RULE_CATALOG_INVALID")
-			and self:Require(_MonetizationCatalogLogic:EnsureLoaded(), "MONETIZATION_CATALOG_INVALID")
-			and self:Require(_PresentationAssetCatalogLogic:EnsureLoaded(), "PRESENTATION_CATALOG_INVALID")
-			and self:Require(_ExpeditionPresentationRuleCatalogLogic:EnsureLoaded(),
-				"EXPEDITION_PRESENTATION_RULES_INVALID")
-			and self:Require(_ManualExplorationPresentationCatalogLogic:EnsureLoaded(),
-				"MANUAL_PRESENTATION_RULES_INVALID")
-			and self:Require(_FacilityPresentationRuleCatalogLogic:EnsureLoaded(), "FACILITY_PRESENTATION_RULES_INVALID")
-			and self:Require(_UIPresentationRuleCatalogLogic:EnsureLoaded(), "UI_PRESENTATION_RULES_INVALID")
-			and self:Require(_PresentationAssetVariantCatalogLogic:EnsureLoaded(), "PRESENTATION_VARIANT_CATALOG_INVALID")
-			and self:Require(_UIPresentationFeatureCatalogLogic:EnsureLoaded(), "UI_PRESENTATION_FEATURE_CATALOG_INVALID")
-			and self:Require(_UIScreenFocusPolicyCatalogLogic:EnsureLoaded(), "UI_SCREEN_FOCUS_POLICY_INVALID")
-			and self:Require(_ScreenShakeCatalogLogic:EnsureLoaded(), "SCREEN_SHAKE_CATALOG_INVALID")
-			and self:Require(_DialogCatalogLogic:EnsureLoaded(), "DIALOG_CATALOG_INVALID")
-		) then
-			return nil
-		end
-		local typed = _CatalogRuntimeStateLogic:ValidateTypedOwners()
-		if not self:Require(typed.ok == true, (typed.code or "CATALOG_TYPED_OWNER_INVALID") .. (typed.owner or "")) then return nil end
-		local validation = _ContentValidatorLogic:ValidateAll()
-		if not self:Require(validation.ok == true, validation.code or "CONTENT_VALIDATION_FAILED") then
-			log_error("DE-PH10 STARTUP_CONTENT_FAILED code=" .. tostring(validation.code)
-				.. " data=" .. tostring(validation.dataSetName or validation.id or validation.key))
-			return nil
-		end
-		-- This readiness gate is the sole automatic content-validation owner; explicit QA can rerun it.
-		if not Environment:IsPublishedPlay() then
-			log("[VRF] DE-PH10 STARTUP_CONTENT_OK datasets=" .. tostring(validation.dataSetCount)
-				.. " rows=" .. tostring(validation.total) .. " owner=PROJECT_READINESS batch=EXPLICIT_QA_ONLY")
-		end
-		-- Full simulations belong to the explicit QA run, not every server/player bootstrap.
-		-- Catalog and content validation above still fail closed before any player is loaded.
-		self.IsReady = true
-		self.LastCode = "OK"
+		-- Validate independent owners even after a failure so market errors do not hide healthy exploration catalogs.
+		local typed=_CatalogRuntimeStateLogic:ValidateTypedOwners()
+		for _,failure in ipairs(typed.failures or {}) do self:BlockFailure(failure.owner,failure.code,"",nil) end
+		if not typed.ok and #(typed.failures or {})==0 then self:BlockFailure(typed.owner or "",typed.code or "CATALOG_TYPED_OWNER_INVALID","",nil) end
+		self:Check("PersistenceDomainRegistryLogic",function()return _PersistenceDomainRegistryLogic:ValidateRegistry()end,nil)
+		self:Check("GrowthPolicyRulesLogic",function()return {ok=_GrowthPolicyRulesLogic:BuildRuleSnapshot()~=nil,code="GROWTH_POLICY_RULES_INVALID"}end,nil)
+		self:Check("BasisPointConvention",function()return {ok=self:ValidateBasisPointConvention()==true,code=self.LastCode}end,nil)
+		self:Check("Manifest",function()return _ContentValidatorLogic:ValidateDataSetManifest()end,nil)
+		self:Check("LocaleReferences",function()return _ContentValidatorLogic:ValidateLocaleReferences()end,{"PRESENTATION"})
+		self:Check("VisualMappings",function()return _ContentValidatorLogic:ValidateVisualMappings()end,{"PRESENTATION"})
+		self:Check("CharacterGeneration",function()return _ContentValidatorLogic:ValidateCharacterGenerationData()end,{"CHARACTER"})
+		self:Check("BalanceTargets",function()return _ContentValidatorLogic:ValidateBalanceTargets()end,{"EXPLORATION","ECONOMY"})
+		self:Check("Monetization",function()return _ContentValidatorLogic:ValidateMonetizationPolicy()end,{"SHOP"})
+		self:Check("AutoBattler",function()return _AutoBattlerAdoptionDataValidatorLogic:Validate()end,{"EXPLORATION"})
+		self:Check("DungeonContent",function()return _ContentValidatorLogic:ValidateCanonicalDungeonContent()end,{"EXPLORATION"})
+		if #self._T.failures>0 then return false end
+		log("[VRF] DE-PH10 STARTUP_CONTENT_OK owner=PROJECT_READINESS source=CANONICAL")
 		return true
 	end
 
+	@ExecSpace("ServerOnly")
+	method void Check(string ownerName, any probe, table explicitFeatures)
+		-- A deterministic validation exception affects the declared feature, never retries the same CSV.
+		local checked,result=pcall(probe)
+		if checked and type(result)=="table" and result.ok==true then return end
+		local code=checked and type(result)=="table" and result.code or "CATALOG_VALIDATION_EXCEPTION"
+		local dataSetName=checked and type(result)=="table" and result.dataSetName or ""
+		self:BlockFailure(ownerName,code or "CATALOG_INVALID",dataSetName or "",explicitFeatures)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BlockFailure(string ownerName, string code, string dataSetName, table explicitFeatures)
+		-- Preserve user data; this is a server-configuration barrier scoped to capabilities.
+		local features=explicitFeatures
+		if ownerName=="BasisPointConvention" then
+			local scoped={BASIS_POINTS_MISMATCH_RESOURCE_SETTLEMENT={"ECONOMY"},
+				BASIS_POINTS_MISMATCH_EXPLORATION={"EXPLORATION"},
+				BASIS_POINTS_MISMATCH_CHAMPIONS_LEAGUE={"CHAMPIONS"},
+				BASIS_POINTS_MISMATCH_SNAPSHOT_MATCH={"EXPLORATION"}}
+			features=scoped[code]
+		end
+		if features==nil then
+			if dataSetName~="" then features=_CatalogFeatureAvailabilityLogic:FeaturesForDataSet(dataSetName)
+			else features=_CatalogFeatureAvailabilityLogic:FeaturesForOwner(ownerName) end
+		end
+		table.insert(self._T.failures,{owner=ownerName,code=code,dataSetName=dataSetName})
+		self._T.invalidOwners[ownerName]=true
+		self.LastCode=code
+		for _,feature in ipairs(features) do
+			self._T.blockedFeatures[feature]=code
+			local key=feature..":"..code..":"..ownerName
+			self._T.pendingReports[key]={eventType="CATALOG_INVALID",code=code,domain=feature,
+				causeCode=ownerName,ruleId="CATALOG.FEATURE_AVAILABILITY",
+				ruleLocation="Shared/Common/ProjectReadinessLogic:BlockFailure",action="FEATURE_BLOCKED",userVisible="FEATURE_UNAVAILABLE"}
+		end
+		log_error("DE-ARCH CATALOG_FEATURE_BLOCKED owner="..ownerName.." code="..code)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReportFailures()
+		-- Reporting has no DB calls and can begin after policy bootstrap; OFF does not weaken the guard.
+		if next(self._T.pendingReports or {})==nil then return end
+		local enabled,allowed=pcall(function()return _ResiliencePolicyLogic:IsEnabled("RESILIENCE_REPORTING_ENABLED")end)
+		if not enabled or allowed~=true then return end
+		for key,event in pairs(self._T.pendingReports) do
+			local sent=pcall(function()_ResilienceReportLogic:Record(nil,event)end)
+			if sent then self._T.pendingReports[key]=nil end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AllowsOperation(string operation)
+		-- The full validation result remains false for release checks while independent game requests continue.
+		self:EnsureReady()
+		return self.BootstrapReady and _CatalogFeatureAvailabilityLogic:Allows(self._T.blockedFeatures or {},operation)
+	end
 end
