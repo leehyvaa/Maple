@@ -212,6 +212,9 @@ script PlayerResourceMigrationSupportLogic extends Logic
 				table.insert(legacyMapKeys, key)
 			end
 		end
+		-- Existing entitlement evidence is never repaired from display state or a zero balance.
+		local rights = self:SupportValidateStoredRights(data)
+		if not rights.ok then return rights end
 		-- Dungeon unlock facts: a present clear map must be a readable version-1 map; it is never replaced here.
 		if type(data.dungeonProgress) == "table" then
 			local code = self:SupportStoredMapError(data.dungeonProgress, "bossClears")
@@ -255,6 +258,31 @@ script PlayerResourceMigrationSupportLogic extends Logic
 		end
 		return { ok = true, legacyMapKeys = #legacyMapKeys > 0 and legacyMapKeys or nil,
 			presentationRepairs = presentationRepairs }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportValidateStoredRights(table data)
+		-- Missing historical fields retain their existing migration; present invalid evidence fails before mutation.
+		local tutorial = data.tutorialState
+		if type(tutorial) == "table" then
+			if tutorial.grantGeneration ~= nil and (not _PlayerResourceSupportLogic:SupportIsNonNegativeInteger(tutorial.grantGeneration)
+				or tutorial.grantGeneration < 1) then return {ok=false,code="RESOURCE_TUTORIAL_GENERATION_INVALID"} end
+			if tutorial.rewardGranted ~= nil and type(tutorial.rewardGranted) ~= "boolean" then
+				return {ok=false,code="RESOURCE_TUTORIAL_RECEIPT_INVALID"}
+			end
+		end
+		local pity = data.progressionPity
+		if type(pity) == "table" then
+			for _, key in ipairs({"midPromotionSealFailures","highAscensionCoreFailures"}) do
+				if pity[key] ~= nil and not _PlayerResourceSupportLogic:SupportIsNonNegativeInteger(pity[key]) then
+					return {ok=false,code="RESOURCE_PROGRESSION_PITY_INVALID"}
+				end
+			end
+		end
+		if not _AppearancePresetPolicyLogic:Validate(data.appearancePresets) then
+			return {ok=false,code="RESOURCE_APPEARANCE_PRESET_INVALID"}
+		end
+		return _EntitlementPayloadPolicyLogic:ValidateStoredConvenience(data.convenience)
 	end
 
 	@ExecSpace("ServerOnly")

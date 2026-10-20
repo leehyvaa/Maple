@@ -68,6 +68,7 @@ class PresentationRepairRollbackRegression(unittest.TestCase):
             case.h.load_class('PlayerResourceMarketDomainLogic')
             case.h.load_class('ResourceEconomyCatalogLogic')
             case.h.load_class('ResourceEconomyCatalogSupportLogic')
+            lua.globals()._EntitlementStateDomainLogic = case.h.load_class('EntitlementStateDomainLogic')
         # Stable host JSON order makes byte/credit reports reproducible; this is a native JSON port.
         encode = lua.globals()._HttpService.JSONEncode
         lua.globals()._HttpService.JSONEncode = lambda receiver, value: json.dumps(
@@ -98,7 +99,10 @@ class PresentationRepairRollbackRegression(unittest.TestCase):
                 WalletOrder=rollback_wallet_order,
                 BuildInitialWallet=function()return copy(rollback_defaults)end,
                 GetNumber=function(_,key)return rollback_rules[key]end},{__index=_ResourceEconomyCatalogLogic})
-            _EntitlementStateDomainLogic={EnsureData=function()return {ok=true,changed=false}end}
+            -- Entitlement normalization is authored on both a23 and current code.
+            -- Only catalog readiness/default lookup is a deterministic data-backed host port.
+            _MonetizationCatalogLogic={EnsureLoaded=function()return true end,
+                GetWalletDefaults=function()return copy(rollback_defaults)end}
             local create=rewrite_new_session
             rewrite_new_session=function()
                 create()

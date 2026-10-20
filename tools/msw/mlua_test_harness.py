@@ -539,6 +539,8 @@ def create_harness():
     load_class('ScoutTicketPolicyLogic')
     # PendingJobs load/save now share the authored lifecycle schema invariant, including empty legacy branches.
     load_class('FacilityStatePolicyLogic')
+    if source_inventory.matches('EntitlementPayloadPolicyLogic'):
+        load_class('EntitlementPayloadPolicyLogic')
     # Character load/save and metadata backfill use the same real compatibility policy.
     load_class('CharacterPersistencePolicyLogic')
     load_class('PaidRandomConsumablePolicyLogic')

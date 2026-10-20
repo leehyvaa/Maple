@@ -8,9 +8,18 @@ sys.path.insert(0, str(ROOT / 'tools/msw'))
 from mlua_test_harness import create_harness
 
 
+def resource_harness():
+    h = create_harness()
+    # The authored component consults its owner's real recovery port even on refusal.
+    h.lua.execute('''
+        _PlayerResourceComponent.Entity={GetComponent=function()return nil end}
+    ''')
+    return h
+
+
 class ResourceSchemaMigrationRegression(unittest.TestCase):
     def test_unsupported_paid_crystal_storage_is_rejected_before_migration_and_not_normalized(self):
-        h = create_harness()
+        h = resource_harness()
         h.load_class('PlayerResourceMigrationSupportLogic')
         h.lua.execute('''
             _ResourceEconomyCatalogLogic={EnsureLoaded=function()error('invalid paid share reached defaults')end}
@@ -30,7 +39,7 @@ class ResourceSchemaMigrationRegression(unittest.TestCase):
         ''')
 
     def test_optional_legacy_paid_field_and_numeric_free_first_settlement_keep_their_contract(self):
-        h = create_harness()
+        h = resource_harness()
         h.load_class('PlayerResourceMigrationSupportLogic')
         h.lua.execute('''
             local legacy={schemaVersion=4,dataVersion=7,wallet={schemaVersion=1,dimension_crystal=10}}
@@ -49,7 +58,7 @@ class ResourceSchemaMigrationRegression(unittest.TestCase):
         ''')
 
     def test_accepted_legacy_map_headers_are_completed_without_replacing_receipt_records(self):
-        h = create_harness()
+        h = resource_harness()
         h.load_class('PlayerResourceMigrationSupportLogic')
         h.lua.execute('''
             Environment.IsPublishedPlay=function()return true end
@@ -86,7 +95,7 @@ class ResourceSchemaMigrationRegression(unittest.TestCase):
         ''')
 
     def test_nested_mutation_config_versions_are_checked_before_runtime_normalization(self):
-        h = create_harness()
+        h = resource_harness()
         h.load_class('PlayerResourceMigrationSupportLogic')
         h.lua.execute('''
             local logic=_PlayerResourceMigrationSupportLogic
@@ -114,7 +123,7 @@ class ResourceSchemaMigrationRegression(unittest.TestCase):
         ''')
 
     def test_optional_energy_receipt_maps_fill_without_an_unrelated_migration(self):
-        h = create_harness()
+        h = resource_harness()
         h.load_class('PlayerResourceMigrationSupportLogic')
         h.lua.execute('''
             Environment.IsPublishedPlay=function()return true end -- no Maker minimums, no live engine
@@ -156,7 +165,7 @@ class ResourceSchemaMigrationRegression(unittest.TestCase):
         ''')
 
     def test_version_steps_fill_missing_fields_and_preserve_existing_balances_and_receipt_order(self):
-        h = create_harness()
+        h = resource_harness()
         h.load_class('PlayerResourceMigrationSupportLogic')
         h.lua.execute('''
             _ResourceEconomyCatalogLogic={BuildInitialWallet=function()return {schemaVersion=1,ore=0}end}
@@ -184,7 +193,7 @@ class ResourceSchemaMigrationRegression(unittest.TestCase):
         ''')
 
     def test_present_malformed_nested_maps_fail_before_defaults_or_receipt_normalization(self):
-        h = create_harness()
+        h = resource_harness()
         h.load_class('PlayerResourceMigrationSupportLogic')
         h.lua.execute('''
             local logic=_PlayerResourceMigrationSupportLogic
@@ -219,7 +228,7 @@ class ResourceSchemaMigrationRegression(unittest.TestCase):
         ''')
 
     def test_invalid_schema_is_rejected_before_catalog_or_payload_changes(self):
-        h = create_harness()
+        h = resource_harness()
         h.load_class('PlayerResourceMigrationSupportLogic')
         h.lua.execute('''
             _ResourceEconomyCatalogLogic={EnsureLoaded=function()error('invalid schema reached migration')end}
@@ -239,7 +248,7 @@ class ResourceSchemaMigrationRegression(unittest.TestCase):
         ''')
 
     def test_released_integer_versions_continue_through_existing_migration_steps(self):
-        h = create_harness()
+        h = resource_harness()
         h.load_class('PlayerResourceMigrationSupportLogic')
         h.lua.execute('''
             _ResourceEconomyCatalogLogic={BuildInitialWallet=function()return {schemaVersion=1,ore=0}end}

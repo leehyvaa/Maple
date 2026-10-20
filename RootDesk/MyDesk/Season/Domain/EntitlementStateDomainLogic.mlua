@@ -10,6 +10,8 @@ script EntitlementStateDomainLogic extends Logic
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", changed = false }
 		end
+		local stored = _EntitlementPayloadPolicyLogic:ValidateStoredConvenience(data.convenience)
+		if not stored.ok then return stored end
 		if not _MonetizationCatalogLogic:EnsureLoaded() then
 			return { ok = false, code = "COMMERCE_CATALOG_NOT_READY", changed = false }
 		end
