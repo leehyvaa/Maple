@@ -16,6 +16,8 @@ from native_localization_test_support import install_native_localization
 class MasteryRefundRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('UIRequestWaitLogic')
+        self.h.load_class('SkillChoiceRequestRecoveryLogic')
         self.lua = self.h.lua
         self.h.load_class('SkillGrowthRuleCatalogLogic', {'GetMasteryInvestedExp', 'GetMasteryMaxLevel', 'GetSlotPermission'})
         self.h.load_class('SkillCatalogCodecLogic', {'CopyValue'})
@@ -351,11 +353,11 @@ class MasteryRefundRegression(unittest.TestCase):
             for _,refund in ipairs({false,{}, {stones=0}, {stones=-4}, {stones='bad'},
                     {stones=0,preserved=true}, {stones=10,preserved=true}, {stones=10,duplicate=true}}) do
                 choice.ScreenRoot={Enable=true}
-                choice:BeginOwnedRequest('ResolveSkillChoice','') choice.PendingRequestId='ours'
-                local envelope={ok=true,code='OK',clientActionId='ours',payloadJson={masteryRefund=refund}}
+                local id=choice:BeginOwnedRequest('ResolveSkillChoice','')
+                local envelope={ok=true,code='OK',clientActionId=id,payloadJson={masteryRefund=refund}}
                 choice:OnSkillChoiceRequestResult({Action='ResolveSkillChoice',PayloadJson=envelope})
                 assert(not choice.ScreenRoot.Enable)
-                loadout.PendingId='ours' loadout.PendingOperation='EquipFifthSlotUniqueSkill'
+                loadout.PendingId=id loadout.PendingOperation='EquipFifthSlotUniqueSkill'
                 loadout:OnResult({Action='EquipFifthSlotUniqueSkill',PayloadJson=envelope})
                 assert(loadout.PendingId=='' and #(_RewardAcquireOverlayLogic.Queue or {})==0)
             end

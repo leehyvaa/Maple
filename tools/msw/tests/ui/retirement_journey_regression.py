@@ -14,6 +14,7 @@ class RetirementJourney(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('UIRequestWaitLogic')
+        self.h.load_class('SkillChoiceRequestRecoveryLogic')
         self.h.load_class('SkillChoiceUILogic', {'OpenRetirement', 'SubmitRetirementMode',
             'BeginOwnedRequest', 'DispatchOwnedRequest', 'RetryOwnedRequest', 'AdvanceRequestTimeout',
             'OwnsRequestResult', 'InvalidatePendingRequest', 'Close', 'HandleRetirementResult'})
@@ -24,7 +25,11 @@ class RetirementJourney(unittest.TestCase):
             v.ScreenRoot={Enable=true};v.StatusText={Text=''};v.Mode='RETIREMENT'
             v.CharacterId='C1';v.OfferId='';v.SelectedSkillId='legacy';v.RequestVisit=1
             v.RetirementJobId='';v.PendingRetirementJobId='';v.RetirementMessage='';v._T={}
-            v.GetBridge=function()return {}end
+            local bridge={RequestLoadCached=function(_,id)table.insert(calls,{op='Load',id=id})end}
+            v.GetBridge=function()return bridge end
+            _UIRequestWaitLogic:RegisterPolicyPort({enabled=function()return true end})
+            _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,b,op,id,query)
+                table.insert(calls,{op='ObservedResult',original=id,id=query})end}
             v.Render=function()end;v.ConfigureGrowthLayout=function()end
             v.CloseSkillConfirmPopup=function()end;v.HideRetirementTooltip=function()end
             v.HideLearningSkillTooltip=function()end;v.GetSlotButtons=function()return {}end
@@ -76,14 +81,17 @@ class RetirementJourney(unittest.TestCase):
             reply('ClaimLifecycleJob',claim,true,done());assert(#routes==1)
         ''')
 
-    def test_invalid_success_keeps_the_original_start_for_explicit_recheck(self):
+    def test_invalid_success_keeps_original_start_and_reads_without_replaying_it(self):
         self.h.lua.execute('''
             v:SubmitRetirementMode('slot1');local id=calls[1].id
             reply('StartRetirement',id,true,'broken')
             assert(#routes==0 and #calls==1 and v.ScreenRoot.Enable)
-            assert(v.PendingRetryReady and v.PendingRequestId==id)
+            assert(not v.PendingRetryReady and v.PendingRequestId==id)
             v:SubmitRetirementMode('slot1')
-            assert(#calls==2 and calls[2].id==id and calls[2].skill=='legacy')
+            assert(#calls==1)
+            _UIRequestWaitLogic:Advance(2)
+            assert(#calls==2 and calls[2].op=='Load' and not v.ScreenRoot.Enable)
+            assert(_SkillChoiceRequestRecoveryLogic.Intent.id==id)
         ''')
 
     def test_wrong_skill_or_malformed_lifecycle_never_claims_a_job(self):
@@ -91,10 +99,12 @@ class RetirementJourney(unittest.TestCase):
             v:SubmitRetirementMode('slot1');local id=calls[1].id
             local wrong=ready();wrong.lifecycle.jobs.JOB_7.legacySkillId='other'
             reply('StartRetirement',id,true,wrong)
-            assert(#calls==1 and #routes==0 and v.PendingRetryReady)
+            assert(#calls==1 and #routes==0 and not v.PendingRetryReady)
             v:SubmitRetirementMode('slot1')
             reply('StartRetirement',id,true,{lifecycle={jobs=3,instructors='invalid'}})
-            assert(#calls==2 and #routes==0 and v.PendingRetryReady)
+            assert(#calls==1 and #routes==0 and not v.PendingRetryReady)
+            _UIRequestWaitLogic:Advance(2)
+            assert(#calls==2 and calls[2].op=='Load')
         ''')
 
     def test_claim_failure_and_timeout_never_create_another_retirement(self):
@@ -102,14 +112,15 @@ class RetirementJourney(unittest.TestCase):
             v:SubmitRetirementMode('slot1')
             reply('StartRetirement',calls[1].id,true,ready())
             local claim=calls[2].id
-            v:AdvanceRequestTimeout(3);v:SubmitRetirementMode('slot1')
-            assert(calls[3].op=='ClaimLifecycleJob' and calls[3].id==claim and calls[3].job=='JOB_7')
-            reply('ClaimLifecycleJob',claim,false,nil,'SAVE_FAILED')
-            assert(v.ScreenRoot.Enable and #routes==0)
+            _UIRequestWaitLogic:Advance(2);_UIRequestWaitLogic:Advance(8);_UIRequestWaitLogic:Advance(2)
             v:SubmitRetirementMode('slot1')
-            assert(calls[4].op=='ClaimLifecycleJob' and calls[4].job=='JOB_7')
-            reply('ClaimLifecycleJob',calls[4].id,true,done())
-            assert(#routes==1)
+            assert(calls[3].op=='ObservedResult' and calls[3].original==claim and #calls==3)
+            reply('ClaimLifecycleJob',claim,false,nil,'SAVE_FAILED')
+            assert(not v.ScreenRoot.Enable and #routes==1)
+            v:SubmitRetirementMode('slot1')
+            assert(#calls==3 and _SkillChoiceRequestRecoveryLogic.Intent.id==claim)
+            reply('ClaimLifecycleJob',claim,true,done())
+            assert(#routes==1 and _SkillChoiceRequestRecoveryLogic.Intent==nil)
         ''')
 
     def test_server_level_refusal_names_the_required_level_and_allows_a_new_attempt(self):

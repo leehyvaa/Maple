@@ -191,7 +191,7 @@ class MasteryRefundReview(unittest.TestCase):
             assert(load:MasteryRefundConfirmation()==_PresentationCopyCatalogLogic:Text('ui.skillmastery.duplicate_book'))
         ''')
 
-    def test_lost_choice_responses_retry_only_same_id_and_captured_arguments(self):
+    def test_lost_choice_responses_keep_original_identity_and_query_without_mutation_replay(self):
         self.h.load_class('SkillChoiceUILogic', {'InvalidatePendingRequest','BeginOwnedRequest','OwnsRequestResult',
             'SubmitSkillMode','SubmitRetirementMode','HandleSkillReject','DispatchOwnedRequest','RetryOwnedRequest',
             'DispatchModeAction','OnUpdate','AdvanceRequestTimeout','Close'})
@@ -208,6 +208,10 @@ class MasteryRefundReview(unittest.TestCase):
             _UtilLogic.NewGuid=function() serial=(serial or 0)+1 return tostring(serial) end
             _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,p) return p end}
             calls={}
+            proofs={}
+            _UIRequestWaitLogic:RegisterPolicyPort({enabled=function() return true end})
+            _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,b,op,id,query)
+                table.insert(proofs,{operation=op,id=id,query=query}) end}
             _GameRequestBridgeCharacterLogic={
                 RequestResolveSkillChoice=function(_,bridge,c,o,s,slot,confirm,id) table.insert(calls,{c,o,s,slot,confirm,id}) end,
                 RequestRejectSkillChoice=function(_,bridge,c,o,s,id) table.insert(calls,{c,o,s,id}) end}
@@ -219,19 +223,18 @@ class MasteryRefundReview(unittest.TestCase):
                 else v:SubmitRetirementMode('slot1') end
                 local id=v.PendingRequestId local first=calls[#calls] local count=#calls local serialBefore=serial
                 assert(not v:DispatchModeAction('general',nil) and #calls==count)
-                v:OnUpdate(11) assert(not v.PendingRetryReady and #calls==count)
-                v:OnUpdate(1) assert(v.PendingRetryReady and #calls==count,
-                    operation..' remaining='..tostring(v.PendingRemaining)..' id='..v.PendingRequestId..' calls='..#calls..' before='..count)
+                _UIRequestWaitLogic:Advance(2)
+                assert(not v.ScreenRoot.Enable and not v.PendingRetryReady and #calls==count)
+                _UIRequestWaitLogic:Advance(8);_UIRequestWaitLogic:Advance(2)
                 v.SelectedSkillId='changed-by-test'
-                assert(v:DispatchModeAction('general',nil) and not v.PendingRetryReady)
-                assert(v.PendingRequestId==id and #calls==count+1 and serial==serialBefore)
-                local retry=calls[#calls]
-                assert(_HttpService:JSONEncode(first)==_HttpService:JSONEncode(retry))
+                v:RetryOwnedRequest()
+                assert(_SkillChoiceRequestRecoveryLogic.Intent.id==id and #calls==count)
+                assert(proofs[#proofs].id==id and proofs[#proofs].operation==operation)
+                assert(_HttpService:JSONEncode(first)==_HttpService:JSONEncode(calls[#calls]))
                 v:OnSkillChoiceRequestResult({Action=operation,PayloadJson={ok=false,code='FAIL',clientActionId=id}})
-                assert(v.PendingRequestId=='' and not v.PendingRetryReady and v.ScreenRoot.Enable)
+                assert(v.PendingRequestId=='' and not v.PendingRetryReady and not v.ScreenRoot.Enable)
+                assert(not _SkillChoiceRequestRecoveryLogic:IsBusy())
             end
-            v.SelectedSkillId='chosen' v:SubmitSkillMode('slot1') v:OnUpdate(12)
-            v:Close() assert(not v:RetryOwnedRequest())
         ''')
 
     def test_loadout_lost_read_recovers_and_mutation_keeps_identity_without_replay(self):
@@ -300,10 +303,10 @@ class MasteryRefundReview(unittest.TestCase):
             v:BeginOwnedRequest('ResolveSkillChoice','review-')
             assert(not v.PendingRetryReady and v.PendingRemaining>0,
                 'first pending render expired the request before dispatch')
-            v:AdvanceRequestTimeout(11.98)
-            assert(not v.PendingRetryReady)
-            v:AdvanceRequestTimeout(0.02)
-            assert(v.PendingRetryReady)
+            _UIRequestWaitLogic:Advance(2)
+            assert(not v.ScreenRoot.Enable and not v.PendingRetryReady)
+            _UIRequestWaitLogic:Advance(8)
+            assert(not _SkillChoiceRequestRecoveryLogic:IsBusy(),'unsent request remained blocked')
         ''')
 
     def test_malformed_mastery_rows_reject_through_rpc_without_blocking_saves(self):
@@ -511,7 +514,9 @@ class MasteryRefundReview(unittest.TestCase):
             local skill={id='new',kind='PASSIVE',grade='COMMON'}
             _SkillDefinitionCatalogLogic={EnsureLoaded=function() return true end,
                 CanonicalSkillId=function(_,id) return id=='new' and id or '' end,
+                CanonicalOwnedSkillId=function(_,id) return id=='new' and id or '' end,
                 GetSkill=function(_,id) return id=='new' and skill or nil end,
+                GetOwnedSkill=function(_,id) return id=='new' and skill or nil end,
                 LegacyAlias=function(_,id) return id end}
             _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end}
             policy.MeetsRequirements=function() return {ok=true,skill=skill} end
