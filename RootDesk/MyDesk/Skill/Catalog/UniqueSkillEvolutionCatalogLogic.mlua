@@ -159,23 +159,16 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 	end
 
 	method table GetOwned(string id, integer level)
-		-- An exact stage/family recorded in a released account remains readable without entering generation pools.
+		-- Exact current stage/family reads never clamp an unavailable saved stage into another stage.
 		if not self:EnsureLoaded() then return nil end
 		local requested=math.floor(level or 1)
-		if requested<1 or requested>self:GetReadMaximumStage() then return nil end
-		if self.Stages[id or ""]~=nil then return self:Get(id,requested) end
-		if requested<=self:GetMaximumStage() then
-			local current=self:Get(id,requested)
-			if current~=nil then return current end
-		end
-		local exact=_ReleasedOwnedCatalogLogic:Get("EVOLUTION",id or "")
-		if exact~=nil then return exact end
-		return _ReleasedOwnedCatalogLogic:Get("EVOLUTION",(id or "").."@"..tostring(requested))
+		if requested<1 or requested>self:GetMaximumStage() then return nil end
+		return self:Get(id,requested)
 	end
 
 	method integer GetReadMaximumStage()
-		-- The historical ceiling affects owned reads only; promotion and generation retain GetMaximumStage.
-		return _ReleasedOwnedCatalogLogic:ReadLimit("uniqueStages",self:GetMaximumStage())
+		-- Existing saved stages are checked against the current catalog; unavailable rights remain preserved.
+		return self:GetMaximumStage()
 	end
 
 	method table GetIds()

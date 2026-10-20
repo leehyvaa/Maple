@@ -211,12 +211,8 @@ script EquipmentCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetOwned(string templateId)
-		-- Existing ownership may read an exact released definition; BuildInventoryItem and new grants keep Get.
-		if not self:EnsureLoaded() then return nil end
-		local canonical=_ReleasedOwnedCatalogLogic:Canonical("EQUIPMENT",templateId or "")
-		local current=self:Get(canonical~="" and canonical or templateId)
-		if current~=nil then return current end
-		return _ReleasedOwnedCatalogLogic:Get("EQUIPMENT",templateId or "")
+		-- Ownership reads use only the current verified catalog; missing IDs remain unavailable.
+		return self:Get(templateId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -330,7 +326,7 @@ script EquipmentCatalogLogic extends Logic
 			local projected = _MasterDataValueLogic:CopyValue(item)
 			if item.kind ~= "EQUIPMENT" then return projected end
 			local current = self:BuildInventoryItem(item.itemInstanceId or "", item.templateId or "", item.accountBound == true)
-			if current == nil then return projected end
+			if current == nil then return nil end
 			-- Every slot uses current authored base effects; retain only starter routing metadata.
 			local savedBonuses = item.bonuses or {}
 			local bonuses = { roleLabel = savedBonuses.roleLabel, combatSkillId = savedBonuses.combatSkillId }

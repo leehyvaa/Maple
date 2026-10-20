@@ -94,14 +94,6 @@ script PersistenceResiliencePortLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table TryRecoverOwnedRead(Entity owner)
-		-- The upper component helper revalidates original memory only; the port grants no write authority.
-		local ports=self.ResilienceRecoveryPort
-		if ports==nil or ports.ownedRead==nil then return {ok=false,code="OWNED_RECOVERY_UNAVAILABLE"} end
-		return ports.ownedRead(owner)
-	end
-
-	@ExecSpace("ServerOnly")
 	method table FinalizeRuntimeContinuation(Entity owner, table metadata)
 		-- The frozen storage outcome authorizes only the exact prepared runtime capability registered by composition.
 		if metadata==nil then return {ok=true} end

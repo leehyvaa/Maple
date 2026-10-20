@@ -29,8 +29,8 @@ script CharacterDataSupportLogic extends Logic
 		local inheritedUniqueSkillIds = {}
 		local ownedSlotUniqueSkillIds = {}
 		local slotSkillScore = 0
-		local inheritedMaximum = _ReleasedOwnedCatalogLogic:ReadLimit("inheritedLevels",_SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("INHERITED_LEVEL"))
-		local masteryMaximum = math.max(1, _ReleasedOwnedCatalogLogic:ReadLimit("masteryLevels",_SkillGrowthRuleCatalogLogic:GetMasteryMaxLevel()))
+		local inheritedMaximum = _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("INHERITED_LEVEL")
+		local masteryMaximum = math.max(1, _SkillGrowthRuleCatalogLogic:GetMasteryMaxLevel())
 		for index = 1, 5 do
 			local key = "slot" .. tostring(index)
 			skillSlots[key] = index <= unlockedSlots and (character.skillSlots ~= nil and character.skillSlots[key] or "") or ""
@@ -215,7 +215,7 @@ script CharacterDataSupportLogic extends Logic
 		local skillContext = self:BuildCombatSkillSlotContext(character)
 		local matchingStatSum = character.stats.str + character.stats.agi + character.stats.int
 			+ character.stats.vit + character.stats.sense + character.stats.luck
-		local uniqueMaximum = math.max(1, _ReleasedOwnedCatalogLogic:ReadLimit("uniqueLevels",_SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL")))
+		local uniqueMaximum = math.max(1, _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL"))
 		local equipped = _UniqueSkillEvolutionCatalogLogic:GetEquipped(character)
 		local uniqueSkillLevel = math.max(1, math.min(uniqueMaximum, equipped ~= nil and equipped.stage or character.uniqueSkillLevel or 1))
 		local uniqueSkillScore = _SkillGrowthRuleCatalogLogic:GetOwnedPowerScore("UNIQUE_LEVEL", tostring(uniqueSkillLevel))

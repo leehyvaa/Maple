@@ -523,11 +523,9 @@ script SkillGrowthRuleCatalogLogic extends Logic
 	end
 
 	method table GetOwnedMasteryLevel(integer level)
-		-- Do not clamp already-owned mastery when a later catalog removes the upper curve rows.
+		-- Exact current curve rows only; callers reject unavailable saved levels before normalization.
 		if not self:EnsureLoaded() or level<1 or level~=math.floor(level) then return nil end
-		local current=self.MasteryLevels[level]
-		if current~=nil then return _SkillCatalogCodecLogic:CopyValue(current) end
-		return _ReleasedOwnedCatalogLogic:Get("MASTERY_LEVEL",tostring(level))
+		return _SkillCatalogCodecLogic:CopyValue(self.MasteryLevels[level])
 	end
 
 	@ExecSpace("ServerOnly")
@@ -537,7 +535,7 @@ script SkillGrowthRuleCatalogLogic extends Logic
 			return {}
 		end
 		local ordered = {}
-		for level = 1, _ReleasedOwnedCatalogLogic:ReadLimit("masteryLevels",self:GetMasteryMaxLevel()) do
+		for level = 1, self:GetMasteryMaxLevel() do
 			table.insert(ordered, self:GetOwnedMasteryLevel(level))
 		end
 		return ordered
@@ -551,7 +549,8 @@ script SkillGrowthRuleCatalogLogic extends Logic
 			return 0
 		end
 		local invested = math.max(0, math.floor(exp or 0))
-		local reached = math.max(1, math.min(_ReleasedOwnedCatalogLogic:ReadLimit("masteryLevels",self:GetMasteryMaxLevel()), math.floor(level or 1)))
+		if (level or 1) > self:GetMasteryMaxLevel() then error("DE-SKILL MASTERY_CURVE_UNAVAILABLE") end
+		local reached = math.max(1, math.min(self:GetMasteryMaxLevel(), math.floor(level or 1)))
 		for step = 1, reached - 1 do
 			invested += math.max(0, (self:GetOwnedMasteryLevel(step) or {}).requiredExp or 0)
 		end
@@ -632,13 +631,10 @@ script SkillGrowthRuleCatalogLogic extends Logic
 	end
 
 	method integer GetOwnedPowerScore(string sourceKind, string sourceKey)
-		-- Existing persisted levels keep their exact released score when a current authored tier was removed.
+		-- No saved runtime score dictionary exists; only the current authored score is usable.
 		if not self:EnsureLoaded() then return 0 end
 		local key=string.upper(sourceKind or "")..":"..string.upper(sourceKey or "")
-		local current=self.PowerScores[key]
-		if current~=nil then return current end
-		local previous=_ReleasedOwnedCatalogLogic:Get("POWER_SCORE",key)
-		return type(previous)=="number" and previous or 0
+		return self.PowerScores[key] or 0
 	end
 
 	@ExecSpace("ServerOnly")

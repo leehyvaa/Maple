@@ -59,7 +59,7 @@ script SquadDataComponent extends Component
 	method boolean ValidateStoredRegularMemberIds(any memberIds)
 		-- Stored formations retain released membership; request validators still enforce the current maximum.
 		if memberIds==nil then return true end
-		local maximum=_ReleasedOwnedCatalogLogic:ReadLimit("REGULAR_MEMBER_MAX",_SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_MAX"))
+		local maximum=(_SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_MAX"))
 		if not _CoreSchemaLogic:IsDenseArray(memberIds,maximum) then return false end
 		local seen={}
 		for _,id in ipairs(memberIds) do
@@ -99,7 +99,7 @@ script SquadDataComponent extends Component
 			return false
 		end
 		local squadCount = _SquadRuleCatalogLogic:GetInteger("REGULAR_SQUAD_COUNT")
-		local readCount = _ReleasedOwnedCatalogLogic:ReadLimit("REGULAR_SQUAD_COUNT",squadCount)
+		local readCount = (squadCount)
 		if type(data) ~= "table" or data.schemaVersion ~= 1
 			or not self:IsPositiveInteger(data.dataVersion) or type(data.activeSquadId) ~= "string"
 			or data.activeSquadId == "" or type(data.squads) ~= "table" or #data.squads < squadCount or #data.squads > readCount then
@@ -219,7 +219,7 @@ script SquadDataComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table SupportMigrateRegularSquads(table data, integer squadCount)
 		-- A lower current limit never truncates owned formations; unsupported counts remain opaque and protected.
-		local readCount=_ReleasedOwnedCatalogLogic:ReadLimit("REGULAR_SQUAD_COUNT",squadCount)
+		local readCount=(squadCount)
 		if #data.squads>readCount then return {ok=false,changed=false,code="SQUAD_COUNT_UNSUPPORTED"} end
 		local changed = false
 		local usedIds = {}

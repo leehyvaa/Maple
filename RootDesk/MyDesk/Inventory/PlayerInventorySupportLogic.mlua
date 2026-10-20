@@ -874,6 +874,7 @@ script PlayerInventorySupportLogic extends Logic
 				local item = itemId ~= nil and itemId ~= "" and data.items[itemId] or nil
 				if _InventoryEquipmentBindingPolicyLogic:IsValidEquippedItem(item, characterId) and item.bonuses ~= nil then
 					item = _EquipmentCatalogLogic:ProjectCurrentItem(item)
+					if item == nil then continue end
 					local bonuses = item.bonuses
 				result.attack += bonuses.attack or 0
 				result.magic += bonuses.magic or 0
@@ -990,6 +991,19 @@ script PlayerInventorySupportLogic extends Logic
 				if header ~= nil and header ~= 0 and header ~= 1 then
 					return "INVENTORY_NESTED_SCHEMA_UNSUPPORTED"
 				end
+			end
+		end
+		return self:GetEquipmentReferenceCode(data)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetEquipmentReferenceCode(table data)
+		-- A missing current equipment definition cannot use stored effects or lose bindings during migration.
+		if not _EquipmentCatalogLogic:EnsureLoaded() then return "CATALOG_NOT_READY" end
+		for id,item in pairs(data.items or {})do
+			if id~="schemaVersion" and type(item)=="table" and item.kind=="EQUIPMENT"
+				and _EquipmentCatalogLogic:GetOwned(item.templateId or "")==nil then
+				return "INVENTORY_CONTENT_REFERENCE_UNRESOLVED"
 			end
 		end
 		return "OK"

@@ -1,4 +1,4 @@
-"""Owned reads versus acquisition using real catalog parsers and frozen a23 definitions."""
+"""Current catalog ownership protection and a23 codec compatibility after retained definitions were removed."""
 import copy
 import csv
 import json
@@ -63,85 +63,166 @@ def catalog_case(transform=None, source=ROOT):
 
 
 class ReleasedOwnedCatalog(unittest.TestCase):
-    def test_corrupt_history_never_substitutes_unknown_definitions(self):
-        def transform(rows):
-            rows['ReleasedOwnedDefinitionData'][0]['definitionJson']='{}'
-        host, _, _=catalog_case(transform)
+    def test_current_definitions_and_aliases_match_without_historical_fallback(self):
+        host, rows, _ = catalog_case()
+        self.assertNotIn('ReleasedOwnedDefinitionData', rows)
         host.lua.execute('''
-            assert(not _ReleasedOwnedCatalogLogic:EnsureHistory())
-            assert(_ReleasedOwnedCatalogLogic:Get('EQUIPMENT','made_up_item')==nil)
-            assert(_ReleasedOwnedCatalogLogic:ReadLimit('promotionPotentialCap',50)==50)
-            local current=_EquipmentCatalogLogic.TemplateOrder[1]
-            assert(_EquipmentCatalogLogic:GetOwned(current)~=nil)
+            local equipment=_EquipmentCatalogLogic
+            local id=equipment.TemplateOrder[1]
+            assert(equipment:GetOwned(id).id==equipment:Get(id).id)
+            assert(equipment:GetOwned('not-current')==nil)
+            local unique=_UniqueSkillEvolutionCatalogLogic
+            local uid=unique:GetGenerationIdsForStage(1)[1]
+            assert(unique:GetOwned(uid,1).stageSkillId==unique:Get(uid,1).stageSkillId)
+            assert(unique:GetReadMaximumStage()==unique:GetMaximumStage())
+            assert(_SkillDefinitionCatalogLogic:GetOwnedSkill('not-current')==nil)
+            assert(_ReleasedOwnedCatalogLogic==nil and _ReleasedOwnedReadRecoveryLogic==nil)
         ''')
 
-    def test_unknown_slot_and_above_released_mastery_fail_before_any_normalization(self):
-        host, _, load=catalog_case()
-        load('CharacterDomainLogic')
+    def test_unknown_skill_and_above_current_mastery_preserve_raw_before_migration(self):
+        host, _, load = catalog_case()
+        load('CharacterDataComponent')
         host.lua.execute('''
             local unique=_UniqueSkillEvolutionCatalogLogic:GetGenerationIdsForStage(1)[1]
             local character={characterId='fixture',promotion=0,uniqueSkillId=unique,uniqueSkillLevel=1,
-                uniqueSkillsByStage={stage1=unique},skillSlots={slot1='not_a_released_skill'}}
-            local raw=_HttpService:JSONEncode(character)
-            assert(_CharacterDomainLogic:PreflightCharacterSkills(character).code=='CONTENT_REFERENCE_UNRESOLVED')
-            assert(_HttpService:JSONEncode(character)==raw)
-            character.skillSlots.slot1='';character.skillSlotMetadata={slot1={masteryLevel=11,masteryExp=0}}
-            raw=_HttpService:JSONEncode(character)
-            assert(_CharacterDomainLogic:PreflightCharacterSkills(character).code=='CHAR_RETAINED_MASTERY_UNAVAILABLE')
-            assert(_HttpService:JSONEncode(character)==raw)
+                uniqueSkillsByStage={stage1=unique},skillSlots={slot1='not_current'}}
+            local target=_CharacterDataComponent
+            local raw=_HttpService:JSONEncode({schemaVersion=2,dataVersion=7,characters={character}})
+            target:Hydrate(raw)
+            local result=target:MigrateToCurrent()
+            assert(not result.ok and result.code=='CONTENT_REFERENCE_UNRESOLVED')
+            assert(target.PayloadJson==raw)
+            character.skillSlots.slot1='';character.skillSlotMetadata={slot1={masteryLevel=11,masteryExp=17}}
+            raw=_HttpService:JSONEncode({schemaVersion=2,dataVersion=7,characters={character}})
+            target:Hydrate(raw);result=target:MigrateToCurrent()
+            assert(not result.ok and result.code=='CHAR_RETAINED_MASTERY_UNAVAILABLE')
+            assert(target.PayloadJson==raw)
         ''')
 
-    def test_direct_pipeline_rejects_retained_formation_increase_without_io(self):
+    def test_removed_monster_skill_has_no_execution_definition_and_preserves_owned_record(self):
+        removed={}
         def transform(rows):
-            for row in rows['SquadRuleData']:
-                if row['ruleId'] in ('REGULAR_MEMBER_MAX','REGULAR_MEMBER_REQUIRED','CHAMPIONS_SOURCE_MEMBER_REQUIRED','LEAGUE_MEMBER_REQUIRED'):
-                    row['integerValue']='2'
-                elif row['ruleId']=='SPECIAL_MEMBER_REQUIRED':row['integerValue']='3'
-        host, _, load = catalog_case(transform)
-        load('PersistenceDomainRegistryLogic');load('SpecialFormationRulesLogic')
-        host.load_class('SquadDataComponent')
+            row=next(row for row in rows['MonsterSkillData'] if row['kind']=='ACTIVE'
+                     and sum(other['monsterId']==row['monsterId'] for other in rows['MonsterSkillData'])>1
+                     and not json.loads(row['parametersJson']).get('bossSkillOrder'))
+            removed['id']=row['skillId']; rows['MonsterSkillData'].remove(row)
+        host, _, load=catalog_case(transform)
+        load('CharacterDomainLogic')
+        host.lua.globals().removed_skill=removed['id']
         host.lua.execute('''
-            local target=_SquadDataComponent
-            local data={schemaVersion=1,dataVersion=7,activeSquadId='squad-01',
-                squads={{squadId='squad-01',version=1,memberIds={'one','two','three'}}},specialFormations={schemaVersion=2}}
-            for _,kind in ipairs({'RAID','LEAGUE','CHAMPIONS_A','CHAMPIONS_B'})do
-                data.specialFormations[kind]=_SpecialFormationRulesLogic:NewFormation(kind)
-            end
-            local raw=_HttpService:JSONEncode(data)
-            local context={owner={GetComponent=function(_,name)if name=='script.SquadDataComponent'then return target end end},
-                memory={accountLayout={confirmed={Squads=raw}}},byteReport=function()return {overLimitKey='',warningKeys={}}end}
-            data.squads[1].memberIds[3]='new';target:Hydrate(_HttpService:JSONEncode(data))
-            assert(target:ValidatePayload())
-            local result=_PersistenceWritePipelineLogic:CollectWritePayloads(context,{'Squads'},'TEST')
-            assert(not result.ok and result.code=='CURRENT_CATALOG_WRITE_LIMIT')
-            data.squads[1].memberIds[3]='three';data.dataVersion=8;target:Hydrate(_HttpService:JSONEncode(data))
-            local allowed=_PersistenceWritePipelineLogic:CollectWritePayloads(context,{'Squads'},'TEST')
-            assert(allowed.ok and allowed.values.Squads~=nil and context.memory.accountLayout.confirmed.Squads==raw)
+            assert(_SkillDefinitionCatalogLogic:GetOwnedSkill(removed_skill)==nil)
+            assert(_MonsterSkillCatalogLogic:GetOwned(removed_skill)==nil)
+            assert(_CombatSkillCatalogLogic:GetHeadlessSkill(removed_skill)==nil)
+            local unique=_UniqueSkillEvolutionCatalogLogic:GetGenerationIdsForStage(1)[1]
+            local character={characterId='fixture',promotion=0,uniqueSkillId=unique,uniqueSkillLevel=1,
+                uniqueSkillsByStage={stage1=unique},skillSlots={slot1=removed_skill}}
+            local raw=_HttpService:JSONEncode(character)
+            assert(not _CharacterDomainLogic:PreflightCharacterSkills(character).ok)
+            assert(_HttpService:JSONEncode(character)==raw)
+            for _,id in ipairs(_MonsterSkillCatalogLogic:GetAcquisitionIds())do assert(id~=removed_skill)end
         ''')
 
-    def test_lower_mastery_curve_does_not_reduce_earned_level_or_grow_it(self):
+    def test_removed_equipment_preserves_raw_bindings_and_never_executes_stored_effects(self):
+        removed={}
         def transform(rows):
-            row=next(row for row in rows['SkillSystemRuleData'] if row['ruleId']=='MASTERY_MAX_LEVEL')
-            row['numberValue']='5'
-            rows['SkillMasteryRuleData']=[row for row in rows['SkillMasteryRuleData'] if int(row['masteryLevel'])<=5]
+            row=next(row for row in rows['EquipmentCatalogData'] if row['slot']=='WEAPON' and row['level']=='3')
+            removed.update(id=row['templateId'],alias=row['legacyAlias'])
+            rows['EquipmentCatalogData'].remove(row)
+            rows['EquipmentAliasData']=[r for r in rows['EquipmentAliasData'] if r['templateId']!=removed['id']]
+            rows['EquipmentData']=[r for r in rows['EquipmentData'] if r['equipmentId']!=removed['alias']]
+        host, _, load=catalog_case(transform)
+        load('PlayerInventorySupportLogic');load('PlayerInventoryComponent')
+        host.lua.globals().removed_item=removed['id']
+        host.lua.execute('''
+            local item={kind='EQUIPMENT',itemInstanceId='owned-1',templateId=removed_item,
+                equipmentLevel=3,powerScore=42,locked=true,accountBound=true,bonuses={attack=77},future='preserved'}
+            local data={schemaVersion=2,growthDataVersion=3,dataVersion=8,capacity=100,
+                items={schemaVersion=1,['owned-1']=item},equippedByCharacter={schemaVersion=1,c={weapon='owned-1'}},
+                stackables={schemaVersion=1},appliedOps={schemaVersion=1,receipt=true}}
+            local raw=_HttpService:JSONEncode(data)
+            local result=_PlayerInventorySupportLogic:BuildMigrateToCurrent(data)
+            assert(not result.ok and result.code=='INVENTORY_CONTENT_REFERENCE_UNRESOLVED')
+            assert(_HttpService:JSONEncode(data)==raw)
+            _PlayerInventoryComponent:Hydrate(raw)
+            assert(not _PlayerInventoryComponent:ValidatePayload() and _PlayerInventoryComponent.PayloadJson==raw)
+            assert(_EquipmentCatalogLogic:GetOwned(removed_item)==nil)
+            assert(_EquipmentCatalogLogic:ProjectCurrentItem(item)==nil)
+            assert(_EquipmentCatalogLogic:BuildInventoryItem('new',removed_item,false)==nil)
+        ''')
+
+    def test_removed_unique_family_preserves_stages_without_generating_replacement(self):
+        removed={}
+        def transform(rows):
+            family=rows['UniqueSkillEvolutionData'][0]['familyId']
+            removed['ids']=[r['stageSkillId'] for r in rows['UniqueSkillEvolutionData'] if r['familyId']==family]
+            rows['UniqueSkillEvolutionData']=[r for r in rows['UniqueSkillEvolutionData'] if r['familyId']!=family]
+        host, _, load=catalog_case(transform)
+        load('CharacterDataComponent')
+        host.lua.globals().removed_ids=host.lua.table_from(removed['ids'])
+        host.lua.execute('''
+            local character={characterId='fixture',promotion=4,uniqueSkillLevel=5,uniqueSkillsByStage={},skillSlots={}}
+            for i,id in ipairs(removed_ids)do character.uniqueSkillsByStage['stage'..i]=id end
+            character.uniqueSkillId=removed_ids[1];character.equippedUniqueSkillId=removed_ids[5]
+            local raw=_HttpService:JSONEncode({schemaVersion=2,dataVersion=7,characters={character}})
+            _CharacterDataComponent:Hydrate(raw)
+            local result=_CharacterDataComponent:MigrateToCurrent()
+            assert(not result.ok and _CharacterDataComponent.PayloadJson==raw)
+            assert(_UniqueSkillEvolutionCatalogLogic:GetOwned(removed_ids[1],1)==nil)
+            assert(_UniqueSkillEvolutionCatalogLogic:GetOwned(removed_ids[5],5)==nil)
+        ''')
+
+    def test_lower_mastery_rejects_load_without_clamp_or_invented_refund(self):
+        def transform(rows):
+            next(row for row in rows['SkillSystemRuleData'] if row['ruleId']=='MASTERY_MAX_LEVEL')['numberValue']='5'
+            rows['SkillMasteryRuleData']=[r for r in rows['SkillMasteryRuleData'] if int(r['masteryLevel'])<=5]
             rows['SkillMasteryRuleData'][-1]['requiredExp']='0'
-        host, _, load = catalog_case(transform)
-        load('SkillMasteryProgressPolicyLogic')
+        host, _, load=catalog_case(transform)
+        load('SkillMasteryProgressPolicyLogic');load('CharacterDomainLogic')
         host.lua.execute('''
             local catalog=_SkillGrowthRuleCatalogLogic
-            assert(catalog:GetMasteryMaxLevel()==5)
-            assert(catalog:GetOwnedMasteryLevel(10).powerBp>catalog:GetMasteryLevel(10).powerBp)
+            assert(catalog:GetMasteryMaxLevel()==5 and catalog:GetOwnedMasteryLevel(8)==nil)
+            local character={skillSlotMetadata={slot1={masteryLevel=8,masteryExp=11}}}
+            local raw=_HttpService:JSONEncode(character)
+            assert(_CharacterDomainLogic:PreflightCharacterSkills(character).code=='CHAR_RETAINED_MASTERY_UNAVAILABLE')
+            assert(_HttpService:JSONEncode(character)==raw)
             local result=_SkillMasteryProgressPolicyLogic:AdvanceMastery(8,11,123)
-            assert(result.level==8 and result.exp==11 and result.levelsGained==0 and result.wasted==123)
-            local raw=_HttpService:JSONEncode({characters={{characterId='c',potential=1,uniqueSkillId='same',uniqueSkillLevel=1,
-                skillSlotMetadata={slot1={skillId='owned',masteryLevel=8,masteryExp=11}}}}})
-            local after=_HttpService:JSONDecode(raw);after.dataVersion=2
-            assert(_ReleasedOwnedWritePolicyLogic:ValidateRawChange('Characters',raw,_HttpService:JSONEncode(after))=='OK')
-            after.characters[1].skillSlotMetadata.slot1.masteryLevel=9
-            assert(_ReleasedOwnedWritePolicyLogic:ValidateRawChange('Characters',raw,_HttpService:JSONEncode(after))=='CURRENT_CATALOG_WRITE_LIMIT')
+            assert(result.level==8 and result.exp==11 and result.levelsGained==0)
+            assert(not pcall(function()catalog:GetMasteryInvestedExp(8,11)end))
+            assert(catalog:GetMasteryInvestedExp(2,11)>11)
         ''')
 
-    def test_representative_a23_save_new_on_save_off_read_and_a23_reload(self):
+    def test_lower_potential_rejects_before_backfill_without_changing_raw(self):
+        def transform(rows): rows['CharacterLifecycleRuleData'][0]['promotionPotentialCap']='50'
+        host, _, load=catalog_case(transform)
+        load('CharacterDataComponent')
+        host.lua.execute('''
+            local raw=_HttpService:JSONEncode({schemaVersion=2,dataVersion=7,
+                characters={{characterId='fixture',potential=70}}})
+            local target=_CharacterDataComponent;target:Hydrate(raw)
+            local result=target:MigrateToCurrent()
+            assert(not result.ok and result.code=='CHAR_POTENTIAL_UNAVAILABLE')
+            assert(target.PayloadJson==raw)
+        ''')
+
+    def test_lower_squad_limit_rejects_without_truncating_members_or_receipts(self):
+        def transform(rows):
+            for row in rows['SquadRuleData']:
+                if row['ruleId'] in ('REGULAR_MEMBER_MAX','REGULAR_MEMBER_REQUIRED','CHAMPIONS_SOURCE_MEMBER_REQUIRED','LEAGUE_MEMBER_REQUIRED'): row['integerValue']='2'
+                elif row['ruleId']=='SPECIAL_MEMBER_REQUIRED': row['integerValue']='3'
+        host, _, load=catalog_case(transform)
+        load('SpecialFormationRulesLogic');load('SquadDataComponent')
+        host.lua.execute('''
+            local target=_SquadDataComponent
+            local data={schemaVersion=1,dataVersion=7,activeSquadId='squad-01',appliedOps={receipt=true},
+                squads={{squadId='squad-01',version=1,memberIds={'one','two','three'}}},specialFormations={schemaVersion=2}}
+            for _,kind in ipairs({'RAID','LEAGUE','CHAMPIONS_A','CHAMPIONS_B'})do data.specialFormations[kind]=_SpecialFormationRulesLogic:NewFormation(kind)end
+            local raw=_HttpService:JSONEncode(data);target:Hydrate(raw)
+            assert(not target:ValidatePayload())
+            local result=target:MigrateToCurrent()
+            assert(not result.ok and target.PayloadJson==raw)
+        ''')
+
+    def test_representative_a23_save_new_save_and_a23_reload_preserves_ownership(self):
         import presentation_repair_rollback_regression as rollback
         private = os.environ.get('DE_RELEASED_SNAPSHOT')
         if not private:
@@ -151,31 +232,42 @@ class ReleasedOwnedCatalog(unittest.TestCase):
         rollback.PresentationRepairRollbackRegression.setUpClass()
         try:
             old, _, old_load = catalog_case(source=rollback.PresentationRepairRollbackRegression.old_root)
-            old_load('PersistenceDomainRegistryLogic');old_load('CharacterDataComponent')
+            old_load('PersistenceDomainRegistryLogic');old_load('CharacterDataComponent');old_load('PlayerInventoryComponent')
             old.lua.globals().physical = old.lua.table_from(domains)
             old.lua.execute('''
                 local registry=_PersistenceDomainRegistryLogic
                 local expanded=_PersistenceAccountLayoutLogic:Expand(physical,registry:GetStorageKeys())
                 assert(expanded.ok)
                 local decoded=registry:DecodePayloads(expanded.values);assert(decoded.ok)
+                _PlayerInventoryComponent:Hydrate(decoded.values.Inventory)
+                assert(_PlayerInventoryComponent:MigrateToCurrent().ok and _PlayerInventoryComponent:ValidatePayload())
+                released_inventory_logical=_PlayerInventoryComponent.PayloadJson
+                local inventoryWire=registry:EncodePayloads({Inventory=released_inventory_logical},{'Inventory'})
+                assert(inventoryWire.ok);released_inventory_stored=inventoryWire.values.Inventory
                 _CharacterDataComponent:Hydrate(decoded.values.Characters)
                 assert(_CharacterDataComponent:MigrateToCurrent().ok)
                 local data=_CharacterDataComponent:CreateWorkingCopy()
                 assert(#data.characters>0)
-                data.characters[1].potential=70
                 _CharacterDataComponent:RestorePayload(_HttpService:JSONEncode(data))
                 assert(_CharacterDataComponent:ValidatePayload())
                 released_logical=_CharacterDataComponent.PayloadJson
                 local encoded=registry:EncodePayloads({Characters=released_logical},{'Characters'})
                 assert(encoded.ok);released_stored=encoded.values.Characters
             ''')
-            def transform(rows):
-                rows['CharacterLifecycleRuleData'][0]['promotionPotentialCap']='50'
-            current, _, current_load = catalog_case(transform)
-            current_load('PersistenceDomainRegistryLogic');current_load('CharacterDataComponent')
+            current, _, current_load = catalog_case()
+            current_load('PersistenceDomainRegistryLogic');current_load('CharacterDataComponent');current_load('PlayerInventoryComponent')
             current.lua.globals().released_stored = old.lua.globals().released_stored
+            current.lua.globals().released_inventory_stored = old.lua.globals().released_inventory_stored
             current.lua.execute('''
                 local registry=_PersistenceDomainRegistryLogic
+                local inventoryRead=registry:DecodePayloads({Inventory=released_inventory_stored},{'Inventory'})
+                assert(inventoryRead.ok);_PlayerInventoryComponent:Hydrate(inventoryRead.values.Inventory)
+                assert(_PlayerInventoryComponent:MigrateToCurrent().ok and _PlayerInventoryComponent:ValidatePayload())
+                local inventoryDraft=_PlayerInventoryComponent:CreateWorkingCopy()
+                inventoryDraft.dataVersion=inventoryDraft.dataVersion+1
+                _PlayerInventoryComponent:RestorePayload(_HttpService:JSONEncode(inventoryDraft))
+                local inventoryWire=registry:EncodePayloads({Inventory=_PlayerInventoryComponent.PayloadJson},{'Inventory'})
+                assert(inventoryWire.ok);new_inventory_stored=inventoryWire.values.Inventory
                 local decoded=registry:DecodePayloads({Characters=released_stored},{'Characters'});assert(decoded.ok)
                 local target=_CharacterDataComponent
                 target:Hydrate(decoded.values.Characters)
@@ -185,242 +277,47 @@ class ReleasedOwnedCatalog(unittest.TestCase):
                 changed.lastActionId='owned-roundtrip'
                 target:RestorePayload(_HttpService:JSONEncode(changed))
                 assert(_ReleasedOwnedWritePolicyLogic:ValidateRawChange('Characters',before,target.PayloadJson)=='OK')
-                assert(target:GetData().characters[1].potential==70)
                 local encoded=registry:EncodePayloads({Characters=target.PayloadJson},{'Characters'});assert(encoded.ok)
                 new_stored=encoded.values.Characters
                 owned_enabled=false
                 local off=registry:DecodePayloads({Characters=new_stored},{'Characters'});assert(off.ok)
                 target:Hydrate(off.values.Characters)
                 assert(target:MigrateToCurrent().ok and target:ValidatePayload())
-                assert(target:GetData().characters[1].potential==70)
                 new_logical=target.PayloadJson
             ''')
             old.lua.globals().new_stored = current.lua.globals().new_stored
+            old.lua.globals().new_inventory_stored = current.lua.globals().new_inventory_stored
             old.lua.execute('''
                 local decoded=_PersistenceDomainRegistryLogic:DecodePayloads({Characters=new_stored},{'Characters'})
                 assert(decoded.ok);_CharacterDataComponent:Hydrate(decoded.values.Characters)
                 assert(_CharacterDataComponent:MigrateToCurrent().ok and _CharacterDataComponent:ValidatePayload())
-                assert(_CharacterDataComponent:GetData().characters[1].potential==70)
                 old_roundtrip=_CharacterDataComponent.PayloadJson
+                local read=_PersistenceDomainRegistryLogic:DecodePayloads({Inventory=new_inventory_stored},{'Inventory'})
+                assert(read.ok);_PlayerInventoryComponent:Hydrate(read.values.Inventory)
+                assert(_PlayerInventoryComponent:MigrateToCurrent().ok and _PlayerInventoryComponent:ValidatePayload())
+                old_inventory_roundtrip=_PlayerInventoryComponent.PayloadJson
+                local encoded=_PersistenceDomainRegistryLogic:EncodePayloads({Inventory=old_inventory_roundtrip},{'Inventory'})
+                assert(encoded.ok);old_inventory_resaved=encoded.values.Inventory
+            ''')
+            current.lua.globals().old_inventory_resaved=old.lua.globals().old_inventory_resaved
+            current.lua.execute('''
+                local read=_PersistenceDomainRegistryLogic:DecodePayloads({Inventory=old_inventory_resaved},{'Inventory'})
+                assert(read.ok);_PlayerInventoryComponent:Hydrate(read.values.Inventory)
+                assert(_PlayerInventoryComponent:MigrateToCurrent().ok and _PlayerInventoryComponent:ValidatePayload())
+                final_inventory_roundtrip=_PlayerInventoryComponent.PayloadJson
             ''')
             before=json.loads(old.lua.globals().released_logical)
             after=json.loads(old.lua.globals().old_roundtrip)
             self.assertTrue(before['characters']==after['characters'],'representative characters changed')
             for field in ('appliedOps','appliedOpOrder','resolvedOfferOrder','marketAcquisitionReceipts'):
                 self.assertTrue(before.get(field)==after.get(field),field+' changed')
+            before_inventory=json.loads(old.lua.globals().released_inventory_logical)
+            after_inventory=json.loads(current.lua.globals().final_inventory_roundtrip)
+            self.assertGreater(len(before_inventory.get('items',{})),1)
+            for field in ('items','equippedByCharacter','stackables','appliedOps','pendingEngravingChoice','itemUseBindings'):
+                self.assertTrue(before_inventory.get(field)==after_inventory.get(field),field+' changed in inventory roundtrip')
         finally:
             rollback.PresentationRepairRollbackRegression.tearDownClass()
 
-    def test_memory_recovery_is_flagged_zero_io_and_rolls_back_partial_hydration(self):
-        host, _, load = catalog_case()
-        load('SpecialFormationRulesLogic')
-        load('PersistenceDomainRegistryLogic')
-        host.load_class('SquadDataComponent')
-        host.lua.execute('''
-            _ResiliencePolicyLogic={IsEnabled=function(_,flag)return owned_enabled end}
-            _UtilLogic.ElapsedSeconds=100
-            local target=_SquadDataComponent
-            local data={schemaVersion=1,dataVersion=7,activeSquadId='squad-01',
-                squads={{squadId='squad-01',version=1,memberIds={'one','two','three'}}},specialFormations={schemaVersion=2}}
-            for _,kind in ipairs({'RAID','LEAGUE','CHAMPIONS_A','CHAMPIONS_B'})do
-                data.specialFormations[kind]=_SpecialFormationRulesLogic:NewFormation(kind)
-            end
-            local raw=_HttpService:JSONEncode(data)
-            target:Hydrate(raw);target._T.loadIsolation=true;target._T.loadIsolationRevision=4
-            local manager={RequestReady=true,LoadComplete=true,LoadSucceeded=true,IsLoading=false,_T={loadIsolatedDomains={Squads='VALIDATION_FAILED'}}}
-            local save={_T={accountLayout={confirmed={Squads=raw}},isolatedDomains={}},
-                DomainGenerations={Squads=3,Resources=9},SavedDomainGenerations={Squads=3,Resources=8}}
-            for _,key in ipairs(_PersistenceDomainRegistryLogic:LoadIsolationBlockedDomains('Squads'))do
-                save._T.isolatedDomains[key]='VALIDATION_FAILED'
-            end
-            local owner={GetComponent=function(_,name)
-                if name=='script.PlayerDBManagerComponent'then return manager end
-                if name=='script.PlayerSaveCoordinatorComponent'then return save end
-                if name=='script.SquadDataComponent'then return target end
-            end}
-            owned_enabled=false
-            assert(_ReleasedOwnedReadRecoveryLogic:TryRecover(owner).code=='FEATURE_DISABLED')
-            owned_enabled=true;save._T.pendingWriteRecovery={}
-            assert(_ReleasedOwnedReadRecoveryLogic:TryRecover(owner).code=='REPAIR_BUSY')
-            save._T.pendingWriteRecovery=nil
-            local hydrate=target.Hydrate
-            target.Hydrate=function(self,payload)hydrate(self,payload);self.PayloadJson='partial';error('inject')end
-            assert(_ReleasedOwnedReadRecoveryLogic:TryRecover(owner).code=='OWNED_INSTALL_FAILED')
-            assert(target.PayloadJson==raw and target._T.loadIsolation and manager._T.loadIsolatedDomains.Squads)
-            target.Hydrate=hydrate
-            local recovered=_ReleasedOwnedReadRecoveryLogic:TryRecover(owner)
-            assert(recovered.ok and recovered.recoveredCount==1)
-            assert(target:GetData().dataVersion==7 and target.PayloadJson==raw)
-            assert(manager._T.loadIsolatedDomains.Squads==nil and next(save._T.isolatedDomains)==nil)
-            assert(save.DomainGenerations.Resources==9 and save.SavedDomainGenerations.Resources==8)
-            assert(save._T.accountLayout.confirmed.Squads==raw and save.DomainGenerations.Squads==3)
-            assert(not _ReleasedOwnedReadRecoveryLogic:TryRecover(owner).ok)
-            target._T.loadIsolation=true;target._T.loadIsolationRevision=5
-            manager._T.loadIsolatedDomains.Squads='VALIDATION_FAILED'
-            save._T.isolatedDomains.Squads='VALIDATION_FAILED'
-            local context={owner=owner,memory=save._T,operationBusy=function()return false end,writeBusy=function()return false end}
-            owned_enabled=false;_PersistenceRecoverySupportLogic:ScheduleScopedRepair(context)
-            assert(context.memory.scopedRepairProbe==nil)
-            owned_enabled=true;_PersistenceRecoverySupportLogic:ScheduleScopedRepair(context)
-            assert(context.memory.scopedRepairProbe~=nil)
-            _PersistenceRecoverySupportLogic:TryScopedRepair(context)
-            assert(target:GetData()~=nil and manager._T.loadIsolatedDomains.Squads==nil)
-        ''')
 
-    def test_uow_rejects_increase_before_dirty_defer_or_native_submission(self):
-        def transform(rows):
-            rows['CharacterLifecycleRuleData'][0]['promotionPotentialCap']='50'
-        host, _, _ = catalog_case(transform)
-        host.load_class('PersistenceUnitOfWorkLogic')
-        host.lua.execute('''
-            local old=_HttpService:JSONEncode({characters={{characterId='owned',potential=70,uniqueSkillLevel=1,uniqueSkillId='same'}}})
-            local target={PayloadJson=_HttpService:JSONEncode({characters={{characterId='owned',potential=71,uniqueSkillLevel=1,uniqueSkillId='same'}}}),
-                RestorePayload=function(self,raw)self.PayloadJson=raw end}
-            local manager={MarkDomainsDirty=function()error('must reject before dirty')end,
-                SaveDomainsAtomicAndWait=function()error('must not submit')end}
-            local unit={ok=true,manager=manager,entries={{target=target,domainKey='Characters',payloadJson=old}}}
-            local result=_PersistenceUnitOfWorkLogic:Commit(unit,{reason='TEST',deferKeys={'Characters'}})
-            assert(not result.ok and result.code=='CURRENT_CATALOG_WRITE_LIMIT' and target.PayloadJson==old)
-            assert(not unit.committed)
-        ''')
-
-    def test_lower_squad_member_limit_keeps_raw_members_and_strict_write_limit(self):
-        def transform(rows):
-            for row in rows['SquadRuleData']:
-                if row['ruleId'] in ('REGULAR_MEMBER_MAX','REGULAR_MEMBER_REQUIRED','CHAMPIONS_SOURCE_MEMBER_REQUIRED','LEAGUE_MEMBER_REQUIRED'):
-                    row['integerValue']='2'
-                elif row['ruleId']=='SPECIAL_MEMBER_REQUIRED':
-                    row['integerValue']='3'
-        host, _, load = catalog_case(transform)
-        load('SpecialFormationRulesLogic')
-        host.load_class('SquadDataComponent')
-        host.lua.execute('''
-            local component=_SquadDataComponent
-            local data={schemaVersion=1,dataVersion=7,activeSquadId='SQUAD:1',squads={},specialFormations={schemaVersion=2}}
-            data.squads[1]={squadId='SQUAD:1',version=1,memberIds={'one','two','three'}}
-            for _,kind in ipairs({'RAID','LEAGUE','CHAMPIONS_A','CHAMPIONS_B'})do
-                data.specialFormations[kind]=_SpecialFormationRulesLogic:NewFormation(kind)
-            end
-            local raw=_HttpService:JSONEncode(data)
-            component:Hydrate(raw)
-            assert(component:ValidatePayload())
-            local migrated=component:MigrateToCurrent()
-            assert(migrated.ok and #component:GetData().squads[1].memberIds==3)
-            local policy=_ReleasedOwnedWritePolicyLogic
-            local before=_HttpService:JSONEncode(component:GetData())
-            local changed=_MasterDataValueLogic:CopyValue(component:GetData())
-            changed.dataVersion=8
-            assert(policy:ValidateRawChange('Squads',before,_HttpService:JSONEncode(changed))=='OK')
-            changed.squads[1].memberIds[3]='new'
-            assert(policy:ValidateRawChange('Squads',before,_HttpService:JSONEncode(changed))=='CURRENT_CATALOG_WRITE_LIMIT')
-            table.remove(changed.squads[1].memberIds)
-            assert(policy:ValidateRawChange('Squads',before,_HttpService:JSONEncode(changed))=='OK')
-            owned_enabled=false
-            component:Hydrate(before);assert(component:ValidatePayload() and #component:GetData().squads[1].memberIds==3)
-        ''')
-
-    def test_lower_potential_keeps_existing_value_but_rejects_new_increase(self):
-        def transform(rows):
-            rows['CharacterLifecycleRuleData'][0]['promotionPotentialCap']='50'
-        host, _, _ = catalog_case(transform)
-        host.lua.execute('''
-            local policy=_ReleasedOwnedWritePolicyLogic
-            local before={characters={{characterId='owned',potential=70,uniqueSkillId='same',uniqueSkillLevel=1}}}
-            local after=_MasterDataValueLogic:CopyValue(before)
-            local raw=_HttpService:JSONEncode(before)
-            assert(_ReleasedOwnedCatalogLogic:ReadLimit('promotionPotentialCap',50)>=70)
-            after.dataVersion=2
-            assert(policy:ValidateRawChange('Characters',raw,_HttpService:JSONEncode(after))=='OK')
-            after.characters[1].potential=71
-            assert(policy:ValidateRawChange('Characters',raw,_HttpService:JSONEncode(after))=='CURRENT_CATALOG_WRITE_LIMIT')
-            after.characters[1].potential=65
-            assert(policy:ValidateRawChange('Characters',raw,_HttpService:JSONEncode(after))=='OK')
-            after.characters[1].characterId='new'
-            assert(policy:ValidateRawChange('Characters',raw,_HttpService:JSONEncode(after))=='CURRENT_CATALOG_WRITE_LIMIT')
-            owned_enabled=false;after.characters[1].characterId='owned'
-            assert(policy:ValidateRawChange('Characters',raw,_HttpService:JSONEncode(after))=='OK')
-        ''')
-
-    def test_native_fingerprint_aliases_flag_and_unknown_boundaries(self):
-        host, _, _ = catalog_case()
-        host.lua.execute('''
-            local history=_ReleasedOwnedCatalogLogic
-            assert(history:EnsureHistory() and history.ExpectedRows==466)
-            assert(history:Get('LIMITS','a23').uniqueStages==5)
-            assert(history:Get('SLOT','made_up_skill')==nil)
-            assert(history:Get('EQUIPMENT','made_up_item')==nil)
-            owned_enabled=false
-            assert(history:Get('LIMITS','a23')~=nil and history:ReadLimit('uniqueStages',2)==5)
-        ''')
-
-    def test_removed_monster_skill_is_readable_and_executes_but_is_not_new_acquisition(self):
-        removed = {}
-        def transform(rows):
-            row = next(row for row in rows['MonsterSkillData'] if row['kind'] == 'ACTIVE'
-                       and sum(other['monsterId'] == row['monsterId'] for other in rows['MonsterSkillData']) > 1
-                       and not json.loads(row['parametersJson']).get('bossSkillOrder'))
-            removed['id'] = row['skillId']
-            rows['MonsterSkillData'].remove(row)
-        host, _, _ = catalog_case(transform)
-        host.lua.globals().removed_skill = removed['id']
-        host.lua.execute('''
-            local definitions=_SkillDefinitionCatalogLogic
-            assert(definitions:GetSkill(removed_skill)==nil)
-            local owned=definitions:GetOwnedSkill(removed_skill)
-            assert(owned and owned.id==removed_skill and owned.kind=='ACTIVE')
-            assert(_MonsterSkillCatalogLogic:Get(removed_skill)==nil)
-            assert(_MonsterSkillCatalogLogic:GetOwned(removed_skill).id==removed_skill)
-            assert(_CombatSkillCatalogLogic:GetHeadlessSkill(removed_skill).effect~=nil)
-            for _,id in ipairs(_MonsterSkillCatalogLogic:GetAcquisitionIds())do assert(id~=removed_skill)end
-            for _,id in ipairs(definitions:GetSkillIdsByGrade(owned.grade))do assert(id~=removed_skill)end
-            owned_enabled=false;assert(definitions:GetOwnedSkill(removed_skill).id==removed_skill)
-        ''')
-
-    def test_removed_equipment_preserves_owned_projection_and_rejects_mint(self):
-        removed = {}
-        def transform(rows):
-            row = next(row for row in rows['EquipmentCatalogData'] if row['slot'] == 'WEAPON' and row['level'] == '3')
-            removed.update(id=row['templateId'], alias=row['legacyAlias'])
-            rows['EquipmentCatalogData'].remove(row)
-            rows['EquipmentAliasData'] = [r for r in rows['EquipmentAliasData'] if r['templateId'] != removed['id']]
-            rows['EquipmentData'] = [r for r in rows['EquipmentData'] if r['equipmentId'] != removed['alias']]
-        host, _, _ = catalog_case(transform)
-        host.lua.globals().removed_item = removed['id']
-        host.lua.execute('''
-            local catalog=_EquipmentCatalogLogic
-            assert(catalog:Get(removed_item)==nil and catalog:GetOwned(removed_item).id==removed_item)
-            local item={kind='EQUIPMENT',itemInstanceId='owned-1',templateId=removed_item,
-                equipmentLevel=3,powerScore=42,locked=true,accountBound=true,bonuses={attack=77},future='preserved'}
-            local projected=catalog:ProjectCurrentItem(item)
-            assert(projected.bonuses.attack==77 and projected.future=='preserved' and projected.locked)
-            assert(item.templateId==removed_item and item.bonuses.attack==77)
-            assert(catalog:BuildInventoryItem('new-1',removed_item,false)==nil)
-        ''')
-
-    def test_removed_unique_family_retains_recorded_stages_without_reroll(self):
-        removed = {}
-        def transform(rows):
-            removed['family'] = rows['UniqueSkillEvolutionData'][0]['familyId']
-            rows['UniqueSkillEvolutionData'] = [r for r in rows['UniqueSkillEvolutionData'] if r['familyId'] != removed['family']]
-        host, _, _ = catalog_case(transform)
-        host.lua.globals().removed_family = 'unique_v2_' + removed['family']
-        host.lua.execute('''
-            local catalog=_UniqueSkillEvolutionCatalogLogic
-            assert(catalog:Get(removed_family,1)==nil)
-            local character={promotion=4,uniqueSkillLevel=5,uniqueSkillsByStage={}}
-            for stage=1,5 do
-                local rule=catalog:GetOwned(removed_family,stage);assert(rule and rule.stage==stage)
-                character.uniqueSkillsByStage['stage'..stage]=rule.stageSkillId
-            end
-            character.uniqueSkillId=character.uniqueSkillsByStage.stage1
-            character.equippedUniqueSkillId=character.uniqueSkillsByStage.stage5
-            local before=_HttpService:JSONEncode(character)
-            assert(catalog:ValidateOwnership(character)=='OK')
-            assert(not catalog:NormalizeSelection(character))
-            assert(_HttpService:JSONEncode(character)==before and catalog:GetEquipped(character).stage==5)
-            for _,id in ipairs(catalog:GetGenerationIdsForStage(1))do assert(id~=character.uniqueSkillId)end
-        ''')
-
-
-if __name__ == '__main__':
-    unittest.main()
+if __name__ == '__main__': unittest.main()

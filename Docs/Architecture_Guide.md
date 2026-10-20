@@ -2311,12 +2311,12 @@ develop에서 남긴 검증 기록(병합 작업에서 Maker 재실행하지 않
 
 미확정 계정 쓰기는 최초 문자열·실제 이전 값/부재 증거·참여 영역·요청 ID를 메모리에 동결한다. 전경의 반복 확인 대기를 제거하고 10→30→60→300초 간격으로 한 번씩 확인한다. timeout/exception 후의 이전 값 조회만으로 미저장을 확정하거나 쓰기를 취소하지 않는다. 개인 저장 확정은 `PersistenceWriteConfirmedEvent`, 그 뒤 공유 시장/연맹 정산 확정은 `PersistenceBusinessConfirmedEvent`로 구분한다. 연맹 공유 CAS 오류는 이미 확정한 기부 차감의 환불 근거가 아니며, 기존 DEBITED/GRANTED 영수증과 공유 지문으로 재진입한다. 새 계정·이관 bootstrap도 최초 payload를 다시 계산하지 않고 동일한 원문으로 자동 확인한 뒤 재로드한다. 현 단계는 호스트 검증이며 전체 배포 게이트·Maker 검증 완료를 뜻하지 않는다.
 
-2026-10-20의 핵심7영역·요청 예외·업무별 roll-forward·클라이언트 대기 복구는 **격리 브랜치 구현과 호스트 검증 중**이다. 요청 직전 메모리와 저장 완료 원문은 구분한다. 저장 전 예외를 처리할 때 앞선 dirty 진행까지 과거 저장본으로 되돌리지 않으며, native 저장·공유 부작용 이후에는 업무 영수증과 참여 물리 키를 확인한다. 정상 추가DB0·2초 최초 화면 반응·구버전 왕복·21개 플래그 교차 및 단일 배포 조건은 [런북](Operations/Release_Runbook.md)의 전체 게이트로 관리한다. 호스트 통과를 Maker·게시 환경 완료로 확대하지 않는다.
+2026-10-20의 핵심7영역·요청 예외·업무별 roll-forward·클라이언트 대기 복구는 **격리 브랜치 구현과 호스트 검증 중**이다. 요청 직전 메모리와 저장 완료 원문은 구분한다. 저장 전 예외를 처리할 때 앞선 dirty 진행까지 과거 저장본으로 되돌리지 않으며, native 저장·공유 부작용 이후에는 업무 영수증과 참여 물리 키를 확인한다. 정상 추가DB0·2초 최초 화면 반응·구버전 왕복·19개 플래그 교차 및 단일 배포 조건은 [런북](Operations/Release_Runbook.md)의 전체 게이트로 관리한다. 호스트 통과를 Maker·게시 환경 완료로 확대하지 않는다.
 
-### 출시 보유 정의와 현재 획득 규칙의 분리 (2026-10-20)
+### 저장 해석 사전과 현재 콘텐츠 정의의 경계 (2026-10-20)
 
-`ReleasedOwnedCatalogLogic`은 실제 a23a64a6 catalog parser에서 추출한 `ReleasedOwnedDefinitionData` 466행을 native CSV에서 읽고 지문을 검증한다. `GetOwned`/`GetOwnedSkill`/`GetOwnedUniqueSkill`은 현재 정의를 우선하고, 삭제된 exact released ID·고정 alias만 보충한다. 전투·장착·표시와 저장 검증의 보유분 읽기에 사용하며 신규 획득 pool·아이템 생성은 current API를 유지한다. 알 수 없는 ID는 추정하지 않는다. 읽기 ceiling은 a23에 존재한 값만 보존하고, UoW의 dirty/defer 전 및 최종 저장 수집 경계의 `ReleasedOwnedWritePolicyLogic`이 current 초과 값의 증가·새 보유를 거절한다. 현재 ceiling보다 높은 기존 숙련도는 정상 경험치 정산으로 내려가지 않으며 추가 성장은 멈춘다.
+사용자 범위 축소에 따라 `ReleasedOwnedCatalogLogic`과 상세 정의 466행은 후보에서 제거했다. `GetOwned`/`GetOwnedSkill`/`GetOwnedUniqueSkill`은 현재 카탈로그와 현재 명시된 alias만 사용한다. 과거 전투 효과·성장 한도·가격·드롭 정의를 런타임 fallback으로 보충하지 않는다. 저장 압축 키의 의미를 유지하는 `PersistenceCodecAliasCatalogLogic`의 동결 7사전과 기존 ID·별칭 해석은 유지하며, 행 추가·삭제·재정렬이 기존 저장값을 다른 필드로 해석하게 만들지 않는다.
 
-필수 호환 reader는 플래그 OFF에서도 유지한다. `RESILIENCE_OWNED_CATALOG_RECOVERY_ENABLED=false`는 `ReleasedOwnedReadRecoveryLogic`의 새 세션 재해석만 중지한다. ON에서는 저장 완료 원문과 payload·격리 revision·generation을 다시 대조하여 Characters/Squads의 순수 검증이 통과한 범위만 메모리 교체한다. UNKNOWN/쓰기/요청/로딩/종료/관련 dirty 상태는 해제를 막고, Hydrate 예외는 기존 메모리로 복구한다. 다른 dirty와 격리는 유지한다. 정상·복구 모두 새 DB IO와 계정 저장 필드가 없다. 항목별 안전 read view가 존재하더라도 lossless 부분 writer가 입증되지 않은 손상 경제 영역은 계속 쓰기를 막는다.
+현재 정의가 없는 보유 스킬·장비, 현재 한도를 넘는 숙련도·잠재력·편성은 값을 삭제하거나 낮추지 않고 해당 영역을 unavailable로 보존한다. 캐릭터 preflight와 장비 참조 검사는 정규화 전에 실패하며, 장비의 저장된 효과를 현재 정의 대신 실행하지 않는다. 정상 current ID의 읽기·변경·저장은 유지한다. UoW/저장 수집의 `ReleasedOwnedWritePolicyLogic`은 과거 정의를 읽지 않는 current 증가 제한 정책으로 남는다. 전용 owned 재해석 플래그·복구 로직·주기 확인 포트는 제거했으며, 원래 P6의 새 규칙 shadow 관측과는 별개다. 추가 계정 DB IO·저장 필드는 없다. 실제 a23 호스트 왕복과 동결 코덱 검증을 Maker 전체 실행으로 확대하지 않는다.
 
 P3 항목 단위 부분 저장은 2026-10-20 사용자 결정으로 이번 배포에서 제외하고 차기 업데이트로 분리했다. 이번 후보는 손상 영역의 전체 원문을 그대로 유지하며 해당 물리 키와 의존 업무의 쓰기를 차단한다. `PersistenceIsolatedReadViewLogic`의 표시용 안전 조회는 유지하지만, 그 조회 사본을 변경·저장에 사용하지 않는다. 정상 영역의 독립 저장과 기존 UoW/미확정 저장 복구는 유지한다. 부분 writer의 전용 제품 연결·파일·시험은 후보에서 제거했으며, 관련 과거 호스트 결과를 이번 배포의 검증 통과 수에 합산하지 않는다.

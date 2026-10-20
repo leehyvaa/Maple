@@ -96,7 +96,7 @@ class EquipmentRateProjectionRegression(unittest.TestCase):
         self.assertEqual(snapshot["equipmentBonuses"]["healingDoneBp"], 500)
         unit = self.unit(snapshot)
         unit.hp, unit.maxHp = 1, 1000
-        self.host.call("MonsterSkillV2CombatLogic", "Heal",
+        self.host.call("CombatSkillPrimitiveLogic", "Heal",
                        {"source": unit, "units": [unit], "cues": [], "tick": 1}, unit, 100)
         self.assertEqual(unit.hp - 1, 105)
 

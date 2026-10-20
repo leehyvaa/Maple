@@ -377,44 +377,27 @@ script SkillDefinitionCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetOwnedSkill(string skillId)
-		-- Retained definitions serve existing slots, frozen cargo and held items only; acquisition uses GetSkill.
-		if not self:EnsureLoaded() then return nil end
-		local canonical=_ReleasedOwnedCatalogLogic:Canonical("SLOT",skillId or "")
-		local lookup=canonical~="" and canonical or skillId
-		local current=self:GetSkill(lookup)
-		if current~=nil then return current end
-		return _ReleasedOwnedCatalogLogic:Get("SLOT",skillId or "")
+		-- Existing slots read current definitions only; saved unknown IDs are never assigned invented effects.
+		return self:GetSkill(skillId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string CanonicalOwnedSkillId(string skillId)
-		-- Resolve exact released aliases without changing a persisted ID or the current acquisition pools.
-		if not self:EnsureLoaded() then return "" end
-		local released=_ReleasedOwnedCatalogLogic:Canonical("SLOT",skillId or "")
-		if released~="" then return released end
-		local current=self:CanonicalSkillId(skillId)
-		if current~="" then return current end
-		return _ReleasedOwnedCatalogLogic:Canonical("SLOT",skillId or "")
+		-- Resolve only the current explicit compatibility mapping, without changing stored bytes.
+		return self:CanonicalSkillId(skillId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetOwnedUniqueSkill(string skillId)
-		-- Existing inherited/source unique skills keep their released identity when a current definition is removed.
-		if not self:EnsureLoaded() then return nil end
-		local canonical=_ReleasedOwnedCatalogLogic:Canonical("UNIQUE",skillId or "")
-		local current=self:GetUniqueSkill(canonical~="" and canonical or skillId)
+		-- A current stage definition may represent an existing unique skill; no historical effect fallback exists.
+		local current=self:GetUniqueSkill(skillId)
 		if current~=nil then return current end
-		local evolution=_UniqueSkillEvolutionCatalogLogic:GetOwned(skillId,1)
-		if evolution~=nil then return evolution end
-		return _ReleasedOwnedCatalogLogic:Get("UNIQUE",skillId or "")
+		return _UniqueSkillEvolutionCatalogLogic:GetOwned(skillId,1)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string CanonicalOwnedUniqueSkillId(string skillId)
-		-- Canonical lookup is read-only and never grants missing stage ownership.
-		if not self:EnsureLoaded() then return "" end
-		local released=_ReleasedOwnedCatalogLogic:Canonical("UNIQUE",skillId or "")
-		if released~="" then return released end
+		-- Current aliases may resolve identity; unavailable IDs remain empty for fail-closed admission.
 		local current=self:CanonicalUniqueSkillId(skillId)
 		if current~="" then return current end
 		local unique=self:GetOwnedUniqueSkill(skillId)

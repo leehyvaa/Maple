@@ -90,7 +90,6 @@ script PersistenceCompositionLogic extends Logic
 		-- One-way wiring keeps account state, shared business continuation, and client RPC ownership distinct.
 		_PersistenceResiliencePortLogic:RegisterResilienceRecoveryPort({
 			ownedWrite=function(key,previous,nextRaw)return _ReleasedOwnedWritePolicyLogic:ValidateRawChange(key,previous,nextRaw)end,
-			ownedRead=function(owner)return _ReleasedOwnedReadRecoveryLogic:TryRecover(owner)end,
 			runtime=function(owner,metadata)
 				if metadata.family=="AUTO_TAKEOVER" then return _EphemeralTakeoverRecoveryLogic:Finalize(owner,metadata) end
 				return {ok=false,code="RUNTIME_CONTINUATION_UNKNOWN"}

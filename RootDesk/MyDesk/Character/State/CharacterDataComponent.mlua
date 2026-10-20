@@ -59,7 +59,7 @@ script CharacterDataComponent extends Component
 			or not self:IsNonNegativeInteger(character.overflowExp)
 			or not self:IsNonNegativeInteger(character.promotion)
 			or type(character.potential) ~= "number" or character.potential < 0
-			or character.potential > _ReleasedOwnedCatalogLogic:ReadLimit("promotionPotentialCap",lifecycleRule.promotionPotentialCap)
+			or character.potential > lifecycleRule.promotionPotentialCap
 			or type(character.stats) ~= "table" or type(character.skillSlots) ~= "table"
 			or type(character.uniqueSkillId) ~= "string" or character.uniqueSkillId == ""
 			or not self:IsNonNegativeInteger(character.uniqueSkillLevel) or character.uniqueSkillLevel < 1
@@ -189,7 +189,13 @@ script CharacterDataComponent extends Component
 			changed = true
 		end
 		data.characters = data.characters or {}
+		local lifecycleRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
+		if lifecycleRule == nil then return { ok = false, code = "CATALOG_NOT_READY", changed = false } end
 		for _, character in ipairs(data.characters) do
+			-- Preserve unsupported earned progress before any migration can publish a changed draft.
+			if type(character.potential) == "number" and character.potential > lifecycleRule.promotionPotentialCap then
+				return { ok = false, code = "CHAR_POTENTIAL_UNAVAILABLE", changed = false }
+			end
 			if not _CharacterDomainLogic:IsSupportedLevelVersion(character) then
 				return { ok = false, code = "CHAR_LEVEL_VERSION_UNSUPPORTED", changed = false }
 			end

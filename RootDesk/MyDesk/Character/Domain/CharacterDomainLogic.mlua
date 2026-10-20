@@ -68,8 +68,8 @@ script CharacterDomainLogic extends Logic
 			return { ok = false, code = "CATALOG_NOT_READY" }
 		end
 		-- Reject an unavailable old ceiling before any normalizer could lower persisted economic progress.
-		local uniqueLimit=_ReleasedOwnedCatalogLogic:ReadLimit("uniqueLevels",_SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL"))
-		local masteryLimit=_ReleasedOwnedCatalogLogic:ReadLimit("masteryLevels",_SkillGrowthRuleCatalogLogic:GetMasteryMaxLevel())
+		local uniqueLimit=_SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL")
+		local masteryLimit=_SkillGrowthRuleCatalogLogic:GetMasteryMaxLevel()
 		if type(character.uniqueSkillLevel)=="number" and character.uniqueSkillLevel>uniqueLimit then
 			return {ok=false,code="CHAR_RETAINED_LEVEL_UNAVAILABLE"}
 		end
@@ -214,7 +214,7 @@ script CharacterDomainLogic extends Logic
 				.. " from=" .. previousUnique .. " to=" .. character.uniqueSkillId)
 		end
 		-- Normalize persisted levels against the authored power-score ceiling without changing skill identity.
-		local maximumUniqueLevel = _ReleasedOwnedCatalogLogic:ReadLimit("uniqueLevels",_SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL"))
+		local maximumUniqueLevel = _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL")
 		if maximumUniqueLevel > 0 then
 			local level = tonumber(character.uniqueSkillLevel) or 1
 			local normalized = math.max(1, math.min(maximumUniqueLevel, math.floor(level)))
@@ -285,7 +285,7 @@ script CharacterDomainLogic extends Logic
 		-- skill-replacement paths rewrite that record wholesale, which is exactly what makes a swap
 		-- drop mastery; the skillId comparison re-seeds legacy records authored before this field.
 		local changed = false
-		local maximum = math.max(1, _ReleasedOwnedCatalogLogic:ReadLimit("masteryLevels",_SkillGrowthRuleCatalogLogic:GetMasteryMaxLevel()))
+		local maximum = math.max(1, _SkillGrowthRuleCatalogLogic:GetMasteryMaxLevel())
 		for index = 1, 5 do
 			local slot = "slot" .. tostring(index)
 			local skillId = character.skillSlots[slot] or ""

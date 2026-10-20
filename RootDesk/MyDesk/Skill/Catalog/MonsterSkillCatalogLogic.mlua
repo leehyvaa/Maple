@@ -260,13 +260,8 @@ script MonsterSkillCatalogLogic extends Logic
 	end
 
 	method table GetOwned(string id)
-		-- Missing current monster skills may only use an exact released definition for existing ownership.
-		if not self:EnsureLoaded() then return nil end
-		local current=self:Get(id)
-		if current~=nil then return current end
-		if string.sub(id or "",1,14)~="skill_monster_" then return nil end
-		local retained=_ReleasedOwnedCatalogLogic:Get("SLOT",id)
-		return type(retained)=="table" and retained.monsterId~=nil and retained or nil
+		-- Current definitions and their current legacy aliases are the only executable skill authority.
+		return self:Get(id)
 	end
 
 	method table GetIds()
