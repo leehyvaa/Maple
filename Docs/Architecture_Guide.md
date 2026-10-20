@@ -345,6 +345,8 @@ UIScreenDismissLogic은 크기별 종료 입력을 소유한다. L 좌상단 뒤
 
 `DungeonDialogUILogic`의 Start/Next/Choice는 동일 방문의 요청 ID로 응답을 대조하고 공통 2초 deadline에 대화 overlay를 닫는다. 현재 `DialogFlowLogic.AdvanceForUser`는 transient 노드만 바꾸며 선택지 보상을 지급하지 않는다. 따라서 자동 재전송이나 계정 재조회 없이 대화 방문을 종료하며, Cancel 전송 예외도 로컬 복귀를 막지 않는다. 서버의 기존 INTRO 표시 기록은 저장 복구 경계에 남고 임의로 되돌리지 않는다. 운영자 INTRO 재생의 feature flag 미확인도 2초 뒤 안내 대기를 해제하여 튜토리얼을 계속 진행한다. 새 방문·종료 뒤 이전 callback은 현재 대화를 닫지 못한다.
 
+`ManualRuntimeRecoveryLogic`은 deferred `MANUAL_DISPATCH`가 이미 확정한 원 runtime의 활성화만 담당한다. 정상 publish에는 새 DB 호출과 복구 기록이 없다. publish false/예외에는 원 header 문자열·draft/token·인증된 요청 ID를 RAM에 보존하고 기존 business continuation 스케줄러로 재개한다. 이미 공개된 같은 runtime의 진행은 되돌리지 않는다. 리그 입장은 원 pendingMatch의 started 표시까지 끝낸 뒤 `MANUAL_RUNTIME` 완료를 전달한다. 완료 metadata는 원 subscriber와 이후 read-only 확인에서 읽을 수 있고 다른 진행 중 요청의 staged 결과를 덮지 않는다. header/token/owner 불일치는 자동 재생성을 중단하고 범위를 제한한다. 추가 계정 저장/차감/ID/영수증 형식은 없으며 ROLLFORWARD·RECHECK OFF는 보존한 후처리의 실행만 멈춘다.
+
 ### 리그 충전의 저장 경계
 
 `LeagueApplicationLogic:RechargeTicket`은 기존 `PersistenceUnitOfWorkLogic`에 `League`와 `Resources`를 함께 참여시킵니다. 진행권 증가·일일 충전 횟수·재화 차감·기존 지급 영수증을 한 번에 저장하고, 실패 시 두 aggregate의 payload/cache를 함께 복원합니다. 같은 충전 action의 영수증 검사는 한도 판정보다 먼저 수행하므로 재요청이 무료 추가 지급이나 거짓 한도 오류를 만들지 않습니다. `PlayerLeagueComponent:PushSeasonHistory`의 최근 기록 보존은 저장 key의 문자열 순서가 아니라 시즌 번호의 숫자 순서를 사용합니다.

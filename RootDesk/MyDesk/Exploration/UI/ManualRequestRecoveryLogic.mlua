@@ -222,6 +222,25 @@ script ManualRequestRecoveryLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnBusinessConfirmed(PersistenceBusinessConfirmedEvent event)
+		-- Deferred manual dispatch is complete only after its original runtime has been published.
+		self:ConfirmRuntime(event.RequestId,event.RequestOperation,event.StorageOperation,event.Family)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfirmRuntime(string requestId, string operation, string storageOperation, string family)
+		-- Full runtime completion authorizes one fresh run view, not a second dispatch.
+		local c=self.Context
+		local intent=c~=nil and self:State(c).intent or nil
+		if intent==nil or intent.operation~="StartRun" or intent.id~=requestId
+			or operation~="RequestStartRun" or storageOperation~="MANUAL_DISPATCH_RUNTIME" or family~="MANUAL_RUNTIME" then return end
+		intent.confirmed=true;intent.rejected=nil
+		_UIRequestWaitLogic:CancelRead(intent)
+		self:Schedule(c,intent)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Client teardown has no persistence, run-abandon, or session ownership side effects.
 		if self.Context~=nil then self:Leave(self.Context,true) end

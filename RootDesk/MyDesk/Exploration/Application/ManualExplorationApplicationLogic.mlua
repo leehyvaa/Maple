@@ -162,11 +162,9 @@ script ManualExplorationApplicationLogic extends Logic
 				result.replay = nil
 					publicSnapshot = nil
 					log_error("DE-PH1 MANUAL_DISPATCH_SAVE_FAILED")
-				elseif ephemeral ~= nil and not runState:PublishEphemeralRuntime(ephemeral.runId, ephemeral.token) then
-					log_error("DE-EPHEMERAL MANUAL_RUNTIME_PUBLISH_FAILED run=" .. tostring(ephemeral.runId))
-					owner:GetComponent("script.PlayerDBManagerComponent"):BlockUnsafeSaves("EPHEMERAL_RUNTIME_PUBLISH_FAILED")
-					result.ok = false
-					result.code = "RUNTIME_PUBLISH_FAILED"
+				elseif ephemeral ~= nil then
+					local published=_ManualRuntimeRecoveryLogic:Publish(owner,ephemeral,requestContext,clientActionId,publicSnapshot)
+					if not published.ok then result.ok=false;result.code=published.code end
 				end
 			end
 		if result.ok and publicSnapshot ~= nil then

@@ -1,0 +1,101 @@
+@Logic
+script ManualRuntimeRecoveryLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Publish(Entity owner, table prepared, string requestContext, string actionId, table publicSnapshot)
+		-- A deferred dispatch has already committed in RAM; only its prepared runtime may be published again.
+		local runState=owner:GetComponent("script.PlayerRunStateComponent")
+		local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		local state=runState~=nil and runState:EnsureEphemeralRuntimeState() or nil
+		local draft=state~=nil and state.ephemeralDrafts[prepared.runId] or nil
+		if draft==nil or draft.token~=prepared.token or save==nil then
+			return self:Blocked(owner,"MANUAL_RUNTIME_DRAFT_MISSING")
+		end
+		local existing=runState._T.manualRuntimeRecovery
+		if existing~=nil and not existing.done then return {ok=false,code="PERSISTENCE_RECOVERING"} end
+		local ran,published=pcall(function()return runState:PublishEphemeralRuntime(prepared.runId,prepared.token)end)
+		if ran and published==true then return {ok=true,code="OK"} end
+		local identity=_PersistenceResiliencePortLogic:ReadRequestIdentity(owner)
+		local record={owner=owner,runId=prepared.runId,token=prepared.token,draft=draft,headerJson=prepared.headerJson,
+			actionId=actionId,league=requestContext=="LEAGUE",requestId=identity.requestId or "",requestOperation=identity.requestOperation or "",
+			publicSnapshot=_MasterDataValueLogic:CopyValue(publicSnapshot)}
+		runState._T.manualRuntimeRecovery=record
+		local reason=record.league and "LEAGUE_DISPATCH_RUNTIME" or "MANUAL_DISPATCH_RUNTIME"
+		save:QueueBusinessContinuation({kind="RUNTIME",committed=true,reason=reason,requestId=record.requestId,
+			requestOperation=record.requestOperation,incidentId=_UtilLogic:NewGuid()})
+		pcall(function()_ResilienceReportLogic:Record(owner,{eventType="REQUEST_EXCEPTION",ruleId="PERSIST.MANUAL_RUNTIME.PUBLISH",
+			code="RUNTIME_PUBLISH_PENDING",requestKind="USER_MUTATION",requestOperation=record.requestOperation,
+			action="RAM_CONTINUATION",userVisible="FEATURE_UNAVAILABLE"})end)
+		return {ok=false,code="PERSISTENCE_RECOVERING"}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Finalize(Entity owner)
+		-- No dispatch, energy charge, UoW or account write is replayed by this continuation.
+		if not isvalid(owner) then return {ok=false,code="MANUAL_RUNTIME_OWNER_LEFT"} end
+		local runState=owner:GetComponent("script.PlayerRunStateComponent")
+		local manager=owner:GetComponent("script.PlayerDBManagerComponent")
+		local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		local record=runState~=nil and runState._T.manualRuntimeRecovery or nil
+		if manager==nil or save==nil or save.Closing or not manager.RequestReady or manager.IsLoading then
+			return {ok=false,code="MANUAL_RUNTIME_OWNER_UNAVAILABLE"}
+		end
+		if record==nil or record.owner~=owner then return self:Blocked(owner,"MANUAL_RUNTIME_CAPABILITY_MISSING") end
+		if record.done then return {ok=true,duplicate=true} end
+		local state=runState:EnsureEphemeralRuntimeState()
+		local published=state.ephemeralRuns[record.runId]
+		if published~=nil and (published~=record.draft or published.token~=record.token) then
+			return self:Blocked(owner,"MANUAL_RUNTIME_REPLACED")
+		end
+		if published==nil then
+			if runState.PayloadJson~=record.headerJson then return self:Blocked(owner,"MANUAL_RUNTIME_HEADER_CHANGED") end
+			local draft=state.ephemeralDrafts[record.runId]
+			if draft~=record.draft or draft.token~=record.token then return self:Blocked(owner,"MANUAL_RUNTIME_DRAFT_CHANGED") end
+			if not runState:PublishEphemeralRuntime(record.runId,record.token) then
+				return {ok=false,code="MANUAL_RUNTIME_PUBLISH_PENDING"}
+			end
+		end
+		-- An exception between the two reference moves in Publish can leave the same draft in both maps.
+		if state.ephemeralDrafts[record.runId]==record.draft then
+			runState:DiscardEphemeralRuntimeDraft(record.runId,record.token)
+		end
+		local current=runState:GetData()
+		if current==nil or current.run==nil or current.run.runId~=record.runId then
+			return self:Blocked(owner,"MANUAL_RUNTIME_HEADER_REPLACED")
+		end
+		if record.league then
+			local league=owner:GetComponent("script.PlayerLeagueComponent")
+			local data=league~=nil and league:GetData() or nil
+			local entry=data~=nil and data.pendingMatch or nil
+			if record.requestOperation~="RequestStartLeagueMatch" or record.actionId~=record.requestId .. "-run"
+				or entry==nil or entry.clientActionId~=record.requestId or entry.squadId~=current.run.squadId then
+				return self:Blocked(owner,"MANUAL_RUNTIME_LEAGUE_ENTRY_CHANGED")
+			end
+			if entry.started~=true then
+				local updated=_MasterDataValueLogic:CopyValue(data)
+				updated.pendingMatch.started=true;league:Store(updated)
+				local after=league:GetData()
+				if after==nil or after.pendingMatch==nil or after.pendingMatch.clientActionId~=record.requestId
+					or after.pendingMatch.started~=true then return self:Blocked(owner,"MANUAL_RUNTIME_LEAGUE_STORE_FAILED") end
+			end
+		end
+		-- This optional shared presentation publication is attempted once, as on the normal dispatch path.
+		if record.publicSnapshot~=nil and not record.publicationAttempted then
+			record.publicationAttempted=true
+			pcall(function()_SharedEndgameStorageLogic:PublishSnapshot(record.publicSnapshot)end)
+		end
+		record.done=true;record.version=current.version or 0;record.draft=nil;record.publicSnapshot=nil
+		pcall(function()_ResilienceReportLogic:Record(owner,{eventType="REPAIRED",ruleId="PERSIST.MANUAL_RUNTIME.PUBLISH",
+			code="MANUAL_RUNTIME_PUBLISHED",requestKind="BACKGROUND_RECOVERY",requestOperation=record.requestOperation,
+			action="RAM_CONTINUATION",userVisible="NONE"})end)
+		return {ok=true,duplicate=false}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Blocked(Entity owner, string code)
+		-- A replaced runtime/header is deterministic: preserve it and stop this continuation without guessing.
+		pcall(function()_ResilienceReportLogic:Record(owner,{eventType="DOMAIN_ISOLATED",ruleId="PERSIST.MANUAL_RUNTIME.SOURCE",
+			code=code,domain="ActiveRun",action="RUNTIME_READ_ONLY",userVisible="FEATURE_UNAVAILABLE"})end)
+		return {ok=false,code=code,requiresRepair=true}
+	end
+end

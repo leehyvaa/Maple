@@ -333,9 +333,15 @@ script PersistenceRecoverySupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void QueueBusinessContinuation(table context, table write)
 		-- Shared effects resume from the proven account outbox/receipts; normal successful writes add no work.
-		if write == nil or write.confirmed == nil or write.confirmed.ok ~= true then return end
+		if write==nil then return end
+		local runtime=write.kind=="RUNTIME" and write.committed==true
+			and (write.reason=="MANUAL_DISPATCH_RUNTIME" or write.reason=="LEAGUE_DISPATCH_RUNTIME")
+		if not runtime and (write.confirmed==nil or write.confirmed.ok~=true) then return end
 		local family, keys = nil, nil
-		if string.sub(write.reason or "", 1, 11) == "MARKET_BID_" then family, keys = "MARKET_BIDS", { "Resources" }
+		if runtime then
+			family,keys="MANUAL_RUNTIME",{"ActiveRun"}
+			if write.reason=="LEAGUE_DISPATCH_RUNTIME" then table.insert(keys,"League") end
+		elseif string.sub(write.reason or "", 1, 11) == "MARKET_BID_" then family, keys = "MARKET_BIDS", { "Resources" }
 		elseif string.sub(write.reason or "", 1, 14) == "MARKET_RELEASE" then family, keys = "MARKET_RELEASES", { "PendingJobs" }
 		elseif write.reason == "MARKET_ENTITLEMENTS" or write.reason == "MARKET_REFUND_ACK" then
 			family, keys = "MARKET_ENTITLEMENTS", { "Resources", "Characters" }
@@ -385,7 +391,7 @@ script PersistenceRecoverySupportLogic extends Logic
 			log("[VRF] PERSIST_SHARED_CONTINUATION_DONE family=" .. family)
 		else
 			local code = ran and type(result) == "table" and result.code or "CONTINUATION_EXCEPTION"
-			if code == "OPERATION_FINGERPRINT_CONFLICT" or code == "MARKET_STORAGE_CAPACITY"
+			if (type(result)=="table" and result.requiresRepair==true) or code == "OPERATION_FINGERPRINT_CONFLICT" or code == "MARKET_STORAGE_CAPACITY"
 				or code == "MARKET_CATALOG_INVALID" or code == "MARKET_STORAGE_INVALID"
 				or code=="ALLIANCE_SCHEMA_UNSUPPORTED" or code=="ALLIANCE_PAYLOAD_INVALID" then pending.requiresRepair = true end
 			pcall(function() _ResilienceReportLogic:Record(context.owner, { eventType = "WRITE_UNCERTAIN",

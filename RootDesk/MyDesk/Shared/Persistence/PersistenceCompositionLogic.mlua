@@ -142,6 +142,7 @@ script PersistenceCompositionLogic extends Logic
 			end,
 			notify=function(owner,kind,detail)self:SendRecoveryNotification(owner,kind,detail)end,
 			business=function(owner,family)
+				if family=="MANUAL_RUNTIME" then return _ManualRuntimeRecoveryLogic:Finalize(owner) end
 				if family=="ALLIANCE_FINANCIAL" then return _EndgameApplicationSupportLogic:ReconcileConfirmedAccountWrite(owner) end
 				if family=="MARKET_BIDS" or family=="MARKET_RELEASES" or family=="MARKET_ENTITLEMENTS" then
 					return _TransferMarketApplicationLogic:ReconcileConfirmedAccountWrite(owner,family)
@@ -330,7 +331,10 @@ script PersistenceCompositionLogic extends Logic
 		local bridge=owner:GetComponent("script.GameRequestBridgeComponent")
 		if bridge==nil or (detail.requestId or "")=="" then return end
 		if kind=="WRITE" then bridge:ReceiveWriteReconciliation(detail.requestId,detail.requestOperation or "",detail.reason or "",userId)
-		elseif kind=="BUSINESS" then bridge:ReceiveBusinessReconciliation(detail.requestId,detail.requestOperation or "",detail.reason or "",detail.family,userId) end
+		elseif kind=="BUSINESS" then
+			if detail.family=="MANUAL_RUNTIME" then bridge:PublishRecoveredRuntimeResult(detail.requestId,detail.requestOperation or "") end
+			bridge:ReceiveBusinessReconciliation(detail.requestId,detail.requestOperation or "",detail.reason or "",detail.family,userId)
+		end
 	end
 
 end

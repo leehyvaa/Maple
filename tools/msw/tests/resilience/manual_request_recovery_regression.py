@@ -95,4 +95,10 @@ class ManualRequestRecoveryTests(unittest.TestCase):
     def test_session_end_retires_automatic_work(self):
         self.check("track('ManualCommand','one');tick(10);recovery:OnEndPlay();tick(20);assert(#proofReads==0 and #detailReads==0 and recovery.Context==nil)")
 
+    def test_completed_runtime_replaces_queued_metadata_with_one_fresh_view(self):
+        self.check("track('StartRun','one');tick(10);recovery:ConfirmRuntime('one','RequestStartRun','MANUAL_DISPATCH_RUNTIME','MANUAL_RUNTIME');tick(2);assert(#detailReads==1 and #proofReads==0 and temp.manualRequestRecovery.intent.confirmed and temp.manualRequestRecovery.intent.waitReads==1)")
+
+    def test_unrelated_runtime_or_closed_visit_never_takes_over_screen(self):
+        self.check("track('StartRun','one');tick(10);recovery:ConfirmRuntime('other','RequestStartRun','MANUAL_DISPATCH_RUNTIME','MANUAL_RUNTIME');recovery:ConfirmRuntime('one','RequestStartLeagueMatch','LEAGUE_DISPATCH_RUNTIME','MANUAL_RUNTIME');recovery:ConfirmRuntime('one','RequestStartRun','OTHER','MANUAL_RUNTIME');assert(not temp.manualRequestRecovery.intent.confirmed);recovery:Leave(c,false);active=false;recovery:ConfirmRuntime('one','RequestStartRun','MANUAL_DISPATCH_RUNTIME','MANUAL_RUNTIME');tick(10);assert(#detailReads==0 and #commands==0)")
+
 if __name__=='__main__':unittest.main()

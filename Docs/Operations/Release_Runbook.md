@@ -438,6 +438,8 @@ P3 Characters 부분 저장 리허설은 고유 ID가 있는 독립 손상 대�
 
 ### 리허설 기록 — 새 확장 전체 NOT_RUN
 
+수동 출정 G8 리허설은 이미 deferred commit된 `PublishEphemeralRuntime`의 false·활성화 직후 예외를 주입한다. 원 run/token·장비 예약·에너지 차감이 한 번만 유지되고, ROLLFORWARD/RECHECK OFF 동안 draft가 남으며 ON 뒤 동일 runtime이 계속되는지 확인한다. 리그는 원 입장의 started 후처리까지 확인한 뒤 UI22가 해당 요청 결과만 관측해야 한다. 원 header/token 교체 시 재생성이나 강퇴 대신 requiresRepair 및 경보가 남아야 한다. 서버13·클라이언트14의 호스트 결과와 실제 Maker 결과를 분리한다.
+
 통합 후 수동 정산(UI18/19)은 `SHOW_MANUAL_SETTLEMENT`의 실제 진입과 `ClaimResult` 응답 유실을 재현한다. 2초 내 `SETTLEMENT_CLAIM` 가림 해제·닫기 가능, 원 claim 전송 1회, 10초 이내 본부 복귀를 로그로 확인한다. 정상 응답은 기존 보상 목록/연출·리그 결산·성장 선택으로 이어져야 한다. 늦은 확정 후에는 원 ID의 metadata와 `RequestObserveManualClaim`만 허용하고 이미 닫힌 화면의 재개방·중복 지급이 없어야 한다. 관측 switch OFF와 dispatch 누락에서도 화면 복귀를 확인한다. 호스트 전용14·기존 보상연출17 및 route19의 검증을 Maker 결과로 대신 기재하지 않는다.
 
 | 플레이북 | 결과 | 경보 수신→switch→해소 시간 | 실제와 런북 차이·근거 |
