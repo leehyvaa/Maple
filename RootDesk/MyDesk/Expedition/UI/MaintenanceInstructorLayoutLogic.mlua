@@ -261,7 +261,8 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		end
 		binding.id=id
 		binding.index=index
-		card.ButtonComponent.Enable=maintenance.GetTemp().instructorRequest==nil
+		-- Browsing another owned instructor is safe while the original mutation remains protected.
+		card.ButtonComponent.Enable=true
 		card:GetChildByName("Band"):GetChildByName("Name").TextGUIRendererComponent.Text=policy:InstructorDisplayName(item,index)
 		card:GetChildByName("Band"):GetChildByName("Promotion").TextGUIRendererComponent.Text=policy:InstructorTendencyName(item.tendency)
 		card:GetChildByName("Level").TextGUIRendererComponent.Text=policy:InstructorGradeName(item.grade)
@@ -340,10 +341,20 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		local maintenance=self:GetContext("maintenance")
 		local pending=maintenance.GetTemp().instructorRequest
 		if pending==nil then return end
-		button.ButtonComponent.Enable=pending.operation==operation and pending.retryReady==true
-		if pending.operation==operation and pending.retryReady then
-			button.TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text("ui.skillchoice.retry_request")
+		button.ButtonComponent.Enable=false
+		if pending.operation==operation and pending.background then
+			button.TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text("ui.support.persistence_background")
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseRequestWait()
+		-- Hiding a waiting picker is presentation cleanup and does not claim the assignment succeeded.
+		local detail=self:GetContext("detail")
+		if detail==nil then return end
+		local picker=detail.Control("MemberChrome/InstructorPicker")
+		if isvalid(picker) then picker.Enable=false end
+		self:RefreshRequestPresentation(false)
 	end
 
 	@ExecSpace("ClientOnly")

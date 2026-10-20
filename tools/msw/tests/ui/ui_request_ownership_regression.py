@@ -72,6 +72,7 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
     def setUp(self):
         self.harness = create_harness()
         self.harness.load_class('UIRequestWaitLogic')
+        self.harness.load_class('MaintenanceInstructorRequestRecoveryLogic', {'GetPending'})
         self.lua = self.harness.lua
         # Keep the authored diagnostic wrapper's request-ID passthrough and
         # failure isolation; diagnostic capture itself is not this fixture's subject.
@@ -864,6 +865,7 @@ class MaintenanceLifecycleResponseOwnershipRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('UIRequestWaitLogic')
+        self.h.load_class('MaintenanceInstructorRequestRecoveryLogic')
         self.h.load_class('ExpeditionMaintenanceUILogic', {
             'TrackMaintenanceMutation', 'AcceptMaintenanceMutation', 'MaintenanceMutationContextStamp',
             'HandleChildSkillMutationResult'})
@@ -876,6 +878,7 @@ class MaintenanceLifecycleResponseOwnershipRegression(unittest.TestCase):
             'RequestAssignFirstInstructor'})
         self.lua = self.h.lua
         self.lua.execute('''
+            _MaintenanceInstructorRequestRecoveryLogic:OnEndPlay()
             maintenanceView=_ExpeditionMaintenanceUILogic
             local view=maintenanceView
             view.ScreenRoot={Enable=true};view.Bridge={};view._T={maintenanceRequestIds={}}
@@ -896,7 +899,7 @@ class MaintenanceLifecycleResponseOwnershipRegression(unittest.TestCase):
             _ExpeditionMaintenanceRosterPolicyLogic={FindInstructor=function(_,snapshot,id)return snapshot.lifecycle.instructors[id]end}
             _ExpeditionMaintenanceActionControllerLogic.TryAutoClaimPromotion=function()return false end
             _UtilLogic={NewGuid=function()return 'guid-'..tostring(#maintenanceCalls+1)end}
-            local context={StatusText=view.StatusText,
+            local context={StatusText=view.StatusText,ScreenRoot=view.ScreenRoot,
                 GetTemp=function()return view._T end,
                 SelectedInstructorAssignButton=view.SelectedInstructorAssignButton,
                 SelectedInstructorUnassignButton=view.SelectedInstructorUnassignButton,
@@ -919,7 +922,9 @@ class MaintenanceLifecycleResponseOwnershipRegression(unittest.TestCase):
                     PayloadJson={clientActionId=id,ok=ok,code=ok and 'OK' or 'FAIL',payloadJson={marker=id}}})
             end
             function assert_tracked(operation,id)
-                assert(view._T.maintenanceRequestIds[operation]==id,'lifecycle RPC left before request ownership was recorded')
+                local instructor=_MaintenanceInstructorRequestRecoveryLogic.Intent
+                assert(view._T.maintenanceRequestIds[operation]==id or (instructor~=nil and instructor.operation==operation
+                    and instructor.requestId==id and instructor.submitted),'lifecycle RPC left before request ownership was recorded')
                 table.insert(maintenanceCalls,{operation=operation,id=id})
             end
             _GameRequestBridgeFacilityLogic={

@@ -483,6 +483,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		c.TrackMutation = function(operation, requestId) view:TrackMaintenanceMutation(operation, requestId) end
 		c.AcceptMutation = function(operation, requestId) return view:AcceptMaintenanceMutation(operation, requestId) end
 		c.RefreshInstructorRequest = function(completed) _MaintenanceInstructorLayoutLogic:RefreshRequestPresentation(completed) end
+		c.ReleaseInstructorWait = function() _MaintenanceInstructorLayoutLogic:ReleaseRequestWait() end
 		c.RetryInstructorRequest = function() return _ExpeditionMaintenanceLifecycleSupportLogic:SupportRetryInstructorRequest("default") end
 		c.ConfirmInstructorTendency = function(tendency)
 			_ExpeditionMaintenanceLifecycleSupportLogic:SupportBeginInstructorRequest("default", "InstructorTendency", "", tendency)
@@ -708,7 +709,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		-- Delegates Open while this class preserves its public compatibility boundary.
 		-- A new visit cannot inherit confirmation state or request ownership from the prior route.
 		self._T.maintenanceRequestIds = {}
-		self._T.instructorRequest = nil
+		self._T.instructorRequest = _MaintenanceInstructorRequestRecoveryLogic:GetPending("default")
 		self.PendingReleaseVersion = 0
 		self.PendingCharacterAction = ""
 		self._T.releaseReceipt = nil
