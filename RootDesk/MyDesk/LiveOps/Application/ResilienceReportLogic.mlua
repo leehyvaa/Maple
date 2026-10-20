@@ -418,21 +418,27 @@ script ResilienceReportLogic extends Logic
 		if self._T.flushElapsed < 5 or self._T.busy or self._T.timer > 0 then return end
 		self._T.flushElapsed = 0
 		local generation = self._T.generation
-		self._T.timer = _TimerService:SetTimerOnce(function()
-			if self._T.generation ~= generation then return end
-			self._T.timer = 0
-			local ok = pcall(function() self:Flush() end)
-			if not ok then self._T.busy = false self._T.droppedEvents += 1 end
-		end, 0.01)
+		local reserved, timerId = pcall(function()
+			return _TimerService:SetTimerOnce(function()
+				if self._T.generation ~= generation then return end
+				self._T.timer = 0
+				local ok = pcall(function() self:Flush() end)
+				if not ok then self._T.busy = false self._T.droppedEvents += 1 end
+			end, 0.01)
+		end)
+		-- A failed reservation retains the bounded queue until the next ordinary flush tick.
+		self._T.timer = reserved and timerId or 0
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnEndPlay()
 		-- There is deliberately no leave flush, durable fallback, or account write for telemetry.
-		if (self._T.timer or 0) > 0 then _TimerService:ClearTimer(self._T.timer) end
+		local timerId = self._T.timer or 0
 		self._T.generation = (self._T.generation or 0) + 1
 		self._T.events, self._T.windows, self._T.counters, self._T.pending = nil, nil, nil, nil
 		self._T.shapes,self._T.shapeBytes=nil,0
 		self._T.timer, self._T.busy = 0, false
+		-- Invalidate callbacks before native cleanup; a cleanup exception cannot revive this producer.
+		if timerId > 0 then pcall(function() _TimerService:ClearTimer(timerId) end) end
 	end
 end

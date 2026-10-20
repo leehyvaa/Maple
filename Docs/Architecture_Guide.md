@@ -754,6 +754,8 @@ C1의 `ResilienceMakerFaultFixtureLogic`은 현행 `PersistenceRecoveryStepLogic
 
 2026-10-01 검증 이력과 당시 잔여 항목: 역할/직접·전체 소유자 전달 검사와 관련 호스트 회귀를 수행했다. 넓게 실행한 Stage3·저장 크레딧 통합 검사의 `GetTuning` 포트 누락, `SAVE_EXCEPTION`/`ATOMIC_COMMIT_UNCERTAIN` 불일치, 기존 저장 경로의 관측 누락은 수정 전 소스로도 대표 실패를 재현했으며 이 역할 정리의 통과 근거에 포함하지 않는다. 전체 릴리스 감사 통과를 주장하지 않는다. Maker는 빌드를 확인했지만 Play 응답 뒤 실행 컨텍스트 unavailable 또는 실행 긍정 로그 누락으로 서버 기능 검증은 아직 미완료다. 재개 조건은 server_main에서 신규 4개 소유자 등록·서버 포트 설치·호환 `AutoEnvelope` 호출·진단 한도 설치의 `DE-ROLE REVIEW_PASS` 로그를 확인하는 것이다.
 
+보고 채널 `ResilienceReportLogic`은 `OnUpdate`에서 HTTP를 호출하지 않고 5초 간격으로 일회 타이머만 예약한다. 예약 실패는 제한된 메모리 큐를 보존하고 다음 간격에 다시 시도한다. `OnEndPlay`는 타이머 취소보다 먼저 producer 세대를 폐기하므로 취소 예외 뒤 늦게 호출된 콜백도 전송할 수 없다. 이 정리는 계정 저장이나 퇴장 저장을 수행하지 않는다.
+
 ### 4.1 게이트가 쓰는 세 의존 그래프
 
 `audit_release.cjs`는 목적이 다른 세 그래프를 따로 만듭니다. 하나로 합치면 판정이 섞여 잘못된 수정을 유도합니다.

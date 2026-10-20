@@ -275,6 +275,92 @@ class ResilienceProducerTests(unittest.TestCase):
         self.assertIsNone(self.report._T.events)
         self.assertEqual(len(self.lua.globals().sent), 0)
 
+    def test_timer_cancel_exception_cannot_keep_a_departed_report_generation_alive(self):
+        self.warm()
+        self.report.Record(self.report, None, self.event())
+        self.report.OnUpdate(self.report, 5)
+        before = self.report._T.generation
+        self.lua.execute("_TimerService.ClearTimer=function()error('synthetic cancel failure')end")
+        self.report.OnEndPlay(self.report)
+        self.assertEqual(self.report._T.generation, before + 1)
+        self.lua.execute('scheduled()')
+        self.assertIsNone(self.report._T.events)
+        self.assertIsNone(self.report._T.pending)
+        self.assertFalse(self.report._T.busy)
+        self.assertEqual(self.report._T.timer, 0)
+        self.assertEqual(len(self.lua.globals().sent), 0)
+
+    def test_timer_reservation_failure_preserves_queue_until_the_next_five_second_tick(self):
+        for failure in ('THROW', 'ZERO'):
+            with self.subTest(failure=failure):
+                self.setUp()
+                self.warm()
+                self.report.Record(self.report, None, self.event())
+                self.lua.globals().timer_failure = failure
+                self.lua.execute('''
+                    reserve_calls=0
+                    _TimerService.SetTimerOnce=function(_,fn,delay)
+                        reserve_calls=reserve_calls+1
+                        if reserve_calls==1 then
+                            if timer_failure=='THROW'then error('synthetic reserve failure')end
+                            return 0
+                        end
+                        scheduled=fn;return 2
+                    end
+                ''')
+                self.report.OnUpdate(self.report, 5)
+                self.assertEqual(self.report._T.timer, 0)
+                self.assertEqual(len(self.report._T.events), 1)
+                self.report.OnUpdate(self.report, 4.9)
+                self.assertEqual(self.lua.globals().reserve_calls, 1)
+                self.report.OnUpdate(self.report, 0.1)
+                self.assertEqual(self.report._T.timer, 2)
+                self.assertEqual(len(self.lua.globals().sent), 0, 'OnUpdate must never perform HTTP')
+                self.lua.execute('scheduled()')
+                self.assertEqual(len(self.lua.globals().sent), 1)
+                self.assertEqual(len(self.report._T.events), 0)
+                self.assertEqual(self.lua.globals().native_storage_accesses, 0)
+
+    def test_timer_callback_exception_releases_busy_without_losing_queued_events(self):
+        self.warm()
+        self.report.Record(self.report, None, self.event())
+        self.lua.execute('''
+            original_flush=_ResilienceReportLogic.Flush
+            _ResilienceReportLogic.Flush=function(self)
+                self._T.busy=true;error('synthetic flush callback failure')
+            end
+        ''')
+        self.report.OnUpdate(self.report, 5)
+        self.lua.execute('scheduled()')
+        self.assertFalse(self.report._T.busy)
+        self.assertEqual(self.report._T.timer, 0)
+        self.assertEqual(len(self.report._T.events), 1)
+        self.lua.execute('_ResilienceReportLogic.Flush=original_flush')
+        self.report.OnUpdate(self.report, 5)
+        self.lua.execute('scheduled()')
+        self.assertEqual(len(self.lua.globals().sent), 1)
+        self.assertEqual(len(self.report._T.events), 0)
+
+    def test_periodic_callback_flags_drop_unsent_then_send_only_the_new_enabled_event(self):
+        self.warm()
+        self.report.Record(self.report, None, self.event())
+        self.lua.execute('flags=false')
+        self.report.OnUpdate(self.report, 5)
+        self.lua.execute('scheduled()')
+        self.assertEqual(len(self.lua.globals().sent), 0)
+        self.assertEqual(len(self.report._T.events), 0)
+        self.lua.execute('flags=true')
+        event = self.event()
+        event.code = 'ENABLED_AGAIN'
+        self.report.Record(self.report, None, event)
+        self.report.OnUpdate(self.report, 5)
+        self.assertEqual(len(self.lua.globals().sent), 0)
+        self.lua.execute('scheduled()')
+        self.assertEqual(len(self.lua.globals().sent), 1)
+        document = json.loads(self.lua.globals().sent[1])
+        self.assertEqual([row['code'] for row in document['resilienceEvents']], ['ENABLED_AGAIN'])
+        self.assertEqual(self.lua.globals().native_storage_accesses, 0)
+
     def test_actual_market_projection_reaches_collector_without_skip_counts(self):
         self.warm()
         for outcome, code in [('TRANSIENT_FAILURE', '1000001'), ('CONFLICT_SKIPPED', ''),
