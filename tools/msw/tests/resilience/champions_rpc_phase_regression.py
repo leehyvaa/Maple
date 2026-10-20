@@ -5,6 +5,7 @@ This verifies these input shapes, not all reward or initial-counter uncertainty 
 """
 import sys
 import unittest
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -258,6 +259,148 @@ class ChampionsRpcPhases(unittest.TestCase):
                 self.assertEqual(len(self.db.attempts)-before, 1)
                 if kind == 'SUBMIT':
                     self.lua.execute('assert(simulations==1)')
+
+    def test_each_command_incomplete_part_ack_confirms_frozen_parts_before_any_manifest(self):
+        for kind in self.COMMANDS:
+            with self.subTest(kind=kind):
+                self.setUp()
+                command = self.prepare_command(kind)
+                self.lua.execute('''
+                    local native=_DataStorageService.GetGlobalDataStorage
+                    incomplete=true;partSubmissions={}
+                    _DataStorageService.GetGlobalDataStorage=function(service,name)
+                        local storage=native(service,name);local batch=storage.BatchSetAndWait
+                        storage.BatchSetAndWait=function(self,values)
+                            table.insert(partSubmissions,copy(values))
+                            local code,keys=batch(self,values)
+                            if incomplete then incomplete=false;assert(#keys>=2);return 0,{keys[1]}end
+                            return code,keys
+                        end
+                        return storage
+                    end
+                ''')
+                before=len(self.db.attempts)
+                self.lua.execute(command)
+                self.lua.execute('''
+                    assertReleased();assert(results[#results].code=='WRITE_UNCONFIRMED')
+                    local pending=save._T.championsPendingWrite
+                    assert(pending~=nil and pending.write.phase=='PARTS')
+                    frozenParts=copy(pending.write.values);frozenManifest=pending.write.raw
+                    recoverOne();assert(save._T.championsPendingWrite==pending and pending.write.phase=='MANIFEST')
+                    assert(pending.write.raw==frozenManifest)
+                    for key,raw in pairs(frozenParts)do assert(pending.write.values[key]==raw)end
+                    recoverOne();assert(save._T.championsPendingWrite==nil and #notifications==1)
+                    assert(#partSubmissions==1);assertReleased()
+                ''')
+                self.assertEqual(len(self.db.attempts)-before,1)
+
+    def test_each_command_recovery_off_preserves_original_and_on_replays_only_same_conditional_write(self):
+        for kind in self.COMMANDS:
+            with self.subTest(kind=kind):
+                self.setUp()
+                command=self.prepare_command(kind)
+                self.db.update_fault=1000005
+                before=len(self.db.attempts)
+                self.lua.execute(command)
+                submitted=self.db.attempts[-1]
+                reads=self.db.reads
+                self.lua.execute('''
+                    pending=save._T.championsPendingWrite;assert(pending~=nil)
+                    flag=false;recoverOne();assert(save._T.championsPendingWrite==pending and #notifications==0)
+                ''')
+                self.assertEqual((self.db.reads,len(self.db.attempts)),(reads,before+1))
+                self.lua.execute('''
+                    flag=true;recoverOne();assert(save._T.championsPendingWrite==nil and #notifications==1)
+                    assert(notifications[1].requestId==id_under_test and notifications[1].requestOperation==rpc_under_test)
+                    assertReleased()
+                ''')
+                self.assertEqual(self.db.attempts[before:],[submitted,submitted])
+
+    def test_each_rpc_new_saved_command_round_trips_actual_a23_reader_and_writer_without_field_loss(self):
+        from champions_cross_instance_regression import world
+        from mlua_test_harness import method_bodies,lower_continue,lower_compound_assignments
+        files={
+            'SharedEndgameStorageLogic':'Shared/Storage',
+            'SharedEndgameStorageSupportLogic':'Shared/Storage',
+            'ChampionsSeasonPartStorageLogic':'Champions/Storage',
+            'ChampionsSeasonDomainLogic':'Champions/Domain',
+        }
+        sources={name:subprocess.check_output(['git','show',f'a23a64a6:RootDesk/MyDesk/{directory}/{name}.mlua'],cwd=ROOT).decode('utf-8-sig')
+                 for name,directory in files.items()}
+        for kind in self.COMMANDS:
+            with self.subTest(kind=kind):
+                self.setUp()
+                command=self.prepare_command(kind)
+                old=world(self.db,2)
+                for name,raw in sources.items():
+                    for method,parameters,body in method_bodies(raw):
+                        args=[part.strip().split()[-1] for part in parameters.split(',') if part.strip()]
+                        body=lower_continue(lower_compound_assignments(body))
+                        old.lua.execute(f'function _{name}:{method}({",".join(args)})\n{body}\nend')
+                old.lua.execute('''
+                    local loaded=_SharedEndgameStorageLogic:LoadSeasonRecord('TEST');assert(loaded.ok,loaded.code)
+                    assert(_ChampionsSeasonDomainLogic:EnsureSeasonSchema(loaded.season,'TEST').ok)
+                    loaded.season.unknownKept={future=false,receipt='synthetic-only'}
+                    assert(_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST',loaded.token,loaded.season).ok)
+                ''')
+                self.lua.execute(command)
+                self.lua.execute('''
+                    assert(results[#results].ok,results[#results].code)
+                    local loaded=_SharedEndgameStorageLogic:LoadSeasonRecord('TEST');assert(loaded.ok)
+                    savedLogical=_HttpService:JSONEncode(loaded.season)
+                ''')
+                old.lua.execute('''
+                    local loaded=_SharedEndgameStorageLogic:LoadSeasonRecord('TEST');assert(loaded.ok,loaded.code)
+                    assert(_ChampionsSeasonDomainLogic:EnsureSeasonSchema(loaded.season,'TEST').ok)
+                    assert(loaded.season.unknownKept.future==false and loaded.season.unknownKept.receipt=='synthetic-only')
+                    assert(_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST',loaded.token,loaded.season).ok)
+                ''')
+                self.lua.execute('''
+                    local loaded=_SharedEndgameStorageLogic:LoadSeasonRecord('TEST');assert(loaded.ok)
+                    local before=_HttpService:JSONDecode(savedLogical)
+                    -- Both released writers allocate new immutable roster fragment addresses on save.
+                    -- LoadSeasonRecord has already validated each address/checksum and hydrated its roster.
+                    -- Compare every semantic/unknown field while ignoring only those regenerated locators.
+                    for id,registration in pairs(before.registrations)do
+                        if id~='schemaVersion' then
+                        local previous=registration.rosterStorageRef
+                        local current=loaded.season.registrations[id].rosterStorageRef
+                        assert(type(previous.prefix)=='string' and #previous.prefix>0 and type(previous.checksum)=='number')
+                        assert(type(current.prefix)=='string' and #current.prefix>0 and type(current.checksum)=='number')
+                        previous.prefix,previous.checksum=current.prefix,current.checksum
+                        end
+                    end
+                    assert(_ChampionsCommandRecoveryLogic:SameValue(before,loaded.season))
+                    assertReleased()
+                ''')
+
+    def test_observe_season_rpc_native_read_credit_and_no_durable_change_are_measured_at_actual_entry(self):
+        self.h.load_class('ChampionsSeasonObservationLogic')
+        self.h.load_class('GameRequestBridgeSupportLogic', {'AuthorizeRead', 'DispatchJsonRead'})
+        self.h.load_class('DiagnosticLogLogic')
+        self.lua.execute('''
+            assert(registerOne().ok)
+            _DiagnosticLogLogic.GetPolicy=function()return {DIAGNOSTIC_STORAGE_BUCKET_LIMIT=256}end
+            _DiagnosticLogLogic:ConfigureStorageMetrics(true)
+        ''')
+        before=dict(self.db.values)
+        before_calls=(self.db.reads,len(self.db.attempts),len(self.db.archive_attempts))
+        self.lua.execute('''
+            _GameRequestBridgeSeasonLogic:RequestObserveSeason(bridge,'TEST','observation-original')
+            assertReleased();assert(results[#results].ok and results[#results].operation=='ObserveSeason')
+            local result=_HttpService:JSONDecode(results[#results].raw)
+            assert(result.season.playerRegistration.registered)
+            local totals={Get=0,Set=0}
+            for _,bucket in ipairs(_DiagnosticLogLogic:StorageMetricsSnapshot().buckets)do
+                if totals[bucket.group]~=nil then totals[bucket.group]=totals[bucket.group]+bucket.attemptedModelCredits end
+            end
+            assert(totals.Get==3 and totals.Set==0)
+            measured=_HttpService:JSONEncode(totals)
+        ''')
+        self.assertEqual(self.db.values,before)
+        self.assertEqual((self.db.reads-before_calls[0],len(self.db.attempts)-before_calls[1],
+                          len(self.db.archive_attempts)-before_calls[2]),(1,0,0))
+        print('CHAMPIONS_OBSERVE_RPC_HOST_CREDIT',self.lua.globals().measured)
 
     def test_each_command_response_throw_uses_scoped_proof_and_one_pure_read_without_business_replay(self):
         for kind in self.COMMANDS:

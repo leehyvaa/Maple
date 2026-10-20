@@ -398,6 +398,9 @@ class DiamondRegistrationRecoveryTests(unittest.TestCase):
             local result=_DiamondLeagueRegistrationLogic:Finalize(owner)
             assert(not result.ok and publicReads==0 and publicSets==2 and indexSets==1)
             assert(record().publication.raw==frozen and #notices==0)
+            coordinator.Closing=false
+            recover();assert_membership_complete()
+            assert(record().publication.raw==frozen and publicSets==2)
         ''')
 
     def test_membership_normal_native_calls_and_saved_fields_match_actual_a23_flush(self):
@@ -436,6 +439,13 @@ class DiamondRegistrationRecoveryTests(unittest.TestCase):
             assert(league:ValidatePayload() and league:GetData().diamondRoster.memberIds[3]=='C3')
             assert(league:GetData().ticket.balance==7 and writes==3)
         ''')
+
+    def test_finalizer_both_normal_command_branches_match_actual_released_native_credit_baselines(self):
+        # The direct Finalize entry has registration and membership modes. Exercise
+        # both authored caller paths (which invoke Finalize), not just Register's cost.
+        self.test_normal_native_call_count_matches_actual_a23_registration()
+        self.setUp()
+        self.test_membership_normal_native_calls_and_saved_fields_match_actual_a23_flush()
 
     def test_registration_prewrite_exception_preserves_prior_dirty_progress_without_native_submission(self):
         self.lua.execute('''
