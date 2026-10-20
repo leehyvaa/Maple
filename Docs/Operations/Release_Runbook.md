@@ -121,10 +121,10 @@ P0~P7과 추가 A(비율 경보)·B(형식 코퍼스/배포 게이트)·C(장애
 
 `NOT_RUN`은 PASS도 FAIL도 아니다. RPC 등록 목록과 직접 timer/결제 callback의 각 handler/reason을 C case에 매핑하고, 누락 또는 근거 없는 N/A가 있으면 gate FAIL이다. 대표17업무만 통과한 것으로 전수 검증을 닫지 않는다. 필수 셀 누락·skip·미확인 상태에서는 “배포 준비 완료”라고 보고하지 않는다. B1 형식 지문은 배포 뒤 로그인한 계정에서만 쌓인다. 이번 코퍼스는 기존 fixture와 손상 예시가 중심이며 미접속 유저·희귀 미수집 형식을 모두 포괄한다고 주장하지 않는다. 지문은 허용된 필드 경로/타입/schema/배열 길이 구간/codec만 포함하고 값·동적 ID·계정 식별자를 전송하지 않는다.
 
-B3의 **예정 인터페이스(미구현·현재 실행 불가)**는 다음과 같다. 정확한 파일명·인자는 구현 후 실제 `--help`와 회귀를 확인해 확정한다.
+B3 호스트 게이트의 현재 명령은 다음과 같다. 승인된 로컬 사본만 사용하며 운영 DB를 조회하지 않는다. 명령 구현과 전 범위 통과는 별개이고, 누락·NOT_RUN·SKIP은 배포 통과가 아니다.
 
 ```text
-node tools/msw/live_resilience_gate.cjs --live-base a23a64a6 --report <시스템-임시-폴더/report.json>
+node tools/msw/live_resilience_gate.cjs --live-base a23a64a6 --snapshot "<승인된 로컬 계정 사본>" --summary "<시스템-임시-폴더/report.json>"
 ```
 
 기존에 존재하는 명령은 아래와 같다. `live`는 현재15개 기존 보호 파일이며 이번 전 범위를 포함하지 않는다. 동일 검사를 suite·개별·종합 감사로 중복 실행하지 않는다.
@@ -329,7 +329,7 @@ A2 초기 제안은 로그인 실패율 1% 또는 비교 가능한 이전 빌드
 
 ### 플레이북 5 · 카탈로그 기능 차단 — DRAFT
 
-1. **확인(5분):** `CATALOG_INVALID`의 데이터셋/owner·rule·배포SHA·차단된 기능을 확인한다. 로드된 유저 데이터 손상으로 단정하지 않는다. 구버전의 `CATALOG_FALLBACK` 수신은 이전 빌드 사건으로 구분한다.
+1. **확인(5분):** `CATALOG_INVALID`의 데이터셋/owner·rule·배포SHA·차단된 기능을 확인한다. 로드된 유저 데이터 손상으로 단정하지 않는다. `CATALOG_FALLBACK` 중 `code=PERSIST_CODEC_RELEASED_DICTIONARY_ACTIVE`·`domain=PERSISTENCE_CODEC`는 현 빌드에서도 발생하는 필수 동결 사전 보호 사건이다. 전체 카탈로그 전환이 아니며 정본 alias 오류를 진단한다. 그 밖의 과거 전체 사본 전환 사건은 배포SHA를 확인해 이전 빌드와 구분한다.
 2. **즉시 조치:** 서버의 해당 기능 차단을 유지한다. 경제 이상이 확인되면 기존 해당 기능의 신규 업무 스위치를 끈다. 이번 후보에는 전체 카탈로그 사본 전환이나 fallback 스위치가 없다. 동결 저장 코덱 사전과 원문 보호는 끄지 않는다.
 3. **유저 공지:** 실제 제한 기능만 점검중으로 안내한다. 전체 계정 데이터 오류로 표시하지 않는다.
 4. **원인 진단:** live-base 대비 ID삭제·maxBytes/MaximumStage/멤버수 축소·schema변경·alias(codecId,fingerprint)를 확인한다. `reloadcatalog`는 FeatureCatalog만 reload하며 전체 codec 복구 도구가 아니다.

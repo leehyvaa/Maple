@@ -271,12 +271,17 @@
     {
       "id": "LOAD_ROW_04",
       "requirement": "Classification row 4: 원인 nativeCode/단계/바이트동일성 보존. 읽기 일시 실패만 자동 재확인; 사본과 manifest 쓰기는 같은 사본 key·동일 bytes로 확인 후 완성. 백업 미완료면 그 마이그레이션 쓰기를 보류하고 안전한 기존 reader로 진행.",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED",
+      "test": {
+        "file": "tools/msw/tests/resilience/bootstrap_backup_recovery_regression.py"
+      },
       "coverage": {
         "loadFailureRows": [
           4
         ]
+      },
+      "evidenceScope": {
+        "actual": "Actual frozen backup state machine, bootstrap/coordinator, independent dirty state and only-source-domain release. Copy GUID and final account/quarantine/terminal strings are frozen before backup IO. Stable manifest timeout/exception absence never authorizes another pointer write. Returning-account recovery does not reload all domains; unestablished NEW account stays protected. Actual a23 Preserve/native call cost and ReadSnapshot comparison. Native IO/timer, unrelated schemas and artifact staging are explicit host ports.",
+        "notClaimed": "Host branch evidence is bound here; final integrated gate reruns after all source edits. Maker/actual latency/billing/full rollback NOT_RUN."
       }
     },
     {
@@ -377,12 +382,17 @@
     {
       "id": "LOAD_ROW_11",
       "requirement": "Classification row 11: 최초 원인 보존. run/job/draft별 보류, 관련 정산·환불·대원 lock·receipt pruning 차단. 일시 읽기는 백그라운드 재확인; 형식 손상은 raw 보존/수리 후 재검증.",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED",
+      "test": {
+        "file": "tools/msw/tests/resilience/ephemeral_login_settlement_recovery_regression.py"
+      },
       "coverage": {
         "loadFailureRows": [
           11
         ]
+      },
+      "evidenceScope": {
+        "actual": "Actual login settlement hook, bootstrap continuation, shared draft reads, settlement native failure provenance and frozen-write coordinator recovery. Independent domains remain playable while affected physical/dependency closure stays protected. Transient reads alone retry; malformed or missing economic evidence never becomes empty state. Completed hooks and settled jobs are not repeated. Actual producer counters distinguish successful degraded login from settlement failure. Actual a23 terminal V1 draft reader only; native timer/storage, unrelated schemas and view ports are explicit host replacements.",
+        "notClaimed": "Host branch evidence is bound here; final integrated gate reruns after all source edits. Maker/actual latency/billing/full rollback NOT_RUN."
       }
     },
     {
@@ -9556,42 +9566,6 @@
       }
     },
     {
-      "id": "LOAD_ROW_12_EVIDENCE_01",
-      "requirement": "Supplemental authored evidence for LOAD_ROW_12",
-      "test": {
-        "file": "tools/msw/tests/storage/exploration_checkpoint_archive_regression.py"
-      },
-      "coverage": {
-        "loadFailureRows": [
-          12
-        ]
-      }
-    },
-    {
-      "id": "LOAD_ROW_12_EVIDENCE_02",
-      "requirement": "Supplemental authored evidence for LOAD_ROW_12",
-      "test": {
-        "file": "tools/msw/tests/storage/auto_archive_replay_reuse_regression.py"
-      },
-      "coverage": {
-        "loadFailureRows": [
-          12
-        ]
-      }
-    },
-    {
-      "id": "LOAD_ROW_13_EVIDENCE_01",
-      "requirement": "Supplemental authored evidence for LOAD_ROW_13",
-      "test": {
-        "file": "tools/msw/tests/resilience/operator_reset_login_recovery_regression.py"
-      },
-      "coverage": {
-        "loadFailureRows": [
-          13
-        ]
-      }
-    },
-    {
       "id": "DIAMOND_REGISTRATION_MEMBERSHIP_PRIVATE_ACK_LOSS_RESUMES_FROZEN_PUBLICATION_AFTER_CONFIRMATION",
       "requirement": "Authored frozen Diamond operation and native boundary with explicit host ports",
       "test": {
@@ -11044,6 +11018,1266 @@
           "full released-account a23 read/write/reload for each handler",
           "all input branches or all operational flags",
           "full-release additional-credit delta versus a23"
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_LIFE_LOAD_BUSY_RESPONSE_RETRIES_SAME_REQUEST_ID_THEN_SUCCEEDS",
+      "requirement": "load busy response retries same request id then succeeds",
+      "test": {
+        "file": "tools/msw/tests/storage/review2_request_lifecycle_regression.py",
+        "method": "RequestLifecycleRegression.test_load_busy_response_retries_same_request_id_then_succeeds"
+      },
+      "sourceTestEvidence": {
+        "line": 185,
+        "methodSha256": "cad955320a04af36d8bc4637c880173944e1dd3ee8e56bb3f8cd7480fa07965a"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSessionLogic.mlua#RequestLoad"
+        ],
+        "phases": [
+          "prewrite",
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_LIFE_LOAD_NORMAL_AND_INVOKED_FAILURE_NEVER_GAIN_BUSY_REPLY",
+      "requirement": "load normal and invoked failure never gain busy reply",
+      "test": {
+        "file": "tools/msw/tests/storage/review2_request_lifecycle_regression.py",
+        "method": "RequestLifecycleRegression.test_load_normal_and_invoked_failure_never_gain_busy_reply"
+      },
+      "sourceTestEvidence": {
+        "line": 232,
+        "methodSha256": "33c13d9a13c8f8b50d31e8be86cd02a32a77bf658bca375f1a20416f7316e9fd"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSessionLogic.mlua#RequestLoad"
+        ],
+        "phases": [
+          "prewrite",
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_LIFE_LOAD_BUSY_AFTER_BRIDGE_DESTROY_SENDS_NO_STALE_RESULT",
+      "requirement": "load busy after bridge destroy sends no stale result",
+      "test": {
+        "file": "tools/msw/tests/storage/review2_request_lifecycle_regression.py",
+        "method": "RequestLifecycleRegression.test_load_busy_after_bridge_destroy_sends_no_stale_result"
+      },
+      "sourceTestEvidence": {
+        "line": 265,
+        "methodSha256": "25088ab76b518afdeab9fb6e06add575bd179f7f94356857f253bfb77ac7524b"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSessionLogic.mlua#RequestLoad"
+        ],
+        "phases": [
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_LIFE_LOAD_BUSY_AFTER_SESSION_REPLACEMENT_AND_OTHER_RPC_SEND_NO_LOAD_RESULT",
+      "requirement": "load busy after session replacement and other rpc send no load result",
+      "test": {
+        "file": "tools/msw/tests/storage/review2_request_lifecycle_regression.py",
+        "method": "RequestLifecycleRegression.test_load_busy_after_session_replacement_and_other_rpc_send_no_load_result"
+      },
+      "sourceTestEvidence": {
+        "line": 281,
+        "methodSha256": "d4290e1d2323713a27c8f02fdcf03ad3b806da7b9f8277acd8cf37790619ccf0"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSessionLogic.mlua#RequestLoad"
+        ],
+        "phases": [
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_CREDIT_UNREVIEWED_WRONG_KEY_MULTIPLE_KEYS_AND_PAID_RECEIPT_STAY_TRANSACTIONAL",
+      "requirement": "unreviewed wrong key multiple keys and paid receipt stay transactional",
+      "test": {
+        "file": "tools/msw/tests/storage/storage_credit_integration_regression.py",
+        "method": "StorageCreditIntegrationRegression.test_unreviewed_wrong_key_multiple_keys_and_paid_receipt_stay_transactional"
+      },
+      "sourceTestEvidence": {
+        "line": 577,
+        "methodSha256": "81bd2ec8457ba79e78f7698499249fc3124e41d09422883661098b1d03abd91a"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#RunSerializedSave",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#WriteAtomicKeysAndWait"
+        ],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_CREDIT_NATIVE_ERROR_AND_EXCEPTION_KEEP_UNSAFE_SAVE_GATE",
+      "requirement": "native error and exception keep unsafe save gate",
+      "test": {
+        "file": "tools/msw/tests/storage/storage_credit_integration_regression.py",
+        "method": "StorageCreditIntegrationRegression.test_native_error_and_exception_keep_unsafe_save_gate"
+      },
+      "sourceTestEvidence": {
+        "line": 693,
+        "methodSha256": "0ffabf64146e418fcbc68d440b902bb815dd0f625ea157d69c13337981292667"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#RunSerializedSave",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#WriteAtomicKeysAndWait"
+        ],
+        "phases": [
+          "native_pending"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_CREDIT_MISSING_JOURNAL_ACK_BLOCKS_SUCCESS_EVEN_WHEN_GAME_DOMAIN_ACK_EXISTS",
+      "requirement": "missing journal ack blocks success even when game domain ack exists",
+      "test": {
+        "file": "tools/msw/tests/storage/storage_credit_integration_regression.py",
+        "method": "StorageCreditIntegrationRegression.test_missing_journal_ack_blocks_success_even_when_game_domain_ack_exists"
+      },
+      "sourceTestEvidence": {
+        "line": 474,
+        "methodSha256": "abd020b1a14c45c8c7e45c94092879459ed827629220bdef36307cd19229bc40"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#RunSerializedSave"
+        ],
+        "phases": [
+          "partial_ack"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_REQ_EXCEPTION_AFTER_COMPLETE_ACK_USES_CONFIRMATION_WITHOUT_EXTRA_IO",
+      "requirement": "exception after complete ack uses confirmation without extra io",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_exception_after_complete_ack_uses_confirmation_without_extra_io"
+      },
+      "sourceTestEvidence": {
+        "line": 89,
+        "methodSha256": "b4a3cdd0eb8953b17a6962f9e8ca6cbe50f11832e53c24c9e1fc2cd51ceeaa4b"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#RunSerializedSave",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#WriteAtomicKeysAndWait",
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua#Commit"
+        ],
+        "phases": [
+          "committed_postprocess"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_REQ_AFTER_COMMIT_RESPONSE_EXCEPTION_KEEPS_CONFIRMED_REWARD_AND_RECEIPT",
+      "requirement": "after commit response exception keeps confirmed reward and receipt",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_after_commit_response_exception_keeps_confirmed_reward_and_receipt"
+      },
+      "sourceTestEvidence": {
+        "line": 63,
+        "methodSha256": "5b04c9c6001a22a38095ad3d02c2e60554c6cecb86371230059b6536f7d7b172"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#RunSerializedSave",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#WriteAtomicKeysAndWait",
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua#Commit"
+        ],
+        "phases": [
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_EQUIPMENT_REFINE_NATIVE_UNCERTAINTY_RECONCILES_EXACT_PAYLOADS_WITHOUT_REROLL",
+      "requirement": "refine native uncertainty reconciles exact payloads without reroll",
+      "test": {
+        "file": "tools/msw/tests/resilience/equipment_handler_native_phase_regression.py",
+        "method": "EquipmentHandlerNativePhases.test_refine_native_uncertainty_reconciles_exact_payloads_without_reroll"
+      },
+      "sourceTestEvidence": {
+        "line": 346,
+        "methodSha256": "9e2b355135c2d44e99b2d784db49efb74119e82a4ad87347b24423c6e7362951"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#WriteAtomicKeysAndWait",
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua#Commit"
+        ],
+        "phases": [
+          "partial_ack",
+          "native_pending"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_LIFE_SAVE_EXCEPTION_DOES_NOT_STRINGIFY_ERROR_OBJECTS_OR_LEAK_PAYLOADS",
+      "requirement": "save exception does not stringify error objects or leak payloads",
+      "test": {
+        "file": "tools/msw/tests/storage/review2_request_lifecycle_regression.py",
+        "method": "RequestLifecycleRegression.test_save_exception_does_not_stringify_error_objects_or_leak_payloads"
+      },
+      "sourceTestEvidence": {
+        "line": 393,
+        "methodSha256": "5e376b6f4b8bda39e910e38fbe6851e452258309fb16ff2b7617f685bb44c6bf"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#RunSerializedSave"
+        ],
+        "phases": [
+          "prewrite"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_CREDIT_REAL_PAID_SAVE_MODELS_FINAL_RECEIPT_ARGUMENTS_AND_PRESERVES_ATOMIC_CALL",
+      "requirement": "real paid save models final receipt arguments and preserves atomic call",
+      "test": {
+        "file": "tools/msw/tests/storage/storage_credit_integration_regression.py",
+        "method": "StorageCreditIntegrationRegression.test_real_paid_save_models_final_receipt_arguments_and_preserves_atomic_call"
+      },
+      "sourceTestEvidence": {
+        "line": 492,
+        "methodSha256": "57ed1c0ffee4b27120edd8747d87728d5d1ac423640ea1f4d702ad30b09e9d8f"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#WriteAtomicKeysAndWait"
+        ],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_PREWRITE_REJECTION_DOES_NOT_SUBMIT_OR_CLEAR_DIRTY",
+      "requirement": "actual autosave prewrite rejection does not submit or clear dirty",
+      "test": {
+        "file": "tools/msw/tests/resilience/persistence_common_entry_regression.py",
+        "method": "PersistenceCommonEntryRegression.test_actual_autosave_prewrite_rejection_does_not_submit_or_clear_dirty"
+      },
+      "sourceTestEvidence": {
+        "line": 63,
+        "methodSha256": "b41448a5575a0e6e848bd34ac3352d0e1fd132ff3599ad9257b1a573a83ef831"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceWritePipelineLogic.mlua#WriteDirtyAndWait",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#EnsureAutosaveTimer",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#SaveDirtySerialized"
+        ],
+        "phases": [
+          "prewrite"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_CREDIT_DIRTY_AMBIGUOUS_CODES_DO_NOT_ACKNOWLEDGE_EVEN_WHEN_SUCCESS_KEYS_ARE_RETURNED",
+      "requirement": "dirty ambiguous codes do not acknowledge even when success keys are returned",
+      "test": {
+        "file": "tools/msw/tests/storage/storage_credit_integration_regression.py",
+        "method": "StorageCreditIntegrationRegression.test_dirty_ambiguous_codes_do_not_acknowledge_even_when_success_keys_are_returned"
+      },
+      "sourceTestEvidence": {
+        "line": 525,
+        "methodSha256": "9ab14d09a9a603f4885432461e19a1880e9c91a8d314e96b4dbc9beecd6da277"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceWritePipelineLogic.mlua#WriteDirtyAndWait"
+        ],
+        "phases": [
+          "native_pending"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_CREDIT_CLEAN_FLUSH_IS_FREE_AND_PARTIAL_BATCH_PRESERVES_GENERATIONS",
+      "requirement": "clean flush is free and partial batch preserves generations",
+      "test": {
+        "file": "tools/msw/tests/storage/storage_credit_integration_regression.py",
+        "method": "StorageCreditIntegrationRegression.test_clean_flush_is_free_and_partial_batch_preserves_generations"
+      },
+      "sourceTestEvidence": {
+        "line": 511,
+        "methodSha256": "331a9743ab7ba3e003850f93fe1dfb0435483834c04e6dc0842004afac0cd633"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceWritePipelineLogic.mlua#WriteDirtyAndWait"
+        ],
+        "phases": [
+          "partial_ack"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_BACKGROUND_DIRTY_FLUSH_EXCLUDES_PROTECTED_PHYSICAL_DOMAINS",
+      "requirement": "dirty flush excludes protected physical domains",
+      "test": {
+        "file": "tools/msw/tests/storage/league_background_recovery_regression.py",
+        "method": "LeagueBackgroundRecoveryRegression.test_dirty_flush_excludes_protected_physical_domains"
+      },
+      "sourceTestEvidence": {
+        "line": 151,
+        "methodSha256": "cdb289babfa62753e98280db694cd3d429e741996423e70292e15a0d034ca287"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceWritePipelineLogic.mlua#WriteDirtyAndWait"
+        ],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_TIMER_AND_HOOKS_SKIP_CLEAN_AND_FLUSH_DIRTY_ONCE",
+      "requirement": "actual autosave timer and hooks skip clean and flush dirty once",
+      "test": {
+        "file": "tools/msw/tests/resilience/persistence_common_entry_regression.py",
+        "method": "PersistenceCommonEntryRegression.test_actual_autosave_timer_and_hooks_skip_clean_and_flush_dirty_once"
+      },
+      "sourceTestEvidence": {
+        "line": 34,
+        "methodSha256": "5b9c7c22ab557bb9433113e34f6b2a266df38084f6ee1dcceeb8b36a4c15faaf"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#EnsureAutosaveTimer",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#SaveDirtySerialized",
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceCompositionLogic.mlua#InstallPersistenceHooksLogicPorts",
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceWritePipelineLogic.mlua#WriteDirtyAndWait"
+        ],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_COMMON_ACTUAL_AUTOSAVE_PARTIAL_ACK_PRESERVES_UNSAVED_GENERATION_FOR_NEXT_TICK",
+      "requirement": "actual autosave partial ack preserves unsaved generation for next tick",
+      "test": {
+        "file": "tools/msw/tests/resilience/persistence_common_entry_regression.py",
+        "method": "PersistenceCommonEntryRegression.test_actual_autosave_partial_ack_preserves_unsaved_generation_for_next_tick"
+      },
+      "sourceTestEvidence": {
+        "line": 48,
+        "methodSha256": "1a0f0a6c4004bbdf6b01d7462ef1c33e736b88340682fb4296182921cecbbb14"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#EnsureAutosaveTimer",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#SaveDirtySerialized"
+        ],
+        "phases": [
+          "partial_ack"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_COMMON_ATOMIC_DIRTY_AND_EXPLICIT_FULL_SNAPSHOT_WRAPPERS_KEEP_DISTINCT_KEY_SETS",
+      "requirement": "atomic dirty and explicit full snapshot wrappers keep distinct key sets",
+      "test": {
+        "file": "tools/msw/tests/resilience/persistence_common_entry_regression.py",
+        "method": "PersistenceCommonEntryRegression.test_atomic_dirty_and_explicit_full_snapshot_wrappers_keep_distinct_key_sets"
+      },
+      "sourceTestEvidence": {
+        "line": 81,
+        "methodSha256": "9e75e3dcb56c8d71eea4b20fc32576df383c80e47fe47ba7cd56891d33defb4a"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#SaveAtomicAndWait",
+          "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua#SaveEveryDomainAtomicAndWait"
+        ],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_RECEIPT_CONFLICTING_RECEIPTS_RESTORE_EVERY_PARTICIPANT_BEFORE_DIRTY_OR_SAVE",
+      "requirement": "conflicting receipts restore every participant before dirty or save",
+      "test": {
+        "file": "tools/msw/tests/storage/uow_receipt_conflict_regression.py",
+        "method": "UowReceiptConflictRegression.test_conflicting_receipts_restore_every_participant_before_dirty_or_save"
+      },
+      "sourceTestEvidence": {
+        "line": 12,
+        "methodSha256": "f5903254ad33ad03fe7b55d2ec950971decd6dbaa67980bb6601ad844dc673f4"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua#Commit"
+        ],
+        "phases": [
+          "prewrite"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_CREDIT_SINGLE_KEY_BATCH_KEEPS_NEW_GENERATION_DIRTY_AND_UOW_ROLLBACK_IS_MEMORY_ONLY",
+      "requirement": "single key batch keeps new generation dirty and uow rollback is memory only",
+      "test": {
+        "file": "tools/msw/tests/storage/storage_credit_integration_regression.py",
+        "method": "StorageCreditIntegrationRegression.test_single_key_batch_keeps_new_generation_dirty_and_uow_rollback_is_memory_only"
+      },
+      "sourceTestEvidence": {
+        "line": 613,
+        "methodSha256": "20dc969d0a8a24e416f90a97514fcd3668641bd913d81dc71adae953da9749d3"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua#Commit"
+        ],
+        "phases": [
+          "native_pending"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_REQ_RECHECK_ROLLFORWARD_AND_LIVE_RELOAD_SWITCHES_PRESERVE_PENDING_DATA",
+      "requirement": "recheck rollforward and live reload switches preserve pending data",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_recheck_rollforward_and_live_reload_switches_preserve_pending_data"
+      },
+      "sourceTestEvidence": {
+        "line": 133,
+        "methodSha256": "64acd9ce530eec6553a6b7f636a1ccf907d7ba977f0658663800952064f6d9c8"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceRecoverySupportLogic.mlua#ScheduleWriteRecovery"
+        ],
+        "phases": [
+          "native_pending"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_REQ_NATIVE_EXCEPTION_AFTER_COMMIT_RECONCILES_WITHOUT_SECOND_SUBMISSION",
+      "requirement": "native exception after commit reconciles without second submission",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_native_exception_after_commit_reconciles_without_second_submission"
+      },
+      "sourceTestEvidence": {
+        "line": 75,
+        "methodSha256": "31dd916d5860d0493d35838f4238ead8761ed2570c233da8052eb0338fd75858"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceRecoverySupportLogic.mlua#ScheduleWriteRecovery"
+        ],
+        "phases": [
+          "native_pending"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_EQUIPMENT_REFINE_RECHECK_SWITCH_OFF_HOLDS_ORIGINAL_INTENT_THEN_ON_RESUMES_ONCE",
+      "requirement": "refine recheck switch off holds original intent then on resumes once",
+      "test": {
+        "file": "tools/msw/tests/resilience/equipment_handler_native_phase_regression.py",
+        "method": "EquipmentHandlerNativePhases.test_refine_recheck_switch_off_holds_original_intent_then_on_resumes_once"
+      },
+      "sourceTestEvidence": {
+        "line": 420,
+        "methodSha256": "4bffff21949434882284d39846e75720252c3b0b0f0784cf6bf7fbf7758b7ef1"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceRecoverySupportLogic.mlua#ScheduleWriteRecovery"
+        ],
+        "phases": [
+          "partial_ack"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_REQ_CONFIRMED_WRITE_FINALIZATION_RETRIES_AFTER_AUTOSAVE_EXCEPTION_WITHOUT_IO",
+      "requirement": "confirmed write finalization retries after autosave exception without io",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_confirmed_write_finalization_retries_after_autosave_exception_without_io"
+      },
+      "sourceTestEvidence": {
+        "line": 189,
+        "methodSha256": "61c2eb79d964ac2c1573438393c89dd3307056735a85bfefc544381323b1c4ff"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceRecoverySupportLogic.mlua#ScheduleWriteRecovery"
+        ],
+        "phases": [
+          "committed_postprocess"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_BACKGROUND_CLOSED_OWNER_AND_LATE_TIMER_CANNOT_WRITE_OR_RESTORE",
+      "requirement": "closed owner and late timer cannot write or restore",
+      "test": {
+        "file": "tools/msw/tests/storage/league_background_recovery_regression.py",
+        "method": "LeagueBackgroundRecoveryRegression.test_closed_owner_and_late_timer_cannot_write_or_restore"
+      },
+      "sourceTestEvidence": {
+        "line": 165,
+        "methodSha256": "85a497f2faded4ec345f370337138b5d360dd9e756b6494ffd0249da4bf9327e"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceRecoverySupportLogic.mlua#ScheduleWriteRecovery"
+        ],
+        "phases": [
+          "prewrite"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_BACKGROUND_INFRASTRUCTURE_EXHAUSTION_HAS_NO_BUTTON_OR_UNBOUNDED_TIMER_LOOP",
+      "requirement": "infrastructure exhaustion has no button or unbounded timer loop",
+      "test": {
+        "file": "tools/msw/tests/storage/league_background_recovery_regression.py",
+        "method": "LeagueBackgroundRecoveryRegression.test_infrastructure_exhaustion_has_no_button_or_unbounded_timer_loop"
+      },
+      "sourceTestEvidence": {
+        "line": 124,
+        "methodSha256": "c362761c547f49a32be968e1a7ad683ae3342b6d2f4103c1210a5218aa786ff4"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#RequestWriteRecovery"
+        ],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_LEAVE_USER_LEAVE_CLEANS_ALL_QUERIES_AND_STILL_FLUSHES",
+      "requirement": "user leave cleans all queries and still flushes",
+      "test": {
+        "file": "tools/msw/tests/storage/transient_memory_lifecycle_regression.py",
+        "method": "TransientMemoryLifecycleTests.test_user_leave_cleans_all_queries_and_still_flushes"
+      },
+      "sourceTestEvidence": {
+        "line": 228,
+        "methodSha256": "36b4b1f54b00d1e121e52f7f6583b2c30b01b9c4e4d2a6e91e222715f1762a6f"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Player/Application/PlayerBootstrapLogic.mlua#OnUserLeave"
+        ],
+        "phases": [
+          "prewrite",
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_CREDIT_LOGIN_TOTAL_INCLUDES_HOOKS_BEFORE_READINESS_AND_RECORDS_HOOK_FAILURE",
+      "requirement": "login total includes hooks before readiness and records hook failure",
+      "test": {
+        "file": "tools/msw/tests/storage/storage_credit_integration_regression.py",
+        "method": "StorageCreditIntegrationRegression.test_login_total_includes_hooks_before_readiness_and_records_hook_failure"
+      },
+      "sourceTestEvidence": {
+        "line": 794,
+        "methodSha256": "b602522ab80cbe39782fbfa0e7309949f5302f5824c63fedede35e33eb96835b"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerBootstrapWorkflowSupportLogic.mlua#Activate"
+        ],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_REQ_BEFORE_WRITE_EXCEPTION_RESTORES_REQUEST_MEMORY_AND_PRIOR_DIRTY_PROGRESS",
+      "requirement": "before write exception restores request memory and prior dirty progress",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_before_write_exception_restores_request_memory_and_prior_dirty_progress"
+      },
+      "sourceTestEvidence": {
+        "line": 46,
+        "methodSha256": "3f4a3bde07fe18e375a75fce871b11b7bad6d6a99113fee197a4b32237070bde"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_REQ_RESTORE_EXCEPTION_RELEASES_BUSY_GUARD_AND_SCOPES_BARRIER_WITHOUT_KICK",
+      "requirement": "restore exception releases busy guard and scopes barrier without kick",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_restore_exception_releases_busy_guard_and_scopes_barrier_without_kick"
+      },
+      "sourceTestEvidence": {
+        "line": 101,
+        "methodSha256": "7bb6156b7f2cb0bcaab9acea070dc5a6fe5f8b1c37392abce9c675bd002b96c6"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_REQ_SECOND_INCIDENT_CAPTURES_CURRENT_REQUEST_INSTEAD_OF_OLD_SNAPSHOT",
+      "requirement": "second incident captures current request instead of old snapshot",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_second_incident_captures_current_request_instead_of_old_snapshot"
+      },
+      "sourceTestEvidence": {
+        "line": 114,
+        "methodSha256": "513f4277bf5fb539d9bffc90119c35bde43d195f3c03ef8fda9e22075059145e"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_REQ_REPEATED_EXCEPTION_SUPPRESSES_ONLY_THAT_OPERATION_WITHOUT_RETRYING_IT",
+      "requirement": "repeated exception suppresses only that operation without retrying it",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_repeated_exception_suppresses_only_that_operation_without_retrying_it"
+      },
+      "sourceTestEvidence": {
+        "line": 123,
+        "methodSha256": "2b9de7ab6dc838749c3b0bd9cd0584c7e1e10da839785b611618e1b93cd069cf"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_REQ_TWO_INDEPENDENT_PENDING_WRITES_KEEP_SEPARATE_FROZEN_PAYLOADS",
+      "requirement": "two independent pending writes keep separate frozen payloads",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_two_independent_pending_writes_keep_separate_frozen_payloads"
+      },
+      "sourceTestEvidence": {
+        "line": 162,
+        "methodSha256": "87a7cfa4ef38fe8faa9d9736be1e8549d9e655cc136d68b77eb434f75c272e16"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_LIFE_LIVE_WAITERS_KEEP_FIFO_AND_AUTHORIZED_ID_IS_CLEARED",
+      "requirement": "live waiters keep fifo and authorized id is cleared",
+      "test": {
+        "file": "tools/msw/tests/storage/review2_request_lifecycle_regression.py",
+        "method": "RequestLifecycleRegression.test_live_waiters_keep_fifo_and_authorized_id_is_cleared"
+      },
+      "sourceTestEvidence": {
+        "line": 334,
+        "methodSha256": "b61ea0fddaabe8078ae0021cb05bce651ea8fd3e8d2d107ff74a4de2daeb37ef"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_LIFE_DISCONNECT_AFTER_YIELD_RELEASES_QUEUE_WITHOUT_DEREFERENCING_DEAD_BRIDGE",
+      "requirement": "disconnect after yield releases queue without dereferencing dead bridge",
+      "test": {
+        "file": "tools/msw/tests/storage/review2_request_lifecycle_regression.py",
+        "method": "RequestLifecycleRegression.test_disconnect_after_yield_releases_queue_without_dereferencing_dead_bridge"
+      },
+      "sourceTestEvidence": {
+        "line": 305,
+        "methodSha256": "39c9dbc734a60e4151bea78c335ff692042be262985f7aa7210c6320048d377c"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_LIFE_STALE_WAITER_IS_CHECKED_BEFORE_ANY_COMPONENT_PROPERTY_ACCESS",
+      "requirement": "stale waiter is checked before any component property access",
+      "test": {
+        "file": "tools/msw/tests/storage/review2_request_lifecycle_regression.py",
+        "method": "RequestLifecycleRegression.test_stale_waiter_is_checked_before_any_component_property_access"
+      },
+      "sourceTestEvidence": {
+        "line": 315,
+        "methodSha256": "44eeb5ddd95dcf418207d8d04b7d44cb811bae2bda0753d43fe0aa8c4dae9c97"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_LIFE_ACCOUNT_EXCEPTION_DOES_NOT_STRINGIFY_ERROR_OBJECTS_OR_LEAK_PAYLOADS",
+      "requirement": "account exception does not stringify error objects or leak payloads",
+      "test": {
+        "file": "tools/msw/tests/storage/review2_request_lifecycle_regression.py",
+        "method": "RequestLifecycleRegression.test_account_exception_does_not_stringify_error_objects_or_leak_payloads"
+      },
+      "sourceTestEvidence": {
+        "line": 343,
+        "methodSha256": "80d6534e3c41f0ed3a8513f0e9f623e3ccbf8b8440eb98b18c037cd5de85cf2b"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_RECOVER_INTERNAL_ERROR_UNCHANGED_RETRIES_EXACT_TRANSACTION_ONCE",
+      "requirement": "internal error unchanged retries exact transaction once",
+      "test": {
+        "file": "tools/msw/tests/storage/persistence_write_recovery_regression.py",
+        "method": "WriteRecoveryTests.test_internal_error_unchanged_retries_exact_transaction_once"
+      },
+      "sourceTestEvidence": {
+        "line": 55,
+        "methodSha256": "67255e1ef244246e3233179d4fe6eaaa41ac51e6b25ed38ce7f29c952b834abc"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_RECOVER_FOREIGN_OR_PARTIAL_DATA_PRESERVED",
+      "requirement": "foreign or partial data preserved",
+      "test": {
+        "file": "tools/msw/tests/storage/persistence_write_recovery_regression.py",
+        "method": "WriteRecoveryTests.test_foreign_or_partial_data_preserved"
+      },
+      "sourceTestEvidence": {
+        "line": 70,
+        "methodSha256": "eba780e6291399487a1517c33527622488cdac72eb27ab47cce450007a7c8af9"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_RECOVER_RELEASED_SNAPSHOT_RAW_VALUES_SURVIVE_RETRY_AND_RELOAD",
+      "requirement": "released snapshot raw values survive retry and reload",
+      "test": {
+        "file": "tools/msw/tests/storage/persistence_write_recovery_regression.py",
+        "method": "WriteRecoveryTests.test_released_snapshot_raw_values_survive_retry_and_reload"
+      },
+      "sourceTestEvidence": {
+        "line": 277,
+        "methodSha256": "c570f6dd08e3da7e1d8ffec74dcfe5e29723248a8ab111d1d562839c94dc1bfb"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_RECOVER_READ_QUOTA_ENDS_ROUND_AND_RETURNS_EXPLICIT_RETRY_COOLDOWN",
+      "requirement": "read quota ends round and returns explicit retry cooldown",
+      "test": {
+        "file": "tools/msw/tests/storage/persistence_write_recovery_regression.py",
+        "method": "WriteRecoveryTests.test_read_quota_ends_round_and_returns_explicit_retry_cooldown"
+      },
+      "sourceTestEvidence": {
+        "line": 121,
+        "methodSha256": "ee6a690e10cc3dd5df2dbc9c012bc0ca18191ec5586d361da5e64d9ea1210553"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_RECOVER_CLOSE_DURING_WAIT_STOPS_IO",
+      "requirement": "close during wait stops io",
+      "test": {
+        "file": "tools/msw/tests/storage/persistence_write_recovery_regression.py",
+        "method": "WriteRecoveryTests.test_close_during_wait_stops_io"
+      },
+      "sourceTestEvidence": {
+        "line": 227,
+        "methodSha256": "d18650a0fb18da35f968c6bba77bebcc3c5dd7cb6c36ee0c6e72cbf02ad0dc7c"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_RECOVER_NATIVE_RECOVERY_READS_DISTINGUISH_UNWRITTEN_MARKER_FROM_CORRUPTION",
+      "requirement": "native recovery reads distinguish unwritten marker from corruption",
+      "test": {
+        "file": "tools/msw/tests/storage/persistence_write_recovery_regression.py",
+        "method": "WriteRecoveryTests.test_native_recovery_reads_distinguish_unwritten_marker_from_corruption"
+      },
+      "sourceTestEvidence": {
+        "line": 197,
+        "methodSha256": "ba80065c65a686ee4a9f9bae4d161e0adcaeea5735e71d32d58d2e920aa841b1"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_CREDIT_ACCOUNT_QUEUE_AND_EXECUTION_ARE_OBSERVATIONS_WITHOUT_NATIVE_IO",
+      "requirement": "account queue and execution are observations without native io",
+      "test": {
+        "file": "tools/msw/tests/storage/storage_credit_integration_regression.py",
+        "method": "StorageCreditIntegrationRegression.test_account_queue_and_execution_are_observations_without_native_io"
+      },
+      "sourceTestEvidence": {
+        "line": 741,
+        "methodSha256": "b9b80c8ee47d19c65d32f0556535d627d30b70ef33393d9121c02a51874fcece"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "HANDLER_D_CREDIT_PAYLOAD_COLLECTION_TIME_IS_SEPARATE_FROM_ACTUAL_STORAGE_ATTEMPTS",
+      "requirement": "payload collection time is separate from actual storage attempts",
+      "test": {
+        "file": "tools/msw/tests/storage/storage_credit_integration_regression.py",
+        "method": "StorageCreditIntegrationRegression.test_payload_collection_time_is_separate_from_actual_storage_attempts"
+      },
+      "sourceTestEvidence": {
+        "line": 777,
+        "methodSha256": "6ea00fea80506a819c17e1b46edde77802a82fa18f3430fe8ddadcca1a2f04b0"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "native": "Explicit native/entity/storage/timer/codec ports; not Maker or live storage.",
+        "limits": [
+          "Does not prove unrelated feature business logic or full a23 roundtrip.",
+          "Some manager notification or serializer ports replace their production implementation; scope is stated in handler notes."
+        ]
+      }
+    },
+    {
+      "id": "LOAD_ROW_12_EVIDENCE_01",
+      "requirement": "Supplemental authored evidence for LOAD_ROW_12",
+      "test": {
+        "file": "tools/msw/tests/storage/exploration_checkpoint_archive_regression.py"
+      },
+      "coverage": {
+        "loadFailureRows": [
+          12
+        ]
+      }
+    },
+    {
+      "id": "LOAD_ROW_12_EVIDENCE_02",
+      "requirement": "Supplemental authored evidence for LOAD_ROW_12",
+      "test": {
+        "file": "tools/msw/tests/storage/auto_archive_replay_reuse_regression.py"
+      },
+      "coverage": {
+        "loadFailureRows": [
+          12
+        ]
+      }
+    },
+    {
+      "id": "LOAD_ROW_13_EVIDENCE_01",
+      "requirement": "Supplemental authored evidence for LOAD_ROW_13",
+      "test": {
+        "file": "tools/msw/tests/resilience/operator_reset_login_recovery_regression.py"
+      },
+      "coverage": {
+        "loadFailureRows": [
+          13
         ]
       }
     }
