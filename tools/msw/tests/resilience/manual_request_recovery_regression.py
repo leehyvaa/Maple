@@ -188,4 +188,98 @@ class ManualRequestRecoveryTests(unittest.TestCase):
             assert(#detailReads==1 and #proofReads==1 and #commands==0 and phase=='RECOVERING')
         ''')
 
+    def install_prepared_node_ack_context(self):
+        """Actual command/event/presenter/policy; transport, widgets and final route are ports."""
+        self.install_presenter_context()
+        for name in ('UIPresentationBridgeSupportLogic','UIPresentationEventBusLogic',
+                     'ManualExplorationMapViewPolicyLogic','ManualExplorationPresentationCatalogLogic',
+                     'ExpeditionPresentationRuleCatalogLogic'):
+            self.lua.globals()['_' + name]=self.h.load_class(name)
+        self.check('_UIPresentationEventBusLogic:OnEndPlay()')
+        source=(ROOT/'RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua').read_text(encoding='utf-8-sig')
+        converted=source.replace('handler OnManualRequestResult(', 'method void OnManualRequestResult(',1)
+        body=next(b for n,_,b in method_bodies(converted) if n=='OnManualRequestResult')
+        self.check('''
+            manual={playerPartyId='P01',parties={P01={nodeId='N17'}},turn=1}
+            run={runId='run-1',version=59,manual=manual,combatPreparation={preparation=true}}
+            c.GetManual=function()return manual end
+            c.GetPlayerParty=function()return manual.parties.P01 end
+            c.PresentCommandResult=function(result,json)presenter:SupportPresentCommandResult('default',result,json)end
+            c.ResetTransientPresentation=function()end
+            bridge.InvalidateSnapshotCache=function()end
+            _ManualCombatOutcomePresenterLogic={StageCommand=function()end}
+            _BattleTransitionOverlayLogic={IsIntroActive=function()return false end,Abort=function()end}
+            routeAction='';routePayload=''
+            _UIScreenStateLogic.Navigate=function(_,action,payload)
+                navigationCalls=navigationCalls+1;routeAction=action;routePayload=payload
+            end
+            receiver={HandleRequestResult=function(_,op,envelope)
+                presenter:SupportHandleRequestResult('default',op,envelope)
+            end}
+            _UIScreenStateLogic.CurrentScreen='NODE'
+            function startPrepared()
+                _ManualExplorationRequestPollSupportLogic:SupportSendCommand('default','START_COMBAT','[1,2,3]')
+                return id
+            end
+            function ackPrepared(requestId)
+                local payload={run={runId='run-1',version=60,manual=manual},
+                    version=60,replay={battleId='battle-1',runId='run-1',cues={}}}
+                receiver:OnManualRequestResult({Topic='REQUEST_RESULT',Action='ManualCommand',
+                    PayloadJson=_HttpService:JSONEncode({clientActionId=requestId,ok=true,code='OK',
+                    currentVersion=60,payloadJson=_HttpService:JSONEncode(payload)})})
+            end
+        ''')
+        self.lua.globals().receiver.OnManualRequestResult=self.lua.eval(
+            'function(self,event)\n'+lower_continue(lower_compound_assignments(body))+'\nend')
+
+    def test_prepared_node_start_ack_reaches_actual_replay_route_without_extra_reads(self):
+        self.install_prepared_node_ack_context()
+        self.check('''
+            local original=startPrepared()
+            assert(phase=='COMMAND:START_COMBAT' and #commands==1 and commands[1].id==original)
+            ackPrepared(original)
+            assert(phase=='IDLE' and id=='' and run.version==60,
+                'ACK state '..tostring(phase)..'/'..tostring(id)..'/'..tostring(run.version))
+            assert(routeAction=='START_MANUAL_REPLAY' and navigationCalls==1)
+            local projected=_HttpService:JSONDecode(routePayload)
+            assert(projected.replay.battleId=='battle-1' and projected.run.version==60)
+            assert(not recovery:Owns(c))
+            tick(20);assert(#proofReads==0 and #detailReads==0 and #commands==1)
+        ''')
+
+    def test_prepared_node_timeout_keeps_exact_snapshot_and_unrelated_screen_stays_closed(self):
+        self.install_prepared_node_ack_context()
+        self.check('''
+            local original=startPrepared()
+            tick(10);assert(phase=='RECOVERING' and id=='')
+            ackPrepared(original);tick(2)
+            assert(#commands==1 and #detailReads==1)
+            local payload={activeRun={state='ACTIVE_WAITING_INPUT',version=60,
+                run={runId='run-1',version=60,manual=manual,
+                    pendingBattleReplay={battleId='battle-1',runId='run-1',cues={}}}}}
+            receiver:OnManualRequestResult({Topic='REQUEST_RESULT',Action='ManualRunDetail',
+                PayloadJson=_HttpService:JSONEncode({clientActionId=detailReads[1],ok=true,code='OK',
+                payloadJson=_HttpService:JSONEncode(payload)})})
+            assert(run.version==60 and phase=='IDLE' and not recovery:Owns(c))
+            assert(routeAction=='START_MANUAL_REPLAY' and navigationCalls==1)
+        ''')
+        for changed in ('screen', 'run', 'command', 'preparation', 'visit'):
+            with self.subTest(changed=changed):
+                self.setUp();self.install_prepared_node_ack_context()
+                self.check(f"changed='{changed}'")
+                self.check('''
+                    if changed=='preparation' then run.combatPreparation=nil end
+                    if changed=='command' then
+                        _ManualExplorationRequestPollSupportLogic:SupportSendCommand('default','WAIT','')
+                    else startPrepared() end
+                    local original=id
+                    if changed=='screen' then _UIScreenStateLogic.CurrentScreen='PRODUCT_HOME'
+                    elseif changed=='run' then run={runId='different',version=1}
+                    elseif changed=='visit' then recovery:Leave(c,false);active=false end
+                    local before=run
+                    ackPrepared(original);tick(20)
+                    assert(run==before and navigationCalls==0 and #detailReads==0 and #proofReads==0)
+                    assert(#commands==1)
+                ''')
+
 if __name__=='__main__':unittest.main()

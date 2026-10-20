@@ -14,10 +14,15 @@ script ManualRequestRecoveryLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean Visible(table c, table owner)
-		-- A reply never takes back a screen that the player has left.
+		-- A prepared manual battle owns NODE until its original start result is consumed.
 		local state=self:State(c)
-		return owner.active~=false and owner.epoch==state.epoch and c.GetSessionActive()
-			and _UIScreenStateLogic.CurrentScreen=="MANUAL_DUNGEON"
+		if owner.active==false or owner.epoch~=state.epoch or not c.GetSessionActive() then return false end
+		if _UIScreenStateLogic.CurrentScreen=="MANUAL_DUNGEON" then return true end
+		local intent=owner.parent or owner
+		local run=c.GetRun()
+		return _UIScreenStateLogic.CurrentScreen=="NODE" and intent.preparedNodeOwner==true
+			and intent.operation=="ManualCommand" and intent.phase=="COMMAND:START_COMBAT"
+			and intent.runId~="" and run~=nil and run.runId==intent.runId
 	end
 
 	@ExecSpace("ClientOnly")
@@ -46,6 +51,8 @@ script ManualRequestRecoveryLogic extends Logic
 		local run=c.GetRun()
 		local owner={operation=operation,id=requestId,phase=c.GetRequestPhase(),epoch=state.epoch,active=true,
 			runId=run~=nil and run.runId or ""}
+		owner.preparedNodeOwner=operation=="ManualCommand" and owner.phase=="COMMAND:START_COMBAT"
+			and _UIScreenStateLogic.CurrentScreen=="NODE" and run~=nil and type(run.combatPreparation)=="table"
 		owner.readOnly=operation=="Load" or operation=="ManualRunDetail"
 		if not owner.readOnly then state.intent=owner end
 		self:Register(c,owner)
@@ -91,7 +98,7 @@ script ManualRequestRecoveryLogic extends Logic
 		-- A client consumer failure cannot turn an acknowledged command into another command.
 		if owner==nil then return end
 		local state=self:State(c)
-		if owner.active==false or owner.epoch~=state.epoch or _UIScreenStateLogic.CurrentScreen~="MANUAL_DUNGEON" then return end
+		if not self:Visible(c,owner) then return end
 		if state.active~=nil and state.active~=owner then return end
 		local retained=owner.parent or owner
 		if state.intent~=nil and state.intent~=retained then return end

@@ -101,7 +101,7 @@ six 게이트는 위 병합 SHA에서 14:00:54.762~14:08:58.588 UTC에 실제 �
 
 필수 C5 복구를 위해 **해당 CSV1개만** 최소 인용으로 정리했다. 실제172행×5열의 논리값·순서 완전 동일, UUID·저장 ID·RUID·수치 변경0, manifest 행수 변경0이다. 모든 셀에 쉼표·개행·따옴표가 없어 인용이 필요 없고,14162→12442바이트로 바깥따옴표만 제거됐다. 범용 parser·다른 CSV·원문 계정·메타데이터를 변경하지 않았다. 기존 DATA_EDIT_HERE.md에 native 읽기 제한을 기록했다. 새 SHA의 사용자 체크아웃·Refresh·실제 GetCell/카탈로그/출정 재검증 전에는 해결 PASS가 아니다.
 
-Play를 Edit로 종료했다. 초기 세션의 native 비용 로그는 보관했지만 정상20분 C11이 아니므로 비용 감소 근거로 사용하지 않는다. 자료는 외부 `reviews/phase4-bef9418a/`의 latest-build,01-login,05-dispatch-confirm,06-catalog-diagnostic-complete,07-fallback-row1,08-before-stop-metrics-complete,09-first-play-stop-normal과 `reviews/phase4-fallback-quote-minimal-feasibility.json`에 있다. 최초17:43:24 UTC 마감은 유지한다.
+Play를 Edit로 종료했다. 초기 세션의 native 비용 로그는 보관했지만 정상20분 C11이 아니므로 비용 감소 근거로 사용하지 않는다. 이전 MCP 도구 응답으로 위 관찰을 확인했지만, 대용량 원문 저장 요청이 64000바이트 제한으로 거절된 사실을 후속 파일 점검에서 발견했다. 따라서 이전 latest-build/01~09 JSON 파일을 보관 근거로 인용하지 않는다. 현재94d01 세션은 분할 저장 후 `reviews/phase4-bef9418a/94d01-runtime-through-0142.json`의 로그1902개·SHA256을 실제 재독해 확인했다. CSV 논리 동등성 근거는 `reviews/phase4-fallback-quote-minimal-feasibility.json`이다. 최초17:43:24 UTC 마감은 유지한다.
 
 ### 4단계 94d01 재검증·연출 카탈로그 경계 — 2026-10-21 01:40 KST
 
@@ -114,6 +114,12 @@ Play를 Edit로 종료했다. 초기 세션의 native 비용 로그는 보관했
 CSV 교정만으로 닫지 않고 C4를 별도로 수정했다. SkillSourceData의 ID·kind·maxLevel·levelFacts와 실제 전투/경제 규칙은 엄격하게 유지한다. Visual/Animation과 PresentationFallback은 각각 전량 검증 후 캐시를 공개하며 실패 시 연출만 제한한다. manifest의 정확한3개 연출표와 readiness 결과는 PRESENTATION/CATALOG_INVALID로 보고하고 SetSquad·StartRun·ClaimResult·시장 업무의 진입 검증을 막지 않는다. 저장 형식·재화·영수증·DB호출 추가0이다. C4 호스트19개 전체+추가2개 선택, 기존 연출3개를 통과했다. 실제 ValidateCaller 진입 경계의 증거이며 경제 지급 실행 또는 최종 Maker PASS를 대신하지 않는다. sourceMap39규칙/28레이블을 기존 생성기로 갱신했다.
 
 다음 업데이트/미확인: 최초 연출 로딩 중 동시 호출의 legacy 빈 icon 캐시 가능성(정적 위험·미재현), 실패 연출 캐시의 동일 세션 재검증/해제 미지원. 이번 기준 밖의 연출 기능 확장은 하지 않는다. 마감17:43:24 UTC와 운영 DB·게시·push 금지는 유지한다.
+
+### 4단계 C5 정상 전투 응답 수정
+
+ManualRequestRecoveryLogic1파일에서 실제 NODE 화면의 COMMAND:START_COMBAT 요청에만 전투 준비 소유권을 기록한다. 같은 session·epoch·run을 유지할 때만 정상 응답/해당 복구 snapshot을 소비하며, 다른 화면·다른 run·WAIT·preparation 없는 요청·퇴장 이후 응답은 계속 거절한다. 원 명령 재전송이나 서버 경제 변경은 없다. 실제 event decoder→presenter→policy→START_MANUAL_REPLAY 경계를 포함한 기존 회귀20/20 PASS(2.291초)이며 최종 Maker 재검증은 사용자 체크아웃 뒤 수행한다.
+
+94d01 Play는01:46:20 Edit로 종료했고 tracked diff0이다. EPHEMERAL_LEAVE_ABANDON 경로는 기록됐지만 USER_LEAVE 저장ACK는 확인하지 못했으므로 퇴장 저장 성공으로 세지 않는다. 신규 후보→246→신규 Maker 왕복과 matched Get·Set 감소는 아직 미검증이다.
 
 ## 과거 진행 기록 — 위 최신 범위로 대체
 
