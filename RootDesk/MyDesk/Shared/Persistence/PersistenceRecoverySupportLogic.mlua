@@ -440,12 +440,15 @@ script PersistenceRecoverySupportLogic extends Logic
 		-- Install only the proven participant generations; independent changes stay untouched.
 		local owner,incidentId=context.owner,pending.incidentId
 		local manager=owner:GetComponent("script.PlayerDBManagerComponent")
+		local resetProof={}
 		-- A foreign mutation or replaced participant cannot be silently overwritten on resume.
 		for key, raw in pairs(pending.payloads) do
 			assert(context.generations[key] == pending.generations[key], "RECOVERY_GENERATION_CHANGED")
 			local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
 			local target = descriptor ~= nil and owner:GetComponent(descriptor.componentType) or nil
 			assert(target ~= nil and target.RestorePayload ~= nil, "RECOVERY_PARTICIPANT_MISSING")
+			if manager._T.pendingResetLogin~=nil then resetProof[key]={target=target,before=target.PayloadJson,
+				after=raw,generation=context.generations[key],confirmedGeneration=pending.generations[key]} end
 		end
 		if result.ok then
 			for key, raw in pairs(pending.payloads) do
@@ -459,6 +462,7 @@ script PersistenceRecoverySupportLogic extends Logic
 				if runtimeResult.requiresRepair then pending.requiresRepair=true end
 				error("RUNTIME_CONTINUATION_PENDING")
 			end
+			if next(resetProof)~=nil then pcall(function() _PersistenceBootstrapPortLogic:AcceptResetLoginWriteProof(owner,resetProof) end) end
 			-- Preserve independent domains whose saves completed while this claim was pending.
 			for path, amount in pairs(pending.journal ~= nil and pending.journal.balances or {}) do
 				if pending.payloads[string.match(path, "^([^.]+)")] ~= nil then context.memory.liveOpsBalances[path] = amount end

@@ -1238,6 +1238,8 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 카탈로그 검증에서 확인한 MAIL 또는 OperationsPolicy 오류는 `PersistenceCompositionLogic`의 기존 메모리 상태 포트로 로그인 훅과 우편 poll에 전달한다. 잘못된 CSV를 여기서 다시 읽거나 정상 정책으로 추정하지 않는다. 우편 3훅만 보류하고 `OPERATOR_ACCOUNT_RESET` 등 필수 안전 훅은 건너뛰지 않는다. 고정 CSV 오류의 실제 해제는 정정 배포된 새 인스턴스의 검증이다. 현 인스턴스에는 자동 재검증이나 새 운영 refresh API가 없다. 검증 결과가 실제 정상 전환한 경우에만 기존 PersonalMail poll의 계정 직렬 경계가 같은 native owner의 미실행 우편 훅을 재개한다. 완료 훅·예외 훅·로그인 fact를 다시 실행하지 않으며, 새 타이머·정상 추가 Get/Set·저장 키는 없다. 공유 우편 수령의 fresh registry 검증과 원 실패 memo는 유지한다.
 
+필수 RESET 인박스·job·receipt의 명시적 일시 읽기 실패는 `PreserveResetLoginFailure`가 같은 native owner의 activation과 hydrated 원문·세대를 메모리에 보관한다. 보호 홈에서는 경제 요청을 열지 않으며, 기존 sparse retry timer가 읽기 회복을 확인한 뒤 `FinishLoginHooks`로 미실행 RESET과 나머지 훅만 이어간다. 전체 bootstrap·run-lock 계산·완료한 지급을 다시 실행하지 않는다. OFF·Closing·다른 pending write·owner/component 교체·예상 밖 원문/세대 변화는 준비 상태 복귀를 막는다. `ApplyConfirmedWrite`가 frozen participant를 실제 설치·ACK 처리한 경우에만 해당 participant의 이전 witness를 대조해 갱신한다. 현재 값을 통째로 다시 캡처해 보호를 해제하지 않는다. inbox/job/receipt의 결정적 불일치와 원인 불명의 업무 예외는 원문·fence를 유지하고 경보를 남긴다. 승인된 초기화의 기존 실행·정산·kick 경계는 바꾸지 않는다.
+
 bootstrap 예외 진단(2026-10-08): `PlayerDBManagerComponent.LogBootstrapException`은 실패 단계와 오류 타입을 남기고, 게시 환경의 원본 오류 문자열은 출력하지 않는다. Maker Play에서만 제어 문자를 정리한 오류 내용을 최대 512바이트로 남긴다. `AccountMigrationLogic`은 실패 도메인 키를 기록한 뒤 기존 예외를 다시 전달해 로드 실패·저장 차단을 유지한다. 진단 상태는 `_T`에만 두며 계정 저장 형식과 DB 쓰기는 추가하지 않는다.
 
 출정 조회는 `dispatchReadId`와 `dispatchReadScope`를 전송 전에 보관하고 응답 ID 및 `dispatchOverview` 범위가 모두 일치해야 적용한다. 재방문·종료 시 소유권을 비워 과거 응답을 무효화한다. 문맥 도움말은 화면 레지스트리가 늦게 준비되어도 재시도하며, 이미 연결한 컨텍스트에는 이벤트를 중복 연결하지 않는다.

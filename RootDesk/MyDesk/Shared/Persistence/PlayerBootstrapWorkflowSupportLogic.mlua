@@ -209,6 +209,7 @@ script PlayerBootstrapWorkflowSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void Activate(PlayerDBManagerComponent manager, table keys, integer migratedKeyCount, table schemaMigration)
 		-- Hydrate once; uncertain run-lock storage holds only its dependent domains while safety hooks finish.
+		manager._T.bootstrapActivation={owner=manager.Entity,keys=keys,migratedKeyCount=migratedKeyCount,schemaMigration=schemaMigration}
 		local lockRepair = { changed = false }
 		local save = _PersistenceHooksLogic:SaveCoordinatorState(manager.Entity)
 		local blocked = save.blockedDomains or {}
@@ -257,6 +258,96 @@ script PlayerBootstrapWorkflowSupportLogic extends Logic
 				action="CONTINUE_CONFIRMED_LOGIN", userVisible="NONE"
 			}) end)
 		end
+		self:FinishLoginHooks(manager,keys,migratedKeyCount,schemaMigration)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PreserveResetLoginFailure(PlayerDBManagerComponent manager, table detail)
+		-- Capture only this hydrated entity's original strings. This is a retry witness, not a durable session token.
+		if manager==nil or not isvalid(manager) or not isvalid(manager.Entity) then return end
+		local owner=manager.Entity
+		local activation=manager._T.bootstrapActivation
+		if activation==nil or activation.owner~=owner or not manager.LoadComplete or not manager.LoadSucceeded then return end
+		local snapshot={}
+		local generations=_PersistenceHooksLogic:SaveCoordinatorState(owner).domainGenerations or {}
+		for _,key in ipairs(activation.keys) do
+			local descriptor=_PersistenceDomainRegistryLogic:GetDescriptor(key)
+			local target=descriptor~=nil and owner:GetComponent(descriptor.componentType) or nil
+			if target==nil or type(target.PayloadJson)~="string" then return end
+			snapshot[key]={target=target,raw=target.PayloadJson,generation=generations[key]}
+		end
+		local native=tonumber(detail.nativeCode) or -1
+		local transient=(detail.phase=="INBOX_READ" or detail.phase=="JOB_READ" or detail.phase=="RECEIPT_READ")
+			and (native==1000001 or native==1000004 or native==1000005 or native==1000006)
+		manager._T.pendingResetLogin={owner=owner,activation=activation,snapshot=snapshot,
+			nativeCode=native,reason=detail.reason,phase=detail.phase,operationId=detail.operationId or "",retryable=transient}
+		manager._T.persistenceNativeCode=native
+		pcall(function() manager:CapturePersistenceFailure(detail.reason,"LOAD_FAILED","Operator/Application/OperatorAccountResetLogic.mlua:OnAccountLogin") end)
+		pcall(function() _ResilienceReportLogic:Record(owner,{eventType=transient and "LOAD_FAILED" or "DOMAIN_ISOLATED",
+			code=detail.reason,causeCode=detail.code or "",confirmationReadCode=native,domain="PlayerCore",
+			ruleId="OPERATOR.RESET.LOGIN_PROOF",requestKind="LOGIN_BOOTSTRAP",requestOperation="OPERATOR_ACCOUNT_RESET",
+			requestPhase=detail.phase,userVisible="FEATURE_UNAVAILABLE",severity="SEV1"}) end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AcceptResetLoginWriteProof(PlayerDBManagerComponent manager, table proof)
+		-- Only a completed frozen write may advance its exact participants; unrelated state is never recaptured.
+		if manager==nil or not isvalid(manager) or not isvalid(manager.Entity) then return false end
+		local owner=manager.Entity
+		local pending=manager._T.pendingResetLogin
+		if pending==nil or not pending.retryable or pending.owner~=owner or pending.activation~=manager._T.bootstrapActivation
+			or owner:GetComponent("script.PlayerDBManagerComponent")~=manager then return false end
+		local state=_PersistenceHooksLogic:SaveCoordinatorState(owner)
+		if state.closing or manager._T.accountResetDisconnectPending==true then return false end
+		for key,entry in pairs(proof) do
+			local witness=pending.snapshot[key]
+			local descriptor=_PersistenceDomainRegistryLogic:GetDescriptor(key)
+			local target=descriptor~=nil and owner:GetComponent(descriptor.componentType) or nil
+			if witness==nil or target~=entry.target or target~=witness.target or witness.raw~=entry.before
+				or witness.generation~=entry.generation or entry.confirmedGeneration~=entry.generation
+				or (state.domainGenerations or {})[key]~=entry.confirmedGeneration or target.PayloadJson~=entry.after then return false end
+		end
+		for key,entry in pairs(proof) do
+			pending.snapshot[key].raw,pending.snapshot[key].generation=entry.after,entry.confirmedGeneration
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ResumeResetLogin(PlayerDBManagerComponent manager)
+		-- A sparse read retry resumes mandatory RESET first; it never reloads or grants an already-completed hook again.
+		if manager==nil or not isvalid(manager) or not isvalid(manager.Entity) then return false end
+		local owner=manager.Entity
+		local pending=manager._T.pendingResetLogin
+		if pending==nil or not pending.retryable or pending.owner~=owner or pending.activation~=manager._T.bootstrapActivation
+			or owner:GetComponent("script.PlayerDBManagerComponent")~=manager or manager.UnsafeSession then return false end
+		if not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_RECHECK_ENABLED") or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED") then return false end
+		local state=_PersistenceHooksLogic:SaveCoordinatorState(owner)
+		if state.closing or state.operationInProgress or state.writeInProgress or state.recoveryPending or manager._T.pendingBootstrapCommit~=nil
+			or manager._T.accountResetDisconnectPending==true then return false end
+		for key,witness in pairs(pending.snapshot) do
+			local descriptor=_PersistenceDomainRegistryLogic:GetDescriptor(key)
+			local target=descriptor~=nil and owner:GetComponent(descriptor.componentType) or nil
+			if target~=witness.target or target.PayloadJson~=witness.raw or (state.domainGenerations or {})[key]~=witness.generation then
+				pending.retryable=false
+				pcall(function() _ResilienceReportLogic:Record(owner,{eventType="DOMAIN_ISOLATED",code="RESET_LOGIN_SOURCE_CHANGED",
+					ruleId="OPERATOR.RESET.LOGIN_PROOF",domain=key,requestKind="LOGIN_BOOTSTRAP",severity="SEV1"}) end)
+				return false
+			end
+		end
+		if not _PersistenceResiliencePortLogic:SetProtectedShellBarrier(owner,false) then return false end
+		manager._T.protectedShell,manager._T.protectedShellReason,manager._T.persistenceTerminal=nil,nil,nil
+		manager.LoadComplete,manager.LoadSucceeded,manager.RequestReady,manager.IsLoading=true,true,false,false
+		manager._T.notifyProfileRecovered=true
+		local activation=pending.activation
+		self:FinishLoginHooks(manager,activation.keys,activation.migratedKeyCount,activation.schemaMigration)
+		log("[VRF] RESET_LOGIN_RECHECK_FINISHED ready="..tostring(manager.RequestReady))
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void FinishLoginHooks(PlayerDBManagerComponent manager, table keys, integer migratedKeyCount, table schemaMigration)
+		-- Resume ordered hooks without rehydrating, recomputing run locks, or repeating committed bootstrap writes.
 		local owner = manager.Entity
 		local canContinue = function()
 			return isvalid(manager) and isvalid(owner) and manager.LoadComplete and manager.LoadSucceeded
@@ -289,6 +380,7 @@ script PlayerBootstrapWorkflowSupportLogic extends Logic
 			end)
 		end
 		self:ObserveActivation(manager, keys, migratedKeyCount, schemaMigration)
+		manager._T.pendingResetLogin,manager._T.bootstrapActivation=nil,nil
 	end
 
 	@ExecSpace("ServerOnly")

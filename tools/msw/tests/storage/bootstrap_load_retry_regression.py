@@ -29,7 +29,7 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
         harness.load_class("PlayerDBManagerComponent", {
             "LoadAndBootstrap", "LoadBootstrapStoragePayloads", "GetStorageKeys",
             "GetLegacyStorageKeys", "FailLoad", "HandleTerminalLoadFailure", "CapturePersistenceFailure", "BlockUnsafeSaves",
-            "EnterProtectedShell", "IsProtectedQuotaRead", "IsProtectedLegacyRead", "ScheduleProtectedReadRetry", "OnUpdate",
+            "EnterProtectedShell", "IsProtectedQuotaRead", "IsProtectedLegacyRead", "IsProtectedResetRead", "ScheduleProtectedReadRetry", "OnUpdate",
         })
         catalogs = ROOT / "RootDesk" / "MyDesk" / "Data" / "Catalogs"
         with (catalogs / "PersistenceDomainData.csv").open(encoding="utf-8-sig", newline="") as src:

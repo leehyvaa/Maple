@@ -423,7 +423,7 @@ script OperatorAccountResetLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnAccountLogin(Entity owner)
-		-- Runs before gameplay requests open. A failed step leaves the job waiting for the next login.
+		-- Runs before gameplay requests open; only explicit transient proof reads can resume this hydrated login.
 		if not isvalid(owner) or owner.PlayerComponent == nil then return end
 		local enabled = _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_ACCOUNT_RESET_ENABLED")
 		if not enabled and _OperationalFlagLogic.LastVerifiedAt == 0 and _LiveOpsCatalogLogic:EnsureLoaded() then
@@ -445,6 +445,8 @@ script OperatorAccountResetLogic extends Logic
 		if not inbox.ok then
 			log_warning("DE-OPS RESET_LOGIN_BLOCKED reason=INBOX_READ_FAILED code=" .. tostring(inbox.code))
 			local failureCode = inbox.code == "RECORD_INVALID" and "ACCOUNT_RESET_INBOX_INVALID" or "ACCOUNT_RESET_INBOX_UNAVAILABLE"
+			pcall(function() _PersistenceBootstrapPortLogic:PreserveResetLoginFailure(owner,{reason=failureCode,
+				phase="INBOX_READ",code=inbox.code,nativeCode=inbox.nativeCode}) end)
 			if isvalid(manager) then manager:FailLoad(failureCode) end
 			return
 		end
@@ -462,17 +464,25 @@ script OperatorAccountResetLogic extends Logic
 		save.OperationInProgress = true
 		local committedCleanupIncomplete = false
 		local appliedJob = nil
+		local readFailure = nil
+		local noteReadFailure=function(phase,loaded,operationId)
+			if readFailure==nil then readFailure={reason="ACCOUNT_RESET_INCOMPLETE",phase=phase,
+				code=loaded.missing and "RECORD_MISSING" or loaded.code,nativeCode=loaded.nativeCode,operationId=operationId} end
+		end
 		local executed, failure = pcall(function()
 			for _, operationId in ipairs(operationIds) do
 				local loaded = storage:Read(storage:JobKey(operationId))
-				if not loaded.ok or loaded.missing then committedCleanupIncomplete = true break end
+				if not loaded.ok or loaded.missing then noteReadFailure("JOB_READ",loaded,operationId); committedCleanupIncomplete = true break end
+				if loaded.data.action==self.Action and loaded.data.targetProfileCode~=profileCode then
+					noteReadFailure("JOB_READ",{code="RESET_JOB_TARGET_MISMATCH"},operationId);committedCleanupIncomplete=true;break
+				end
 				if loaded.ok and not loaded.missing and loaded.data.action == self.Action and loaded.data.targetProfileCode == profileCode then
 					local state = loaded.data.state
 					log("DE-OPS RESET_LOGIN_JOB operation=" .. operationId .. " state=" .. tostring(state))
 					if state == "READY" or state == "WAITING_TARGET" or state == "BACKUP_PENDING" or state == "EXECUTION_RESERVED" or state == "UNKNOWN" then
 						if not enabled then
 							local receipt = _OperatorOperationReceiptLogic:Read(profileCode, _OperatorOperationReceiptLogic:Key(operationId, self.EffectKind))
-							if not receipt.ok then committedCleanupIncomplete = true
+							if not receipt.ok then noteReadFailure("RECEIPT_READ",receipt,operationId); committedCleanupIncomplete = true
 							elseif not receipt.missing and not self:Finish(owner, loaded.data, loaded.raw, receipt.value).ok then committedCleanupIncomplete = true end
 						else
 							save._T.resetBackupPreparing = {}
@@ -489,12 +499,14 @@ script OperatorAccountResetLogic extends Logic
 							end
 							if not result.ok then
 								local receipt = _OperatorOperationReceiptLogic:Read(profileCode, _OperatorOperationReceiptLogic:Key(operationId, self.EffectKind))
+								if not receipt.ok then noteReadFailure("RECEIPT_READ",receipt,operationId) end
 								if not receipt.ok or not receipt.missing then committedCleanupIncomplete = true end
 							end
 						end
 					elseif state == "SHARED_CLEANUP_PENDING" or state == "EFFECT_COMMITTED_AUDIT_PENDING" then
 						local receipt = _OperatorOperationReceiptLogic:Read(profileCode, _OperatorOperationReceiptLogic:Key(operationId, self.EffectKind))
 						if not receipt.ok or receipt.missing or not self:Finish(owner, loaded.data, loaded.raw, receipt.value).ok then
+							if not receipt.ok or receipt.missing then noteReadFailure("RECEIPT_READ",receipt,operationId) end
 							committedCleanupIncomplete = true
 						end
 					elseif state == "CANCELED" or state == "COMPLETED" or state == "REVIEW_REQUIRED" then
@@ -502,7 +514,7 @@ script OperatorAccountResetLogic extends Logic
 						storage:UnlinkInbox(profileCode, operationId)
 					end
 				end
-				if not isvalid(owner) then break end
+				if committedCleanupIncomplete or not isvalid(owner) then break end
 			end
 		end)
 		if appliedJob ~= nil and Environment:IsPublishedPlay() and isvalid(owner) and isvalid(manager) then
@@ -517,7 +529,12 @@ script OperatorAccountResetLogic extends Logic
 		end
 		if isvalid(save) then save._T.resetBackupPreparing = nil save._T.resetBackupReady = nil end
 		if not executed then log_error("DE-OPS RESET_LOGIN_EXCEPTION error=" .. tostring(failure)) end
-		if (committedCleanupIncomplete or not executed) and isvalid(manager) then manager:FailLoad("ACCOUNT_RESET_INCOMPLETE") end
+		if (committedCleanupIncomplete or not executed) and isvalid(manager) then
+			local detail=executed and readFailure or nil
+			pcall(function() _PersistenceBootstrapPortLogic:PreserveResetLoginFailure(owner,detail or {
+				reason="ACCOUNT_RESET_INCOMPLETE",phase="APPLICATION",code="RESET_EFFECT_UNCONFIRMED",nativeCode=-1}) end)
+			manager:FailLoad("ACCOUNT_RESET_INCOMPLETE")
+		end
 	end
 
 	@ExecSpace("ServerOnly")

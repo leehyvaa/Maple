@@ -45,6 +45,24 @@ script PersistenceBootstrapPortLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void PreserveResetLoginFailure(Entity owner, table detail)
+		-- The bootstrap owner decides whether this existing RESET read can be resumed safely.
+		self:Workflow().preserveResetLogin(owner,detail)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AcceptResetLoginWriteProof(Entity owner, table proof)
+		-- Forward only post-install participant evidence from the frozen write coordinator.
+		return self:Workflow().acceptResetProof(owner,proof)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ResumeResetLogin(Entity owner)
+		-- Reuse the hydrated native entity and its hook progress, never create another account session.
+		return self:Workflow().resumeResetLogin(owner)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ResumeDeferredMailHooks(Entity owner)
 		-- The existing mail poll owns serialization; this callback resumes only its never-executed login work.
 		return self:Workflow().resumeMailHooks(owner)

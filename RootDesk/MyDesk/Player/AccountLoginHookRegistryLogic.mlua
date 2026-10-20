@@ -61,6 +61,11 @@ script AccountLoginHookRegistryLogic extends Logic
 				log_error("DE-ACCOUNT LOGIN_HOOK_FAILED id=" .. hook.id)
 				return false
 			end
+			if hook.id=="OPERATOR_ACCOUNT_RESET" and not canContinue() then
+				-- A read failure returned normally after protecting the account; it did not finish this mandatory hook.
+				progress.completed[hook.id],progress.deferred[hook.id]=nil,true
+				return false
+			end
 			progress.completed[hook.id], progress.deferred[hook.id] = true, nil
 			if not canContinue() then return false end
 		end

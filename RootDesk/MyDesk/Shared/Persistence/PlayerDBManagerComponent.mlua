@@ -306,7 +306,7 @@ script PlayerDBManagerComponent extends Component
 			return
 		end
 		if self._T.protectedShell == true and (self:IsProtectedQuotaRead(self._T.protectedShellReason or "")
-			or self:IsProtectedLegacyRead(self._T.protectedShellReason or "")) then
+			or self:IsProtectedLegacyRead(self._T.protectedShellReason or "") or self:IsProtectedResetRead(self._T.protectedShellReason or "")) then
 			self:ScheduleProtectedReadRetry()
 			return
 		end
@@ -749,6 +749,13 @@ script PlayerDBManagerComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsProtectedResetRead(string reason)
+		-- Only an explicitly captured transient RESET proof read may resume the existing hydrated login.
+		local pending=self._T.pendingResetLogin
+		return pending~=nil and pending.retryable==true and pending.owner==self.Entity and pending.reason==reason
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean IsProtectedLegacyRead(string reason)
 		-- Only transient reads of an existing terminal reference retry; corrupt/missing frozen inputs do not.
 		if reason=="LEGACY_TERMINAL_READ_EXCEPTION" then return true end
@@ -774,11 +781,13 @@ script PlayerDBManagerComponent extends Component
 	method void ScheduleProtectedReadRetry()
 		-- Credit exhaustion is transient infrastructure failure; retry sparsely without a foreground wait.
 		local reason = self._T.protectedShellReason or ""
-		if self._T.protectedShell ~= true or (not self:IsProtectedQuotaRead(reason) and not self:IsProtectedLegacyRead(reason))
+		if _PersistenceHooksLogic:SaveCoordinatorState(self.Entity).closing then return end
+		if self._T.protectedShell ~= true or (not self:IsProtectedQuotaRead(reason) and not self:IsProtectedLegacyRead(reason) and not self:IsProtectedResetRead(reason))
 			or self.LoadRetryTimerId > 0 or self.IsLoading or self._T.pendingBootstrapCommit ~= nil then return end
 		if not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_RECHECK_ENABLED")
 			or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED") then return end
 		local quota = tonumber(string.match(reason,"(%d+)$"))==1000005
+			or (self:IsProtectedResetRead(reason) and self._T.pendingResetLogin.nativeCode==1000005)
 		local delay = math.max(quota and 60 or 10,(self._T.quotaReadRetryAt or 0)-_UtilLogic.ElapsedSeconds)
 		local scheduled,timerId = pcall(function() return _TimerService:SetTimerOnce(function()
 			if not isvalid(self) or not isvalid(self.Entity) then return end
@@ -787,6 +796,11 @@ script PlayerDBManagerComponent extends Component
 				or self._T.pendingBootstrapCommit ~= nil then return end
 			if not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_RECHECK_ENABLED")
 				or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED") then return end
+			if self:IsProtectedResetRead(reason) then
+				_PersistenceBootstrapPortLogic:ResumeResetLogin(self.Entity)
+				self:ScheduleProtectedReadRetry()
+				return
+			end
 			if not _PersistenceResiliencePortLogic:SetProtectedShellBarrier(self.Entity,false) then return end
 			self._T.protectedShell,self._T.protectedShellReason,self._T.persistenceTerminal = nil,nil,nil
 			self._T.notifyProfileRecovered = true
@@ -818,9 +832,10 @@ script PlayerDBManagerComponent extends Component
 		pcall(function() _PersistenceIncidentLogic:Record(self.Entity,incidentId,self._T.persistenceOperation or reason,
 			self._T.persistenceNativeCode or -1,"LOAD","READ_ONLY",{resolution=reason}) end)
 		log_error("[VRF] LOAD_PROTECTED reason=" .. reason .. " reconnectRequired=false")
-		if self:IsProtectedQuotaRead(reason) or self:IsProtectedLegacyRead(reason) then
+		if self:IsProtectedQuotaRead(reason) or self:IsProtectedLegacyRead(reason) or self:IsProtectedResetRead(reason) then
 			self._T.quotaReadRetryRound = (self._T.quotaReadRetryRound or 0) + 1
 			local quota = tonumber(string.match(reason,"(%d+)$"))==1000005
+				or (self:IsProtectedResetRead(reason) and self._T.pendingResetLogin.nativeCode==1000005)
 			local delays={10,30,60,300}
 			local delay = quota and math.min(300,60 * 2 ^ math.min(3,self._T.quotaReadRetryRound-1))
 				or delays[math.min(4,self._T.quotaReadRetryRound)]
