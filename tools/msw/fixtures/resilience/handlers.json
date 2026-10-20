@@ -1490,7 +1490,7 @@
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/Market/Application/TransferMarketApplicationLogic.mlua",
         "line": 478,
-        "methodSha256": "16f71c41d9b7a3a6517a504cbdc1d20651351bca39ea30a86c7e068143f60ea2",
+        "methodSha256": "6f3cc99bd71b03b067dd9987a1cd724736d31bd2cc82a334fb96e8a4b66a3bf3",
         "execSpace": "ServerOnly"
       },
       "participants": "UNREVIEWED",
@@ -1516,8 +1516,8 @@
       ],
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/Market/Application/TransferMarketApplicationLogic.mlua",
-        "line": 629,
-        "methodSha256": "64084a25f359721c4334dd0623fe18590c5f21ca533de55f4d6877110312f5ab",
+        "line": 632,
+        "methodSha256": "8a2caac6871580da2f1e6c5f8a2be10d20094b1ebc62e5981174256b6d17ae64",
         "execSpace": "ServerOnly"
       },
       "participants": "UNREVIEWED",
@@ -1543,8 +1543,8 @@
       ],
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/Market/Application/TransferMarketApplicationLogic.mlua",
-        "line": 776,
-        "methodSha256": "a9e0f63cc69d1c14511a41603c20084debc07593a7be2c49fee582225ffc090b",
+        "line": 780,
+        "methodSha256": "4373d507a5c147db8c88fb1eb4f614703c03cd7d027d66334de42519faab9dce",
         "execSpace": "ServerOnly"
       },
       "participants": "UNREVIEWED",
@@ -1632,10 +1632,11 @@
       "reason": [],
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/Market/Application/TransferMarketPeriodicLogic.mlua",
-        "line": 8,
-        "methodSha256": "62bc42b549c7a7118aff6d5611d9e7d6bc252f68f4a9598d4b4f56ea930db776",
+        "line": 10,
+        "methodSha256": "42434f55f569920e375b55fc8fa0b585fb7ca46c6f42265b34ec2485a816e5ef",
         "execSpace": "ServerOnly"
-      }
+      },
+      "sourceReviewScope": "43d7adfc: actual periodic lifecycle/cadence methods run in market_periodic_regression with native timer/clock RAM ports; source coordinates updated only, missing B3 policies remain unreviewed."
     },
     {
       "id": "RootDesk/MyDesk/Objectives/Application/GameplayFactOutboxLogic.mlua#Drain",
@@ -8866,15 +8867,71 @@
         "methodSha256": "adb9b1c0d7c3b2ae35de0468348389fa4c2dcf77eb87103e6ac0e1231bb11216",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
+      "participants": {
+        "reads": [
+          "Resources"
+        ],
+        "writes": [
+          "Resources"
+        ],
+        "authority": "Actual SaveAtomicKeysAndWait collection and physical layout remain write authority; static metadata grants no writes."
+      },
+      "physicalKeyPolicy": "Existing Resources physical layout and existing journal rules; no new schema/keys introduced by Tutorial.",
+      "storageMode": "DIRECT_SAVE_ATOMIC_KEYS_EXISTING_COORDINATOR_TRANSACTION_NO_UOW",
+      "receiptPolicy": "Tutorial schema1 grantGeneration/rewardGranted/seenCards and monotonic progress provide idempotence; economic wallet/appliedOps preserved unchanged.",
+      "stageCases": {
+        "response": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_NORMAL",
+            "HANDLER_TUTORIAL_RPC_AUTH",
+            "HANDLER_TUTORIAL_RPC_UNKNOWN",
+            "HANDLER_TUTORIAL_RPC_REPLAY",
+            "HANDLER_TUTORIAL_RPC_RECHECK",
+            "HANDLER_TUTORIAL_RPC_REPLY"
+          ]
+        },
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_AUTH",
+            "HANDLER_TUTORIAL_RPC_PREWRITE"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_UNKNOWN",
+            "HANDLER_TUTORIAL_RPC_REPLAY",
+            "HANDLER_TUTORIAL_RPC_RECHECK"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_UNKNOWN"
+          ]
+        }
+      },
       "flagCases": [],
       "rollbackCases": [],
       "creditCase": null,
-      "testIds": []
+      "testIds": [
+        "HANDLER_TUTORIAL_RPC_NORMAL",
+        "HANDLER_TUTORIAL_RPC_AUTH",
+        "HANDLER_TUTORIAL_RPC_PREWRITE",
+        "HANDLER_TUTORIAL_RPC_UNKNOWN",
+        "HANDLER_TUTORIAL_RPC_REPLAY",
+        "HANDLER_TUTORIAL_RPC_RECHECK",
+        "HANDLER_TUTORIAL_RPC_REPLY"
+      ],
+      "reviewStatus": "HOST_REPRESENTATIVE_PHASES_PARTIAL_POLICIES_UNREVIEWED",
+      "limitations": [
+        "Host source execution with native storage/time/entity/JSON/auth policy/collection/catalog ports; no SDK, Maker, all tutorial rows, or actual network guarantee.",
+        "Actual Tutorial apps call Resources + SaveAtomicKeysAndWait directly. No UoW is entered; this evidence must not be described as Tutorial UoW execution.",
+        "SendTrackedResult is a final transport fault port: StageObservedResult, FinalizeRequest proof metadata and client response reducers are not exercised.",
+        "Auth rejection tests execute RPC entry only; prewrite app exception uses actual ApplySupportPayload followed by injected throw.",
+        "Incomplete ACK stores all intended values but omits a returned key. It is not proof of a platform partial atomic commit.",
+        "Only RECHECK consumer OFF/ON is demonstrated. Full ROLLFORWARD/LIVE_RELOAD flag matrix remains unreviewed.",
+        "Current normal one transaction/zero reads is not a released comparison. creditCase remains null and rollbackCases empty pending actual a23 tests.",
+        "Committed postprocess evidence is actual recovery finalization after an uncertain native outcome; there is no independent injected tutorial analytics/JSON postprocess exception."
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeTutorialLogic.mlua#RequestPersist",
@@ -8892,15 +8949,71 @@
         "methodSha256": "fcb264e8299ebb2494d0395e742b60ec88b21eb701711aaed5746041d2717d85",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
+      "participants": {
+        "reads": [
+          "Resources"
+        ],
+        "writes": [
+          "Resources"
+        ],
+        "authority": "Actual SaveAtomicKeysAndWait collection and physical layout remain write authority; static metadata grants no writes."
+      },
+      "physicalKeyPolicy": "Existing Resources physical layout and existing journal rules; no new schema/keys introduced by Tutorial.",
+      "storageMode": "DIRECT_SAVE_ATOMIC_KEYS_EXISTING_COORDINATOR_TRANSACTION_NO_UOW",
+      "receiptPolicy": "Tutorial schema1 grantGeneration/rewardGranted/seenCards and monotonic progress provide idempotence; economic wallet/appliedOps preserved unchanged.",
+      "stageCases": {
+        "response": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_NORMAL",
+            "HANDLER_TUTORIAL_RPC_AUTH",
+            "HANDLER_TUTORIAL_RPC_UNKNOWN",
+            "HANDLER_TUTORIAL_RPC_REPLAY",
+            "HANDLER_TUTORIAL_RPC_RECHECK",
+            "HANDLER_TUTORIAL_RPC_REPLY"
+          ]
+        },
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_AUTH",
+            "HANDLER_TUTORIAL_RPC_PREWRITE"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_UNKNOWN",
+            "HANDLER_TUTORIAL_RPC_REPLAY",
+            "HANDLER_TUTORIAL_RPC_RECHECK"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_UNKNOWN"
+          ]
+        }
+      },
       "flagCases": [],
       "rollbackCases": [],
       "creditCase": null,
-      "testIds": []
+      "testIds": [
+        "HANDLER_TUTORIAL_RPC_NORMAL",
+        "HANDLER_TUTORIAL_RPC_AUTH",
+        "HANDLER_TUTORIAL_RPC_PREWRITE",
+        "HANDLER_TUTORIAL_RPC_UNKNOWN",
+        "HANDLER_TUTORIAL_RPC_REPLAY",
+        "HANDLER_TUTORIAL_RPC_RECHECK",
+        "HANDLER_TUTORIAL_RPC_REPLY"
+      ],
+      "reviewStatus": "HOST_REPRESENTATIVE_PHASES_PARTIAL_POLICIES_UNREVIEWED",
+      "limitations": [
+        "Host source execution with native storage/time/entity/JSON/auth policy/collection/catalog ports; no SDK, Maker, all tutorial rows, or actual network guarantee.",
+        "Actual Tutorial apps call Resources + SaveAtomicKeysAndWait directly. No UoW is entered; this evidence must not be described as Tutorial UoW execution.",
+        "SendTrackedResult is a final transport fault port: StageObservedResult, FinalizeRequest proof metadata and client response reducers are not exercised.",
+        "Auth rejection tests execute RPC entry only; prewrite app exception uses actual ApplySupportPayload followed by injected throw.",
+        "Incomplete ACK stores all intended values but omits a returned key. It is not proof of a platform partial atomic commit.",
+        "Only RECHECK consumer OFF/ON is demonstrated. Full ROLLFORWARD/LIVE_RELOAD flag matrix remains unreviewed.",
+        "Current normal one transaction/zero reads is not a released comparison. creditCase remains null and rollbackCases empty pending actual a23 tests.",
+        "Committed postprocess evidence is actual recovery finalization after an uncertain native outcome; there is no independent injected tutorial analytics/JSON postprocess exception."
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeTutorialLogic.mlua#RequestMarkIntroCardSeen",
@@ -8918,15 +9031,71 @@
         "methodSha256": "a3cf6cb45c5adfb36ae734d6ef7447e50e33128e6595f49e0f44df2b7640ec22",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
+      "participants": {
+        "reads": [
+          "Resources"
+        ],
+        "writes": [
+          "Resources"
+        ],
+        "authority": "Actual SaveAtomicKeysAndWait collection and physical layout remain write authority; static metadata grants no writes."
+      },
+      "physicalKeyPolicy": "Existing Resources physical layout and existing journal rules; no new schema/keys introduced by Tutorial.",
+      "storageMode": "DIRECT_SAVE_ATOMIC_KEYS_EXISTING_COORDINATOR_TRANSACTION_NO_UOW",
+      "receiptPolicy": "Tutorial schema1 grantGeneration/rewardGranted/seenCards and monotonic progress provide idempotence; economic wallet/appliedOps preserved unchanged.",
+      "stageCases": {
+        "response": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_NORMAL",
+            "HANDLER_TUTORIAL_RPC_AUTH",
+            "HANDLER_TUTORIAL_RPC_UNKNOWN",
+            "HANDLER_TUTORIAL_RPC_REPLAY",
+            "HANDLER_TUTORIAL_RPC_RECHECK",
+            "HANDLER_TUTORIAL_RPC_REPLY"
+          ]
+        },
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_AUTH",
+            "HANDLER_TUTORIAL_RPC_PREWRITE"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_UNKNOWN",
+            "HANDLER_TUTORIAL_RPC_REPLAY",
+            "HANDLER_TUTORIAL_RPC_RECHECK"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_UNKNOWN"
+          ]
+        }
+      },
       "flagCases": [],
       "rollbackCases": [],
       "creditCase": null,
-      "testIds": []
+      "testIds": [
+        "HANDLER_TUTORIAL_RPC_NORMAL",
+        "HANDLER_TUTORIAL_RPC_AUTH",
+        "HANDLER_TUTORIAL_RPC_PREWRITE",
+        "HANDLER_TUTORIAL_RPC_UNKNOWN",
+        "HANDLER_TUTORIAL_RPC_REPLAY",
+        "HANDLER_TUTORIAL_RPC_RECHECK",
+        "HANDLER_TUTORIAL_RPC_REPLY"
+      ],
+      "reviewStatus": "HOST_REPRESENTATIVE_PHASES_PARTIAL_POLICIES_UNREVIEWED",
+      "limitations": [
+        "Host source execution with native storage/time/entity/JSON/auth policy/collection/catalog ports; no SDK, Maker, all tutorial rows, or actual network guarantee.",
+        "Actual Tutorial apps call Resources + SaveAtomicKeysAndWait directly. No UoW is entered; this evidence must not be described as Tutorial UoW execution.",
+        "SendTrackedResult is a final transport fault port: StageObservedResult, FinalizeRequest proof metadata and client response reducers are not exercised.",
+        "Auth rejection tests execute RPC entry only; prewrite app exception uses actual ApplySupportPayload followed by injected throw.",
+        "Incomplete ACK stores all intended values but omits a returned key. It is not proof of a platform partial atomic commit.",
+        "Only RECHECK consumer OFF/ON is demonstrated. Full ROLLFORWARD/LIVE_RELOAD flag matrix remains unreviewed.",
+        "Current normal one transaction/zero reads is not a released comparison. creditCase remains null and rollbackCases empty pending actual a23 tests.",
+        "Committed postprocess evidence is actual recovery finalization after an uncertain native outcome; there is no independent injected tutorial analytics/JSON postprocess exception."
+      ]
     },
     {
       "participants": "UNREVIEWED",
@@ -10984,15 +11153,68 @@
         "methodSha256": "8025024cc861a4c8c4616d639a4fa90c173af8272d91c8f6e5f05481e5057a13",
         "execSpace": "ServerOnly"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
+      "participants": {
+        "reads": [
+          "Resources"
+        ],
+        "writes": [
+          "Resources"
+        ],
+        "authority": "Actual SaveAtomicKeysAndWait collection and physical layout remain write authority; static metadata grants no writes."
+      },
+      "physicalKeyPolicy": "Existing Resources physical layout and existing journal rules; no new schema/keys introduced by Tutorial.",
+      "storageMode": "DIRECT_SAVE_ATOMIC_KEYS_EXISTING_COORDINATOR_TRANSACTION_NO_UOW",
+      "receiptPolicy": "Tutorial schema1 grantGeneration/rewardGranted/seenCards and monotonic progress provide idempotence; economic wallet/appliedOps preserved unchanged.",
+      "stageCases": {
+        "response": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_NORMAL",
+            "HANDLER_TUTORIAL_RPC_UNKNOWN",
+            "HANDLER_TUTORIAL_RPC_REPLAY",
+            "HANDLER_TUTORIAL_RPC_RECHECK",
+            "HANDLER_TUTORIAL_RPC_REPLY"
+          ]
+        },
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_PREWRITE"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_UNKNOWN",
+            "HANDLER_TUTORIAL_RPC_REPLAY",
+            "HANDLER_TUTORIAL_RPC_RECHECK"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_UNKNOWN"
+          ]
+        }
+      },
       "flagCases": [],
       "rollbackCases": [],
       "creditCase": null,
-      "testIds": []
+      "testIds": [
+        "HANDLER_TUTORIAL_RPC_NORMAL",
+        "HANDLER_TUTORIAL_RPC_PREWRITE",
+        "HANDLER_TUTORIAL_RPC_UNKNOWN",
+        "HANDLER_TUTORIAL_RPC_REPLAY",
+        "HANDLER_TUTORIAL_RPC_RECHECK",
+        "HANDLER_TUTORIAL_RPC_REPLY"
+      ],
+      "reviewStatus": "HOST_REPRESENTATIVE_PHASES_PARTIAL_POLICIES_UNREVIEWED",
+      "limitations": [
+        "Host source execution with native storage/time/entity/JSON/auth policy/collection/catalog ports; no SDK, Maker, all tutorial rows, or actual network guarantee.",
+        "Actual Tutorial apps call Resources + SaveAtomicKeysAndWait directly. No UoW is entered; this evidence must not be described as Tutorial UoW execution.",
+        "SendTrackedResult is a final transport fault port: StageObservedResult, FinalizeRequest proof metadata and client response reducers are not exercised.",
+        "Auth rejection tests execute RPC entry only; prewrite app exception uses actual ApplySupportPayload followed by injected throw.",
+        "Incomplete ACK stores all intended values but omits a returned key. It is not proof of a platform partial atomic commit.",
+        "Only RECHECK consumer OFF/ON is demonstrated. Full ROLLFORWARD/LIVE_RELOAD flag matrix remains unreviewed.",
+        "Current normal one transaction/zero reads is not a released comparison. creditCase remains null and rollbackCases empty pending actual a23 tests.",
+        "Committed postprocess evidence is actual recovery finalization after an uncertain native outcome; there is no independent injected tutorial analytics/JSON postprocess exception."
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Tutorial/Application/TutorialProgressSupportLogic.mlua#Persist",
@@ -11009,15 +11231,68 @@
         "methodSha256": "8720ab1290edec6f7aed7a0af9e2a0dd8cf7492c2b35481649a976bd9887863c",
         "execSpace": "ServerOnly"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
+      "participants": {
+        "reads": [
+          "Resources"
+        ],
+        "writes": [
+          "Resources"
+        ],
+        "authority": "Actual SaveAtomicKeysAndWait collection and physical layout remain write authority; static metadata grants no writes."
+      },
+      "physicalKeyPolicy": "Existing Resources physical layout and existing journal rules; no new schema/keys introduced by Tutorial.",
+      "storageMode": "DIRECT_SAVE_ATOMIC_KEYS_EXISTING_COORDINATOR_TRANSACTION_NO_UOW",
+      "receiptPolicy": "Tutorial schema1 grantGeneration/rewardGranted/seenCards and monotonic progress provide idempotence; economic wallet/appliedOps preserved unchanged.",
+      "stageCases": {
+        "response": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_NORMAL",
+            "HANDLER_TUTORIAL_RPC_UNKNOWN",
+            "HANDLER_TUTORIAL_RPC_REPLAY",
+            "HANDLER_TUTORIAL_RPC_RECHECK",
+            "HANDLER_TUTORIAL_RPC_REPLY"
+          ]
+        },
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_PREWRITE"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_UNKNOWN",
+            "HANDLER_TUTORIAL_RPC_REPLAY",
+            "HANDLER_TUTORIAL_RPC_RECHECK"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_UNKNOWN"
+          ]
+        }
+      },
       "flagCases": [],
       "rollbackCases": [],
       "creditCase": null,
-      "testIds": []
+      "testIds": [
+        "HANDLER_TUTORIAL_RPC_NORMAL",
+        "HANDLER_TUTORIAL_RPC_PREWRITE",
+        "HANDLER_TUTORIAL_RPC_UNKNOWN",
+        "HANDLER_TUTORIAL_RPC_REPLAY",
+        "HANDLER_TUTORIAL_RPC_RECHECK",
+        "HANDLER_TUTORIAL_RPC_REPLY"
+      ],
+      "reviewStatus": "HOST_REPRESENTATIVE_PHASES_PARTIAL_POLICIES_UNREVIEWED",
+      "limitations": [
+        "Host source execution with native storage/time/entity/JSON/auth policy/collection/catalog ports; no SDK, Maker, all tutorial rows, or actual network guarantee.",
+        "Actual Tutorial apps call Resources + SaveAtomicKeysAndWait directly. No UoW is entered; this evidence must not be described as Tutorial UoW execution.",
+        "SendTrackedResult is a final transport fault port: StageObservedResult, FinalizeRequest proof metadata and client response reducers are not exercised.",
+        "Auth rejection tests execute RPC entry only; prewrite app exception uses actual ApplySupportPayload followed by injected throw.",
+        "Incomplete ACK stores all intended values but omits a returned key. It is not proof of a platform partial atomic commit.",
+        "Only RECHECK consumer OFF/ON is demonstrated. Full ROLLFORWARD/LIVE_RELOAD flag matrix remains unreviewed.",
+        "Current normal one transaction/zero reads is not a released comparison. creditCase remains null and rollbackCases empty pending actual a23 tests.",
+        "Committed postprocess evidence is actual recovery finalization after an uncertain native outcome; there is no independent injected tutorial analytics/JSON postprocess exception."
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Tutorial/Application/TutorialProgressSupportLogic.mlua#MarkIntroCardSeen",
@@ -11034,15 +11309,68 @@
         "methodSha256": "38bdcf40d722d44fec5e378b53a9ca4493217b8f2c91487aeb26e6a517ce8ed2",
         "execSpace": "ServerOnly"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
+      "participants": {
+        "reads": [
+          "Resources"
+        ],
+        "writes": [
+          "Resources"
+        ],
+        "authority": "Actual SaveAtomicKeysAndWait collection and physical layout remain write authority; static metadata grants no writes."
+      },
+      "physicalKeyPolicy": "Existing Resources physical layout and existing journal rules; no new schema/keys introduced by Tutorial.",
+      "storageMode": "DIRECT_SAVE_ATOMIC_KEYS_EXISTING_COORDINATOR_TRANSACTION_NO_UOW",
+      "receiptPolicy": "Tutorial schema1 grantGeneration/rewardGranted/seenCards and monotonic progress provide idempotence; economic wallet/appliedOps preserved unchanged.",
+      "stageCases": {
+        "response": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_NORMAL",
+            "HANDLER_TUTORIAL_RPC_UNKNOWN",
+            "HANDLER_TUTORIAL_RPC_REPLAY",
+            "HANDLER_TUTORIAL_RPC_RECHECK",
+            "HANDLER_TUTORIAL_RPC_REPLY"
+          ]
+        },
+        "prewrite": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_PREWRITE"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_UNKNOWN",
+            "HANDLER_TUTORIAL_RPC_REPLAY",
+            "HANDLER_TUTORIAL_RPC_RECHECK"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "HANDLER_TUTORIAL_RPC_UNKNOWN"
+          ]
+        }
+      },
       "flagCases": [],
       "rollbackCases": [],
       "creditCase": null,
-      "testIds": []
+      "testIds": [
+        "HANDLER_TUTORIAL_RPC_NORMAL",
+        "HANDLER_TUTORIAL_RPC_PREWRITE",
+        "HANDLER_TUTORIAL_RPC_UNKNOWN",
+        "HANDLER_TUTORIAL_RPC_REPLAY",
+        "HANDLER_TUTORIAL_RPC_RECHECK",
+        "HANDLER_TUTORIAL_RPC_REPLY"
+      ],
+      "reviewStatus": "HOST_REPRESENTATIVE_PHASES_PARTIAL_POLICIES_UNREVIEWED",
+      "limitations": [
+        "Host source execution with native storage/time/entity/JSON/auth policy/collection/catalog ports; no SDK, Maker, all tutorial rows, or actual network guarantee.",
+        "Actual Tutorial apps call Resources + SaveAtomicKeysAndWait directly. No UoW is entered; this evidence must not be described as Tutorial UoW execution.",
+        "SendTrackedResult is a final transport fault port: StageObservedResult, FinalizeRequest proof metadata and client response reducers are not exercised.",
+        "Auth rejection tests execute RPC entry only; prewrite app exception uses actual ApplySupportPayload followed by injected throw.",
+        "Incomplete ACK stores all intended values but omits a returned key. It is not proof of a platform partial atomic commit.",
+        "Only RECHECK consumer OFF/ON is demonstrated. Full ROLLFORWARD/LIVE_RELOAD flag matrix remains unreviewed.",
+        "Current normal one transaction/zero reads is not a released comparison. creditCase remains null and rollbackCases empty pending actual a23 tests.",
+        "Committed postprocess evidence is actual recovery finalization after an uncertain native outcome; there is no independent injected tutorial analytics/JSON postprocess exception."
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeExplorationLogic.mlua#RequestObserveManualClaim",
