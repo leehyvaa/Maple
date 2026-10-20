@@ -761,6 +761,8 @@ C1의 `ResilienceMakerFaultFixtureLogic`은 현행 `PersistenceRecoveryStepLogic
 
 `PersistenceRecoverySupportLogic.ScheduleWriteRecovery`의 예약은 메모리에서 한 번만 소비한다. 이미 소비되거나 교체된 콜백은 현재 타이머 ID와 복구 작업을 변경하지 않는다. 원래 쓰기가 미확정인 동안 같은 영역의 후속 저장을 막고, 확정 후 새 세대를 저장한 뒤 도착한 옛 콜백도 저장·재확인·중복 예약을 수행하지 않는다. 이 식별은 네이티브 타이머 콜백에만 적용되며 계정 접속 소유권이나 저장 키를 추가하지 않는다.
 
+UI 예외 자동 대처는 `UIRequestWaitLogic.RecordRecovery`의 고정 rule ID·횟수만 기존 60초 `ReportWindow`에 동봉한다. timing 64행은 그대로 보존하며 최대15개 서로 다른 recovery rule과 생략 관측1개를 같은 행의 독립 scalar pair로 묶는다. 전체 packet 검증·네이티브 송신자 인증·30초 제한을 통과한 뒤 서버 composition이 기존 메모리 카운터와 보고 큐로 전달한다. `REQUEST_EXCEPTION/CLIENT_REPORTED`의 `occurrenceCount`는 회복 처리 관측 횟수이며 저장 실패나 지급 여부의 증거가 아니다. collector는 회귀도 SEV2 이하로 표시하고 기존 요청 실패·대기 비율 분모/분자에 합치지 않는다. REPORTING과 COUNTERS는 독립적으로 적용하며 새 RPC·DB 호출·플래그는 없다. 현재 공통 SDK와 명시 연결한 owner만 계측했으며 51개 화면 전체 연결을 의미하지 않는다.
+
 ### 4.1 게이트가 쓰는 세 의존 그래프
 
 `audit_release.cjs`는 목적이 다른 세 그래프를 따로 만듭니다. 하나로 합치면 판정이 섞여 잘못된 수정을 유도합니다.

@@ -26,7 +26,7 @@ METRICS = set(('login_attempted login_succeeded login_failed login_degraded requ
                'request_failed request_slow request_max_ms request_inflight request_unknown '
                'client_wait_eligible client_wait_timeout commit_success commit_failed '
                'commit_unknown commit_exhausted rule_evaluated auto_action '
-               'shape_captured shape_incomplete shape_capture_failed').split())
+                'client_recovery_occurrences shape_captured shape_incomplete shape_capture_failed').split())
 RATES = {'loadFailureRate': ('login_failed', 'login_attempted'),
          'degradedLoginRate': ('login_degraded', 'login_attempted'),
          'requestErrorRate': ('request_failed', 'request_completed'),
@@ -39,7 +39,7 @@ EVENT_FIELDS = set(('eventId incidentId eventType originEventType code causeCode
                     'patchHintId build env profileCode occurredAtUtcMs preFailure postTransition '
                     'requestKind requestOperation requestPhase nativeWriteCode confirmationReadCode '
                     'exceptionType stackFrames severity requestId elapsedMs action producerId detailCode '
-                    'evaluatedCount isolatedCount').split())
+                    'evaluatedCount isolatedCount occurrenceCount').split())
 
 
 def canonical(value):
@@ -73,6 +73,8 @@ def validate_event(event, doc):
             require(integer(value))
         elif key in ('evaluatedCount', 'isolatedCount'):
             require(integer(value, 0, 1000000))
+        elif key == 'occurrenceCount':
+            require(integer(value, 1, 10000))
         elif key == 'itemPath':
             require(isinstance(value, str) and len(value) <= 160
                     and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*(?:\[\*\])?(?:\.[A-Za-z_][A-Za-z0-9_]*(?:\[\*\])?)*', value))
@@ -318,11 +320,16 @@ class ResilienceEngine:
                 if event.get('confirmationReadCode') == 1000005 or event.get('nativeWriteCode') == 1000005:
                     severity, playbook = 'SEV1', 'PB4 크레딧 소진'
                     settlement_quota = True
+            if event.get('requestKind') == 'CLIENT_REPORTED':
+                # A client observation, including recurrence, is never proof of server/economic loss.
+                severity, playbook = 'SEV2', 'PB3 클라이언트 화면 관측'
+                display_type = 'UI 관측 생략' if event.get('action') == 'OBSERVATION_DROPPED' else 'UI 예외 자동 대처'
             detail = (f"{severity} {playbook} {'REGRESSION ' if regression else ''}{display_type} "
                       f"rule={event['ruleId']} code={event['code']} build={event['build']}\n"
                       f"root={root[:16]} fingerprint={fingerprint[:16]} incident={event.get('incidentId', '')}\n"
                       f"ruleLocation={event.get('ruleLocation', 'UNKNOWN')} transition={event.get('terminalTransitionLocation', 'NONE')} "
                       f"patch={event.get('patchHintId', 'INSPECT_RULE')}\n"
+                      f"observations={event.get('occurrenceCount', 1)} source={event.get('requestKind', 'SERVER')}\n"
                       f"pre={canonical(event.get('preFailure', {}))} post={canonical(event.get('postTransition', {}))}")
             if event['ruleId'] == 'MARKET.PERIODIC_SETTLEMENT':
                 self.market_notice(db, scope, event, at)

@@ -28,6 +28,13 @@ script ServerApplicationCompositionLogic extends Logic
 		-- The authenticated bridge receives only the producer's memory-only counter capability.
 		_ResilienceClientMetricBridgeLogic:RegisterCounterPort({record = function(metric, operation, amount)
 			_ResilienceReportLogic:RecordCounter(metric, operation, amount)
+		end, recovery = function(ruleId, operation, location, action, count)
+			_ResilienceReportLogic:RecordCounter("client_recovery_occurrences",ruleId,count)
+			_ResilienceReportLogic:Record(nil,{eventType="REQUEST_EXCEPTION",requestKind="CLIENT_REPORTED",
+				requestOperation=operation,requestPhase="CLIENT_PRESENTATION",
+				code=action=="OBSERVATION_DROPPED" and "CLIENT_UI_OBSERVATION_DROPPED" or "CLIENT_UI_EXCEPTION",
+				ruleId=ruleId,domain="UI",failureLocation=location,action=action,occurrenceCount=count,severity="SEV2",
+				patchHintId="INSPECT_UI_CONSUMER"})
 		end})
 	end
 

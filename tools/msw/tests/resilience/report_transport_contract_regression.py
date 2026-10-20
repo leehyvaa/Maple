@@ -111,6 +111,70 @@ class ReportTransportContracts(unittest.TestCase):
     def assert_game_untouched(self):
         self.lua.execute("assert(game.gold==913 and game.receipt=='UNCHANGED' and game.barrier=='KEEP' and game.pending=='FROZEN_BYTES')")
 
+    def prepare_client_recovery(self):
+        for name, methods in (
+                ('UIRequestWaitLogic', None), ('ResilienceClientMetricBridgeLogic', None),
+                ('UIScreenCoordinatorLogic', {'InstallResilienceWaitPorts'}),
+                ('ServerApplicationCompositionLogic', {'InstallResilienceClientMetricPorts'})):
+            self.h.load_class(name, methods) if methods else self.h.load_class(name)
+        self.lua.execute('''
+            senderUserId='fixture-user';clientBridge={_T={}}
+            _UserService={UserEntities={Values={}},
+                GetUserEntityByUserId=function()return {PlayerComponent={UserId='fixture-user'},GetComponent=function()return clientBridge end}end}
+            _ResiliencePolicyLogic.IsClientWaitRecoveryEnabled=function()return false end
+            _UIScreenCoordinatorLogic:InstallResilienceWaitPorts()
+            _ServerApplicationCompositionLogic:InstallResilienceClientMetricPorts()
+            clientWait=_UIRequestWaitLogic;released=0
+            clientWait:Track({active=true},'GetShop','original',{
+                visual=function()error('PRIVATE_UI_EXCEPTION_CANARY')end,
+                expired=function()released=released+1 end})
+        ''')
+
+    def test_actual_ui_recovery_reaches_isolated_collector_without_account_or_deadline_misclassification(self):
+        self.prepare_client_recovery()
+        self.lua.execute('clientWait:OnUpdate(60);assert(released==1 and next(clientWait.Entries)==nil)')
+        self.advance(60)
+        self.report.CaptureWindow(self.report)
+        self.report.Flush(self.report)
+        self.report.Flush(self.report)
+        with self.archive.connect() as db:
+            events = [json.loads(row[0]) for row in db.execute('SELECT body FROM resilience_events')]
+            windows = [json.loads(row[0]) for row in db.execute('SELECT body FROM resilience_windows')]
+            fingerprints = db.execute('SELECT root_fingerprint,fingerprint FROM resilience_events').fetchall()
+        self.assertEqual(len(events), 1)
+        event = events[0]
+        self.assertEqual((event['ruleId'], event['occurrenceCount'], event['requestKind']),
+                         ('UI.WAIT.VISUAL', 1, 'CLIENT_REPORTED'))
+        self.assertRegex(event['ruleLocation'], r'Shared/UIShell/Screen/UIRequestWaitLogic\.mlua:\d+$')
+        self.assertTrue(all(len(value) == 64 for value in fingerprints[0]))
+        self.assertNotIn('profileCode', event)
+        self.assertNotIn('preFailure', event)
+        self.assertNotIn('PRIVATE_UI', ''.join(self.http_bodies))
+        counts = {(row['metric'], row['operation']): row['value'] for row in windows[0]['counters']}
+        self.assertEqual(counts[('client_recovery_occurrences', 'UI.WAIT.VISUAL')], 1)
+        for deadline in ('VISUAL', 'HARD'):
+            self.assertEqual(counts[('client_wait_eligible', 'CLIENT:GetShop:' + deadline)], 1)
+            self.assertEqual(counts[('client_wait_timeout', 'CLIENT:GetShop:' + deadline)], 1)
+        self.assertFalse(any(key[0] in ('login_failed', 'request_failed', 'commit_failed') for key in counts))
+        self.assert_game_untouched()
+
+    def test_client_recovery_reporting_and_counter_four_switch_combinations_are_independent(self):
+        for reporting, counters in ((False, False), (False, True), (True, False), (True, True)):
+            with self.subTest(reporting=reporting, counters=counters):
+                self.report.OnEndPlay(self.report)
+                self.report.OnBeginPlay(self.report)
+                self.prepare_client_recovery()
+                self.lua.globals().switches.RESILIENCE_REPORTING_ENABLED = reporting
+                self.lua.globals().switches.RESILIENCE_COUNTERS_ENABLED = counters
+                self.lua.execute('clientWait:OnUpdate(60);assert(released==1)')
+                self.assertEqual(len(self.report._T.events), 1 if reporting else 0)
+                values = {(v.metric, v.operation): v.value for v in self.report._T.counters.values()}
+                self.assertEqual(values.get(('client_recovery_occurrences', 'UI.WAIT.VISUAL'), 0), 1 if counters else 0)
+                self.assertFalse(any(key[0] in ('login_failed', 'request_failed', 'commit_failed') for key in values))
+                self.lua.execute('clientWait:OnEndPlay()')
+                self.assertEqual(len(self.lua.globals().clientWait.RecoveryCounters), 0)
+                self.assert_game_untouched()
+
     def test_transport_outage_overflow_restart_duplicate_and_429_without_native_storage(self):
         # Full/cold queue: collecting and the first attempted flush never resolve configuration from DB.
         for index in range(400):

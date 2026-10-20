@@ -83,6 +83,8 @@ script ResilienceReportLogic extends Logic
 			local value = event[key]
 			if type(value) == "number" and value >= 0 and value <= 1000000 and value == math.floor(value) then result[key] = value end
 		end
+		if type(event.occurrenceCount)=="number" and event.occurrenceCount==math.floor(event.occurrenceCount)
+			and event.occurrenceCount>=1 and event.occurrenceCount<=10000 then result.occurrenceCount=event.occurrenceCount end
 		for _, key in ipairs({"ruleLocation", "failureLocation", "terminalTransitionLocation"}) do
 			local value = event[key] or snapshot[key]
 			if key=="ruleLocation" and (type(event.ruleLocation)~="string" or event.ruleLocation=="") then
@@ -186,7 +188,7 @@ script ResilienceReportLogic extends Logic
 			request_completed=true, request_failed=true, request_slow=true, request_max_ms=true,
 			request_inflight=true, request_unknown=true, client_wait_eligible=true, client_wait_timeout=true,
 			commit_success=true, commit_failed=true, commit_unknown=true, commit_exhausted=true,
-			rule_evaluated=true, auto_action=true,shape_captured=true,shape_incomplete=true,shape_capture_failed=true}
+			rule_evaluated=true, auto_action=true,client_recovery_occurrences=true,shape_captured=true,shape_incomplete=true,shape_capture_failed=true}
 		if allowed[metric] ~= true or type(amount) ~= "number" or amount ~= amount or math.abs(amount) > 1000000000
 			or (amount < 0 and metric ~= "request_inflight") then return end
 		local label = self:Token(operation)

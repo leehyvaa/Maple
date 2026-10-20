@@ -40,7 +40,10 @@ script ManualSettlementRequestRecoveryLogic extends Logic
 		local displayed=pcall(function() view.SetUiState("CONTENT","") end)
 		local shown=true
 		if self:Current(owner) then shown=pcall(function() view.ShowSettlementFailure(owner.runId,"REQUEST_PENDING") end) end
-		if not released or not displayed or not shown then log_warning("DE-SETTLEMENT WAIT_DISPLAY_FAILED") end
+		if not released or not displayed or not shown then
+			pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.18.RELEASE") end)
+			log_warning("DE-SETTLEMENT WAIT_DISPLAY_FAILED")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -93,7 +96,11 @@ script ManualSettlementRequestRecoveryLogic extends Logic
 			if operation=="ClaimResult" and owner.id==envelope.clientActionId then
 				if envelope.ok then
 					local decoded,result=pcall(function() return _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,operation) end)
-					if not decoded then result=nil log_warning("DE-SETTLEMENT CLAIM_DECODE_FAILED") end
+					if not decoded then
+						result=nil
+						pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.18.CLAIM_DECODE") end)
+						log_warning("DE-SETTLEMENT CLAIM_DECODE_FAILED")
+					end
 					if not owner.background and self:Current(owner) and type(result)=="table" and type(result.run)=="table" and result.run.runId==owner.runId then
 						owner.confirmed=true
 						self:Deliver(owner,envelope);return true
@@ -117,7 +124,11 @@ script ManualSettlementRequestRecoveryLogic extends Logic
 		local decoded,result=pcall(function()
 			return envelope.ok and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,"ManualClaimState") or nil
 		end)
-		if not decoded then result=nil log_warning("DE-SETTLEMENT RECEIPT_DECODE_FAILED") end
+		if not decoded then
+			result=nil
+			pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.18.RECEIPT_DECODE") end)
+			log_warning("DE-SETTLEMENT RECEIPT_DECODE_FAILED")
+		end
 		if type(result)~="table" or type(result.run)~="table" or result.run.runId~=owner.runId or result.run.state~="CLAIMED" then
 			-- A confirmed claim with an unusable receipt remains protected until this view leaves.
 			owner.background=true;self:Release(owner);return
@@ -145,6 +156,7 @@ script ManualSettlementRequestRecoveryLogic extends Logic
 				self:Release(owner)
 			end
 			log_warning("DE-SETTLEMENT RECEIPT_DELIVERY_FAILED")
+			pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.18.DELIVERY") end)
 		end
 	end
 

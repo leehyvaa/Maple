@@ -11,6 +11,7 @@ class ManualSettlementWaitTests(unittest.TestCase):
         cls.h=create_harness();cls.lua=cls.h.lua
         for name in ('UIRequestWaitLogic','AutoRequestRecoveryLogic','ManualSettlementRequestRecoveryLogic','ExplorationSettlementObservationLogic'):
             cls.h.load_class(name)
+        cls.h.load_class('ResilienceClientMetricBridgeLogic')
         cls.h.load_class('ExpeditionPresentationUILogic',{'OnResultClaim','ReleasePendingSettlementClaim'})
         cls.h.load_class('RewardSummaryUILogic',{'IsPendingSettlement','ShowSettlementFailure','ClosePendingSettlement','SetWindowPresentation','Confirm','OnUpdate'})
         cls.reward_methods={name:cls.lua.globals()._RewardSummaryUILogic[name]
@@ -23,6 +24,7 @@ class ManualSettlementWaitTests(unittest.TestCase):
             function log()end;function log_warning()end;function isvalid(v)return v~=nil end
             helper=_ManualSettlementRequestRecoveryLogic;helper:OnEndPlay();waits=_UIRequestWaitLogic;waits:OnEndPlay()
             policy=true;waits:RegisterPolicyPort({enabled=function()return policy end})
+            waits:RegisterReportPort({allowRecovery=function(id)return _ResilienceClientMetricBridgeLogic:IsRecoveryRule(id)end})
             routes={};proofs={};reads={};claims={};deliveries={};releaseCalls=0;holds={}
             _UIScreenStateLogic={CurrentScreen='REWARD_SUMMARY',Navigate=function(self,a)table.insert(routes,a);self.CurrentScreen=a end}
             _PresentationCopyCatalogLogic={Text=function(_,k)return k end};_AudioCueLogic={Play=function()end}
@@ -166,6 +168,7 @@ class ManualSettlementWaitTests(unittest.TestCase):
             assert(_ManualRewardSummaryHandoffLogic.PendingFinalSettlement.cargo.gold==123)
             app:OnResultClaim();assert(#claims==0 and #reads==1)
             assert(#routes==1 and routes[1]=='OPEN_REWARD_SUMMARY')
+            assert(waits.RecoveryCounters['UI.18.DELIVERY']==1)
         ''')
 
     def test_actual_fast_ack_navigation_exception_keeps_original_guard_without_observation(self):
@@ -189,6 +192,7 @@ class ManualSettlementWaitTests(unittest.TestCase):
             assert(_ManualRewardSummaryHandoffLogic.PendingFinalSettlement.cargo.gold==123)
             app:OnResultClaim();tick(2)
             assert(#claims==0 and #reads==0 and #proofs==0 and #routes==1)
+            assert(waits.RecoveryCounters['UI.18.DELIVERY']==1)
         ''')
 
     def test_claim_and_receipt_decoder_exceptions_never_create_success_or_another_claim(self):
@@ -202,6 +206,7 @@ class ManualSettlementWaitTests(unittest.TestCase):
             app:OnResultClaim()
             assert(helper:Blocked('run') and not app.ClaimRequestPending and #claims==0 and #deliveries==0)
             assert(#reads==1 and #proofs==0)
+            assert(waits.RecoveryCounters['UI.18.CLAIM_DECODE']==1 and waits.RecoveryCounters['UI.18.RECEIPT_DECODE']==1)
         ''')
 
     def test_release_consumer_exception_cannot_skip_safe_failure_surface_or_observer(self):
@@ -212,6 +217,7 @@ class ManualSettlementWaitTests(unittest.TestCase):
             assert(not app.ClaimRequestPending and reward.PresentationMode=='SETTLEMENT_RECOVERING')
             assert(reward.ConfirmButton.Enable and helper:Blocked('run'))
             tick(2);assert(#proofs==1 and #claims==0)
+            assert(waits.RecoveryCounters['UI.18.RELEASE']>=1)
         ''')
 
     def test_reveal_and_copy_failures_cannot_remove_two_and_ten_second_escape(self):
@@ -224,6 +230,7 @@ class ManualSettlementWaitTests(unittest.TestCase):
             assert(reward.ConfirmButton.Enable and not app.ClaimRequestPending)
             assert(pcall(function()tick(8)end))
             assert(not reward.ScreenRoot.Enable and #routes==1 and #claims==0 and #proofs==0)
+            assert(waits.RecoveryCounters['UI.19.RECOVERY_DISPLAY']==1)
         ''')
 
     def test_actual_close_cleanup_exception_and_navigation_failure_do_not_repeat_close_or_claim(self):
@@ -239,6 +246,7 @@ class ManualSettlementWaitTests(unittest.TestCase):
             assert(reward.SequenceStepTimerId==0 and not holds.SETTLEMENT_CLAIM)
             assert(reward.PresentationMode=='IMMEDIATE_REWARD' and reward._T.pendingReturnRemaining==nil)
             tick(100);assert(#routes==1 and #claims==0 and #proofs==0)
+            assert(waits.RecoveryCounters['UI.19.CLEANUP']==1 and waits.RecoveryCounters['UI.19.DISMISS']==1)
         ''')
 
     def test_actual_final_render_and_close_exceptions_keep_receipt_and_consume_continuation_once(self):
@@ -262,6 +270,7 @@ class ManualSettlementWaitTests(unittest.TestCase):
             reward:Confirm();tick(100)
             assert(continued==1 and acquired==1 and not reward.ScreenRoot.Enable and #claims==0)
             assert(reward.CurrentSummary==nil and reward.OnSettlementCompleted==nil)
+            assert(waits.RecoveryCounters['UI.19.TOTAL_RENDER']==1 and waits.RecoveryCounters['UI.19.CLEANUP']==2)
         ''')
 
 if __name__=='__main__':unittest.main()

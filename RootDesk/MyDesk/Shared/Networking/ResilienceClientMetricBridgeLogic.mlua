@@ -1,10 +1,41 @@
 @Logic
 script ResilienceClientMetricBridgeLogic extends Logic
 	property table CounterPort = nil
+	property table RecoveryRules = {
+		["UI.WAIT.VISUAL"]={operation="UI_WAIT",location="Shared/UIShell/Screen/UIRequestWaitLogic.mlua:Invoke",action="CLEANUP_CONTINUED"},
+		["UI.WAIT.EXPIRED"]={operation="UI_WAIT",location="Shared/UIShell/Screen/UIRequestWaitLogic.mlua:Invoke",action="CLEANUP_CONTINUED"},
+		["UI.WAIT.COMPLETE"]={operation="UI_WAIT",location="Shared/UIShell/Screen/UIRequestWaitLogic.mlua:Invoke",action="CLEANUP_CONTINUED"},
+		["UI.WAIT.LATE"]={operation="UI_WAIT",location="Shared/UIShell/Screen/UIRequestWaitLogic.mlua:Invoke",action="CLEANUP_CONTINUED"},
+		["UI.WAIT.CLOSE"]={operation="UI_WAIT",location="Shared/UIShell/Screen/UIRequestWaitLogic.mlua:Invoke",action="CLEANUP_CONTINUED"},
+		["UI.WAIT.READ"]={operation="UI_WAIT",location="Shared/UIShell/Screen/UIRequestWaitLogic.mlua:Advance",action="READ_NOT_REPLAYED"},
+		["UI.WAIT.CURRENT"]={operation="UI_WAIT",location="Shared/UIShell/Screen/UIRequestWaitLogic.mlua:Advance",action="READ_SUPPRESSED"},
+		["UI.08.DECODE"]={operation="UI08_ALLIANCE",location="Expedition/Presentation/HeadquartersAlliancePresenterLogic.mlua:ConsumeResponse",action="ORIGINAL_INTENT_RETAINED"},
+		["UI.08.CONSUMER"]={operation="UI08_ALLIANCE",location="Expedition/Presentation/HeadquartersAlliancePresenterLogic.mlua:ConsumeResponse",action="ORIGINAL_INTENT_RETAINED"},
+		["UI.08.RECOVERY"]={operation="UI08_ALLIANCE",location="Expedition/Presentation/HeadquartersAlliancePresenterLogic.mlua:RecoverResponseView",action="CLEANUP_CONTINUED"},
+		["UI.08.FEEDBACK"]={operation="UI08_ALLIANCE",location="Expedition/Presentation/HeadquartersAlliancePresenterLogic.mlua:RecoverResponseView",action="CLEANUP_CONTINUED"},
+		["UI.09.FEEDBACK"]={operation="UI09_ALLIANCE_DONATION",location="Expedition/Presentation/HeadquartersAlliancePresenterLogic.mlua:ConsumeResponse",action="ORIGINAL_INTENT_RETAINED"},
+		["UI.18.RELEASE"]={operation="UI18_MANUAL_SETTLEMENT",location="Expedition/UI/ManualSettlementRequestRecoveryLogic.mlua:Release",action="CLEANUP_CONTINUED"},
+		["UI.18.CLAIM_DECODE"]={operation="UI18_MANUAL_SETTLEMENT",location="Expedition/UI/ManualSettlementRequestRecoveryLogic.mlua:Consume",action="ORIGINAL_INTENT_RETAINED"},
+		["UI.18.RECEIPT_DECODE"]={operation="UI18_MANUAL_SETTLEMENT",location="Expedition/UI/ManualSettlementRequestRecoveryLogic.mlua:ApplySnapshot",action="ORIGINAL_INTENT_RETAINED"},
+		["UI.18.DELIVERY"]={operation="UI18_MANUAL_SETTLEMENT",location="Expedition/UI/ManualSettlementRequestRecoveryLogic.mlua:Deliver",action="ORIGINAL_INTENT_RETAINED"},
+		["UI.19.RECOVERY_DISPLAY"]={operation="UI19_REWARD_SUMMARY",location="Exploration/UI/RewardSummaryUILogic.mlua:ShowSettlementFailure",action="FINITE_EXIT_RETAINED"},
+		["UI.19.DISMISS"]={operation="UI19_REWARD_SUMMARY",location="Exploration/UI/RewardSummaryUILogic.mlua:ClosePendingSettlement",action="DISPLAY_RETIRED"},
+		["UI.19.CLEANUP"]={operation="UI19_REWARD_SUMMARY",location="Exploration/UI/RewardSummaryUILogic.mlua:StopSettlementAnimations",action="CALLBACKS_INVALIDATED"},
+		["UI.19.TOTAL_RENDER"]={operation="UI19_REWARD_SUMMARY",location="Exploration/UI/RewardSummaryUILogic.mlua:CompleteFinalSettlementPresentation",action="CONFIRM_RETAINED"},
+		["UI.19.WAIT_EXIT"]={operation="UI19_REWARD_SUMMARY",location="Exploration/UI/RewardSummaryUILogic.mlua:OnUpdate",action="DISPLAY_RETIRED"},
+		["UI.19.CLOSE"]={operation="UI19_REWARD_SUMMARY",location="Exploration/UI/RewardSummaryUILogic.mlua:CloseView",action="DISPLAY_RETIRED"},
+		["UI.19.CONTINUATION"]={operation="UI19_REWARD_SUMMARY",location="Exploration/UI/RewardSummaryUILogic.mlua:Confirm",action="CALLBACK_CONSUMED"},
+		["UI.REPORT.OVERFLOW"]={operation="UI_REPORT",location="Shared/UIShell/Screen/UIRequestWaitLogic.mlua:RecordRecovery",action="OBSERVATION_DROPPED"}
+	}
+
+	method boolean IsRecoveryRule(string ruleId)
+		-- This fixed build map exists on both sides; client edits never change the server's copy.
+		return type(ruleId)=="string" and self.RecoveryRules[ruleId]~=nil
+	end
 
 	@ExecSpace("ServerOnly")
 	method void RegisterCounterPort(table port)
-		-- Server composition injects only the memory counter sink, never player/storage authority.
+		-- Composition injects memory diagnostic sinks, never player/storage authority.
 		self.CounterPort = port
 	end
 
@@ -15,31 +46,52 @@ script ResilienceClientMetricBridgeLogic extends Logic
 		if not isvalid(player) or player.PlayerComponent == nil or player.PlayerComponent.UserId ~= senderUserId then return end
 		local bridge = player:GetComponent("script.GameRequestBridgeComponent")
 		local port = self.CounterPort
-		if bridge == nil or port == nil or port.record == nil or type(rows) ~= "table" or #rows > 64 or sequence < 1 then return end
+		if bridge == nil or port == nil or type(rows) ~= "table" or #rows > 64 or sequence < 1 then return end
 		if _UtilLogic.ElapsedSeconds < (bridge._T.nextClientWaitReport or 0) or sequence <= (bridge._T.clientWaitSequence or 0) then return end
-		local count, labels = 0, {}
+		local count, labels, recoveryLabels, recoveryCount = 0, {}, {}, 0
 		for key, row in pairs(rows) do
 			count += 1
 			if count > 64 or type(key) ~= "number" or key ~= math.floor(key) or key < 1 or key > #rows then return end
-			if type(row) ~= "table" or type(row.operation) ~= "string" or #row.operation > 96
-				or string.match(row.operation, "^[%w_]+$") == nil or (row.deadline ~= "VISUAL" and row.deadline ~= "HARD")
-				or type(row.eligible) ~= "number" or row.eligible ~= math.floor(row.eligible) or row.eligible < 0 or row.eligible > 10000
-				or type(row.timedOut) ~= "number" or row.timedOut ~= math.floor(row.timedOut) or row.timedOut < 0 or row.timedOut > row.eligible then return end
-			for field, unused in pairs(row) do
-				if field ~= "operation" and field ~= "deadline" and field ~= "eligible" and field ~= "timedOut" then return end
+			if type(row) ~= "table" then return end
+			local timing = row.operation~=nil or row.deadline~=nil or row.eligible~=nil or row.timedOut~=nil
+			local recovery = row.recoveryRuleId~=nil or row.recoveryCount~=nil
+			if not timing and not recovery then return end
+			if timing then
+				if port.record==nil or type(row.operation) ~= "string" or #row.operation > 96
+					or string.match(row.operation, "^[%w_]+$") == nil or (row.deadline ~= "VISUAL" and row.deadline ~= "HARD")
+					or type(row.eligible) ~= "number" or row.eligible ~= math.floor(row.eligible) or row.eligible < 0 or row.eligible > 10000
+					or type(row.timedOut) ~= "number" or row.timedOut ~= math.floor(row.timedOut) or row.timedOut < 0 or row.timedOut > row.eligible then return end
+				local label=row.operation .. ":" .. row.deadline
+				if labels[label] then return end
+				labels[label]=true
 			end
-			local label = row.operation .. ":" .. row.deadline
-			if labels[label] then return end
-			labels[label] = true
+			if recovery then
+				if port.recovery==nil or not self:IsRecoveryRule(row.recoveryRuleId)
+					or type(row.recoveryCount)~="number" or row.recoveryCount~=math.floor(row.recoveryCount)
+					or row.recoveryCount<1 or row.recoveryCount>10000 or recoveryLabels[row.recoveryRuleId] then return end
+				recoveryCount+=1
+				if recoveryCount>16 then return end
+				recoveryLabels[row.recoveryRuleId]=true
+			end
+			for field, unused in pairs(row) do
+				if field ~= "operation" and field ~= "deadline" and field ~= "eligible" and field ~= "timedOut"
+					and field~="recoveryRuleId" and field~="recoveryCount" then return end
+			end
 		end
 		if count ~= #rows then return end
 		bridge._T.nextClientWaitReport = _UtilLogic.ElapsedSeconds + 30
 		bridge._T.clientWaitSequence = sequence
 		for _, row in ipairs(rows) do
-			local operation = "CLIENT:" .. row.operation .. ":" .. row.deadline
 			local ok = pcall(function()
-				port.record("client_wait_eligible", operation, row.eligible)
-				port.record("client_wait_timeout", operation, row.timedOut)
+				if row.operation~=nil then
+					local operation = "CLIENT:" .. row.operation .. ":" .. row.deadline
+					port.record("client_wait_eligible", operation, row.eligible)
+					port.record("client_wait_timeout", operation, row.timedOut)
+				end
+				if row.recoveryRuleId~=nil then
+					local rule=self.RecoveryRules[row.recoveryRuleId]
+					port.recovery(row.recoveryRuleId,rule.operation,rule.location,rule.action,row.recoveryCount)
+				end
 			end)
 			if not ok then log_warning("DE-RESILIENCE CLIENT_METRIC_SINK_FAILED") return end
 		end

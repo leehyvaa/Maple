@@ -236,6 +236,40 @@ class ResilienceCollectorTests(unittest.TestCase):
         self.archive.ingest(self.doc('fixed-doc', events=[recurrence], build='fixed'))
         self.assertEqual(self.engine.status(self.archive)['rules'][0]['state'], 'REGRESSED')
 
+    def test_client_recovery_count_and_regression_never_claim_economic_failure(self):
+        event = dict(self.event(event_type='REQUEST_EXCEPTION'), ruleId='UI.18.DELIVERY',
+                     domain='UI', requestKind='CLIENT_REPORTED', requestPhase='CLIENT_PRESENTATION',
+                     code='CLIENT_UI_EXCEPTION', action='ORIGINAL_INTENT_RETAINED',
+                     occurrenceCount=3, severity='SEV1')
+        for key in ('profileCode', 'preFailure', 'postTransition', 'itemPath', 'valueShape'):
+            event.pop(key, None)
+        window = self.window(counters=[self.counter('client_recovery_occurrences', 3, 'UI.18.DELIVERY')])
+        self.archive.ingest(self.doc(events=[event], window=window))
+        root = self.engine.status(self.archive)['rules'][0]['rootFingerprint']
+        self.engine.mark_patched(self.archive, root, 'fixed', 'local-operator', now=1001)
+        recurrence = dict(event, eventId='recurrence', build='fixed', occurredAtUtcMs=1002000)
+        self.archive.ingest(self.doc('fixed', events=[recurrence], build='fixed'))
+        self.assertEqual(self.engine.status(self.archive)['rules'][0]['state'], 'REGRESSED')
+        with self.archive.connect() as db:
+            contents = [json.loads(row[0])['content'] for row in db.execute('SELECT body FROM alerts')]
+            windows = [json.loads(row[0]) for row in db.execute('SELECT body FROM resilience_windows')]
+            events = [json.loads(row[0]) for row in db.execute('SELECT body FROM resilience_events')]
+        self.assertEqual(len(contents), 2)
+        self.assertTrue(all('SEV2 PB3 클라이언트 화면 관측' in body for body in contents))
+        self.assertTrue(all('observations=3 source=CLIENT_REPORTED' in body for body in contents))
+        self.assertFalse(any('SEV1' in body for body in contents))
+        self.assertEqual([e['occurrenceCount'] for e in events], [3, 3])
+        metrics = {counter['metric'] for window in windows for counter in window['counters']}
+        self.assertEqual(metrics, {'client_recovery_occurrences'})
+
+    def test_client_recovery_occurrence_count_is_bounded_integer(self):
+        for count in (0, -1, 10001, 1.5, True, 'PRIVATE'):
+            with self.subTest(count=count):
+                event = dict(self.event(event_type='REQUEST_EXCEPTION'), occurrenceCount=count)
+                with self.assertRaises(ValueError):
+                    self.archive.ingest(self.doc(events=[event]))
+        self.assertEqual(len(self.rows('documents')), 0)
+
     def test_heartbeat_gap_is_observation_loss_not_server_death(self):
         self.archive.ingest(self.doc(window=self.window()))
         self.engine.tick(self.archive, now=1299)

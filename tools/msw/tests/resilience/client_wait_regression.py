@@ -15,6 +15,7 @@ class ClientWaitTests(unittest.TestCase):
     def setUpClass(cls):
         cls.h = create_harness()
         cls.lua = cls.h.lua
+        cls.native_json_encode = cls.lua.globals()._HttpService.JSONEncode
         for name in ('UIRequestWaitLogic', 'UIScreenRequestSessionLogic', 'AccountMaintenanceOverlayLogic'):
             cls.h.load_class(name)
         cls.h.load_class('ResilienceClientMetricBridgeLogic')
@@ -599,6 +600,82 @@ class ClientWaitTests(unittest.TestCase):
           local owner={active=true};local reads=0;local ports={read=function()reads=reads+1 end}
           assert(waiters:DeferRead(owner,ports));assert(waiters:DeferRead(owner,ports))
           waiters:Advance(2);assert(reads==1)
+    def test_recovery_pairs_preserve_all_64_timing_rows_and_one_packet(self):
+        self.lua.globals()._HttpService.JSONEncode = type(self).native_json_encode
+        self.check('''
+          senderUserId='u';local bridge={_T={}};local totals,events={},{};local packets=0;local packetRows
+          _UtilLogic.ElapsedSeconds=100
+          _DataStorageService=setmetatable({},{__index=function()error('NO_STORAGE')end})
+          _UserService={GetUserEntityByUserId=function()return {PlayerComponent={UserId='u'},GetComponent=function()return bridge end}end}
+          _ResilienceReportLogic={RecordCounter=function(_,metric,operation,n)totals[metric..':'..operation]=(totals[metric..':'..operation] or 0)+n end,
+            Record=function(_,owner,event)assert(owner==nil);table.insert(events,event)end}
+          _ServerApplicationCompositionLogic:InstallResilienceClientMetricPorts()
+          local port=waiters.ReportPort;local send=port.send
+          port.send=function(seq,rows)packets=packets+1;packetRows=rows;send(seq,rows)end
+          for i=1,64 do waiters:Count('Operation'..i,'VISUAL',i%2==0)end
+          local keys={}
+          for id in pairs(_ResilienceClientMetricBridgeLogic.RecoveryRules)do if id~='UI.REPORT.OVERFLOW' then table.insert(keys,id)end end
+          table.sort(keys);assert(#keys>=16)
+          for i=1,16 do waiters:RecordRecovery(keys[i]);waiters:RecordRecovery(keys[i])end
+          waiters:OnUpdate(60)
+          assert(packets==1 and #packetRows==64 and #events==16)
+          for i=1,64 do
+            assert(totals['client_wait_eligible:CLIENT:Operation'..i..':VISUAL']==1)
+            assert(totals['client_wait_timeout:CLIENT:Operation'..i..':VISUAL']==(i%2==0 and 1 or 0))
+          end
+          for _,event in ipairs(events)do
+            assert(event.requestKind=='CLIENT_REPORTED' and event.occurrenceCount==2)
+            assert(event.eventType=='REQUEST_EXCEPTION' and event.severity=='SEV2' and event.profileCode==nil)
+          end
+          assert(totals['client_recovery_occurrences:UI.REPORT.OVERFLOW']==2)
+          assert(next(waiters.RecoveryCounters)==nil)
+          encodedRecoveryPacketBytes=#_HttpService:JSONEncode(packetRows)
+          assert(encodedRecoveryPacketBytes<16384)
+        ''')
+
+    def test_recovery_packet_validation_precedes_every_sink_and_rejects_private_fields(self):
+        self.check('''
+          senderUserId='u';local bridge={_T={}};local calls=0
+          _UtilLogic.ElapsedSeconds=100
+          _UserService={GetUserEntityByUserId=function()return {PlayerComponent={UserId='u'},GetComponent=function()return bridge end}end}
+          _ResilienceReportLogic={RecordCounter=function()calls=calls+1 end,Record=function()calls=calls+1 end}
+          _ServerApplicationCompositionLogic:InstallResilienceClientMetricPorts()
+          local rpc=_ResilienceClientMetricBridgeLogic
+          local timing={operation='GetShop',deadline='HARD',eligible=1,timedOut=0}
+          local good={recoveryRuleId='UI.WAIT.EXPIRED',recoveryCount=2}
+          for _,bad in ipairs({
+            {recoveryRuleId='UI.PRIVATE',recoveryCount=1},
+            {recoveryRuleId='UI.WAIT.EXPIRED',recoveryCount=0},
+            {recoveryRuleId='UI.WAIT.EXPIRED',recoveryCount=10001},
+            {recoveryRuleId='UI.WAIT.EXPIRED',recoveryCount=0/0},
+            {recoveryRuleId='UI.WAIT.EXPIRED',recoveryCount=1,payload='PRIVATE'},
+            {recoveryRuleId='UI.WAIT.EXPIRED'},
+            {recoveryRuleId='UI.WAIT.EXPIRED',recoveryCount=1,eligible=1}})do
+            rpc:ReportWindow(1,{timing,bad});assert(calls==0 and bridge._T.clientWaitSequence==nil)
+          end
+          rpc:ReportWindow(1,{timing,good,good});assert(calls==0)
+          rpc:ReportWindow(1,{timing,good});assert(calls==4 and bridge._T.clientWaitSequence==1)
+          rpc:ReportWindow(1,{good});rpc:ReportWindow(2,{good});assert(calls==4)
+        ''')
+
+    def test_actual_callback_recovery_is_counted_while_recovery_off_and_teardown_discards_it(self):
+        self.check('''
+          enabled=false;local expired=0;local packets={}
+          local allow=waiters.ReportPort.allowRecovery
+          waiters:RegisterReportPort({allowRecovery=allow,send=function(seq,rows)table.insert(packets,rows)end})
+          waiters:Track({active=true},'GetShop','first',{visual=function()error('PRIVATE')end,expired=function()expired=expired+1 end})
+          waiters:OnUpdate(60)
+          assert(expired==1 and #packets==1 and #packets[1]==2 and next(waiters.Entries)==nil)
+          local observed=0
+          for _,row in ipairs(packets[1])do
+            assert(row.payload==nil and row.message==nil)
+            if row.recoveryRuleId then assert(row.recoveryRuleId=='UI.WAIT.VISUAL' and row.recoveryCount==1);observed=observed+1 end
+          end
+          assert(observed==1)
+          waiters:RecordRecovery('UI.WAIT.EXPIRED');assert(next(waiters.RecoveryCounters)~=nil)
+          waiters:OnEndPlay();assert(next(waiters.RecoveryCounters)==nil)
+        ''')
+
           assert(waiters:DeferRead(owner,ports));waiters:Advance(2);assert(reads==2)
           assert(not waiters:DeferRead(owner,ports))
           local closed={active=true};waiters:DeferRead(closed,ports);waiters:Close(closed)

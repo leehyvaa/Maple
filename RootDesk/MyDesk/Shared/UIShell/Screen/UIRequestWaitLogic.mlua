@@ -5,6 +5,7 @@ script UIRequestWaitLogic extends Logic
 	property table Retired = {}
 	property table RetiredOrder = {}
 	property table Counters = {}
+	property table RecoveryCounters = {}
 	property table PendingReads = {}
 	property number ReportElapsed = 0
 	property integer ReportSequence = 0
@@ -69,12 +70,31 @@ script UIRequestWaitLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RecordRecovery(string ruleId)
+		-- Only fixed build labels and bounded counts leave the client; reporting cannot break cleanup.
+		pcall(function()
+			local port=self.ReportPort
+			if port==nil or port.allowRecovery==nil or port.allowRecovery(ruleId)~=true then return end
+			local count=self.RecoveryCounters[ruleId]
+			if count==nil and ruleId~="UI.REPORT.OVERFLOW" then
+				local labels=0
+				for id,unused in pairs(self.RecoveryCounters) do if id~="UI.REPORT.OVERFLOW" then labels+=1 end end
+				if labels>=15 then ruleId="UI.REPORT.OVERFLOW";count=self.RecoveryCounters[ruleId] end
+			end
+			self.RecoveryCounters[ruleId]=math.min(10000,(count or 0)+1)
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Invoke(table entry, string stage)
 		-- Claim cleanup runs despite a failing presentation callback; no callback replays a mutation.
 		local callback = entry.ports[stage]
 		if callback ~= nil then
 			local ok = pcall(function() callback(entry.requestId, entry.operation) end)
-			if not ok then log_warning("DE-UI WAIT_CALLBACK_FAILED stage=" .. stage) end
+			if not ok then
+				self:RecordRecovery("UI.WAIT." .. string.upper(stage))
+				log_warning("DE-UI WAIT_CALLBACK_FAILED stage=" .. stage)
+			end
 		end
 	end
 
@@ -139,10 +159,11 @@ script UIRequestWaitLogic extends Logic
 				self.PendingReads[owner] = nil
 				local current, permitted = true, true
 				if pending.ports.current ~= nil then current, permitted = pcall(pending.ports.current) end
+					if not current then self:RecordRecovery("UI.WAIT.CURRENT") end
 				if current and permitted then
 					owner.waitReads = (owner.waitReads or 0) + 1
 					local ok = pcall(pending.ports.read)
-					if not ok then log_warning("DE-UI WAIT_READ_CALLBACK_FAILED") end
+						if not ok then self:RecordRecovery("UI.WAIT.READ");log_warning("DE-UI WAIT_READ_CALLBACK_FAILED") end
 				end
 			end
 		end
@@ -187,10 +208,18 @@ script UIRequestWaitLogic extends Logic
 		self.ReportElapsed += math.max(0, delta)
 		if self.ReportElapsed < 60 then return end
 		self.ReportElapsed = 0
-		if next(self.Counters) == nil then return end
+		if next(self.Counters) == nil and next(self.RecoveryCounters)==nil then return end
 		local rows = {}
 		for _, row in pairs(self.Counters) do table.insert(rows, row) end
+		local recoveryIndex=0
+		for ruleId,count in pairs(self.RecoveryCounters) do
+			recoveryIndex+=1
+			local row=rows[recoveryIndex]
+			if row==nil then row={};table.insert(rows,row) end
+			row.recoveryRuleId,row.recoveryCount=ruleId,count
+		end
 		self.Counters = {}
+		self.RecoveryCounters = {}
 		self.ReportSequence += 1
 		local port = self.ReportPort
 		if port ~= nil and port.send ~= nil then
@@ -203,6 +232,7 @@ script UIRequestWaitLogic extends Logic
 	method void OnEndPlay()
 		-- Discard diagnostics and callback references; never perform a session/DB cleanup here.
 		self.Entries, self.Retired, self.RetiredOrder, self.Counters, self.PendingReads = {}, {}, {}, {}, {}
+		self.RecoveryCounters={}
 		self.ReportElapsed, self.ReportSequence = 0, 0
 		self.PolicyPort, self.ReportPort = nil, nil
 	end
