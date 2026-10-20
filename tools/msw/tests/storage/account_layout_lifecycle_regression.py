@@ -87,9 +87,13 @@ class AccountLayoutLifecycleRegression(AccountLayoutFixture):
                 self.assertEqual(plain(case, case.lua.globals().bootStores), before)
 
     def test_new_and_cold_load_keep_thirteen_domains_and_ten_physical_roots(self):
+        self.assertTrue(self.initial['projectReadinessReady'], self.initial['projectReadinessCode'])
+        self.assertEqual(self.initial['preHookDomainCount'], 13)
         self.assertEqual(len(self.initial['persistedDomains']), 13)
         self.assertEqual(len(self.initial['physicalDomainKeys']), 10)
         case, cold = self.loaded()
+        self.assertTrue(cold['projectReadinessReady'], cold['projectReadinessCode'])
+        self.assertEqual(cold['preHookDomainCount'], 13)
         self.assert_logical_equal(cold['_logical'], self.initial['_logical'])
         self.assertEqual(cold['_stored'], self.initial['_stored'])
         # Attendance is deliberately deferred until the ordinary periodic/leave save.
@@ -98,6 +102,8 @@ class AccountLayoutLifecycleRegression(AccountLayoutFixture):
         case.lua.execute("assert(coordinator:SaveDirtyAndWait('PERIODIC_5M_SERIALIZED'))")
         confirmed_stores = plain(case, case.lua.globals().bootStores)
         _, confirmed = self.loaded(confirmed_stores)
+        self.assertTrue(confirmed['projectReadinessReady'], confirmed['projectReadinessCode'])
+        self.assertEqual(confirmed['preHookDomainCount'], 13)
         self.assert_logical_equal(confirmed['_logical'], cold['_logical'])
         self.assertEqual(confirmed['_stored'], confirmed_stores[self.namespace])
         self.assertFalse(confirmed['dirtyAfterLogin'])

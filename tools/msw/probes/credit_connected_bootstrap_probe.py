@@ -44,6 +44,8 @@ BOOTSTRAP_CLASSES = (
     'UIPresentationFeatureCatalogLogic', 'UIScreenFocusPolicyCatalogLogic',
     'ScreenShakeCatalogLogic', 'DialogCatalogLogic', 'AutoBattlerAdoptionDataValidatorLogic',
     'ContentValidatorLogic', 'CatalogRuntimeStateLogic', 'CatalogFeatureAvailabilityLogic', 'ProjectReadinessLogic',
+    'PresentationEffectCatalogLogic', 'UIMotionPresetCatalogLogic', 'OperatorCatalogLogic',
+    'TreasureChestRewardCatalogLogic', 'PartyStatusHudPresentationCatalogLogic', 'LeagueEmblemCatalogLogic',
     'SharedStorageLogic', 'LiveOpsOverrideSupportLogic', 'LiveOpsCatalogLogic',
     'OperationalFlagLogic', 'MailCatalogLogic', 'ObjectiveCatalogLogic',
     # Login facts resolve league milestones (ObjectiveProgressLogic -> LeagueSeasonRewardDomainLogic).
@@ -291,15 +293,15 @@ def bootstrap_case(stores: dict | None = None, *, profile: str = 'host-connected
             bootContentValidation=copy(result)
             return result
         end
-        local actualRunLogin=_AccountLoginHookRegistryLogic.RunLogin
-        _AccountLoginHookRegistryLogic.RunLogin=function(self,hookOwner,canContinue)
+        local actualRunLogin=_AccountLoginHookRegistryLogic.RunLoginWithProgress
+        _AccountLoginHookRegistryLogic.RunLoginWithProgress=function(self,hookOwner,control,progress)
             bootPreHookLogical={}
             for _,descriptor in ipairs(_PersistenceDomainRegistryLogic:GetDescriptors()) do
                 local component=hookOwner:GetComponent(descriptor.componentType)
                 assert(component~=nil and component.PayloadJson~=nil)
                 bootPreHookLogical[descriptor.key]=component.PayloadJson
             end
-            return actualRunLogin(self,hookOwner,canContinue)
+            return actualRunLogin(self,hookOwner,control,progress)
         end
         _OperationalFlagLogic:OnBeginPlay()
         assert(_LiveOpsCatalogLogic.IsReady,'current LiveOps catalog did not load')
