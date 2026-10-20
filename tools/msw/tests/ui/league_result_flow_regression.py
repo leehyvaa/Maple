@@ -252,6 +252,31 @@ class LeagueResultFlowRegression(unittest.TestCase):
             assert(finished==0 and #routes==count and not flow.PresentingReward)
         """)
 
+    def test_recovery_off_keeps_ack_deadlines_and_original_bounded_delivery_then_exact_late_proof(self):
+        self.lua.execute("""
+            local enabled=false
+            _UIRequestWaitLogic:RegisterPolicyPort({enabled=function()return enabled end})
+            finished=0
+            assert(flow:TryStartSettlementFlow(league,function()finished=finished+1 end));openStandings()
+            standings:OnActionButtonClicked();local first=ackRequests[1]
+            _UIRequestWaitLogic:Advance(2)
+            assert(not flow:IsAckPresentationBlocking() and flow._T.ackBackground and routes[#routes]=='OPEN_PRODUCT_HOME')
+            _UIRequestWaitLogic:Advance(8)
+            assert(_UIRequestWaitLogic.Entries[first.action]==nil and #proofQueries==0)
+            assert(_UIRequestWaitLogic.Counters['AcknowledgeLeagueSettlement:HARD'].timedOut==1)
+            flow:OnUpdate(5);flow:OnUpdate(5);flow:OnUpdate(5);flow:OnUpdate(100)
+            assert(#ackRequests==3 and flow.AckTimedOut and flow.PendingAckActionId==first.action)
+            for _,request in ipairs(ackRequests)do assert(request.id==first.id and request.action==first.action)end
+            flow:RequestSettlementAck('STAGE2');assert(#ackRequests==3 and #proofQueries==0)
+            enabled=true;flow:OnUpdate(0);_UIRequestWaitLogic:Advance(2)
+            assert(#proofQueries==1 and proofQueries[1].id==first.action)
+            local routesBefore=#routes
+            flow:ObserveAckResult(proofQueries[1].query,proofQueries[1].operation,first.action,true,true)
+            _UIRequestWaitLogic:Advance(100);flow:OnUpdate(100)
+            assert(flow.PendingAckActionId=='' and flow.ActiveFlow==nil and #ackRequests==3 and #proofQueries==1)
+            assert(#routes==routesBefore and finished==0 and not flow.PresentingReward)
+        """)
+
     def test_presentation_exception_returns_after_confirmed_ack(self):
         self.lua.execute("""
             finished=0

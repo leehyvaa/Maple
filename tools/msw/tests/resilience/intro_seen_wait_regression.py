@@ -4,6 +4,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT/'tools/msw'))
 from mlua_test_harness import create_harness
+sys.path.insert(0, str(ROOT/'tools/msw/tests/ui'))
+from ui_request_ownership_regression import load_authored_handler
 
 
 class IntroSeenWaitTests(unittest.TestCase):
@@ -12,6 +14,7 @@ class IntroSeenWaitTests(unittest.TestCase):
         cls.h = create_harness(); cls.lua = cls.h.lua
         for name in ('UIRequestWaitLogic', 'AutoRequestRecoveryLogic', 'FeatureIntroCardLogic'):
             cls.h.load_class(name)
+        load_authored_handler(cls.h, 'FeatureIntroCardLogic', 'OnSnapshotResult')
 
     def setUp(self):
         self.lua.execute('''
@@ -75,6 +78,35 @@ class IntroSeenWaitTests(unittest.TestCase):
 
     def test_deterministic_rejection_does_not_block_other_optional_marks(self):
         self.check("mark('A');mark('B');tick(2.1);reply(false,'CARD_UNKNOWN',writes[1].id);assert(#writes==2 and writes[2].key=='B' and cards.SeenCards.A and cards.UnconfirmedSeen.A)")
+
+    def test_actual_finish_card_gate_consumer_exception_preserves_dismissal_and_original_seen_write(self):
+        self.check('''
+            enabled=false
+            cards.Catalog.cardsByKey.A={pages={{helpKey='synthetic'}}}
+            cards.OpenCardKey='A';cards.PendingTriggers={'A'}
+            _OnboardingPresentationGateLogic=setmetatable({},{__newindex=function()error('INTRO_GATE_CONSUMER_FAILURE')end})
+            assert(pcall(function()cards:FinishCard('A',true)end),'gate consumer prevented seen persistence')
+            assert(cards.OpenCardKey=='' and cards.SeenCards.A and #cards.PendingTriggers==0 and #writes==1)
+            local id=writes[1].id;tick(2);tick(8);tick(100)
+            assert(cards.LatestRequestId==id and #writes==1 and #queries==0 and navigations==0)
+            cards:SeenProof(id,'RequestMarkIntroCardSeen','',true,true)
+            assert(cards.LatestRequestId=='' and cards.UnconfirmedSeen.A==nil and #writes==1)
+        ''')
+
+    def test_actual_ack_consumer_cache_failure_cannot_lose_next_original_mark_or_replay_first(self):
+        self.check('''
+            mark('A');mark('B');local first=writes[1].id;tick(2.1)
+            bridge.InvalidateSnapshotCache=function()error('CACHE_CONSUMER_FAILURE')end
+            _UIPresentationEventBusLogic={
+                DecodePresentationEnvelope=function()return {clientActionId=first,ok=true,payloadJson='synthetic'}end,
+                DecodeObject=function()return {tutorialState={seenCards={A=true}}}end}
+            assert(pcall(function()cards:OnSnapshotResult({Topic='REQUEST_RESULT',Action='TutorialIntroCard',PayloadJson='synthetic'})end))
+            assert(cards.UnconfirmedSeen.A==nil and #writes==2 and writes[2].key=='B' and writes[2].id~=first)
+            local second=writes[2].id;enabled=false;tick(10);tick(100)
+            assert(#writes==2 and cards.LatestRequestId==second and cards.SeenCards.A and cards.SeenCards.B)
+            cards:SeenProof(second,'RequestMarkIntroCardSeen','',true,true);tick(100)
+            assert(cards.LatestRequestId=='' and cards.UnconfirmedSeen.B==nil and #writes==2)
+        ''')
 
 
 if __name__ == '__main__': unittest.main()

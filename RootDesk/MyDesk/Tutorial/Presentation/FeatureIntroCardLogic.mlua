@@ -295,7 +295,9 @@ script FeatureIntroCardLogic extends Logic
 		local bridge=isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
 		if bridge==nil then return end
 		self.SeenSendCount[entry.key]=(self.SeenSendCount[entry.key] or 0)+1
-		bridge:InvalidateSnapshotCache("TutorialIntroCard")
+		-- Cache presentation is independent of the already-owned original seen acknowledgement.
+		local invalidated=pcall(function() bridge:InvalidateSnapshotCache("TutorialIntroCard") end)
+		if not invalidated then log_warning("DE-INTRO CACHE_INVALIDATION_FAILED") end
 		_GameRequestBridgeTutorialLogic:RequestMarkIntroCardSeen(bridge,entry.key,entry.id)
 	end
 
@@ -445,7 +447,10 @@ script FeatureIntroCardLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PublishGateState()
 		-- Publish view state immediately; the shared gate never invokes this card owner.
-		_OnboardingPresentationGateLogic.IntroState = { catalog = self.Catalog, seen = self.SeenCards or {},
-			triggers = self.PendingTriggers or {}, ready = self.SnapshotReady, openKey = self.OpenCardKey }
+		local published=pcall(function()
+			_OnboardingPresentationGateLogic.IntroState = { catalog = self.Catalog, seen = self.SeenCards or {},
+				triggers = self.PendingTriggers or {}, ready = self.SnapshotReady, openKey = self.OpenCardKey }
+		end)
+		if not published then log_warning("DE-INTRO GATE_DISPLAY_FAILED") end
 	end
 end

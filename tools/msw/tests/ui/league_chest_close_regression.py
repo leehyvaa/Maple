@@ -9,6 +9,27 @@ from mlua_test_harness import create_harness, method_bodies
 
 
 class LeagueChestCloseTests(unittest.TestCase):
+    def test_ten_second_sdk_retirement_keeps_frozen_intent_and_three_send_cap(self):
+        self.h.lua.execute('''
+            view:OnChestClicked(2);local first=sent[1]
+            local intent=view._T.chestPendingIntent;local owner=view._T.chestWaitOwner
+            view:OnUpdate(2);_UIRequestWaitLogic:Advance(2)
+            assert(owner.nonblocking and not view.ChestPopup.Enable and view.PendingChestActionId=='')
+            view:OnUpdate(3);_UIRequestWaitLogic:Advance(3)
+            view:OnUpdate(4.99);_UIRequestWaitLogic:Advance(4.99)
+            assert(_UIRequestWaitLogic.Entries[first.action]~=nil and not _UIRequestWaitLogic.Entries[first.action].hard)
+            view:OnUpdate(.01);_UIRequestWaitLogic:Advance(.01)
+            assert(_UIRequestWaitLogic.Entries[first.action]==nil)
+            assert(_UIRequestWaitLogic.Retired[first.action].hard and _UIRequestWaitLogic.Retired[first.action].owner==owner)
+            assert(_UIRequestWaitLogic.Counters['PickLeagueRewardChest:HARD'].timedOut==1)
+            assert(view._T.chestPendingIntent==intent and intent.slot==first.slot and intent.actionId==first.action)
+            view:OnUpdate(5);_UIRequestWaitLogic:Advance(5);view:OnUpdate(100)
+            assert(#sent==3 and intent.stopped and not view.ChestPopup.Enable)
+            for _,request in ipairs(sent)do assert(request.action==first.action and request.slot==first.slot and request.id==first.id)end
+            result(true,first.action)
+            assert(view._T.chestPendingIntent==nil and advanced==0 and celebrated==0 and not view.ChestPopup.Enable)
+        ''')
+
     def test_two_second_defer_retains_frozen_background_delivery_and_never_reopens(self):
         self.h.lua.execute('''
             view:OnChestClicked(2);local first=sent[1]

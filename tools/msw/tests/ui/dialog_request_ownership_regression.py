@@ -198,6 +198,23 @@ class DialogRequestOwnershipRegression(unittest.TestCase):
             assert(waits.Counters['Dialog_AdvanceDialog:VISUAL'].timedOut==1)
         """)
 
+    def test_hard_deadline_retires_closed_dialog_observation_without_a_second_close_or_choice(self):
+        self.lua.execute("""
+            local view=_DungeonDialogUILogic
+            waits:RegisterPolicyPort({enabled=function()return false end})
+            view:Choose(1);local id=view.PendingRequestId;local owner=view._T.dialogWaitOwner
+            tick(2)
+            assert(view.PendingRequestId=='' and view._T.dialogWaitOwner==nil and not owner.active)
+            assert(waits.Entries[id].closed and not waits.Entries[id].completed and #routes==1)
+            tick(7.99);assert(waits.Entries[id]~=nil and not waits.Entries[id].hard)
+            tick(.01);assert(waits.Entries[id]==nil and waits.Retired[id].hard and waits.Retired[id].closed)
+            assert(waits.Counters['Dialog_AdvanceDialog:VISUAL'].timedOut==1)
+            -- A visit already closed at two seconds is not a still-active ten-second denominator.
+            assert(waits.Counters['Dialog_AdvanceDialog:HARD']==nil)
+            reply(true,id,{scriptId='LATE'});tick(100)
+            assert(#routes==1 and #requests==1 and view.PendingRequestId=='')
+        """)
+
     def test_replaced_visit_cannot_be_closed_by_the_old_deadline(self):
         self.lua.execute("""
             local view=_DungeonDialogUILogic
