@@ -257,6 +257,41 @@ class BootstrapBackupRecovery(unittest.TestCase):
             assert(rewrite_writes==0 and rewrite_durable.RunHistory==rewrite_original.RunHistory and rewrite_kicks==0)
         ''')
 
+    def test_failed_timer_registration_recovers_from_actual_frame_without_io_or_new_intent(self):
+        for failure in ('ZERO', 'THROW'):
+            with self.subTest(failure=failure):
+                self.setUp()
+                self.lua.globals().timerFailure = failure
+                self.lua.execute('''
+                    local register=_TimerService.SetTimerOnce
+                    local attempts=0
+                    _TimerService.SetTimerOnce=function()
+                        attempts=attempts+1
+                        if timerFailure=='THROW' then error('synthetic native timer registration failure') end
+                        return 0
+                    end
+                    -- Only the unrelated daily-telemetry interval is a port; OnUpdate and recovery are actual.
+                    rewrite_manager.GetOperationsPolicy=function() return {ACCOUNT_ACTIVITY_SECONDS=600} end
+                    failManifestRead();startBackup();assertScoped()
+                    assert(rewrite_manager.LoadRetryTimerId==0 and attempts>0)
+                    local pending=rewrite_manager._T.pendingBootstrapCommit
+                    local reads,writes=backupCounts();local guids=guidCount();local accountReads=rewrite_reads
+                    for i=1,6 do rewrite_manager:OnUpdate(1/60) end
+                    local nextReads,nextWrites=backupCounts()
+                    assert(nextReads==reads and nextWrites==writes and rewrite_writes==0 and rewrite_reads==accountReads)
+                    assert(rewrite_manager._T.pendingBootstrapCommit==pending and guidCount()==guids)
+                    assertScoped()
+                    _TimerService.SetTimerOnce=register;backupFault=nil
+                    rewrite_manager:OnUpdate(1/60)
+                    local timerId=rewrite_manager.LoadRetryTimerId
+                    assert(timerId>0 and timers[timerId]~=nil)
+                    rewrite_manager:OnUpdate(1/60)
+                    assert(rewrite_manager.LoadRetryTimerId==timerId,'frame registered a duplicate timer')
+                    fireBootstrap()
+                    assert(rewrite_manager.RequestReady and rewrite_manager._T.pendingBootstrapCommit==nil)
+                    assert(rewrite_writes==1 and rewrite_kicks==0)
+                ''')
+
     def test_unknown_account_write_after_backup_keeps_independent_play_and_no_regrant(self):
         self.lua.execute('''
             failManifestRead();startBackup();assertScoped()

@@ -12352,6 +12352,30 @@
           "response"
         ]
       }
+    },
+    {
+      "id": "BOOTSTRAP_TIMER_REGISTRATION_FAILURE_RETAINS_FROZEN_INTENT_AND_FRAME_RESCHEDULES",
+      "requirement": "Failed timer registration does not lose frozen bootstrap recovery or submit extra native IO; actual frame callback reschedules after native registration returns.",
+      "test": {
+        "file": "tools/msw/tests/resilience/bootstrap_backup_recovery_regression.py",
+        "method": "BootstrapBackupRecovery.test_failed_timer_registration_recovers_from_actual_frame_without_io_or_new_intent"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua#ScheduleBootstrapRecovery"
+        ],
+        "phases": [
+          "prewrite"
+        ],
+        "loadFailureRows": [
+          4
+        ]
+      },
+      "evidenceScope": {
+        "actual": "ScheduleBootstrapRecovery and OnUpdate with native timer zero/throw, same pending/keys/bytes, recovery callback and native memory storage counts.",
+        "ports": "Native timer/storage and unrelated schemas/telemetry policy are explicit host ports.",
+        "notClaimed": "Maker scheduling, response latency, full handler five-phase and a23 rollback/credits are not implied."
+      }
     }
   ],
   "currentReleasePolicy": {
