@@ -94,6 +94,19 @@ class ResilienceProducerTests(unittest.TestCase):
         event.eventType = 'CATALOG_FALLBACK'
         self.assertEqual(self.report.EventShape(self.report, None, event).eventType, 'CATALOG_FALLBACK')
 
+    def test_confirmed_login_budget_event_reaches_transport_as_budget_not_credit_error(self):
+        event=self.lua.table_from(dict(eventType='WRITE_BUDGET_EXCEEDED',ruleId='PERSIST.LOGIN.WRITE_BUDGET',
+            code='LOGIN_WRITE_BUDGET_EXCEEDED',requestKind='LOGIN_BOOTSTRAP',payload='SENTINEL_SECRET'))
+        self.report.Record(self.report,None,event)
+        self.warm();self.report.Flush(self.report)
+        raw=self.lua.globals().sent[1]
+        doc=json.loads(raw);validate_document(doc)
+        emitted=doc['resilienceEvents'][0]
+        self.assertEqual(emitted['eventType'],'WRITE_BUDGET_EXCEEDED')
+        self.assertEqual(emitted['requestKind'],'LOGIN_BOOTSTRAP')
+        self.assertNotIn('1000005',raw)
+        self.assertNotIn('SENTINEL_SECRET',raw)
+
     def test_heartbeat_counts_native_dictionary_values_without_iterating_opaque_dictionary(self):
         self.lua.execute('''
           _UserService.UserEntities=setmetatable({Values={{alive=true},{alive=false},{alive=true}}},

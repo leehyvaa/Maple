@@ -172,6 +172,16 @@ class ResilienceCollectorTests(unittest.TestCase):
             content = json.loads(db.execute('SELECT body FROM alerts').fetchone()[0])['content']
         self.assertIn('PB5 구버전 카탈로그 fallback CATALOG_FALLBACK', content)
 
+    def test_confirmed_login_budget_event_is_not_platform_credit_exhaustion(self):
+        event=dict(self.event(event_type='WRITE_BUDGET_EXCEEDED'),ruleId='PERSIST.LOGIN.WRITE_BUDGET',
+                   code='LOGIN_WRITE_BUDGET_EXCEEDED',requestKind='LOGIN_BOOTSTRAP')
+        self.archive.ingest(self.doc(events=[event]))
+        with self.archive.connect() as db:
+            content=json.loads(db.execute('SELECT body FROM alerts').fetchone()[0])['content']
+        self.assertIn('SEV2 PB4 로그인 쓰기 예산 초과 WRITE_BUDGET_EXCEEDED',content)
+        self.assertNotIn('1000005',content)
+        self.assertNotIn('크레딧 소진',content)
+
     def test_patch_without_traffic_cannot_verify_and_recurrence_regresses(self):
         self.archive.ingest(self.doc(events=[self.event()]))
         root = self.engine.status(self.archive)['rules'][0]['rootFingerprint']

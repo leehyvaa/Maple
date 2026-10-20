@@ -17,7 +17,7 @@ DEFAULT_CONFIG = dict(version=1, minimum_samples=100, watch_minimum_samples=30,
                       report_seconds=900, heartbeat_seconds=300, verify_days=3,
                       verify_minimum_evaluations=100, market_consecutive_failures=3,
                       market_coalesce_seconds=1800, previous_builds={}, build_successors={})
-EVENT_TYPES = set(('LOAD_FAILED WRITE_UNCERTAIN REQUEST_EXCEPTION REPAIRED ITEM_ISOLATED '
+EVENT_TYPES = set(('LOAD_FAILED WRITE_UNCERTAIN WRITE_BUDGET_EXCEEDED REQUEST_EXCEPTION REPAIRED ITEM_ISOLATED '
                   'DOMAIN_ISOLATED ISOLATION_RELEASED WRITE_ROLLFORWARD '
                   'WRITE_ROLLBACK_COMPENSATED RETRY_RECOVERED CATALOG_INVALID CATALOG_FALLBACK '
                   'SHADOW_WOULD_REJECT SLOW_RESPONSE TERMINAL').split())
@@ -268,6 +268,8 @@ class ResilienceEngine:
             playbook = 'PB2' if terminal else ('PB1' if event['eventType'] in ('WRITE_UNCERTAIN', 'WRITE_ROLLFORWARD') else 'PB3')
             if event['eventType'] == 'CATALOG_INVALID':
                 playbook = 'PB5 카탈로그 기능 차단'
+            elif event['eventType'] == 'WRITE_BUDGET_EXCEEDED':
+                playbook = 'PB4 로그인 쓰기 예산 초과'
             elif event['eventType'] == 'CATALOG_FALLBACK':
                 # Retain old producer ingestion without claiming the new build restores a full catalog copy.
                 playbook = 'PB5 구버전 카탈로그 fallback'
