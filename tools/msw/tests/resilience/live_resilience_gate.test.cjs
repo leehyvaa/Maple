@@ -129,3 +129,38 @@ test("RPC, direct timer, native callback and UoW sites are found and stale evide
     fs.rmSync(resolved, { recursive: true, force: true });
   }
 });
+
+test("handler flag, rollback and credit evidence cannot pass with empty or unrelated claims", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "de-handler-policy-"));
+  try {
+    const folder = path.join(root, "RootDesk/MyDesk/Testing"); fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, "Example.mlua"), '@Logic\nscript Example extends Logic\n\t@ExecSpace("Server")\n\tmethod void RequestThing()\n\t\treturn\n\tend\nend\n');
+    const row = gate.scanEntries(root)[0];
+    const proof = {id:'READ_ONLY', test:{file:'tools/msw/tests/resilience/proof.py'}, coverage:{handlers:[row.id], phases:gate.STAGES}};
+    Object.assign(row, { participants:'No mutable domains', physicalKeyPolicy:'No storage access', storageMode:'NONE', receiptPolicy:'No grant or debit',
+      stageCases:Object.fromEntries(gate.STAGES.map(phase=>[phase,{notApplicable:true,reason:'Actual endpoint asserts native IO is unreachable',evidenceCase:proof.id}])),
+      flagCases:[proof.id], rollbackCases:{notApplicable:true,reason:'Endpoint writes no stored bytes',evidenceCase:proof.id}, creditCase:proof.id, testIds:[proof.id] });
+    const scenarios = new Map([[proof.id, proof]]);
+    const check = value => gate.checkCoverage(root,{entries:[value]},scenarios).issues;
+    assert.deepEqual(check(row), []);
+    for (const field of ['flagCases','rollbackCases','creditCase']) {
+      for (const invalid of [[],{},'UNREVIEWED',{status:'NOT_RUN'}]) {
+        const changed = structuredClone(row); changed[field]=invalid;
+        assert(check(changed).length > 0, field + ' accepted ' + JSON.stringify(invalid));
+      }
+      const missing = structuredClone(row); missing[field]=field==='creditCase'?'MISSING':['MISSING'];
+      assert(check(missing).some(x=>x.code==='HANDLER_POLICY_CASE_INVALID'&&x.field===field));
+    }
+    proof.coverage.handlers=['another#Handler'];
+    assert(check(row).some(x=>x.code==='HANDLER_POLICY_CASE_INVALID'));
+    proof.coverage.handlers=[row.id]; delete proof.test;
+    assert(check(row).some(x=>x.code==='HANDLER_POLICY_CASE_INVALID'));
+    const noReason=structuredClone(row);noReason.rollbackCases={notApplicable:true,evidenceCase:proof.id};
+    assert(check(noReason).some(x=>x.code==='UNPROVEN_POLICY_NOT_APPLICABLE'));
+  } finally {
+    const resolved = path.resolve(root);
+    assert(path.dirname(resolved) === path.resolve(os.tmpdir()));
+    assert(path.basename(resolved).startsWith("de-handler-policy-"));
+    fs.rmSync(resolved, { recursive: true, force: true });
+  }
+});

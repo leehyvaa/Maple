@@ -137,12 +137,34 @@ function checkCoverage(root, manifest, scenarios) {
     for (const field of ["participants", "physicalKeyPolicy", "storageMode", "receiptPolicy", "stageCases", "flagCases", "rollbackCases", "creditCase", "testIds"]) {
       if (row[field] == null || row[field] === "UNREVIEWED") issues.push({ code: "HANDLER_POLICY_MISSING", id: row.id, field });
     }
+    const hasBoundEvidence = id => {
+      const evidence = typeof id === "string" ? scenarios.get(id) : null;
+      return Boolean(evidence?.test?.file && evidence.coverage?.handlers?.includes(row.id));
+    };
+    for (const field of ["flagCases", "rollbackCases", "creditCase"]) {
+      const value = row[field];
+      if (value == null || value === "UNREVIEWED") continue; // Already reported above.
+      if (value.notApplicable === true) {
+        if (typeof value.reason !== "string" || !value.reason.trim() || !value.evidenceCase) {
+          issues.push({ code: "UNPROVEN_POLICY_NOT_APPLICABLE", id: row.id, field });
+        } else if (!hasBoundEvidence(value.evidenceCase)) {
+          issues.push({ code: "HANDLER_POLICY_CASE_INVALID", id: row.id, field, caseId: value.evidenceCase });
+        }
+        continue;
+      }
+      const ids = field === "creditCase" && typeof value === "string" && value.trim() ? [value]
+        : field !== "creditCase" && Array.isArray(value) ? value : [];
+      if (!ids.length) { issues.push({ code: "HANDLER_POLICY_MISSING", id: row.id, field }); continue; }
+      for (const id of ids) if (!hasBoundEvidence(id)) {
+        issues.push({ code: "HANDLER_POLICY_CASE_INVALID", id: row.id, field, caseId: id });
+      }
+    }
     for (const phase of STAGES) {
       const entry = row.stageCases?.[phase];
       if (!entry) { issues.push({ code: "HANDLER_PHASE_UNMAPPED", id: row.id, phase }); continue; }
       if (entry.notApplicable) {
         // N/A itself must be backed by an executable source/side-effect assertion.
-        if (!entry.reason || !entry.evidenceCase || !scenarios.has(entry.evidenceCase)) issues.push({ code: "UNPROVEN_NOT_APPLICABLE", id: row.id, phase });
+        if (!entry.reason || !hasBoundEvidence(entry.evidenceCase)) issues.push({ code: "UNPROVEN_NOT_APPLICABLE", id: row.id, phase });
       } else if (!Array.isArray(entry.caseIds) || !entry.caseIds.length || entry.caseIds.some(id => !scenarios.has(id))) issues.push({ code: "HANDLER_PHASE_CASE_MISSING", id: row.id, phase });
       else for (const id of entry.caseIds) {
         const coverage = scenarios.get(id)?.coverage;
