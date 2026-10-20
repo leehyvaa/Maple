@@ -391,6 +391,44 @@ class SettlementDraftBackupReferenceRegression(unittest.TestCase):
             assert(db[mk]~=nil and db[ak]~=nil and storageContext.originalPayloads.ActiveRun==roots.ActiveRun)
         """)
 
+    def test_row_73_reference_key_limit_stops_before_read_or_copy(self):
+        self.lua.execute("""
+            records()
+            for i=1,512 do context.keys[i]='already-'..tostring(i) end
+            local result=backup:ReadSource(context,'unread-reward-draft')
+            assert(not result.ok and result.code=='BACKUP_KEY_LIMIT')
+            assert(next(reads)==nil and #writes==0 and #context.keys==512)
+            local cycle={};cycle.loop=cycle
+            result=backup:CollectReferences(context,cycle,0)
+            assert(not result.ok and result.code=='BACKUP_DEPTH_LIMIT' and #writes==0)
+        """)
+
+    def test_row_74_existing_invalid_manifest_copy_and_root_are_never_overwritten(self):
+        self.lua.execute("""
+            for _,kind in ipairs({'future','duplicate_root','missing_copy','fingerprint','missing_root'})do
+                local mk,ak=records()
+                assert(backup:Preserve(storageContext,{'ActiveRun','PendingJobs'}).ok)
+                local key='recovery:'..backup.ReleaseId
+                local manifest=_HttpService:JSONDecode(db[key])
+                if kind=='future' then manifest.schemaVersion=2
+                elseif kind=='duplicate_root' then manifest.roots[2]=manifest.roots[1]
+                elseif kind=='missing_copy' then db[manifest.entries[1].backupKey]=nil
+                elseif kind=='fingerprint' then manifest.entries[1].fingerprint=0
+                else
+                    for i,entry in ipairs(manifest.entries)do
+                        if entry.sourceKey=='ActiveRun' then table.remove(manifest.entries,i);break end
+                    end
+                end
+                db[key]=_HttpService:JSONEncode(manifest)
+                local before=_MasterDataValueLogic:CopyValue(db)
+                local count=#writes
+                local result=backup:Preserve(storageContext,{'ActiveRun','PendingJobs'})
+                assert(not result.ok and #writes==count,'invalid old backup was overwritten')
+                for stored,raw in pairs(before)do assert(db[stored]==raw)end
+                assert(db[mk]~=nil and db[ak]~=nil and storageContext.originalPayloads.ActiveRun==roots.ActiveRun)
+            end
+        """)
+
     def test_isolated_mail_is_copied_without_decoding_other_drafts_still_checked(self):
         self.lua.execute("""
             mk,ak=records()

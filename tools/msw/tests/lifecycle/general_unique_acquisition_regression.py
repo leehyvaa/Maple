@@ -30,7 +30,8 @@ class GeneralUniqueAcquisition(unittest.TestCase):
             _CharacterLifecycleCatalogLogic = {GetLifecycleRule=function() return {promotionPotentialCap=100} end,
                 GetLevelCap=function(_,promotion) return 10*(promotion+1) end, GetMaxPromotion=function() return 4 end}
             _CharacterProgressionRepositoryLogic = {GetMaxLevel=function() return 50 end}
-            _SkillGrowthRuleCatalogLogic = {GetMaximumPowerScoreLevel=function() return 5 end}
+            _SkillGrowthRuleCatalogLogic = {GetMaximumPowerScoreLevel=function() return 5 end,
+                GetMasteryMaxLevel=function() return 10 end}
             _FacilityTrainingPolicyLogic = {GetPotentialGain=function() return 0 end, RollPotentialGain=function() return 0 end}
             _FacilityScoutPolicyLogic = {RollPersonalityTag=function() return 'TEST' end}
             _DeterministicRandomLogic.LegacyFacilityPersonalitySeedV1 = function() return 1 end
@@ -220,6 +221,32 @@ class GeneralUniqueAcquisition(unittest.TestCase):
             assert(catalog:ValidateOwnership(ch)=='CONTENT_REFERENCE_UNRESOLVED')
         """)
 
+    def test_row_47_owned_unique_metadata_rejects_wrong_slot_without_changing_selection(self):
+        self.h.load_class('CharacterDomainLogic', {'PreflightCharacterSkills', 'ResolveDefaultUniqueSkillId'})
+        self.lua.execute("""
+            _SkillCompatibilityCatalogLogic={EnsureLoaded=function()return true end,
+                IsKnownLegacyUnique=function()return false end}
+            _MonsterSkillCatalogLogic={EnsureLoaded=function()return true end}
+            _SkillDefinitionCatalogLogic={EnsureLoaded=function()return true end}
+            local ch=newborn(0)
+            ch.skillSlots={slot1=ch.uniqueSkillId}
+            ch.skillSlotMetadata={slot1={source='OWNED_UNIQUE'}}
+            local before=_HttpService:JSONEncode(ch)
+            local result=_CharacterDomainLogic:PreflightCharacterSkills(ch)
+            assert(not result.ok and result.code=='SKILL_SLOT_INVALID')
+            assert(_HttpService:JSONEncode(ch)==before)
+            local other=''
+            for _,id in ipairs(catalog:GetGenerationIdsForStage(1))do
+                if id~=ch.uniqueSkillId then other=id;break end
+            end
+            assert(other~='')
+            ch.skillSlots={slot5=other};ch.skillSlotMetadata={slot5={source='OWNED_UNIQUE'}}
+            before=_HttpService:JSONEncode(ch)
+            result=_CharacterDomainLogic:PreflightCharacterSkills(ch)
+            assert(not result.ok and result.code=='UNIQUE_SKILL_INVALID')
+            assert(_HttpService:JSONEncode(ch)==before)
+        """)
+
     def test_promoted_market_generation_has_complete_independently_rolled_history(self):
         self.h.load_class('TransferMarketLogic', {'BuildDailyCharacter'})
         self.lua.execute("""
@@ -263,8 +290,8 @@ class GeneralUniqueAcquisition(unittest.TestCase):
                 IsKnownLegacyUnique=function() return false end}
             _MonsterSkillCatalogLogic={EnsureLoaded=function() return true end}
             _SkillDefinitionCatalogLogic={EnsureLoaded=function() return true end,
-                CanonicalSkillId=function() return '' end,
-                GetUniqueSkill=function(_,id) return catalog:Get(id,1) end}
+                CanonicalOwnedSkillId=function() return '' end,
+                GetOwnedUniqueSkill=function(_,id) return catalog:GetOwned(id,1) end}
             local ch=newborn(0)
             ch.skillSlots={slot1='unique_v2_vitality'}
             ch.skillSlotMetadata={slot1={source='INHERITED',inheritedLevel=3}}
