@@ -174,12 +174,18 @@ script MagicEngravingUILogic extends Logic
 		-- Lost responses recover through a read behind the server's serialized command queue.
 		local session = self.RequestSession
 		if session == nil or not session.active then return end
+		if _EngravingRequestRecoveryLogic.Intent ~= nil and _EngravingRequestRecoveryLogic.Intent.session == session then return end
+		if session.nonblocking and not session.readWaitReleased then
+			session.readWaitReleased = true
+			self:ReleaseEngravingWait()
+		end
 		if _UIScreenRequestSessionLogic:AdvanceTimeout(session, delta) then
 			log_warning("DE-UI ENGRAVING_REQUEST_TIMEOUT recovery=snapshot")
 		end
 		if session.recovering and session.actionId == "" then
+			if not _UIRequestWaitLogic:Enabled() then return end
 			if not _UIScreenRequestSessionLogic:CanAutomaticRecoveryRead(session) then
-				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.request_timeout")
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable")
 				return
 			end
 			session.retryDelay = (session.retryDelay or 0) - math.max(0, delta)
@@ -207,6 +213,7 @@ script MagicEngravingUILogic extends Logic
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
 			event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil then return end
+		if _EngravingRequestRecoveryLogic:Consume(event.Action, envelope) then return end
 		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then return end
 
 		local operation = event.Action
@@ -319,6 +326,7 @@ script MagicEngravingUILogic extends Logic
 		-- Starts a new request lifetime before wiring controls or fetching its snapshot.
 		self:ResetSession()
 		self.RequestSession = _UIScreenRequestSessionLogic:Begin()
+		self:InstallEngravingRecovery()
 		self.ParentScreen = payload ~= nil and payload.parentScreen or "MANAGEMENT"
 		self._T.parentReturnContext = { characterId = payload ~= nil and payload.selectedCharacterId or "",
 			tab = payload ~= nil and payload.parentDetailTab or "OVERVIEW" }
@@ -354,6 +362,29 @@ script MagicEngravingUILogic extends Logic
 			function() self:OpenInheritance() end, function(itemId) self.SelectedItemId = itemId end)
 		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = true end
 		self:FetchSnapshotAndRefresh()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallEngravingRecovery()
+		-- Bind callbacks to this exact screen session without giving lower presentation code a view reference.
+		local session = self.RequestSession
+		_EngravingRequestRecoveryLogic:Install(session, {current=function()
+			return self.RequestSession == session and isvalid(self.ScreenRoot) and self.ScreenRoot.Enable
+				and _UIScreenStateLogic.CurrentScreen == "MAGIC_ENGRAVING"
+		end, item=function() return self.SelectedItemId end, bridge=function() return self:GetBridge() end,
+			release=function() self:ReleaseEngravingWait() end,
+			apply=function(payload) self.Snapshot = payload self:Refresh() end,
+			failed=function(code) self.StatusText.Text = self:ErrorMessage(code) end,
+			unavailable=function() self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable") end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseEngravingWait()
+		-- Close waiting subdialogs without resolving chaos or discarding its server-owned candidate.
+		self:CloseScrollPicker()
+		self:CloseChaosChoicePopup()
+		self:CloseActionView()
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.persistence_background")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -636,6 +667,7 @@ script MagicEngravingUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SyncPendingChaosChoice()
 		-- Reconciles the popup and token only when inventory is authoritative.
+		if _EngravingRequestRecoveryLogic.Intent ~= nil then return end
 		if self.Snapshot == nil or self.Snapshot.inventory == nil then return end
 		local pending = self.Snapshot.inventory.pendingEngravingChoice
 		if pending ~= nil and (pending.token or "") ~= "" then

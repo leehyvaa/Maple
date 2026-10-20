@@ -15,6 +15,7 @@ class ContentRecoveryBudgetRegression(unittest.TestCase):
         for name, methods in {
             'UIScreenRequestSessionLogic': None,
             'UIRequestWaitLogic': None,
+            'EngravingRequestRecoveryLogic': None,
             'AutoRequestRecoveryLogic': None,
             'MagicEngravingUILogic': {'OnUpdate', 'FetchSnapshotAndRefresh', 'GetBridge'},
             'QuestAchievementUILogic': {'OnUpdate', 'Refresh', 'GetBridge'},
@@ -45,6 +46,8 @@ class ContentRecoveryBudgetRegression(unittest.TestCase):
     def setUp(self):
         self.lua = self.h.lua
         self.lua.execute('''
+            _UIRequestWaitLogic:OnEndPlay();_UIRequestWaitLogic:RegisterPolicyPort({enabled=function()return true end})
+            _EngravingRequestRecoveryLogic:OnEndPlay()
             function isvalid(value)return type(value)=='table'end
             policy={UI_REQUEST_TIMEOUT_SECONDS=10}
             _UIScreenRequestSessionLogic.OperationsPolicy=policy

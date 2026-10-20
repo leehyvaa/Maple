@@ -21,6 +21,21 @@ class TuningPolicyBoundaryRegression(unittest.TestCase):
             "GetRowCount": lambda _: len(rows),
             "GetCell": lambda _, index, key: rows[int(index)-1].get(key, "")})
 
+    def load_refine_controller(self):
+        self.h.load_class("UIScreenRequestSessionLogic")
+        self.h.load_class("UIRequestWaitLogic")
+        self.h.load_class("EngravingRequestRecoveryLogic")
+        self.h.load_class("MagicEngravingActionControllerLogic", {"ExecuteRefine"})
+        self.lua.execute('''
+            function refineSession()
+                _EngravingRequestRecoveryLogic:OnEndPlay()
+                local session=_UIScreenRequestSessionLogic:Begin()
+                _EngravingRequestRecoveryLogic:Install(session,{current=function()return true end,item=function()return 'item' end,
+                    bridge=function()return {}end,release=function()end,apply=function()end,unavailable=function()end,failed=function()end})
+                return session
+            end
+        ''')
+
     def test_boss_extra_grade_mapping_is_authored_and_atomic(self):
         self.h.load_class("BossSkillLoadoutPolicyLogic", {"ExtraSkillGrade"})
         self.lua.execute('''
@@ -76,20 +91,18 @@ class TuningPolicyBoundaryRegression(unittest.TestCase):
                 self.assertFalse(c.LoadLifecycleRuleCatalog(c,bad).ok)
 
     def test_missing_client_refine_price_never_dispatches(self):
-        self.h.load_class("UIScreenRequestSessionLogic")
-        self.h.load_class("MagicEngravingActionControllerLogic", {"ExecuteRefine"})
+        self.load_refine_controller()
         self.lua.execute("""
             local snapshot = {gold=999999,inventory={stackables={engraving_refine_stone=1}}}
             for _, protected in ipairs({false,true}) do
-                local session = _UIScreenRequestSessionLogic:Begin()
+                local session = refineSession()
                 local result = _MagicEngravingActionControllerLogic:ExecuteRefine({},snapshot,"item",1,protected,nil,session)
                 assert(not result.handled and session.actionId=="")
             end
         """)
 
     def test_client_refine_checks_basic_and_protected_total_prices(self):
-        self.h.load_class("UIScreenRequestSessionLogic")
-        self.h.load_class("MagicEngravingActionControllerLogic", {"ExecuteRefine"})
+        self.load_refine_controller()
         self.lua.execute("""
             local snapshot = {gold=0, inventory={dataVersion=7,stackables={engraving_refine_stone=1}},
                 skillRules={refineGoldCost=10000,protectedRefineGoldCost=50000}}
@@ -101,11 +114,11 @@ class TuningPolicyBoundaryRegression(unittest.TestCase):
             for _, protected in ipairs({false,true}) do
                 local price = protected and 50000 or 10000
                 snapshot.gold = price - 1
-                local session = _UIScreenRequestSessionLogic:Begin()
+                local session = refineSession()
                 local result = _MagicEngravingActionControllerLogic:ExecuteRefine({},snapshot,"item",1,protected,nil,session)
                 assert(not result.handled and session.actionId=="")
                 snapshot.gold = price
-                session = _UIScreenRequestSessionLogic:Begin()
+                session = refineSession()
                 assert(_MagicEngravingActionControllerLogic:ExecuteRefine({},snapshot,"item",1,protected,nil,session).handled)
             end
             assert(requests == 2)
