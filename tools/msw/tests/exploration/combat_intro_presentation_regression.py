@@ -107,7 +107,8 @@ class ReplayVersionRegression(unittest.TestCase):
                 stage.enabled=false;stage.preparing=false;stage.background='blue'
                 stage.generation=stage.generation+1
             end})
-            local c={GetRequestPhase=function() return phase end,GetActiveActivity=function() return nil end,
+            local temp={}
+            local c={GetTemp=function()return temp end,GetRequestPhase=function() return phase end,GetActiveActivity=function() return nil end,
                 GetPlayerParty=function() return {} end,ResetTransientPresentation=function() mapResets=mapResets+1 end,
                 ScreenRoot={Enable=false},SetPendingRivalOrigins=function() end,
                 SetRequestPhase=function(v) phase=v end,SetPendingRequestId=function() end,

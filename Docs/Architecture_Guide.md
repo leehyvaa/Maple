@@ -228,6 +228,8 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 
 `TutorialRequestRecoveryLogic`은 시작 ACK와 진행 저장의 원래 ID·세대·보낸 값을 보존한다. 무응답은 쓰기 재전송 사유가 아니며 metadata 결과 확인 1회와 시작 ACK 확인 후 snapshot 조회 1회 이내로 처리한다. 명시적인 일시적 사전 거절만 같은 ID로 총 3회 이내 재시도한다. `UIRequestWaitLogic`이 2초에 선택 안내를 숨기고 10초에 표시 대기를 정리하되, 미확정 업무는 보존한다. 늦은 응답으로 화면을 강제로 열지 않으며 자연스러운 다음 이동에서 확인된 안내를 이어간다. target 탐색도 최대 10초이며 native 타이머 등록 실패에는 프레임 시계를 쓴다. 이 클라이언트 분리는 tutorialState 형식·지급 세대·서버 영수증을 변경하지 않는다.
 
+`ManualRequestRecoveryLogic`은 기존 수동 탐험의 명시적 view context에서 요청 ID·runId·방문 세대를 읽고 표시 대기와 명령 소유권을 분리한다. 2초 뒤 예측 암전/로딩 가림을 해제해 가방·도움말·닫기를 허용하지만 미확정 명령은 다시 보내지 않는다. 10초 뒤 같은 요청의 metadata 확인 1회와 확정 뒤 상세 run 조회 1회 이내로 정산하며, 단순 읽기 실패는 최대 2회 읽기만 허용한다. 다른 run의 snapshot은 적용하지 않고, 화면 이탈 후 응답으로 탐험 화면이나 보상 연출을 다시 열지 않는다. 정상 응답은 기존 전투/보상 presenter로 전달하며 정상 경로의 추가 DB 조회는 없다.
+
 `UniqueSkillEvolutionCatalogLogic`·`MonsterSkillCatalogLogic`의 로드 실패는 데이터셋·행·필드·사유를 남긴다. 모든 기존 거절 조건과 boolean 반환을 유지하며 전체 로드 성공 전에 캐시를 발행하지 않는다. 양쪽 실행 공간에서 사용하는 카탈로그이므로 실패 로그는 로컬 `log_error`로 남긴다.
 
 CheckBox·RadioButton·Switch·Toggle의 일반/Style 위젯은 `SetStyleByStruct`/`SetStyleStruct` 입력에 각각의 기존 StyleStruct 타입을 사용한다. getter 반환 타입과 일치하며 nil 방어와 필드 적용 동작은 유지한다.

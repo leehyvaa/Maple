@@ -716,6 +716,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		if c == nil then
 			return
 		end
+		_ManualRequestRecoveryLogic:Leave(c,false)
 		self:SupportClearNodeHandlers(sessionKey)
 		c.CloseInventory()
 		self:SupportResetTransientPresentation(sessionKey, "RESET_SESSION")
@@ -741,6 +742,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 	method void SupportOnEndPlay(string sessionKey)
 		local c = self:GetContext(sessionKey)
 		if c == nil then return end
+		_ManualRequestRecoveryLogic:Leave(c,true)
 
 		-- Clears the automatic observer timer as well as ordinary manual presentation timers.
 		self:SupportResetTransientPresentation(sessionKey, "END_PLAY")
@@ -833,6 +835,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		end
 		local now = _UtilLogic.ElapsedSeconds
 		if _LiveAutoExplorationUILogic:Poll("default") then return end
+		if _ManualRequestRecoveryLogic:Owns(c) then return end
 		if c.GetRequestDeadline() <= 0 or now < c.GetRequestDeadline() then
 			-- Safety net: no request is in flight and no blocking overlay is up, yet commands are still locked.
 			-- Any future ordering slip between phase release and the lock re-apply would strand the
@@ -927,6 +930,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 	method void SupportClose(string sessionKey)
 		local c = self:GetContext(sessionKey)
 		if c == nil then return end
+		_ManualRequestRecoveryLogic:Leave(c,false)
 
 		-- Closes the owning client UI surface.
 		_LiveAutoExplorationUILogic:ResetSession()
@@ -972,6 +976,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		c.SetRequestDeadline(_UtilLogic.ElapsedSeconds + c.GetRequestTimeoutSeconds())
 		local requestId = "manual-ui-" .. _UtilLogic:NewGuid()
 		c.SetPendingRequestId(requestId)
+		if not _ManualRequestRecoveryLogic:Track(c,"ManualCommand",requestId) then return end
 		_GameAudioPresentationLogic:TrackManualCommand(requestId,command)
 		_GameRequestBridgeExplorationLogic:RequestManualCommand(bridge,run.runId, command, argument, run.version, _SupportDiagnosticLogic:BeginRequest("ManualCommand", requestId, "RUN", run.runId))
 		c.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.150")

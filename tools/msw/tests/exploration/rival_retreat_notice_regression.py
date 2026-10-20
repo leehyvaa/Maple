@@ -12,10 +12,12 @@ class RivalRetreatNoticeRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
+        self.h.load_class('RivalEncounterPolicyLogic', {'CanCooperateWithParty','HasOtherActiveAlliance'})
         self.h.load_class('ManualExplorationEncounterDomainLogic', {
             'PrepareSquadEncounter', 'ResolveEncounterChoice', 'SupportResolveAttackEncounterChoice',
             'SupportRecordRivalRetreat', 'SupportResolvePostEncounterArrival', 'ApplyEncounterRetreat'})
         self.lua.execute('''
+        _LiveAutoExplorationHandoffLogic={HasLiveJob=function()return false end}
         _AutoExplorationPartyIdentityLogic={TreatAsPlayerParty=function(_,r,p) return r.playerPartyId==p.partyId end}
         _ExplorationRuleCatalogLogic={GetInteger=function(_,k)
             return ({MOBILITY_BASE=10,MANUAL_PARTY_PERCENT_CAP=100,
@@ -28,10 +30,11 @@ class RivalRetreatNoticeRegression(unittest.TestCase):
             GetRetreatMobility=function(_,s,t,m) return m end}
         _ManualExplorationNodeDomainLogic={HandlePlayerArrivalNode=function(_,r) return r.arrival end}
         _AutoExplorationPolicyCatalogLogic={GetSurvivalDirective=function() return 'SAFE' end}
-        _RivalEncounterPolicyLogic={GetKnownRivalNodeId=function() return '' end,
+        local authoredRivalPolicy=_RivalEncounterPolicyLogic
+        _RivalEncounterPolicyLogic=setmetatable({GetKnownRivalNodeId=function() return '' end,
             CanSenseAdjacentRival=function(_,p) return p.partyId=='R' end,
             ResolveActingDirective=function() return 'SAFE' end,
-            ChooseEncounterActionDetail=function() return {action='RETREAT'} end}
+            ChooseEncounterActionDetail=function() return {action='RETREAT'} end},{__index=authoredRivalPolicy})
         _AutoExplorationDecisionLogic={BuildEncounterSituation=function() return {} end}
         _CombatSpatialCatalogLogic={GetInteger=function() return 1000 end}
         local d=_ManualExplorationEncounterDomainLogic

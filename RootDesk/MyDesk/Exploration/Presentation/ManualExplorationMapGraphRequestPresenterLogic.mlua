@@ -30,6 +30,8 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 		local c = self:GetContext(sessionKey)
 		if c == nil then return end
 
+		-- Recovery consumes only late/uncertain owned results before ordinary presentation.
+		if _ManualRequestRecoveryLogic:Consume(operation,resultEnvelope) then return end
 		-- The facade owns request identity and timeout clocks; the leaf plans only an owned result.
 		if not c.GetSessionActive() or resultEnvelope == nil then
 			return
@@ -192,6 +194,8 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 		-- Issues the follow-up load / detail / start-run request the plan asked for.
 		c.SetPendingRequestId(plan.request.prefix .. _UtilLogic:NewGuid())
 		local bridge = c.GetBridge()
+		local operation=plan.request.kind=="LOAD" and "Load" or (plan.request.kind=="DETAIL" and "ManualRunDetail" or "StartRun")
+		if not _ManualRequestRecoveryLogic:Track(c,operation,c.GetPendingRequestId()) then return end
 		if plan.request.kind == "LOAD" then
 			bridge:RequestLoadCached(c.GetPendingRequestId(), true)
 		elseif plan.request.kind == "DETAIL" then
