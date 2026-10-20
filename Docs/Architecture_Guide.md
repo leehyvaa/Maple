@@ -1355,7 +1355,7 @@ bootstrap 예외 진단(2026-10-08): `PlayerDBManagerComponent.LogBootstrapExcep
 - `SkillSourceData.csv`: 전사·도적·궁수·마법사·해적 12개 직업 분기, 스킬트리 357행. 원본 이름·ID·최대 레벨·레벨별 수치를 보존한다. 숫자 ID가 없는 원본 5행은 빈 ID와 안정적인 로컬 키를 사용한다.
 - `SkillSourceVisualData.csv`: 스킬별 리소스 패키지·아이콘 RUID·이름/ID 일치 상태·애니메이션 확보 상태 357행.
 - `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
-- `SkillSourceCatalogLogic`이 세 테이블의 PK/FK와 상태를 검사하고 `Get`, `GetAll`, `GetAnimations`, `GetPresentationFallback`으로 복사본을 반환한다. 호출자가 연출값을 조정해도 다음 조회와 다른 소비자의 값은 바뀌지 않는다. `GetCombatRule`은 `unique_first_job_` 경계에서 다른 스킬 계열을 먼저 제외하고, 구형 규칙만 Lv1~5로 환산한다. 기존 보유 ID·레벨 제한·반환값은 유지한다. `ProjectReadinessLogic`에서 로드를 확인한다. 서버·클라이언트 조회가 가능하다.
+- `SkillSourceCatalogLogic.EnsureLoaded`는 `SkillSourceData`의 원본 ID·종류·레벨별 사실을 엄격히 검증한다. 아이콘·클립 관계는 `EnsurePresentationResources`, 대체 연출은 `EnsurePresentationFallbacks`가 별도로 검증하며, 유효한 연출 사본만 게시한다. 연출표 누락·오류는 해당 아이콘·클립 또는 fallback을 사용하지 않고 한 번 판정한 결과를 유지한다. `ProjectReadinessLogic`은 이를 `CATALOG_INVALID`의 `PRESENTATION` 제한으로 보고하므로, 연출표만 잘못된 경우 편성·출정·정산·시장 요청을 차단하지 않는다. 원본 스킬 사실과 경제 카탈로그의 실패 차단은 유지한다. `Get`, `GetAll`, `GetAnimations`, `GetPresentationFallback`은 복사본을 반환하며 호출자가 연출값을 조정해도 다음 조회와 다른 소비자의 값은 바뀌지 않는다. `GetCombatRule`은 `unique_first_job_` 경계에서 다른 스킬 계열을 먼저 제외하고 구형 규칙만 Lv1~5로 환산한다. 기존 보유 ID·전투 규칙·저장 형식은 바꾸지 않으며 서버·클라이언트 조회가 가능하다.
 - 기존 전투용 `SkillCatalogData` 57행과 분리된 참고 카탈로그다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 

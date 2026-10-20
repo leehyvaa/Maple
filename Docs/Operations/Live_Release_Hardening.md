@@ -103,6 +103,18 @@ six 게이트는 위 병합 SHA에서 14:00:54.762~14:08:58.588 UTC에 실제 �
 
 Play를 Edit로 종료했다. 초기 세션의 native 비용 로그는 보관했지만 정상20분 C11이 아니므로 비용 감소 근거로 사용하지 않는다. 자료는 외부 `reviews/phase4-bef9418a/`의 latest-build,01-login,05-dispatch-confirm,06-catalog-diagnostic-complete,07-fallback-row1,08-before-stop-metrics-complete,09-first-play-stop-normal과 `reviews/phase4-fallback-quote-minimal-feasibility.json`에 있다. 최초17:43:24 UTC 마감은 유지한다.
 
+### 4단계 94d01 재검증·연출 카탈로그 경계 — 2026-10-21 01:40 KST
+
+94d01 체크아웃의 CSV를 Refresh 후 실제 실행했다. build 로그는00:44:34 그대로여서 이번 Refresh 뒤 새 빌드 PASS로 판정하지 않는다. 01:24:47 SKILL_SOURCE_READY(rows357/animations694/fallbacks172), STARTUP_CONTENT_OK, LOAD_OK를 확인했고, 유효한3명 SetSquad→StartRun→OPEN_MANUAL 전환이 실제 성공했다. 현재 후보에서 로그인·출정 PASS이며,01:30:31 서버 전투 승리/XP84 누적은 정산 지급 완료의 증거가 아니다.
+
+전투 START_COMBAT의 성공ACK가 클라이언트에 도착했지만01:40:04까지 screen=NODE·phase=COMMAND:START_COMBAT·SessionActive=true였다. 요청 ID/intent/epoch가 모두 일치하고confirmed=true·expired=true인데 recovery의 Visible이 MANUAL_DUNGEON만 허용해 정상 전투 NODE 응답을 소유권 이탈로 소비한다. 핵심 전투→탐험/정산 흐름이 막히므로 C5 기준 위반으로 최소 수정·회귀 대상에 한정한다. 정산·상점·시장과 matched Get/Set·Maker 롤백은 아직 미검증이다.
+
+라이브246과9/26의10766e8c5는 fallback CSV(14162B·172행)와 엄격한 slot/RUID/frame 검증이 동일하다. 같은 GetCell 값이면 row1에서 전체 SkillSource 로드가 실패한다. 그러나 과거 PUBLISHED의 실제 GetCell·로그를 조회하지 않았으므로 **라이브에서 실제로 실패했는지는 미확인**이다. 조건부 영향은 일부 legacy unique_first_job 연출/이름/아이콘 및 passive 분류이며 모든 현재 스킬·신규 대원·전투 효과 전체의 장애로 확대하지 않는다. 당시 readiness는 SkillSource typed owner를 필수로 묶지 않아 현재 후보의 전원 SetSquad 차단과도 다르다. 근거는 외부 phase4-skill-source-live246-history.md의 정확한246 경로·행에 보관했다.
+
+CSV 교정만으로 닫지 않고 C4를 별도로 수정했다. SkillSourceData의 ID·kind·maxLevel·levelFacts와 실제 전투/경제 규칙은 엄격하게 유지한다. Visual/Animation과 PresentationFallback은 각각 전량 검증 후 캐시를 공개하며 실패 시 연출만 제한한다. manifest의 정확한3개 연출표와 readiness 결과는 PRESENTATION/CATALOG_INVALID로 보고하고 SetSquad·StartRun·ClaimResult·시장 업무의 진입 검증을 막지 않는다. 저장 형식·재화·영수증·DB호출 추가0이다. C4 호스트19개 전체+추가2개 선택, 기존 연출3개를 통과했다. 실제 ValidateCaller 진입 경계의 증거이며 경제 지급 실행 또는 최종 Maker PASS를 대신하지 않는다. sourceMap39규칙/28레이블을 기존 생성기로 갱신했다.
+
+다음 업데이트/미확인: 최초 연출 로딩 중 동시 호출의 legacy 빈 icon 캐시 가능성(정적 위험·미재현), 실패 연출 캐시의 동일 세션 재검증/해제 미지원. 이번 기준 밖의 연출 기능 확장은 하지 않는다. 마감17:43:24 UTC와 운영 DB·게시·push 금지는 유지한다.
+
 ## 과거 진행 기록 — 위 최신 범위로 대체
 
 2026-10-20 19:03 진행률 보고 정정: 대화에서 반복한 "65%"는 이전 보고와 같은 분모·종료 기준으로 산정하지 않았으므로 철회한다. 아래 개별 PASS와 커밋 수는 배포 완료율이 아니다. 11:15 보고(`4ad7bb270`) 이후 RLS206쌍/전환 제거와 manifest 정합, P3 부분 writer 제외, 우편/초기화 로그인 오류 분리, 백업·확정 후 후처리 복구, 시장 주기 예산/90·180초 전환, 튜토리얼·리그 대표 저장/구버전 왕복 검증, 다수 UI 실제 응답 소비/종료 예외 수정을 진행했다. **전체 B3/C 최종 통과·clean feature/live4 통합·Maker 롤백/크레딧/런북 리허설은 여전히 미완료**다. 기존 범위 안에서도 개별 예외 검증을 반복 보강하며 통합 전환을 늦춘 점을 작업 관리 문제로 기록한다. 현재 수정 중인 연맹 응답, UI15, UI 보고 연결만 우선 마감하고, 다음 묶음 착수 전에 원래 필수 잔여 항목과 기존 실행 근거의 연결 부족을 구분해 고정한다. UI37은 읽기 조사만 했으며 제품/시험 변경은 없다. 새 권한이나 필수 게이트 면제를 뜻하지 않는다.

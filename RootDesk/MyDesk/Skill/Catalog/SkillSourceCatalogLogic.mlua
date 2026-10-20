@@ -2,6 +2,10 @@
 script SkillSourceCatalogLogic extends Logic
 
 	property table PresentationFallbacks = nil
+	property boolean PresentationFallbacksChecked = false
+	property boolean PresentationFallbacksReady = false
+	property boolean PresentationResourcesChecked = false
+	property boolean PresentationResourcesReady = false
 	property boolean IsReady = false
 	property table Entries = nil
 	property table ByKey = nil
@@ -13,6 +17,7 @@ script SkillSourceCatalogLogic extends Logic
 		-- Deduplicate shared first-job rows by source ID, preserving source order.
 		if self.FirstJobUniqueSkills ~= nil then return true end
 		if not self:EnsureLoaded() then return false end
+		self:EnsurePresentationResources()
 		local definitions, ids = {}, {}
 		for _, source in ipairs(self.Entries) do
 			local sourceId = tonumber(source.sourceSkillId)
@@ -24,7 +29,7 @@ script SkillSourceCatalogLogic extends Logic
 				if definitions[id] == nil then
 					definitions[id] = { id = id, name = source.displayName, generation_grade = "COMMON",
 						sourceSkillKey = source.sourceSkillKey, sourceSkillId = source.sourceSkillId,
-						family = source.family, sourceKind = source.skillKind, iconImageRuid = source.iconImageRuid,
+						family = source.family, sourceKind = source.skillKind, iconImageRuid = source.iconImageRuid or "",
 						combatEffectStatus = "UNCONNECTED", effects = {} }
 					if self:GetCombatRule(id, 1) ~= nil then
 						definitions[id].combatEffectStatus = "CONNECTED"
@@ -100,7 +105,7 @@ script SkillSourceCatalogLogic extends Logic
 
 	method table GetPresentationFallback(string sourceSkillId, string sourceSkillKey)
 		-- Return a detached presentation row, matching the other catalog query contracts.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() or not self:EnsurePresentationFallbacks() then return nil end
 		local key = sourceSkillId ~= "" and sourceSkillId or sourceSkillKey
 		return _MasterDataValueLogic:CopyValue(self.PresentationFallbacks[key])
 	end
@@ -161,16 +166,12 @@ script SkillSourceCatalogLogic extends Logic
 	end
 
 	method boolean EnsureLoaded()
-		-- Loads source facts and resource candidates atomically without changing combat definitions.
+		-- Source identities and combat facts stay strict; optional presentation has its own validation boundary.
 		if self.IsReady then
 			return true
 		end
 		local source = _GameDataRepositoryLogic:GetTable("SkillSourceData")
-		local visual = _GameDataRepositoryLogic:GetTable("SkillSourceVisualData")
-		local animations = _GameDataRepositoryLogic:GetTable("SkillSourceAnimationData")
-		local fallbacks = _GameDataRepositoryLogic:GetTable("SkillSourcePresentationFallbackData")
-		if source == nil or visual == nil or animations == nil or fallbacks == nil or source:GetRowCount() < 1
-			or source:GetRowCount() ~= visual:GetRowCount() then
+		if source == nil or source:GetRowCount() < 1 then
 			return false
 		end
 		local entries = {}
@@ -197,9 +198,55 @@ script SkillSourceCatalogLogic extends Logic
 			byAnimationKey[entry.sourceSkillKey] = {}
 			table.insert(entries, entry)
 		end
-		if not self:LoadResourceRows(byKey, byAnimationKey) then
+		self.Entries = entries
+		self.ByKey = byKey
+		self.AnimationsByKey = byAnimationKey
+		self.IsReady = true
+		log("DE-DATA SKILL_SOURCE_READY rows=" .. tostring(#entries))
+		return true
+	end
+
+	method boolean EnsurePresentationResources()
+		-- Publish icons/clips only after the entire resource relation validates; never poison source readiness.
+		if self.PresentationResourcesChecked then return self.PresentationResourcesReady end
+		if not self:EnsureLoaded() then return false end
+		self.PresentationResourcesChecked = true
+		local entries = _MasterDataValueLogic:CopyValue(self.Entries)
+		local byKey, byAnimationKey = {}, {}
+		for _, entry in ipairs(entries) do
+			byKey[entry.sourceSkillKey] = entry
+			byAnimationKey[entry.sourceSkillKey] = {}
+		end
+		local checked, valid = pcall(function()
+			if not self:LoadResourceRows(byKey, byAnimationKey) then return false end
+			for _, entry in ipairs(entries) do
+				if #byAnimationKey[entry.sourceSkillKey] ~= entry.animationCount then return false end
+			end
+			return true
+		end)
+		if not checked or valid ~= true then return false end
+		self.Entries, self.ByKey, self.AnimationsByKey = entries, byKey, byAnimationKey
+		self.PresentationResourcesReady = true
+		return true
+	end
+
+	method boolean EnsurePresentationFallbacks()
+		-- Deterministic presentation failures are cached; queries neither retry nor publish partially valid rows.
+		if self.PresentationFallbacksChecked then return self.PresentationFallbacksReady end
+		self.PresentationFallbacksChecked = true
+		local checked, rows = pcall(function()return self:LoadPresentationFallbackRows()end)
+		if not checked or rows == nil then
+			self.PresentationFallbacks = {}
 			return false
 		end
+		self.PresentationFallbacks = rows
+		self.PresentationFallbacksReady = true
+		return true
+	end
+
+	method table LoadPresentationFallbackRows()
+		local fallbacks = _GameDataRepositoryLogic:GetTable("SkillSourcePresentationFallbackData")
+		if fallbacks == nil then return nil end
 		local presentationFallbacks = {}
 		local fallbackRuids = {}
 		for row = 1, fallbacks:GetRowCount() do
@@ -211,30 +258,19 @@ script SkillSourceCatalogLogic extends Logic
 			if key == "" or presentationFallbacks[key] ~= nil or fallbackRuids[ruid] == true
 				or not self:IsRuid(ruid) or reference == "" or (slot ~= "caster" and slot ~= "hit")
 				or frameCount == nil or frameCount < 2 or frameCount ~= math.floor(frameCount) then
-				return false
+				return nil
 			end
 			presentationFallbacks[key] = { ruid = ruid, reference = reference, slot = slot, frameCount = frameCount }
 			fallbackRuids[ruid] = true
 		end
-		for _, entry in ipairs(entries) do
-			if #byAnimationKey[entry.sourceSkillKey] ~= entry.animationCount then
-				return false
-			end
-		end
-		self.Entries = entries
-		self.ByKey = byKey
-		self.AnimationsByKey = byAnimationKey
-		self.PresentationFallbacks = presentationFallbacks
-		self.IsReady = true
-		log("DE-DATA SKILL_SOURCE_READY rows=" .. tostring(#entries) .. " animations=" .. tostring(animations:GetRowCount())
-			.. " fallbacks=" .. tostring(fallbacks:GetRowCount()))
-		return true
+		return presentationFallbacks
 	end
 
 	method boolean LoadResourceRows(table byKey, table byAnimationKey)
 		-- Validates resource candidates and clip foreign keys before publishing the cache.
 		local visual = _GameDataRepositoryLogic:GetTable("SkillSourceVisualData")
 		local animations = _GameDataRepositoryLogic:GetTable("SkillSourceAnimationData")
+		if visual == nil or animations == nil or visual:GetRowCount() ~= #self.Entries then return false end
 		local animationKeys = {}
 		for row = 1, visual:GetRowCount() do
 			local key = visual:GetCell(row, "sourceSkillKey")
@@ -294,6 +330,7 @@ script SkillSourceCatalogLogic extends Logic
 		if not self:EnsureLoaded() then
 			return nil
 		end
+		self:EnsurePresentationResources()
 		return _MasterDataValueLogic:CopyValue(self.ByKey[sourceSkillKey or ""])
 	end
 
@@ -302,6 +339,7 @@ script SkillSourceCatalogLogic extends Logic
 		if not self:EnsureLoaded() then
 			return {}
 		end
+		self:EnsurePresentationResources()
 		return _MasterDataValueLogic:CopyValue(self.Entries)
 	end
 
@@ -310,6 +348,7 @@ script SkillSourceCatalogLogic extends Logic
 		if not self:EnsureLoaded() then
 			return {}
 		end
+		self:EnsurePresentationResources()
 		return _MasterDataValueLogic:CopyValue(self.AnimationsByKey[sourceSkillKey or ""] or {})
 	end
 

@@ -86,6 +86,12 @@ script ProjectReadinessLogic extends Logic
 		local typed=_CatalogRuntimeStateLogic:ValidateTypedOwners()
 		for _,failure in ipairs(typed.failures or {}) do self:BlockFailure(failure.owner,failure.code,"",nil) end
 		if not typed.ok and #(typed.failures or {})==0 then self:BlockFailure(typed.owner or "",typed.code or "CATALOG_TYPED_OWNER_INVALID","",nil) end
+		self:Check("SkillSourcePresentationResources",function()
+			return {ok=_SkillSourceCatalogLogic:EnsurePresentationResources(),code="SKILL_SOURCE_PRESENTATION_RESOURCES_INVALID"}
+		end,{"PRESENTATION"})
+		self:Check("SkillSourcePresentationFallback",function()
+			return {ok=_SkillSourceCatalogLogic:EnsurePresentationFallbacks(),code="SKILL_SOURCE_PRESENTATION_FALLBACK_INVALID"}
+		end,{"PRESENTATION"})
 		self:Check("PersistenceDomainRegistryLogic",function()return _PersistenceDomainRegistryLogic:ValidateRegistry()end,nil)
 		self:Check("GrowthPolicyRulesLogic",function()return {ok=_GrowthPolicyRulesLogic:BuildRuleSnapshot()~=nil,code="GROWTH_POLICY_RULES_INVALID"}end,nil)
 		self:Check("BasisPointConvention",function()return {ok=self:ValidateBasisPointConvention()==true,code=self.LastCode}end,nil)

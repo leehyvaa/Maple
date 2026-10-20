@@ -29,6 +29,8 @@ class CatalogFeatureAvailabilityTests(unittest.TestCase):
                     return failures[captured]==nil
                 end}
             end
+            _SkillSourceCatalogLogic.EnsurePresentationResources=function()return true end
+            _SkillSourceCatalogLogic.EnsurePresentationFallbacks=function()return true end
             _PersistenceRuntimePolicyCatalogLogic.GetRequestBridgeLogicName=function(_,name)return routes[name]or ''end
             _PersistenceDomainRegistryLogic.ValidateRegistry=function()return {ok=true}end
             _CombatDefinitionRepositoryLogic.GetCombatInteger=function()return 10000 end
@@ -222,5 +224,129 @@ class CanonicalCatalogAdmissionTests(unittest.TestCase):
             assert(admit('RequestStartRun')=='OK' and admit('RequestPersist')=='OK')
             assert(_GameDataRepositoryLogic:GetTable('ShopProductData')==nil)
         """)
+
+    def test_actual_quoted_fallback_cells_limit_presentation_without_blocking_gameplay(self):
+        # Reproduce native GetCell values observed in Maker, rather than Python CSV's unquoted values.
+        self.rows['SkillSourcePresentationFallbackData'][0]['frameCount']='"5"'
+        self.rows['SkillSourcePresentationFallbackData'][0]['slot']='"caster"'
+        self.install()
+        self.lua.execute("""
+            _ResiliencePolicyLogic.IsEnabled=function()return true end
+            assert(not _ProjectReadinessLogic:EnsureReady() and _ProjectReadinessLogic.BootstrapReady)
+            assert(_SkillSourceCatalogLogic.IsReady,'presentation failure must not invalidate source facts')
+            assert(_PlayerBootstrapWorkflowSupportLogic:Begin(manager))
+            for _,operation in ipairs({'RequestSetSquad','RequestStartRun','RequestClaimResult',
+                'RequestPlaceTransferBid','RequestClaimMarketAcquisition','RequestPersist'})do
+                assert(admit(operation)=='OK',operation)
+            end
+            assert(_SkillSourceCatalogLogic:GetPresentationFallback('1000000','')==nil)
+            local unique=_SkillSourceCatalogLogic:GetFirstJobUnique('unique_first_job_1000000')
+            assert(unique~=nil and unique.sourceSkillId=='1000000' and unique.combatEffectStatus=='CONNECTED')
+            assert(_SkillSourceCatalogLogic:GetCombatRule(unique.id,1).amount==3)
+            assert(#events>0)
+            for _,event in ipairs(events)do
+                assert(event.eventType=='CATALOG_INVALID' and event.domain=='PRESENTATION')
+            end
+            assert(_GameDataRepositoryLogic:GetTable('SkillSourcePresentationFallbackData'):GetCell(1,'frameCount')=='"5"')
+        """)
+
+    def test_actual_missing_fallback_manifest_is_presentation_only(self):
+        self.rows.pop('SkillSourcePresentationFallbackData');self.install()
+        self.lua.execute("""
+            assert(not _ProjectReadinessLogic:EnsureReady() and _ProjectReadinessLogic.BootstrapReady)
+            assert(_SkillSourceCatalogLogic.IsReady)
+            assert(_ProjectReadinessLogic._T.blockedFeatures.PRESENTATION~=nil)
+            assert(_ProjectReadinessLogic._T.blockedFeatures.CHARACTER==nil)
+            assert(admit('RequestSetSquad')=='OK' and admit('RequestStartRun')=='OK')
+            assert(admit('RequestClaimResult')=='OK' and admit('RequestPlaceTransferBid')=='OK')
+            assert(_SkillSourceCatalogLogic:GetPresentationFallback('1000000','')==nil)
+        """)
+
+    def test_actual_visual_and_animation_errors_preserve_source_identity_and_combat_rule(self):
+        for data_set,column,value in (
+            ('SkillSourceVisualData','animationCount','invalid'),
+            ('SkillSourceAnimationData','animationRuid','invalid'),
+        ):
+            with self.subTest(data_set=data_set):
+                self.setUp()
+                self.rows[data_set][0][column]=value;self.install()
+                self.lua.execute("""
+                    _ResiliencePolicyLogic.IsEnabled=function()return true end
+                    assert(not _ProjectReadinessLogic:EnsureReady() and _ProjectReadinessLogic.BootstrapReady)
+                    assert(_SkillSourceCatalogLogic.IsReady)
+                    local unique=_SkillSourceCatalogLogic:GetFirstJobUnique('unique_first_job_1000000')
+                    assert(unique~=nil and unique.sourceSkillId=='1000000' and unique.iconImageRuid=='')
+                    assert(_SkillSourceCatalogLogic:GetCombatRule(unique.id,1).amount==3)
+                    assert(#_SkillSourceCatalogLogic:GetAnimations(unique.sourceSkillKey)==0)
+                    for _,operation in ipairs({'RequestSetSquad','RequestStartRun','RequestClaimResult',
+                        'RequestPlaceTransferBid','RequestPersist'})do assert(admit(operation)=='OK',operation)end
+                    assert(#events>0)
+                    for _,event in ipairs(events)do assert(event.domain=='PRESENTATION')end
+                """)
+
+    def test_actual_source_fact_failure_still_blocks_character_dependent_economy(self):
+        self.rows['SkillSourceData'][0]['maxLevel']='0';self.install()
+        self.lua.execute("""
+            assert(not _ProjectReadinessLogic:EnsureReady() and _ProjectReadinessLogic.BootstrapReady)
+            assert(not _SkillSourceCatalogLogic.IsReady)
+            assert(_SkillSourceCatalogLogic:GetFirstJobUnique('unique_first_job_1000000')==nil)
+            for _,operation in ipairs({'RequestSetSquad','RequestStartRun','RequestClaimResult',
+                'RequestPlaceTransferBid'})do assert(admit(operation)=='DATA_RULE_INVALID',operation)end
+            assert(_GameDataRepositoryLogic:GetTable('SkillSourceData'):GetCell(1,'maxLevel')=='0')
+        """)
+
+    def test_actual_presentation_failure_does_not_relax_market_validation_or_auth(self):
+        self.rows['SkillSourcePresentationFallbackData'][0]['frameCount']='"5"'
+        self.rows.pop('MarketRuleData');self.install()
+        self.lua.execute("""
+            assert(not _ProjectReadinessLogic:EnsureReady() and _ProjectReadinessLogic.BootstrapReady)
+            assert(admit('RequestSetSquad')=='OK' and admit('RequestStartRun')=='OK')
+            assert(admit('RequestPlaceTransferBid')=='DATA_RULE_INVALID')
+            assert(bridge:ValidateCaller('wrong','catalog-check',false)=='AUTH_INVALID')
+            assert(_GameDataRepositoryLogic:GetTable('MarketRuleData')==nil)
+        """)
+
+    def test_actual_fallback_exception_is_cached_and_reporting_off_keeps_gameplay(self):
+        self.lua.execute("""
+            local data=_GameDataRepositoryLogic:GetTable('SkillSourcePresentationFallbackData')
+            local read=data.GetCell
+            local failures=0
+            data.GetCell=function(self,row,column)
+                if column=='frameCount' then failures=failures+1;error('native presentation-cell error')end
+                return read(self,row,column)
+            end
+            _ResiliencePolicyLogic.IsEnabled=function()return false end
+            assert(not _ProjectReadinessLogic:EnsureReady() and _ProjectReadinessLogic.BootstrapReady)
+            assert(_SkillSourceCatalogLogic.IsReady and #events==0 and failures==1)
+            for i=1,100 do
+                assert(_SkillSourceCatalogLogic:GetPresentationFallback('1000000','')==nil)
+                assert(admit('RequestStartRun')=='OK')
+                _ProjectReadinessLogic:OnUpdate(1)
+            end
+            assert(failures==1 and #events==0,'deterministic presentation failure is not re-read')
+            assert(next(_SkillSourceCatalogLogic.PresentationFallbacks)==nil,'no partially valid rows escape')
+            _ResiliencePolicyLogic.IsEnabled=function()return true end
+            _ProjectReadinessLogic:OnUpdate(1);_ProjectReadinessLogic:OnUpdate(1)
+            assert(#events==1 and events[1].domain=='PRESENTATION')
+            assert(events[1].code=='SKILL_SOURCE_PRESENTATION_FALLBACK_INVALID')
+            assert(failures==1 and admit('RequestClaimResult')=='OK')
+        """)
+
+    def test_actual_missing_visual_or_animation_manifest_does_not_reclassify_as_core(self):
+        for data_set in ('SkillSourceVisualData','SkillSourceAnimationData'):
+            with self.subTest(data_set=data_set):
+                self.setUp();self.rows.pop(data_set);self.install()
+                self.lua.execute("""
+                    assert(not _ProjectReadinessLogic:EnsureReady() and _ProjectReadinessLogic.BootstrapReady)
+                    assert(_SkillSourceCatalogLogic.IsReady)
+                    assert(_ProjectReadinessLogic._T.blockedFeatures.PRESENTATION~=nil)
+                    assert(_ProjectReadinessLogic._T.blockedFeatures.CHARACTER==nil)
+                    assert(_ProjectReadinessLogic._T.blockedFeatures.EXPLORATION==nil)
+                    local unique=_SkillSourceCatalogLogic:GetFirstJobUnique('unique_first_job_1000000')
+                    assert(unique~=nil and unique.iconImageRuid=='')
+                    assert(#_SkillSourceCatalogLogic:GetAnimations(unique.sourceSkillKey)==0)
+                    assert(admit('RequestSetSquad')=='OK' and admit('RequestStartRun')=='OK')
+                    assert(admit('RequestClaimResult')=='OK' and admit('RequestPlaceTransferBid')=='OK')
+                """)
 
 if __name__=='__main__':unittest.main()

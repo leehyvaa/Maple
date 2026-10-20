@@ -100,7 +100,7 @@ class CombatEffectLifetime(unittest.TestCase):
 class MissingBuffPresentation(unittest.TestCase):
     def test_missing_buffs_have_distinct_clips_without_overriding_source(self):
         h = create_harness()
-        h.load_class('SkillSourceCatalogLogic', only={'GetSourcePresentation', 'GetPresentationFallback'})
+        h.load_class('SkillSourceCatalogLogic', only={'GetSourcePresentation', 'GetPresentationFallback', 'EnsurePresentationFallbacks'})
         with (DATA / 'SkillSourcePresentationFallbackData.csv').open(encoding='utf-8-sig', newline='') as f:
             fallback_rows = list(csv.DictReader(f))
         fallbacks = {r['fallbackKey']: {
@@ -110,6 +110,7 @@ class MissingBuffPresentation(unittest.TestCase):
         h.lua.execute('''
             local c=_SkillSourceCatalogLogic
             c.PresentationFallbacks=fallbacks
+            c.PresentationFallbacksChecked=true;c.PresentationFallbacksReady=true
             c.EnsureLoaded=function() return true end
             local source={sourceSkillKey='test',sourceSkillId='2001003',displayName='Armor',skillKind='ACTIVE'}
             local clips={}

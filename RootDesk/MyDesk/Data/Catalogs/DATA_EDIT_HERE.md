@@ -559,7 +559,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 - `SkillSourceData.csv`: 전사·도적·궁수·마법사·해적 12개 직업 분기, 스킬트리 357행. 원본 이름·ID·최대 레벨·레벨별 수치를 보존한다. 숫자 ID가 없는 원본 5행은 빈 ID와 안정적인 로컬 키를 사용한다.
 - `SkillSourceVisualData.csv`: 스킬별 리소스 패키지·아이콘 RUID·이름/ID 일치 상태·애니메이션 확보 상태 357행.
 - `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
-- `SkillSourceCatalogLogic`과 원본 3개 CSV는 과거 저장·리플레이 해석용 내부 호환 자료다. 현행 시연·선택·필수 시작 로드에서 제외한다. 시연과 보유 스킬의 정본은 `UniqueSkillEvolutionData`와 `MonsterSkillData`다. 현재 제품은 일반 고유스킬 1~5차 총 50종과 몬스터 스킬 189종이며, 로더는 그 개수를 상한으로 두지 않는다. 각 일반 고유스킬 행은 차수와 `behaviorKey` 필수 매개변수를 검사하고 `generationEnabled`로 해당 차수 신규 지급만 제한한다. 한 차수만 추가할 수 있다. 구형 이관 후보는 `SkillLegacyPoolData`에 고정되어 있어 계열이나 몬스터를 늘려도 같은 구형 입력의 결과가 바뀌지 않는다.
+- `SkillSourceCatalogLogic`과 원본 3개 CSV는 과거 저장·리플레이 해석용 내부 호환 자료다. 현행 시연·신규 선택 풀과는 분리하지만, 원본 스킬 ID·종류·레벨별 사실의 호환 검증은 시작 시 유지한다. 아이콘·클립·대체 연출표의 오류는 별도 `PRESENTATION` 제한으로 처리하며 게임 업무의 시작 조건으로 삼지 않는다. 시연과 보유 스킬의 정본은 `UniqueSkillEvolutionData`와 `MonsterSkillData`다. 현재 제품은 일반 고유스킬 1~5차 총 50종과 몬스터 스킬 189종이며, 로더는 그 개수를 상한으로 두지 않는다. 각 일반 고유스킬 행은 차수와 `behaviorKey` 필수 매개변수를 검사하고 `generationEnabled`로 해당 차수 신규 지급만 제한한다. 한 차수만 추가할 수 있다. 구형 이관 후보는 `SkillLegacyPoolData`에 고정되어 있어 계열이나 몬스터를 늘려도 같은 구형 입력의 결과가 바뀌지 않는다.
 - 기존 `unique_first_job_*` 및 이전 고유 스킬은 캐릭터 로드 시 기존 획득 스킬 목록으로 이관하고 이후 승급은 차수별 독립 추첨한다. 구형 일반 슬롯은 몬스터 스킬로 전환하며 레벨·숙련도·빈 슬롯을 유지한다. 기존 정의는 저장 해석용이며 신규 선택 목록에 포함하지 않는다. 전환 구현: `CharacterDomainLogic:BackfillCharacterSkills`, `SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill`.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
@@ -684,6 +684,8 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 현재 `MonsterDropData`는 678행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 등급별 1개씩인 신규 5개 스킬 중 던전 등급 상한까지 지닌 스킬마다 `BOSS_TIER_SKILL_STONE_CHANCE_BP`(역할×던전 등급×스킬 등급)로 각각 판정한다. 궁극 등급 보스 스킬석은 최상급에서만 나온다(테마·기여도 보정 전 히든 7%·차원 10%). CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
 
 `SkillSourcePresentationFallbackData.csv`는 현재 172행×5열의 논리값과 순서를 유지하며 최소 인용(QUOTE_MINIMAL)으로 저장한다. 이 표의 모든 셀에는 쉼표·줄바꿈·따옴표가 없어 바깥따옴표가 필요 없다. 2026-10-21 Maker에서 전체 인용 CSV를 `GetCell()`로 읽으면 `"5"`·`"caster"`의 따옴표까지 값에 남아 카탈로그 검증과 편성 요청을 차단한 사례를 확인했다. 재생성 시 ID·RUID·수치·출처를 바꾸지 말고, 디스크 CSV 파서 검사와 실제 Maker 셀 값 확인을 구분한다.
+
+CSV 형식 수정과 런타임 장애 격리는 별개다. `SkillSourceVisualData`·`SkillSourceAnimationData`의 검증 실패는 아이콘·클립에, `SkillSourcePresentationFallbackData`의 검증 실패는 대체 연출에만 영향을 준다. 잘못된 연출 행을 부분 게시하거나 반복해서 다시 읽지 않으며 `CATALOG_INVALID`의 `PRESENTATION` 경보를 남긴다. 이 세 표의 누락·오류만으로 편성·출정·정산·시장 요청을 막지 않는다. `SkillSourceData`의 원본 식별자·종류·레벨 사실과 경제 카탈로그의 검증은 계속 엄격하게 적용한다.
 
 몬스터 시연 공개 정보: `MonsterSkillData.dropSummary`는 `generate_monster_skills.cjs`가 `MonsterDropData`의 스킬석 행만 읽어 생성하는 표시 전용 요약이며, 수량 단위는 `개`를 사용한다. 직접 편집하지 않는다. 공개 연출명 `visualName`에서는 `메이플 원본` 접미사를 제거하고 영문 속성 코드를 한국어 속성명으로 표시하며, 원본의 리소스 출처와 RUID는 유지한다. `visualName`은 플레이어에게 보이는 문구이고 `SkillSourcePresentationFallbackData.presentationReference`는 원본 리소스 출처이므로 문자열 일치를 요구하지 않는다. 예를 들어 타이머 보스의 `시간 정지`는 공유 원본 `라만차 스피어`와 기존 RUID를 유지한다. 공개 이름을 바꾸어 리소스를 선택하거나 두 이름을 맞추기 위해 라이브 연출을 교체하지 않는다. 실제 판정은 서버 전용 `MonsterDropData`가 소유한다. 클라이언트 `MonsterSkillCatalogLogic`은 서버 전용 `MonsterFullData`를 읽지 않으며 서버에서만 ID 완전성을 대조한다.
 
