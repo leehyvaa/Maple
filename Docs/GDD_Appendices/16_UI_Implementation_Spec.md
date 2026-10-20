@@ -824,7 +824,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 본부 HUD의 generic tutorial `Load`가 최신 단계 저장과 경쟁하면 같은 `grantGeneration`의 낮은 단계나 terminal 상태를 되돌리는 snapshot을 적용하지 않고 `DE-TUTORIAL LOAD_STALE_IGNORED`를 남긴다. 전체 흐름을 다시 시험할 때는 Maker·라이브 모두 운영자 메뉴의 계정 초기화에서 TUTORIAL 범위를 고른다. 캐릭터·재화·다른 진행은 지우지 않고 `tutorialState`(지급 세대 증가·확인한 첫 진입 카드 포함)를 초기화하며, 다음 접속의 계정 스냅샷이 새 상태를 적용한다. 첫 탐험 업적은 PROGRESS·CURRENCY·INVENTORY·ROSTER 범위까지 함께 초기화할 때만 다시 열린다(2026-10-10 Maker 전용 `tutorialreset` 명령은 폐기했다). 온보딩 자체는 이용권을 지급하지 않는다.
 
-신규 계정은 환영 안내인 대화를 자동 재생하지 않고 기존 튜토리얼로 바로 진행한다. `DungeonDialogUILogic.QueueFirstLoginIntro`는 저장된 `Resources.introPending` 값과 무관하게 자동 대기와 튜토리얼 차단을 해제한다. 해당 저장 필드는 호환성을 위해 유지하며 자동 대화 때문에 추가 저장하지 않는다. 메인 `GuideButton`은 없다. 운영자 콘솔의 Maker 전용 `intro`(별칭 `intro.play`, `introreset`)는 명시적인 점검용 재생만 지원하며 튜토리얼 진행·지급 세대·캐릭터를 초기화하지 않는다.
+신규 계정은 환영 안내인 대화를 자동 재생하지 않고 기존 튜토리얼로 바로 진행한다. `DungeonDialogUILogic.QueueFirstLoginIntro`는 저장된 `Resources.introPending` 값과 무관하게 자동 대기와 튜토리얼 차단을 해제한다. 해당 저장 필드는 호환성을 위해 유지하며 자동 대화 때문에 추가 저장하지 않는다. 메인 `GuideButton`은 없다. 운영자 콘솔의 Maker 전용 `intro`(별칭 `intro.play`, `introreset`)는 명시적인 점검용 재생만 지원하며 튜토리얼 진행·지급 세대·캐릭터를 초기화하지 않는다. 대화 시작·다음·선택 응답이 2초 동안 오지 않으면 해당 대화만 닫고 이전 화면으로 돌아간다. 서버 선택을 자동 반복하지 않으며 늦은 응답으로 화면을 다시 열지 않는다. 운영자 재생을 위한 기능 flag 미확인도 2초 뒤 안내 대기를 해제한다.
 
 
 알림 표시는 숫자 카운트 없는 주황색 점이다. 기본 배지는 `patch_notification_badges.cjs`의 14×14 PolygonGUI 원이며, 본부는 `patch_home_blue_soft_volume.cjs`가 기존 `NotificationBadge` 엔티티의 PolygonGUI를 끄고 28.6×28.6 `ThemeDot` 이미지 자식을 붙인다. 부모 점은 버튼 우상단 (-14, -12)에 배치하고 이벤트 아이콘에도 같은 자식·UUID 바인딩을 적용한다. 이벤트·공지의 새 ID 또는 내용·일정 변경 시 켜지고, 게시판 목록을 성공적으로 표시하면 해당 행을 접속 중 메모리에서 확인 처리한다. 열린 게시판의 새 행은 서버 캐시 push로 갱신하며 추가 조회·저장을 하지 않는다. 우편 배지는 기존 배송·수령·철회 저장이 확인된 후 cached 미수령 건수 push로 갱신한다. 두 경로의 revision은 이전 응답이 최신 점을 지우지 않도록 보호한다.

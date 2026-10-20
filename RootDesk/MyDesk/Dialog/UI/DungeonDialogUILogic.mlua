@@ -50,6 +50,7 @@ script DungeonDialogUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ReceiveIntroReplay()
 		-- Replays the introduction for the authorized operator without resetting tutorial progress.
+		self._T.introFeatureWait=0
 		self.IntroPending = true
 		self:PublishIntroGate()
 		self.IntroReplay = true
@@ -75,30 +76,18 @@ script DungeonDialogUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- A lost start/advance reply dismisses only the visit, never replays a choice.
-		if self.PendingRequestId ~= "" and isvalid(self.ScreenRoot) and self.ScreenRoot.Enable then
-			self._T.dialogRequestAge = (self._T.dialogRequestAge or 0) + math.max(0, delta)
-			if self._T.dialogRequestAge >= _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS then
-				log_warning("DE-DIALOG REQUEST_TIMEOUT")
-				self:Close()
-				return
-			end
-		end
+		-- Shared frame deadlines dismiss a lost transient conversation without replaying its choice.
 		-- Waits for the completed home transition before opening through the canonical route.
 		if not self.IntroPending or not _UITransitionStatusLogic:IsIdle() then return end
 		if _UIScreenStateLogic.CurrentScreen ~= "PRODUCT_HOME"
 			or _HeadquartersUILogic.CurrentScreen ~= "HOME" then return end
 		if not _FeatureClientLogic:IsEnabled("DIALOG_ENABLED") then
 			if not _FeatureClientLogic.Verified then
-				-- A snapshot from before the server's boot flag read reads every switch off; a brand-new
-				-- account used to lose its intro (and the tutorial behind it) this way (2026-10-03).
-				-- Keep the intro queued and re-read the switches on the grant retry cadence.
-				self._T.introFeatureWait = (self._T.introFeatureWait or 0) + delta
-				local retry = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_GRANT_RETRY_SECONDS")
-				if self._T.introFeatureWait >= retry then
-					self._T.introFeatureWait = 0
-					log("DE-INTRO WAIT_FEATURES reason=UNVERIFIED")
-					_HeadquartersUILogic:RefreshFeatures()
+				-- Optional operator intro replay cannot hold the tutorial behind an unverified flag forever.
+				self._T.introFeatureWait=(self._T.introFeatureWait or 0)+math.max(0,delta)
+				if self._T.introFeatureWait>=2 then
+					self.IntroPending=false;self.IntroReplay=false;self:PublishIntroGate()
+					log_warning("DE-INTRO FEATURE_WAIT_EXPIRED")
 				end
 				return
 			end
@@ -154,8 +143,7 @@ script DungeonDialogUILogic extends Logic
 		self.CurrentNode = {}
 		self.PendingDialogId = dialogId
 		self:PublishIntroGate()
-		self._T.dialogRequestAge = 0
-		self.PendingRequestId = "dialog:" .. _UtilLogic:NewGuid()
+		if not self:BeginDialogRequest("StartDialog","dialog:" .. _UtilLogic:NewGuid()) then return end
 		local bridge = self:GetBridge()
 		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestStartDialog(bridge, dialogId, self.PendingRequestId) end
 	end
@@ -172,8 +160,7 @@ script DungeonDialogUILogic extends Logic
 		if self.CurrentScriptId == "" then self:Close() return end
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
-		self._T.dialogRequestAge = 0
-		self.PendingRequestId = "dialog-next:" .. _UtilLogic:NewGuid()
+		if not self:BeginDialogRequest("AdvanceDialog","dialog-next:" .. _UtilLogic:NewGuid()) then return end
 		_GameRequestBridgeFeatureLogic:RequestAdvanceDialog(bridge, self.CurrentScriptId, "", self.PendingRequestId)
 	end
 
@@ -184,9 +171,34 @@ script DungeonDialogUILogic extends Logic
 		local choice = self.Choices[index]
 		local bridge = self:GetBridge()
 		if choice == nil or bridge == nil then return end
-		self._T.dialogRequestAge = 0
-		self.PendingRequestId = "dialog-choice:" .. _UtilLogic:NewGuid()
+		if not self:BeginDialogRequest("AdvanceDialog","dialog-choice:" .. _UtilLogic:NewGuid()) then return end
 		_GameRequestBridgeFeatureLogic:RequestAdvanceDialog(bridge, self.CurrentScriptId, choice.choiceId, self.PendingRequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean BeginDialogRequest(string operation, string requestId)
+		-- The dialog has no choice reward; a lost transient step closes safely without automatic advance.
+		if self._T.dialogWaitOwner~=nil then _UIRequestWaitLogic:Close(self._T.dialogWaitOwner) end
+		local owner={active=true,id=requestId}
+		self._T.dialogWaitOwner=owner
+		self.PendingRequestId=requestId
+		local release=function()
+			if self._T.dialogWaitOwner~=owner or self.PendingRequestId~=requestId then return end
+			log_warning("DE-DIALOG REQUEST_TIMEOUT")
+			self:Close()
+		end
+		_UIRequestWaitLogic:Track(owner,"Dialog_" .. operation,requestId,{visual=release,expired=release})
+		return owner.active~=false and self.PendingRequestId==requestId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishDialogRequest(boolean completed)
+		-- Retire the exact visit so late responses and callbacks cannot dismiss a newer conversation.
+		local owner=self._T.dialogWaitOwner
+		if owner==nil then return end
+		if completed then _UIRequestWaitLogic:Resolve(owner,owner.id) end
+		_UIRequestWaitLogic:Close(owner)
+		self._T.dialogWaitOwner=nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -404,8 +416,9 @@ script DungeonDialogUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Ends the dialog and restores the screen that owned presentation before the overlay.
+		self:FinishDialogRequest(false)
 		if self.PendingDialogId == "INTRO" then log("DE-INTRO CLOSED script=" .. tostring(self.CurrentScriptId)) end
-		self:CancelServerSession()
+		pcall(function()self:CancelServerSession()end)
 		self:StopTypewriter()
 		self.CurrentScriptId = ""
 		self.PendingDialogId = ""
@@ -417,7 +430,8 @@ script DungeonDialogUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Clears transient dialog state while preserving lifetime handlers.
-		self:CancelServerSession()
+		self:FinishDialogRequest(false)
+		pcall(function()self:CancelServerSession()end)
 		self.ScreenRoot.Enable = false
 		self.CurrentScriptId = ""
 		self.PendingDialogId = ""
@@ -431,6 +445,9 @@ script DungeonDialogUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases dialog and recycled-choice connections.
+		self:FinishDialogRequest(false)
+		self.IntroPending=false;self.IntroReplay=false;self._T.introFeatureWait=0
+		self:PublishIntroGate()
 		self.PendingRequestId = ""
 		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
 		self:StopTypewriter()
@@ -461,9 +478,10 @@ script DungeonDialogUILogic extends Logic
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 		if payload == nil then self:Close() return end
 		if payload.requestId ~= self.PendingRequestId then return end
+		self:FinishDialogRequest(true)
 		self.PendingRequestId = ""
 		if payload.ended or payload.code == "DIALOG_END" then self:Close() return end
-		if payload.node ~= nil then self:ApplyNode(payload.node) end
+		if payload.node ~= nil then self:ApplyNode(payload.node) else self:Close() end
 	end
 
 	@ExecSpace("ClientOnly")

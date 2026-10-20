@@ -343,6 +343,8 @@ UIScreenDismissLogic은 크기별 종료 입력을 소유한다. L 좌상단 뒤
 
 `FeatureIntroCardLogic`의 읽음 저장은 카드마다 최초 ID를 보존한다. 정상 ACK에는 추가 조회가 없고, 응답 유실·SAVE_FAILED에는 원 요청 metadata를 한 번 구독하며 새 ID로 다시 저장하지 않는다. 정확한 `RequestMarkIntroCardSeen` 저장 확정 또는 서버 seenCards=true로만 완료 처리한다. 명시적인 일시 admission 거절만 같은 ID로 총3회 이내 전송한다. 공통 UIWait가 2초/10초 지연을 관측하지만 로컬에서 닫은 카드·후속 화면 이동은 멈추지 않는다. 선행 저장이 미확정이면 다음 카드 저장은 메모리에서 보류하며, 기존 `tutorialState.seenCards`와 구버전 저장 형식은 유지한다.
 
+`DungeonDialogUILogic`의 Start/Next/Choice는 동일 방문의 요청 ID로 응답을 대조하고 공통 2초 deadline에 대화 overlay를 닫는다. 현재 `DialogFlowLogic.AdvanceForUser`는 transient 노드만 바꾸며 선택지 보상을 지급하지 않는다. 따라서 자동 재전송이나 계정 재조회 없이 대화 방문을 종료하며, Cancel 전송 예외도 로컬 복귀를 막지 않는다. 서버의 기존 INTRO 표시 기록은 저장 복구 경계에 남고 임의로 되돌리지 않는다. 운영자 INTRO 재생의 feature flag 미확인도 2초 뒤 안내 대기를 해제하여 튜토리얼을 계속 진행한다. 새 방문·종료 뒤 이전 callback은 현재 대화를 닫지 못한다.
+
 ### 리그 충전의 저장 경계
 
 `LeagueApplicationLogic:RechargeTicket`은 기존 `PersistenceUnitOfWorkLogic`에 `League`와 `Resources`를 함께 참여시킵니다. 진행권 증가·일일 충전 횟수·재화 차감·기존 지급 영수증을 한 번에 저장하고, 실패 시 두 aggregate의 payload/cache를 함께 복원합니다. 같은 충전 action의 영수증 검사는 한도 판정보다 먼저 수행하므로 재요청이 무료 추가 지급이나 거짓 한도 오류를 만들지 않습니다. `PlayerLeagueComponent:PushSeasonHistory`의 최근 기록 보존은 저장 key의 문자열 순서가 아니라 시즌 번호의 숫자 순서를 사용합니다.

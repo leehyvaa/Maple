@@ -422,6 +422,7 @@ Recovered resources use the shared validation and normalization boundary during 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
 | 등록 화면 | `OPEN_DIALOG` | 유효 `dialogId` | 좌·우 참여자, UTF-8 타자, 패널 클릭=`Next()`, 선택지 중 hit area 비활성 | `MODAL/DIALOG` |
+| 대화 시작·다음·선택 응답 대기 | 2초 무응답 | 같은 방문·원 requestId | 대화 overlay 종료와 transient 세션 취소. 선택 재전송·지급 추정 없음. 늦은 응답은 새 방문에 적용하지 않음 | 이전 소유 화면 |
 | 신규 계정 HOME | 성공한 Load + 전환 완료 | 기존 introPending 값과 무관 | 안내인 자동 대화 없음; 인트로 대기 해제 후 기존 튜토리얼 진행 | BASE/PRODUCT_HOME |
 | 운영자 콘솔 | intro / intro.play / introreset | Maker, FEATURE_ADMIN | 튜토리얼 상태 보존; HOME 복귀 후 INTRO 재생 | MODAL/DIALOG |
 | 리플레이 피격 | DAMAGE cue | 처치 일격, `bossImpact` 또는 critical | 처치 일격이면 `HIT_KILL`, 아니면 `bossImpact`면 `HIT_BOSS`, 치명타면 `HIT_CRITICAL`. 같은 키 쿨다운·낮은 우선순위는 `MAX_OR_REPLACE`로 거부. 일반 hit는 흔들림 없이 피격 넉백만 적용 | 리플레이 유지 |

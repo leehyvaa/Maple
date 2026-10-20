@@ -31,6 +31,7 @@ class DialogRequestOwnershipRegression(unittest.TestCase):
         self.h.load_class("DungeonDialogUILogic", {
             "Next", "Choose", "Open", "OnUpdate", "OnBeginPlay", "OnEndPlay", "ApplyNode"})
         self.h.load_class("UIScreenRequestSessionLogic")
+        self.h.load_class("UIRequestWaitLogic")
         source = source.replace("handler OnRequestResult(UIPresentationEvent event)",
                                 "method void OnRequestResult(UIPresentationEvent event)")
         body = next(body for name, _, body in method_bodies(source) if name == "OnRequestResult")
@@ -71,6 +72,8 @@ class DialogRequestOwnershipRegression(unittest.TestCase):
             _OnboardingPresentationGateLogic={}
             _PresentationCopyCatalogLogic={Text=function(_,key) return key end}
             _UIScreenRequestSessionLogic.OperationsPolicy={UI_REQUEST_TIMEOUT_SECONDS=10}
+            waits=_UIRequestWaitLogic;waits:RegisterPolicyPort({enabled=function()return true end})
+            function tick(dt)waits:Advance(dt);view:OnUpdate(dt)end
             _TimerService={ClearTimer=function() stopped=stopped+1 end}
             _UIPresentationEventBusLogic={
                 DecodePresentationEnvelope=function(_,topic,action,raw) return envelope end,
@@ -178,12 +181,52 @@ class DialogRequestOwnershipRegression(unittest.TestCase):
         self.lua.execute("""
             local view=_DungeonDialogUILogic
             view:Choose(1);local id=view.PendingRequestId
-            view:OnUpdate(11)
+            tick(1.99);assert(view.PendingRequestId==id and #routes==0);tick(.01)
             assert(view.PendingRequestId=='' and #routes==1 and routes[1]=='CLOSE_OVERLAY')
             assert(#requests==1,'lost choice was replayed')
             reply(true,id,{scriptId='LATE'});assert(#applied==0)
             view:Open('OTHER');assert(view.PendingRequestId~='' and #requests==2)
-            view:OnUpdate(11);assert(#routes==2 and view.PendingRequestId=='')
+            tick(2);assert(#routes==2 and view.PendingRequestId=='')
+        """)
+
+    def test_deadline_still_closes_when_automatic_recovery_is_off(self):
+        self.lua.execute("""
+            local view=_DungeonDialogUILogic
+            waits:RegisterPolicyPort({enabled=function()return false end})
+            view:Next();tick(2);tick(20)
+            assert(#requests==1 and #routes==1 and view.PendingRequestId=='')
+            assert(waits.Counters['Dialog_AdvanceDialog:VISUAL'].timedOut==1)
+        """)
+
+    def test_replaced_visit_cannot_be_closed_by_the_old_deadline(self):
+        self.lua.execute("""
+            local view=_DungeonDialogUILogic
+            view:Open('FIRST');local old=view.PendingRequestId;tick(1)
+            view:Open('SECOND');local current=view.PendingRequestId;tick(1)
+            assert(#routes==0 and view.PendingRequestId==current)
+            reply(true,old,{scriptId='OLD'});assert(view.PendingRequestId==current)
+            tick(1);assert(#routes==1 and #requests==2)
+        """)
+
+    def test_unverified_optional_intro_cannot_block_tutorial_indefinitely(self):
+        self.lua.execute("""
+            local view=_DungeonDialogUILogic
+            view.IntroPending=true;view.IntroReplay=true
+            _UIScreenStateLogic.CurrentScreen='PRODUCT_HOME'
+            _HeadquartersUILogic={CurrentScreen='HOME',RefreshFeatures=function()error('unbounded polling')end}
+            _UITransitionStatusLogic={IsIdle=function()return true end}
+            _FeatureClientLogic={Verified=false,IsEnabled=function()return false end}
+            view:OnUpdate(1.99);assert(view.IntroPending)
+            view:OnUpdate(.01);assert(not view.IntroPending and not _OnboardingPresentationGateLogic.DialogPending)
+            view:OnUpdate(100);assert(#requests==0 and #routes==0)
+        """)
+
+    def test_failed_cancel_delivery_cannot_prevent_local_deadline_cleanup(self):
+        self.lua.execute("""
+            local view=_DungeonDialogUILogic
+            _GameRequestBridgeFeatureLogic.RequestCancelDialog=function()error('transport unavailable')end
+            view:Next();tick(2)
+            assert(view.PendingRequestId=='' and #routes==1 and #requests==1)
         """)
 
 

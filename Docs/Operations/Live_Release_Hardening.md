@@ -858,7 +858,7 @@ B3는 실제 등록 목록과 manifest/test catalog를 양방향 대조한다. �
 |35| 상점구매 `ShopUILogic:525–557/1064/1118` |12초;shopOrder고정R/상품/수량,자동query2회 | 소진retryReady+ConfirmPopup **수동**.PurchaseInFlightfalse라도W아직미확정.새주문허용조건을serverauthority와연결 |
 |36| **상점일반GetShop** `ShopUILogic:561–575/1400` |PendingGetShopId;OnUpdate:552는shopOrder=nil이면return,**별도querytimeout없음** | 캐시/닫기가능하나미수신UI준비영구미완료가능.공통readdeadline+2초neutralUI |
 |37| 원정대 profile GET/SET `ExpeditionProfileUILogic` | 공통 2초/10초, 이름·엠블럼·원 ID 동결. GET 복구 최대 2회, SET metadata 1회+확정 후 fresh read | 2초 HOME 복귀, 수동 이름 변경 재전송 0·다른 방문 강제 재open 0. 전용 6·기존 popup 9·이름 변경권 8 호스트 PASS; Maker NOT_RUN |
-|38| 대화Start/Next/Choice `DungeonDialogUILogic:81–82/158–189/413–464` |12초;단일PendingRequestId.닫기cancelRPC | timeoutID제거·입력복원,lateID거절.2초대화반응/readonly조회,choice보상재요청주의 |
+|38| 대화Start/Next/Choice `DungeonDialogUILogic` | 공통2초 deadline으로 원 visit 종료, 늦은응답거절; 기능flag미확인 소개예약도2초종료 | 현재 server choice는 transient노드이동이며 보상없음. mutation재전송0·정상추가IO0·cancel전송예외에도복귀. 전용14전체+추가1 호스트 PASS; Maker NOT_RUN |
 |39| Tutorial 시작ACK/진행Persist `TutorialRequestRecoveryLogic` |공통 2초/10초, metadata proof 1회+ACK 확정 후 snapshot 1회. 명시 일시 사전거절만 원 ID 총3시도 | 호스트 21회귀 PASS. 무응답 재전송0, 원 세대/값 유지, 확정 전 후속 progress 보류, 늦은 응답 화면 재개0. 정상 추가 DB0; Maker NOT_RUN |
 |40| Tutorial target 준비 `TutorialFlowLogic.ScheduleTargetRetry` |0.2초재탐색·최대10초, native timer 실패 시 frame fallback, 공통 대기 카운터 | 진행 advance 없이 안내만 중지. ReturnHome도 1회 예약으로 유한화. 기존 진행18·안내22 호스트 PASS; Maker NOT_RUN |
 |41| IntroCard seen ACK `FeatureIntroCardLogic` | 원 card·ID 보존, metadata1회; 2초/10초 공통계측, 정상추가조회0 | 무응답·SAVE_FAILED 재전송0, 명시적 admission거절만 원ID 총3시도. 로컬dismiss 유지·후속mark순서보호·OFF/재ON/세션종료. 전용13·기존welcome9 호스트 PASS; Maker NOT_RUN |
