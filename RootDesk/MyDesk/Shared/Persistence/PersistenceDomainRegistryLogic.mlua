@@ -492,11 +492,13 @@ script PersistenceDomainRegistryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean IsLoginHookUnavailable(Entity owner, string hookId)
 		-- Defer only the affected business hook. In particular do not acknowledge shared mail delivery queues.
+		local state=self:ReadIsolationState(owner)
+		if state.mailCatalogUnavailable==true and (hookId=="MAILBOX_MAINTENANCE" or hookId=="GLOBAL_MAIL" or hookId=="PERSONAL_MAIL") then return true end
 		local keys = { MAILBOX_MAINTENANCE = "GeneralMail", GLOBAL_MAIL = "GeneralMail", PERSONAL_MAIL = "GeneralMail",
 			LOGIN_FACT = "GameplayFactOutbox", LEAGUE_CHEST_RECOVERY = "League" }
 		local key = keys[hookId]
 		if key ~= nil and self:IsLoadIsolated(owner, key) then return true end
-		local blocked = self:ReadIsolationState(owner).blockedDomains or {}
+		local blocked = state.blockedDomains or {}
 		if hookId == "MONTHLY_DAILY" then return blocked.Resources ~= nil or blocked.PlayerCore ~= nil end
 		if hookId == "LEAGUE_CHEST_RECOVERY" then
 			for _, domainKey in ipairs({ "Resources", "PlayerCore", "Characters", "Inventory", "League" }) do
@@ -526,7 +528,7 @@ script PersistenceDomainRegistryLogic extends Logic
 	method table ReadIsolationState(Entity owner)
 		-- An unwired mutation port fails closed in IsolateForLoad; ordinary read checks remain nil-safe.
 		local port = self.LoadIsolationStatePort
-		if owner == nil or port == nil then return { blockedDomains = {}, loadIsolatedDomains = {} } end
+		if port == nil then return { blockedDomains = {}, loadIsolatedDomains = {} } end
 		return port(owner)
 	end
 

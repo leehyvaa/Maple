@@ -1235,6 +1235,8 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 서버 bootstrap의 `FailLoad`는 `BATCH_GET_*`와 UserId 구주소 이관의 `LEGACY_BATCH_GET_*` 일시 읽기 오류에 같은 제한 재시도를 적용하며 다음 페이지 조회 오류도 포함한다. 일반 재시도는 시도 상한·비활성 대기 정책에서 멈춘다. `1000005`(크레딧 소진)는 보호 홈에서 별도 60→120→240→300초 간격과 최대 15초 jitter로 재확인한다. `RESILIENCE_RECHECK_ENABLED`와 `RESILIENCE_LIVE_RELOAD_ENABLED`가 모두 검증된 ON이어야 하며, OFF는 보호 상태를 보존한다. 구형 terminal 참조의 일시 읽기 실패도 같은 보호 경로의 10→30→60→300초 간격을 사용한다. 부분 계정·payload 해석 실패를 일시 읽기 재시도로 바꾸지 않으며, 제출된 쓰기의 미확정 결과는 최초 문자열의 별도 복구 경로에서 대조한다.
 
+카탈로그 검증에서 확인한 MAIL 또는 OperationsPolicy 오류는 `PersistenceCompositionLogic`의 기존 메모리 상태 포트로 로그인 훅과 우편 poll에 전달한다. 잘못된 CSV를 여기서 다시 읽거나 정상 정책으로 추정하지 않는다. 우편 3훅만 보류하고 `OPERATOR_ACCOUNT_RESET` 등 필수 안전 훅은 건너뛰지 않는다. 고정 CSV 오류의 실제 해제는 정정 배포된 새 인스턴스의 검증이다. 현 인스턴스에는 자동 재검증이나 새 운영 refresh API가 없다. 검증 결과가 실제 정상 전환한 경우에만 기존 PersonalMail poll의 계정 직렬 경계가 같은 native owner의 미실행 우편 훅을 재개한다. 완료 훅·예외 훅·로그인 fact를 다시 실행하지 않으며, 새 타이머·정상 추가 Get/Set·저장 키는 없다. 공유 우편 수령의 fresh registry 검증과 원 실패 memo는 유지한다.
+
 bootstrap 예외 진단(2026-10-08): `PlayerDBManagerComponent.LogBootstrapException`은 실패 단계와 오류 타입을 남기고, 게시 환경의 원본 오류 문자열은 출력하지 않는다. Maker Play에서만 제어 문자를 정리한 오류 내용을 최대 512바이트로 남긴다. `AccountMigrationLogic`은 실패 도메인 키를 기록한 뒤 기존 예외를 다시 전달해 로드 실패·저장 차단을 유지한다. 진단 상태는 `_T`에만 두며 계정 저장 형식과 DB 쓰기는 추가하지 않는다.
 
 출정 조회는 `dispatchReadId`와 `dispatchReadScope`를 전송 전에 보관하고 응답 ID 및 `dispatchOverview` 범위가 모두 일치해야 적용한다. 재방문·종료 시 소유권을 비워 과거 응답을 무효화한다. 문맥 도움말은 화면 레지스트리가 늦게 준비되어도 재시도하며, 이미 연결한 컨텍스트에는 이벤트를 중복 연결하지 않는다.

@@ -35,6 +35,7 @@ script GlobalMailCampaignLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ReconcileOnlineRevision()
 		-- One instance-level read recovers a lost world hint; campaign claims check separately.
+		if _PersistenceDomainRegistryLogic:IsLoginHookUnavailable(nil,"GLOBAL_MAIL") then return end
 		local state = self:LoadCampaignState()
 		if not state.ok or state.stale then return end
 		local changed=state.data.revision>self.LastObservedRevision
@@ -312,6 +313,8 @@ script GlobalMailCampaignLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
+		-- The current validation barrier is memory-only and precedes policy access and campaign reads.
+		if _PersistenceDomainRegistryLogic:IsLoginHookUnavailable(nil,"GLOBAL_MAIL") then return end
 		self.RevisionPollDelta += delta
 		if self.RevisionPollDelta < self:GetOperationsPolicy().CATALOG_RECONCILE_SECONDS then return end
 		self.RevisionPollDelta = 0

@@ -45,6 +45,12 @@ script PersistenceBootstrapPortLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ResumeDeferredMailHooks(Entity owner)
+		-- The existing mail poll owns serialization; this callback resumes only its never-executed login work.
+		return self:Workflow().resumeMailHooks(owner)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table TerminalArtifacts(table physical, table batch, table context)
 		-- Keep the confirmed legacy migration artifact writer behind the bootstrap capability boundary.
 		return self:Workflow().terminalArtifacts(physical, batch, context)

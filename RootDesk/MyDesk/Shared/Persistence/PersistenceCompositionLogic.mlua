@@ -280,7 +280,13 @@ script PersistenceCompositionLogic extends Logic
 	method void InstallLoadIsolationPorts()
 		-- The registry owns policy only; composition supplies access to live account protection flags.
 		_PersistenceDomainRegistryLogic:RegisterLoadIsolationStatePort(function(owner)
-			return _PersistenceHooksLogic:SaveCoordinatorState(owner)
+			local state=owner~=nil and _PersistenceHooksLogic:SaveCoordinatorState(owner) or {blockedDomains={},loadIsolatedDomains={}}
+			-- Read only the completed validation's memory. Never re-enter a failed catalog from a login hook or poll.
+			local readiness=_ProjectReadinessLogic~=nil and _ProjectReadinessLogic._T or nil
+			local features=readiness~=nil and readiness.blockedFeatures or {}
+			local invalid=readiness~=nil and readiness.invalidOwners or {}
+			state.mailCatalogUnavailable=features.MAIL~=nil or invalid.MailCatalogLogic==true or invalid.OperationsPolicyCatalogLogic==true
+			return state
 		end)
 		_PersistenceDomainRegistryLogic:RegisterLoadIsolationPort(function(owner, domains, blocked, reason)
 			if not isvalid(owner) then return false end
@@ -301,6 +307,8 @@ script PersistenceCompositionLogic extends Logic
 		_PersistenceBootstrapPortLogic:RegisterWorkflowPort({
 			terminalArtifacts=function(physical, batch, context) return _LegacyTerminalMigrationLogic:AddArtifacts(physical, batch, context) end,
 			confirmTerminal=function(owner, pending) _LegacyTerminalMigrationLogic:ReportConfirmed(owner, pending) end,
+			resumeMailHooks=function(owner)
+				return _PlayerBootstrapWorkflowSupportLogic:ResumeDeferredMailHooks(owner:GetComponent("script.PlayerDBManagerComponent")) end,
 			begin=function(owner) return _PlayerBootstrapWorkflowSupportLogic:Begin(owner:GetComponent("script.PlayerDBManagerComponent")) end,
 			migratePayloads=function(owner, context, payloads, keys, legacyKeys, profile)
 				return _PlayerBootstrapWorkflowSupportLogic:MigratePayloads(owner:GetComponent("script.PlayerDBManagerComponent"), context, payloads, keys, legacyKeys, profile) end,

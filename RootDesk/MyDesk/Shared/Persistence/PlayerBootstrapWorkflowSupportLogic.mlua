@@ -313,6 +313,28 @@ script PlayerBootstrapWorkflowSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ResumeDeferredMailHooks(PlayerDBManagerComponent manager)
+		-- No new poll or storage read: the existing mail poll resumes these callbacks after explicit catalog validation.
+		if manager==nil or not isvalid(manager) or not isvalid(manager.Entity) then return {ok=false,code="OWNER_GONE"} end
+		local owner=manager.Entity
+		local progress=manager._T.bootstrapHookProgress
+		if progress==nil or progress.owner~=owner then return {ok=false,code="LOGIN_PROGRESS_UNAVAILABLE"} end
+		local canContinue=function()
+			if not isvalid(manager) or not isvalid(owner) then return false end
+			local state=_PersistenceHooksLogic:SaveCoordinatorState(owner)
+			return manager.LoadComplete and manager.LoadSucceeded and manager.RequestReady
+				and manager._T.accountResetDisconnectPending~=true and not state.closing and state.operationInProgress
+		end
+		if not canContinue() then return {ok=false,code="PROFILE_NOT_LOADED"} end
+		local only={MAILBOX_MAINTENANCE=true,GLOBAL_MAIL=true,PERSONAL_MAIL=true}
+		local completed=_AccountLoginHookRegistryLogic:RunLoginWithProgress(owner,{canContinue=canContinue,onlyHooks=only},progress)
+		if not completed then return {ok=false,code="LOGIN_MAIL_HOOK_FAILED"} end
+		for hookId,_ in pairs(only) do if progress.deferred[hookId] then return {ok=false,code="MAIL_CATALOG_UNAVAILABLE"} end end
+		log("[VRF] LOGIN_MAIL_HOOKS_RESUMED repeatedLoginFacts=0")
+		return {ok=true,code="OK"}
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean Begin(PlayerDBManagerComponent manager)
 		-- Coordinates idempotent account load, staged migration, hydration, and post-load activation.
 		if manager.UnsafeSession or manager._T.persistenceTerminal or _PersistenceHooksLogic:SaveCoordinatorState(manager.Entity).closing then return false end

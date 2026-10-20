@@ -15,6 +15,8 @@ script PersonalMailDeliveryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
+		-- Invalid server configuration is observed from memory; do not reparse its policy every frame.
+		if _PersistenceDomainRegistryLogic:IsLoginHookUnavailable(nil,"PERSONAL_MAIL") then return end
 		self.PollDelta += delta
 		if self.PollDelta < self:GetPolicy().MAIL_POLL_SECONDS then return end
 		self.PollDelta = 0
@@ -29,9 +31,19 @@ script PersonalMailDeliveryLogic extends Logic
 		-- Do not read delivery storage for an unloaded, closing, or busy account. Online delivery
 		-- owns the same yielding operation boundary as claims; the login hook already owns bootstrap.
 		if not isvalid(owner) or owner.PlayerComponent == nil or owner.PlayerComponent.UserId ~= userId then return end
+		if _PersistenceDomainRegistryLogic:IsLoginHookUnavailable(owner,"PERSONAL_MAIL") then return end
 		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
 		local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		if manager == nil or not manager.RequestReady or coordinator == nil then return end
+		local progress=manager._T.bootstrapHookProgress
+		local deferred=progress~=nil and progress.owner==owner and progress.deferred or {}
+		if deferred.MAILBOX_MAINTENANCE or deferred.GLOBAL_MAIL or deferred.PERSONAL_MAIL then
+			if not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_RECHECK_ENABLED") or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED") then return end
+			coordinator:RunAccountOperation("PERSONAL_MAIL_INGEST",false,function()
+				return _PersistenceBootstrapPortLogic:ResumeDeferredMailHooks(owner)
+			end)
+			return
+		end
 		if coordinator._T.globalMailReconcilePending == true
 			and _UtilLogic.ElapsedSeconds >= (coordinator._T.globalMailRetryAtElapsedSeconds or 0) then
 			local catalogRevision = coordinator._T.globalMailWaitCatalogRevision

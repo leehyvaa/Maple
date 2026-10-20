@@ -45,6 +45,7 @@ script AccountLoginHookRegistryLogic extends Logic
 			progress.ordered = ordered
 		end
 		for _, hook in ipairs(ordered) do
+			if control.onlyHooks~=nil and control.onlyHooks[hook.id]~=true then continue end
 			if progress.completed[hook.id] then continue end
 			-- An exception may follow a side effect. A later pass must not blindly replay that hook.
 			if progress.failed[hook.id] then return false end
