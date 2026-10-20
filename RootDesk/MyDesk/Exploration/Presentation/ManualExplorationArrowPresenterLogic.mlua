@@ -1,19 +1,26 @@
 @Logic
 script ManualExplorationArrowPresenterLogic extends Logic
-	-- 2026-10-20 arena backdrop candidates. 0 keeps the authored forest clearing; 1..5 cover it with the
-	-- UI.ARROW_BACKDROP.<slot> sprite. Only the Maker practice run changes it (MiniGameTestUILogic).
+	-- 2026-10-20 arena backdrop candidates (scenes that suit an archer ambush). 0 keeps the authored forest
+	-- clearing; 1..5 cover it with the UI.ARROW_BACKDROP.<slot> sprite. Only the Maker practice run changes it
+	-- (MiniGameTestUILogic).
 	property integer BackdropIndex = 0
 
 	@ExecSpace("ClientOnly")
 	method table BackdropSlots()
-		-- Order of the practice button cycle; the slot names match PresentationAssetData and arrow_bg_* copy.
-		return { "DEFAULT", "GRASS", "SAND", "PARQUET", "MOSS_STONE", "GRAVEL" }
+		-- Practice button cycle order. slot matches PresentationAssetData and arrow_bg_* copy; w/h are the sprite
+		-- pixel size (cover sizing keeps the aspect); zoom/lift trim an edge strip (lift is a px offset, negative pushes the bottom edge out).
+		return { { slot = "DEFAULT" },
+			{ slot = "RUINED_FORTRESS", w = 724, h = 628, zoom = 1, lift = 0 },
+			{ slot = "AMBUSH_FOREST", w = 840, h = 820, zoom = 1.1, lift = -12 },
+			{ slot = "MOSSY_CANYON", w = 804, h = 672, zoom = 1.12, lift = 10 },
+			{ slot = "TRAP_RUINS", w = 676, h = 512, zoom = 1.08, lift = -8 },
+			{ slot = "DEEP_FOREST", w = 784, h = 760, zoom = 1, lift = 0 } }
 	end
 
 	@ExecSpace("ClientOnly")
 	method string CurrentBackdropSlot()
-		local slots = self:BackdropSlots()
-		return slots[self.BackdropIndex + 1] or "DEFAULT"
+		local entry = self:BackdropSlots()[self.BackdropIndex + 1]
+		return entry ~= nil and entry.slot or "DEFAULT"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -25,12 +32,21 @@ script ManualExplorationArrowPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyBackdrop()
-		-- Arena/Backdrop is the last Arena child, so an enabled image draws over the clearing and grass.
+		-- Arena/Backdrop is a 382x382 rect mask and the last Arena child, so its Image draws over the clearing and
+		-- is clipped to the field. Image covers the mask at the sprite's own aspect (cropped, not stretched).
 		local backdrop = _ManualExplorationMiniGameMotionLogic:FindPart("ArrowPanel/Arena/Backdrop")
-		if not isvalid(backdrop) then return end
-		local slot = self:CurrentBackdropSlot()
+		local image = isvalid(backdrop) and backdrop:GetChildByName("Image") or nil
+		if not isvalid(image) then return end
+		local entry = self:BackdropSlots()[self.BackdropIndex + 1] or { slot = "DEFAULT" }
+		local slot = entry.slot
 		local ruid = slot ~= "DEFAULT" and _PresentationAssetCatalogLogic:GetRuid("UI.ARROW_BACKDROP." .. slot) or ""
-		if ruid ~= "" then backdrop.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+		if ruid ~= "" then
+			local field = backdrop.UITransformComponent.RectSize
+			local scale = math.max(field.x / entry.w, field.y / entry.h) * entry.zoom
+			image.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
+			image.UITransformComponent.RectSize = Vector2(entry.w * scale, entry.h * scale)
+			image.UITransformComponent.anchoredPosition = Vector2(0, entry.lift)
+		end
 		backdrop.Enable = ruid ~= ""
 		-- The forest's pixel-art grass tufts still render above a sibling sprite, so they hide with a backdrop.
 		local tufts = 0
@@ -41,7 +57,9 @@ script ManualExplorationArrowPresenterLogic extends Logic
 			end
 		end
 		log("[VRF] ARROW_BACKDROP slot=" .. slot .. " index=" .. tostring(self.BackdropIndex)
-			.. " enabled=" .. tostring(backdrop.Enable) .. " ruid=" .. ruid .. " tuftsHidden=" .. tostring(backdrop.Enable and tufts or 0))
+			.. " enabled=" .. tostring(backdrop.Enable) .. " ruid=" .. ruid
+			.. " image=" .. tostring(math.floor(image.UITransformComponent.RectSize.x + 0.5)) .. "x"
+			.. tostring(math.floor(image.UITransformComponent.RectSize.y + 0.5)) .. " tuftsHidden=" .. tostring(backdrop.Enable and tufts or 0))
 	end
 
 	@ExecSpace("ClientOnly")
