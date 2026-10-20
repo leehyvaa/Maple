@@ -132,6 +132,52 @@ class CharacterHandlerPhaseRegression(unittest.TestCase):
                         assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and writes==count)
                     """)
 
+    def test_paid_rpc_projection_and_transport_exceptions_preserve_the_confirmed_change(self):
+        for kind in ("Rename", "Customize"):
+            for phase in ("PROJECTION", "RESPONSE_THROW", "RESPONSE_DROP"):
+                with self.subTest(kind=kind, phase=phase):
+                    self.fixture.setUp()
+                    self.lua.globals().kind, self.lua.globals().phase = kind, phase
+                    self.lua.execute(r"""
+                        _ResiliencePolicyLogic.IsEnabled=function()return true end
+                        local storageFactory=_DataStorageService.GetUserDataStorage
+                        _DataStorageService.GetUserDataStorage=function(...)
+                            local storage=storageFactory(...)
+                            storage.BatchGetAndWait=function()error('confirmed response path read storage')end
+                            return storage
+                        end
+                        local snapshot=_CharacterMetaApplicationLogic.BuildSnapshot
+                        local response=_CharacterMetaLogic.ReceiveMetaResult
+                        if phase=='PROJECTION'then
+                            _CharacterMetaApplicationLogic.BuildSnapshot=function()
+                                error('synthetic postcommit character snapshot exception')
+                            end
+                        else
+                            _CharacterMetaLogic.ReceiveMetaResult=function(...)
+                                if phase=='RESPONSE_THROW'then error('synthetic character response transport exception')end
+                            end
+                        end
+                        requestedKind=kind
+                        if kind=='Rename'then
+                            _GameRequestBridgeCharacterLogic:RequestCharacterMetaRename(
+                                bridge,'C001','Original','confirmed-original')
+                        else
+                            _GameRequestBridgeCharacterLogic:RequestCharacterMetaCustomizeParts(bridge,'C001',
+                                '1|1|1|0|1|0|1|1|1|0|COAT_PANTS','NONE','confirmed-original')
+                        end
+                        assert(#responses==0 and writes==1 and kicked==0)
+                        assert(not coordinator.OperationInProgress and not coordinator.WriteInProgress)
+                        assert(next(_GameRequestBridgeSupportLogic._T.requestQueues)==nil)
+                        assert(coordinator._T.pendingWriteRecovery==nil and next(coordinator:GetBlockedDomains())==nil)
+                        assert(manager.RequestReady and manager.LoadSucceeded)
+                        assert_applied(kind,'confirmed-original')
+                        _CharacterMetaApplicationLogic.BuildSnapshot=snapshot
+                        _CharacterMetaLogic.ReceiveMetaResult=response
+                        local beforeC,beforeR=characters.PayloadJson,resources.PayloadJson
+                        assert(request(kind,'confirmed-original',kind=='Customize' and 2 or 'Different').ok)
+                        assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and writes==1)
+                    """)
+
     def exercise_read(self, invocation, invalid):
         self.lua.execute(r"""
             function forbidden()error('read reached economic/native storage')end
