@@ -395,6 +395,21 @@ List의 사용자 증가분은 별도 **2/분**이다. Get 절감을 Set 절감�
 
 `RequestObserveSeason`은 a23에 없으므로 안정된 동일 시즌의 기존 `RequestGetSeason`과 비교했다. 일정 경계에서 advance나 보상 수령이 생기는 GetSeason을 순수 조회와 동등한 업무로 취급하지 않는다. 원시 합성 측정은 시스템 임시 `reviews/champions-normal-credit-final.jsonl`과 제출 재검증 파일에 보관한다. 예상하지 않은 handle/method는 접근 횟수를 증가시킨 뒤 예외를 내며, 호출자가 예외를 삼켜도 최종 0회 검사가 실패한다. 전체 B3/C, Maker 과금·지연 및 C11 20분 측정은 별도다.
 
+### 일반 상점 단일 상품의 a23 비용·왕복 비교 — 호스트 모델
+
+`shop_native_recovery_regression.py`의 `ShopReleaseCompatibility`는 실제 `a23a64a6a1805e506e95f4705924e4008c46e1fd`와 후보의 `RequestPurchaseShopProduct`→`PurchaseShopProduct`→UoW→coordinator→native RAM 저장 포트를 연결한다. 공개 합성13영역의 동일한 **저장 입력 문자열**을 양쪽에 주고 실제 descriptor codec·account layout·journal writer를 실행한다. 가격표를 수정하지 않았으며 검증 상품은 차원결정5개로 대원 보유칸1개를 사는 `CASH_ROSTER_SLOT` 하나다.
+
+| 입력 저장 형태 | 양쪽 native 저장 | 양쪽 최종 값 bytes | 양쪽 Set/Get 모델 | 후보 추가 비용 |
+|---|---|---|---|---|
+| split | Transact 1호출/3키, 조회0 | Resources 2,040 + Characters 2,616 + journal 426 = **5,082 B** | **6 Set / 0 Get** | **0 Set / 0 Get** |
+| 기존 bundle | Transact 1호출/3키, 조회0 | PlayerCore 2,628 + Characters 2,616 + journal 426 = **5,670 B** | **6 Set / 0 Get** | **0 Set / 0 Get** |
+
+각 값이4,000B 이하이므로 각1구간×Transact2배다. 위 합계 전체에 한 번 ceil을 적용하지 않는다. JSON의 객체 순서는 공통 결정적 포트로 고정했고, 불변 코덱 사전 내부 배열/체크섬 표현은 실제 reader로 해독해13영역의 논리 동등성도 대조한다. 별도 VM에서 만든 압축 문자열 전체의 동일성을 주장하지 않는다. 미확정 거래 재전송의 frozen bytes 보존은 기존 별도 회귀 계약이다. 예상하지 못한 native handle/method 접근은 횟수까지 기록하므로 내부 pcall이 예외를 삼켜도 검증이 실패한다.
+
+양 저장 형태에서 후보 구매저장→a23 cold bootstrap(조회1호출/쓰기0/강퇴0)→원 구매 ID 재수신(재차감·추가저장0)→a23 실제 coordinator의 설정 변경 저장→후보 cold bootstrap(조회1호출/쓰기0/강퇴0)을 실행했다. 차원결정20→15, 보유칸15→16, `shop-purchase:<원ID>=CASH_ROSTER_SLOT:1`, 모든13영역 논리 데이터 및 원 구매 journal 문자열을 보존했다. 설정 저장에서 의도한 audio/dataVersion 변경만 허용한다. 조회1호출은 13키 bootstrap의 **호출 수**이며1 Get 크레딧이라는 뜻이 아니다.
+
+이 비교는 고정된 공개 합성 계정/단일 상품의 정상 추가0 근거다. 엔진·시간·GUID·JSON은 호스트 포트이고 collection의 다른 도메인 검증은 header 포트다. cold bootstrap의 Resources 전체 validator는 각 버전 실제 코드로 실행하지만, 모든 도메인 validator·다른 SKU/유료 플랫폼 결제·현재 표본 밖4KB 경계·전체 사용자 자료·Maker 과금/C11을 포괄하지 않는다. 원시 수치만 시스템 임시 `reviews/shop-release-credit.json`에 보관하며 테스트 실행 시 `DE_SHOP_COMPAT_REPORT`로 같은 형식의 보고서를 남길 수 있다. 제품 저장 키·형식·상품/보상 데이터 변경은 없다.
+
 ### 역사적 자료: 09-25 마지막 고정 BOSS 표본의 Set 구성
 
 | 구간 | Set | 전체 65에서 비중 |

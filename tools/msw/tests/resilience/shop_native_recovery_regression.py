@@ -6,21 +6,36 @@ presentation are explicit host ports. Native tagged transaction strings, journal
 ACK sets and confirmation reads are retained and counted; no live storage access.
 """
 from pathlib import Path
+from contextlib import ExitStack
+import csv
+import io
+import json
+import math
+import os
+import subprocess
 import sys
+import tarfile
+import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT))
 from tools.msw.tests.resilience import shop_handler_phase_regression as shop_ports
+import mlua_test_harness as harness_module
+
+RELEASE = 'a23a64a6a1805e506e95f4705924e4008c46e1fd'
 
 
 class ShopNativeRecovery(unittest.TestCase):
     def setUp(self):
         shop_ports.ShopHandlerPhases.setUp(self)
         for name in ('PlayerSaveCoordinatorComponent', 'PersistenceWriteRecoveryLogic',
-                     'PersistenceRecoveryStepLogic', 'LiveOpsJournalStorageLogic',
-                     'OperatorOperationReceiptLogic'):
+                     'LiveOpsJournalStorageLogic', 'OperatorOperationReceiptLogic',
+                     'PersistenceBootstrapWriteBatchLogic'):
             self.h.load_class(name)
+        if not getattr(self, 'released_source', False):
+            self.h.load_class('PersistenceRecoveryStepLogic')
         self.h.load_class('PlayerDBManagerComponent', {
             'HoldUnconfirmedWrite', 'ResumeConfirmedWriteRecovery', 'CapturePersistenceFailure',
             'BlockUnsafeSaves', 'HandleTerminalLoadFailure'})
@@ -54,12 +69,13 @@ class ShopNativeRecovery(unittest.TestCase):
             resources.PrepareForPersistence=function()end -- Flush/catalog normalization boundary, not purchase arithmetic.
             manager.MarkDomainsDirty=function(_,keys)coordinator:MarkDomainsDirty(keys)end
             manager.SaveDomainsAtomicAndWait=function(_,keys,reason)return coordinator:SaveAtomicKeysAndWait(keys,reason)end
-            writes=0;reads=0;getKeys=0;getBytes=0;setBytes=0;setCredits=0;getCredits=0
+            writes=0;reads=0;getKeys=0;getBytes=0;setBytes=0;setCredits=0;getCredits=0;unexpectedNative=0
             stored={};submissions={};nativeMode='ACK';commitNative=true;confirmCode=0
             for _,key in ipairs(_PersistenceDomainRegistryLogic:GetStorageKeys())do
                 stored[key]=components[_PersistenceDomainRegistryLogic:GetDescriptor(key).componentType].PayloadJson
             end
-            storage={}
+            storage=setmetatable({},{__index=function(_,method)
+                unexpectedNative=unexpectedNative+1;error('UNEXPECTED_STORAGE_METHOD:'..tostring(method))end})
             DataStorageKeyInfo=function(key,version,tag)return {Key=key,Version=version,Tag=tag}end
             storage.TransactSetByInfoAndWait=function(_,tagged)
                 writes=writes+1;local values,infos={},{}
@@ -78,7 +94,7 @@ class ShopNativeRecovery(unittest.TestCase):
                 local tagged={};for key,raw in pairs(values)do tagged[DataStorageKeyInfo(key,'','')]=raw end
                 return storage:TransactSetByInfoAndWait(tagged)
             end
-            storage.BatchSetAndWait=function()error('SHOP_MULTI_DOMAIN_MUST_BE_ATOMIC')end
+            storage.BatchSetAndWait=function()unexpectedNative=unexpectedNative+1;error('SHOP_MULTI_DOMAIN_MUST_BE_ATOMIC')end
             storage.BatchGetAndWait=function(_,keys)
                 reads=reads+1;getKeys=getKeys+#keys;local rows={}
                 for _,key in ipairs(keys)do
@@ -89,8 +105,9 @@ class ShopNativeRecovery(unittest.TestCase):
                 if confirmCode~=0 then return confirmCode,nil end
                 return 0,{IsLastPage=true,GetCurrentPageDatas=function()return rows end}
             end
-            _DataStorageService={GetUserDataStorage=function(_,profile)
-                assert(profile==owner.PlayerComponent.ProfileCode);return storage end}
+            _DataStorageService=setmetatable({GetUserDataStorage=function(_,profile)
+                assert(profile==owner.PlayerComponent.ProfileCode);return storage end},{__index=function(_,method)
+                    unexpectedNative=unexpectedNative+1;error('UNEXPECTED_STORAGE_HANDLE:'..tostring(method))end})
             _TimerService={SetTimerOnce=function(_,callback,delay)scheduled={callback=callback,delay=delay};return 1 end,
                 ClearTimer=function()end}
             wait=function(seconds)_UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+seconds end
@@ -118,6 +135,7 @@ class ShopNativeRecovery(unittest.TestCase):
         ''')
 
     def tearDown(self):
+        self.assertEqual(self.lua.globals().unexpectedNative, 0, 'native IO attempt escaped the measured boundary')
         shop_ports.ShopHandlerPhases.tearDown(self)
 
     def test_normal_rpc_uses_one_native_atomic_transaction_and_no_confirmation_read(self):
@@ -223,6 +241,230 @@ class ShopNativeRecovery(unittest.TestCase):
             assert(capacity()==15 and resources:GetData().wallet.dimension_crystal==20)
             assert(coordinator._T.pendingWriteRecovery==nil);assert_original_progress()
         ''')
+
+
+class ShopReleaseCompatibility(unittest.TestCase):
+    """One SKU, two actual handler rows; released writer/codec and cold bootstrap.
+
+    Public synthetic thirteen-domain account only. Native storage/timer and JSON
+    ordering are deterministic ports. Purchase arithmetic, UoW, old/current
+    coordinator, journal, descriptor codec and account-layout writers execute.
+    Collection validates declared headers; unrelated gameplay validators and
+    wallet persistence normalization remain ports. Cold bootstrap additionally
+    runs the released/current full Resources validator via the established
+    rollback fixture. This is neither all-SKU nor full native/Maker coverage.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.old_tree = tempfile.TemporaryDirectory(prefix='de-shop-release-source-')
+        cls.old_root = Path(cls.old_tree.name)
+        archive = subprocess.check_output(['git', 'archive', '--format=tar', RELEASE, 'RootDesk/MyDesk'], cwd=ROOT)
+        with tarfile.open(fileobj=io.BytesIO(archive)) as source:
+            for entry in source.getmembers():
+                if not entry.isfile() or not entry.name.endswith(('.mlua', '.csv')):
+                    continue
+                destination = cls.old_root / entry.name
+                assert destination.resolve().is_relative_to(cls.old_root.resolve())
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(source.extractfile(entry).read())
+        cls.measurements = []
+
+    @classmethod
+    def tearDownClass(cls):
+        report = os.environ.get('DE_SHOP_COMPAT_REPORT')
+        if report:
+            Path(report).write_text(json.dumps({'release': RELEASE, 'nativeBillingMeasured': False,
+                'sku': 'CASH_ROSTER_SLOT', 'cases': cls.measurements}, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        cls.old_tree.cleanup()
+
+    def make_case(self, *, old=False, bundled=False, physical=None):
+        roster = shop_ports.roster_fixture
+        scout = roster.scout_ports
+        source = self.old_root if old else ROOT
+        case = ShopNativeRecovery()
+        case.released_source = old
+        with ExitStack() as stack:
+            for module in (harness_module, roster, scout):
+                stack.enter_context(patch.object(module, 'ROOT', source))
+            case.setUp()
+        self.addCleanup(case.tearDown)
+        sys.path.insert(0, str(ROOT / 'tools/msw/tests/storage'))
+        import checkpoint_decode_failure_regression as codec_fixture
+        logical = json.loads((ROOT / 'tools/msw/fixtures/resilience/synthetic_account_corpus.json').read_text(encoding='utf-8'))['cases'][0]['expectedLogical']
+        # These are fixed public fixture identities, never a replacement of a user's stored identity.
+        logical = json.loads(json.dumps(logical).replace('host-connected-account', 'rewrite-profile')
+                             .replace('host-connected-user', 'rewrite-user'))
+        logical['Resources']['wallet']['dimension_crystal'] = 20
+        lua = case.lua
+        encode = lua.globals()._HttpService.JSONEncode
+        lua.globals()._HttpService.JSONEncode = lambda receiver, value: json.dumps(
+            json.loads(encode(receiver, value)), ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
+        case.h.classes.pop('PersistenceDomainRegistryLogic', None)
+        case.h.load_class('PersistenceDomainRegistryLogic')
+        case.h.load_class('ExplorationCheckpointStorageLogic', set())
+        with patch.object(codec_fixture, 'ROOT', source):
+            codec_fixture.connect_actual_codec(case.h)
+        with (source / 'RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv').open(encoding='utf-8-sig', newline='') as stream:
+            descriptors = [dict(row, key=row['domainKey']) for row in csv.DictReader(stream) if row['enabled'] == 'true']
+        for row in descriptors:
+            for field in ('sortOrder', 'schemaVersion', 'warnBytes', 'maxBytes'):
+                row[field] = int(row[field])
+            for field in ('enabled', 'legacy', 'validate'):
+                row[field] = row[field] == 'true'
+        lua.globals().full_descriptors = lua.table_from(descriptors, recursive=True)
+        lua.globals().full_logical = lua.table_from(logical, recursive=True)
+        lua.globals().compat_bundled = bundled
+        lua.globals().compat_physical = lua.table_from(physical) if physical is not None else None
+        lua.execute('''
+            owner.PlayerComponent.ProfileCode='rewrite-profile'
+            compat_guid=0
+            _UtilLogic.NewGuid=function()compat_guid=compat_guid+1;return string.format('%032x',compat_guid)end
+            local registry=_PersistenceDomainRegistryLogic
+            registry.IsReady=true;registry.CachedDescriptors=full_descriptors
+            registry.CachedDescriptorsByKey={};registry.CachedStorageKeys={}
+            for _,descriptor in ipairs(full_descriptors)do
+                registry.CachedDescriptorsByKey[descriptor.key]=descriptor;table.insert(registry.CachedStorageKeys,descriptor.key)
+            end
+            local raw={}
+            for key,value in pairs(full_logical)do raw[key]=_HttpService:JSONEncode(value)end
+            if compat_physical~=nil then
+                local expanded=registry and _PersistenceAccountLayoutLogic:Expand(compat_physical,registry:GetStorageKeys())
+                assert(expanded.ok,expanded.code)
+                local decoded=registry:DecodePayloads(expanded.values);assert(decoded.ok,decoded.code)
+                raw=decoded.values
+            end
+            for _,descriptor in ipairs(full_descriptors)do
+                local component=components[descriptor.componentType]
+                if component==nil or component.Hydrate==nil then
+                    component={_T={},Entity=owner,Hydrate=function(self,value)self.PayloadJson=value end,
+                        GetData=function(self)return _HttpService:JSONDecode(self.PayloadJson)end,
+                        CreateWorkingCopy=function(self)return _HttpService:JSONDecode(self.PayloadJson)end}
+                    components[descriptor.componentType]=component
+                end
+                component:Hydrate(raw[descriptor.key])
+                component.ValidatePayload=function(self)return self:GetData().schemaVersion==descriptor.schemaVersion end
+            end
+            if compat_physical~=nil then stored=copy(compat_physical)
+            else
+                local encoded=registry:EncodePayloads(raw);assert(encoded.ok,encoded.code)
+                stored=copy(encoded.values)
+                if compat_bundled then
+                    local layout=_PersistenceAccountLayoutLogic
+                    local previous=layout.EnableBundleMigrations;layout.EnableBundleMigrations=true
+                    local packed=layout:Prepare({bundles={},confirmed=copy(stored),physicalConfirmed=copy(stored)},
+                        encoded.values,registry:GetStorageKeys(),true)
+                    layout.EnableBundleMigrations=previous;assert(packed.ok,packed.code);stored=packed.values
+                end
+            end
+            local expanded=_PersistenceAccountLayoutLogic:Expand(stored,registry:GetStorageKeys());assert(expanded.ok,expanded.code)
+            coordinator._T={accountLayout=expanded.state}
+            coordinator.DomainGenerations=nil;coordinator.SavedDomainGenerations=nil;coordinator:Initialize()
+            coordinator.DomainGenerations.Inventory=9;coordinator.SavedDomainGenerations.Inventory=4
+            originalIndependent=inventory.PayloadJson
+            writes=0;reads=0;getKeys=0;getBytes=0;setBytes=0;setCredits=0;getCredits=0;submissions={}
+            compat_before=copy(stored)
+            compat_id=newPurchaseId('released-compat')
+        ''')
+        return case
+
+    def logical(self, case, physical):
+        lua = case.lua
+        lua.globals().compat_inspect = lua.table_from(physical)
+        raw = lua.eval('''(function()
+            local r=_PersistenceDomainRegistryLogic
+            local expanded=_PersistenceAccountLayoutLogic:Expand(compat_inspect,r:GetStorageKeys());assert(expanded.ok,expanded.code)
+            local decoded=r:DecodePayloads(expanded.values);assert(decoded.ok,decoded.code)
+            local out={};for key,value in pairs(decoded.values)do out[key]=_HttpService:JSONDecode(value)end
+            return _HttpService:JSONEncode(out)
+        end)()''')
+        return json.loads(raw)
+
+    def metrics(self, case):
+        globals_ = case.lua.globals()
+        values = dict(globals_.submissions[1].items())
+        sizes = {('opsjournal:*' if key.startswith('opsjournal:') else key): len(value.encode('utf-8')) for key, value in values.items()}
+        return {'nativeTransactions': int(globals_.writes), 'nativeReads': int(globals_.reads),
+                'setCredits': int(globals_.setCredits), 'getCredits': int(globals_.getCredits),
+                'valueBytes': int(globals_.setBytes), 'valueBytesByKey': sizes,
+                'tiersByKey': {key: max(1, math.ceil(size / 4000)) for key, size in sizes.items()}}
+
+    def compare_normal(self, bundled):
+        old = self.make_case(old=True, bundled=bundled)
+        input_physical = dict(old.lua.globals().compat_before.items())
+        current = self.make_case(physical=input_physical)
+        self.assertTrue(input_physical == dict(current.lua.globals().compat_before.items()), 'released/current inputs differ')
+        for case in (old, current):
+            case.lua.execute('''
+                invoke_purchase(compat_id);assert(responses[#responses].ok,responses[#responses].code)
+                assert(writes==1 and reads==0 and capacity()==16 and resources:GetData().wallet.dimension_crystal==15)
+                assert(resources:GetData().appliedOps['shop-purchase:'..compat_id]=='CASH_ROSTER_SLOT:1')
+                assert(inventory.PayloadJson==originalIndependent)
+                assert(coordinator.DomainGenerations.Inventory==9 and coordinator.SavedDomainGenerations.Inventory==4)
+            ''')
+        old_metrics, current_metrics = self.metrics(old), self.metrics(current)
+        self.assertEqual(current_metrics, old_metrics)
+        self.assertTrue(self.logical(current, dict(current.lua.globals().stored.items())) ==
+                        self.logical(old, dict(old.lua.globals().stored.items())), 'released/current logical purchase outcomes differ')
+        self.measurements.append({'layout': 'bundled' if bundled else 'split', 'released': old_metrics,
+                                  'candidate': current_metrics, 'additionalSetCredits': 0, 'additionalGetCredits': 0})
+
+    def test_released_and_current_same_split_input_have_identical_native_credit_and_bytes(self):
+        self.compare_normal(False)
+
+    def test_released_and_current_same_bundle_input_have_identical_native_credit_and_bytes(self):
+        self.compare_normal(True)
+
+    def cold_load(self, physical, old):
+        import checkpoint_decode_failure_regression as codec_fixture
+        import presentation_repair_rollback_regression as rollback_fixture
+        fixture = rollback_fixture.PresentationRepairRollbackRegression()
+        fixture.old_root = self.old_root
+        with patch.object(codec_fixture, 'ROOT', self.old_root if old else ROOT):
+            case = fixture.make_case(physical, old=old)
+        case.lua.execute('''
+            rewrite_manager:LoadAndBootstrap()
+            assert(rewrite_manager.RequestReady and rewrite_manager.LoadSucceeded and rewrite_manager.LoadComplete)
+            assert(rewrite_writes==0 and rewrite_kicks==0 and rewrite_reads==1)
+            assert(#rewrite_unexpected_io==0)
+            assert(_PlayerResourceSupportLogic:SupportValidatePayload(rewrite_components['script.PlayerResourceComponent']:GetData()))
+        ''')
+        self.assertEqual(dict(case.lua.globals().rewrite_durable.items()), physical)
+        return case
+
+    def test_new_purchase_old_cold_load_duplicate_old_save_and_new_cold_load_preserve_rights(self):
+        for bundled in (False, True):
+            with self.subTest(bundled=bundled):
+                current = self.make_case(bundled=bundled)
+                current.lua.execute('invoke_purchase(compat_id);assert(responses[#responses].ok)')
+                purchased = dict(current.lua.globals().stored.items())
+                expected = self.logical(current, purchased)
+                old_load = self.cold_load(purchased, old=True)
+                self.assertEqual(self.logical(old_load, purchased), expected)
+                old_writer = self.make_case(old=True, physical=purchased)
+                old_writer.lua.globals().compat_original_id = current.lua.globals().compat_id
+                old_writer.lua.execute('''
+                    -- A different native session generates fresh GUIDs; never collide with the saved purchase journal.
+                    compat_guid=1000
+                    invoke_purchase(compat_original_id)
+                    assert(responses[#responses].ok and writes==0 and reads==0)
+                    assert(resources:GetData().wallet.dimension_crystal==15 and capacity()==16)
+                    assert(resources:GetData().appliedOps['shop-purchase:'..compat_original_id]=='CASH_ROSTER_SLOT:1')
+                    local data=resources:CreateWorkingCopy()
+                    data.audioSettings.bgmVolume=0.25;data.dataVersion=data.dataVersion+1
+                    resources:ReplaceData(data);coordinator:MarkDomainDirty('Resources')
+                    assert(coordinator:SaveAtomicKeysAndWait({'Resources'},'ROLLBACK_COMPAT_SAVE'))
+                    assert(writes==1 and reads==0)
+                ''')
+                old_saved = dict(old_writer.lua.globals().stored.items())
+                for key, value in purchased.items():
+                    if key.startswith('opsjournal:'):
+                        self.assertEqual(old_saved[key], value)
+                expected['Resources']['audioSettings']['bgmVolume'] = 0.25
+                expected['Resources']['dataVersion'] += 1
+                self.assertEqual(self.logical(old_writer, old_saved), expected)
+                new_load = self.cold_load(old_saved, old=False)
+                self.assertEqual(self.logical(new_load, old_saved), expected)
 
 
 if __name__ == '__main__':

@@ -35,6 +35,7 @@ class ShopHandlerPhases(unittest.TestCase):
             _PersistenceDomainRegistryLogic.IsOperationUnavailable=function()return domainBlocked end
             _OperationalRequestApplicationLogic.IsRequestAllowed=function()return featureEnabled end
             _OperatorRestrictionLogic={Check=function()return restriction end}
+            _ResiliencePolicyLogic=_ResiliencePolicyLogic or {} -- Released a23 has no resilience flags.
             _ResiliencePolicyLogic.IsEnabled=function()return recoveryEnabled end
             _PersistenceRuntimePolicyCatalogLogic.GetRequestRateLimitSpec=function()return {maxCalls=100,refillPerSecond=100}end
             _PersistenceRuntimePolicyCatalogLogic.GetClientLoadPollPolicy=function()return {}end
