@@ -1,0 +1,101 @@
+@Logic
+script RuntimeErrorPolicyLogic extends Logic
+	property table Sites = { UI_PREPARE="UITransitionLogic.RequestPopup", UI_ROUTE="UITransitionLogic.DispatchPendingRoute",
+		UI_TICK="UITransitionLogic.Tick", UI_IMMEDIATE="UITransitionLogic.Request",
+		NOTICE_CALLBACK="NoticePopupLogic.FinishCurrentAndAdvance", REWARD_BUILD="RewardAcquireOverlayLogic.ShowDelayed",
+		REWARD_FRAME="RewardAcquireOverlayLogic.OnUpdate", REWARD_INPUT="RewardAcquireOverlayLogic.OnDimClicked",
+		SERVER_REQUEST="GameRequestBridgeSupportLogic.RunQueuedRequest",
+		ACCOUNT_OPERATION="PlayerSaveCoordinatorComponent.RunAccountOperation" }
+	property table Categories = { NIL_ACCESS=true, CALL_ERROR=true, ARGUMENT_ERROR=true, TYPE_ERROR=true,
+		STACK_ERROR=true, NATIVE_ERROR=true, SCRIPT_ERROR=true }
+
+	method string Token(table source, string key, integer maximum)
+		-- Machine identifiers only; no paths, messages, JSON, URLs or user-entered prose.
+		if type(source) ~= "table" then return "" end
+		local value = source[key]
+		if type(value) ~= "string" or #value > maximum or string.match(value, "^[%w_:%-%.]+$") == nil then return "" end
+		return value
+	end
+
+	method table Describe(string errorType, string text)
+		-- Never tostring an exception object. Extract fixed classifications; discard the original text.
+		local detail = string.sub(text or "", 1, 4096)
+		local category = "SCRIPT_ERROR"
+		if string.find(detail, "nil value", 1, true) then category = "NIL_ACCESS"
+		elseif string.find(detail, "attempt to call", 1, true) then category = "CALL_ERROR"
+		elseif string.find(detail, "bad argument", 1, true) then category = "ARGUMENT_ERROR"
+		elseif string.find(detail, "attempt to", 1, true) then category = "TYPE_ERROR"
+		elseif string.find(detail, "stack overflow", 1, true) then category = "STACK_ERROR" end
+		local engineCode = string.match(detail, "%[(L[EW]A%-%d%d%d%d)%]") or ""
+		if engineCode ~= "" then category = "NATIVE_ERROR" end
+		local captures = {string.match(detail, '([%w_]+)%.mlua:(%d+)')}
+		if captures[1] == nil then captures = {string.match(detail, '%[string "([%w_]+)"%]:(%d+)')} end
+		local symbol, line = captures[1], captures[2]
+		if symbol == nil or #symbol > 80 or (not string.match(symbol, "Logic$") and not string.match(symbol, "Component$")) then symbol, line = "", nil end
+		return self:CleanFailure({errorType=errorType, category=category, engineCode=engineCode,
+			symbol=symbol, line=tonumber(line) or 0})
+	end
+
+	method table CleanFailure(table source)
+		-- The server repeats this projection; a client cannot supply raw exception or account fields.
+		local types = {string=true, table=true, userdata=true, number=true, boolean=true, ["nil"]=true}
+		local errorType = self:Token(source, "errorType", 16)
+		local category = self:Token(source, "category", 24)
+		local engineCode = self:Token(source, "engineCode", 8)
+		local symbol = self:Token(source, "symbol", 80)
+		if string.match(engineCode, "^L[EW]A%-%d%d%d%d$") == nil then engineCode = "" end
+		if not string.match(symbol, "Logic$") and not string.match(symbol, "Component$") then symbol = "" end
+		local line = type(source) == "table" and source.line or 0
+		if type(line) ~= "number" or line ~= line or line < 0 or line > 100000 or line ~= math.floor(line) then line = 0 end
+		return {errorType=types[errorType] and errorType or "unknown", category=self.Categories[category] and category or "SCRIPT_ERROR",
+			engineCode=engineCode, symbol=symbol, line=line}
+	end
+
+	method table CleanContext(table source)
+		-- Fixed scalar state only. Caller-provided build and UI state are explicitly unverified evidence.
+		local result = {}
+		for _, key in ipairs({"screen", "tab", "build", "content", "balance", "phase"}) do
+			local value = self:Token(source, key, 64)
+			if value ~= "" then result[key] = value end
+		end
+		return result
+	end
+
+	method table CleanTimeline(table source)
+		-- Retain only twelve recent project actions, bounded independently of the inquiry attachment limit.
+		local result = {}
+		if type(source) ~= "table" then return result end
+		for i = 1, math.min(12, #source) do
+			local row = source[i]
+			if type(row) == "table" and _SupportInquiryPolicyLogic:IsDiagnosticAction(row.action)
+				and _SupportInquiryPolicyLogic:IsStatus(row.status) then
+				local clean = self:CleanContext(row)
+				clean.action, clean.status = row.action, row.status
+				for _, key in ipairs({"phase", "code", "requestId"}) do
+					local value = self:Token(row, key, key == "requestId" and 120 or 64)
+					if value ~= "" then clean[key] = value end
+				end
+				for _, key in ipairs({"secondsAgo", "spanSeconds", "elapsedMs", "count"}) do
+					clean[key] = _SupportInquiryPolicyLogic:BoundedCount(row, key, 0, 7200000)
+				end
+				table.insert(result, clean)
+			end
+		end
+		return result
+	end
+
+	method table CleanReport(table source, boolean client)
+		-- Registered catches define coverage; remote reports cannot masquerade as server exceptions.
+		if type(source) ~= "table" or source.version ~= 1 then return nil end
+		local site = self:Token(source, "site", 32)
+		if self.Sites[site] == nil then return nil end
+		local serverSite = site == "SERVER_REQUEST" or site == "ACCOUNT_OPERATION"
+		if client == serverSite then return nil end
+		-- Native JSONEncode rejects nested empty tables; absent optional evidence is restored by readers.
+		local context, timeline = self:CleanContext(source.context), self:CleanTimeline(source.timeline)
+		return {version=1, site=site, catchLocation=self.Sites[site], operation=self:Token(source, "operation", 80),
+			failure=self:CleanFailure(source.failure), context=next(context) ~= nil and context or nil,
+			timeline=#timeline > 0 and timeline or nil}
+	end
+
+end

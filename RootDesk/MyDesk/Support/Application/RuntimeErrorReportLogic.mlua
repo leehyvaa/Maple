@@ -1,0 +1,195 @@
+@Logic
+script RuntimeErrorReportLogic extends Logic
+	property table Pending = {}
+	property table Seen = {}
+	property integer TimerId = 0
+	property number ScheduleRetryRemaining = 0
+	property number ScheduleRetryDelay = 1
+	property integer ScheduleFailures = 0
+	property boolean Flushing = false
+	property integer Generation = 0
+	property integer Suppressed = 0
+
+	@ExecSpace("ServerOnly")
+	method boolean Enabled()
+		-- Uses the existing verified operational flag cache; reporting cannot authorize gameplay.
+		return _OperationalFlagLogic:IsFeatureEnabled("RUNTIME_ERROR_REPORTING_ENABLED")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CaptureServer(Entity owner, string site, string errorType, string errorText, string operation)
+		-- The surrounding application keeps its original rollback/barrier/return behavior even if this fails.
+		pcall(function()
+			if not self:Enabled() then return end
+			local policy = _RuntimeErrorPolicyLogic
+			local report = policy:CleanReport({version=1, site=site, operation=operation,
+				failure=policy:Describe(errorType,errorText)}, false)
+			if report ~= nil then self:Enqueue(owner, report, false) end
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AcceptClient(GameRequestBridgeComponent bridge, string raw)
+		-- Ingress has checked the native sender/owned bridge and rate limit. Never retain the wire string.
+		pcall(function()
+			if not self:Enabled() or #raw > 12000 then return end
+			local report = _RuntimeErrorPolicyLogic:CleanReport(_HttpService:JSONDecode(raw), true)
+			if report ~= nil then self:Enqueue(bridge.Entity, report, true) end
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Admit(string profile, string fingerprint)
+		-- Both identities and history are bounded. A storm cannot fill a map's memory or webhook queue.
+		local now = _UtilLogic.ElapsedSeconds
+		local kept, userCount = {}, 0
+		for _, row in ipairs(self.Seen) do
+			if now - row.at < 60 then
+				table.insert(kept, row)
+				if row.profile == profile then userCount += 1 end
+				if row.fingerprint == fingerprint then self.Suppressed = math.min(999999,self.Suppressed+1) return false end
+			end
+		end
+		self.Seen = kept
+		if #kept >= 6 or userCount >= 2 or #self.Pending >= 8 then self.Suppressed = math.min(999999,self.Suppressed+1) return false end
+		table.insert(self.Seen,{profile=profile,fingerprint=fingerprint,at=now})
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ServerContext(Entity owner)
+		-- Snapshot only scalars and a bounded response history, never serialize live components or save payloads.
+		local result = {responses={}}
+		if not isvalid(owner) then return nil end
+		local policy = _RuntimeErrorPolicyLogic
+		pcall(function()
+			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+			if manager ~= nil then
+				result.loadComplete, result.requestReady = manager.LoadComplete == true, manager.RequestReady == true
+				result.bootstrapStage = policy:Token(manager._T or {}, "bootstrapMigrationStage", 80)
+			end
+			local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
+			local rows = bridge ~= nil and bridge._T.supportResponses or {}
+			rows = type(rows) == "table" and rows or {}
+			for i = math.max(1,#rows-7), #rows do
+				local row = rows[i]
+				if type(row) == "table" then
+					local clean = {ok=row.ok == true}
+					for _, key in ipairs({"operation", "code", "requestId", "build"}) do clean[key] = policy:Token(row,key,120) end
+					clean.atUtcMs = _SupportInquiryPolicyLogic:BoundedCount(row,"atUtcMs",0,253402300799999)
+					table.insert(result.responses,clean)
+				end
+			end
+		end)
+		-- MSW cannot encode empty nested tables, including the response history of an early failure.
+		if #result.responses == 0 then result.responses = nil end
+		return next(result) ~= nil and result or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Enqueue(Entity owner, table report, boolean client)
+		-- Freeze one immutable diagnostic sample. Neither this path nor delivery mutates an account.
+		if not isvalid(owner) or owner.PlayerComponent == nil then return end
+		local profile = owner.PlayerComponent.ProfileCode or ""
+		local fault = report.failure
+		local fingerprint = profile .. ":" .. report.site .. ":" .. report.operation .. ":" .. fault.category .. ":" .. fault.symbol .. ":" .. tostring(fault.line)
+		if not self:Admit(profile,fingerprint) then return end
+		local now, id = _UtcSchedulePolicyLogic:NowUtcMs(), _UtilLogic:NewGuid()
+		local record = {incidentId=id,profileCode=profile,atUtcMs=now,operation="RUNTIME_SCRIPT_ERROR",stage="SCRIPT",outcome="CAPTURED",
+			nativeCode=-1,resolution=fault.category,exceptionType=fault.errorType,exceptionContext=report.catchLocation,
+			source=client and "CLIENT_REPORTED" or "SERVER",report=report,serverContext=self:ServerContext(owner),suppressed=self.Suppressed}
+		self.Suppressed = 0
+		local document = {kind="DE_LIVEOPS_HEALTH",schemaVersion=1,sampleId="runtime:" .. id,
+			worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
+			buildId=_SupportInquiryPolicyLogic.BuildId,observedAtUtcMs=now,windowStartedAtUtcMs=now,expiresAtUtcMs=now+2592000000,
+			coverage="CAUGHT_SCRIPT_EXCEPTION_REDACTED_NOT_FULL_CONSOLE",incidents={record},activeProfiles={[profile]=now},
+			groups={{operation="RUNTIME_SCRIPT_ERROR",code=fault.category,successes=0,failures=1,firstAtUtcMs=now,lastAtUtcMs=now}},
+			droppedGroups=0,droppedProfiles=0}
+		local raw = _HttpService:JSONEncode(document)
+		if #raw > 20000 then return end
+		table.insert(self.Pending,{document=document,attempts=0,notified=false})
+		self:Schedule(1)
+		log("[VRF] RUNTIME_ERROR_QUEUED id=" .. id .. " site=" .. report.site .. " source=" .. record.source)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Schedule(number delay)
+		-- Allocation failures retry only the timer, never storage or HTTP on the game's failure stack.
+		if self.TimerId > 0 or self.Flushing or #self.Pending == 0 or self.ScheduleRetryRemaining > 0 then return end
+		local generation = self.Generation
+		local registered, timer = pcall(function()
+			return _TimerService:SetTimerOnce(function()
+				if generation ~= self.Generation then return end
+				self.TimerId = 0
+				self:Flush()
+			end, delay)
+		end)
+		local validTimer = registered and type(timer) == "number" and timer > 0
+		if generation ~= self.Generation then
+			if validTimer then pcall(function() _TimerService:ClearTimer(timer) end) end
+			return
+		end
+		if validTimer then
+			self.TimerId, self.ScheduleFailures = timer, 0
+			return
+		end
+		self.TimerId = 0
+		self.ScheduleFailures += 1
+		log_warning("DE-SUPPORT RUNTIME_ERROR_TIMER_RETRY attempt=" .. tostring(self.ScheduleFailures))
+		if self.ScheduleFailures >= 3 then
+			log_warning("DE-SUPPORT RUNTIME_ERROR_TIMER_FAILED dropped=" .. tostring(#self.Pending))
+			self.Pending = {}
+			self.ScheduleRetryRemaining, self.ScheduleFailures = 0, 0
+			return
+		end
+		self.ScheduleRetryDelay, self.ScheduleRetryRemaining = delay, 5
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- Idle frames do nothing. Retry a failed timer allocation without doing delivery work here.
+		if self.ScheduleRetryRemaining <= 0 then return end
+		self.ScheduleRetryRemaining = math.max(0, self.ScheduleRetryRemaining - math.max(0, delta))
+		if self.ScheduleRetryRemaining == 0 then self:Schedule(self.ScheduleRetryDelay) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Flush()
+		-- Send from memory to the external collector only; diagnostics must never consume DB write credits.
+		if self.Flushing or #self.Pending == 0 then return end
+		self.Flushing = true
+		local generation, entry = self.Generation, self.Pending[1]
+		local complete = false
+		local ran = pcall(function()
+			if not self:Enabled() then self.Pending = {} return end
+			entry.attempts += 1
+			if not entry.notified then
+				entry.notified = true
+				pcall(function() _SupportDiscordStorageLogic:QueueIncident(entry.document.incidents[1]) end)
+			end
+			local ok, delivered = pcall(function() return _LiveOpsTransportStorageLogic:Send(entry.document) end)
+			if generation ~= self.Generation then return end
+			complete = ok and delivered == true
+			-- A failed delivery stays in the bounded RAM queue for at most three attempts.
+		end)
+		if generation ~= self.Generation then return end
+		self.Flushing = false
+		if self.Pending[1] == entry and (complete or entry.attempts >= 3 or not ran) then
+			table.remove(self.Pending,1)
+			if complete then log("[VRF] RUNTIME_ERROR_STORED id=" .. entry.document.sampleId)
+			else log_warning("DE-SUPPORT RUNTIME_ERROR_DELIVERY_FAILED id=" .. entry.document.sampleId) end
+		end
+		self:Schedule(complete and 10 or 60)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Late callbacks cannot repopulate a later instance; no logout or account persistence is added.
+		self.Generation += 1
+		local timer = self.TimerId
+		self.TimerId, self.Flushing = 0, false
+		self.Pending, self.Seen, self.Suppressed = {}, {}, 0
+		self.ScheduleRetryRemaining, self.ScheduleRetryDelay, self.ScheduleFailures = 0, 1, 0
+		if timer > 0 then pcall(function() _TimerService:ClearTimer(timer) end) end
+	end
+end

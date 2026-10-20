@@ -1,0 +1,24 @@
+@Logic
+script GameRequestBridgeRuntimeDiagnosticLogic extends Logic
+	@ExecSpace("ServerOnly")
+	method boolean AdmitDiagnostic(GameRequestBridgeComponent bridge)
+		-- Keep telemetry outside the gameplay fallback budget; native total RPC limits still apply.
+		local spec = _PersistenceRuntimePolicyCatalogLogic:GetRequestRateLimitSpec("RequestRuntimeErrorReport")
+		if spec == nil then return false end
+		bridge._T.runtimeErrorRateBucket = bridge._T.runtimeErrorRateBucket or {}
+		return _GameRequestBridgeSupportLogic:ConsumeRequestToken(bridge._T.runtimeErrorRateBucket,
+			spec.maxCalls, spec.refillPerSecond, DateTime.UtcNow.Elapsed)
+	end
+
+	@ExecSpace("Server")
+	method void RequestRuntimeErrorReport(GameRequestBridgeComponent bridge, string payloadJson)
+		-- Authenticated bounded telemetry only. Never enter the account mutation queue or reply with game state.
+		local userId = senderUserId
+		pcall(function()
+			if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge,userId) then return end
+			if #payloadJson > 12000 or not _GameRequestBridgeSupportLogic:IsRequestEnvelope({payloadJson}) then return end
+			if not self:AdmitDiagnostic(bridge) then return end
+			_RuntimeErrorReportLogic:AcceptClient(bridge,payloadJson)
+		end)
+	end
+end
