@@ -358,8 +358,8 @@
       "reason": [],
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/Expedition/UI/HeadquartersEnergyPurchaseUILogic.mlua",
-        "line": 346,
-        "methodSha256": "b3e02a04d8b3a5a284a648c705f39c8fb64e1277741cd2b1016f45c212135937",
+        "line": 417,
+        "methodSha256": "2e7279691efa21cb6c4a497728354f9742d29ca47b6dbdd50c32adb159480d29",
         "execSpace": "ClientOnly"
       },
       "participants": "UNREVIEWED",
@@ -412,8 +412,8 @@
       ],
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementServiceLogic.mlua",
-        "line": 316,
-        "methodSha256": "f530cbdb615e6c825737f2dc3485821cc97cc4192d648c91f1b4aa26afc5d094",
+        "line": 317,
+        "methodSha256": "0c1045be226ee3633d6596c654540fcf600de1e418a544cf6cb0e0c02b05c903",
         "execSpace": "ServerOnly"
       },
       "participants": "UNREVIEWED",
@@ -464,8 +464,8 @@
       ],
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/Exploration/Application/LiveAutoExplorationApplicationLogic.mlua",
-        "line": 501,
-        "methodSha256": "9c5f01dafda057e78753743a23827718cdf98d2134262d7db0aa941a7573923e",
+        "line": 536,
+        "methodSha256": "6654cb9d7b67552930ee4254fcae5b30faad459426bd2ee8fa2a258129c44ec1",
         "execSpace": "ServerOnly"
       },
       "participants": "UNREVIEWED",
@@ -492,7 +492,7 @@
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/Exploration/Application/ManualExplorationApplicationLogic.mlua",
         "line": 44,
-        "methodSha256": "161bca267f1d2cac3b226c9f927392e4beb78edc05c324626914f7d4e8f4b070",
+        "methodSha256": "dcdda87a3c5156cf79efcdee1f7a8d6da56b45799b93c3e9f6af5829a8945397",
         "execSpace": "ServerOnly"
       },
       "participants": "UNREVIEWED",
@@ -7189,8 +7189,8 @@
       "reason": [],
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua",
-        "line": 92,
-        "methodSha256": "c2bc740e4ad50ebacc4e5d1f744abff9979dca764e2c80a3c747efb29406b7fc",
+        "line": 105,
+        "methodSha256": "1900d80df5faa93326d9fdc6911f733e8234f1ecf94b4588267a5019f2879fe1",
         "execSpace": "Server"
       },
       "participants": "UNREVIEWED",
@@ -10968,6 +10968,112 @@
         "Frozen capability is in-session, not a new durable intent across process loss."
       ],
       "creditPolicy": "Normal actual a23/current native call parity for the named caller mode; Finalize composite executes registration and membership. Recovery round cost is separate and may accumulate."
+    },
+    {
+      "id": "RootDesk/MyDesk/Testing/ResilienceMakerFaultFixtureLogic.mlua#HandleUserLeave",
+      "entryKind": [
+        "native_callback"
+      ],
+      "handlerFile": "RootDesk/MyDesk/Testing/ResilienceMakerFaultFixtureLogic.mlua",
+      "handlerMethod": "HandleUserLeave",
+      "requestKind": "MAKER_FIXTURE_NATIVE_LIFECYCLE_ONLY",
+      "reason": [],
+      "sourceEvidence": {
+        "file": "RootDesk/MyDesk/Testing/ResilienceMakerFaultFixtureLogic.mlua",
+        "line": 206,
+        "methodSha256": "4268164c66d17951ed71279f778fc33eab44bd9dc2bec6f149e153fbcbde67a6",
+        "execSpace": "ServerOnly"
+      },
+      "participants": {
+        "reads": [
+          "FIXTURE_RAM"
+        ],
+        "writes": [
+          "FIXTURE_RAM_CLOSED",
+          "CLIENT_PROBE_PERMISSION"
+        ],
+        "authority": "Any native UserLeave retires the one independent Maker fixture. It neither owns nor changes the departing account/session."
+      },
+      "physicalKeyPolicy": "No physical key or native handle capability. Fixed synthetic Resources/League/opsjournal names exist only in the fixture RAM map.",
+      "storageMode": "NO_NATIVE_STORAGE_CAPABILITY",
+      "receiptPolicy": "No account or business receipt is produced. Original synthetic request/frozen strings remain in the retired RAM state; old ports return fixtureClosed.",
+      "stageCases": {
+        "prewrite": {
+          "notApplicable": true,
+          "reason": "This native event closes only its independent synthetic RAM fixture and revokes a boolean client probe permission. It does not prepare or submit any account/shared write.",
+          "evidenceCase": "C1_MAKER_REAL_USER_LEAVE_HANDLER_AND_END_PLAY_RETIRE_ONLY_FIXTURE_CALLBACKS"
+        },
+        "native_pending": {
+          "notApplicable": true,
+          "reason": "The handler holds no native storage handle or pending account transaction. The test calls the actual handler during an authored Step RAM read yield and then verifies captured callbacks cannot write.",
+          "evidenceCase": "C1_MAKER_REAL_USER_LEAVE_HANDLER_AND_END_PLAY_RETIRE_ONLY_FIXTURE_CALLBACKS"
+        },
+        "partial_ack": {
+          "notApplicable": true,
+          "reason": "No native batch is issued by this handler and it has no acknowledgement keys. Partial ACK testing belongs to separate current-Step RAM cases, not this event handler.",
+          "evidenceCase": "C1_MAKER_REAL_USER_LEAVE_HANDLER_AND_END_PLAY_RETIRE_ONLY_FIXTURE_CALLBACKS"
+        },
+        "committed_postprocess": {
+          "notApplicable": true,
+          "reason": "This handler performs no economic commit or post-commit continuation. It only closes synthetic state; existing RAM strings and native poison counts are checked unchanged.",
+          "evidenceCase": "C1_MAKER_REAL_USER_LEAVE_HANDLER_AND_END_PLAY_RETIRE_ONLY_FIXTURE_CALLBACKS"
+        },
+        "response": {
+          "caseIds": [
+            "C1_MAKER_REAL_USER_LEAVE_HANDLER_AND_END_PLAY_RETIRE_ONLY_FIXTURE_CALLBACKS"
+          ]
+        }
+      },
+      "flagCases": [
+        "C1_MAKER_REAL_USER_LEAVE_HANDLER_AND_END_PLAY_RETIRE_ONLY_FIXTURE_CALLBACKS"
+      ],
+      "flagPolicy": "Actual handler cleanup is mandatory after flag OFF, Published transition or nonMaker transition. Starting a fixture is separately denied by actual environment and verified flag checks.",
+      "rollbackCases": {
+        "notApplicable": true,
+        "reason": "No durable data is read or written by this test-only callback, so it produces no saved representation for an old reader. Actual handler execution preserves all synthetic strings and invokes native storage zero times. This does not establish rollback of an unrelated account transaction.",
+        "evidenceCase": "C1_MAKER_REAL_USER_LEAVE_HANDLER_AND_END_PLAY_RETIRE_ONLY_FIXTURE_CALLBACKS"
+      },
+      "creditCase": {
+        "notApplicable": true,
+        "reason": "The native event is test-fixture cleanup with no storage capability. Its actual authored execution and captured callbacks are run against a poisoned DataStorage service with access count zero, including OFF/Published/nonMaker cases. No live/native billed-credit claim is made.",
+        "evidenceCase": "C1_MAKER_REAL_USER_LEAVE_HANDLER_AND_END_PLAY_RETIRE_ONLY_FIXTURE_CALLBACKS"
+      },
+      "testIds": [
+        "C1_MAKER_REAL_USER_LEAVE_HANDLER_AND_END_PLAY_RETIRE_ONLY_FIXTURE_CALLBACKS"
+      ],
+      "reviewStatus": "HOST_FIXTURE_CALLBACK_ONLY_MAKER_NOT_RUN",
+      "limitations": [
+        "Maker execution or timing",
+        "whole account/RPC/native Coordinator integration",
+        "live credit billing",
+        "all client screen owners",
+        "production transaction recovery from a fixture UserLeave event"
+      ]
+    },
+    {
+      "id": "RootDesk/MyDesk/Operator/Application/OperatorTypedRepairLogic.mlua#Commit",
+      "entryKind": [
+        "timer_registration"
+      ],
+      "handlerFile": "RootDesk/MyDesk/Operator/Application/OperatorTypedRepairLogic.mlua",
+      "handlerMethod": "Commit",
+      "requestKind": "DIRECT_CALLBACK_OR_WRITE",
+      "reason": [],
+      "sourceEvidence": {
+        "file": "RootDesk/MyDesk/Operator/Application/OperatorTypedRepairLogic.mlua",
+        "line": 134,
+        "methodSha256": "a032af903df98f0ceca3d1e03bae04cee2da67922953b8d5d55530f59aec77eb",
+        "execSpace": "ServerOnly"
+      },
+      "participants": "UNREVIEWED",
+      "physicalKeyPolicy": "UNREVIEWED",
+      "storageMode": "UNREVIEWED",
+      "receiptPolicy": "UNREVIEWED",
+      "stageCases": {},
+      "flagCases": [],
+      "rollbackCases": [],
+      "creditCase": null,
+      "testIds": []
     }
   ]
 }

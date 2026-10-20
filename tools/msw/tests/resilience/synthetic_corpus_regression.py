@@ -26,6 +26,36 @@ class SyntheticCorpusRegression(unittest.TestCase):
         self.assertEqual(result["kickCount"], 0)
         self.assertEqual(result["isolatedDomains"], 0)
 
+    def test_returning_thirteen_domain_account_with_missing_league_is_never_recreated(self):
+        fixture = self.fixture()
+        entry = corpus.clone(next(row for row in fixture["cases"] if row["id"] == "STARTER_SPLIT_V1"))
+        namespace = "USER:" + corpus.PROFILE
+        entry["stores"][namespace].pop("League")
+        stores = entry["stores"]
+        for attempt in range(2):
+            with self.subTest(login=attempt):
+                case = corpus.deterministic_case(stores)
+                result = corpus.bootstrap.load_once(case)
+                g = case.lua.globals()
+                self.assertEqual(g.manager._T.bootstrapAccountKind, "RETURNING")
+                self.assertTrue(result["requestReady"] and result["loadSucceeded"])
+                self.assertEqual(result["kickCount"], 0)
+                self.assertNotIn("League", result["_stored"])
+                self.assertTrue(g._PersistenceDomainRegistryLogic.IsLoadIsolated(
+                    g._PersistenceDomainRegistryLogic, g.owner, "League"))
+                blocked = corpus.bootstrap.plain(case, g.coordinator.GetBlockedDomains(g.coordinator))
+                self.assertIn("League", blocked)
+                # Actual bootstrap and hooks may migrate unaffected physical
+                # codecs, but they must not seed a missing economic domain or
+                # change any of the twelve existing logical values/receipts.
+                for domain, expected in entry["expectedLogical"].items():
+                    if domain != "League":
+                        self.assertEqual(json.loads(result["_preHookLogical"][domain]), expected, domain)
+                for event in result["_events"]:
+                    if event["store"] == namespace and "Set" in event["method"]:
+                        self.assertNotIn("League", event["keys"])
+                stores = result["_stores"]
+
     def test_normal_corpus_load_supplement_save_reload_preserves_all_domains(self):
         fixture = self.fixture()
         observed = os.environ.get("DE_RESILIENCE_SHAPE_EXPORT")

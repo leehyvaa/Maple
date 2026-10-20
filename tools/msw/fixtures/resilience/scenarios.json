@@ -92,14 +92,25 @@
     {
       "id": "B_NORMAL_CORPUS",
       "requirement": "All normal corpus load/save/reload; zero quarantine/kick",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED"
+      "test": {
+        "file": "tools/msw/tests/resilience/synthetic_corpus_regression.py",
+        "method": "SyntheticCorpusRegression.test_normal_corpus_load_supplement_save_reload_preserves_all_domains"
+      },
+      "scope": "HOST_ONLY_SYNTHETIC_ACCOUNTS_ENGINE_PORTS",
+      "supplementalCasePrefixes": [
+        "B_CORPUS_"
+      ],
+      "validatedScope": "Every supported synthetic normal recipe actual load/supplement/save/cold reload; zero kick/isolation and exact economic/receipt semantics; optional captured shape export must be supported"
     },
     {
       "id": "B_NEW_ACCOUNT_FULL",
       "requirement": "New account creation/load/save/new-session reload",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED"
+      "test": {
+        "file": "tools/msw/tests/resilience/synthetic_corpus_regression.py",
+        "method": "SyntheticCorpusRegression.test_new_account_full_bootstrap_save_and_cold_reload"
+      },
+      "scope": "HOST_ONLY_SYNTHETIC_ACCOUNTS_ENGINE_PORTS",
+      "validatedScope": "Actual empty-store thirteen-domain bootstrap, LOGIN receipt, normal SaveDirty, cold reload; zero kick/isolation"
     },
     {
       "id": "B_ROLLBACK_LEGACY",
@@ -197,20 +208,46 @@
     {
       "id": "C_REPORT_TRANSPORT",
       "requirement": "Collector outage/queue full/restart/duplicate/429, no DB fallback",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED"
+      "test": {
+        "file": "tools/msw/tests/resilience/report_transport_contract_regression.py",
+        "method": "ReportTransportContracts.test_transport_outage_overflow_restart_duplicate_and_429_without_native_storage"
+      },
+      "scope": "HOST_AUTHORED_REPORTER_LOOPBACK_HTTP_COLLECTOR_FAKE_DISCORD",
+      "executionScope": {
+        "actual": "ResilienceReportLogic, SendCachedRaw, HTTP budget, authenticated loopback collector handler, Archive SQLite, fingerprints and DiscordWorker state machine",
+        "ports": "MSW identity/clock/timer/JSON adapters; HTTP client restricted to one loopback fixture port; Discord injected callback only; native DataStorage access counted and poisoned",
+        "notRun": [
+          "Maker native scheduling/HTTP/TLS",
+          "remote collector delivery",
+          "real Discord",
+          "published multi-instance rollout"
+        ]
+      }
     },
     {
       "id": "C_REPORT_DELIVERY",
       "requirement": "Typed event/fingerprint and counters reach isolated collector transport",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED"
+      "test": {
+        "file": "tools/msw/tests/resilience/report_transport_contract_regression.py",
+        "method": "ReportTransportContracts.test_typed_events_fingerprints_and_counters_reach_isolated_http_collector"
+      },
+      "scope": "HOST_AUTHORED_REPORTER_LOOPBACK_HTTP_COLLECTOR_FAKE_DISCORD",
+      "executionScope": {
+        "actual": "ResilienceReportLogic, SendCachedRaw, HTTP budget, authenticated loopback collector handler, Archive SQLite, fingerprints and DiscordWorker state machine",
+        "ports": "MSW identity/clock/timer/JSON adapters; HTTP client restricted to one loopback fixture port; Discord injected callback only; native DataStorage access counted and poisoned",
+        "notRun": [
+          "Maker native scheduling/HTTP/TLS",
+          "remote collector delivery",
+          "real Discord",
+          "published multi-instance rollout"
+        ]
+      }
     },
     {
       "id": "C_FLAG_CROSS",
       "requirement": "Every new flag ON/OFF/ON reads existing writes, retains pending barrier",
       "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED"
+      "pendingReason": "Reporting3-channel subset covers no economic writes; every other feature flag and old/new persisted account crossings require their own full evidence."
     },
     {
       "id": "C_SHARED_MAIL_INBOX",
@@ -221,8 +258,14 @@
     {
       "id": "C_NEW_ACCOUNT_REJECT_PARTIAL",
       "requirement": "Existing partial account is never initialized as new",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED"
+      "test": {
+        "file": "tools/msw/tests/storage/bootstrap_load_retry_regression.py",
+        "method": "BootstrapCodecRewriteRegressionTests.test_partial_profiles_are_not_copied_or_merged_from_legacy_source"
+      },
+      "scope": "HOST_AUTHORED_BOOTSTRAP_WITH_IN_MEMORY_NATIVE_PORTS",
+      "supplementalCasePrefixes": [
+        "C_PARTIAL_ACCOUNT_"
+      ]
     },
     {
       "id": "LOAD_ROW_01",
@@ -13366,6 +13409,684 @@
           "Maker billing"
         ]
       }
+    },
+    {
+      "id": "B_CORPUS_DETERMINISTIC_SEED",
+      "requirement": "Authored synthetic generation twice identical; all 77 executable fault-input references retained; exact optional presentation supplement only",
+      "test": {
+        "file": "tools/msw/tests/resilience/synthetic_corpus_regression.py",
+        "method": "SyntheticCorpusRegression.test_authored_generation_is_deterministic_and_has_77_fault_inputs"
+      },
+      "scope": "HOST_ONLY_SYNTHETIC_ACCOUNTS_ENGINE_PORTS"
+    },
+    {
+      "id": "B_CORPUS_KNOWN_SHAPES",
+      "requirement": "Every known exact normalized shape selects only a registered coherent synthetic recipe",
+      "test": {
+        "file": "tools/msw/tests/resilience/synthetic_corpus_regression.py",
+        "method": "SyntheticCorpusRegression.test_known_shapes_materialize_only_registered_complete_seed_recipes"
+      },
+      "scope": "HOST_ONLY_SYNTHETIC_ACCOUNTS_ENGINE_PORTS"
+    },
+    {
+      "id": "B_CORPUS_ALL_ABSENT_ONLY",
+      "requirement": "Only an exact standalone set of all thirteen ABSENT/schema0/missing domain shapes selects a synthetic empty store; partial, duplicate or mixed absence fails",
+      "test": {
+        "file": "tools/msw/tests/resilience/synthetic_corpus_regression.py",
+        "method": "SyntheticCorpusRegression.test_only_exact_all_thirteen_absent_shapes_select_the_empty_store_recipe"
+      },
+      "scope": "HOST_ONLY_SYNTHETIC_ACCOUNTS_ENGINE_PORTS"
+    },
+    {
+      "id": "B_CORPUS_INPUT_SHAPE_PARITY",
+      "requirement": "Stored support index matches actual physical-layout/codec decode before migration for all thirteen synthetic domains",
+      "test": {
+        "file": "tools/msw/tests/resilience/synthetic_corpus_regression.py",
+        "method": "SyntheticCorpusRegression.test_support_index_matches_actual_pre_migration_codec_and_bundle_inputs"
+      },
+      "scope": "HOST_ONLY_SYNTHETIC_ACCOUNTS_ENGINE_PORTS"
+    },
+    {
+      "id": "B_CORPUS_UNSUPPORTED_FAIL",
+      "requirement": "Unknown schema, incomplete shape and hash mismatch fail; no default account substitute",
+      "test": {
+        "file": "tools/msw/tests/resilience/synthetic_corpus_regression.py",
+        "method": "SyntheticCorpusRegression.test_unknown_incomplete_or_new_schema_shape_cannot_fall_back_to_default_account"
+      },
+      "scope": "HOST_ONLY_SYNTHETIC_ACCOUNTS_ENGINE_PORTS"
+    },
+    {
+      "id": "B_CORPUS_NO_PRIVATE_INPUT",
+      "requirement": "Account identifiers or payload extra fields are rejected at all shape envelope levels",
+      "test": {
+        "file": "tools/msw/tests/resilience/synthetic_corpus_regression.py",
+        "method": "SyntheticCorpusRegression.test_raw_identifiers_or_payload_extra_fields_are_not_accepted_as_shapes"
+      },
+      "scope": "HOST_ONLY_SYNTHETIC_ACCOUNTS_ENGINE_PORTS"
+    },
+    {
+      "id": "B_CORPUS_CLI_FAIL_CLOSED",
+      "requirement": "Actual collector-array CLI and required B_NORMAL case reject unsupported exported shape with nonzero exit before any output/default account",
+      "test": {
+        "file": "tools/msw/tests/resilience/synthetic_corpus_regression.py",
+        "method": "SyntheticCorpusRegression.test_collector_array_cli_rejects_unsupported_shape_without_output"
+      },
+      "scope": "HOST_ONLY_SYNTHETIC_ACCOUNTS_ENGINE_PORTS"
+    },
+    {
+      "id": "B_CORPUS_INDEX_COMPLETE",
+      "requirement": "Missing recipe, shape support or classified fault input cannot report a complete corpus",
+      "test": {
+        "file": "tools/msw/tests/resilience/synthetic_corpus_regression.py",
+        "method": "SyntheticCorpusRegression.test_missing_fault_row_or_recipe_cannot_report_a_complete_corpus"
+      },
+      "scope": "HOST_ONLY_SYNTHETIC_ACCOUNTS_ENGINE_PORTS"
+    },
+    {
+      "id": "C_PARTIAL_ACCOUNT_THIRTEEN_DOMAINS",
+      "requirement": "Returning thirteen-domain starter missing League remains RETURNING across cold reload; no missing-domain seed/write, zero kick, unchanged twelve logical domains and receipts",
+      "test": {
+        "file": "tools/msw/tests/resilience/synthetic_corpus_regression.py",
+        "method": "SyntheticCorpusRegression.test_returning_thirteen_domain_account_with_missing_league_is_never_recreated"
+      },
+      "scope": "HOST_ONLY_SYNTHETIC_ACCOUNTS_ENGINE_PORTS"
+    },
+    {
+      "id": "C_PARTIAL_ACCOUNT_INVALID_NATIVE_VALUE",
+      "requirement": "Native unwritten rows remain absent while invalid stored values cannot fall back to legacy or seed defaults",
+      "test": {
+        "file": "tools/msw/tests/storage/bootstrap_stored_empty_regression.py"
+      },
+      "scope": "HOST_AUTHORED_STORAGE_INPUT_PARSER"
+    },
+    {
+      "id": "C_REPORT_FLAGS_COUNTER_SWITCH_OFF_DISCARDS_ALREADY_FROZEN_PENDING_WINDOW_AND_ON_HAS_FRESH_DELTA",
+      "requirement": "Reporting-channel subset only; counter switch off discards already frozen pending window and on has fresh delta",
+      "test": {
+        "file": "tools/msw/tests/resilience/report_transport_contract_regression.py",
+        "method": "ReportTransportContracts.test_counter_switch_off_discards_already_frozen_pending_window_and_on_has_fresh_delta"
+      },
+      "scope": "HOST_REPORTING_FLAGS_ONLY_NOT_ALL_FEATURE_FLAG_CROSS"
+    },
+    {
+      "id": "C_REPORT_FLAGS_EACH_REPORTING_FLAG_OFF_AND_ON_CONTROLS_ONLY_ITS_CHANNEL",
+      "requirement": "Reporting-channel subset only; each reporting flag off and on controls only its channel",
+      "test": {
+        "file": "tools/msw/tests/resilience/report_transport_contract_regression.py",
+        "method": "ReportTransportContracts.test_each_reporting_flag_off_and_on_controls_only_its_channel"
+      },
+      "scope": "HOST_REPORTING_FLAGS_ONLY_NOT_ALL_FEATURE_FLAG_CROSS"
+    },
+    {
+      "id": "B1_SHAPE_REVIEWED_CONTRACT_AND_ACTUAL_PUBLIC_THIRTEEN_DOMAIN_PROJECTION_MATCH_PYTHON",
+      "requirement": "Value-free shape contract; reviewed contract and actual public thirteen domain projection match python",
+      "test": {
+        "file": "tools/msw/tests/resilience/storage_shape_capture_regression.py",
+        "method": "StorageShapeCaptureTests.test_reviewed_contract_and_actual_public_thirteen_domain_projection_match_python"
+      },
+      "scope": "HOST_ONLY_PUBLIC_SYNTHETIC_INPUT_NO_LIVE_DATA"
+    },
+    {
+      "id": "B1_SHAPE_VALUES_IDS_AND_UNKNOWN_DYNAMIC_PATHS_NEVER_REACH_SHAPE_OR_HTTP",
+      "requirement": "Value-free shape contract; values ids and unknown dynamic paths never reach shape or http",
+      "test": {
+        "file": "tools/msw/tests/resilience/storage_shape_capture_regression.py",
+        "method": "StorageShapeCaptureTests.test_values_ids_and_unknown_dynamic_paths_never_reach_shape_or_http"
+      },
+      "scope": "HOST_ONLY_PUBLIC_SYNTHETIC_INPUT_NO_LIVE_DATA"
+    },
+    {
+      "id": "B1_SHAPE_ACCOUNT_BUILD_DEDUP_EXCLUSION_AND_OFF_DISCARD_DO_NOT_ACCESS_STORAGE",
+      "requirement": "Value-free shape contract; account build dedup exclusion and off discard do not access storage",
+      "test": {
+        "file": "tools/msw/tests/resilience/storage_shape_capture_regression.py",
+        "method": "StorageShapeCaptureTests.test_account_build_dedup_exclusion_and_off_discard_do_not_access_storage"
+      },
+      "scope": "HOST_ONLY_PUBLIC_SYNTHETIC_INPUT_NO_LIVE_DATA"
+    },
+    {
+      "id": "B1_SHAPE_THIRTEEN_INPUT_SHAPES_USE_FOUR_BOUNDED_EXISTING_HTTP_BATCHES",
+      "requirement": "Value-free shape contract; thirteen input shapes use four bounded existing http batches",
+      "test": {
+        "file": "tools/msw/tests/resilience/storage_shape_capture_regression.py",
+        "method": "StorageShapeCaptureTests.test_thirteen_input_shapes_use_four_bounded_existing_http_batches"
+      },
+      "scope": "HOST_ONLY_PUBLIC_SYNTHETIC_INPUT_NO_LIVE_DATA"
+    },
+    {
+      "id": "B1_SHAPE_COLD_TRANSPORT_BUDGET_AND_RETRY_SHARE_EXISTING_QUEUE_WITHOUT_DATABASE_FALLBACK",
+      "requirement": "Value-free shape contract; cold transport budget and retry share existing queue without database fallback",
+      "test": {
+        "file": "tools/msw/tests/resilience/storage_shape_capture_regression.py",
+        "method": "StorageShapeCaptureTests.test_cold_transport_budget_and_retry_share_existing_queue_without_database_fallback"
+      },
+      "scope": "HOST_ONLY_PUBLIC_SYNTHETIC_INPUT_NO_LIVE_DATA"
+    },
+    {
+      "id": "B1_SHAPE_UNKNOWN_CODEC_AND_TRUNCATION_ARE_EXPLICIT_INCOMPLETE_WITHOUT_SCALAR_VALUES",
+      "requirement": "Value-free shape contract; unknown codec and truncation are explicit incomplete without scalar values",
+      "test": {
+        "file": "tools/msw/tests/resilience/storage_shape_capture_regression.py",
+        "method": "StorageShapeCaptureTests.test_unknown_codec_and_truncation_are_explicit_incomplete_without_scalar_values"
+      },
+      "scope": "HOST_ONLY_PUBLIC_SYNTHETIC_INPUT_NO_LIVE_DATA"
+    },
+    {
+      "id": "B1_SHAPE_QUEUE_MEMORY_BOUND_AND_REJECTED_PRIVATE_SHAPE_NEVER_ESCAPE",
+      "requirement": "Value-free shape contract; queue memory bound and rejected private shape never escape",
+      "test": {
+        "file": "tools/msw/tests/resilience/storage_shape_capture_regression.py",
+        "method": "StorageShapeCaptureTests.test_queue_memory_bound_and_rejected_private_shape_never_escape"
+      },
+      "scope": "HOST_ONLY_PUBLIC_SYNTHETIC_INPUT_NO_LIVE_DATA"
+    },
+    {
+      "id": "B1_SHAPE_ACTUAL_LOGIN_STAGES_INPUT_BEFORE_MIGRATION_THEN_EXCLUDES_LATER_ISOLATION",
+      "requirement": "Value-free shape contract; actual login stages input before migration then excludes later isolation",
+      "test": {
+        "file": "tools/msw/tests/resilience/storage_shape_capture_regression.py",
+        "method": "StorageShapeCaptureTests.test_actual_login_stages_input_before_migration_then_excludes_later_isolation"
+      },
+      "scope": "HOST_ONLY_PUBLIC_SYNTHETIC_INPUT_NO_LIVE_DATA"
+    },
+    {
+      "id": "B1_SHAPE_CAPTURE_FAILURE_AND_OFF_LEAVE_LOGIN_SUCCESS_AND_ECONOMIC_MEMORY_UNCHANGED",
+      "requirement": "Value-free shape contract; capture failure and off leave login success and economic memory unchanged",
+      "test": {
+        "file": "tools/msw/tests/resilience/storage_shape_capture_regression.py",
+        "method": "StorageShapeCaptureTests.test_capture_failure_and_off_leave_login_success_and_economic_memory_unchanged"
+      },
+      "scope": "HOST_ONLY_PUBLIC_SYNTHETIC_INPUT_NO_LIVE_DATA"
+    },
+    {
+      "id": "B1_SHAPE_FAILED_LOGIN_NEVER_PUBLISHES_STAGED_SHAPES_AND_KNOWN_BUNDLE_LABEL_HAS_NO_KEY",
+      "requirement": "Value-free shape contract; failed login never publishes staged shapes and known bundle label has no key",
+      "test": {
+        "file": "tools/msw/tests/resilience/storage_shape_capture_regression.py",
+        "method": "StorageShapeCaptureTests.test_failed_login_never_publishes_staged_shapes_and_known_bundle_label_has_no_key"
+      },
+      "scope": "HOST_ONLY_PUBLIC_SYNTHETIC_INPUT_NO_LIVE_DATA"
+    },
+    {
+      "id": "B1_SHAPE_NEW_ACCOUNT_ABSENCE_REQUIRES_EXACT_AUTHORITATIVE_THIRTEEN_DOMAIN_SUCCESS",
+      "requirement": "Value-free shape contract; new account absence requires exact authoritative thirteen domain success",
+      "test": {
+        "file": "tools/msw/tests/resilience/storage_shape_capture_regression.py",
+        "method": "StorageShapeCaptureTests.test_new_account_absence_requires_exact_authoritative_thirteen_domain_success"
+      },
+      "scope": "HOST_ONLY_PUBLIC_SYNTHETIC_INPUT_NO_LIVE_DATA"
+    },
+    {
+      "id": "B1_SHAPE_EXISTING_PARTIAL_LEGACY_OWNER_AND_ISOLATED_INPUTS_NEVER_BECOME_NEW_ABSENCE_SHAPES",
+      "requirement": "Value-free shape contract; existing partial legacy owner and isolated inputs never become new absence shapes",
+      "test": {
+        "file": "tools/msw/tests/resilience/storage_shape_capture_regression.py",
+        "method": "StorageShapeCaptureTests.test_existing_partial_legacy_owner_and_isolated_inputs_never_become_new_absence_shapes"
+      },
+      "scope": "HOST_ONLY_PUBLIC_SYNTHETIC_INPUT_NO_LIVE_DATA"
+    },
+    {
+      "id": "B1_COLLECTOR_VALUE_CHANGES_AND_DYNAMIC_IDS_SHARE_SHAPE_AND_ARCHIVE_DEDUPLICATES_BY_BUILD_DOMAIN",
+      "requirement": "Value-free shape contract; value changes and dynamic ids share shape and archive deduplicates by build domain",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_storage_shapes.py",
+        "method": "StorageShapeCollectorTests.test_value_changes_and_dynamic_ids_share_shape_and_archive_deduplicates_by_build_domain"
+      },
+      "scope": "HOST_ONLY_PUBLIC_SYNTHETIC_INPUT_NO_LIVE_DATA"
+    },
+    {
+      "id": "B1_COLLECTOR_SHAPE_BUILD_ENVIRONMENT_AND_SCHEMA_ARE_SEPARATE_WITHOUT_ACCOUNT_IDENTITY",
+      "requirement": "Value-free shape contract; shape build environment and schema are separate without account identity",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_storage_shapes.py",
+        "method": "StorageShapeCollectorTests.test_shape_build_environment_and_schema_are_separate_without_account_identity"
+      },
+      "scope": "HOST_ONLY_PUBLIC_SYNTHETIC_INPUT_NO_LIVE_DATA"
+    },
+    {
+      "id": "B1_COLLECTOR_PRIVATE_KEYS_VALUES_AND_FAKE_PATHS_ARE_REJECTED_BEFORE_ANY_DOCUMENT_IS_SAVED",
+      "requirement": "Value-free shape contract; private keys values and fake paths are rejected before any document is saved",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_storage_shapes.py",
+        "method": "StorageShapeCollectorTests.test_private_keys_values_and_fake_paths_are_rejected_before_any_document_is_saved"
+      },
+      "scope": "HOST_ONLY_PUBLIC_SYNTHETIC_INPUT_NO_LIVE_DATA"
+    },
+    {
+      "id": "B1_COLLECTOR_UNKNOWN_CODEC_AND_UNOBSERVED_FIELDS_ARE_INCOMPLETE_NOT_SYNTHETIC_SUPPORT",
+      "requirement": "Value-free shape contract; unknown codec and unobserved fields are incomplete not synthetic support",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_storage_shapes.py",
+        "method": "StorageShapeCollectorTests.test_unknown_codec_and_unobserved_fields_are_incomplete_not_synthetic_support"
+      },
+      "scope": "HOST_ONLY_PUBLIC_SYNTHETIC_INPUT_NO_LIVE_DATA"
+    },
+    {
+      "id": "B1_COLLECTOR_INVALID_TYPES_DUPLICATE_PATHS_AND_OVERSIZED_BATCH_FAIL_CLOSED",
+      "requirement": "Value-free shape contract; invalid types duplicate paths and oversized batch fail closed",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_storage_shapes.py",
+        "method": "StorageShapeCollectorTests.test_invalid_types_duplicate_paths_and_oversized_batch_fail_closed"
+      },
+      "scope": "HOST_ONLY_PUBLIC_SYNTHETIC_INPUT_NO_LIVE_DATA"
+    },
+    {
+      "id": "B1_COLLECTOR_LOCAL_CLI_EXPORTS_ONLY_EXPLICIT_WORLD_ENVIRONMENT_AND_BUILD_WITHOUT_DISPATCH",
+      "requirement": "Value-free shape contract; local cli exports only explicit world environment and build without dispatch",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_storage_shapes.py",
+        "method": "StorageShapeCollectorTests.test_local_cli_exports_only_explicit_world_environment_and_build_without_dispatch"
+      },
+      "scope": "HOST_ONLY_PUBLIC_SYNTHETIC_INPUT_NO_LIVE_DATA"
+    },
+    {
+      "id": "B1_COLLECTOR_STANDALONE_COLLECTOR_DEPENDENCY_ACCEPTS_ADJACENT_PUBLIC_CONTRACT",
+      "requirement": "Value-free shape contract; standalone collector dependency accepts adjacent public contract",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_storage_shapes.py",
+        "method": "StorageShapeCollectorTests.test_standalone_collector_dependency_accepts_adjacent_public_contract"
+      },
+      "scope": "HOST_ONLY_PUBLIC_SYNTHETIC_INPUT_NO_LIVE_DATA"
+    },
+    {
+      "id": "C1_MAKER_ALL_FIXED_CASES_EXECUTE_CURRENT_STEP_WITH_NATIVE_POISON_AND_FROZEN_VALUES",
+      "requirement": "C1 isolated Maker runner supported host evidence: all fixed cases execute current step with native poison and frozen values",
+      "test": {
+        "file": "tools/msw/tests/resilience/maker_fault_fixture_regression.py",
+        "method": "MakerFaultFixtureTests.test_all_fixed_cases_execute_current_step_with_native_poison_and_frozen_values"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Authored Maker fixture, current PersistenceRecoveryStepLogic, ResiliencePolicyLogic, UIRequestWait SDK, ClientProbe and native UserLeave handler source.",
+        "ports": "Environment state, verified operational flag cache, clock/wait/timer, UI route owner and diagnostic sink are explicit host ports. DataStorage and KickUser are poisoned.",
+        "notClaimed": [
+          "Maker execution or timing",
+          "whole account/RPC/native Coordinator integration",
+          "live credit billing",
+          "all client screen owners",
+          "production transaction recovery from a fixture UserLeave event"
+        ]
+      }
+    },
+    {
+      "id": "C1_MAKER_PUBLISHED_NONMAKER_OFF_MISSING_AND_THROWING_FLAG_REJECT_CREATION_AND_UI_PERMISSION",
+      "requirement": "C1 isolated Maker runner supported host evidence: published nonmaker off missing and throwing flag reject creation and ui permission",
+      "test": {
+        "file": "tools/msw/tests/resilience/maker_fault_fixture_regression.py",
+        "method": "MakerFaultFixtureTests.test_published_nonmaker_off_missing_and_throwing_flag_reject_creation_and_ui_permission"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Authored Maker fixture, current PersistenceRecoveryStepLogic, ResiliencePolicyLogic, UIRequestWait SDK, ClientProbe and native UserLeave handler source.",
+        "ports": "Environment state, verified operational flag cache, clock/wait/timer, UI route owner and diagnostic sink are explicit host ports. DataStorage and KickUser are poisoned.",
+        "notClaimed": [
+          "Maker execution or timing",
+          "whole account/RPC/native Coordinator integration",
+          "live credit billing",
+          "all client screen owners",
+          "production transaction recovery from a fixture UserLeave event"
+        ]
+      }
+    },
+    {
+      "id": "C1_MAKER_EXISTING_PORTS_AFTER_OFF_CLOSE_ENVIRONMENT_CHANGE_AND_NEW_CASE_NEVER_FALL_THROUGH",
+      "requirement": "C1 isolated Maker runner supported host evidence: existing ports after off close environment change and new case never fall through",
+      "test": {
+        "file": "tools/msw/tests/resilience/maker_fault_fixture_regression.py",
+        "method": "MakerFaultFixtureTests.test_existing_ports_after_off_close_environment_change_and_new_case_never_fall_through"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Authored Maker fixture, current PersistenceRecoveryStepLogic, ResiliencePolicyLogic, UIRequestWait SDK, ClientProbe and native UserLeave handler source.",
+        "ports": "Environment state, verified operational flag cache, clock/wait/timer, UI route owner and diagnostic sink are explicit host ports. DataStorage and KickUser are poisoned.",
+        "notClaimed": [
+          "Maker execution or timing",
+          "whole account/RPC/native Coordinator integration",
+          "live credit billing",
+          "all client screen owners",
+          "production transaction recovery from a fixture UserLeave event"
+        ]
+      }
+    },
+    {
+      "id": "C1_MAKER_REAL_USER_LEAVE_HANDLER_AND_END_PLAY_RETIRE_ONLY_FIXTURE_CALLBACKS",
+      "requirement": "C1 isolated Maker runner supported host evidence: real user leave handler and end play retire only fixture callbacks",
+      "test": {
+        "file": "tools/msw/tests/resilience/maker_fault_fixture_regression.py",
+        "method": "MakerFaultFixtureTests.test_real_user_leave_handler_and_end_play_retire_only_fixture_callbacks"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Testing/ResilienceMakerFaultFixtureLogic.mlua#HandleUserLeave"
+        ],
+        "phases": [
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Authored Maker fixture, current PersistenceRecoveryStepLogic, ResiliencePolicyLogic, UIRequestWait SDK, ClientProbe and native UserLeave handler source.",
+        "ports": "Environment state, verified operational flag cache, clock/wait/timer, UI route owner and diagnostic sink are explicit host ports. DataStorage and KickUser are poisoned.",
+        "notClaimed": [
+          "Maker execution or timing",
+          "whole account/RPC/native Coordinator integration",
+          "live credit billing",
+          "all client screen owners",
+          "production transaction recovery from a fixture UserLeave event"
+        ]
+      }
+    },
+    {
+      "id": "C1_MAKER_OFF_DURING_YIELD_PREVENTS_NEW_RAM_WRITE_AND_RECHECKS_ENVIRONMENT_AT_USE",
+      "requirement": "C1 isolated Maker runner supported host evidence: off during yield prevents new ram write and rechecks environment at use",
+      "test": {
+        "file": "tools/msw/tests/resilience/maker_fault_fixture_regression.py",
+        "method": "MakerFaultFixtureTests.test_off_during_yield_prevents_new_ram_write_and_rechecks_environment_at_use"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Authored Maker fixture, current PersistenceRecoveryStepLogic, ResiliencePolicyLogic, UIRequestWait SDK, ClientProbe and native UserLeave handler source.",
+        "ports": "Environment state, verified operational flag cache, clock/wait/timer, UI route owner and diagnostic sink are explicit host ports. DataStorage and KickUser are poisoned.",
+        "notClaimed": [
+          "Maker execution or timing",
+          "whole account/RPC/native Coordinator integration",
+          "live credit billing",
+          "all client screen owners",
+          "production transaction recovery from a fixture UserLeave event"
+        ]
+      }
+    },
+    {
+      "id": "C1_MAKER_THREE_TEN_THIRTY_DELAYS_USE_THE_ENGINE_WAIT_PORT_NOT_FABRICATED_ELAPSED",
+      "requirement": "C1 isolated Maker runner supported host evidence: three ten thirty delays use the engine wait port not fabricated elapsed",
+      "test": {
+        "file": "tools/msw/tests/resilience/maker_fault_fixture_regression.py",
+        "method": "MakerFaultFixtureTests.test_three_ten_thirty_delays_use_the_engine_wait_port_not_fabricated_elapsed"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Authored Maker fixture, current PersistenceRecoveryStepLogic, ResiliencePolicyLogic, UIRequestWait SDK, ClientProbe and native UserLeave handler source.",
+        "ports": "Environment state, verified operational flag cache, clock/wait/timer, UI route owner and diagnostic sink are explicit host ports. DataStorage and KickUser are poisoned.",
+        "notClaimed": [
+          "Maker execution or timing",
+          "whole account/RPC/native Coordinator integration",
+          "live credit billing",
+          "all client screen owners",
+          "production transaction recovery from a fixture UserLeave event"
+        ]
+      }
+    },
+    {
+      "id": "C1_MAKER_PARTIAL_SUCCESS_ACK_IS_NOT_COMPLETION_UNTIL_EXACT_READ_AND_NO_SECOND_APPLY",
+      "requirement": "C1 isolated Maker runner supported host evidence: partial success ack is not completion until exact read and no second apply",
+      "test": {
+        "file": "tools/msw/tests/resilience/maker_fault_fixture_regression.py",
+        "method": "MakerFaultFixtureTests.test_partial_success_ack_is_not_completion_until_exact_read_and_no_second_apply"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Authored Maker fixture, current PersistenceRecoveryStepLogic, ResiliencePolicyLogic, UIRequestWait SDK, ClientProbe and native UserLeave handler source.",
+        "ports": "Environment state, verified operational flag cache, clock/wait/timer, UI route owner and diagnostic sink are explicit host ports. DataStorage and KickUser are poisoned.",
+        "notClaimed": [
+          "Maker execution or timing",
+          "whole account/RPC/native Coordinator integration",
+          "live credit billing",
+          "all client screen owners",
+          "production transaction recovery from a fixture UserLeave event"
+        ]
+      }
+    },
+    {
+      "id": "C1_MAKER_QUOTA_NEEDS_REJECTION_WITNESS_AND_TIMEOUT_OLD_VALUES_NEVER_AUTHORIZE_REPLAY",
+      "requirement": "C1 isolated Maker runner supported host evidence: quota needs rejection witness and timeout old values never authorize replay",
+      "test": {
+        "file": "tools/msw/tests/resilience/maker_fault_fixture_regression.py",
+        "method": "MakerFaultFixtureTests.test_quota_needs_rejection_witness_and_timeout_old_values_never_authorize_replay"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Authored Maker fixture, current PersistenceRecoveryStepLogic, ResiliencePolicyLogic, UIRequestWait SDK, ClientProbe and native UserLeave handler source.",
+        "ports": "Environment state, verified operational flag cache, clock/wait/timer, UI route owner and diagnostic sink are explicit host ports. DataStorage and KickUser are poisoned.",
+        "notClaimed": [
+          "Maker execution or timing",
+          "whole account/RPC/native Coordinator integration",
+          "live credit billing",
+          "all client screen owners",
+          "production transaction recovery from a fixture UserLeave event"
+        ]
+      }
+    },
+    {
+      "id": "C1_MAKER_6916_PRESERVES_FIRST_WRITE_CODE_AND_FIRST_CONFIRMATION_READ_FAILURE",
+      "requirement": "C1 isolated Maker runner supported host evidence: 6916 preserves first write code and first confirmation read failure",
+      "test": {
+        "file": "tools/msw/tests/resilience/maker_fault_fixture_regression.py",
+        "method": "MakerFaultFixtureTests.test_6916_preserves_first_write_code_and_first_confirmation_read_failure"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Authored Maker fixture, current PersistenceRecoveryStepLogic, ResiliencePolicyLogic, UIRequestWait SDK, ClientProbe and native UserLeave handler source.",
+        "ports": "Environment state, verified operational flag cache, clock/wait/timer, UI route owner and diagnostic sink are explicit host ports. DataStorage and KickUser are poisoned.",
+        "notClaimed": [
+          "Maker execution or timing",
+          "whole account/RPC/native Coordinator integration",
+          "live credit billing",
+          "all client screen owners",
+          "production transaction recovery from a fixture UserLeave event"
+        ]
+      }
+    },
+    {
+      "id": "C1_MAKER_BAD_INPUTS_REPEATED_APPLY_AND_DIAGNOSTIC_THROW_CANNOT_FAKE_SUCCESS_OR_HOLD_FIXTURE",
+      "requirement": "C1 isolated Maker runner supported host evidence: bad inputs repeated apply and diagnostic throw cannot fake success or hold fixture",
+      "test": {
+        "file": "tools/msw/tests/resilience/maker_fault_fixture_regression.py",
+        "method": "MakerFaultFixtureTests.test_bad_inputs_repeated_apply_and_diagnostic_throw_cannot_fake_success_or_hold_fixture"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Authored Maker fixture, current PersistenceRecoveryStepLogic, ResiliencePolicyLogic, UIRequestWait SDK, ClientProbe and native UserLeave handler source.",
+        "ports": "Environment state, verified operational flag cache, clock/wait/timer, UI route owner and diagnostic sink are explicit host ports. DataStorage and KickUser are poisoned.",
+        "notClaimed": [
+          "Maker execution or timing",
+          "whole account/RPC/native Coordinator integration",
+          "live credit billing",
+          "all client screen owners",
+          "production transaction recovery from a fixture UserLeave event"
+        ]
+      }
+    },
+    {
+      "id": "C1_MAKER_DORMANT_FIXTURE_HAS_NO_FLAG_OR_NATIVE_CALLS_AND_UI_PERMISSION_IS_REVOKED_ON_OFF",
+      "requirement": "C1 isolated Maker runner supported host evidence: dormant fixture has no flag or native calls and ui permission is revoked on off",
+      "test": {
+        "file": "tools/msw/tests/resilience/maker_fault_fixture_regression.py",
+        "method": "MakerFaultFixtureTests.test_dormant_fixture_has_no_flag_or_native_calls_and_ui_permission_is_revoked_on_off"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Authored Maker fixture, current PersistenceRecoveryStepLogic, ResiliencePolicyLogic, UIRequestWait SDK, ClientProbe and native UserLeave handler source.",
+        "ports": "Environment state, verified operational flag cache, clock/wait/timer, UI route owner and diagnostic sink are explicit host ports. DataStorage and KickUser are poisoned.",
+        "notClaimed": [
+          "Maker execution or timing",
+          "whole account/RPC/native Coordinator integration",
+          "live credit billing",
+          "all client screen owners",
+          "production transaction recovery from a fixture UserLeave event"
+        ]
+      }
+    },
+    {
+      "id": "C1_MAKER_ACTUAL_SDK_PROBE_EXPIRES_AT_TWO_TEN_AND_DISCARDS_LATE_OTHER_SCREEN",
+      "requirement": "C1 isolated Maker runner supported host evidence: actual sdk probe expires at two ten and discards late other screen",
+      "test": {
+        "file": "tools/msw/tests/resilience/maker_fault_fixture_regression.py",
+        "method": "MakerFaultFixtureTests.test_actual_sdk_probe_expires_at_two_ten_and_discards_late_other_screen"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Authored Maker fixture, current PersistenceRecoveryStepLogic, ResiliencePolicyLogic, UIRequestWait SDK, ClientProbe and native UserLeave handler source.",
+        "ports": "Environment state, verified operational flag cache, clock/wait/timer, UI route owner and diagnostic sink are explicit host ports. DataStorage and KickUser are poisoned.",
+        "notClaimed": [
+          "Maker execution or timing",
+          "whole account/RPC/native Coordinator integration",
+          "live credit billing",
+          "all client screen owners",
+          "production transaction recovery from a fixture UserLeave event"
+        ]
+      }
+    },
+    {
+      "id": "C1_MAKER_CLIENT_PROBE_REQUIRES_SERVER_PERMISSION_AND_PUBLISHED_ALWAYS_DENIES",
+      "requirement": "C1 isolated Maker runner supported host evidence: client probe requires server permission and published always denies",
+      "test": {
+        "file": "tools/msw/tests/resilience/maker_fault_fixture_regression.py",
+        "method": "MakerFaultFixtureTests.test_client_probe_requires_server_permission_and_published_always_denies"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Authored Maker fixture, current PersistenceRecoveryStepLogic, ResiliencePolicyLogic, UIRequestWait SDK, ClientProbe and native UserLeave handler source.",
+        "ports": "Environment state, verified operational flag cache, clock/wait/timer, UI route owner and diagnostic sink are explicit host ports. DataStorage and KickUser are poisoned.",
+        "notClaimed": [
+          "Maker execution or timing",
+          "whole account/RPC/native Coordinator integration",
+          "live credit billing",
+          "all client screen owners",
+          "production transaction recovery from a fixture UserLeave event"
+        ]
+      }
+    },
+    {
+      "id": "C1_MAKER_FIXTURE_AND_PROBE_NEVER_ACQUIRE_STORAGE_OR_MUTATE_BUSINESS_ENTRYPOINTS",
+      "requirement": "C1 isolated Maker runner supported host evidence: fixture and probe never acquire storage or mutate business entrypoints",
+      "test": {
+        "file": "tools/msw/tests/resilience/maker_fault_fixture_regression.py",
+        "method": "MakerFaultFixtureTests.test_fixture_and_probe_never_acquire_storage_or_mutate_business_entrypoints"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Authored Maker fixture, current PersistenceRecoveryStepLogic, ResiliencePolicyLogic, UIRequestWait SDK, ClientProbe and native UserLeave handler source.",
+        "ports": "Environment state, verified operational flag cache, clock/wait/timer, UI route owner and diagnostic sink are explicit host ports. DataStorage and KickUser are poisoned.",
+        "notClaimed": [
+          "Maker execution or timing",
+          "whole account/RPC/native Coordinator integration",
+          "live credit billing",
+          "all client screen owners",
+          "production transaction recovery from a fixture UserLeave event"
+        ]
+      }
+    },
+    {
+      "id": "C1_MAKER_CLIENT_PROBE_OFF_ENDPLAY_AND_TIMER_FAILURE_RELEASE_ONLY_ITS_OWNER",
+      "requirement": "C1 isolated Maker runner supported host evidence: client probe off endplay and timer failure release only its owner",
+      "test": {
+        "file": "tools/msw/tests/resilience/maker_fault_fixture_regression.py",
+        "method": "MakerFaultFixtureTests.test_client_probe_off_endplay_and_timer_failure_release_only_its_owner"
+      },
+      "coverage": {
+        "handlers": [],
+        "phases": []
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Authored Maker fixture, current PersistenceRecoveryStepLogic, ResiliencePolicyLogic, UIRequestWait SDK, ClientProbe and native UserLeave handler source.",
+        "ports": "Environment state, verified operational flag cache, clock/wait/timer, UI route owner and diagnostic sink are explicit host ports. DataStorage and KickUser are poisoned.",
+        "notClaimed": [
+          "Maker execution or timing",
+          "whole account/RPC/native Coordinator integration",
+          "live credit billing",
+          "all client screen owners",
+          "production transaction recovery from a fixture UserLeave event"
+        ]
+      }
+    },
+    {
+      "id": "P7_MARKET_ACTIVE_SAME_BADGE_HOST",
+      "requirement": "Same 40 badge requests in virtual twenty minutes: authored a23 QueryMailbox versus candidate cached badge/periodic V1 paths; trace native-port calls, UTF-8 value bytes and 4000-byte modeled credits",
+      "test": {
+        "file": "tools/msw/tests/economy/market_periodic_regression.py",
+        "method": "MarketPeriodicRegression.test_credit_active_twenty_minutes_compares_same_badge_workload"
+      },
+      "scope": "HOST_V1_RAM_NATIVE_PORT_VIRTUAL_WINDOW"
+    },
+    {
+      "id": "P7_MARKET_DUE_SINGLE_RIGHT_HOST",
+      "requirement": "Same due auction input: quiet/active/zero-user outcomes and exactly one pending award/refund with unchanged amounts; compare CAS new-value bytes and 4000-byte cost",
+      "test": {
+        "file": "tools/msw/tests/economy/market_periodic_regression.py",
+        "method": "MarketPeriodicRegression.test_credit_due_auction_cost_preserves_single_unclaimed_right"
+      },
+      "scope": "HOST_V1_RAM_NATIVE_PORT_VIRTUAL_WINDOW"
+    },
+    {
+      "id": "P7_MARKET_QUIET_ADDED_IO_HOST",
+      "requirement": "No badge requests: enabled candidate periodic worker adds fourteen reads per active instance in the fixed virtual window; positive normal delta must remain visible",
+      "test": {
+        "file": "tools/msw/tests/economy/market_periodic_regression.py",
+        "method": "MarketPeriodicRegression.test_credit_quiet_twenty_minutes_adds_periodic_reads"
+      },
+      "scope": "HOST_V1_RAM_NATIVE_PORT_VIRTUAL_WINDOW"
+    },
+    {
+      "id": "P7_MARKET_ZERO_USERS_HOST",
+      "requirement": "Zero connected users: all fourteen candidate timer callbacks skip storage, matching a23 zero activity at both payload tiers",
+      "test": {
+        "file": "tools/msw/tests/economy/market_periodic_regression.py",
+        "method": "MarketPeriodicRegression.test_credit_zero_users_twenty_minutes_skips_all_storage"
+      },
+      "scope": "HOST_V1_RAM_NATIVE_PORT_VIRTUAL_WINDOW"
     }
   ],
   "currentReleasePolicy": {
