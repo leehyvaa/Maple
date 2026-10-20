@@ -49,6 +49,13 @@ class MarketTransactionInvariantsRegression(unittest.TestCase):
                 who.components=components
                 who.GetComponent=function(self,key)return self.components[key]end
                 local db=who:GetComponent('script.PlayerDBManagerComponent')
+                db.Entity=who;db._T=db._T or {}
+                local nativeCoordinator=who:GetComponent('script.PlayerSaveCoordinatorComponent')
+                nativeCoordinator._T=nativeCoordinator._T or {}
+                nativeCoordinator.QueueBusinessContinuation=nativeCoordinator.QueueBusinessContinuation or function()end
+                nativeCoordinator.ScheduleWriteRecovery=nativeCoordinator.ScheduleWriteRecovery or function()end
+                local wallet=who:GetComponent('script.PlayerResourceComponent')
+                wallet.Entity=who;wallet._T=wallet._T or {}
                 db.owner=who;db.saves=0;db.maxResourceBytes=0;db.failReason=''
                 function db:SaveDomainsAtomicAndWait(keys,reason)
                     if reason==self.failReason then self.failReason='';return false end

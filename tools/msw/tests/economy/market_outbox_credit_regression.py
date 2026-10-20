@@ -124,10 +124,12 @@ class MarketOutboxCreditRegression(unittest.TestCase):
                 marketReleaseOutbox={schemaVersion=1},
             }))
             manager = {
+                _T={},
                 LoadComplete=true, LoadSucceeded=true, RequestReady=true,
                 MarkDomainsDirty=function() end,
             }
-            coordinator = {WriteInProgress=false, OperationInProgress=false, Closing=false}
+            coordinator = {_T={},WriteInProgress=false, OperationInProgress=false, Closing=false,
+                QueueBusinessContinuation=function()end,ScheduleWriteRecovery=function()end}
             localSaveOk, localSaveCalls = true, 0
             function manager:SaveDomainsAtomicAndWait(keys, reason)
                 localSaveCalls = localSaveCalls + 1

@@ -108,6 +108,7 @@ script PersistenceRecoverySupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void DiscoverSavedBusinessContinuations(table context)
 		-- A fresh login resumes existing confirmed financial receipts without querying storage on normal accounts.
+		self:DiscoverSavedMarketContinuations(context)
 		if context.memory.savedBusinessDiscovered or context.operationBusy() or context.writeBusy() then return end
 		local state=_PersistenceHooksLogic:SaveCoordinatorState(context.owner)
 		if not state.requestReady or not context.canWrite({"Resources"}) then return end
@@ -126,6 +127,46 @@ script PersistenceRecoverySupportLogic extends Logic
 					return
 				end
 			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DiscoverSavedMarketContinuations(table context)
+		-- Inspect each clean, available hydrated aggregate once; dirty or protected values cannot authorize shared effects.
+		if context.operationBusy() or context.writeBusy() or context.closing() then return end
+		if not _PersistenceHooksLogic:SaveCoordinatorState(context.owner).requestReady then return end
+		context.memory.marketContinuationDiscovery = context.memory.marketContinuationDiscovery or {}
+		local discovered = context.memory.marketContinuationDiscovery
+		for key, componentType in pairs({ Resources="script.PlayerResourceComponent",
+			Characters="script.CharacterDataComponent", PendingJobs="script.PendingJobComponent" }) do
+			if discovered[key] or not context.canWrite({key}) or context.generations[key] == nil
+				or context.generations[key] ~= context.savedGenerations[key] then continue end
+			local component = context.owner:GetComponent(componentType)
+			local data = component ~= nil and component:GetData() or nil
+			if type(data) ~= "table" then continue end
+			discovered[key] = true
+			local reasons = {}
+			if key == "Resources" then
+				for _, entry in pairs(data.financialOps or {}) do
+					if type(entry) == "table" and entry.kind == "MARKET_BID"
+						and (entry.status == "DEBITED" or entry.marketAckPending == true) then reasons.MARKET_BID_DEBIT = true end
+				end
+				for id, receipt in pairs(data.appliedOps or {}) do
+					if type(id) == "string" and string.sub(id,1,7) == "refund:" and type(receipt) == "table"
+						and receipt.marketAckPending == true then reasons.MARKET_ENTITLEMENTS = true end
+				end
+			elseif key == "Characters" then
+				for id, receipt in pairs(data.marketAcquisitionReceipts or {}) do
+					if id ~= "schemaVersion" and type(receipt) == "table" then
+						reasons.MARKET_ENTITLEMENTS = true
+					end
+				end
+			else
+				for id, entry in pairs(data.marketReleaseOutbox or {}) do
+					if id ~= "schemaVersion" and type(entry) == "table" then reasons.MARKET_RELEASE = true end
+				end
+			end
+			for reason, _ in pairs(reasons) do self:QueueBusinessContinuation(context, { confirmed={ok=true}, reason=reason }) end
 		end
 	end
 

@@ -506,6 +506,7 @@ script TransferMarketApplicationLogic extends Logic
 		end
 		local activated = self:ReleaseCharacter_ActivateListing(listingId)
 		if not activated.ok then
+			self:DeferConfirmedMarketWork(owner, "MARKET_RELEASE", committed)
 			return self:Result(false, activated.code, nil)
 		end
 		local pending = owner:GetComponent("script.PendingJobComponent")
@@ -518,10 +519,12 @@ script TransferMarketApplicationLogic extends Logic
 				local ackCommitted = _PersistenceUnitOfWorkLogic:Commit(ackUnitOfWork,
 					{ reason = "MARKET_RELEASE_OUTBOX_ACK", forceSave = false })
 				if not ackCommitted.ok then
+					self:DeferConfirmedMarketWork(owner, "MARKET_RELEASE", committed)
 					log_warning("DE-MARKET OUTBOX_ACK_DEFERRED listing=" .. listingId)
 				end
 			end
 		else
+			self:DeferConfirmedMarketWork(owner, "MARKET_RELEASE", committed)
 			log_warning("DE-MARKET OUTBOX_ACK_DEFERRED listing=" .. listingId)
 		end
 		log("DE-MARKET RELEASED listing=" .. listingId .. " payout=" .. tostring(reserved.listing.releasePayout))
@@ -700,6 +703,7 @@ script TransferMarketApplicationLogic extends Logic
 			{ reason = "MARKET_ENTITLEMENTS", forceSave = false })
 		if not committed.ok then return { ok = false, code = committed.code, mutated = false, claimedIds = {} } end
 		local ack = self:AcknowledgeEntitlements(owner, ids)
+		if not ack.ok then self:DeferConfirmedMarketWork(owner, "MARKET_ENTITLEMENTS", committed) end
 		log("DE-MARKET ENTITLEMENTS_COMMITTED ack=" .. tostring(ack.ok))
 		-- Newly imported members get the new-member reveal on their owner's client once the import is durable.
 		local arrivals = {}
@@ -830,7 +834,10 @@ script TransferMarketApplicationLogic extends Logic
 			{ reason = "MARKET_BID_DEBIT", forceSave = false })
 		if not saved.ok then return self:Result(false, "MARKET_BID_SAVE_FAILED", nil) end
 		recovered = self:ReconcileBids(owner)
-		if not recovered.ok then return self:Result(false, recovered.code, nil) end
+		if not recovered.ok then
+			self:DeferConfirmedMarketWork(owner, "MARKET_BID_DEBIT", saved)
+			return self:Result(false, recovered.code, nil)
+		end
 		existing = resources:GetData().financialOps[key]
 		if existing == nil or existing.status ~= "COMMITTED" then
 			return self:Result(false, existing ~= nil and existing.resultCode or "MARKET_BID_PENDING", nil)
@@ -934,6 +941,19 @@ script TransferMarketApplicationLogic extends Logic
 		local projected = { mailbox = result.mailbox,
 			entitlements = _TransferMarketLogic:BuildEntitlements(result.state, owner.PlayerComponent.ProfileCode) }
 		return self:MailboxResult(true, "OK", self:WithAcquisitionMails(owner, projected))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DeferConfirmedMarketWork(Entity owner, string reason, table confirmation)
+		-- Only an acknowledged account commit may register existing work; no new transaction or storage read is created.
+		if type(confirmation) ~= "table" or confirmation.ok ~= true or not isvalid(owner) then return end
+		local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if coordinator == nil or coordinator.Closing then return end
+		local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
+		local request = bridge ~= nil and bridge._T or {}
+		coordinator:QueueBusinessContinuation({ confirmed = confirmation, reason = reason,
+			requestId = request.authorizedRequestId or "", requestOperation = request.activeOperation or "" })
+		coordinator:ScheduleWriteRecovery()
 	end
 
 	@ExecSpace("ServerOnly")

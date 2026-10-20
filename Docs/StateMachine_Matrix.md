@@ -572,7 +572,7 @@ Recovered resources use the shared validation and normalization boundary during 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
 | No bid intent | Valid PlaceBid | Owner, amount, fingerprint, balance, no pending bid, valid encodable BID state | Atomically save escrow debit and MARKET_BID intent plus marketVersion/listingVersion in Resources | DEBITED |
-| DEBITED | BID response is uncertain | No durable decision confirmed | Keep original intent; retry on login/market/mail query; do not refund | DEBITED |
+| DEBITED | BID response is uncertain | Account debit confirmed; no durable shared decision confirmed | Keep original intent; queue the existing background continuation and rediscover clean saved work on login; do not refund | DEBITED |
 | DEBITED | Persisted accepted BID decision | Same server operationId and fingerprint | Save local terminal record once | COMMITTED, marketAckPending=true |
 | DEBITED | Persisted rejected BID decision | Same server operationId and fingerprint | Refund original debit once and save terminal record | COMPENSATED, marketAckPending=true |
 | No bid intent | Storage preflight fails | Candidate schema/encoding invalid | Return failure without a debit or intent; large valid states use fragmented storage | No bid intent |
@@ -585,8 +585,10 @@ Recovered resources use the shared validation and normalization boundary during 
 | Refund PENDING | Market/mailbox read | No saved payout receipt | Project claimable refund mail without crediting gold | PENDING |
 | Refund PENDING | Claim / Claim all | Owner right exists and byte-bounded amount-bound local save succeeds | Credit one batch and save receipts, then shared ACK; only confirmed ACK allows the next batch | Claimed or ACK pending |
 | Refund claim in progress | Later batch save/ACK fails | Earlier batches are durable | Keep completed grants, stop further batches, return remaining mails and recovery code | Partial claim, retry safe |
-| Refund received | Global refund ACK unavailable | Local amount-bound receipt saved | Preserve receipt through history eviction; do not credit again | marketAckPending=true |
+| Refund received | Global refund ACK unavailable | Local amount-bound receipt saved | Preserve receipt through history eviction; queue the existing background ACK continuation; do not credit again | marketAckPending=true |
 | Refund ACK pending | Global ACK succeeds or was already applied | Same entitlement | Save local receipt pin release | marketAckPending=false |
+| Clean hydrated market work | Coordinator recovery discovery after login | Ready account, available domain, current generation equals saved generation | Discover existing MARKET_BID / refund ACK marker / acquisition receipt / release outbox in RAM only; no native scan or new grant | Existing background continuation |
+| Dirty or isolated market domain | Recovery discovery | Saved authority not established | Preserve raw state and skip that domain; already registered work remains protected when its switch is OFF | Unchanged |
 | Entitlement synchronization | Refund/import/local save fails | `SyncEntitlements.ok=false` | Return the failure from market/mailbox reads and stop a new bid before preparing/debiting it | Rights and receipts retained for recovery |
 
 이적시장 UI는 방문별 요청 ID와 준비 상태로 입찰을 제한한다. 조회·입찰 응답 대기 중에는 선택·다시 그리기로 버튼이 다시 활성화되지 않는다. 요청 시간이 `UI_REQUEST_TIMEOUT_SECONDS`를 넘으면 입찰을 재전송하지 않고 현재 방문에서 최대 두 번 조회하며, 계속 실패하면 새로고침으로 다시 시도한다. 현재 요청의 유효한 시장·잔액 응답을 적용한 뒤에만 입찰을 다시 허용한다. 이전 방문·중복·늦은 응답과 잘못된 성공 본문은 기존 명단·잔액을 덮어쓰지 않는다. 서버 페이지는 전체/내 최고 입찰 필터별로 조회하며 탭 전환 시 새 요청 ID로 1페이지를 요청한다. 입찰 성공 뒤 현재 페이지를 다시 조회하고, 만료로 페이지 수가 줄면 서버가 마지막 유효 페이지로 보정한다. 마감 정산은 유료 경매부터 모든 만료 건을 한 REFRESH에서 처리한다.
