@@ -20,6 +20,9 @@ class ClientWaitTests(unittest.TestCase):
         cls.h.load_class('ResilienceClientMetricBridgeLogic')
         cls.h.load_class('UIScreenCoordinatorLogic', {'InstallResilienceWaitPorts'})
         cls.h.load_class('ServerApplicationCompositionLogic', {'InstallResilienceClientMetricPorts'})
+        cls.h.load_class('GameRequestBridgeSupportLogic', {'ApplyResult'})
+        cls.h.load_class('AccountAvailabilityPresentationLogic')
+        cls.h.load_class('UIScreenCoordinatorLogic', {'InstallClientAvailabilityPorts'})
         cls.h.load_class('LiveOpsEventBoardUILogic', {'TrackBoardRead', 'Refresh'})
         cls.h.load_class('ShopUILogic', {'TrackShopRead', 'TrackShopOrder', 'AcceptShopWriteConfirmation', 'QueryPurchaseRecovery', 'Refresh'})
         cls.h.load_class('IllustratedLoadingLogic', {'OnUpdate', 'CancelSafely', 'ReleaseWaitVisual'})
@@ -472,6 +475,27 @@ class ClientWaitTests(unittest.TestCase):
           waiters:Track(owner,'GetShop','broken',{expired=function()expired=expired+1 end})
           waiters:OnUpdate(60);assert(expired==2 and owner.nonblocking)
           waiters:OnEndPlay();assert(waiters.PolicyPort==nil and waiters.ReportPort==nil)
+        ''')
+
+    def test_actual_result_transport_uses_composed_availability_and_notice_capabilities(self):
+        self.check('''
+          local bridge={_T={},ResultSequence=0,CachedDomainStamp='',InvalidateLoadSnapshot=function()end}
+          local events=0;_UIPresentationBridgeSupportLogic={Publish=function()events=events+1 end}
+          _AccountAvailabilityPresentationLogic:OnEndPlay()
+          _UIScreenCoordinatorLogic:InstallClientAvailabilityPorts()
+          local raw='{"availability":{"domains":{"Resources":{"readable":false,"writable":false}}}}'
+          _GameRequestBridgeSupportLogic:ApplyResult(bridge,'GetDispatchData',true,'OK','',raw,3,'read')
+          assert(not _AccountAvailabilityPresentationLogic:IsReadable('Resources') and events==1)
+          _GameRequestBridgeSupportLogic:ApplyResult(bridge,'ManualCommand',false,'PERSISTENCE_DOMAIN_UNAVAILABLE','','',0,'command')
+          assert(toasts==1 and events==2 and not _AccountAvailabilityPresentationLogic:IsReadable('Resources'))
+        ''')
+
+    def test_legacy_overlay_retry_callback_cannot_restart_server_recovery(self):
+        self.check('''
+          _UserService=setmetatable({},{__index=function()error('NO_MANUAL_RECOVERY_RPC')end})
+          overlay.PendingRecoveryId='incident';overlay.RetryChecking=false
+          overlay:RetryPersistence()
+          assert(not overlay.RetryChecking and next(overlay.Claims)==nil and not overlay.Blocker.Enable)
         ''')
 
     def test_protected_profile_never_blocks_or_offers_retry_and_keeps_other_owner(self):

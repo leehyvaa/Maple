@@ -2,6 +2,13 @@
 script GameRequestBridgeSupportLogic extends Logic
 
 	property table OperationsPolicy = nil
+	property table ClientAvailabilityPort = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterClientAvailabilityPort(table port)
+		-- The UI composition root owns unavailable-domain presentation; transport handles only its callback.
+		self.ClientAvailabilityPort = port
+	end
 
 	method table GetOperationsPolicy()
 		-- Cache validated public operational values without storage calls.
@@ -261,7 +268,8 @@ script GameRequestBridgeSupportLogic extends Logic
 		-- Commits one RPC result locally and preserves its exact request identity for screen ownership checks.
 		local bridge = bridgeIn
 		if not ok and code == "PERSISTENCE_DOMAIN_UNAVAILABLE" then
-			_ToastPresenterLogic:ShowLocalized("ui.support.domain_unavailable", nil, "WARNING", "persistence-domain-unavailable")
+			local port = self.ClientAvailabilityPort
+			if port ~= nil and port.unavailable ~= nil then port.unavailable() end
 		end
 		if ok and payloadJson ~= nil and payloadJson ~= "" and operation ~= "GetDispatchData" then
 			payloadJson = _GameRequestBridgeSupportLogic:MergeSnapshotStaticContent(bridge, payloadJson)
@@ -296,7 +304,10 @@ script GameRequestBridgeSupportLogic extends Logic
 		bridge.LastResultCode = code
 		bridge.LastResultOk = ok
 		bridge.ResultSequence += 1
-		if ok and (operation ~= "Load" or acceptedLoad) then _AccountAvailabilityPresentationLogic:ObserveResult(operation, payloadJson or "") end
+		if ok and (operation ~= "Load" or acceptedLoad) then
+			local port = self.ClientAvailabilityPort
+			if port ~= nil and port.observe ~= nil then port.observe(operation, payloadJson or "") end
+		end
 			_UIPresentationBridgeSupportLogic:Publish("REQUEST_RESULT", operation, _HttpService:JSONEncode({
 			ok = ok, code = code, messageKey = messageKey or "", payloadJson = payloadJson or "",
 			currentVersion = currentVersion, clientActionId = clientActionId or "",

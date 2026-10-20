@@ -31,18 +31,8 @@ script AccountMaintenanceOverlayLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RetryPersistence()
-		-- Exactly one explicit request; a local watchdog restores the button if its reply is lost.
-		if self.PendingRecoveryId == "" or self.RetryChecking or self.RetryCooldown > 0 then return end
-		local player = _UserService.LocalPlayer
-		if not isvalid(player) then return end
-		---@type PlayerDBManagerComponent
-		local manager = player:GetComponent("script.PlayerDBManagerComponent")
-		if manager == nil then return end
-		self.RetryChecking, self.RetryWatchdog = true, 20
-		self:SetClaim("PERSISTENCE", self.PendingRecoveryId,
-			self:PersistenceMessage("ui.support.persistence_checking", self.PendingRecoveryId), 100)
-		pcall(function() _AudioCueLogic:Play("UI_CLICK_PRIMARY") end)
-		manager:RequestWriteRecovery(self.PendingRecoveryId)
+		-- Legacy bound callback only: automatic server recovery owns the budget; the hidden button cannot restart it.
+		return
 	end
 
 	@ExecSpace("Client")
