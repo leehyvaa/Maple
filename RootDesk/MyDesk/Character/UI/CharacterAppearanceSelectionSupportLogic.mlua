@@ -29,10 +29,8 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		-- Cancels every previous response, preload and settle callback, including those from a closed visit.
 		local context = contextIn
 		context.BumpAvatarApplySerial()
-		if context.GetAvatarSettleTimerId() > 0 then
-			_TimerService:ClearTimer(context.GetAvatarSettleTimerId())
-			context.SetAvatarSettleTimerId(0)
-		end
+		local timerId = context.GetAvatarSettleTimerId()
+		context.SetAvatarSettleTimerId(0)
 		context.SetAppearancePreviewActionId("")
 		self.PreviewReady = false
 		self.ReadyAppearance = nil
@@ -43,6 +41,7 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		self.PreviewRequest = nil
 		self.PreviewTimeout = 0
 		self.DeferredPreview = nil
+		if timerId > 0 then pcall(function() _TimerService:ClearTimer(timerId) end) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -670,7 +669,6 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		pending.sentId=pending.requestId
 		pending.retryReady=false
 		context.SetAppearancePurchaseInFlight(pending.phase=="BUY")
-		context.StatusText.Text=_PresentationCopyCatalogLogic:Text(pending.phase=="BUY" and "ui.character.083" or "ui.character.007")
 		local operation=pending.phase=="BUY" and "PurchaseShop" or "Customize"
 		pending.waitOwner=_CharacterAppearanceRequestRecoveryLogic:Track(operation,pending.requestId,{
 			current=function() return self.PendingApply==pending end,bridge=context.GetBridge,
@@ -682,7 +680,11 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 				if context.ScreenRoot.Enable then context.StatusText.Text=_PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable"); context.RenderActionLabels() end
 			end,
 			confirmed=function(ok) if self.PendingApply==pending then self:CompletePaidOperation(context,ok) end end})
-		context.RenderActionLabels()
+		-- Presentation cannot consume the preallocated paid phase before its one submission.
+		pcall(function()
+			context.StatusText.Text=_PresentationCopyCatalogLogic:Text(pending.phase=="BUY" and "ui.character.083" or "ui.character.007")
+			context.RenderActionLabels()
+		end)
 		if pending.fromPurchase and (pending.visitSerial~=self.VisitSerial or not context.ScreenRoot.Enable) then
 			_CharacterAppearanceRequestRecoveryLogic:Resolve(pending.waitOwner)
 			self.PendingApply=nil; context.SetAppearancePurchaseInFlight(false); return
@@ -867,9 +869,17 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 	method void OnEndPlay()
 		-- Releases preview timers and transaction state only when the client world session ends.
 		local context = self:GetContext("default")
-		if context ~= nil then self:InvalidatePreview(context); self:CloseAppearanceConfirm(context) end
+		local pending = self.PendingApply
+		if pending ~= nil then _CharacterAppearanceRequestRecoveryLogic:Close(pending.waitOwner) end
+		_CharacterAppearanceRequestRecoveryLogic:Close(self._T.previewWaitOwner)
+		self._T.previewWaitOwner = nil
 		self.PendingApply = nil
 		self.InstalledContexts = nil
+		if context ~= nil then
+			self:InvalidatePreview(context)
+			context.SetAppearancePurchaseInFlight(false)
+			pcall(function() self:CloseAppearanceConfirm(context) end)
+		end
 	end
 
 end

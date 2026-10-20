@@ -1021,10 +1021,11 @@ script CharacterDetailUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Disconnects every UI event handler when the world session ends.
-		if self.AvatarSettleTimerId > 0 then
-			_TimerService:ClearTimer(self.AvatarSettleTimerId)
-			self.AvatarSettleTimerId = 0
-		end
+		self:InvalidateMetaVisit()
+		self.AvatarApplySerial += 1
+		local timerId = self.AvatarSettleTimerId
+		self.AvatarSettleTimerId = 0
+		if timerId > 0 then pcall(function() _TimerService:ClearTimer(timerId) end) end
 		if self.Handlers == nil then
 			return
 		end
@@ -1074,6 +1075,7 @@ script CharacterDetailUILogic extends Logic
 	@EventSender("LocalPlayer")
 	handler OnCharacterDetailMetaResult(UIPresentationEvent event)
 		-- Handles the on character detail meta result event for the owning runtime object.
+		local snapshotRequestId = self.SnapshotRequestId
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
 			event.Action,
 			event.PayloadJson,
@@ -1116,7 +1118,27 @@ script CharacterDetailUILogic extends Logic
 			-- Other feature owners may trigger fresh roster reads; their mutation DTO does not own this visit.
 			return
 		end
-		self:ApplyCharacterMetaResult(event.Action, envelope)
+		if event.Action == "Snapshot" then
+			local previous = self.Snapshot
+			local applied = pcall(function() self:ApplyCharacterMetaResult(event.Action, envelope) end)
+			if not applied then
+				-- A consumed response cannot make the previous member actionable after projection failure.
+				self.Snapshot = previous
+				self._T.appearanceLoading = true
+				self.SnapshotRetryReady = true
+				local support = _CharacterAppearanceSelectionSupportLogic
+				local pending = support.PendingApply
+				if pending ~= nil and pending.operationApplied and pending.refreshRequestId == snapshotRequestId then
+					support.PendingApply = nil
+					self.AppearancePurchaseInFlight = false
+				end
+				pcall(function() self:RenderActionLabels() end)
+				log_warning("DE-CHAR APPEARANCE_SNAPSHOT_DISPLAY_FAILED")
+				return
+			end
+		else
+			self:ApplyCharacterMetaResult(event.Action, envelope)
+		end
 		if event.Action == "Snapshot" then
 			_CharacterAppearanceSelectionSupportLogic:ReceiveApplySnapshot(self:GetAppearanceContext(), envelope)
 		end

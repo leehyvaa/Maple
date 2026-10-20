@@ -181,6 +181,207 @@ class AppearanceRequestWaitTests(unittest.TestCase):
             assert(next(recovery.Pending)==nil)
         """)
 
+    def test_purchase_completion_render_failure_still_submits_only_the_preallocated_apply(self):
+        self.lua.execute("""
+            ready();support:PurchaseAppearanceToken(ctx);local pending=support.PendingApply
+            local buyId=pending.requestId;local applyId=pending.applyId;local frozen=pending.selectionCode
+            ctx.RenderActionLabels=function()error('injected appearance label renderer')end
+            local ok=pcall(function()support:ReceivePurchaseResult(ctx,{ok=true,clientActionId=buyId,
+                payloadJson=_HttpService:JSONEncode({shop={wallet={appearance_token=1}}})})end)
+            assert(ok,'presentation failure interrupted the confirmed purchase continuation')
+            assert(#purchases==1 and #requests==1 and requests[1].action==applyId and requests[1].code==frozen)
+            assert(support.PendingApply==pending and pending.requestId==applyId and pending.sentId==applyId)
+            support:SendPendingApply(ctx);assert(#requests==1 and #purchases==1)
+            enabled=false;step(2);assert(pending.waitOwner.nonblocking and not state.purchase)
+            step(8);assert(_UIRequestWaitLogic.Retired[applyId].hard and #proofs==0)
+        """)
+
+    def test_actual_appearance_endplay_clears_owned_intent_before_native_timer_failure(self):
+        self.lua.execute("""
+            ready();support:PurchaseAppearanceToken(ctx);local pending=support.PendingApply
+            local owner=pending.waitOwner;state.timer=99
+            _TimerService.ClearTimer=function()error('injected native clear')end
+            assert(pcall(function()support:OnEndPlay()end),'native cleanup prevented owner teardown')
+            assert(support.PendingApply==nil and support.InstalledContexts==nil and state.timer==0)
+            assert(owner.active==false and recovery.Pending[owner.id]==nil)
+            assert(not ctx.AppearanceConfirmPopup.Enable and not state.purchase)
+            recovery:OnWriteConfirmed({RequestId=owner.id,RequestOperation='RequestPurchaseShopProduct',StorageOperation='SHOP_PURCHASE'})
+            step(30);assert(#requests==0 and #purchases==1 and #proofs==0)
+        """)
+
+    def test_actual_paid_transports_throw_off_without_extending_two_ten_deadlines_or_replaying(self):
+        for phase in ('BUY', 'APPLY'):
+            with self.subTest(phase=phase):
+                self.setUp()
+                self.lua.globals().faultPhase=phase
+                self.lua.execute("""
+                    ready();enabled=false;nativeCalls=0
+                    _DataStorageService=setmetatable({},{__index=function()nativeCalls=nativeCalls+1;error('native IO forbidden')end})
+                    local name=faultPhase=='BUY' and 'RequestPurchaseShopProduct' or 'RequestCharacterMetaCustomizeParts'
+                    local bridge=faultPhase=='BUY' and _GameRequestBridgeSeasonLogic or _GameRequestBridgeCharacterLogic
+                    local original=bridge[name]
+                    bridge[name]=function(...)original(...);error('injected transport after dispatch')end
+                    local ok=pcall(function()
+                        if faultPhase=='BUY' then support:PurchaseAppearanceToken(ctx)else support:SaveAppearance(ctx)end
+                    end)
+                    assert(not ok);local pending=support.PendingApply;local id=pending.requestId
+                    local frozen=pending.selectionCode;local owner=pending.waitOwner
+                    ctx.AppearanceConfirmPopup.Enable=true
+                    step(1.5);assert(ctx.AppearanceConfirmPopup.Enable and not owner.nonblocking)
+                    step(0.5);assert(not ctx.AppearanceConfirmPopup.Enable and owner.nonblocking and not state.purchase)
+                    step(7.5);assert(_UIRequestWaitLogic.Entries[id]~=nil)
+                    step(0.5);assert(_UIRequestWaitLogic.Entries[id]==nil and _UIRequestWaitLogic.Retired[id].hard)
+                    support:SendPendingApply(ctx);support:RequestAppearanceChange(ctx)
+                    assert(support.PendingApply==pending and pending.requestId==id and pending.selectionCode==frozen)
+                    assert(#requests+#purchases==1 and #proofs==0 and nativeCalls==0)
+                    enabled=true;step(1);step(2)
+                    assert(#proofs==1 and proofs[1].id==id and #requests+#purchases==1)
+                    support:OnEndPlay();recovery:OnEndPlay();step(30)
+                    assert(next(recovery.Pending)==nil and nativeCalls==0)
+                """)
+
+    def test_preview_page_and_snapshot_transport_exceptions_have_exact_off_deadlines(self):
+        for kind in ('PreviewAppearance', 'AppearancePage', 'Snapshot'):
+            with self.subTest(kind=kind):
+                self.setUp();self.load_page()
+                self.lua.globals().faultKind=kind
+                self.lua.execute("""
+                    enabled=false;nativeCalls=0;calls=0
+                    _DataStorageService=setmetatable({},{__index=function()nativeCalls=nativeCalls+1;error('native IO forbidden')end})
+                    local name=faultKind=='PreviewAppearance' and 'RequestCharacterAppearancePartsPreview'
+                        or (faultKind=='AppearancePage' and 'RequestCharacterAppearancePage' or 'RequestCharacterMetaSnapshot')
+                    local original=_GameRequestBridgeCharacterLogic[name]
+                    _GameRequestBridgeCharacterLogic[name]=function(...)calls=calls+1;original(...);error('injected read transport')end
+                    assert(not pcall(function()
+                        if faultKind=='PreviewAppearance' then support:RequestAppearancePreview(ctx)
+                        elseif faultKind=='AppearancePage' then layout:RequestPage()
+                        else view:RequestAppearanceSnapshot()end
+                    end))
+                    local owner=faultKind=='PreviewAppearance' and support._T.previewWaitOwner
+                        or (faultKind=='AppearancePage' and layout._T.pageOwner or view._T.appearanceSnapshot)
+                    local id=owner.id;step(1.5);assert(not owner.nonblocking)
+                    step(0.5);assert(owner.nonblocking)
+                    step(7.5);assert(_UIRequestWaitLogic.Entries[id]~=nil)
+                    step(0.5);assert(_UIRequestWaitLogic.Retired[id].hard)
+                    if faultKind=='PreviewAppearance' then assert(state.action=='' and support.PreviewRequest==nil and not support.PreviewReady)
+                    elseif faultKind=='AppearancePage' then assert(layout.PageRequestId=='')
+                    else assert(view.SnapshotRequestId=='' and view.SnapshotRetryReady and view._T.appearanceLoading)end
+                    assert(calls==1 and #proofs==0 and #requests==0 and #purchases==0 and nativeCalls==0)
+                    view:ResetSession();ctx.ScreenRoot.Enable=false;_UIScreenStateLogic.CurrentScreen='HOME'
+                    recovery:OnUpdate(0);enabled=true;step(30)
+                    assert(next(recovery.Pending)==nil and calls==1 and nativeCalls==0)
+                """)
+
+    def test_preview_page_and_apply_decoder_exceptions_preserve_owner_until_mandatory_expiry(self):
+        for kind in ('PreviewAppearance', 'AppearancePage', 'Customize', 'PurchaseShop'):
+            with self.subTest(kind=kind):
+                self.setUp();self.load_page()
+                self.lua.globals().faultKind=kind
+                self.lua.execute("""
+                    enabled=false
+                    if faultKind=='PreviewAppearance' then support:RequestAppearancePreview(ctx)
+                    elseif faultKind=='AppearancePage' then layout:RequestPage()
+                    else ready();if faultKind=='Customize' then support:SaveAppearance(ctx)else support:PurchaseAppearanceToken(ctx)end end
+                    local pending=support.PendingApply
+                    local owner=pending~=nil and pending.waitOwner or (faultKind=='AppearancePage' and layout._T.pageOwner or support._T.previewWaitOwner)
+                    local id=owner.id;local decoder=_UIPresentationEventBusLogic.DecodeObject
+                    _UIPresentationEventBusLogic.DecodeObject=function()error('injected owned payload decoder')end
+                    local ok=pcall(function()
+                        if faultKind=='PreviewAppearance' then reply(id,true,{hairRuid='NEW'})
+                        elseif faultKind=='AppearancePage' then pageReply(id)
+                        elseif faultKind=='Customize' then support:ReceiveApplyResult(ctx,{ok=true,payloadJson='synthetic'})
+                        else support:ReceivePurchaseResult(ctx,{ok=true,clientActionId=id,payloadJson='synthetic'})end
+                    end)
+                    assert(not ok and recovery.Pending[id]==owner)
+                    step(2);assert(owner.nonblocking and not ctx.AppearanceConfirmPopup.Enable and not state.purchase)
+                    step(8);assert(_UIRequestWaitLogic.Retired[id].hard and #proofs==0)
+                    if pending~=nil then assert(support.PendingApply==pending and pending.requestId==id and #requests+#purchases==1)
+                    else assert(#requests+#purchases==0)end
+                    _UIPresentationEventBusLogic.DecodeObject=decoder
+                    view:ResetSession();ctx.ScreenRoot.Enable=false;_UIScreenStateLogic.CurrentScreen='HOME'
+                    if faultKind=='PreviewAppearance' then reply(id,true,{hairRuid='STALE'})
+                    elseif faultKind=='AppearancePage' then pageReply(id)end
+                    assert((state.cards or 0)==0 and ctx.ScreenRoot.Enable==false)
+                """)
+
+    def test_owned_snapshot_decoder_failure_cannot_unlock_the_previous_character_projection(self):
+        self.load_detail_reply_handler()
+        self.lua.execute('view.ApplyCharacterMetaResult=nil')
+        self.h.load_class('CharacterDetailUILogic',{'ApplyCharacterMetaResult'})
+        self.lua.execute("""
+            enabled=false;view.Snapshot={characterDataVersion=0,characters={character}}
+            view:RequestAppearanceSnapshot();local id=snapshots[1];local previous=view.Snapshot
+            local decoder=_UIPresentationEventBusLogic.DecodeObject;local decodes=0
+            _UIPresentationEventBusLogic.DecodeObject=function(...)
+                decodes=decodes+1
+                if decodes==2 then error('injected projection decoder after ownership acceptance')end
+                return decoder(...)
+            end
+            assert(pcall(function()metaReply('Snapshot',id)end))
+            assert(decodes==2,'actual projection decoder was not executed')
+            assert(view.Snapshot==previous and view._T.appearanceLoading and view.SnapshotRetryReady,
+                'consumed failed projection unlocked the previous character')
+            assert(view.SnapshotRequestId=='' and not support:CanApply(ctx))
+            step(2);step(8);assert(#snapshots==1 and #requests+#purchases==0)
+        """)
+
+    def test_preset_dispatch_and_consumer_exceptions_keep_frozen_slot_without_replay(self):
+        self.load_detail_reply_handler();self.load_preset_methods()
+        self.h.load_class('MaintenanceAppearanceLayoutLogic',{'ClosePresetConfirm'})
+        self.lua.execute("""
+            enabled=false;ready();local controls={}
+            layout.Control=function(_,path)controls[path]=controls[path] or {Enable=true,TextGUIRendererComponent={}};return controls[path]end
+            layout.PresetPending={characterId='C001',slot=2,expectedRevision=7,selectionCode='frozen',wingCosmeticId='NONE',useCurrent=false}
+            presetCalls=0;_GameRequestBridgeCharacterLogic.RequestSaveAppearancePreset=function()presetCalls=presetCalls+1;error('injected preset RPC')end
+            assert(not pcall(function()layout:SendPresetSave()end))
+            local pending=layout.PresetPending;local id=pending.id;layout.PresetConfirmMode='SAVE'
+            step(1.5);assert(layout.PresetConfirmMode=='SAVE')
+            step(0.5);assert(layout.PresetConfirmMode=='' and pending.waitOwner.nonblocking)
+            step(7.5);assert(_UIRequestWaitLogic.Entries[id]~=nil)
+            step(0.5);assert(_UIRequestWaitLogic.Retired[id].hard and #proofs==0)
+            layout:SendPresetSave();assert(presetCalls==1 and pending.slot==2 and pending.expectedRevision==7)
+            local decoder=_UIPresentationEventBusLogic.DecodeObject
+            _UIPresentationEventBusLogic.DecodeObject=function()error('injected preset decoder')end
+            assert(not pcall(function()layout:ReceivePreset({ok=true,payloadJson='synthetic'})end))
+            assert(layout.PresetPending==pending)
+            _UIPresentationEventBusLogic.DecodeObject=decoder
+            view:ResetSession();_UIScreenStateLogic.CurrentScreen='HOME';ctx.ScreenRoot.Enable=false
+            layout:ReceivePreset({ok=true,payloadJson=_HttpService:JSONEncode({requestId=id})})
+            assert(layout.PresetPending==nil and layout.PresetRequestId=='' and #snapshots==0 and presetCalls==1)
+        """)
+
+    def test_confirmed_apply_snapshot_render_failure_ends_only_its_refresh_and_keeps_projection_unavailable(self):
+        self.load_detail_reply_handler()
+        self.lua.execute('view.ApplyCharacterMetaResult=nil')
+        self.h.load_class('CharacterDetailUILogic',{'ApplyCharacterMetaResult'})
+        self.lua.execute("""
+            ready();support:SaveAppearance(ctx);local pending=support.PendingApply
+            step(2);step(2);proof(true,true);step(2);local id=snapshots[1]
+            assert(pending.operationApplied and pending.refreshRequestId==id)
+            local previous={characterDataVersion=0,characters={character}};view.Snapshot=previous
+            view.RenameInput={};view.TargetCharacterId='C001';renderCalls=0
+            view.Render=function()renderCalls=renderCalls+1;error('injected actual roster renderer')end
+            assert(pcall(function()metaReply('Snapshot',id)end))
+            assert(renderCalls==1 and view.Snapshot==previous and view._T.appearanceLoading and view.SnapshotRetryReady)
+            assert(support.PendingApply==nil and not support:CanApply(ctx))
+            metaReply('Snapshot',id);step(30)
+            assert(renderCalls==1 and #snapshots==1 and #requests==1 and #purchases==0)
+        """)
+
+    def test_actual_detail_endplay_invalidates_snapshot_before_native_clear_exception(self):
+        self.load_detail_reply_handler()
+        self.h.load_class('CharacterDetailUILogic',{'OnEndPlay'})
+        self.lua.execute("""
+            view:RequestAppearanceSnapshot();local id=snapshots[1];local owner=view._T.appearanceSnapshot
+            view.AvatarSettleTimerId=98;view.Handlers=nil
+            _TimerService.ClearTimer=function()error('injected detail native clear')end
+            assert(pcall(function()view:OnEndPlay()end))
+            assert(view.AvatarSettleTimerId==0 and view.SnapshotRequestId=='' and owner.active==false)
+            assert(recovery.Pending[id]==nil and next(view._T.metaRequests)==nil)
+            metaReply('Snapshot',id);step(30)
+            assert((state.appliedResults or 0)==0 and #snapshots==1 and #requests+#purchases==0)
+        """)
+
 
 class CharacterMetaCompletionTests(unittest.TestCase):
     @classmethod
