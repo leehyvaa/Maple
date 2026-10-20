@@ -716,5 +716,218 @@ class ClientWaitTests(unittest.TestCase):
         ''')
 
 
+    def level_notice_fixture(self):
+        # Authored level callback, Notice completion and ACK owners; UI/transport are ports.
+        self.lua.execute('Vector2=function(x,y)return {x=x,y=y}end;Vector3=function(x,y,z)return {x=x,y=y,z=z}end;Color=function(r,g,b,a)return {r=r,g=g,b=b,a=a}end')
+        self.h.load_class('NoticePopupLogic', {'HandleConfirm', 'CompleteCurrent', 'FinishCurrentAndAdvance', 'AdvanceQueue', 'HideRoot', 'OnUpdate'})
+        self.h.load_class('PostSettlementGrowthQueueLogic', {'ShowLevelUp', 'OnEndPlay'})
+        load_authored_handler(self.h, 'PostSettlementGrowthQueueLogic', 'OnExpeditionLevelAcknowledged')
+        self.check('''
+          level=setmetatable({_T={},PendingAckRequest='',PendingAckLevel=0,PresentedLevel=0}, {__index=_PostSettlementGrowthQueueLogic})
+          level.BuildLevelRewards=function()return {}end
+          notice=setmetatable({_T={},SessionGeneration=1,TransitionTimerId=0,TransitionGapSeconds=.08,NoticeQueue={},
+            IsShowing=false,IsTransitioning=false,PopupRoot={Enable=false,CanvasGroupComponent={GroupAlpha=1}},
+            OkEntity={ButtonComponent={Enable=true}},CancelEntity={ButtonComponent={Enable=true}},
+            ClearRewardPreview=function()end}, {__index=_NoticePopupLogic})
+          notice.ShowNotice=function(_,value)notice.CurrentNotice=value;notice.IsShowing=true;notice.PopupRoot.Enable=true;return true end
+          _NoticePopupLogic=notice
+          _UIMotionLogic={PlayTuned=function()if timerMode=='MOTION_THROW' then error('FADE')end end,
+            Cancel=function()if timerMode=='HIDE_THROW' then error('CANCEL_MOTION')end end}
+          callbacks={};timerMode='OK';clears=0
+          _TimerService={SetTimerOnce=function(_,callback)if timerMode=='THROW' then error('TIMER_REGISTRATION')end
+            table.insert(callbacks,callback);return #callbacks end,
+            ClearTimer=function()clears=clears+1;if timerMode=='CLEAR_THROW' then error('TIMER_CLEAR')end end}
+          local serial=0;ackWrites={};hudReads={};routes=0;overlays=0;nativeAttempts=0
+          _UtilLogic={NewGuid=function()serial=serial+1;return tostring(serial)end}
+          _HttpService={JSONDecode=function(_,value)return value end}
+          _UserService={LocalPlayer={GetComponent=function()return {}end}}
+          _GameRequestBridgeProfileLogic={RequestAcknowledgeExpeditionLevel=function(_,bridge,value,id)
+            table.insert(ackWrites,{level=value,id=id});if ackThrow then error('ACK_TRANSPORT')end end}
+          _GameRequestBridgeSessionLogic={RequestScreenData=function(_,bridge,scope,id)
+            assert(scope=='RESOURCE_HUD');table.insert(hudReads,id)end}
+          _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,payload)
+            if decodeThrow then error('ENVELOPE_DECODE')end;return payload end,DecodeObject=function(_,payload)return payload end}
+          _UIScreenStateLogic={Navigate=function()routes=routes+1 end}
+          _RewardAcquireOverlayLogic={Show=function()overlays=overlays+1 end}
+          _DataStorageService=setmetatable({},{__index=function()nativeAttempts=nativeAttempts+1;error('NO_CLIENT_DB')end})
+          ackThrow=false;decodeThrow=false;log_error=function()end
+        ''')
+
+    def test_level_notice_ack_off_has_no_blocker_and_late_teardown_keeps_original_identity(self):
+        self.level_notice_fixture()
+        self.check('''
+          enabled=false
+          level:ShowLevelUp({level=4,navigateAfter=true,returnAction='OPEN_PRODUCT_HOME'})
+          assert(notice.PopupRoot.Enable and #ackWrites==0)
+          notice:HandleConfirm();callbacks[1]()
+          local original=level.PendingAckRequest
+          assert(not notice.PopupRoot.Enable and not notice.IsTransitioning and #ackWrites==1)
+          assert(routes==1 and overlays==1 and original==ackWrites[1].id)
+          waiters:Advance(1.99);assert(waiters.Entries[original]~=nil)
+          waiters:Advance(.01);assert(waiters.Entries[original].owner.nonblocking)
+          waiters:Advance(8);assert(waiters.Entries[original]==nil and #hudReads==0 and #ackWrites==1)
+          assert(level.PendingAckRequest==original and not notice.PopupRoot.Enable)
+          level:OnExpeditionLevelAcknowledged({Topic='REQUEST_RESULT',Action='AcknowledgeExpeditionLevel',
+            PayloadJson={clientActionId='foreign',ok=true}})
+          assert(level.PendingAckRequest==original)
+          enabled=true
+          level:OnExpeditionLevelAcknowledged({Topic='REQUEST_RESULT',Action='AcknowledgeExpeditionLevel',
+            PayloadJson={clientActionId=original,ok=false}})
+          waiters:Advance(2);assert(#hudReads==1)
+          level:OnEndPlay();waiters:Advance(100)
+          level:OnExpeditionLevelAcknowledged({Topic='REQUEST_RESULT',Action='AcknowledgeExpeditionLevel',
+            PayloadJson={clientActionId=original,ok=true}})
+          assert(#ackWrites==1 and #hudReads==1 and level.PendingAckRequest=='')
+          assert(next(waiters.PendingReads)==nil and not notice.PopupRoot.Enable and nativeAttempts==0)
+        ''')
+
+    def test_level_notice_native_timer_exception_cannot_lock_confirm_or_repeat_ack(self):
+        self.level_notice_fixture()
+        self.check('''
+          for _,fault in ipairs({'THROW','CLEAR_THROW','MOTION_THROW','HIDE_THROW'})do
+            level:OnEndPlay();waiters:OnEndPlay();ackWrites={};callbacks={};timerMode=fault
+            notice.IsTransitioning=false;notice.TransitionTimerId=fault=='CLEAR_THROW' and 99 or 0
+            level:ShowLevelUp({level=4})
+            local ok=pcall(function()notice:HandleConfirm()end)
+            assert(ok,'notice confirmation must survive native '..fault)
+            for _,callback in ipairs(callbacks)do callback()end
+            notice:OnUpdate(2)
+            assert(not notice.PopupRoot.Enable and not notice.IsTransitioning and #ackWrites==1)
+            for _,callback in ipairs(callbacks)do callback()end
+            notice:HandleConfirm();assert(#ackWrites==1 and nativeAttempts==0)
+          end
+        ''')
+
+    def test_level_ack_transport_and_decoder_exceptions_leave_no_ui_lock_or_write_replay(self):
+        self.level_notice_fixture()
+        self.check('''
+          ackThrow=true;level:ShowLevelUp({level=4});notice:HandleConfirm();callbacks[1]()
+          local original=level.PendingAckRequest
+          assert(original~='' and #ackWrites==1 and not notice.PopupRoot.Enable and not notice.IsTransitioning)
+          decodeThrow=true
+          assert(not pcall(function()level:OnExpeditionLevelAcknowledged({Topic='REQUEST_RESULT',
+            Action='AcknowledgeExpeditionLevel',PayloadJson={clientActionId=original,ok=true}})end))
+          waiters:Advance(2);assert(waiters.Entries[original].owner.nonblocking)
+          waiters:Advance(8);assert(waiters.Entries[original]==nil and level.PendingAckRequest==original)
+          waiters:Advance(2);assert(#hudReads==1 and #ackWrites==1)
+          decodeThrow=false
+          level:OnExpeditionLevelAcknowledged({Topic='REQUEST_RESULT',Action='GetResourceHud',
+            PayloadJson={clientActionId=hudReads[1],ok=true,payloadJson={expedition={progression={acknowledgedLevel=4}}}}})
+          assert(level.PendingAckRequest=='' and #ackWrites==1 and not notice.PopupRoot.Enable and nativeAttempts==0)
+        ''')
+
+    def read_screen_fixture(self, kind):
+        self.h.load_class('ShopUILogic', {'GetBridge', 'ResetSession', 'OnEndPlay'})
+        self.h.load_class('LiveOpsEventBoardUILogic', {'GetBridge', 'ResetSession', 'OnEndPlay'})
+        load_authored_handler(self.h, 'ShopUILogic', 'OnShopRequestResult')
+        load_authored_handler(self.h, 'LiveOpsEventBoardUILogic', 'OnRequestResult')
+        self.lua.globals().screenKind=kind
+        self.check('''
+          local source=screenKind=='SHOP' and _ShopUILogic or _LiveOpsEventBoardUILogic
+          screen=setmetatable({_T={},ScreenRoot={Enable=true},StatusText={Text=''},PendingGetShopId='',
+            PendingPurchaseId='',PurchaseInFlight=false,LatestRequestId='',Bridge=nil,Handlers=nil,
+            EnterButton={Entity={Enable=true,DisconnectEvent=function()end}},
+            CloseButton={Entity={DisconnectEvent=function()end}},CellBindings={},Snapshot={marker='ORIGINAL',resourceDataVersion=1}},
+            {__index=source})
+          local serial=0;screenReads={};renders=0;consumerCalls=0;nativeAttempts=0;fault='NONE'
+          screen.Render=function()renders=renders+1;if fault=='CONSUMER' then error('RENDER')end end
+          screen.RebuildVisibleProducts=function()end
+          screen.ApplyBoard=function(_,revision,events)consumerCalls=consumerCalls+1
+            if fault=='CONSUMER' then error('BOARD_CONSUMER')end;screen.BoardRevision=revision end
+          _UtilLogic={NewGuid=function()serial=serial+1;return tostring(serial)end}
+          _UserService={LocalPlayer={GetComponent=function()return {}end}}
+          _GameRequestBridgeSeasonLogic={RequestGetShop=function(_,bridge,id)table.insert(screenReads,id)
+            if fault=='RPC' then error('SHOP_RPC')end end}
+          _GameRequestBridgeFeatureLogic={RequestGetLiveOps=function(_,bridge,id)table.insert(screenReads,id)
+            if fault=='RPC' then error('BOARD_RPC')end end}
+          _StarterWeaponUILogic={ResetSession=function()end,Dispose=function()end}
+          _UIProgressiveFillLogic={Cancel=function()end}
+          _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,payload)
+            if fault=='ENVELOPE' then error('ENVELOPE_DECODE')end;return payload end,
+            DecodeObject=function(_,payload)if fault=='PAYLOAD' then error('PAYLOAD_DECODE')end;return payload end}
+          _DataStorageService=setmetatable({},{__index=function()nativeAttempts=nativeAttempts+1;error('NO_CLIENT_DB')end})
+          function pendingScreenId()return screenKind=='SHOP' and screen.PendingGetShopId or screen.LatestRequestId end
+          function resultScreen(id)
+            local action=screenKind=='SHOP' and 'GetShop' or 'GetLiveOps'
+            local event={Topic='REQUEST_RESULT',Action=action,PayloadJson={clientActionId=id,ok=true,
+              payloadJson={shop={marker=id,resourceDataVersion=2},boardRevision=2,events={}}}}
+            if screenKind=='SHOP' then screen:OnShopRequestResult(event)else screen:OnRequestResult(event)end
+          end
+        ''')
+
+    def check_read_screen_deadlines_and_off(self, kind):
+        self.read_screen_fixture(kind)
+        self.check('''
+          enabled=false;screen:Refresh();local original=pendingScreenId();local snapshot=screen.Snapshot
+          waiters:Advance(1.99);assert(not screen._T.waitOwner.nonblocking and pendingScreenId()==original)
+          waiters:Advance(.01);assert(screen._T.waitOwner.nonblocking and screen.StatusText.Text=='ui.support.loading')
+          waiters:Advance(8);assert(pendingScreenId()=='' and waiters.Entries[original]==nil)
+          assert(screen.ScreenRoot.Enable and #screenReads==1 and screen.Snapshot==snapshot)
+          waiters:Advance(100);assert(#screenReads==1)
+          enabled=true;waiters:Advance(2);assert(#screenReads==1)
+          -- OFF never queued a read; a fresh ordinary refresh after ON still has a finite budget.
+          screen:Refresh();assert(#screenReads==2)
+          waiters:Advance(10);waiters:Advance(2);waiters:Advance(10);waiters:Advance(2);waiters:Advance(10)
+          assert(#screenReads==4 and pendingScreenId()=='' and next(waiters.PendingReads)==nil)
+          assert(screen.StatusText.Text=='ui.support.domain_unavailable' and nativeAttempts==0)
+        ''')
+
+    def test_shop_ordinary_read_has_actual_two_ten_deadlines_off_and_finite_recovery(self):
+        self.check_read_screen_deadlines_and_off('SHOP')
+
+    def test_event_board_has_actual_two_ten_deadlines_off_and_finite_recovery(self):
+        self.check_read_screen_deadlines_and_off('BOARD')
+
+    def check_read_screen_late_and_cleanup(self, kind):
+        self.read_screen_fixture(kind)
+        self.check('''
+          screen:Refresh();local old=pendingScreenId();local oldOwner=screen._T.waitOwner
+          screen:ResetSession();screen.ScreenRoot.Enable=false -- canonical router's visibility port
+          assert(not screen.ScreenRoot.Enable and not oldOwner.active)
+          resultScreen(old);assert(renders==0 and consumerCalls==0)
+          screen._T.waitOwner=nil;screen.ScreenRoot.Enable=true;screen:Refresh();local current=pendingScreenId()
+          resultScreen(old);assert(pendingScreenId()==current and renders==0 and consumerCalls==0)
+          resultScreen(current);assert(pendingScreenId()=='' and renders+consumerCalls==1)
+          screen:Refresh();waiters:Advance(10);assert(next(waiters.PendingReads)~=nil)
+          local sent=#screenReads
+          if screenKind=='BOARD'then screen.Handlers={}end
+          screen:OnEndPlay();waiters:Advance(100)
+          assert(#screenReads==sent and next(waiters.PendingReads)==nil and nativeAttempts==0)
+        ''')
+
+    def test_shop_ordinary_read_old_visit_and_teardown_cannot_consume_or_retry(self):
+        self.check_read_screen_late_and_cleanup('SHOP')
+
+    def test_event_board_old_visit_and_teardown_cannot_consume_or_retry(self):
+        self.check_read_screen_late_and_cleanup('BOARD')
+
+    def check_read_screen_exceptions(self, kind):
+        for fault in ('RPC', 'ENVELOPE', 'PAYLOAD', 'CONSUMER'):
+            with self.subTest(kind=kind,fault=fault):
+                self.read_screen_fixture(kind)
+                self.lua.globals().fault=fault
+                self.check('''
+                  local ok=pcall(function()screen:Refresh()end)
+                  assert(ok==(fault~='RPC'))
+                  local original=pendingScreenId();local snapshot=screen.Snapshot
+                  if fault~='RPC' then assert(not pcall(function()resultScreen(original)end))end
+                  if fault=='RPC' or fault=='ENVELOPE' then
+                    waiters:Advance(2);assert(screen._T.waitOwner.nonblocking)
+                  end
+                  waiters:Advance(10);assert(pendingScreenId()=='' and waiters.Entries[original]==nil)
+                  if fault~='CONSUMER' then assert(screen.Snapshot==snapshot)end
+                  assert(not screen.PurchaseInFlight and nativeAttempts==0)
+                  screen:ResetSession();local sent=#screenReads;waiters:Advance(100)
+                  assert(#screenReads==sent and next(waiters.PendingReads)==nil)
+                  waiters:OnEndPlay()
+                ''')
+
+    def test_shop_ordinary_read_rpc_decode_and_render_exceptions_cannot_keep_request_owner(self):
+        self.check_read_screen_exceptions('SHOP')
+
+    def test_event_board_rpc_decode_and_consumer_exceptions_cannot_keep_request_owner(self):
+        self.check_read_screen_exceptions('BOARD')
+
+
 if __name__ == '__main__':
     unittest.main()

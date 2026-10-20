@@ -387,23 +387,25 @@ script NoticePopupLogic extends Logic
 		if isvalid(self.CancelEntity) and self.CancelEntity.ButtonComponent ~= nil then self.CancelEntity.ButtonComponent.Enable = false end
 		if isvalid(self._T.levelUpButton) and self._T.levelUpButton.ButtonComponent ~= nil then self._T.levelUpButton.ButtonComponent.Enable = false end
 		if isvalid(self.PopupRoot) and self.PopupRoot.CanvasGroupComponent ~= nil then
-			_UIMotionLogic:PlayTuned(self.PopupRoot, "FADE_OUT",
-				{ durationSeconds = self.TransitionGapSeconds })
+			pcall(function() _UIMotionLogic:PlayTuned(self.PopupRoot, "FADE_OUT",
+				{ durationSeconds = self.TransitionGapSeconds }) end)
 		end
 
 		local completedNotice = self.CurrentNotice
 		local capturedGeneration = self.SessionGeneration
-		if self.TransitionTimerId > 0 then _TimerService:ClearTimer(self.TransitionTimerId) end
+		local previousTimer = self.TransitionTimerId
+		self.TransitionTimerId = 0
+		if previousTimer > 0 then pcall(function() _TimerService:ClearTimer(previousTimer) end) end
 		local completion = { notice = completedNotice, generation = capturedGeneration, outcome = outcome }
 		self._T.completion = completion
-		local timerId = _TimerService:SetTimerOnce(function()
+		local reserved, timerId = pcall(function() return _TimerService:SetTimerOnce(function()
 			self:FinishCurrentAndAdvance(outcome, completedNotice, capturedGeneration)
-		end, self.TransitionGapSeconds)
+		end, self.TransitionGapSeconds) end)
 		if self._T.completion == completion then
-			self.TransitionTimerId = timerId
-			if timerId == 0 then self:FinishCurrentAndAdvance(outcome, completedNotice, capturedGeneration) end
-		elseif timerId > 0 then
-			_TimerService:ClearTimer(timerId)
+			self.TransitionTimerId = reserved and type(timerId) == "number" and timerId > 0 and timerId or 0
+			if self.TransitionTimerId == 0 then self:FinishCurrentAndAdvance(outcome, completedNotice, capturedGeneration) end
+		elseif reserved and type(timerId) == "number" and timerId > 0 then
+			pcall(function() _TimerService:ClearTimer(timerId) end)
 		end
 	end
 
@@ -461,13 +463,14 @@ script NoticePopupLogic extends Logic
 	method void HideRoot()
 		-- Clear preview clones as the shared popup leaves the screen.
 		self.AutoCloseRemaining = 0
-		self:ClearRewardPreview()
+		pcall(function() self:ClearRewardPreview() end)
 		if isvalid(self.PopupRoot) then
-			_UIMotionLogic:Cancel(self.PopupRoot)
+			-- Presentation teardown must not keep a confirmed notice over the following screen.
+			self.PopupRoot.Enable = false
+			pcall(function() _UIMotionLogic:Cancel(self.PopupRoot) end)
 			if self.PopupRoot.CanvasGroupComponent ~= nil then
 				self.PopupRoot.CanvasGroupComponent.GroupAlpha = 1
 			end
-			self.PopupRoot.Enable = false
 		end
 	end
 
