@@ -2240,15 +2240,89 @@
         "methodSha256": "5def72133ab20378b06a0df67276761c2408cb562de574b913f243c61b9d8883",
         "execSpace": "ServerOnly"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "participants": {
+        "reads": [
+          "Resources",
+          "Characters",
+          "Inventory",
+          "PlayerCore for starter SKU"
+        ],
+        "writes": [
+          "changed Resources/Characters/Inventory; PlayerCore only for starter SKU",
+          "existing buffered exploration dependency if dirty",
+          "existing opsjournal"
+        ],
+        "tested": "CASH_ROSTER_SLOT changes Resources+Characters; unrelated Inventory dirty generation9/saved4 retained. Other product kinds are not covered by these cases."
+      },
+      "physicalKeyPolicy": "Existing descriptor/account layout physical keys and journal; actual legacy physical fixture records 3-key tagged transaction. Bundled encodings and other SKU participants remain separate evidence.",
+      "storageMode": "ACCOUNT_ATOMIC_AUTHORED_PIPELINE_NATIVE_MEMORY_PORT",
+      "receiptPolicy": "Existing clientActionId receipt retained in account payload. Replay during pending does not read/write. Proven absence for known completed 1000001 allows exact frozen bytes only; thrown native call never blindly retries and waits for original matching commit.",
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "B3_B_SHOP_NATIVE_APPLICATION_PREWRITE_EXCEPTION_RESTORES_REQUEST_AND_KEEPS_OLDER_DIRTY_INVENTORY"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "B3_B_SHOP_NATIVE_UNKNOWN_COMMITTED_RPC_BLOCKS_SAME_ID_UNTIL_ONE_READ_PROVES_ORIGINAL_TRANSACTION",
+            "B3_B_SHOP_NATIVE_KNOWN_UNCOMMITTED_RPC_REUSES_FROZEN_PRICES_IDS_AND_STRINGS",
+            "B3_B_SHOP_NATIVE_NATIVE_EXCEPTION_WAITS_FOR_LATE_ORIGINAL_COMMIT_WITHOUT_BLIND_REPLAY",
+            "B3_B_SHOP_NATIVE_FAILED_CONFIRMATION_READ_NEVER_MEANS_THE_ORIGINAL_PURCHASE_WAS_NOT_COMMITTED",
+            "B3_B_SHOP_NATIVE_CLOSING_OWNER_KEEPS_ORIGINAL_PENDING_PROOF_WITHOUT_BACKGROUND_IO"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "B3_B_SHOP_NATIVE_INCOMPLETE_ATOMIC_ACK_REQUIRES_FULL_PROOF_BEFORE_PUBLISHING_SUCCESS"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "B3_B_SHOP_NATIVE_CONFIRMED_NATIVE_WRITE_SURVIVES_REPLY_EXCEPTION_WITH_NO_SECOND_CHARGE"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "B3_B_SHOP_NATIVE_NORMAL_RPC_USES_ONE_NATIVE_ATOMIC_TRANSACTION_AND_NO_CONFIRMATION_READ",
+            "B3_B_SHOP_NATIVE_CONFIRMED_NATIVE_WRITE_SURVIVES_REPLY_EXCEPTION_WITH_NO_SECOND_CHARGE",
+            "B3_B_SHOP_NATIVE_UNKNOWN_COMMITTED_RPC_BLOCKS_SAME_ID_UNTIL_ONE_READ_PROVES_ORIGINAL_TRANSACTION",
+            "B3_B_SHOP_NATIVE_KNOWN_UNCOMMITTED_RPC_REUSES_FROZEN_PRICES_IDS_AND_STRINGS",
+            "B3_B_SHOP_NATIVE_NATIVE_EXCEPTION_WAITS_FOR_LATE_ORIGINAL_COMMIT_WITHOUT_BLIND_REPLAY",
+            "B3_B_SHOP_NATIVE_FAILED_CONFIRMATION_READ_NEVER_MEANS_THE_ORIGINAL_PURCHASE_WAS_NOT_COMMITTED",
+            "B3_B_SHOP_NATIVE_CLOSING_OWNER_KEEPS_ORIGINAL_PENDING_PROOF_WITHOUT_BACKGROUND_IO"
+          ]
+        }
+      },
+      "flagCases": [
+        "B3_B_SHOP_NATIVE_RECOVERY_SWITCHES_OFF_PRESERVE_PENDING_THEN_ON_CONFIRMS_WITHOUT_NEW_PURCHASE"
+      ],
+      "rollbackCases": "UNREVIEWED",
+      "creditCase": "UNREVIEWED",
+      "testIds": [
+        "B3_B_SHOP_RPC_PURCHASE_RPC_DEFINITE_SAVE_REJECTION_PRESERVES_ORIGINAL_ID_AND_RIGHTS",
+        "B3_B_SHOP_RPC_COMMITTED_PURCHASE_REPLY_EXCEPTION_DROP_AND_DELAY_NEVER_UNDO_OR_REPEAT_EFFECT",
+        "B3_B_SHOP_NATIVE_NORMAL_RPC_USES_ONE_NATIVE_ATOMIC_TRANSACTION_AND_NO_CONFIRMATION_READ",
+        "B3_B_SHOP_NATIVE_UNKNOWN_COMMITTED_RPC_BLOCKS_SAME_ID_UNTIL_ONE_READ_PROVES_ORIGINAL_TRANSACTION",
+        "B3_B_SHOP_NATIVE_KNOWN_UNCOMMITTED_RPC_REUSES_FROZEN_PRICES_IDS_AND_STRINGS",
+        "B3_B_SHOP_NATIVE_INCOMPLETE_ATOMIC_ACK_REQUIRES_FULL_PROOF_BEFORE_PUBLISHING_SUCCESS",
+        "B3_B_SHOP_NATIVE_NATIVE_EXCEPTION_WAITS_FOR_LATE_ORIGINAL_COMMIT_WITHOUT_BLIND_REPLAY",
+        "B3_B_SHOP_NATIVE_RECOVERY_SWITCHES_OFF_PRESERVE_PENDING_THEN_ON_CONFIRMS_WITHOUT_NEW_PURCHASE",
+        "B3_B_SHOP_NATIVE_CONFIRMED_NATIVE_WRITE_SURVIVES_REPLY_EXCEPTION_WITH_NO_SECOND_CHARGE",
+        "B3_B_SHOP_NATIVE_FAILED_CONFIRMATION_READ_NEVER_MEANS_THE_ORIGINAL_PURCHASE_WAS_NOT_COMMITTED",
+        "B3_B_SHOP_NATIVE_CLOSING_OWNER_KEEPS_ORIGINAL_PENDING_PROOF_WITHOUT_BACKGROUND_IO",
+        "B3_B_SHOP_NATIVE_APPLICATION_PREWRITE_EXCEPTION_RESTORES_REQUEST_AND_KEEPS_OLDER_DIRTY_INVENTORY"
+      ],
+      "reviewStatus": "HOST_NATIVE_SHOP_SINGLE_SKU_ROLLBACK_AND_BASELINE_CREDIT_UNREVIEWED",
+      "limitations": [
+        "Only CASH_ROSTER_SLOT arithmetic and fixture account shape; starter/random/equipment/other SKUs remain unverified by these cases.",
+        "Native services/timers and JSON envelope codec collection/DecodePayloads are explicit memory ports; wallet PrepareForPersistence is a no-op port.",
+        "Incomplete ACK test stores the entire atomic transaction then returns an incomplete key list; it does not model forbidden partial application of atomic writes.",
+        "Closing test skips background recovery; it is not full native UserLeave or a23 reload.",
+        "a23 writer/reader rollback for this frozen shop fixture remains UNREVIEWED.",
+        "Credit figures are one synthetic 1954-byte legacy account transaction, not all-account byte bounds or platform billing.",
+        "Current native credit observation is not a comparison against the live baseline; normal additional credit zero remains unverified."
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Season/Application/CommerceApplicationLogic.mlua#ApplyTrustedEntitlement",
@@ -7584,15 +7658,63 @@
         "methodSha256": "9e3aa53927385089aca5915aff773783a80743c6e404b38bddce67f5762b5eb3",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "participants": {
+        "reads": [
+          "loaded Resources",
+          "Characters",
+          "Inventory",
+          "PlayerCore",
+          "current shop catalog"
+        ],
+        "writes": []
+      },
+      "physicalKeyPolicy": "Loaded projection only; native IO is poisoned in the executable test. No keys or schema emitted.",
+      "storageMode": "MEMORY_ONLY_READ",
+      "receiptPolicy": "No new receipt/effect; projection does not infer an earlier purchase result.",
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "B3_B_SHOP_RPC_SHOP_READ_RPC_IS_MEMORY_ONLY_AND_PRESERVES_DIRTY_PAYLOAD_WITH_FLAGS_OFF_AND_ON"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "B3_B_SHOP_RPC_SHOP_READ_RPC_IS_MEMORY_ONLY_AND_PRESERVES_DIRTY_PAYLOAD_WITH_FLAGS_OFF_AND_ON"
+          ]
+        },
+        "native_pending": {
+          "notApplicable": true,
+          "reason": "Actual GetShop projection and common queue execute with all native storage access poisoned and zero atomic-save port calls. No persistence operation exists.",
+          "evidenceCase": "B3_B_SHOP_RPC_SHOP_READ_RPC_IS_MEMORY_ONLY_AND_PRESERVES_DIRTY_PAYLOAD_WITH_FLAGS_OFF_AND_ON"
+        },
+        "partial_ack": {
+          "notApplicable": true,
+          "reason": "Actual GetShop projection and common queue execute with all native storage access poisoned and zero atomic-save port calls. No persistence operation exists.",
+          "evidenceCase": "B3_B_SHOP_RPC_SHOP_READ_RPC_IS_MEMORY_ONLY_AND_PRESERVES_DIRTY_PAYLOAD_WITH_FLAGS_OFF_AND_ON"
+        },
+        "committed_postprocess": {
+          "notApplicable": true,
+          "reason": "Actual GetShop projection and common queue execute with all native storage access poisoned and zero atomic-save port calls. No persistence operation exists.",
+          "evidenceCase": "B3_B_SHOP_RPC_SHOP_READ_RPC_IS_MEMORY_ONLY_AND_PRESERVES_DIRTY_PAYLOAD_WITH_FLAGS_OFF_AND_ON"
+        }
+      },
+      "flagCases": [
+        "B3_B_SHOP_RPC_SHOP_READ_RPC_IS_MEMORY_ONLY_AND_PRESERVES_DIRTY_PAYLOAD_WITH_FLAGS_OFF_AND_ON"
+      ],
+      "rollbackCases": {
+        "notApplicable": true,
+        "reason": "Projection persists nothing; IO poison and exact before/after payload comparison prove no saved representation is produced.",
+        "evidenceCase": "B3_B_SHOP_RPC_SHOP_READ_RPC_IS_MEMORY_ONLY_AND_PRESERVES_DIRTY_PAYLOAD_WITH_FLAGS_OFF_AND_ON"
+      },
+      "creditCase": "B3_B_SHOP_RPC_SHOP_READ_RPC_IS_MEMORY_ONLY_AND_PRESERVES_DIRTY_PAYLOAD_WITH_FLAGS_OFF_AND_ON",
+      "testIds": [
+        "B3_B_SHOP_RPC_SHOP_READ_RPC_IS_MEMORY_ONLY_AND_PRESERVES_DIRTY_PAYLOAD_WITH_FLAGS_OFF_AND_ON"
+      ],
+      "reviewStatus": "HOST_READ_ONLY_NORMAL_PATH_EVIDENCE",
+      "limitations": [
+        "Read success path and flags tested; read-specific reply exception/drop is not directly executed by this case.",
+        "Native caller validation is an explicit identity port; Maker/client presentation NOT_RUN."
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestPurchaseShopProduct",
@@ -7610,15 +7732,90 @@
         "methodSha256": "59c5d4dd8259db733c6633a49f501f98c95306c3cb40290292475ee2a39c0dee",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "participants": {
+        "reads": [
+          "Resources",
+          "Characters",
+          "Inventory",
+          "PlayerCore for starter SKU"
+        ],
+        "writes": [
+          "changed Resources/Characters/Inventory; PlayerCore only for starter SKU",
+          "existing buffered exploration dependency if dirty",
+          "existing opsjournal"
+        ],
+        "tested": "CASH_ROSTER_SLOT changes Resources+Characters; unrelated Inventory dirty generation9/saved4 retained. Other product kinds are not covered by these cases."
+      },
+      "physicalKeyPolicy": "Existing descriptor/account layout physical keys and journal; actual legacy physical fixture records 3-key tagged transaction. Bundled encodings and other SKU participants remain separate evidence.",
+      "storageMode": "ACCOUNT_ATOMIC_AUTHORED_PIPELINE_NATIVE_MEMORY_PORT",
+      "receiptPolicy": "Existing clientActionId receipt retained in account payload. Replay during pending does not read/write. Proven absence for known completed 1000001 allows exact frozen bytes only; thrown native call never blindly retries and waits for original matching commit.",
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "B3_B_SHOP_NATIVE_APPLICATION_PREWRITE_EXCEPTION_RESTORES_REQUEST_AND_KEEPS_OLDER_DIRTY_INVENTORY"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "B3_B_SHOP_NATIVE_UNKNOWN_COMMITTED_RPC_BLOCKS_SAME_ID_UNTIL_ONE_READ_PROVES_ORIGINAL_TRANSACTION",
+            "B3_B_SHOP_NATIVE_KNOWN_UNCOMMITTED_RPC_REUSES_FROZEN_PRICES_IDS_AND_STRINGS",
+            "B3_B_SHOP_NATIVE_NATIVE_EXCEPTION_WAITS_FOR_LATE_ORIGINAL_COMMIT_WITHOUT_BLIND_REPLAY",
+            "B3_B_SHOP_NATIVE_FAILED_CONFIRMATION_READ_NEVER_MEANS_THE_ORIGINAL_PURCHASE_WAS_NOT_COMMITTED",
+            "B3_B_SHOP_NATIVE_CLOSING_OWNER_KEEPS_ORIGINAL_PENDING_PROOF_WITHOUT_BACKGROUND_IO"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "B3_B_SHOP_NATIVE_INCOMPLETE_ATOMIC_ACK_REQUIRES_FULL_PROOF_BEFORE_PUBLISHING_SUCCESS"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "B3_B_SHOP_NATIVE_CONFIRMED_NATIVE_WRITE_SURVIVES_REPLY_EXCEPTION_WITH_NO_SECOND_CHARGE"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "B3_B_SHOP_NATIVE_NORMAL_RPC_USES_ONE_NATIVE_ATOMIC_TRANSACTION_AND_NO_CONFIRMATION_READ",
+            "B3_B_SHOP_NATIVE_CONFIRMED_NATIVE_WRITE_SURVIVES_REPLY_EXCEPTION_WITH_NO_SECOND_CHARGE",
+            "B3_B_SHOP_NATIVE_UNKNOWN_COMMITTED_RPC_BLOCKS_SAME_ID_UNTIL_ONE_READ_PROVES_ORIGINAL_TRANSACTION",
+            "B3_B_SHOP_NATIVE_KNOWN_UNCOMMITTED_RPC_REUSES_FROZEN_PRICES_IDS_AND_STRINGS",
+            "B3_B_SHOP_NATIVE_NATIVE_EXCEPTION_WAITS_FOR_LATE_ORIGINAL_COMMIT_WITHOUT_BLIND_REPLAY",
+            "B3_B_SHOP_NATIVE_FAILED_CONFIRMATION_READ_NEVER_MEANS_THE_ORIGINAL_PURCHASE_WAS_NOT_COMMITTED",
+            "B3_B_SHOP_NATIVE_CLOSING_OWNER_KEEPS_ORIGINAL_PENDING_PROOF_WITHOUT_BACKGROUND_IO"
+          ]
+        }
+      },
+      "flagCases": [
+        "B3_B_SHOP_NATIVE_RECOVERY_SWITCHES_OFF_PRESERVE_PENDING_THEN_ON_CONFIRMS_WITHOUT_NEW_PURCHASE"
+      ],
+      "rollbackCases": "UNREVIEWED",
+      "creditCase": "UNREVIEWED",
+      "testIds": [
+        "B3_B_SHOP_RPC_PURCHASE_RPC_REJECTS_FOREIGN_INTEGER_DOMAIN_FLAG_AND_RESTRICTION_BEFORE_SAVE",
+        "B3_B_SHOP_RPC_PURCHASE_RPC_DEFINITE_SAVE_REJECTION_PRESERVES_ORIGINAL_ID_AND_RIGHTS",
+        "B3_B_SHOP_RPC_COMMITTED_PURCHASE_REPLY_EXCEPTION_DROP_AND_DELAY_NEVER_UNDO_OR_REPEAT_EFFECT",
+        "B3_B_SHOP_NATIVE_NORMAL_RPC_USES_ONE_NATIVE_ATOMIC_TRANSACTION_AND_NO_CONFIRMATION_READ",
+        "B3_B_SHOP_NATIVE_UNKNOWN_COMMITTED_RPC_BLOCKS_SAME_ID_UNTIL_ONE_READ_PROVES_ORIGINAL_TRANSACTION",
+        "B3_B_SHOP_NATIVE_KNOWN_UNCOMMITTED_RPC_REUSES_FROZEN_PRICES_IDS_AND_STRINGS",
+        "B3_B_SHOP_NATIVE_INCOMPLETE_ATOMIC_ACK_REQUIRES_FULL_PROOF_BEFORE_PUBLISHING_SUCCESS",
+        "B3_B_SHOP_NATIVE_NATIVE_EXCEPTION_WAITS_FOR_LATE_ORIGINAL_COMMIT_WITHOUT_BLIND_REPLAY",
+        "B3_B_SHOP_NATIVE_RECOVERY_SWITCHES_OFF_PRESERVE_PENDING_THEN_ON_CONFIRMS_WITHOUT_NEW_PURCHASE",
+        "B3_B_SHOP_NATIVE_CONFIRMED_NATIVE_WRITE_SURVIVES_REPLY_EXCEPTION_WITH_NO_SECOND_CHARGE",
+        "B3_B_SHOP_NATIVE_FAILED_CONFIRMATION_READ_NEVER_MEANS_THE_ORIGINAL_PURCHASE_WAS_NOT_COMMITTED",
+        "B3_B_SHOP_NATIVE_CLOSING_OWNER_KEEPS_ORIGINAL_PENDING_PROOF_WITHOUT_BACKGROUND_IO",
+        "B3_B_SHOP_NATIVE_APPLICATION_PREWRITE_EXCEPTION_RESTORES_REQUEST_AND_KEEPS_OLDER_DIRTY_INVENTORY"
+      ],
+      "reviewStatus": "HOST_NATIVE_SHOP_SINGLE_SKU_ROLLBACK_AND_BASELINE_CREDIT_UNREVIEWED",
+      "limitations": [
+        "Only CASH_ROSTER_SLOT arithmetic and fixture account shape; starter/random/equipment/other SKUs remain unverified by these cases.",
+        "Native services/timers and JSON envelope codec collection/DecodePayloads are explicit memory ports; wallet PrepareForPersistence is a no-op port.",
+        "Incomplete ACK test stores the entire atomic transaction then returns an incomplete key list; it does not model forbidden partial application of atomic writes.",
+        "Closing test skips background recovery; it is not full native UserLeave or a23 reload.",
+        "a23 writer/reader rollback for this frozen shop fixture remains UNREVIEWED.",
+        "Credit figures are one synthetic 1954-byte legacy account transaction, not all-account byte bounds or platform billing.",
+        "Current native credit observation is not a comparison against the live baseline; normal additional credit zero remains unverified."
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestGetSeason",
