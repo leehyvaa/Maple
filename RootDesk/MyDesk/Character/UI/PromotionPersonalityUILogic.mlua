@@ -38,6 +38,92 @@ script PromotionPersonalityUILogic extends Logic
 	property integer DismissRetries = 0
 
 	@ExecSpace("ClientOnly")
+	method void TrackResponseWait(string operation, string requestId)
+		-- Display ownership expires separately from the original claim or fixed personality selection.
+		local owner = self._T.waitOwner
+		if owner == nil then owner = {active=true} self._T.waitOwner = owner end
+		_UIRequestWaitLogic:Track(owner, operation, requestId, {visual=function()
+			if self._T.waitOwner ~= owner then return end
+			if operation == "ClaimLifecycleJob" then return end
+			self._T.background = true
+			self.PopupRoot.Enable = false
+			self.Busy = false
+			if self.ResolveId ~= "" then self.Dismissed = true end
+		end, expired=function()
+			if self._T.waitOwner ~= owner then return end
+			if operation == "ClaimLifecycleJob" then
+				if self.ClaimRequestId == requestId then self._T.claimProofWanted = true self:ScheduleClaimProof() end
+				return
+			end
+			if self._T.readRequestId == requestId then self._T.readRequestId = "" end
+			self.Busy = false
+			self._T.observationWanted = true
+			self:ScheduleSnapshotRead()
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleClaimProof()
+		-- A lost promotion claim reply is observed by original ID before reading or resolving its candidate.
+		local owner = self._T.waitOwner
+		if owner == nil or self.ClaimRequestId == "" or (self._T.claimQueryId or "") ~= "" or self.OwnerContext == nil then return end
+		_UIRequestWaitLogic:DeferRead(owner, {current=function() return self._T.waitOwner == owner and self.ClaimRequestId ~= "" end,
+			read=function()
+				self._T.claimQueryId = "promotion-claim-proof-" .. _UtilLogic:NewGuid()
+				_GameRequestBridgeObservedResultLogic:RequestObservedResult(self.OwnerContext.bridge, "ClaimLifecycleJob", self.ClaimRequestId, self._T.claimQueryId)
+			end})
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnPromotionClaimObserved(PersistenceObservedResultEvent event)
+		-- A missing cache entry is not completion; only exact known success authorizes candidate inspection.
+		if self.ClaimRequestId == "" or event.RequestId ~= self.ClaimRequestId or event.Operation ~= "ClaimLifecycleJob"
+			or event.QueryId ~= (self._T.claimQueryId or "") or not event.Known then return end
+		if not event.Ok then self:ResetSession() return end
+		if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.waitOwner, self.ClaimRequestId) end
+		self.ClaimRequestId, self._T.claimConfirmed = "", true
+		self:ScheduleSnapshotRead()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleSnapshotRead()
+		-- At most two authoritative reads observe the choice receipt; no timeout repeats a selection.
+		local owner = self._T.waitOwner
+		if owner == nil or self.OwnerContext == nil or (self._T.readRequestId or "") ~= "" then return end
+		_UIRequestWaitLogic:DeferRead(owner, {current=function() return self._T.waitOwner == owner and self.OwnerContext ~= nil end,
+			read=function() self:RequestSnapshotRead() end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DispatchConfirmedDismissal()
+		-- A delayed explicit KEEP continuation pauses while recovery is OFF; timeout never sets this intent.
+		if not self._T.keepReady or not _UIRequestWaitLogic:Enabled() then return end
+		self._T.keepReady, self.Dismissed = false, false
+		self:CloseWithPrevious()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestSnapshotRead()
+		-- Record correlation before dispatch, including the native cached-response path.
+		if self.OwnerContext == nil or self.OwnerContext.bridge == nil or (self._T.readRequestId or "") ~= "" then return end
+		self._T.readRequestId = "promotion-preview-" .. _UtilLogic:NewGuid()
+		self:SetBusy(true)
+		self:TrackResponseWait("CharacterMetaSnapshot", self._T.readRequestId)
+		_GameRequestBridgeCharacterLogic:RequestCharacterMetaSnapshot(self.OwnerContext.bridge, self._T.readRequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnPersonalityWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		-- Exact account proof releases only this submitted selection; it never opens another comparison.
+		if self.ResolveId == "" or event.RequestId ~= self.ResolveId or event.RequestOperation ~= "RequestCharacterMetaPersonality"
+			or event.StorageOperation ~= "PERSONALITY_CHOICE" then return end
+		if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.waitOwner, self.ResolveId) end
+		self:ResetSession()
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Own only the promotion comparison controls; the maintenance screen owns navigation.
 		self:ResetSession()
@@ -62,12 +148,17 @@ script PromotionPersonalityUILogic extends Logic
 		self.OwnerScreen = _UIScreenStateLogic.CurrentScreen
 		self.OwnerVisitStamp = ownerContext.currentVisit()
 		self.ResponseTimeout = self:GetOperationsPolicy().UI_PROMOTION_TIMEOUT_SECONDS
+		self:TrackResponseWait("ClaimLifecycleJob", requestId)
 		return true
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Clear presentation only after resolution, cancellation of a failed claim, or client teardown.
+		if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.waitOwner) end
+		self._T.waitOwner, self._T.readRequestId, self._T.resolveSent = nil, "", false
+		self._T.background, self._T.claimBackground, self._T.observationWanted = false, false, false
+		self._T.claimQueryId, self._T.claimProofWanted, self._T.claimConfirmed, self._T.keepReady = "", false, false, false
 		if isvalid(self.PopupRoot) then self.PopupRoot.Enable = false end
 		self.ClaimRequestId = ""
 		self.CharacterId = ""
@@ -117,7 +208,7 @@ script PromotionPersonalityUILogic extends Logic
 	method void ResumeAfterGrowth()
 		-- The level-up queue finished without navigating; go back to the claim's screen, then open the comparison.
 		self._T.growthTicket = nil
-		self._T.resumeWait = self:GetOperationsPolicy().UI_PROMOTION_TIMEOUT_SECONDS
+		self._T.resumeWait = 10
 		self.OwnerContext.reopen(self._T.resumeScreen)
 		log("DE-UI PROMOTION_GROWTH_DONE character=" .. self.CharacterId .. " reopen=" .. tostring(self._T.resumeScreen))
 	end
@@ -178,7 +269,15 @@ script PromotionPersonalityUILogic extends Logic
 		if self.CharacterId == "" or self.OwnerContext == nil then self:ResetSession(); return end
 		self.Dismissed = true
 		if isvalid(self.PopupRoot) then self.PopupRoot.Enable = false end
+		if self.ClaimRequestId ~= "" then self._T.claimBackground = true return end
 		if self.ResolveId ~= "" then return end
+		if self.Choice == nil then
+			if self._T.claimConfirmed then
+				self._T.claimBackground, self._T.observationWanted = true, true
+				self:ScheduleSnapshotRead()
+			else self:ResetSession() end
+			return
+		end
 		self.ApplyCandidate = false
 		self.ResolveId = "promotion-personality-" .. _UtilLogic:NewGuid()
 		self.Busy = false
@@ -193,12 +292,12 @@ script PromotionPersonalityUILogic extends Logic
 		self.KeepButton.Enable = not busy and self.Choice ~= nil and self.ResolveId == ""
 		self.ApplyButton.Enable = self.KeepButton.Enable
 		self.CloseButton.Enable = not busy or self.ResolveId == ""
-		self.RetryButton.Entity.Enable = not busy and (self.Choice == nil or self.ResolveId ~= "")
+		self.RetryButton.Entity.Enable = false
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Retry()
-		-- Retry an uncertain save with the same operation ID and the same chosen alternative.
+		-- The first explicit choice submits once; a compatibility retry can only request its current receipt.
 		if self.Busy or (not self.PopupRoot.EnabledInHierarchy and not self.Dismissed) then return end
 		if self.OwnerContext == nil then return end
 		local bridge = self.OwnerContext.bridge
@@ -208,12 +307,18 @@ script PromotionPersonalityUILogic extends Logic
 		end
 		self:SetBusy(true)
 		if self.ResolveId ~= "" then
+			if self._T.resolveSent then self.Busy = false self:ScheduleSnapshotRead() return end
+			if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.waitOwner) end
+			self._T.waitOwner = {active=true}
+			self._T.observationWanted = false
+			self._T.resolveSent = true
+			self:TrackResponseWait("Personality", self.ResolveId)
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.009")
 			_GameRequestBridgeCharacterLogic:RequestCharacterMetaPersonality(bridge, self.CharacterId,
 				self.ApplyCandidate, self.ResolveId)
 		else
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.001")
-			_GameRequestBridgeCharacterLogic:RequestCharacterMetaSnapshot(bridge, "promotion-preview-" .. _UtilLogic:NewGuid())
+			self:RequestSnapshotRead()
 		end
 	end
 
@@ -229,6 +334,7 @@ script PromotionPersonalityUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table FindCharacter(table snapshot)
 		-- Meta snapshots contain a roster array; never fall back to the currently selected member.
+		if type(snapshot.characters) ~= "table" then return nil end
 		for _, character in ipairs(snapshot.characters or {}) do
 			if character.characterId == self.CharacterId then return character end
 		end
@@ -259,57 +365,95 @@ script PromotionPersonalityUILogic extends Logic
 	method void HandleClaimResult(table envelope)
 		-- Only the exact promotion claim initiated in this screen visit may open the popup.
 		if self.ClaimRequestId == "" or envelope.clientActionId ~= self.ClaimRequestId then return end
+		local code = tostring(envelope.code or "UNKNOWN")
+		if not envelope.ok and (code == "UNKNOWN" or code == "1000001" or code == "1000004" or code == "1000006"
+			or string.find(code, "SAVE", 1, true) ~= nil or string.find(code, "PERSIST", 1, true) ~= nil
+			or string.find(code, "EXCEPTION", 1, true) ~= nil or string.find(code, "ATOMIC", 1, true) ~= nil
+			or string.find(code, "PENDING", 1, true) ~= nil) then
+			self._T.claimProofWanted = true
+			self:ScheduleClaimProof()
+			return
+		end
+		if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.waitOwner, self.ClaimRequestId) end
 		self.ClaimRequestId = ""
+		if self._T.claimBackground then
+			if not envelope.ok then self:ResetSession() return end
+			self._T.claimConfirmed = true
+			self:ScheduleSnapshotRead()
+			return
+		end
 		if self.Dismissed then
 			if envelope.ok ~= true and envelope.code ~= "SAVE_FAILED" then self:ResetSession() end
 			return
 		end
 		self.ResponseTimeout = 0
 		if envelope.ok ~= true then self:ResetSession(); return end
+		self._T.claimConfirmed = true
 		if not self.OwnerRoot.EnabledInHierarchy
 			or _UIScreenStateLogic.CurrentScreen ~= self.OwnerScreen
 			or (self.OwnerScreen ~= "MANAGEMENT" and self.OwnerScreen ~= "MEMBER_DETAIL")
-			or self.OwnerVisitStamp ~= self.OwnerContext.currentVisit() then self:CloseWithPrevious(); return end
+			or self.OwnerVisitStamp ~= self.OwnerContext.currentVisit() then
+			self.Dismissed, self._T.claimBackground = true, true
+			self:ScheduleSnapshotRead()
+			return
+		end
 		if self:BeginGrowthBeforeChoice(envelope) then return end
 		self:OpenComparison()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void HandleMetaResult(string operation, table envelope)
-		-- Keep the popup on failed or unrelated results; close only for our saved operation.
-		if not self.PopupRoot.EnabledInHierarchy and not self.Dismissed then return end
-		if operation ~= "Snapshot" and operation ~= "Personality" then return end
-		if operation == "Snapshot" and (self.Choice ~= nil or self.ResolveId ~= "") then return end
-		if operation == "Personality" and self.ResolveId == "" then return end
-		if envelope.ok ~= true then
-			-- A rejected promotion can leave no candidate; do not lock future claims behind that close.
-			if self.Dismissed and operation == "Personality" and envelope.code == "PERSONALITY_CHOICE_NOT_FOUND" then
+		-- Only an exact read correlation or resolved original choice receipt changes this popup owner.
+		if self.CharacterId == "" or self.OwnerContext == nil or (operation ~= "Snapshot" and operation ~= "Personality") then return end
+		local snapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", operation)
+		if type(snapshot) ~= "table" then return end
+		local character = self:FindCharacter(snapshot)
+		local choice = character ~= nil and character.pendingPersonalityChoice or nil
+		if type(choice) ~= "table" then choice = nil end
+		local resolved = self.ResolveId ~= "" and choice ~= nil and choice.state == "RESOLVED" and choice.operationId == self.ResolveId
+		local requestId = tostring(snapshot.requestId or "")
+		if operation == "Snapshot" then
+			if requestId == "" or requestId ~= (self._T.readRequestId or "") then return end
+			if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.waitOwner, requestId) end
+			self._T.readRequestId = ""
+		else
+			if self.ResolveId == "" or (requestId ~= self.ResolveId and not (envelope.ok and resolved)) then return end
+		end
+		if envelope.ok and resolved then
+			if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.waitOwner, self.ResolveId) end
+			local refresh = self.OwnerContext.refresh
+			local visible = not self.Dismissed and not self._T.background and self.PopupRoot.Enable
+				and self.OwnerVisitStamp == self.OwnerContext.currentVisit() and _UIScreenStateLogic.CurrentScreen == self.OwnerScreen
+			self:ResetSession()
+			if visible then refresh() end
+			return
+		end
+		if not envelope.ok or self.ResolveId ~= "" then
+			if operation == "Personality" and not envelope.ok and envelope.code == "PERSONALITY_CHOICE_NOT_FOUND" then
+				if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.waitOwner, self.ResolveId) end
 				self:ResetSession()
 				return
 			end
-			self:SetBusy(false)
-			if self.Dismissed then self.ResponseTimeout = 2; return end
-			self.StatusText.Text = _CharacterPersonalityDisplaySupportLogic:CodeMessage(envelope.code or "")
+			self.PopupRoot.Enable, self.Busy, self._T.background = false, false, true
+			if self.ResolveId ~= "" then self.Dismissed = true end
+			self._T.observationWanted = true
+			self:ScheduleSnapshotRead()
 			return
 		end
-		local snapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-		if snapshot == nil then
-			self:SetBusy(false)
-			self.StatusText.Text = _CharacterPersonalityDisplaySupportLogic:CodeMessage("INVALID_PAYLOAD")
+		if choice ~= nil and choice.state == "PENDING" and self._T.claimConfirmed and self._T.claimBackground then
+			-- Only explicit navigation/dismissal elected KEEP; a timeout alone never selects an alternative.
+			self.Choice, self._T.keepReady = choice, true
+			self:DispatchConfirmedDismissal()
 			return
 		end
-		local character = self:FindCharacter(snapshot)
-		local choice = character ~= nil and character.pendingPersonalityChoice or nil
-		if operation == "Personality" then
-			if choice == nil or choice.state ~= "RESOLVED" or choice.operationId ~= self.ResolveId then return end
-			log("DE-UI PROMOTION_PERSONALITY_SAVED character=" .. self.CharacterId .. " applied=" .. tostring(choice.appliedCandidate))
-			local refresh = self.OwnerContext.refresh
-			local wasDismissed = self.Dismissed
-			self:ResetSession()
-			if not wasDismissed then refresh() end
-			return
+		if choice ~= nil and choice.state == "PENDING" and self.OwnerVisitStamp == self.OwnerContext.currentVisit()
+			and _UIScreenStateLogic.CurrentScreen == self.OwnerScreen and not self.Dismissed then
+			self._T.background = false
+			self.PopupRoot.Enable = true
 		end
-		if choice == nil or choice.state ~= "PENDING" then
+		if choice == nil or choice.state ~= "PENDING" or self._T.background or not self.PopupRoot.Enable
+			or self.OwnerVisitStamp ~= self.OwnerContext.currentVisit() or _UIScreenStateLogic.CurrentScreen ~= self.OwnerScreen then
+			-- A hidden/abandoned comparison keeps the server's pending choice; it does not silently submit KEEP.
 			self:ResetSession()
 			return
 		end
@@ -319,31 +463,16 @@ script PromotionPersonalityUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Retry a dismissed KEEP with its original ID; login recovery covers complete client termination.
-		if self:IsHandingOffGrowth() then
-			self:TickGrowthHandoff(delta)
-			return
-		end
-		if self.Dismissed then
-			if self.ResponseTimeout > 0 then self.ResponseTimeout -= delta end
-			if self.ResponseTimeout <= 0 and self.ResolveId ~= "" and self.DismissRetries < 3 then
-				self.DismissRetries += 1
-				self.Busy = false
-				self:Retry()
-			end
-			return
-		end
-		if self.CharacterId ~= "" and (not self.OwnerRoot.EnabledInHierarchy or _UIScreenStateLogic.CurrentScreen ~= self.OwnerScreen
-			or self.OwnerVisitStamp ~= self.OwnerContext.currentVisit()) then
+		-- Optional recovery reads pause while OFF; visual deadlines never resend the fixed choice or create KEEP.
+		if self:IsHandingOffGrowth() then self:TickGrowthHandoff(delta) return end
+		self:DispatchConfirmedDismissal()
+		if self._T.claimProofWanted and self.ClaimRequestId ~= "" then self:ScheduleClaimProof() end
+		if self._T.observationWanted and self.CharacterId ~= "" and self.ClaimRequestId == "" then self:ScheduleSnapshotRead() end
+		if self.Dismissed then return end
+		if self.CharacterId ~= "" and self.OwnerContext ~= nil and (not self.OwnerRoot.EnabledInHierarchy
+			or _UIScreenStateLogic.CurrentScreen ~= self.OwnerScreen or self.OwnerVisitStamp ~= self.OwnerContext.currentVisit()) then
 			self:CloseWithPrevious()
-			return
 		end
-		if self.ResponseTimeout <= 0 then return end
-		self.ResponseTimeout -= delta
-		if self.ResponseTimeout > 0 then return end
-		if self.ClaimRequestId ~= "" then self:CloseWithPrevious(); return end
-		self:SetBusy(false)
-		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.promotion_choice_retry")
 	end
 
 	@ExecSpace("ClientOnly")

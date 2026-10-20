@@ -210,10 +210,8 @@ class PromotionGrowthHandoffRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
-        self.h.load_class('PromotionPersonalityUILogic', {
-            'TrackClaim', 'ResetSession', 'IsHandingOffGrowth', 'BeginGrowthBeforeChoice', 'ResumeAfterGrowth',
-            'AbandonGrowthHandoff', 'TickGrowthHandoff', 'OpenComparison', 'HandleClaimResult', 'CloseWithPrevious',
-            'SetBusy', 'Retry', 'OnUpdate', 'GetOperationsPolicy'})
+        self.h.load_class('UIRequestWaitLogic')
+        self.h.load_class('PromotionPersonalityUILogic')
         self.lua.execute('''
             local function entity() return {Enable=false,EnabledInHierarchy=true,Text=''} end
             ui=_PromotionPersonalityUILogic

@@ -14,10 +14,8 @@ class PromotionPersonalityPopupTests(unittest.TestCase):
         self.h = create_harness()
         self.lua = self.h.lua
         self.h.load_class("PersonalityTagLogic")
-        self.h.load_class("PromotionPersonalityUILogic", {
-            "TrackClaim", "ResetSession", "Dismiss", "CloseWithPrevious", "SetBusy", "Retry", "Resolve",
-            "FindCharacter", "RenderComparison", "HandleClaimResult", "HandleMetaResult", "OnUpdate",
-        })
+        self.h.load_class("UIRequestWaitLogic")
+        self.h.load_class("PromotionPersonalityUILogic")
         # Event delivery and native visibility are ports; execute the authored handler unchanged.
         source = (ROOT / "RootDesk/MyDesk/Character/UI/PromotionPersonalityUILogic.mlua").read_text(encoding="utf-8-sig")
         handler = re.search(r'^\thandler OnPresentation\(UIPresentationEvent event\)\s*\n(.*?)^\tend\s*$',
@@ -30,6 +28,8 @@ class PromotionPersonalityPopupTests(unittest.TestCase):
             "FormatPersonalityModifiersFromSnapshot", "CodeMessage",
         })
         self.lua.execute('''
+            waiters = _UIRequestWaitLogic
+            waiters:OnEndPlay();waiters:RegisterPolicyPort({enabled=function() return true end})
             p = _PromotionPersonalityUILogic
             p.PopupRoot = setmetatable({Enable=false}, {__index=function(t,k)
                 if k == "EnabledInHierarchy" then return t.Enable end end})
@@ -55,7 +55,7 @@ class PromotionPersonalityPopupTests(unittest.TestCase):
             function preview()
                 p:TrackClaim("A", "claim-A", ownerContext)
                 p:HandleClaimResult({ok=true,clientActionId="claim-A"})
-                decoded={characters={{characterId="A",baseName="Alice",personalityTag="BOLD",
+                decoded={requestId=requests[#requests].id,characters={{characterId="A",baseName="Alice",personalityTag="BOLD",
                     pendingPersonalityChoice={state="PENDING",promotion=2,currentTag="BOLD",candidateTag="KEEN"}}},
                     personalityDefinitions={BOLD={modifiers={attackScoreFlat=3}},KEEN={modifiers={mobilityFlat=1}}}}
                 p:HandleMetaResult("Snapshot", {ok=true,payloadJson="snapshot"})
@@ -85,7 +85,7 @@ class PromotionPersonalityPopupTests(unittest.TestCase):
     def test_failure_and_late_claim_after_reset_do_not_open(self):
         self.check('''
             p:TrackClaim("A","failure", ownerContext)
-            p:HandleClaimResult({ok=false,clientActionId="failure"})
+            p:HandleClaimResult({ok=false,code="JOB_NOT_FOUND",clientActionId="failure"})
             assert(not p.PopupRoot.Enable)
             p:TrackClaim("A","old", ownerContext)
             p:ResetSession()
@@ -106,14 +106,15 @@ class PromotionPersonalityPopupTests(unittest.TestCase):
             assert(#requests==2 and not p.KeepButton.Enable and not p.ApplyButton.Enable)
         ''')
 
-    def test_save_failure_preserves_candidate_and_retry_identity(self):
+    def test_save_failure_preserves_candidate_and_observes_original_without_replay(self):
         self.check('''
             preview(); p:Resolve(false)
             local requestId=requests[2].id
+            decoded={requestId=requestId}
             p:HandleMetaResult("Personality", {ok=false,code="SAVE_FAILED"})
-            assert(p.PopupRoot.Enable and p.Choice.state=="PENDING" and p.RetryButton.Entity.Enable)
-            p:Retry()
-            assert(requests[3].id==requestId and requests[3].apply==false)
+            assert(not p.PopupRoot.Enable and p.Choice.state=="PENDING" and not p.RetryButton.Entity.Enable)
+            p:Retry();waiters:Advance(2)
+            assert(requests[3].kind=="Snapshot" and p.ResolveId==requestId and p.ApplyCandidate==false)
         ''')
 
     def test_only_our_resolution_closes_and_refreshes(self):
@@ -130,15 +131,15 @@ class PromotionPersonalityPopupTests(unittest.TestCase):
             assert(loads==1)
         ''')
 
-    def test_timeout_exposes_same_operation_retry(self):
+    def test_timeout_hides_owner_but_preserves_same_choice_for_read_only_recovery(self):
         self.check('''
             preview(); p:Resolve(true)
             local op=p.ResolveId
-            p:OnUpdate(31)
-            assert(not p.Busy and p.PopupRoot.Enable and p.RetryButton.Entity.Enable)
+            waiters:Advance(2);waiters:Advance(8)
+            assert(not p.Busy and not p.PopupRoot.Enable and not p.RetryButton.Entity.Enable)
             assert(not p.KeepButton.Enable and not p.ApplyButton.Enable)
-            p:Retry()
-            assert(requests[3].id==op)
+            p:Retry();waiters:Advance(2)
+            assert(requests[3].kind=="Snapshot" and p.ResolveId==op)
         ''')
 
     def test_dismiss_closes_and_saves_previous_personality_once(self):
@@ -206,8 +207,8 @@ class PromotionPersonalityPopupTests(unittest.TestCase):
             p:HandleClaimResult({ok=true,clientActionId="claim-A"})
             decoded=nil
             p:HandleMetaResult("Snapshot", {ok=true,payloadJson="invalid"})
-            assert(p.PopupRoot.Enable and not p.Busy and p.RetryButton.Entity.Enable)
-            p:Retry()
+            waiters:Advance(2);waiters:Advance(8);waiters:Advance(2)
+            assert(not p.PopupRoot.Enable and not p.RetryButton.Entity.Enable)
             assert(#requests==2 and requests[2].kind=="Snapshot")
         ''')
 
@@ -217,8 +218,11 @@ class PromotionPersonalityPopupTests(unittest.TestCase):
             p:TrackClaim("A","old-visit", ownerContext)
             _ExpeditionMaintenanceUILogic._T.maintenanceOpenedAt=2
             p:HandleClaimResult({ok=true,clientActionId="old-visit"})
-            assert(not p.PopupRoot.Enable and #requests==1 and requests[1].kind=="Personality")
-            assert(requests[1].apply==false and p.Dismissed)
+            assert(not p.PopupRoot.Enable and #requests==0 and p.Dismissed and p.ResolveId=="")
+            waiters:Advance(2)
+            decoded={requestId=requests[1].id,characters={{characterId="A",pendingPersonalityChoice={state="PENDING",currentTag="BOLD",candidateTag="KEEN"}}}}
+            p:HandleMetaResult("Snapshot",{ok=true,payloadJson="snapshot"})
+            assert(requests[2].apply==false and p.Dismissed)
             completeChoice()
             preview()
             _ExpeditionMaintenanceUILogic._T.maintenanceOpenedAt=3
@@ -226,16 +230,17 @@ class PromotionPersonalityPopupTests(unittest.TestCase):
             assert(not p.PopupRoot.Enable)
         ''')
 
-    def test_dismissed_keep_retries_same_id_without_reopening_or_refreshing_owner(self):
+    def test_dismissed_keep_retains_same_id_and_never_replays_or_reopens(self):
         self.check('''
             preview(); p:Dismiss()
             local first=requests[2]
+            decoded={requestId=first.id}
             p:HandleMetaResult("Personality",{ok=false,code="SAVE_FAILED"})
-            p:OnUpdate(2)
-            assert(#requests==3 and requests[3].id==first.id and requests[3].apply==false)
-            p:OnUpdate(31); p:OnUpdate(31); p:OnUpdate(31)
-            assert(#requests==5 and p.DismissRetries==3)
-            for index=2,#requests do assert(requests[index].id==first.id and requests[index].apply==false) end
+            waiters:Advance(2)
+            assert(#requests==3 and requests[3].kind=="Snapshot" and p.ResolveId==first.id)
+            for i=1,8 do waiters:Advance(10);p:OnUpdate(10) end
+            assert(#requests==4 and p.DismissRetries==0)
+            for index=3,#requests do assert(requests[index].kind=="Snapshot") end
             assert(not p.PopupRoot.Enable and loads==0)
             completeChoice()
             assert(not p.PopupRoot.Enable and not p.Dismissed and loads==0)
@@ -246,17 +251,22 @@ class PromotionPersonalityPopupTests(unittest.TestCase):
             p:TrackClaim("A","claim-A",ownerContext)
             _UIScreenStateLogic.CurrentScreen="HOME"
             p:OnPresentation({Topic="SCREEN_STATE",Action="CHANGED"})
-            local op=p.ResolveId
-            assert(#requests==1 and requests[1].kind=="Personality" and requests[1].apply==false)
+            assert(#requests==0 and p.ResolveId=="")
             p:HandleClaimResult({ok=true,clientActionId="claim-A"})
-            assert(p.Dismissed and p.ResolveId==op and not p.PopupRoot.Enable and #requests==1)
+            waiters:Advance(2)
+            decoded={requestId=requests[1].id,characters={{characterId="A",pendingPersonalityChoice={state="PENDING",currentTag="BOLD",candidateTag="KEEN"}}}}
+            p:HandleMetaResult("Snapshot",{ok=true,payloadJson="snapshot"})
+            assert(p.Dismissed and p.ResolveId~="" and not p.PopupRoot.Enable and #requests==2 and requests[2].apply==false)
             completeChoice()
             _UIScreenStateLogic.CurrentScreen="MEMBER_DETAIL"
             p:TrackClaim("A","claim-next",ownerContext)
             p:HandleClaimResult({ok=true,clientActionId="claim-next"})
             assert(p.PopupRoot.Enable and p.Busy and p.CloseButton.Enable)
             p:Dismiss()
-            assert(not p.PopupRoot.Enable and p.Dismissed and requests[#requests].apply==false)
+            assert(not p.PopupRoot.Enable and p.Dismissed and requests[#requests].kind=="Snapshot")
+            decoded={requestId=requests[#requests].id,characters={{characterId="A",pendingPersonalityChoice={state="PENDING",currentTag="BOLD",candidateTag="KEEN"}}}}
+            p:HandleMetaResult("Snapshot",{ok=true,payloadJson="snapshot"})
+            assert(requests[#requests].apply==false)
         ''')
 
     def test_member_detail_promotion_opens_comparison(self):
@@ -286,7 +296,7 @@ class PromotionPersonalityPopupTests(unittest.TestCase):
         self.check('''
             p:TrackClaim("A","claim-A",ownerContext)
             p:CloseWithPrevious()
-            p:HandleMetaResult("Personality",{ok=false,code="PERSONALITY_CHOICE_NOT_FOUND"})
+            p:HandleClaimResult({ok=false,clientActionId="claim-A",code="JOB_NOT_FOUND"})
             assert(not p.Dismissed and p.CharacterId=="" and p.ResolveId=="")
             assert(p:TrackClaim("B","claim-B",ownerContext))
         ''')
