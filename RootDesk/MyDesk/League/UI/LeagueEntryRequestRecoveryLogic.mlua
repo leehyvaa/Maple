@@ -1,0 +1,215 @@
+@Logic
+script LeagueEntryRequestRecoveryLogic extends Logic
+
+	property table Context = nil
+	property table Intent = nil
+	property table ReadOwner = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(table context)
+		-- Bind presentation capabilities without borrowing the facade as untyped state.
+		self.Context=context
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Current(table owner)
+		-- A late result cannot reopen a dismissed entry screen or take over another visit.
+		return not owner.detached and self.Context~=nil and self.Context.Current() and owner.visit==self.Context.Visit()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Leave()
+		-- Detach display ownership while preserving the original mutation and its observer.
+		if self.ReadOwner~=nil then _UIRequestWaitLogic:Close(self.ReadOwner);self.ReadOwner=nil end
+		if self.Intent~=nil then
+			self.Intent.detached=true;self.Intent.background=true
+			_UIRequestWaitLogic:Close(self.Intent);self:Schedule(self.Intent)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Begin(string operation, table request)
+		-- One immutable request owns its economic effect even after the spinner expires.
+		if self.Intent~=nil or self.Context==nil then return false end
+		request.operation=operation;request.id=request.actionId;request.active=true;request.observer={active=true}
+		self.Intent=request
+		_UIRequestWaitLogic:Track(request,operation,request.id,{
+			visual=function()self:Release(request);self:Schedule(request)end,
+			expired=function()self:Release(request);self:Schedule(request)end})
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Release(table owner)
+		-- Release presentation locks at the SDK deadline without granting mutation permission.
+		owner.background=true
+		if not self:Current(owner) then return end
+		self.Context.SetPending("")
+		self.Context.State("ERROR")
+		self.Context.Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Read(boolean initial, integer carry)
+		-- Only the explicit opening uses the legacy preparation path; retries are pure projections.
+		local context=self.Context
+		if context==nil or not context.Current() then return end
+		local bridge=context.GetBridge()
+		if bridge==nil then context.State("ERROR");return end
+		if self.ReadOwner~=nil then _UIRequestWaitLogic:Close(self.ReadOwner) end
+		local owner={id="league-observe-".._UtilLogic:NewGuid(),visit=context.Visit(),active=true,waitReads=carry or 0}
+		self.ReadOwner=owner
+		_UIRequestWaitLogic:Track(owner,"LeagueEntryRead",owner.id,{
+			visual=function()self:Release(owner);self:RetryRead(owner)end,
+			expired=function()self:Release(owner);self:RetryRead(owner)end})
+		if initial and self.Intent==nil then _GameRequestBridgeLeagueLogic:RequestGetLeagueEntry(bridge,owner.id)
+		else _GameRequestBridgeLeagueLogic:RequestObserveLeagueEntry(bridge,"",owner.id) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RetryRead(table owner)
+		-- Carry the automatic-query budget across query IDs; neither failure nor OFF resets it.
+		_UIRequestWaitLogic:DeferRead(owner,{current=function()return self.ReadOwner==owner and self:Current(owner)end,
+			read=function()self:Read(false,owner.waitReads)end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Schedule(table owner)
+		-- Subscribe once to original metadata and reserve one pure read after confirmation.
+		if self.Intent~=owner then return end
+		if owner.confirmed and not self:Current(owner) then self:Finish(owner);return end
+		if owner.confirmed and owner.readId~=nil then return end
+		if not owner.confirmed and owner.queryId~=nil then return end
+		_UIRequestWaitLogic:DeferRead(owner.observer,{current=function()return self.Intent==owner end,
+			read=function()
+				local bridge=self.Context.GetBridge()
+				if bridge==nil then return end
+				if owner.confirmed then
+					owner.readId="league-confirmed-".._UtilLogic:NewGuid()
+					local entry=owner.operation=="StartLeagueMatch" and owner.id or ""
+					_GameRequestBridgeLeagueLogic:RequestObserveLeagueEntry(bridge,entry,owner.readId)
+				else
+					owner.queryId="league-proof-".._UtilLogic:NewGuid()
+					_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge,owner.operation,owner.id,owner.queryId)
+				end
+			end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Confirm(table owner)
+		-- Durable success is monotonic and cancels a queued metadata query without refunding its budget.
+		if self.Intent~=owner or owner.confirmed then return end
+		owner.confirmed=true
+		_UIRequestWaitLogic:CancelRead(owner.observer)
+		self:Schedule(owner)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Finish(table owner)
+		-- Release only the matching original effect; unrelated requests and current draft are untouched.
+		if self.Intent~=owner then return end
+		_UIRequestWaitLogic:Resolve(owner,owner.id);_UIRequestWaitLogic:Close(owner.observer)
+		self.Intent=nil
+		self.Context.ClearRequest(owner.operation,owner.id)
+		if self:Current(owner) then self.Context.Render() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ValidEntry(table result, string originalId)
+		-- A missing payload is never an empty successful entry or a license to resubmit.
+		if type(result)~="table" then return false end
+		if result.registrationOnly then return true end
+		return result.entryActionId==originalId and tostring(result.dungeonId or "")~=""
+			and (result.progressMode=="AUTO" or type(result.run)=="table")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Consume(string operation, table envelope)
+		-- Handle owned replies before view visibility checks so a closed screen can retire its intent.
+		if envelope==nil or self.Context==nil then return end
+		local owner=self.Intent
+		if operation=="ObserveLeagueEntry" and owner~=nil and owner.readId==envelope.clientActionId then
+			self:ApplyConfirmed(owner,envelope);return
+		end
+		if operation=="GetLeagueEntry" or operation=="ObserveLeagueEntry" then
+			self:ApplyRead(envelope);return
+		end
+		if owner==nil or owner.operation~=operation or owner.id~=envelope.clientActionId then return end
+		local result=envelope.ok and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,operation) or nil
+		local valid=operation=="StartLeagueMatch" and self:ValidEntry(result,owner.id)
+			or operation=="SaveDispatchPreset" and type(result)=="table" and type(result.dispatchPresets)=="table"
+		if envelope.ok and valid then
+			local current=self:Current(owner)
+			self:Finish(owner)
+			if current then
+				if operation=="StartLeagueMatch" then self.Context.Enter(result)
+				else self.Context.Presets(result.dispatchPresets);self.Context.Render();self.Context.State("CONTENT") end
+			end
+			return
+		end
+		local unknown={SAVE_FAILED=true,ATOMIC_COMMIT_UNCERTAIN=true,WRITE_UNCONFIRMED=true,REQUEST_EXCEPTION=true,
+			PERSISTENCE_RECOVERING=true,PERSISTENCE_DOMAIN_UNAVAILABLE=true,LEAGUE_RUN_PAYLOAD_MISSING=true,LEAGUE_RESPONSE_UNCERTAIN=true}
+		if not envelope.ok and not unknown[envelope.code or ""] and not owner.confirmed then
+			local current=self:Current(owner);self:Finish(owner)
+			if current then self.Context.Failure(tostring(envelope.code or ""));self.Context.Render() end
+			return
+		end
+		self:Release(owner);self:Schedule(owner)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyRead(table envelope)
+		-- A view refresh cannot confirm an outstanding mutation, even if its values look identical.
+		local owner=self.ReadOwner
+		if owner==nil or owner.id~=envelope.clientActionId or not self:Current(owner) then return end
+		local result=envelope.ok and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,"LeagueEntryRead") or nil
+		if type(result)~="table" or type(result.league)~="table" then self:Release(owner);self:RetryRead(owner);return end
+		_UIRequestWaitLogic:Resolve(owner,owner.id);_UIRequestWaitLogic:CancelRead(owner);self.ReadOwner=nil
+		if self.Intent==nil then self.Context.Options(result.league) else self.Context.Render() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyConfirmed(table owner, table envelope)
+		-- Only exact proof plus the same-session entry authorizes navigation on its still-owned visit.
+		if not owner.confirmed or not self:Current(owner) then return end
+		local result=envelope.ok and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,"ObserveLeagueEntry") or nil
+		if type(result)~="table" then self:Release(owner);return end
+		if owner.operation=="StartLeagueMatch" and not self:ValidEntry(result.entry,owner.id) then self:Release(owner);return end
+		if owner.operation=="SaveDispatchPreset" and type(result.league)~="table" then self:Release(owner);return end
+		self:Finish(owner)
+		if owner.operation=="StartLeagueMatch" then self.Context.Enter(result.entry) else self.Context.Options(result.league) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Resume paused automatic queries after ON without renewing the original display deadline.
+		if self.ReadOwner~=nil and self.ReadOwner.background then self:RetryRead(self.ReadOwner) end
+		if self.Intent~=nil and self.Intent.background then self:Schedule(self.Intent) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnObserved(PersistenceObservedResultEvent event)
+		-- UNKNOWN leaves the original identity intact and never submits an entry again.
+		local owner=self.Intent
+		if owner==nil or event.Operation~=owner.operation or event.RequestId~=owner.id or event.QueryId~=owner.queryId or not event.Known then return end
+		if event.Ok then self:Confirm(owner) elseif not owner.confirmed then self:Finish(owner) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		-- Preset writes are single effects; a league start requires the whole business request proof.
+		local owner=self.Intent
+		if owner==nil or owner.id~=event.RequestId or owner.operation~="SaveDispatchPreset" then return end
+		if event.RequestOperation=="RequestSetSquad" and event.StorageOperation=="DISPATCH_PRESET_SAVE" then self:Confirm(owner) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Clear client-only observations when the engine ends this client session.
+		if self.Intent~=nil then _UIRequestWaitLogic:Close(self.Intent);_UIRequestWaitLogic:Close(self.Intent.observer) end
+		if self.ReadOwner~=nil then _UIRequestWaitLogic:Close(self.ReadOwner) end
+		self.Intent,self.ReadOwner,self.Context=nil,nil,nil
+	end
+end

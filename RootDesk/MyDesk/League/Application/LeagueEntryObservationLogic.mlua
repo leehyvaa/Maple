@@ -1,0 +1,57 @@
+@Logic
+script LeagueEntryObservationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Observe(Entity owner, string entryActionId, table context)
+		-- Project loaded state only; observing a missing response never starts or refunds a match.
+		local domains = _LeagueApplicationSupportLogic:ResolveDomains(owner)
+		if domains == nil or domains.league == nil then return {ok=false,code="LEAGUE_DOMAIN_MISSING"} end
+		local data = domains.league:GetData()
+		if type(data) ~= "table" or not data.hasSeason then return {ok=false,code="LOAD_NOT_READY"} end
+		local result = {ok=true,code="OK",league=self:BuildOptions(domains,data)}
+		if entryActionId == "" then return result end
+		if context == nil or context.actionId ~= entryActionId then return {ok=false,code="LEAGUE_ENTRY_ID_MISMATCH"} end
+		local marker = data.diamondRoster
+		if marker ~= nil and marker.registeredActionId == entryActionId and marker.setupComplete == true then
+			result.entry={registrationOnly=true,entryActionId=entryActionId}
+			return result
+		end
+		local pending = data.pendingMatch
+		if pending == nil or pending.active ~= true or pending.clientActionId ~= entryActionId then
+			return {ok=false,code="LEAGUE_ENTRY_ID_MISMATCH"}
+		end
+		local mode = _LeagueApplicationSupportLogic:ResolveProgressMode(pending)
+		if (mode == "AUTO") ~= (context.autoProgress == true) then return {ok=false,code="LEAGUE_ENTRY_ID_MISMATCH"} end
+		local entry={schemaVersion=1,entryActionId=entryActionId,squadId=pending.squadId,dungeonId=pending.dungeonId,
+			themeId=pending.themeId,phase=pending.phase,roundIndex=pending.roundIndex,progressMode=mode,resumed=false}
+		if mode ~= "AUTO" then
+			local header=domains.runState:GetData()
+			if header == nil or type(header.run) ~= "table" or header.run.startActionId ~= entryActionId .. "-run" then
+				return {ok=false,code="PERSISTENCE_RECOVERING"}
+			end
+			local runtime=domains.runState:GetAuthoritativeRunData(tostring(header.run.runId or ""))
+			local run=runtime ~= nil and runtime.run or nil
+			if type(run) ~= "table" or run.startActionId ~= entryActionId .. "-run" or run.squadId ~= pending.squadId
+				or run.dungeonId ~= pending.dungeonId or runtime.state == "NONE" or runtime.state == "CLAIMED" then
+				return {ok=false,code="LEAGUE_RUN_PAYLOAD_MISSING"}
+			end
+			entry.run=domains.runState:BuildClientRun(_MasterDataValueLogic:CopyValue(run))
+		end
+		result.entry=entry
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildOptions(table domains, table data)
+		-- Use the existing read projections without season creation, settlement, daily grant or publication.
+		local now=_UtcSchedulePolicyLogic:NowUtcMs()
+		local view=_LeagueProjectionSupportLogic:BuildLeagueView(data,now,_LeagueApplicationSupportLogic:ResolveProfile(domains))
+		view.entryVersion=data.dataVersion
+		view.candidates=_LeagueProjectionSupportLogic:BuildCandidateList(domains)
+		view.rivalRosters=_LeagueProjectionSupportLogic:BuildRivalRosters(data.season)
+		view.dispatchPresets=_LeagueProjectionSupportLogic:BuildDispatchPresetView(domains.squads:GetData())
+		view.recommendedPower=view.dungeonGrade ~= "" and _LeagueRivalRosterLogic:GradeAnchor(view.dungeonGrade) or 0
+		view.rewardTable=_LeagueProjectionSupportLogic:BuildRewardTableView()
+		return view
+	end
+end

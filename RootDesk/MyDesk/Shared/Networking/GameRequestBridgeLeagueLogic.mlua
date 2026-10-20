@@ -38,6 +38,19 @@ script GameRequestBridgeLeagueLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestObserveLeagueEntry(GameRequestBridgeComponent bridge, string originalActionId, string requestId)
+		-- Authenticate a read-only observation of the current loaded league and same-session entry.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({originalActionId, requestId}) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestObserveLeagueEntry", function()
+			_GameRequestBridgeSupportLogic:DispatchJsonRead(bridge, "ObserveLeagueEntry", callerUserId, requestId, function()
+				return _LeagueEntryObservationLogic:Observe(bridge.Entity, originalActionId, bridge._T.leagueEntryContext)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestRechargeLeagueTicket(GameRequestBridgeComponent s, string clientActionId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
@@ -121,12 +134,12 @@ script GameRequestBridgeLeagueLogic extends Logic
 			if not begun.ok then
 				s:SendTrackedResult("StartLeagueMatch", false, begun.code, "", "", 0, clientActionId, userId) return
 			end
-			if begun.registrationOnly == true then
-				s:SendTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe({ registrationOnly = true }), 0, clientActionId, userId) return
-			end
 			if begun.duplicate ~= true then
 				s._T.leagueEntryContext = { actionId = clientActionId, rosterJson = rosterJson, autoProgress = autoProgress }
 				_LeagueApplicationSupportLogic:RememberEntryContext(s.Entity, s._T.leagueEntryContext)
+			end
+			if begun.registrationOnly == true then
+				s:SendTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe({ registrationOnly = true }), 0, clientActionId, userId) return
 			end
 			local payload = { schemaVersion = 1, squadId = begun.squadId, dungeonId = begun.dungeonId,
 				themeId = begun.themeId, phase = begun.phase, roundIndex = begun.roundIndex,

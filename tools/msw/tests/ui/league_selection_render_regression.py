@@ -72,7 +72,7 @@ class LeagueSelectionRenderTests(unittest.TestCase):
             view.MemberAvatarEntities={};view.MemberCellIndexes={};view.MemberCellBindings={}
             view.SessionActive=true;view.ScreenRoot={Enable=true};view.PendingActionId=''
             view.League={rosterSize=3,recommendedPower=90}
-            view.SelectionText={Text=''};view.Toolbar=node('Toolbar',true);view.SquadAnalysis=node('SquadAnalysis')
+            view.SelectionText={Text=''};view.StateText={Text=''};view.Toolbar=node('Toolbar',true);view.SquadAnalysis=node('SquadAnalysis')
             view.RecommendButton={Enable=true};view.AutoProgressButton=nil
             view.StartButton={Enable=false};view.SelectedDetailCharacterId='';view.SelectedPresetSlot=1
             view.GetBridge=function() return {} end
@@ -152,28 +152,30 @@ class LeagueSelectionRenderTests(unittest.TestCase):
             view:ApplyPresetResult({clientActionId=saves[1].actionId,ok=true,payloadJson='{}'})
             assert(not view:IsBusy() and view.Presets['PRESET:2'].version==5 and view.StartButton.Enable)
         ''')
-    def test_lost_preset_reply_unlocks_lineup_and_reads_without_replaying_save(self):
+    def test_lost_preset_reply_releases_display_and_observes_original_without_replaying_save(self):
         self.h.lua.execute(r'''
-            view._T.requestTimeoutSeconds=1
-            reads=0
-            view.Refresh=function() reads=reads+1 end
+            reads,proofs=0,0
+            _UIRequestWaitLogic:RegisterPolicyPort({enabled=function()return true end})
+            _GameRequestBridgeObservedResultLogic={RequestObservedResult=function()proofs=proofs+1 end}
+            _GameRequestBridgeLeagueLogic={RequestObserveLeagueEntry=function()reads=reads+1 end}
             view:RecommendMembers()
             local chosen=table.concat(view.Selected,',')
             view:SavePreset()
             local expired=saves[1].actionId
-            view:OnUpdate(0.5)
+            _UIRequestWaitLogic:Advance(0.5)
             assert(view:IsBusy() and reads==0)
-            view:OnUpdate(0.6)
-            assert(not view:IsBusy() and view.StartButton.Enable, 'lost preset reply locks the lineup forever')
-            assert(reads==1 and #saves==1, 'recovery must read presets without resending the save')
+            _UIRequestWaitLogic:Advance(1.5)
+            assert(view._T.presetRequest.background and not view.StartButton.Enable)
+            _UIRequestWaitLogic:Advance(2)
+            assert(proofs==1 and reads==0 and #saves==1, 'recovery observes the original result before reading presets')
             assert(table.concat(view.Selected,',')==chosen)
-            view:OnUpdate(3)
-            assert(reads==1, 'timeout recovery must be bounded')
+            _UIRequestWaitLogic:Advance(30)
+            assert(proofs==1, 'timeout recovery must be bounded')
             _UtilLogic.NewGuid=function() return 'next-guid' end
             view:SavePreset()
-            view:ApplyPresetResult({clientActionId=expired,ok=true,payloadJson='{}'})
-            assert(view:IsBusy() and view._T.presetRequest.actionId==saves[2].actionId,
-                'late reply released a newer preset request')
+            view:ApplyPresetResult({clientActionId='other',ok=true,payloadJson='{}'})
+            assert(#saves==1 and view:IsBusy() and view._T.presetRequest.actionId==expired,
+                'unknown save must retain its original identity')
         ''')
 
 

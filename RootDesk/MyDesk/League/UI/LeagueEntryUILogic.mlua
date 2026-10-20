@@ -172,11 +172,10 @@ script LeagueEntryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Opens the league entry screen and requests its server-authored options.
+		self:InstallRecovery()
+		_LeagueEntryRequestRecoveryLogic:Leave()
 		self.SessionActive = true
 		self._T.entryVisit = (self._T.entryVisit or 0) + 1
-		self._T.entryRequest = nil
-		self._T.entryRetry = nil
-		self._T.presetRequest = nil
 		self.PendingActionId = ""
 		self.League = nil
 		self.RivalIndex = 1
@@ -198,12 +197,10 @@ script LeagueEntryUILogic extends Logic
 	method void ResetSession()
 		-- Stops presentation callbacks while retaining the in-memory pick for equipment handoff.
 		-- Open() still clears it for every genuinely new league-entry visit.
+		_LeagueEntryRequestRecoveryLogic:Leave()
 		self.SessionActive = false
 		self._T.entryVisit = (self._T.entryVisit or 0) + 1
-		self._T.entryRequest = nil
-		self._T.entryRetry = nil
 		self._T.entryReadId = ""
-		self._T.presetRequest = nil
 		self.PendingActionId = ""
 		self.RenderGeneration += 1
 		self.AppearanceReady = false
@@ -242,21 +239,15 @@ script LeagueEntryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Refresh()
-		-- Requests the selectable member list, shared presets and the reward disclosure.
-		local bridge = self:GetBridge()
-		if bridge == nil then
-			self:SetState("ERROR")
-			return
-		end
-		self._T.entryReadId = "league-entry-" .. _UtilLogic:NewGuid()
-		self._T.entryReadVisit = self._T.entryVisit or 0
-		_GameRequestBridgeLeagueLogic:RequestGetLeagueEntry(bridge, self._T.entryReadId)
+		-- Explicit screen entry preserves legacy season preparation; subsequent recovery reads are pure.
+		self:InstallRecovery()
+		_LeagueEntryRequestRecoveryLogic:Read(true,0)
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean IsBusy()
-		-- A start (or its retry) or a preset save owns the screen until its result arrives.
-		return self.PendingActionId ~= "" or self._T.entryRetry ~= nil or self._T.presetRequest ~= nil
+		-- Presentation expiry cannot release an unresolved economic request.
+		return _LeagueEntryRequestRecoveryLogic.Intent ~= nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -398,8 +389,10 @@ script LeagueEntryUILogic extends Logic
 		local key = "PRESET:" .. tostring(self.SelectedPresetSlot)
 		local preset = (self.Presets or {})[key]
 		local actionId = "league-preset-" .. _UtilLogic:NewGuid()
-		self._T.presetRequest = { actionId = actionId, visit = self._T.entryVisit or 0,
-			slot = self.SelectedPresetSlot, elapsed = 0 }
+		self:InstallRecovery()
+		local request = { actionId = actionId, visit = self._T.entryVisit or 0, slot = self.SelectedPresetSlot }
+		if not _LeagueEntryRequestRecoveryLogic:Begin("SaveDispatchPreset",request) then return end
+		self._T.presetRequest = request
 		-- Repaints the toolbar (저장 중…) and turns the start button off until the acknowledgement arrives.
 		self:RenderSelection()
 		self:ShowNotice(_PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_prefix")
@@ -411,28 +404,8 @@ script LeagueEntryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyPresetResult(table envelope)
-		-- Applies only this visit's own preset save acknowledgement (dispatch keeps its own correlation).
-		local request = self._T.presetRequest
-		if request == nil or envelope == nil or envelope.clientActionId ~= request.actionId
-			or request.visit ~= (self._T.entryVisit or 0) then return end
-		self._T.presetRequest = nil
-		local prefix = _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_prefix") .. tostring(request.slot)
-		if envelope.ok == true then
-			local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "SaveDispatchPreset")
-			if result ~= nil and type(result.dispatchPresets) == "table" then
-				self.Presets = result.dispatchPresets
-				self:ShowNotice(prefix .. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_saved_members_suffix"))
-				log("DE-LEAGUE ENTRY_PRESET_SAVED slot=" .. tostring(request.slot))
-			else
-				self:ShowNotice(_PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_result_unknown"))
-			end
-		else
-			self:ShowNotice(_PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_save_failed_prefix")
-				.. tostring(envelope.code))
-			-- A stale version means another screen saved first; reread the authoritative presets.
-			if envelope.code == "VERSION_CONFLICT" then self:Refresh() end
-		end
-		self:RenderSelection()
+		-- Process original save identity even if its view has been dismissed.
+		_LeagueEntryRequestRecoveryLogic:Consume("SaveDispatchPreset",envelope)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -583,7 +556,7 @@ script LeagueEntryUILogic extends Logic
 			presets = self.Presets or {},
 			selectedSlot = self.SelectedPresetSlot,
 			idle = self.SessionActive and self.League ~= nil and not self:IsBusy(),
-			saving = self._T.presetRequest ~= nil,
+			saving = self._T.presetRequest ~= nil and self._T.presetRequest.background ~= true,
 			selectedCount = self:CountSelected(),
 			required = self:RequiredMembers()
 		})
@@ -609,8 +582,7 @@ script LeagueEntryUILogic extends Logic
 		end
 		self:RenderSquadAnalysis()
 		if isvalid(self.StartButton) then
-			self.StartButton.Enable = self.SessionActive and self.PendingActionId == ""
-				and self._T.presetRequest == nil
+			self.StartButton.Enable = self.SessionActive and not self:IsBusy()
 				and self.League ~= nil and self:RequiredMembers() > 0
 				and self:CountSelected() == self:RequiredMembers()
 		end
@@ -717,65 +689,26 @@ script LeagueEntryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void StartMatch()
-		-- Owns one mutation per visit; a retry keeps the original intent, roster and identity.
-		if not self.SessionActive or not self.ScreenRoot.Enable or not isvalid(self.StartButton) or not self.StartButton.Enable or self.PendingActionId ~= ""
-			or _UIScreenStateLogic.CurrentScreen ~= "LEAGUE_ENTRY" or self.League == nil then return end
-		if self._T.presetRequest ~= nil then return end
+		-- Submit one frozen entry; expired or dismissed requests are observed without replay.
+		if self:IsBusy() or not self.SessionActive or not self.ScreenRoot.Enable or not isvalid(self.StartButton)
+			or not self.StartButton.Enable or _UIScreenStateLogic.CurrentScreen ~= "LEAGUE_ENTRY" or self.League == nil then return end
 		if self:RequiredMembers() < 1 or self:CountSelected() ~= self:RequiredMembers() then return end
 		local bridge = self:GetBridge()
-		if bridge == nil then self:SetState("ERROR") return end
-		local request = self._T.entryRetry
-		if request == nil then
-			local intent = (self.League.diamondRosterRequired == true or self.League.diamondPublicationPending == true)
-				and "REGISTER" or "MATCH"
-			request = { actionId = "league-start-" .. _UtilLogic:NewGuid(), visit = self._T.entryVisit or 0,
-				autoProgress = self.AutoProgress, rosterJson = _HttpService:JSONEncode({ memberIds = self.Selected,
-					entryIntent = intent, expectedEntryVersion = self.League.entryVersion }), elapsed = 0, retries = 0 }
-		end
-		request.elapsed = 0
-		self._T.entryRequest = request
-		self._T.entryRetry = nil
-		self.PendingActionId = request.actionId
-		self:SetState("SUBMITTING")
-		self:RenderSelection()
-		_GameRequestBridgeLeagueLogic:RequestStartLeagueMatch(bridge, request.rosterJson, request.autoProgress, request.actionId)
+		if bridge == nil then self:SetState("ERROR");return end
+		self:InstallRecovery()
+		local intent = (self.League.diamondRosterRequired == true or self.League.diamondPublicationPending == true) and "REGISTER" or "MATCH"
+		local request = {actionId="league-start-".._UtilLogic:NewGuid(),visit=self._T.entryVisit or 0,autoProgress=self.AutoProgress,
+			rosterJson=_HttpService:JSONEncode({memberIds=self.Selected,entryIntent=intent,expectedEntryVersion=self.League.entryVersion})}
+		if not _LeagueEntryRequestRecoveryLogic:Begin("StartLeagueMatch",request) then return end
+		self._T.entryRequest=request
+		self.PendingActionId=request.actionId
+		self:SetState("SUBMITTING");self:RenderSelection()
+		_GameRequestBridgeLeagueLogic:RequestStartLeagueMatch(bridge,request.rosterJson,request.autoProgress,request.actionId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Rechecks an uncertain same-connection start without issuing a second action or restoring a session.
-		-- A lost preset acknowledgement must also release its UI lock. Read back authoritative versions;
-		-- never replay the save or let its late reply release a newer request.
-		local preset = self._T.presetRequest
-		if preset ~= nil and self.SessionActive and preset.visit == (self._T.entryVisit or 0)
-			and self.ScreenRoot.Enable and _UIScreenStateLogic.CurrentScreen == "LEAGUE_ENTRY" then
-			preset.elapsed = (preset.elapsed or 0) + delta
-			if preset.elapsed >= self._T.requestTimeoutSeconds then
-				self._T.presetRequest = nil
-				self:RenderSelection()
-				self:ShowNotice(_PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_result_unknown"))
-				self:Refresh()
-				log_warning("DE-LEAGUE ENTRY_PRESET_TIMEOUT recovery=read-only")
-			end
-		end
-		local request = self._T.entryRequest
-		if request == nil or not self.SessionActive or request.visit ~= (self._T.entryVisit or 0)
-			or not self.ScreenRoot.Enable or _UIScreenStateLogic.CurrentScreen ~= "LEAGUE_ENTRY" then return end
-		request.elapsed += delta
-		if request.elapsed < self._T.requestTimeoutSeconds then return end
-		request.elapsed = 0
-		if request.retries >= 2 then
-			self._T.entryRetry = request
-			self._T.entryRequest = nil
-			self.PendingActionId = ""
-			self:SetState("ERROR")
-			self:RenderSelection()
-			return
-		end
-		local bridge = self:GetBridge()
-		if bridge == nil then return end
-		request.retries += 1
-		_GameRequestBridgeLeagueLogic:RequestStartLeagueMatch(bridge, request.rosterJson, request.autoProgress, request.actionId)
+		-- The shared SDK owns finite presentation deadlines and bounded automatic observations.
 	end
 
 	@ExecSpace("ClientOnly")
@@ -840,51 +773,29 @@ script LeagueEntryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnLeagueEntryRequestResult(UIPresentationEvent event)
-		-- Validate operation, request and visit before any failure, decode, repaint or navigation.
-		local operation = event.Action
-		if operation ~= "GetLeagueEntry" and operation ~= "StartLeagueMatch" and operation ~= "SaveDispatchPreset" then return end
-		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
-			event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope == nil or not self.SessionActive or not self.ScreenRoot.Enable
-			or _UIScreenStateLogic.CurrentScreen ~= "LEAGUE_ENTRY" then return end
-		if operation == "SaveDispatchPreset" then
-			self:ApplyPresetResult(envelope)
-			return
-		end
-		local request = self._T.entryRequest or self._T.entryRetry
-		if operation == "StartLeagueMatch" then
-			if request == nil or envelope.clientActionId ~= request.actionId
-				or request.visit ~= (self._T.entryVisit or 0) then return end
-			-- End mutation ownership before querying or moving; old failures never release a new request.
-			self.PendingActionId = ""
-			self._T.entryRequest = nil
-			self._T.entryRetry = nil
-		else
-			if envelope.clientActionId ~= self._T.entryReadId
-				or self._T.entryReadVisit ~= (self._T.entryVisit or 0) then return end
-			self._T.entryReadId = ""
-			if self.PendingActionId ~= "" or self._T.entryRetry ~= nil then return end
-		end
-		if envelope.ok ~= true then
-			self:ShowFailure(tostring(envelope.code or ""))
-			if operation == "StartLeagueMatch" and (envelope.code == "LEAGUE_RUN_PAYLOAD_MISSING"
-				or envelope.code == "LEAGUE_RESPONSE_UNCERTAIN") then self._T.entryRetry = request end
-			self:RenderSelection()
-			return
-		end
-		local decoded, result = pcall(function()
-			return _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-		end)
-		if not decoded or type(result) ~= "table" then
-			if operation == "StartLeagueMatch" then self._T.entryRetry = request end
-			self:SetState("ERROR") self:RenderSelection() return
-		end
-		if operation == "GetLeagueEntry" then self:ApplyEntryOptions(result.league) return end
-		if result.registrationOnly ~= true and (tostring(result.dungeonId or "") == ""
-			or (result.progressMode ~= "AUTO" and type(result.run) ~= "table")) then
-			self._T.entryRetry = request self:SetState("ERROR") self:RenderSelection() return
-		end
-		self:EnterStartedMatch(result)
+		-- Outcome observation precedes visibility checks; only the still-owned visit may repaint or navigate.
+		local operation=event.Action
+		if operation~="GetLeagueEntry" and operation~="ObserveLeagueEntry" and operation~="StartLeagueMatch" and operation~="SaveDispatchPreset" then return end
+		local envelope=_UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,event.Action,event.PayloadJson,"REQUEST_RESULT")
+		_LeagueEntryRequestRecoveryLogic:Consume(operation,envelope)
 	end
 
+
+	@ExecSpace("ClientOnly")
+	method void InstallRecovery()
+		-- Supply only named view capabilities to the client request lifetime owner.
+		_LeagueEntryRequestRecoveryLogic:Install({
+			GetBridge=function()return self:GetBridge()end,
+			Current=function()return self.SessionActive and self.ScreenRoot.Enable and _UIScreenStateLogic.CurrentScreen=="LEAGUE_ENTRY"end,
+			Visit=function()return self._T.entryVisit or 0 end,
+			SetPending=function(id)self.PendingActionId=id end,
+			State=function(value)self:SetState(value)end,Failure=function(code)self:ShowFailure(code)end,
+			Render=function()self:RenderSelection()end,Options=function(value)self:ApplyEntryOptions(value)end,
+			Enter=function(value)self:EnterStartedMatch(value)end,Presets=function(value)self.Presets=value end,
+			ClearRequest=function(operation,id)
+				if operation=="StartLeagueMatch" and self._T.entryRequest~=nil and self._T.entryRequest.actionId==id then
+					self._T.entryRequest=nil;self.PendingActionId=""
+				elseif operation=="SaveDispatchPreset" and self._T.presetRequest~=nil and self._T.presetRequest.actionId==id then self._T.presetRequest=nil end
+			end})
+	end
 end
