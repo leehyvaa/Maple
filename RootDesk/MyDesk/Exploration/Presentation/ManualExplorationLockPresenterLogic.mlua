@@ -7,36 +7,49 @@ script ManualExplorationLockPresenterLogic extends Logic
 		self:Cancel()
 		self._T.saved = {}
 		local view = _ManualExplorationMiniGameMotionLogic
-		-- 2026-10-20: thicker progress bar (26px) and larger progress text; the title is hidden during play.
-		for _, row in ipairs({ { "FeedbackText", 0, -209, 900, 38 }, { "ProgressTrack", 0, -280, 880, 26 },
-			{ "ProgressTrack/Fill", 0, 0, 1, 26 },
-			{ "RoundText", 0, -246, 880, 36 }, { "ScoreText", -346, -350, 246, 64 },
+		-- 2026-10-20: the title and instruction are hidden during play. The lock scene (dial and legend cards) is
+		-- lifted 110px into the freed top area, the dial is drawn 1.2x with the cards spread to x=+-400, and the
+		-- footer (counter-shifted inside the panel) and progress bar are widened (progress 880 -> 1080).
+		local lift = 110
+		-- name, x, y, width, height, UI scale (nil keeps it); rows without a position are hidden instead.
+		for _, row in ipairs({ { "LockPanel", 0, lift, 940, 420 }, { "LockPanel/Track", 0, 20, 392, 392, 1.2 },
+			{ "LockPanel/Footer", 0, -300 - lift, 1200, 240 }, { "LockPanel/Footer/Inset", 0, 0, 1196, 236 },
+			{ "LockPanel/Footer/TopLight", 0, 115, 1150, 2 }, { "LockPanel/Footer/ProgressBed", 0, 37, 1120, 70 },
+			{ "LockPanel/Footer/ProgressBed/Inset", 0, 0, 1116, 66 },
+			{ "LockPanel/Decor/GoodCard", -400, 63, 248, 116 }, { "LockPanel/Decor/PerfectCard", 400, 63, 248, 116 },
+			{ "LockPanel/Decor/OtherCard", -400, -76, 248, 112 }, { "LockPanel/Decor/DirectionCard", 400, -76, 248, 112 },
+			{ "LockPanel/LegendGood", -400, 85, 224, 40 }, { "LockPanel/LegendPerfect", 400, 85, 224, 40 },
+			{ "LockPanel/SideNoteLeft", -400, -76, 216, 90 }, { "LockPanel/SideNoteRight", 400, -76, 216, 90 },
+			{ "FeedbackText", 0, -209, 900, 38 }, { "ProgressTrack", 0, -280, 1080, 30 },
+			{ "ProgressTrack/Fill", 0, 0, 1, 30 },
+			{ "RoundText", 0, -246, 1080, 36 }, { "ScoreText", -346, -350, 246, 64 },
 			{ "ActionButton", 0, -348, 340, 88 }, { "InputHint", 346, -350, 246, 64 },
-			{ "Instruction", 0, 251, 920, 60 }, { "GameTitle" }, { "Eyebrow" } }) do
+			{ "Instruction" }, { "GameTitle" }, { "Eyebrow" } }) do
 			local part = view:FindPart(row[1])
 			if isvalid(part) then
 				local transform, label = part.UITransformComponent, part.TextGUIRendererComponent
-				-- Only title rows own Enable; the fill's Enable belongs to SetProgress.
+				-- Only hidden rows own Enable; the fill's Enable belongs to SetProgress.
 				table.insert(self._T.saved, { entity = part, enabled = row[2] == nil and part.Enable or nil,
-					pos = transform.anchoredPosition, size = transform.RectSize,
+					pos = transform.anchoredPosition, size = transform.RectSize, scale = transform.UIScale,
 					alignment = label ~= nil and label.HorizontalAlignment or nil,
 					fontSize = label ~= nil and label.FontSize or nil, minSize = label ~= nil and label.MinSize or nil,
 					maxSize = label ~= nil and label.MaxSize or nil })
 				if row[2] == nil then
-					-- Title rows: hidden until Cancel, so the result screen still shows the result title.
+					-- Hidden until Cancel, so the result screen still shows the result title and text.
 					part.Enable = false
 				else
 					transform.anchoredPosition = Vector2(row[2], row[3])
 					transform.RectSize = Vector2(row[4], row[5])
+					if row[6] ~= nil then transform.UIScale = Vector3(row[6], row[6], 1) end
 					if label ~= nil then label.HorizontalAlignment = TextHorizontalAlignmentOption.Center end
-					if row[1] == "Instruction" then label.FontSize = 24 label.MinSize = 22 label.MaxSize = 24 end
 					if row[1] == "RoundText" then label.FontSize = 30 label.MinSize = 26 label.MaxSize = 30 end
 				end
 			end
 		end
 		self:ApplyChrome()
 		self:Prepare()
-		log("[VRF] LOCK_UI_READY theme=starlight_vault progressWidth=880 progressHeight=26 title=hidden actionHeight=88")
+		log("[VRF] LOCK_UI_READY theme=starlight_vault lift=" .. tostring(lift) .. " dialScale=1.2 cardsX=400"
+			.. " progressWidth=1080 progressHeight=30 title=hidden instruction=hidden actionHeight=88")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -208,6 +221,7 @@ script ManualExplorationLockPresenterLogic extends Logic
 				if row.enabled ~= nil then row.entity.Enable = row.enabled end
 				row.entity.UITransformComponent.anchoredPosition = row.pos
 				row.entity.UITransformComponent.RectSize = row.size
+				if row.scale ~= nil then row.entity.UITransformComponent.UIScale = row.scale end
 				local label = row.entity.TextGUIRendererComponent
 				if label ~= nil then
 					label.HorizontalAlignment = row.alignment

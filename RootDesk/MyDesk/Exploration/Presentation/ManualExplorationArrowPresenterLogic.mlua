@@ -11,8 +11,9 @@ script ManualExplorationArrowPresenterLogic extends Logic
 		self._T.saved = {}
 		local view = _ManualExplorationMiniGameMotionLogic
 		-- name, x, y, width, height, font size (nil keeps the font)
-		for _, row in ipairs({ { "ScoreText", -230, -432, 420, 48, 30 }, { "RoundText", 230, -432, 420, 48, 30 },
-			{ "ProgressTrack", 0, -484, 848, 26, nil }, { "ProgressTrack/Fill", 0, 0, 1, 26, nil } }) do
+		-- 2026-10-20: wider status row and progress bar (848 -> 1100) under the field lifted to y=40.
+		for _, row in ipairs({ { "ScoreText", -270, -428, 500, 52, 34 }, { "RoundText", 270, -428, 500, 52, 34 },
+			{ "ProgressTrack", 0, -486, 1100, 30, nil }, { "ProgressTrack/Fill", 0, 0, 1, 30, nil } }) do
 			local part = view:FindPart(row[1])
 			if isvalid(part) then
 				self:Remember(part)
@@ -41,7 +42,7 @@ script ManualExplorationArrowPresenterLogic extends Logic
 		local arrow = view:FindPart("ArrowPanel/Arrow1")
 		log("[VRF] ARROW_UI_READY layout=bottom_center_status arena=848x848 uiScale=2 arrowScale="
 			.. tostring(isvalid(arrow) and arrow.UITransformComponent.UIScale.x or -1) .. " hiddenChrome=" .. tostring(hidden)
-			.. " sideCards=false progress=848x26 controls=arrows_wasd_drag")
+			.. " sideCards=false fieldY=40 progress=1100x30 controls=arrows_wasd_drag")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -51,8 +52,8 @@ script ManualExplorationArrowPresenterLogic extends Logic
 		local panel = view:FindPart("ArrowPanel")
 		if isvalid(panel) then
 			self:Remember(panel)
-			-- Raised so the field (y 448..-400) leaves the bottom strip for the status row and progress bar.
-			panel.UITransformComponent.anchoredPosition = Vector2(0, 24)
+			-- Raised so the field (y 464..-384) leaves the bottom strip for the status row and progress bar.
+			panel.UITransformComponent.anchoredPosition = Vector2(0, 40)
 			panel.UITransformComponent.UIScale = Vector3(2, 2, 1)
 			-- 2026-10-16: the avatar and its hit flash are half of the scaled field's size (ARROW_HIT_HALF_* match).
 			for _, part in ipairs(panel.Children:ToTable()) do
@@ -132,11 +133,12 @@ script ManualExplorationArrowPresenterLogic extends Logic
 		-- layout is active. RestoreLayout puts its authored position, size and font back (Remember ran in Begin).
 		local title = _ManualExplorationMiniGameMotionLogic:FindPart("GameTitle")
 		if self._T.saved ~= nil and isvalid(title) then
-			title.UITransformComponent.anchoredPosition, title.UITransformComponent.RectSize = Vector2(0, 492), Vector2(900, 64)
+			-- y 476..532: just above the field's top edge (y=464).
+			title.UITransformComponent.anchoredPosition, title.UITransformComponent.RectSize = Vector2(0, 504), Vector2(900, 56)
 			local label = title.TextGUIRendererComponent
 			if label ~= nil then
 				label.HorizontalAlignment = TextHorizontalAlignmentOption.Center
-				label.FontSize, label.MinSize, label.MaxSize = 36, 28, 36
+				label.FontSize, label.MinSize, label.MaxSize = 34, 28, 34
 			end
 			title.Enable = true
 		end

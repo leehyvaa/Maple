@@ -29,9 +29,8 @@ function apply(b) {
   // 2026-10-20: the minigame title is no longer shown, so the title plaque and its wings are retired.
   for (const name of ['DecorB/PlaqueShadow','DecorB/Plaque','DecorB/Wing0','DecorB/Wing1','DecorB/WingStud0','DecorB/WingStud1'])
     if (b.find(p(name))) b.remove(p(name));
-  inset('DecorB/Ribbon', [0,251], [960,56], '#2A211B', '#100C0A', 2, .9);
-  plate('DecorB/Ribbon/TipLeft', [-477,0], [6,56], EMBER, 1);
-  plate('DecorB/Ribbon/TipRight', [477,0], [6,56], EMBER, 1);
+  // 2026-10-20: the instruction text is hidden during play, so its ribbon is retired too.
+  if (b.find(p('DecorB/Ribbon'))) b.remove(p('DecorB/Ribbon'));
   // Depth rails with ember notches replace A's corner brackets.
   for (const [i, x] of [-1,1].entries()) {
     plate(`DecorB/Rail${i}`, [x*497,22], [4,380], '#4A3E35', 1, .9);

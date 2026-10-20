@@ -63,11 +63,24 @@ script ManualExplorationMiningPresenterLogic extends Logic
 		end
 		local variantB = self.MiningUIVariant == "B"
 		self:ApplyChrome(variantB)
-		-- The straight timing bar owns the strip between the ore and the footer, so hit feedback sits above the ore.
-		-- 2026-10-20: thicker progress bar and larger progress text so the round progress reads at a glance.
+		-- 2026-10-20: with the title and instruction gone, the scene (ore, miner, corners, bar) is lifted into the
+		-- freed top area while the footer stays where it was; the footer is counter-shifted inside the panel.
+		local lift = 120
+		self:PlaceStatus("MiningPanel", 0, lift, 940, 420)
+		if variantB then
+			self:PlaceStatus("MiningPanel/FooterB", 0, -296 - lift, 1022, 232)
+		else
+			-- A's footer, progress bed and progress bar are widened (940 -> 1160, progress 864 -> 1080).
+			for _, row in ipairs({ { "MiningPanel/Footer", 0, -302 - lift, 1160, 204 }, { "MiningPanel/Footer/Inset", 0, 0, 1156, 200 },
+				{ "MiningPanel/Footer/TopLight", 0, 99, 1100, 2 }, { "MiningPanel/Footer/ProgressBed", 0, 32, 1092, 40 },
+				{ "MiningPanel/Footer/ProgressBed/Inset", 0, 0, 1088, 36 } }) do
+				self:PlaceStatus(row[1], row[2], row[3], row[4], row[5])
+			end
+		end
+		-- Hit feedback sits above the lifted ore; the round, score and progress rows stay on the footer.
 		local layout = {
-			{ "FeedbackText", 0, 168, 900, 34 }, { "ProgressTrack", 0, -272, 864, 30 }, { "RoundText", -230, -232, 400, 40 },
-			{ "ScoreText", 328, -232, 210, 40 }, { "ActionButton", 0, -347, 480, 88 }, { "InputHint", 0, -347, 100, 34 } }
+			{ "FeedbackText", 0, 168 + lift, 900, 34 }, { "ProgressTrack", 0, -272, 1080, 30 }, { "RoundText", -340, -232, 400, 40 },
+			{ "ScoreText", 435, -232, 210, 40 }, { "ActionButton", 0, -347, 480, 88 }, { "InputHint", 0, -347, 100, 34 } }
 		if variantB then
 			-- Split footer: wide strike button left; round, progress and the two status chips on the right.
 			layout = {
@@ -77,10 +90,10 @@ script ManualExplorationMiningPresenterLogic extends Logic
 		for _, row in ipairs(layout) do self:PlaceStatus(row[1], row[2], row[3], row[4], row[5]) end
 		local bar = self:Part("MiningPanel/Bar")
 		if isvalid(bar) then
-			-- A's footer starts at y=-200 and B's taller footer at y=-180; the bar sits just above either.
-			bar.UITransformComponent.anchoredPosition = Vector2(0, variantB and -158 or -168)
-			-- 2026-10-20: the timing bar is drawn 1.2x (720x48); the needle and zones scale with it.
-			bar.UITransformComponent.UIScale = Vector3(1.2, 1.2, 1)
+			-- Panel-local: A's 1.5x bar (900x60) sits at screen y=-140, between the lifted ore and the footer
+			-- (top y=-200); B keeps its 1.2x bar at screen y=-158 above its taller footer (top y=-180).
+			bar.UITransformComponent.anchoredPosition = Vector2(0, (variantB and -158 or -140) - lift)
+			bar.UITransformComponent.UIScale = variantB and Vector3(1.2, 1.2, 1) or Vector3(1.5, 1.5, 1)
 			bar.Enable = true
 		end
 		local track = self:Part("ProgressTrack")
@@ -129,13 +142,6 @@ script ManualExplorationMiningPresenterLogic extends Logic
 				end
 			end
 		end
-		self:PlaceStatus("Instruction", 0, 251, 920, 60)
-		local instruction = self:Part("Instruction")
-		if isvalid(instruction) then
-			instruction.TextGUIRendererComponent.FontSize = 24
-			instruction.TextGUIRendererComponent.MinSize = 22
-			instruction.TextGUIRendererComponent.MaxSize = 24
-		end
 		local action = self:Part("ActionButton")
 		if isvalid(action) then action.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.mining_action") end
 		local miner = self:Part("MiningPanel/Miner")
@@ -144,11 +150,12 @@ script ManualExplorationMiningPresenterLogic extends Logic
 		round.orbitAngle = 45
 		self:SyncCostume()
 		self:Frame(round, 0)
-		log("[VRF] MINING_ORBIT_BEGIN quadrant=NE gauge=straight_bar barY=" .. tostring(variantB and -158 or -172)
-			.. " feedbackY=" .. tostring(variantB and -208 or 168) .. " axe=avatar_" .. self.SwingAction .. " footer=center")
+		log("[VRF] MINING_ORBIT_BEGIN quadrant=NE gauge=straight_bar barY=" .. tostring(variantB and -158 or -140)
+			.. " feedbackY=" .. tostring(variantB and -208 or 168 + lift) .. " lift=" .. tostring(lift)
+			.. " axe=avatar_" .. self.SwingAction .. " footer=center")
 		log("[VRF] MINING_UI_POLISH_READY variant=" .. (variantB and "B theme=ember_forge" or "A theme=brass_teal")
-			.. " progressWidth=" .. tostring(variantB and 420 or 864) .. " progressHeight=" .. tostring(variantB and 24 or 30)
-			.. " barScale=1.2 title=hidden actionHeight=" .. tostring(variantB and 100 or 88)
+			.. " progressWidth=" .. tostring(variantB and 420 or 1080) .. " progressHeight=" .. tostring(variantB and 24 or 30)
+			.. " barScale=" .. (variantB and "1.2" or "1.5") .. " title=hidden instruction=hidden actionHeight=" .. tostring(variantB and 100 or 88)
 			.. " progressFront=true input=" .. (variantB and "chip" or "button_keycap"))
 	end
 
@@ -164,7 +171,7 @@ script ManualExplorationMiningPresenterLogic extends Logic
 		end
 		-- 2026-10-20: no title during play in either variant (the header plate goes with it); Cancel brings
 		-- them back for the result screen, which writes the result title into GameTitle.
-		for _, name in ipairs({ "GameTitle", "Eyebrow", "HeaderPlate", "HeaderRule", "HeaderRuleRight", "HeaderGem",
+		for _, name in ipairs({ "GameTitle", "Eyebrow", "Instruction", "HeaderPlate", "HeaderRule", "HeaderRuleRight", "HeaderGem",
 			"Rivet1", "Rivet2", "Rivet3", "Rivet4" }) do
 			local part = self:Part(name)
 			if isvalid(part) then
@@ -300,7 +307,9 @@ script ManualExplorationMiningPresenterLogic extends Logic
 	method void Cancel()
 		-- Restores the shared scene and control layout on completion, exit, or retry.
 		if self._T.saved == nil then return end
-		for _, row in ipairs(self._T.saved) do
+		-- Newest first, so an entity remembered twice ends on its first (authored) capture.
+		for index = #self._T.saved, 1, -1 do
+			local row = self._T.saved[index]
 			if isvalid(row.entity) then
 				row.entity.Enable = row.enabled
 				row.entity.UITransformComponent.anchoredPosition = row.position
