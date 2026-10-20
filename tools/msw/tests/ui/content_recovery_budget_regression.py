@@ -125,15 +125,15 @@ class ContentRecoveryBudgetRegression(unittest.TestCase):
             assert(v._T.autoRecovery.requestId=='original' and mutations==0)
         ''')
 
-    def test_clinic_exhaustion_reenables_only_original_operation_recheck(self):
+    def test_clinic_legacy_timer_and_retry_cannot_replay_original_mutation(self):
         self.lua.execute('''
             local v=_FacilityClinicUILogic;v._T={};v.DialogMode='SELECT';v.Busy=true
             v.Context={QueryRecovery=function()reads=reads+1;return 'read'..reads end,
                 GetBridge=function()return bridge end,TrackRequest=function()end}
             v.RenderDialog=function()end
             v._T.recoveryRequest={operation='StartLifecycleJob',requestId='original',kind='CLINIC',characterId='C1'}
-            repeatTick(v);assert(reads==2 and not v.Busy and v._T.recoveryRetryReady)
-            v:RetryRecoveryRequest();assert(mutations==1 and retriedId=='original' and v.Busy)
+            repeatTick(v);assert(reads==0 and v._T.recoveryRequest.requestId=='original')
+            v:RetryRecoveryRequest();assert(mutations==0 and v._T.recoveryRequest.requestId=='original')
         ''')
 
     def test_shop_persistent_recovery_loss_keeps_order_identity_and_enables_recheck(self):
@@ -215,14 +215,14 @@ class ContentRecoveryBudgetRegression(unittest.TestCase):
             assert(reads==2 and mutations==2 and not v.Active and routes==1 and finished==0)
         ''')
 
-    def test_scout_query_exhaustion_retains_original_start_for_explicit_retry(self):
+    def test_scout_legacy_pending_start_never_grants_explicit_mutation_retry(self):
         self.lua.execute('''
             local v=_FacilityManagementUILogic;v._T={scoutStarts={[1]={requestId='original'}}}
             v.ScreenRoot={Enable=true};v.OpenMode='SCOUT';v.StatusText={};v.Render=function()end
             v.Refresh=function()reads=reads+1 end;v.GetBridge=function()return bridge end
             _RandomConsumablePresentationLogic={NotifyBlocked=function()return false end}
-            repeatTick(v);assert(reads==2 and v._T.scoutStarts[1].retryReady)
-            v:StartJob('SCOUT','1');assert(mutations==1 and retriedId=='original')
+            repeatTick(v);assert(reads==0 and v._T.scoutStarts[1].requestId=='original')
+            v:StartJob('SCOUT','1');assert(mutations==0)
             assert(not v._T.scoutStarts[1].retryReady)
         ''')
 
