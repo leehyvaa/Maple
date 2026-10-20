@@ -266,6 +266,8 @@ class ResilienceEngine:
             economic = event.get('severity') == 'SEV1'
             severity = 'SEV1' if terminal or economic or regression else 'SEV2'
             playbook = 'PB2' if terminal else ('PB1' if event['eventType'] in ('WRITE_UNCERTAIN', 'WRITE_ROLLFORWARD') else 'PB3')
+            display_type = event['eventType']
+            shared_mail_quota = False
             if event['eventType'] == 'CATALOG_INVALID':
                 playbook = 'PB5 카탈로그 기능 차단'
             elif event['eventType'] == 'WRITE_BUDGET_EXCEEDED':
@@ -273,7 +275,14 @@ class ResilienceEngine:
             elif event['eventType'] == 'CATALOG_FALLBACK':
                 # Retain old producer ingestion without claiming the new build restores a full catalog copy.
                 playbook = 'PB5 구버전 카탈로그 fallback'
-            detail = (f"{severity} {playbook} {'REGRESSION ' if regression else ''}{event['eventType']} "
+            elif event['ruleId'] == 'MAIL.LOGIN.REGISTRY' and event['eventType'] in ('LOAD_FAILED', 'ISOLATION_RELEASED'):
+                # The shared registry read failed; the player's account login remains successful.
+                playbook = 'PB6 경제 데이터 격리'
+                display_type = '공유우편 확인 실패' if event['eventType'] == 'LOAD_FAILED' else '공유우편 확인 복구'
+                if event.get('confirmationReadCode') == 1000005:
+                    severity, playbook = 'SEV1', 'PB4 크레딧 소진'
+                    shared_mail_quota = True
+            detail = (f"{severity} {playbook} {'REGRESSION ' if regression else ''}{display_type} "
                       f"rule={event['ruleId']} code={event['code']} build={event['build']}\n"
                       f"root={root[:16]} fingerprint={fingerprint[:16]} incident={event.get('incidentId', '')}\n"
                       f"ruleLocation={event.get('ruleLocation', 'UNKNOWN')} transition={event.get('terminalTransitionLocation', 'NONE')} "
@@ -282,7 +291,9 @@ class ResilienceEngine:
             if event['ruleId'] == 'MARKET.PERIODIC_SETTLEMENT':
                 self.market_notice(db, scope, event, at)
             else:
-                self.notice(db, scope, 'REGRESSION' if regression else 'FIRST_EVENT', fingerprint, detail, at)
+                # A prior timeout has the same wrapper code. It must not consume the first quota alert.
+                kind = 'SHARED_MAIL_QUOTA' if shared_mail_quota else ('REGRESSION' if regression else 'FIRST_EVENT')
+                self.notice(db, scope, kind, fingerprint, detail, at)
         window = doc.get('resilienceWindow')
         if window:
             identity = (scope, window['producerId'], window['generation'], window['sequence'])

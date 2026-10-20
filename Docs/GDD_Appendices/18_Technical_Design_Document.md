@@ -2236,7 +2236,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 로그인 후처리는 `GameplayFactOutboxLogic`·`GeneralMailLogic`·`GlobalMailCampaignLogic`·`PersonalMailDeliveryLogic`이 시작 시 `RegisterOrdered`로 등록한다. 기본 순서는 100·200·300·400이며 동일 priority는 hook ID로 정렬한다. 새 hook도 priority·ID 순서로 실행되고 같은 ID 재등록은 이전 콜백을 대체한다. 등록 목록은 월드 세션 종료 시 해제한다.
 
-`GLOBAL_MAIL` 훅은 최신 전역 캠페인 조회에 성공해야 완료된다. `LoadCampaignState`는 저장 어댑터의 `stale` 표시를 보존하며, `DeliverActiveCampaigns`는 조회 실패·손상된 스키마·오래된 대체값을 훅 오류로 전달한다. Registry의 기존 예외 처리와 DBManager의 `LOGIN_HOOK_FAILED`가 후속 훅·요청 허용을 막는다. 정상 NotFound와 기능 비활성화는 오류로 취급하지 않는다. 정상 재접속에서는 저장되지 못했던 미수령 우편의 철회를 메모리에 복구하고 dirty로 남겨 후속 저장 대상으로 삼으며, 이미 수령한 보상은 회수하지 않는다.
+`GLOBAL_MAIL` 훅의 최신 전역 캠페인 조회가 실패해도 독립 계정 로드는 계속된다. `LoadCampaignState`의 stale·손상·native 오류는 우편 정산 보류와 `MAIL.LOGIN.REGISTRY` 보고로 전달하고, 개인 우편을 비우거나 claimed/delivered 영수증을 변경하지 않는다. 캠페인 보상은 기존 fresh registry 검사 전에는 수령할 수 없다. 일시 오류는 기존 주기에서 자동 재확인하며, 결정적 손상은 기존 서버 주기 검증에서 정상 상태가 확인된 뒤 같은 접속에서 미수령 철회를 반영한다. RECHECK OFF에서는 새로운 장애 복구 조회를 멈춘다. 정상 NotFound와 기능 비활성화는 오류로 취급하지 않는다. 로그인 훅 자체의 영속 저장 보장과 온라인 재정합의 저장 ACK를 구분하며, 이미 수령한 보상은 회수하지 않는다.
 
 
 ### 2026-09-08 UI 통합 리뷰 보완

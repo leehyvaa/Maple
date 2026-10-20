@@ -59,6 +59,7 @@ class CampaignRevokeRegression(unittest.TestCase):
             DateTime.UtcNow.Elapsed = now + _UtcSchedulePolicyLogic.UnixEpochOffsetMs
             enabled, readCode, accountCode, casConflict = true, 0, 0, false
             accountWrites, globalReads, casCalls, notifications, timers, personalHooks = 0, 0, 0, 0, 0, 0
+            accountWriteModels={};globalReadModelCredits=0
             _OperationalFlagLogic = setmetatable({ IsFeatureEnabled = function() return enabled end },{__index=_OperationalFlagLogic})
             _MailCatalogLogic = { FindInvalidEquipmentAttachment = _MailCatalogLogic.FindInvalidEquipmentAttachment,
                 EnsureLoaded = function() return true end, Revision = 1, MailTemplates = {
@@ -115,6 +116,7 @@ class CampaignRevokeRegression(unittest.TestCase):
                 GetAndWait = function(self, key)
                     globalReads = globalReads + 1
                     assert(key == "campaigns")
+                    globalReadModelCredits=globalReadModelCredits+math.max(1,math.ceil(#(readCode==0 and globalRaw or '')/4000))
                     return readCode, readCode == 0 and globalRaw or ""
                 end,
                 UpdateAndWait = function(self, key, expected, replacement)
@@ -133,6 +135,12 @@ class CampaignRevokeRegression(unittest.TestCase):
                     assert(profile == "profile")
                     return {TransactSetByInfoAndWait = function(self, values)
                         accountWrites = accountWrites + 1
+                        local model={keys=0,bytes=0,credits=0}
+                        for _,raw in pairs(values)do
+                            model.keys=model.keys+1;model.bytes=model.bytes+#raw
+                            model.credits=model.credits+2*math.max(1,math.ceil(#raw/4000))
+                        end
+                        table.insert(accountWriteModels,model)
                         if accountCode ~= 0 then return accountCode, nil end
                         local keys = {}
                         for key, value in pairs(values) do persisted[key.Key] = value table.insert(keys, key) end
@@ -171,17 +179,16 @@ class CampaignRevokeRegression(unittest.TestCase):
             function assertUnavailableLogin(expectedCode)
                 local before = persisted.GeneralMail
                 finishLogin()
-                -- The baseline erroneously opens readiness and permits this real payout.
-                if manager.RequestReady then
-                    local claim = _GeneralMailLogic:Claim(owner, "mail:campaign:first", "after-reconnect")
-                    assert(not claim.ok, "revoked campaign paid " .. tostring(balance()) .. " gold after failed reconciliation")
-                end
-                assert(not manager.RequestReady and not manager.LoadComplete and not manager.LoadSucceeded)
-                assert(personalHooks == 0 and timers == 0 and accountWrites == 1)
+                -- Independent login remains available; campaign payout still checks fresh authoritative state.
+                assert(manager.RequestReady and manager.LoadComplete and manager.LoadSucceeded)
+                local claim = _GeneralMailLogic:Claim(owner, "mail:campaign:first", "after-reconnect")
+                assert(not claim.ok, "revoked campaign paid after failed reconciliation")
+                assert(personalHooks == 1 and timers == 1 and accountWrites == 1)
+                assert(coordinator._T.globalMailReconcilePending and coordinator._T.globalMailRegistryFailureCode==expectedCode)
                 assert(balance() == 0 and persisted.GeneralMail == before)
                 local errors = table.concat(security_error_logs, "|")
                 assert(errors:find("DE-P2 GLOBAL_MAIL_RECONCILE_FAILED code=" .. expectedCode, 1, true))
-                assert(errors:find("DE-ACCOUNT LOGIN_HOOK_FAILED id=GLOBAL_MAIL", 1, true))
+                assert(not errors:find("DE-ACCOUNT LOGIN_HOOK_FAILED id=GLOBAL_MAIL", 1, true))
             end
         """)
 
@@ -241,6 +248,122 @@ class CampaignRevokeRegression(unittest.TestCase):
             assert(storedMail().delivered["campaign:first"] == now)
             assert(storedMail().mails["mail:campaign:first"].revoked and balance() == 0)
         """)
+
+    def test_registry_recovery_reconciles_online_once_without_reconnect_or_regrant(self):
+        self.lua.execute('''
+            revokeWithFailedSave()
+            _SharedStorageLogic.LastKnownGood={};readCode=1000004
+            assertUnavailableLogin('STORAGE_READ_FAILED')
+            local originalDelivered=storedMail().delivered['campaign:first']
+            readCode=0
+            _ResiliencePolicyLogic={IsEnabled=function()return false end}
+            local beforeReads,beforeGetCredits=globalReads,globalReadModelCredits
+            assert(not campaign:TryReconcileOnline(owner) and accountWrites==1 and globalReads==beforeReads)
+            _ResiliencePolicyLogic.IsEnabled=function()return true end
+            assert(campaign:TryReconcileOnline(owner))
+            mail_recovery_io_model={getCalls=globalReads-beforeReads,getCredits=globalReadModelCredits-beforeGetCredits,
+                setCalls=1,setKeys=accountWriteModels[2].keys,setBytes=accountWriteModels[2].bytes,setCredits=accountWriteModels[2].credits}
+            assert(manager.RequestReady and accountWrites==2 and personalHooks==1)
+            assert(not coordinator._T.globalMailReconcilePending and coordinator._T.globalMailRegistryFailureCode==nil)
+            assert(storedMail().mails['mail:campaign:first'].revoked)
+            assert(storedMail().delivered['campaign:first']==originalDelivered and balance()==0)
+            assert(campaign:TryReconcileOnline(owner) and accountWrites==2)
+        ''')
+        import json
+        import os
+        report = os.environ.get('DE_MAIL_RECOVERY_REPORT')
+        if report:
+            Path(report).write_text(json.dumps({'scope':'HOST_V1_SYNTHETIC_REGISTRY_AND_MAILBOX',
+                'nativeBillingMeasured':False, 'model':dict(self.lua.globals().mail_recovery_io_model.items())},
+                indent=2),encoding='utf-8')
+
+    def test_corrupt_shared_registry_waits_for_verified_health_then_reconciles_same_revision(self):
+        self.lua.execute('''
+            revokeWithFailedSave()
+            local valid=globalRaw
+            local revision=_HttpService:JSONDecode(valid).revision
+            campaign.LastObservedRevision=revision
+            globalRaw='{"schemaVersion":999,"campaigns":{}}'
+            assertUnavailableLogin('MAIL_CAMPAIGN_SCHEMA_INVALID')
+            _ResiliencePolicyLogic={IsEnabled=function()return true end}
+            assert(coordinator._T.globalMailWaitRegistryRevision~=nil)
+            assert(not campaign:TryReconcileOnline(owner) and accountWrites==1)
+            globalRaw=valid
+            _UserService.UserEntities={Values={owner}}
+            campaign:ReconcileOnlineRevision()
+            assert(manager.RequestReady and accountWrites==2 and personalHooks==1)
+            assert(coordinator._T.globalMailRegistryFailureCode==nil and storedMail().mails['mail:campaign:first'].revoked)
+            campaign:ReconcileOnlineRevision();assert(accountWrites==2 and balance()==0)
+        ''')
+
+    def test_quota_and_report_failure_keep_login_and_existing_mail_receipts(self):
+        self.lua.execute('''
+            revokeWithFailedSave()
+            _SharedStorageLogic.LastKnownGood={};readCode=1000005
+            local events={}
+            _ResilienceReportLogic={RecordRuleEvaluation=function()error('counter transport failed')end,
+                Record=function(_,_,event)table.insert(events,event);error('report transport failed')end}
+            assertUnavailableLogin('STORAGE_READ_FAILED')
+            assert(#events==1 and events[1].ruleId=='MAIL.LOGIN.REGISTRY'
+                and events[1].confirmationReadCode==1000005 and events[1].severity=='SEV1')
+            assert(coordinator._T.globalMailRetryAtElapsedSeconds>=_UtilLogic.ElapsedSeconds+60)
+            assert(coordinator._T.globalMailWaitRegistryRevision==nil)
+            assert(manager.RequestReady and not manager._T.protectedShell and balance()==0)
+        ''')
+
+    def test_timeout_to_quota_transition_reports_the_escalation_without_another_write(self):
+        self.lua.execute('''
+            revokeWithFailedSave()
+            _SharedStorageLogic.LastKnownGood={};readCode=1000004
+            local events={}
+            _ResilienceReportLogic={Record=function(_,_,event)table.insert(events,event)end}
+            assertUnavailableLogin('STORAGE_READ_FAILED')
+            assert(#events==1 and events[1].confirmationReadCode==1000004)
+            _ResiliencePolicyLogic={IsEnabled=function()return true end}
+            readCode=1000005
+            assert(not campaign:TryReconcileOnline(owner))
+            assert(#events==2 and events[2].confirmationReadCode==1000005 and events[2].severity=='SEV1')
+            assert(manager.RequestReady and accountWrites==1 and balance()==0)
+        ''')
+
+    def test_actual_a23_shared_reader_writer_roundtrip_accepts_recovered_registry(self):
+        import json
+        import subprocess
+        import mlua_test_harness as parser
+
+        self.lua.execute('''
+            revokeWithFailedSave()
+            _SharedStorageLogic.LastKnownGood={};readCode=1000004
+            assertUnavailableLogin('STORAGE_READ_FAILED')
+            readCode=0;_ResiliencePolicyLogic={IsEnabled=function()return true end}
+            assert(campaign:TryReconcileOnline(owner))
+            current_registry_raw=globalRaw
+        ''')
+        path = 'RootDesk/MyDesk/Mail/Storage/GlobalMailCampaignStateStorageLogic.mlua'
+        source = subprocess.check_output(['git', 'show', 'a23a64a6:' + path], cwd=ROOT).decode('utf-8-sig')
+        old = self.lua.table_from({'ImmutableHistoryByKey': self.lua.table()})
+        for name, params, body in parser.method_bodies(source):
+            if name not in {'ValidateStoredState', 'HasValidSnapshots', 'IsValidTemplateSnapshot', 'EncodeState'}:
+                continue
+            names = [parameter.strip().split()[-1] for parameter in params.split(',') if parameter.strip()]
+            lowered = parser.lower_continue(parser.lower_compound_assignments(body))
+            old[name] = self.lua.eval('function(self' + (', ' + ', '.join(names) if names else '') + ')\n' + lowered + '\nend')
+        self.lua.globals().released_mail_state = old
+        self.lua.execute('''
+            local value=_HttpService:JSONDecode(current_registry_raw)
+            assert(released_mail_state:ValidateStoredState(value),'a23 rejects current registry')
+            local saved=released_mail_state:EncodeState(value)
+            assert(released_mail_state:ValidateStoredState(_HttpService:JSONDecode(saved)))
+            globalRaw=saved
+            local current=campaign:LoadCampaignState()
+            assert(current.ok and not current.stale and current.data.campaigns[1].revoked)
+            assert(current.data.revision==value.revision and #current.data.campaigns==#value.campaigns)
+            old_roundtrip_registry_json=_HttpService:JSONEncode(current.data)
+            assert(accountWrites==2 and balance()==0)
+        ''')
+        self.assertTrue(json.loads(self.lua.globals().old_roundtrip_registry_json)
+                        == json.loads(self.lua.globals().current_registry_raw),
+                        'actual a23 writer/current reader changed registry fields')
 
     def test_true_missing_registry_is_not_a_read_failure(self):
         self.lua.execute("""

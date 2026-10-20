@@ -182,6 +182,24 @@ class ResilienceCollectorTests(unittest.TestCase):
         self.assertNotIn('1000005',content)
         self.assertNotIn('크레딧 소진',content)
 
+    def test_shared_mail_read_failure_is_not_titled_as_account_login_failure(self):
+        event=dict(self.event(event_type='LOAD_FAILED'),ruleId='MAIL.LOGIN.REGISTRY',domain='GeneralMail',
+                   code='STORAGE_READ_FAILED',confirmationReadCode=1000004,requestOperation='GLOBAL_MAIL')
+        self.archive.ingest(self.doc(events=[event]))
+        recovered=dict(event,eventId='recovered',eventType='ISOLATION_RELEASED',
+                       code='MAIL_REGISTRY_RECONCILED',confirmationReadCode=0)
+        self.archive.ingest(self.doc('recovered-doc',events=[recovered]))
+        quota=dict(event,eventId='quota',confirmationReadCode=1000005)
+        self.archive.ingest(self.doc('quota-doc',events=[quota]))
+        with self.archive.connect() as db:
+            contents=[json.loads(row[0])['content'] for row in db.execute('SELECT body FROM alerts')]
+            stored=[json.loads(row[0]) for row in db.execute('SELECT body FROM resilience_events')]
+        self.assertTrue(any('SEV2 PB6 경제 데이터 격리 공유우편 확인 실패' in value for value in contents))
+        self.assertTrue(any('PB6 경제 데이터 격리 공유우편 확인 복구' in value for value in contents))
+        self.assertTrue(any('SEV1 PB4 크레딧 소진 공유우편 확인 실패' in value for value in contents))
+        self.assertTrue(all('PB1' not in value for value in contents))
+        self.assertEqual([value['eventType'] for value in stored].count('LOAD_FAILED'),2)
+
     def test_patch_without_traffic_cannot_verify_and_recurrence_regresses(self):
         self.archive.ingest(self.doc(events=[self.event()]))
         root = self.engine.status(self.archive)['rules'][0]['rootFingerprint']

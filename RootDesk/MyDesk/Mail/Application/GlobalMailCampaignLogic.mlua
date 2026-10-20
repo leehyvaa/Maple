@@ -36,9 +36,16 @@ script GlobalMailCampaignLogic extends Logic
 	method void ReconcileOnlineRevision()
 		-- One instance-level read recovers a lost world hint; campaign claims check separately.
 		local state = self:LoadCampaignState()
-		if not state.ok or state.stale or state.data.revision <= self.LastObservedRevision then return end
-		self.LastObservedRevision = state.data.revision
-		for _, owner in ipairs(_UserService.UserEntities.Values) do self:TryReconcileOnline(owner) end
+		if not state.ok or state.stale then return end
+		local changed=state.data.revision>self.LastObservedRevision
+		if changed then self.LastObservedRevision=state.data.revision end
+		for _, owner in ipairs(_UserService.UserEntities.Values) do
+			local coordinator=isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
+			if changed or (coordinator~=nil and coordinator._T.globalMailRegistryFailureCode~=nil) then
+				if coordinator~=nil then coordinator._T.globalMailWaitRegistryRevision=nil end
+				self:TryReconcileOnline(owner)
+			end
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -49,8 +56,12 @@ script GlobalMailCampaignLogic extends Logic
 		if not coordinator.OperationInProgress then return {ok=false,code="ACCOUNT_BUSY"} end
 		local elapsed = _UtilLogic.ElapsedSeconds
 		local generation = coordinator._T.globalMailReconcileGeneration or 0
+		pcall(function() _ResilienceReportLogic:RecordRuleEvaluation("MAIL.LOGIN.REGISTRY",1) end)
 		local state = self:LoadCampaignState()
-		if not state.ok or state.stale then return {ok=false,code=state.stale and "MAIL_CAMPAIGN_STALE" or state.code} end
+		if not state.ok or state.stale then
+			self:RememberRegistryFailure(owner,state)
+			return {ok=false,code=state.stale and "MAIL_CAMPAIGN_STALE" or state.code}
+		end
 		local component = isvalid(owner) and owner:GetComponent("script.PlayerGeneralMailComponent") or nil
 		local beforePayload = component ~= nil and component.PayloadJson or ""
 		local delivery = self:ReconcileCampaigns(owner, state.data)
@@ -67,13 +78,48 @@ script GlobalMailCampaignLogic extends Logic
 		coordinator._T.globalMailWaitCatalogRevision = not changedDuringSave and delivery.waitCatalogRevision or nil
 		coordinator._T.globalMailRetryAtElapsedSeconds = not delivery.complete and not changedDuringSave
 			and elapsed + self:GetOperationsPolicy().MAIL_RECONCILE_SECONDS or 0
+		if delivery.complete and not changedDuringSave and coordinator._T.globalMailRegistryFailureCode~=nil then
+			coordinator._T.globalMailRegistryFailureCode,coordinator._T.globalMailWaitRegistryRevision=nil,nil
+			coordinator._T.globalMailRegistryFailureNative=nil
+			pcall(function() _ResilienceReportLogic:Record(owner,{eventType="ISOLATION_RELEASED",domain="GeneralMail",
+				code="MAIL_REGISTRY_RECONCILED",ruleId="MAIL.LOGIN.REGISTRY",requestKind="BACKGROUND_RECOVERY",
+				requestOperation="GLOBAL_MAIL_RECONCILE",userVisible="NONE"}) end)
+		end
 		return {ok=true,code="OK"}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RememberRegistryFailure(Entity owner, table state)
+		-- Campaign payouts already require a fresh registry. Preserve the mailbox and continue independent login.
+		local coordinator=isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
+		if coordinator==nil then return end
+		local code=state.stale and "MAIL_CAMPAIGN_STALE" or tostring(state.code or "MAIL_REGISTRY_UNAVAILABLE")
+		local native=tonumber(state.nativeCode) or -1
+		local transient=native==1000001 or native==1000004 or native==1000005 or native==1000006
+		coordinator._T.globalMailReconcilePending=true
+		coordinator._T.globalMailWaitCatalogRevision=nil
+		-- Deterministic shared-data failures wait for a validated revision; only infrastructure failures poll.
+		coordinator._T.globalMailWaitRegistryRevision=not transient and self.LastObservedRevision or nil
+		local delayOk,delay=pcall(function()return self:GetOperationsPolicy().MAIL_RECONCILE_SECONDS end)
+		if not delayOk or type(delay)~="number" or delay<1 then delay=300 end
+		coordinator._T.globalMailRetryAtElapsedSeconds=_UtilLogic.ElapsedSeconds+math.max(native==1000005 and 60 or 10,delay)
+		if coordinator._T.globalMailRegistryFailureCode~=code or coordinator._T.globalMailRegistryFailureNative~=native then
+			coordinator._T.globalMailRegistryFailureCode=code
+			coordinator._T.globalMailRegistryFailureNative=native
+			pcall(function() _ResilienceReportLogic:Record(owner,{eventType="LOAD_FAILED",domain="GeneralMail",
+				code=code,confirmationReadCode=native,ruleId="MAIL.LOGIN.REGISTRY",requestKind="LOGIN_BOOTSTRAP",
+				requestOperation="GLOBAL_MAIL",severity=native==1000005 and "SEV1" or "SEV2",userVisible="FEATURE_UNAVAILABLE"}) end)
+		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean TryReconcileOnline(Entity owner)
 		local coordinator = isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
 		if coordinator == nil then return false end
+		if coordinator._T.globalMailRegistryFailureCode~=nil then
+			if not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_RECHECK_ENABLED")
+				or coordinator._T.globalMailWaitRegistryRevision~=nil then return false end
+		end
 		coordinator._T.globalMailReconcilePending = true
 		coordinator._T.globalMailReconcileGeneration = (coordinator._T.globalMailReconcileGeneration or 0) + 1
 		coordinator._T.globalMailRetryAtElapsedSeconds = 0
@@ -225,12 +271,13 @@ script GlobalMailCampaignLogic extends Logic
 	method void DeliverActiveCampaigns(Entity owner)
 		-- Require a current registry before login can expose a persisted mailbox for claims.
 		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return end
+		pcall(function() _ResilienceReportLogic:RecordRuleEvaluation("MAIL.LOGIN.REGISTRY",1) end)
 		local state = self:LoadCampaignState()
 		if not state.ok or state.stale then
 			local code = state.stale and "MAIL_CAMPAIGN_STALE" or state.code
 			log_error("DE-P2 GLOBAL_MAIL_RECONCILE_FAILED code=" .. tostring(code))
-			-- RunLogin catches hook errors and keeps request readiness closed.
-			error(code)
+			self:RememberRegistryFailure(owner,state)
+			return
 		end
 		local delivery = self:ReconcileCampaigns(owner, state.data)
 		if not delivery.complete then
