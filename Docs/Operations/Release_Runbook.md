@@ -125,6 +125,8 @@
 node tools/msw/live_resilience_gate.cjs --live-base 24652947a --scope six --snapshot "<승인된 로컬 계정 사본>" --deadline-utc "<단계 종료 UTC>" --summary "<시스템-임시-폴더/report.json>"
 ```
 
+2026-10-20 12:02:35 UTC 1단계 실행: 후보 `547549cc`, 라이브 `24652947a`, RPC184·호스트 선택33/33 PASS. 기준1의 Maker 롤백과 기준5/6은 NOT_RUN이므로 전체는 PENDING이다. 제품 기준 위반0으로 2단계 수정 대상은 없고, 메인 WIP70경로 중 후보와11경로가 겹쳐 통합은 처리 방침 대기다. 상세 근거와 다음 업데이트 목록은 [현재 실행 기록](Live_Release_Hardening.md#1단계-완료-기록--2026-10-20-120235-utc)을 따른다.
+
 ### B1/B2 형식 반출과 합성 코퍼스
 
 `resilienceShapes` reader를 지원하는 collector와 `storage_shapes.py`, 공개 정본 `tools/msw/fixtures/resilience/storage_shape_contract.json`을 먼저 배포한다. 단독 collector 폴더에는 계약 JSON을 `storage_shapes.py` 옆에 둔다. 기존 secret/DB/다른 의존 파일을 유지하며, 실제 배포는 별도 승인 후 수행한다. 구 collector는 새 봉투를 거절할 수 있으므로 reader 확인 전 `RESILIENCE_SHAPE_CAPTURE_ENABLED`를 켜지 않는다. OFF는 새 수집 및 미전송 형식을 버리고 이미 진행 중인 HTTP를 되돌리지는 않는다. 게임 계정 저장 키·스키마와 원문은 변경하지 않는다.
@@ -242,7 +244,7 @@ Maker 작업 폴더는 `C:/DungeonExplorers`로 유지한다. 사용 금지는 �
 - [ ] **시장:** 90→180→90 운영 전환에서 실제 서버별 반영 시간과 읽기 간격을 기록하고, 서버마다1명인 경우 배지0회/40회 시나리오의 총 Get을 비교한다. 화면을 열지 않아도 마감 후 한 주기 안에 낙찰/환불 배지, 2서버 동시 CAS·구버전 혼합에서 1회 정산, 일시 실패 다음 주기 회복, 사용자0명/무변경 write0, BuildCountsJson 시장 Get0, 실제 UI/입찰/수령 fresh read를 확인한다.
 - [ ] **현재 스위치 전체 교차:** `OperationalFlagData`의 이번 변경 플래그 목록을 통합 SHA에서 고정한다. ON 저장→OFF 로드·플레이·저장→ON 재로드, 원문/영수증·in-flight 보존. 운영 오버라이드 OFF 전파와 새 ON의 검증 읽기, stale revision 거절·반영 로그를 서버 간 확인한다. 출시 데이터 호환 reader는 자동 복구 스위치 OFF에서도 유지한다.
 - [ ] **Maker 롤백 리허설:** 신규 빌드로 설정 보정·quarantine·mapLandmarks 포함 대표 사본 생성→`24652947a` 로드·저장·재로드→신규 빌드 재로드. raw·경제 값·진행·receipt·새 키를 비교한다. 구버전 거부는 정상 플레이 PASS로 치환하지 않는다. 실제 운영 계정은 사용하지 않는다.
-- [ ] **현재 크레딧:** 통합 SHA·source hash·시나리오를 고정하고 C11 20분을 실행한다. 시작/종료 스냅샷 차이에서 Get/Set/List/Delete별 native calls, 값 UTF-8 bytes/4,000-byte tier, 크레딧/분, 1000005, 누락·in-flight를 보고한다. 유저별 변동 비용 증가0·서버별 시장 고정 예산(90초당 조회 최대1회, 읽기3크레딧 기준2/분;180초1/분)·장애 시 추가 G/2G를 구분하여 검증한다. 퇴장 저장은 별도 창에서 측정한다. 9/28의 7.7 및 10/20의 다른 workload 결과는 동일 조건 비교가 아님을 명시한다.
+- [ ] **현재 크레딧:** live246·통합 SHA/source hash·같은 초기 사본/플래그/행동 일정을 고정하고 각각 C11 20분을 실행한다. Get/Set/List/Delete별 native calls·키·UTF-8 bytes/4,000-byte tier·1000005·누락/in-flight를 남긴다. 게이트 `durationSeconds`는 동일한 고정 관측 창(1200초)이고 **실제 벽시계 경과 `observedDurationSeconds`는 각각 원값으로 별도 기록**한다. 분당 환산으로 총량 감소를 대신하거나 실제 시간을1200으로 고쳐 쓰지 않는다. 여섯 번째 기준은 동일 작업량의 Get·Set 총량 모두 감소다. 서버별 시장 고정 예산과 유저별 변동 비용·장애 비용은 별도 보고한다. 로그인·준비·UserLeave 퇴장 창을 분리하고 종료 시 계측 초기화 전에 관측한다. live246의 nil 페이지 row 및 bootstrap storageObservation 전달 차이로 관측 누락이 있으면 NOT_COMPARABLE이며 PASS로 사용하지 않는다. 9/28의7.7 및 다른 workload의 과거 결과는 현재 비교가 아니다.
 - [ ] **다음 업데이트 목록:** 여섯 완료 기준 밖의 화면 잠금·표시 예외, 전체C·전체shadow 연결·플레이북1~10 확대는 기록만 한다. 이번 시간 제한 안에서 새 수정을 시작하지 않는다.
 
 위 목록의 확장 절차 중 이번 여섯 기준에 해당하지 않는 것은 참고용이며 추가 차단 조건이 아니다. 여섯 필수 결과 중 하나라도 미실행/실패면 배포 준비 완료로 보고하지 않는다. 게이트1시간→위반 수정2시간→통합→Maker·비용3시간의 각 제한을 넘기면 연장하지 않고 결과를 보고하고 멈춘다. 반복 로그·중간 diff·측정 원문은 프로젝트 밖 임시 폴더, 재사용 회귀 입력과 테스트만 fixtures/tests에 둔다.
