@@ -339,6 +339,8 @@ Maker 현재 작업 트리는 빌드 Error/Warning 0, 최종 13도메인 정상 
 
 호스트 근거는 재작성한 `released_owned_catalog_regression.py` 9건이다. 실제 현재 catalog parser에서 ID 삭제와 편성/숙련도/potential 축소를 적용하여 원문 보존·영역 거절·과거 효과 미생성, 정상 current 정의를 확인했다. 승인된 로컬 대표 계정 사본은 실제 a23 decoder/캐릭터 migration/validator → 현재 저장 → a23 재로드에서 캐릭터·기존 영수증을 보존했다. `released_alias_resilience_regression.py` 6건은 동결 7코덱과 실제 a23 decoder의 wire/지문 호환, CSV 행 변경 및 플래그 OFF에서도 필수 해석 유지를 검사했다. current-only UI 2건도 통과했다. native IO는 호출 시 실패하는 호스트 포트이며 Maker 전체 게임/게시 환경 검증은 아니다. 제거된 상세 정의/자동 재해석의 과거 시험 수는 이번 후보의 통과 수에 합산하지 않는다.
 
+분류65~69의 현재 검증 거부는 `optional_domain_load_rows_regression.py` 7건으로 확인했다(25.698초). 합성 손상48종을 플래그 ON/OFF 각각 실제 validator와 bootstrap에 넣어 계정 준비 유지, 관련 영역·영수증 의존 업무 차단, 원문 보존, 최초 읽기1회·추가 쓰기0·강퇴0을 검증했다. 퀘스트·업적의 과거 시계 필드 부재는 지원되는 기본값 보충으로 구분했다. RunHistory의 `entries`는 현재 존재 여부만 검사하므로 문자열 타입까지 거부한다는 주장은 하지 않는다. 항목별 부분 writer는 사용하지 않으며, 네이티브 IO·타이머와 무관한 기본 영역 마이그레이션은 호스트 fixture 포트다. 이 시험 자체는 구버전 전체 실행이나 Maker 검증이 아니다.
+
 이 제거/보존 경계의 추가 DataStorage 호출과 계정 필드·quarantine byte는 0이다. 상세 native CSV 657,445 UTF-8 bytes는 제거했다. 현재 플래그 39개(신규19개)의 all-false 공유 상태는 1,602B, 기존20개의761B와 모두 4,000-byte tier1이다. 정상 flag 조회1회·기존 legacy 부재 fallback21회는 유지한다. `FLAG_RECONCILE_SECONDS=300`은 a23와 현재 모두 같으며 30초로 줄이지 않았다. 이는 해당 변경과 flag 경로의 모델 증거이며 전체 후보의 분당 P7 실측을 대신하지 않는다. Maker/C/P7 통합 검증은 **NOT_RUN**이다.
 
 **승인 상태 해석:** 아래의 '제안/승인 전' 표현은 설계 작성 당시의 기록이다. 이후 사용자의 '어 진행해'로 설계와 수치안은 채택되었으며 실행 PASS를 의미하지 않는다. 정상 최소표본100·감시30/분자2, heartbeat5분, switch 적용 후 SEV1 지속5분 롤백 판단, UI2초/일반10초·로그인25초는 채택값이다. SEV1 전역 자동 보호와 실제 라이브 배포·DB 수리는 별도 승인이다. 시장 경보는 추가 답변에 따라 일시 오류 연속3회, 비일시 오류/1000005 즉시, 동일 alert code30분 집계로 확정했다.
