@@ -833,11 +833,9 @@
         }
       },
       "flagCases": [
-        "DIAMOND_REGISTRATION_RECOVERY_OFF_PRESERVES_ORIGINAL_PLAN_AND_ON_CONFIRMS_WITHOUT_NEW_MUTATION",
         "DIAMOND_REGISTRATION_MEMBERSHIP_OFF_AND_OWNER_LEAVE_NEVER_REBUILD_OR_PUBLISH_A_NEW_EPOCH"
       ],
       "rollbackCases": [
-        "DIAMOND_REGISTRATION_RECOVERY_CURRENT_SAVED_MARKER_ROUND_TRIPS_ACTUAL_A23_LEAGUE_READER_WRITER",
         "DIAMOND_REGISTRATION_MEMBERSHIP_NORMAL_NATIVE_CALLS_AND_SAVED_FIELDS_MATCH_ACTUAL_A23_FLUSH"
       ],
       "creditCase": "DIAMOND_REGISTRATION_MEMBERSHIP_NORMAL_NATIVE_CALLS_AND_SAVED_FIELDS_MATCH_ACTUAL_A23_FLUSH",
@@ -861,7 +859,8 @@
         "Native IO/clock and roster generation use declared host ports; Maker NOT_RUN.",
         "Unknown/credit-rejected absent stable body is not blindly recreated; automatic completion for that branch remains unproven.",
         "Frozen capability is in-session, not a new durable intent across process loss."
-      ]
+      ],
+      "creditPolicy": "Normal actual a23/current native call parity for the named caller mode; Finalize composite executes registration and membership. Recovery round cost is separate and may accumulate."
     },
     {
       "id": "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua#Register",
@@ -927,12 +926,10 @@
         }
       },
       "flagCases": [
-        "DIAMOND_REGISTRATION_RECOVERY_OFF_PRESERVES_ORIGINAL_PLAN_AND_ON_CONFIRMS_WITHOUT_NEW_MUTATION",
-        "DIAMOND_REGISTRATION_MEMBERSHIP_OFF_AND_OWNER_LEAVE_NEVER_REBUILD_OR_PUBLISH_A_NEW_EPOCH"
+        "DIAMOND_REGISTRATION_RECOVERY_OFF_PRESERVES_ORIGINAL_PLAN_AND_ON_CONFIRMS_WITHOUT_NEW_MUTATION"
       ],
       "rollbackCases": [
-        "DIAMOND_REGISTRATION_RECOVERY_CURRENT_SAVED_MARKER_ROUND_TRIPS_ACTUAL_A23_LEAGUE_READER_WRITER",
-        "DIAMOND_REGISTRATION_MEMBERSHIP_NORMAL_NATIVE_CALLS_AND_SAVED_FIELDS_MATCH_ACTUAL_A23_FLUSH"
+        "DIAMOND_REGISTRATION_RECOVERY_CURRENT_SAVED_MARKER_ROUND_TRIPS_ACTUAL_A23_LEAGUE_READER_WRITER"
       ],
       "creditCase": "DIAMOND_REGISTRATION_RECOVERY_NORMAL_NATIVE_CALL_COUNT_MATCHES_ACTUAL_A23_REGISTRATION",
       "testIds": [
@@ -940,6 +937,7 @@
         "DIAMOND_REGISTRATION_MEMBERSHIP_NORMAL_NATIVE_CALLS_AND_SAVED_FIELDS_MATCH_ACTUAL_A23_FLUSH",
         "DIAMOND_REGISTRATION_MEMBERSHIP_OFF_AND_OWNER_LEAVE_NEVER_REBUILD_OR_PUBLISH_A_NEW_EPOCH",
         "DIAMOND_REGISTRATION_RECOVERY_CURRENT_SAVED_MARKER_ROUND_TRIPS_ACTUAL_A23_LEAGUE_READER_WRITER",
+        "DIAMOND_REGISTRATION_RECOVERY_NORMAL_NATIVE_CALL_COUNT_MATCHES_ACTUAL_A23_REGISTRATION",
         "DIAMOND_REGISTRATION_RECOVERY_NORMAL_REGISTRATION_HAS_TWO_ACCOUNT_WRITES_AND_NO_CONFIRMATION_READ",
         "DIAMOND_REGISTRATION_RECOVERY_OFF_PRESERVES_ORIGINAL_PLAN_AND_ON_CONFIRMS_WITHOUT_NEW_MUTATION",
         "DIAMOND_REGISTRATION_RECOVERY_PRIVATE_MARKER_ACK_LOSS_FREEZES_ROSTER_AND_RESUMES_AFTER_EXACT_ACCOUNT_CONFIRMATION",
@@ -953,7 +951,8 @@
         "Native IO/clock and roster generation use declared host ports; Maker NOT_RUN.",
         "Unknown/credit-rejected absent stable body is not blindly recreated; automatic completion for that branch remains unproven.",
         "Frozen capability is in-session, not a new durable intent across process loss."
-      ]
+      ],
+      "creditPolicy": "Normal actual a23/current native call parity for the named caller mode; Finalize composite executes registration and membership. Recovery round cost is separate and may accumulate."
     },
     {
       "id": "RootDesk/MyDesk/League/Application/LeagueApplicationLogic.mlua#AcknowledgeSettlement",
@@ -7877,23 +7876,97 @@
       ],
       "handlerFile": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua",
       "handlerMethod": "RequestRegisterChampionsRoster",
-      "requestKind": "USER_MUTATION_OR_QUERY",
+      "requestKind": "AUTHENTICATED_SHARED_MUTATION",
       "reason": [],
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua",
-        "line": 74,
+        "line": 87,
         "methodSha256": "a41fea58e82deeebe8ab3fae925f137b4419d620b4523658204b1ea0aa2546ba",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "participants": {
+        "reads": [
+          "PlayerCore",
+          "Characters",
+          "Inventory",
+          "SHARED_CHAMPIONS_SEASON"
+        ],
+        "writes": [
+          "SHARED_CHAMPIONS_SEASON",
+          "SHARED_CHAMPIONS_REPLAY"
+        ],
+        "authority": "Roster input is built by an explicit fixture port. Shared registration, queue/round/leave validation and writes are authored. Register personal-reward branch is separately scoped and not proven by shared completion."
+      },
+      "physicalKeyPolicy": "Existing shared season manifest + immutable GUID fragments; SUBMIT may first publish immutable replay. No account schema/key is introduced. Proof metadata stays in current native entity memory.",
+      "storageMode": "SHARED_CONDITIONAL_MANIFEST_AFTER_IMMUTABLE_PARTS",
+      "receiptPolicy": "Original RPC/request ID and command kind bind frozen expected token/payload. ACK success retains CHAMPIONS_SHARED_CONFIRMED; whole request return upgrades to OK. CAS retries use exact old token and bytes. Personal reward is not represented by shared proof.",
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "CHAMPIONS_RPC_EACH_COMMAND_REJECTS_FOREIGN_AND_DENIED_CALLERS_BEFORE_NATIVE_ACCESS",
+            "CHAMPIONS_RPC_EACH_COMMAND_EXCEPTION_BEFORE_SHARED_SUBMISSION_PRESERVES_STORED_AND_PRIOR_DIRTY_VALUES"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "CHAMPIONS_RPC_EACH_COMMAND_NATIVE_ACK_LOSS_AND_CONFIRMATION_ERROR_PRESERVE_ONE_ORIGINAL_EFFECT"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "CHAMPIONS_RPC_EACH_COMMAND_INCOMPLETE_PART_ACK_CONFIRMS_FROZEN_PARTS_BEFORE_ANY_MANIFEST"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "CHAMPIONS_RPC_EACH_COMMAND_RESPONSE_THROW_USES_SCOPED_PROOF_AND_ONE_PURE_READ_WITHOUT_BUSINESS_REPLAY"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "CHAMPIONS_RPC_EACH_COMMAND_SILENT_OR_LATE_TRANSPORT_HAS_ONE_EFFECT_WITHOUT_RETAINING_QUEUE"
+          ]
+        }
+      },
+      "flagCases": [
+        "CHAMPIONS_RPC_EACH_COMMAND_RECOVERY_OFF_PRESERVES_ORIGINAL_AND_ON_REPLAYS_ONLY_SAME_CONDITIONAL_WRITE"
+      ],
+      "flagPolicy": "Verified recovery OFF retains the same write without new I/O. ON reuses the conditional token and payload. Mandatory confirmed proof and original readers remain available.",
+      "rollbackCases": [
+        "CHAMPIONS_RPC_EACH_RPC_NEW_SAVED_COMMAND_ROUND_TRIPS_ACTUAL_A23_READER_AND_WRITER_WITHOUT_FIELD_LOSS"
+      ],
+      "rollbackPolicy": "Actual a23 shared reader/writer -> current RPC -> actual a23 reader/writer -> current reader. Every semantic and unknown field compares equal; only regenerated roster fragment prefix/checksum are normalized after validated hydration.",
+      "creditCase": "UNREVIEWED",
+      "currentCostCase": "CHAMPIONS_RPC_EACH_COMMAND_NORMAL_HAS_NO_CONFIRMATION_IO_AND_UPGRADES_SCOPED_PROOF_ONLY_AFTER_WHOLE_RETURN",
+      "creditPolicy": "Current supported existing-season normal path measures one shared Get and one CAS. This is not an actual a23 same-input native-key/byte cost comparison, so the required normal-path additional-credit-zero policy remains UNREVIEWED. Round archive has its authored business cost. Not live billing.",
+      "reviewStatus": "HOST_FIVE_STAGES_SUPPORTED_INPUTS",
+      "limitations": [
+        "Maker native latency or client rendering",
+        "all live input shapes",
+        "personal reward completion from shared CAS proof",
+        "process-loss replay of an in-memory intent",
+        "unknown first-initializer ticket recovery",
+        "SUBMIT exception injected at the pre-manifest entry may leave an immutable orphan archive; original manifest/score is preserved. This case proves containment, not automatic completion of an arbitrary deterministic code exception."
+      ],
+      "testIds": [
+        "CHAMPIONS_RPC_POSTCOMMIT_PROJECTION_EXCEPTION_STILL_CONFIRMS_SHARED_INTENT_WITHOUT_REPLAYING_BUSINESS",
+        "CHAMPIONS_RPC_EACH_COMMAND_NORMAL_HAS_NO_CONFIRMATION_IO_AND_UPGRADES_SCOPED_PROOF_ONLY_AFTER_WHOLE_RETURN",
+        "CHAMPIONS_RPC_EACH_COMMAND_REJECTS_FOREIGN_AND_DENIED_CALLERS_BEFORE_NATIVE_ACCESS",
+        "CHAMPIONS_RPC_EACH_COMMAND_EXCEPTION_BEFORE_SHARED_SUBMISSION_PRESERVES_STORED_AND_PRIOR_DIRTY_VALUES",
+        "CHAMPIONS_RPC_ACK_PROOF_IS_BOUND_TO_COMMAND_KIND_RPC_ORIGINAL_ID_AND_NATIVE_OWNER",
+        "CHAMPIONS_RPC_EACH_COMMAND_NATIVE_ACK_LOSS_AND_CONFIRMATION_ERROR_PRESERVE_ONE_ORIGINAL_EFFECT",
+        "CHAMPIONS_RPC_EACH_COMMAND_INCOMPLETE_PART_ACK_CONFIRMS_FROZEN_PARTS_BEFORE_ANY_MANIFEST",
+        "CHAMPIONS_RPC_EACH_COMMAND_RECOVERY_OFF_PRESERVES_ORIGINAL_AND_ON_REPLAYS_ONLY_SAME_CONDITIONAL_WRITE",
+        "CHAMPIONS_RPC_EACH_RPC_NEW_SAVED_COMMAND_ROUND_TRIPS_ACTUAL_A23_READER_AND_WRITER_WITHOUT_FIELD_LOSS",
+        "CHAMPIONS_RPC_EACH_COMMAND_RESPONSE_THROW_USES_SCOPED_PROOF_AND_ONE_PURE_READ_WITHOUT_BUSINESS_REPLAY",
+        "CHAMPIONS_RPC_FAILED_METADATA_PUBLICATION_RETAINS_EXACT_ACK_PROOF_UNTIL_SUCCESSFUL_MEMORY_PUBLICATION",
+        "CHAMPIONS_RPC_PERSONAL_REWARD_EXCEPTION_DOES_NOT_TURN_SHARED_PROOF_INTO_REWARD_REPLAY",
+        "CHAMPIONS_RPC_REGISTRATION_RPC_INGRESS_DENIAL_AND_NORMAL_HAS_ONE_SHARED_READ_AND_CAS",
+        "CHAMPIONS_RPC_REGISTRATION_RPC_NATIVE_UNKNOWN_THEN_READ_FAILURE_RECOVERS_SAME_PAYLOAD_ONCE",
+        "CHAMPIONS_RPC_REGISTRATION_RPC_PREWRITE_THROW_PRESERVES_PRIOR_DIRTY_AND_RELEASES_QUEUE",
+        "CHAMPIONS_RPC_REGISTRATION_RPC_POSTCOMMIT_RESPONSE_THROW_NEVER_REPLAYS_CONFIRMED_CAS",
+        "CHAMPIONS_RPC_EACH_COMMAND_SILENT_OR_LATE_TRANSPORT_HAS_ONE_EFFECT_WITHOUT_RETAINING_QUEUE"
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestJoinChampionsQueue",
@@ -7903,23 +7976,89 @@
       ],
       "handlerFile": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua",
       "handlerMethod": "RequestJoinChampionsQueue",
-      "requestKind": "USER_MUTATION_OR_QUERY",
+      "requestKind": "AUTHENTICATED_SHARED_MUTATION",
       "reason": [],
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua",
-        "line": 96,
+        "line": 109,
         "methodSha256": "bc59bcaa611b36d101d2a1e0a4b422cd96481475ec9a31e69500ee820a90f52d",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "participants": {
+        "reads": [
+          "PlayerCore",
+          "Characters",
+          "Inventory",
+          "SHARED_CHAMPIONS_SEASON"
+        ],
+        "writes": [
+          "SHARED_CHAMPIONS_SEASON",
+          "SHARED_CHAMPIONS_REPLAY"
+        ],
+        "authority": "Roster input is built by an explicit fixture port. Shared registration, queue/round/leave validation and writes are authored. Register personal-reward branch is separately scoped and not proven by shared completion."
+      },
+      "physicalKeyPolicy": "Existing shared season manifest + immutable GUID fragments; SUBMIT may first publish immutable replay. No account schema/key is introduced. Proof metadata stays in current native entity memory.",
+      "storageMode": "SHARED_CONDITIONAL_MANIFEST_AFTER_IMMUTABLE_PARTS",
+      "receiptPolicy": "Original RPC/request ID and command kind bind frozen expected token/payload. ACK success retains CHAMPIONS_SHARED_CONFIRMED; whole request return upgrades to OK. CAS retries use exact old token and bytes. Personal reward is not represented by shared proof.",
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "CHAMPIONS_RPC_EACH_COMMAND_REJECTS_FOREIGN_AND_DENIED_CALLERS_BEFORE_NATIVE_ACCESS",
+            "CHAMPIONS_RPC_EACH_COMMAND_EXCEPTION_BEFORE_SHARED_SUBMISSION_PRESERVES_STORED_AND_PRIOR_DIRTY_VALUES"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "CHAMPIONS_RPC_EACH_COMMAND_NATIVE_ACK_LOSS_AND_CONFIRMATION_ERROR_PRESERVE_ONE_ORIGINAL_EFFECT"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "CHAMPIONS_RPC_EACH_COMMAND_INCOMPLETE_PART_ACK_CONFIRMS_FROZEN_PARTS_BEFORE_ANY_MANIFEST"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "CHAMPIONS_RPC_EACH_COMMAND_RESPONSE_THROW_USES_SCOPED_PROOF_AND_ONE_PURE_READ_WITHOUT_BUSINESS_REPLAY"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "CHAMPIONS_RPC_EACH_COMMAND_SILENT_OR_LATE_TRANSPORT_HAS_ONE_EFFECT_WITHOUT_RETAINING_QUEUE"
+          ]
+        }
+      },
+      "flagCases": [
+        "CHAMPIONS_RPC_EACH_COMMAND_RECOVERY_OFF_PRESERVES_ORIGINAL_AND_ON_REPLAYS_ONLY_SAME_CONDITIONAL_WRITE"
+      ],
+      "flagPolicy": "Verified recovery OFF retains the same write without new I/O. ON reuses the conditional token and payload. Mandatory confirmed proof and original readers remain available.",
+      "rollbackCases": [
+        "CHAMPIONS_RPC_EACH_RPC_NEW_SAVED_COMMAND_ROUND_TRIPS_ACTUAL_A23_READER_AND_WRITER_WITHOUT_FIELD_LOSS"
+      ],
+      "rollbackPolicy": "Actual a23 shared reader/writer -> current RPC -> actual a23 reader/writer -> current reader. Every semantic and unknown field compares equal; only regenerated roster fragment prefix/checksum are normalized after validated hydration.",
+      "creditCase": "UNREVIEWED",
+      "currentCostCase": "CHAMPIONS_RPC_EACH_COMMAND_NORMAL_HAS_NO_CONFIRMATION_IO_AND_UPGRADES_SCOPED_PROOF_ONLY_AFTER_WHOLE_RETURN",
+      "creditPolicy": "Current supported existing-season normal path measures one shared Get and one CAS. This is not an actual a23 same-input native-key/byte cost comparison, so the required normal-path additional-credit-zero policy remains UNREVIEWED. Round archive has its authored business cost. Not live billing.",
+      "reviewStatus": "HOST_FIVE_STAGES_SUPPORTED_INPUTS",
+      "limitations": [
+        "Maker native latency or client rendering",
+        "all live input shapes",
+        "personal reward completion from shared CAS proof",
+        "process-loss replay of an in-memory intent",
+        "unknown first-initializer ticket recovery",
+        "SUBMIT exception injected at the pre-manifest entry may leave an immutable orphan archive; original manifest/score is preserved. This case proves containment, not automatic completion of an arbitrary deterministic code exception."
+      ],
+      "testIds": [
+        "CHAMPIONS_RPC_EACH_COMMAND_NORMAL_HAS_NO_CONFIRMATION_IO_AND_UPGRADES_SCOPED_PROOF_ONLY_AFTER_WHOLE_RETURN",
+        "CHAMPIONS_RPC_EACH_COMMAND_REJECTS_FOREIGN_AND_DENIED_CALLERS_BEFORE_NATIVE_ACCESS",
+        "CHAMPIONS_RPC_EACH_COMMAND_EXCEPTION_BEFORE_SHARED_SUBMISSION_PRESERVES_STORED_AND_PRIOR_DIRTY_VALUES",
+        "CHAMPIONS_RPC_EACH_COMMAND_NATIVE_ACK_LOSS_AND_CONFIRMATION_ERROR_PRESERVE_ONE_ORIGINAL_EFFECT",
+        "CHAMPIONS_RPC_EACH_COMMAND_INCOMPLETE_PART_ACK_CONFIRMS_FROZEN_PARTS_BEFORE_ANY_MANIFEST",
+        "CHAMPIONS_RPC_EACH_COMMAND_RECOVERY_OFF_PRESERVES_ORIGINAL_AND_ON_REPLAYS_ONLY_SAME_CONDITIONAL_WRITE",
+        "CHAMPIONS_RPC_EACH_RPC_NEW_SAVED_COMMAND_ROUND_TRIPS_ACTUAL_A23_READER_AND_WRITER_WITHOUT_FIELD_LOSS",
+        "CHAMPIONS_RPC_EACH_COMMAND_RESPONSE_THROW_USES_SCOPED_PROOF_AND_ONE_PURE_READ_WITHOUT_BUSINESS_REPLAY",
+        "CHAMPIONS_RPC_EACH_COMMAND_SILENT_OR_LATE_TRANSPORT_HAS_ONE_EFFECT_WITHOUT_RETAINING_QUEUE"
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestSubmitChampionsRound",
@@ -7929,23 +8068,90 @@
       ],
       "handlerFile": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua",
       "handlerMethod": "RequestSubmitChampionsRound",
-      "requestKind": "USER_MUTATION_OR_QUERY",
+      "requestKind": "AUTHENTICATED_SHARED_MUTATION",
       "reason": [],
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua",
-        "line": 110,
+        "line": 123,
         "methodSha256": "440f7de83afe61cdd35e1b50fcbdce0a3aa78c28bd1388064f42cfe428d8e9cd",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "participants": {
+        "reads": [
+          "PlayerCore",
+          "Characters",
+          "Inventory",
+          "SHARED_CHAMPIONS_SEASON"
+        ],
+        "writes": [
+          "SHARED_CHAMPIONS_SEASON",
+          "SHARED_CHAMPIONS_REPLAY"
+        ],
+        "authority": "Roster input is built by an explicit fixture port. Shared registration, queue/round/leave validation and writes are authored. Register personal-reward branch is separately scoped and not proven by shared completion."
+      },
+      "physicalKeyPolicy": "Existing shared season manifest + immutable GUID fragments; SUBMIT may first publish immutable replay. No account schema/key is introduced. Proof metadata stays in current native entity memory.",
+      "storageMode": "SHARED_CONDITIONAL_MANIFEST_AFTER_IMMUTABLE_PARTS",
+      "receiptPolicy": "Original RPC/request ID and command kind bind frozen expected token/payload. ACK success retains CHAMPIONS_SHARED_CONFIRMED; whole request return upgrades to OK. CAS retries use exact old token and bytes. Personal reward is not represented by shared proof.",
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "CHAMPIONS_RPC_EACH_COMMAND_REJECTS_FOREIGN_AND_DENIED_CALLERS_BEFORE_NATIVE_ACCESS",
+            "CHAMPIONS_RPC_EACH_COMMAND_EXCEPTION_BEFORE_SHARED_SUBMISSION_PRESERVES_STORED_AND_PRIOR_DIRTY_VALUES"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "CHAMPIONS_RPC_EACH_COMMAND_NATIVE_ACK_LOSS_AND_CONFIRMATION_ERROR_PRESERVE_ONE_ORIGINAL_EFFECT"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "CHAMPIONS_RPC_EACH_COMMAND_INCOMPLETE_PART_ACK_CONFIRMS_FROZEN_PARTS_BEFORE_ANY_MANIFEST"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "CHAMPIONS_RPC_EACH_COMMAND_RESPONSE_THROW_USES_SCOPED_PROOF_AND_ONE_PURE_READ_WITHOUT_BUSINESS_REPLAY"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "CHAMPIONS_RPC_EACH_COMMAND_SILENT_OR_LATE_TRANSPORT_HAS_ONE_EFFECT_WITHOUT_RETAINING_QUEUE"
+          ]
+        }
+      },
+      "flagCases": [
+        "CHAMPIONS_RPC_EACH_COMMAND_RECOVERY_OFF_PRESERVES_ORIGINAL_AND_ON_REPLAYS_ONLY_SAME_CONDITIONAL_WRITE"
+      ],
+      "flagPolicy": "Verified recovery OFF retains the same write without new I/O. ON reuses the conditional token and payload. Mandatory confirmed proof and original readers remain available.",
+      "rollbackCases": [
+        "CHAMPIONS_RPC_EACH_RPC_NEW_SAVED_COMMAND_ROUND_TRIPS_ACTUAL_A23_READER_AND_WRITER_WITHOUT_FIELD_LOSS"
+      ],
+      "rollbackPolicy": "Actual a23 shared reader/writer -> current RPC -> actual a23 reader/writer -> current reader. Every semantic and unknown field compares equal; only regenerated roster fragment prefix/checksum are normalized after validated hydration.",
+      "creditCase": "UNREVIEWED",
+      "currentCostCase": "CHAMPIONS_RPC_EACH_COMMAND_NORMAL_HAS_NO_CONFIRMATION_IO_AND_UPGRADES_SCOPED_PROOF_ONLY_AFTER_WHOLE_RETURN",
+      "creditPolicy": "Current supported existing-season normal path measures one shared Get and one CAS. This is not an actual a23 same-input native-key/byte cost comparison, so the required normal-path additional-credit-zero policy remains UNREVIEWED. Round archive has its authored business cost. Not live billing.",
+      "reviewStatus": "HOST_FIVE_STAGES_SUPPORTED_INPUTS",
+      "limitations": [
+        "Maker native latency or client rendering",
+        "all live input shapes",
+        "personal reward completion from shared CAS proof",
+        "process-loss replay of an in-memory intent",
+        "unknown first-initializer ticket recovery",
+        "SUBMIT exception injected at the pre-manifest entry may leave an immutable orphan archive; original manifest/score is preserved. This case proves containment, not automatic completion of an arbitrary deterministic code exception."
+      ],
+      "testIds": [
+        "CHAMPIONS_RPC_EACH_COMMAND_NORMAL_HAS_NO_CONFIRMATION_IO_AND_UPGRADES_SCOPED_PROOF_ONLY_AFTER_WHOLE_RETURN",
+        "CHAMPIONS_RPC_EACH_COMMAND_REJECTS_FOREIGN_AND_DENIED_CALLERS_BEFORE_NATIVE_ACCESS",
+        "CHAMPIONS_RPC_EACH_COMMAND_EXCEPTION_BEFORE_SHARED_SUBMISSION_PRESERVES_STORED_AND_PRIOR_DIRTY_VALUES",
+        "CHAMPIONS_RPC_EACH_COMMAND_NATIVE_ACK_LOSS_AND_CONFIRMATION_ERROR_PRESERVE_ONE_ORIGINAL_EFFECT",
+        "CHAMPIONS_RPC_EACH_COMMAND_INCOMPLETE_PART_ACK_CONFIRMS_FROZEN_PARTS_BEFORE_ANY_MANIFEST",
+        "CHAMPIONS_RPC_EACH_COMMAND_RECOVERY_OFF_PRESERVES_ORIGINAL_AND_ON_REPLAYS_ONLY_SAME_CONDITIONAL_WRITE",
+        "CHAMPIONS_RPC_EACH_RPC_NEW_SAVED_COMMAND_ROUND_TRIPS_ACTUAL_A23_READER_AND_WRITER_WITHOUT_FIELD_LOSS",
+        "CHAMPIONS_RPC_EACH_COMMAND_RESPONSE_THROW_USES_SCOPED_PROOF_AND_ONE_PURE_READ_WITHOUT_BUSINESS_REPLAY",
+        "CHAMPIONS_RPC_SUBMIT_RPC_ARCHIVE_UNKNOWN_KEEPS_FROZEN_ROUND_AND_APPLIES_SCORE_ONCE",
+        "CHAMPIONS_RPC_EACH_COMMAND_SILENT_OR_LATE_TRANSPORT_HAS_ONE_EFFECT_WITHOUT_RETAINING_QUEUE"
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestLeaveChampionsQueue",
@@ -7955,23 +8161,89 @@
       ],
       "handlerFile": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua",
       "handlerMethod": "RequestLeaveChampionsQueue",
-      "requestKind": "USER_MUTATION_OR_QUERY",
+      "requestKind": "AUTHENTICATED_SHARED_MUTATION",
       "reason": [],
       "sourceEvidence": {
         "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua",
-        "line": 124,
+        "line": 137,
         "methodSha256": "5160d8c6d2d0c58e9da6d3783aa570e36f728bfbe1a41bfae42a54fb0b7c6336",
         "execSpace": "Server"
       },
-      "participants": "UNREVIEWED",
-      "physicalKeyPolicy": "UNREVIEWED",
-      "storageMode": "UNREVIEWED",
-      "receiptPolicy": "UNREVIEWED",
-      "stageCases": {},
-      "flagCases": [],
-      "rollbackCases": [],
-      "creditCase": null,
-      "testIds": []
+      "participants": {
+        "reads": [
+          "PlayerCore",
+          "Characters",
+          "Inventory",
+          "SHARED_CHAMPIONS_SEASON"
+        ],
+        "writes": [
+          "SHARED_CHAMPIONS_SEASON",
+          "SHARED_CHAMPIONS_REPLAY"
+        ],
+        "authority": "Roster input is built by an explicit fixture port. Shared registration, queue/round/leave validation and writes are authored. Register personal-reward branch is separately scoped and not proven by shared completion."
+      },
+      "physicalKeyPolicy": "Existing shared season manifest + immutable GUID fragments; SUBMIT may first publish immutable replay. No account schema/key is introduced. Proof metadata stays in current native entity memory.",
+      "storageMode": "SHARED_CONDITIONAL_MANIFEST_AFTER_IMMUTABLE_PARTS",
+      "receiptPolicy": "Original RPC/request ID and command kind bind frozen expected token/payload. ACK success retains CHAMPIONS_SHARED_CONFIRMED; whole request return upgrades to OK. CAS retries use exact old token and bytes. Personal reward is not represented by shared proof.",
+      "stageCases": {
+        "prewrite": {
+          "caseIds": [
+            "CHAMPIONS_RPC_EACH_COMMAND_REJECTS_FOREIGN_AND_DENIED_CALLERS_BEFORE_NATIVE_ACCESS",
+            "CHAMPIONS_RPC_EACH_COMMAND_EXCEPTION_BEFORE_SHARED_SUBMISSION_PRESERVES_STORED_AND_PRIOR_DIRTY_VALUES"
+          ]
+        },
+        "native_pending": {
+          "caseIds": [
+            "CHAMPIONS_RPC_EACH_COMMAND_NATIVE_ACK_LOSS_AND_CONFIRMATION_ERROR_PRESERVE_ONE_ORIGINAL_EFFECT"
+          ]
+        },
+        "partial_ack": {
+          "caseIds": [
+            "CHAMPIONS_RPC_EACH_COMMAND_INCOMPLETE_PART_ACK_CONFIRMS_FROZEN_PARTS_BEFORE_ANY_MANIFEST"
+          ]
+        },
+        "committed_postprocess": {
+          "caseIds": [
+            "CHAMPIONS_RPC_EACH_COMMAND_RESPONSE_THROW_USES_SCOPED_PROOF_AND_ONE_PURE_READ_WITHOUT_BUSINESS_REPLAY"
+          ]
+        },
+        "response": {
+          "caseIds": [
+            "CHAMPIONS_RPC_EACH_COMMAND_SILENT_OR_LATE_TRANSPORT_HAS_ONE_EFFECT_WITHOUT_RETAINING_QUEUE"
+          ]
+        }
+      },
+      "flagCases": [
+        "CHAMPIONS_RPC_EACH_COMMAND_RECOVERY_OFF_PRESERVES_ORIGINAL_AND_ON_REPLAYS_ONLY_SAME_CONDITIONAL_WRITE"
+      ],
+      "flagPolicy": "Verified recovery OFF retains the same write without new I/O. ON reuses the conditional token and payload. Mandatory confirmed proof and original readers remain available.",
+      "rollbackCases": [
+        "CHAMPIONS_RPC_EACH_RPC_NEW_SAVED_COMMAND_ROUND_TRIPS_ACTUAL_A23_READER_AND_WRITER_WITHOUT_FIELD_LOSS"
+      ],
+      "rollbackPolicy": "Actual a23 shared reader/writer -> current RPC -> actual a23 reader/writer -> current reader. Every semantic and unknown field compares equal; only regenerated roster fragment prefix/checksum are normalized after validated hydration.",
+      "creditCase": "UNREVIEWED",
+      "currentCostCase": "CHAMPIONS_RPC_EACH_COMMAND_NORMAL_HAS_NO_CONFIRMATION_IO_AND_UPGRADES_SCOPED_PROOF_ONLY_AFTER_WHOLE_RETURN",
+      "creditPolicy": "Current supported existing-season normal path measures one shared Get and one CAS. This is not an actual a23 same-input native-key/byte cost comparison, so the required normal-path additional-credit-zero policy remains UNREVIEWED. Round archive has its authored business cost. Not live billing.",
+      "reviewStatus": "HOST_FIVE_STAGES_SUPPORTED_INPUTS",
+      "limitations": [
+        "Maker native latency or client rendering",
+        "all live input shapes",
+        "personal reward completion from shared CAS proof",
+        "process-loss replay of an in-memory intent",
+        "unknown first-initializer ticket recovery",
+        "SUBMIT exception injected at the pre-manifest entry may leave an immutable orphan archive; original manifest/score is preserved. This case proves containment, not automatic completion of an arbitrary deterministic code exception."
+      ],
+      "testIds": [
+        "CHAMPIONS_RPC_EACH_COMMAND_NORMAL_HAS_NO_CONFIRMATION_IO_AND_UPGRADES_SCOPED_PROOF_ONLY_AFTER_WHOLE_RETURN",
+        "CHAMPIONS_RPC_EACH_COMMAND_REJECTS_FOREIGN_AND_DENIED_CALLERS_BEFORE_NATIVE_ACCESS",
+        "CHAMPIONS_RPC_EACH_COMMAND_EXCEPTION_BEFORE_SHARED_SUBMISSION_PRESERVES_STORED_AND_PRIOR_DIRTY_VALUES",
+        "CHAMPIONS_RPC_EACH_COMMAND_NATIVE_ACK_LOSS_AND_CONFIRMATION_ERROR_PRESERVE_ONE_ORIGINAL_EFFECT",
+        "CHAMPIONS_RPC_EACH_COMMAND_INCOMPLETE_PART_ACK_CONFIRMS_FROZEN_PARTS_BEFORE_ANY_MANIFEST",
+        "CHAMPIONS_RPC_EACH_COMMAND_RECOVERY_OFF_PRESERVES_ORIGINAL_AND_ON_REPLAYS_ONLY_SAME_CONDITIONAL_WRITE",
+        "CHAMPIONS_RPC_EACH_RPC_NEW_SAVED_COMMAND_ROUND_TRIPS_ACTUAL_A23_READER_AND_WRITER_WITHOUT_FIELD_LOSS",
+        "CHAMPIONS_RPC_EACH_COMMAND_RESPONSE_THROW_USES_SCOPED_PROOF_AND_ONE_PURE_READ_WITHOUT_BUSINESS_REPLAY",
+        "CHAMPIONS_RPC_EACH_COMMAND_SILENT_OR_LATE_TRANSPORT_HAS_ONE_EFFECT_WITHOUT_RETAINING_QUEUE"
+      ]
     },
     {
       "id": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestGetConvenience",
@@ -10547,6 +10819,7 @@
       "storageMode": "SHARED_READ_ONLY",
       "receiptPolicy": "Observe only exact existing identity/receipt. Missing authority is UNKNOWN/failure, never a new mutation or fabricated completion.",
       "testIds": [
+        "CHAMPIONS_RPC_OBSERVE_SEASON_RPC_NATIVE_READ_CREDIT_AND_NO_DURABLE_CHANGE_ARE_MEASURED_AT_ACTUAL_ENTRY",
         "HANDLER_READER_REQUESTOBSERVESEASON"
       ],
       "stageCases": {
@@ -10580,9 +10853,13 @@
         "HANDLER_READER_REQUESTOBSERVESEASON"
       ],
       "flagPolicy": "Mandatory reader/authentication remains available; recovery scheduler flag does not remove caller validation or create a writer. ON/OFF tested in the reader fixture.",
-      "rollbackCases": [],
+      "rollbackCases": {
+        "notApplicable": true,
+        "reason": "This read-only RPC leaves every native value byte unchanged and performs no durable write; it creates no new saved state requiring a rollback reader. It does not claim the old runtime implements this new RPC. Shared season writer compatibility is covered separately.",
+        "evidenceCase": "CHAMPIONS_RPC_OBSERVE_SEASON_RPC_NATIVE_READ_CREDIT_AND_NO_DURABLE_CHANGE_ARE_MEASURED_AT_ACTUAL_ENTRY"
+      },
       "rollbackPolicy": "No durable change from this reader; does not claim old runtime understands new RPC. Existing storage reader compatibility has separate cases.",
-      "creditCase": "CHAMPIONS_REQUEST_WAIT_ACTUAL_NATIVE_SEASON_READ_PRESERVES_BYTES_AND_REPORTS_CREDIT_UNITS",
+      "creditCase": "UNREVIEWED",
       "reviewStatus": "HOST_READER_PHASE_EVIDENCE",
       "actualCallTarget": "ChampionsSeasonObservationLogic.Observe",
       "failurePolicy": "Wrong/foreign ingress returns before dispatch. Read denial and missing authority preserve caller correlation. Queue exception recovery remains separately verified at its owner.",
@@ -10590,7 +10867,9 @@
         "Native response timing and Maker RPC marshalling are NOT_RUN."
       ],
       "creditScope": "Actual shared storage manifest/part read bytes and Get units; RPC route proven separately by the composed reader case.",
-      "faultScope": "Actual same RPC -> RunQueuedRequest -> RunAccountOperation -> observer throw / response throw; raw prior dirty text+generation preserved, queue/busy release, structured error capture. Silent response loss and authored elapsed 3/10/30-second transport delays retain state. Native wait and client frame budget remain Maker/separate client cases."
+      "faultScope": "Actual same RPC -> RunQueuedRequest -> RunAccountOperation -> observer throw / response throw; raw prior dirty text+generation preserved, queue/busy release, structured error capture. Silent response loss and authored elapsed 3/10/30-second transport delays retain state. Native wait and client frame budget remain Maker/separate client cases.",
+      "creditPolicy": "Actual RPC -> queue -> observer -> native storage: one manifest Get plus two fragment batch values, model Get 3 / Set 0 for the synthetic single-registration season. Arbitrary season sizes and billed credits are not inferred.",
+      "currentCostCase": "CHAMPIONS_RPC_OBSERVE_SEASON_RPC_NATIVE_READ_CREDIT_AND_NO_DURABLE_CHANGE_ARE_MEASURED_AT_ACTUAL_ENTRY"
     },
     {
       "id": "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua#Finalize",
@@ -10665,8 +10944,9 @@
         "DIAMOND_REGISTRATION_RECOVERY_CURRENT_SAVED_MARKER_ROUND_TRIPS_ACTUAL_A23_LEAGUE_READER_WRITER",
         "DIAMOND_REGISTRATION_MEMBERSHIP_NORMAL_NATIVE_CALLS_AND_SAVED_FIELDS_MATCH_ACTUAL_A23_FLUSH"
       ],
-      "creditCase": "DIAMOND_REGISTRATION_RECOVERY_NORMAL_NATIVE_CALL_COUNT_MATCHES_ACTUAL_A23_REGISTRATION",
+      "creditCase": "DIAMOND_FINALIZER_BOTH_NORMAL_BRANCHES_RELEASED_CREDIT",
       "testIds": [
+        "DIAMOND_FINALIZER_BOTH_NORMAL_BRANCHES_RELEASED_CREDIT",
         "DIAMOND_REGISTRATION_EXCEPTION_AFTER_PUBLICATION_RETAINS_ORIGINAL_REGISTRATION_OR_MEMBERSHIP_CONTINUATION",
         "DIAMOND_REGISTRATION_FINALIZE_EXCEPTION_BEFORE_PUBLICATION_KEEPS_CONFIRMED_MARKER_AND_QUEUES_ONCE",
         "DIAMOND_REGISTRATION_MEMBERSHIP_NORMAL_NATIVE_CALLS_AND_SAVED_FIELDS_MATCH_ACTUAL_A23_FLUSH",
@@ -10686,7 +10966,8 @@
         "Native IO/clock and roster generation use declared host ports; Maker NOT_RUN.",
         "Unknown/credit-rejected absent stable body is not blindly recreated; automatic completion for that branch remains unproven.",
         "Frozen capability is in-session, not a new durable intent across process loss."
-      ]
+      ],
+      "creditPolicy": "Normal actual a23/current native call parity for the named caller mode; Finalize composite executes registration and membership. Recovery round cost is separate and may accumulate."
     }
   ]
 }

@@ -5964,7 +5964,24 @@
         "file": "tools/msw/tests/resilience/diamond_registration_recovery_regression.py",
         "method": "DiamondRegistrationRecoveryTests.test_normal_native_call_count_matches_actual_a23_registration"
       },
-      "coverage": {}
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua#Register",
+          "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua#Finalize"
+        ],
+        "phases": [
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Authored direct application entry and actual Finalize through AttemptFinalize or recovery queue.",
+        "notClaimed": [
+          "RequestStartLeagueMatch RPC/UI",
+          "all finalizer branches from a single Register cost case",
+          "Maker billing"
+        ]
+      }
     },
     {
       "id": "DIAMOND_REGISTRATION_RECOVERY_PRIVATE_MARKER_ACK_LOSS_FREEZES_ROSTER_AND_RESUMES_AFTER_EXACT_ACCOUNT_CONFIRMATION",
@@ -6087,7 +6104,24 @@
         "file": "tools/msw/tests/resilience/diamond_registration_recovery_regression.py",
         "method": "DiamondRegistrationRecoveryTests.test_off_preserves_original_plan_and_on_confirms_without_new_mutation"
       },
-      "coverage": {}
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua#Register",
+          "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua#Finalize"
+        ],
+        "phases": [
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Authored direct application entry and actual Finalize through AttemptFinalize or recovery queue.",
+        "notClaimed": [
+          "RequestStartLeagueMatch RPC/UI",
+          "all finalizer branches from a single Register cost case",
+          "Maker billing"
+        ]
+      }
     },
     {
       "id": "DIAMOND_REGISTRATION_RECOVERY_CHANGED_PRIVATE_MARKER_IS_PRESERVED_WITHOUT_STALE_COMPLETION_WRITE",
@@ -6121,7 +6155,24 @@
         "file": "tools/msw/tests/resilience/diamond_registration_recovery_regression.py",
         "method": "DiamondRegistrationRecoveryTests.test_current_saved_marker_round_trips_actual_a23_league_reader_writer"
       },
-      "coverage": {}
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua#Register",
+          "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua#Finalize"
+        ],
+        "phases": [
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Authored direct application entry and actual Finalize through AttemptFinalize or recovery queue.",
+        "notClaimed": [
+          "RequestStartLeagueMatch RPC/UI",
+          "all finalizer branches from a single Register cost case",
+          "Maker billing"
+        ]
+      }
     },
     {
       "id": "LEAGUE_ENTRY_WAIT_DIAMOND_WHOLE_BUSINESS_PROOF_USES_ORIGINAL_REGISTRATION_ID",
@@ -9669,6 +9720,24 @@
       "test": {
         "file": "tools/msw/tests/resilience/diamond_registration_recovery_regression.py",
         "method": "DiamondRegistrationRecoveryTests.test_membership_off_and_owner_leave_never_rebuild_or_publish_a_new_epoch"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua#FlushPublication",
+          "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua#Finalize"
+        ],
+        "phases": [
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Authored direct application entry and actual Finalize through AttemptFinalize or recovery queue.",
+        "notClaimed": [
+          "RequestStartLeagueMatch RPC/UI",
+          "all finalizer branches from a single Register cost case",
+          "Maker billing"
+        ]
       }
     },
     {
@@ -9677,6 +9746,24 @@
       "test": {
         "file": "tools/msw/tests/resilience/diamond_registration_recovery_regression.py",
         "method": "DiamondRegistrationRecoveryTests.test_membership_normal_native_calls_and_saved_fields_match_actual_a23_flush"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua#FlushPublication",
+          "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua#Finalize"
+        ],
+        "phases": [
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Authored direct application entry and actual Finalize through AttemptFinalize or recovery queue.",
+        "notClaimed": [
+          "RequestStartLeagueMatch RPC/UI",
+          "all finalizer branches from a single Register cost case",
+          "Maker billing"
+        ]
       }
     },
     {
@@ -12687,6 +12774,596 @@
         "phases": [
           "prewrite",
           "response"
+        ]
+      }
+    },
+    {
+      "id": "CHAMPIONS_RPC_POSTCOMMIT_PROJECTION_EXCEPTION_STILL_CONFIRMS_SHARED_INTENT_WITHOUT_REPLAYING_BUSINESS",
+      "requirement": "Authored Champions RPC supported fixture: postcommit projection exception still confirms shared intent without replaying business",
+      "test": {
+        "file": "tools/msw/tests/resilience/champions_rpc_phase_regression.py",
+        "method": "ChampionsRpcPhases.test_postcommit_projection_exception_still_confirms_shared_intent_without_replaying_business"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestRegisterChampionsRoster"
+        ],
+        "phases": [
+          "committed_postprocess",
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Exact authenticated RPC -> RunQueuedRequest -> RunAccountOperation -> Endgame application/Champions domain -> frozen shared write or archive native boundary; actual metadata cache and client recovery for scoped proof cases.",
+        "ports": "Native storage returns/clock/transport, roster construction, fixed schedule, deterministic expensive combat, personal reward RESULTS_PENDING or an explicit throw, one independent aggregate. This is not Maker transport or full combat/reward execution.",
+        "notClaimed": [
+          "Maker native latency or client rendering",
+          "all live input shapes",
+          "personal reward completion from shared CAS proof",
+          "process-loss replay of an in-memory intent",
+          "unknown first-initializer ticket recovery"
+        ]
+      }
+    },
+    {
+      "id": "CHAMPIONS_RPC_EACH_COMMAND_NORMAL_HAS_NO_CONFIRMATION_IO_AND_UPGRADES_SCOPED_PROOF_ONLY_AFTER_WHOLE_RETURN",
+      "requirement": "Authored Champions RPC supported fixture: each command normal has no confirmation io and upgrades scoped proof only after whole return",
+      "test": {
+        "file": "tools/msw/tests/resilience/champions_rpc_phase_regression.py",
+        "method": "ChampionsRpcPhases.test_each_command_normal_has_no_confirmation_io_and_upgrades_scoped_proof_only_after_whole_return"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestRegisterChampionsRoster",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestJoinChampionsQueue",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestSubmitChampionsRound",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestLeaveChampionsQueue"
+        ],
+        "phases": [
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Exact authenticated RPC -> RunQueuedRequest -> RunAccountOperation -> Endgame application/Champions domain -> frozen shared write or archive native boundary; actual metadata cache and client recovery for scoped proof cases.",
+        "ports": "Native storage returns/clock/transport, roster construction, fixed schedule, deterministic expensive combat, personal reward RESULTS_PENDING or an explicit throw, one independent aggregate. This is not Maker transport or full combat/reward execution.",
+        "notClaimed": [
+          "Maker native latency or client rendering",
+          "all live input shapes",
+          "personal reward completion from shared CAS proof",
+          "process-loss replay of an in-memory intent",
+          "unknown first-initializer ticket recovery"
+        ]
+      }
+    },
+    {
+      "id": "CHAMPIONS_RPC_EACH_COMMAND_REJECTS_FOREIGN_AND_DENIED_CALLERS_BEFORE_NATIVE_ACCESS",
+      "requirement": "Authored Champions RPC supported fixture: each command rejects foreign and denied callers before native access",
+      "test": {
+        "file": "tools/msw/tests/resilience/champions_rpc_phase_regression.py",
+        "method": "ChampionsRpcPhases.test_each_command_rejects_foreign_and_denied_callers_before_native_access"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestRegisterChampionsRoster",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestJoinChampionsQueue",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestSubmitChampionsRound",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestLeaveChampionsQueue"
+        ],
+        "phases": [
+          "prewrite"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Exact authenticated RPC -> RunQueuedRequest -> RunAccountOperation -> Endgame application/Champions domain -> frozen shared write or archive native boundary; actual metadata cache and client recovery for scoped proof cases.",
+        "ports": "Native storage returns/clock/transport, roster construction, fixed schedule, deterministic expensive combat, personal reward RESULTS_PENDING or an explicit throw, one independent aggregate. This is not Maker transport or full combat/reward execution.",
+        "notClaimed": [
+          "Maker native latency or client rendering",
+          "all live input shapes",
+          "personal reward completion from shared CAS proof",
+          "process-loss replay of an in-memory intent",
+          "unknown first-initializer ticket recovery"
+        ]
+      }
+    },
+    {
+      "id": "CHAMPIONS_RPC_EACH_COMMAND_EXCEPTION_BEFORE_SHARED_SUBMISSION_PRESERVES_STORED_AND_PRIOR_DIRTY_VALUES",
+      "requirement": "Authored Champions RPC supported fixture: each command exception before shared submission preserves stored and prior dirty values",
+      "test": {
+        "file": "tools/msw/tests/resilience/champions_rpc_phase_regression.py",
+        "method": "ChampionsRpcPhases.test_each_command_exception_before_shared_submission_preserves_stored_and_prior_dirty_values"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestRegisterChampionsRoster",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestJoinChampionsQueue",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestSubmitChampionsRound",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestLeaveChampionsQueue"
+        ],
+        "phases": [
+          "prewrite"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Exact authenticated RPC -> RunQueuedRequest -> RunAccountOperation -> Endgame application/Champions domain -> frozen shared write or archive native boundary; actual metadata cache and client recovery for scoped proof cases.",
+        "ports": "Native storage returns/clock/transport, roster construction, fixed schedule, deterministic expensive combat, personal reward RESULTS_PENDING or an explicit throw, one independent aggregate. This is not Maker transport or full combat/reward execution.",
+        "notClaimed": [
+          "Maker native latency or client rendering",
+          "all live input shapes",
+          "personal reward completion from shared CAS proof",
+          "process-loss replay of an in-memory intent",
+          "unknown first-initializer ticket recovery"
+        ]
+      }
+    },
+    {
+      "id": "CHAMPIONS_RPC_ACK_PROOF_IS_BOUND_TO_COMMAND_KIND_RPC_ORIGINAL_ID_AND_NATIVE_OWNER",
+      "requirement": "Authored Champions RPC supported fixture: ack proof is bound to command kind rpc original id and native owner",
+      "test": {
+        "file": "tools/msw/tests/resilience/champions_rpc_phase_regression.py",
+        "method": "ChampionsRpcPhases.test_ack_proof_is_bound_to_command_kind_rpc_original_id_and_native_owner"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestRegisterChampionsRoster"
+        ],
+        "phases": [
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Exact authenticated RPC -> RunQueuedRequest -> RunAccountOperation -> Endgame application/Champions domain -> frozen shared write or archive native boundary; actual metadata cache and client recovery for scoped proof cases.",
+        "ports": "Native storage returns/clock/transport, roster construction, fixed schedule, deterministic expensive combat, personal reward RESULTS_PENDING or an explicit throw, one independent aggregate. This is not Maker transport or full combat/reward execution.",
+        "notClaimed": [
+          "Maker native latency or client rendering",
+          "all live input shapes",
+          "personal reward completion from shared CAS proof",
+          "process-loss replay of an in-memory intent",
+          "unknown first-initializer ticket recovery"
+        ]
+      }
+    },
+    {
+      "id": "CHAMPIONS_RPC_EACH_COMMAND_NATIVE_ACK_LOSS_AND_CONFIRMATION_ERROR_PRESERVE_ONE_ORIGINAL_EFFECT",
+      "requirement": "Authored Champions RPC supported fixture: each command native ack loss and confirmation error preserve one original effect",
+      "test": {
+        "file": "tools/msw/tests/resilience/champions_rpc_phase_regression.py",
+        "method": "ChampionsRpcPhases.test_each_command_native_ack_loss_and_confirmation_error_preserve_one_original_effect"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestRegisterChampionsRoster",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestJoinChampionsQueue",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestSubmitChampionsRound",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestLeaveChampionsQueue"
+        ],
+        "phases": [
+          "native_pending"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Exact authenticated RPC -> RunQueuedRequest -> RunAccountOperation -> Endgame application/Champions domain -> frozen shared write or archive native boundary; actual metadata cache and client recovery for scoped proof cases.",
+        "ports": "Native storage returns/clock/transport, roster construction, fixed schedule, deterministic expensive combat, personal reward RESULTS_PENDING or an explicit throw, one independent aggregate. This is not Maker transport or full combat/reward execution.",
+        "notClaimed": [
+          "Maker native latency or client rendering",
+          "all live input shapes",
+          "personal reward completion from shared CAS proof",
+          "process-loss replay of an in-memory intent",
+          "unknown first-initializer ticket recovery"
+        ]
+      }
+    },
+    {
+      "id": "CHAMPIONS_RPC_EACH_COMMAND_INCOMPLETE_PART_ACK_CONFIRMS_FROZEN_PARTS_BEFORE_ANY_MANIFEST",
+      "requirement": "Authored Champions RPC supported fixture: each command incomplete part ack confirms frozen parts before any manifest",
+      "test": {
+        "file": "tools/msw/tests/resilience/champions_rpc_phase_regression.py",
+        "method": "ChampionsRpcPhases.test_each_command_incomplete_part_ack_confirms_frozen_parts_before_any_manifest"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestRegisterChampionsRoster",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestJoinChampionsQueue",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestSubmitChampionsRound",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestLeaveChampionsQueue"
+        ],
+        "phases": [
+          "partial_ack"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Exact authenticated RPC -> RunQueuedRequest -> RunAccountOperation -> Endgame application/Champions domain -> frozen shared write or archive native boundary; actual metadata cache and client recovery for scoped proof cases.",
+        "ports": "Native storage returns/clock/transport, roster construction, fixed schedule, deterministic expensive combat, personal reward RESULTS_PENDING or an explicit throw, one independent aggregate. This is not Maker transport or full combat/reward execution.",
+        "notClaimed": [
+          "Maker native latency or client rendering",
+          "all live input shapes",
+          "personal reward completion from shared CAS proof",
+          "process-loss replay of an in-memory intent",
+          "unknown first-initializer ticket recovery"
+        ]
+      }
+    },
+    {
+      "id": "CHAMPIONS_RPC_EACH_COMMAND_RECOVERY_OFF_PRESERVES_ORIGINAL_AND_ON_REPLAYS_ONLY_SAME_CONDITIONAL_WRITE",
+      "requirement": "Authored Champions RPC supported fixture: each command recovery off preserves original and on replays only same conditional write",
+      "test": {
+        "file": "tools/msw/tests/resilience/champions_rpc_phase_regression.py",
+        "method": "ChampionsRpcPhases.test_each_command_recovery_off_preserves_original_and_on_replays_only_same_conditional_write"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestRegisterChampionsRoster",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestJoinChampionsQueue",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestSubmitChampionsRound",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestLeaveChampionsQueue"
+        ],
+        "phases": [
+          "native_pending"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Exact authenticated RPC -> RunQueuedRequest -> RunAccountOperation -> Endgame application/Champions domain -> frozen shared write or archive native boundary; actual metadata cache and client recovery for scoped proof cases.",
+        "ports": "Native storage returns/clock/transport, roster construction, fixed schedule, deterministic expensive combat, personal reward RESULTS_PENDING or an explicit throw, one independent aggregate. This is not Maker transport or full combat/reward execution.",
+        "notClaimed": [
+          "Maker native latency or client rendering",
+          "all live input shapes",
+          "personal reward completion from shared CAS proof",
+          "process-loss replay of an in-memory intent",
+          "unknown first-initializer ticket recovery"
+        ]
+      }
+    },
+    {
+      "id": "CHAMPIONS_RPC_EACH_RPC_NEW_SAVED_COMMAND_ROUND_TRIPS_ACTUAL_A23_READER_AND_WRITER_WITHOUT_FIELD_LOSS",
+      "requirement": "Authored Champions RPC supported fixture: each rpc new saved command round trips actual a23 reader and writer without field loss",
+      "test": {
+        "file": "tools/msw/tests/resilience/champions_rpc_phase_regression.py",
+        "method": "ChampionsRpcPhases.test_each_rpc_new_saved_command_round_trips_actual_a23_reader_and_writer_without_field_loss"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestRegisterChampionsRoster",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestJoinChampionsQueue",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestSubmitChampionsRound",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestLeaveChampionsQueue"
+        ],
+        "phases": [
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Exact authenticated RPC -> RunQueuedRequest -> RunAccountOperation -> Endgame application/Champions domain -> frozen shared write or archive native boundary; actual metadata cache and client recovery for scoped proof cases.",
+        "ports": "Native storage returns/clock/transport, roster construction, fixed schedule, deterministic expensive combat, personal reward RESULTS_PENDING or an explicit throw, one independent aggregate. This is not Maker transport or full combat/reward execution.",
+        "notClaimed": [
+          "Maker native latency or client rendering",
+          "all live input shapes",
+          "personal reward completion from shared CAS proof",
+          "process-loss replay of an in-memory intent",
+          "unknown first-initializer ticket recovery"
+        ]
+      }
+    },
+    {
+      "id": "CHAMPIONS_RPC_OBSERVE_SEASON_RPC_NATIVE_READ_CREDIT_AND_NO_DURABLE_CHANGE_ARE_MEASURED_AT_ACTUAL_ENTRY",
+      "requirement": "Authored Champions RPC supported fixture: observe season rpc native read credit and no durable change are measured at actual entry",
+      "test": {
+        "file": "tools/msw/tests/resilience/champions_rpc_phase_regression.py",
+        "method": "ChampionsRpcPhases.test_observe_season_rpc_native_read_credit_and_no_durable_change_are_measured_at_actual_entry"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestObserveSeason"
+        ],
+        "phases": [
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Exact authenticated RPC -> RunQueuedRequest -> RunAccountOperation -> Endgame application/Champions domain -> frozen shared write or archive native boundary; actual metadata cache and client recovery for scoped proof cases.",
+        "ports": "Native storage returns/clock/transport, roster construction, fixed schedule, deterministic expensive combat, personal reward RESULTS_PENDING or an explicit throw, one independent aggregate. This is not Maker transport or full combat/reward execution.",
+        "notClaimed": [
+          "Maker native latency or client rendering",
+          "all live input shapes",
+          "personal reward completion from shared CAS proof",
+          "process-loss replay of an in-memory intent",
+          "unknown first-initializer ticket recovery"
+        ]
+      }
+    },
+    {
+      "id": "CHAMPIONS_RPC_EACH_COMMAND_RESPONSE_THROW_USES_SCOPED_PROOF_AND_ONE_PURE_READ_WITHOUT_BUSINESS_REPLAY",
+      "requirement": "Authored Champions RPC supported fixture: each command response throw uses scoped proof and one pure read without business replay",
+      "test": {
+        "file": "tools/msw/tests/resilience/champions_rpc_phase_regression.py",
+        "method": "ChampionsRpcPhases.test_each_command_response_throw_uses_scoped_proof_and_one_pure_read_without_business_replay"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestRegisterChampionsRoster",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestJoinChampionsQueue",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestSubmitChampionsRound",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestLeaveChampionsQueue"
+        ],
+        "phases": [
+          "committed_postprocess",
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Exact authenticated RPC -> RunQueuedRequest -> RunAccountOperation -> Endgame application/Champions domain -> frozen shared write or archive native boundary; actual metadata cache and client recovery for scoped proof cases.",
+        "ports": "Native storage returns/clock/transport, roster construction, fixed schedule, deterministic expensive combat, personal reward RESULTS_PENDING or an explicit throw, one independent aggregate. This is not Maker transport or full combat/reward execution.",
+        "notClaimed": [
+          "Maker native latency or client rendering",
+          "all live input shapes",
+          "personal reward completion from shared CAS proof",
+          "process-loss replay of an in-memory intent",
+          "unknown first-initializer ticket recovery"
+        ]
+      }
+    },
+    {
+      "id": "CHAMPIONS_RPC_FAILED_METADATA_PUBLICATION_RETAINS_EXACT_ACK_PROOF_UNTIL_SUCCESSFUL_MEMORY_PUBLICATION",
+      "requirement": "Authored Champions RPC supported fixture: failed metadata publication retains exact ack proof until successful memory publication",
+      "test": {
+        "file": "tools/msw/tests/resilience/champions_rpc_phase_regression.py",
+        "method": "ChampionsRpcPhases.test_failed_metadata_publication_retains_exact_ack_proof_until_successful_memory_publication"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestRegisterChampionsRoster"
+        ],
+        "phases": [
+          "committed_postprocess",
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Exact authenticated RPC -> RunQueuedRequest -> RunAccountOperation -> Endgame application/Champions domain -> frozen shared write or archive native boundary; actual metadata cache and client recovery for scoped proof cases.",
+        "ports": "Native storage returns/clock/transport, roster construction, fixed schedule, deterministic expensive combat, personal reward RESULTS_PENDING or an explicit throw, one independent aggregate. This is not Maker transport or full combat/reward execution.",
+        "notClaimed": [
+          "Maker native latency or client rendering",
+          "all live input shapes",
+          "personal reward completion from shared CAS proof",
+          "process-loss replay of an in-memory intent",
+          "unknown first-initializer ticket recovery"
+        ]
+      }
+    },
+    {
+      "id": "CHAMPIONS_RPC_PERSONAL_REWARD_EXCEPTION_DOES_NOT_TURN_SHARED_PROOF_INTO_REWARD_REPLAY",
+      "requirement": "Authored Champions RPC supported fixture: personal reward exception does not turn shared proof into reward replay",
+      "test": {
+        "file": "tools/msw/tests/resilience/champions_rpc_phase_regression.py",
+        "method": "ChampionsRpcPhases.test_personal_reward_exception_does_not_turn_shared_proof_into_reward_replay"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestRegisterChampionsRoster"
+        ],
+        "phases": [
+          "committed_postprocess",
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Exact authenticated RPC -> RunQueuedRequest -> RunAccountOperation -> Endgame application/Champions domain -> frozen shared write or archive native boundary; actual metadata cache and client recovery for scoped proof cases.",
+        "ports": "Native storage returns/clock/transport, roster construction, fixed schedule, deterministic expensive combat, personal reward RESULTS_PENDING or an explicit throw, one independent aggregate. This is not Maker transport or full combat/reward execution.",
+        "notClaimed": [
+          "Maker native latency or client rendering",
+          "all live input shapes",
+          "personal reward completion from shared CAS proof",
+          "process-loss replay of an in-memory intent",
+          "unknown first-initializer ticket recovery"
+        ]
+      }
+    },
+    {
+      "id": "CHAMPIONS_RPC_SUBMIT_RPC_ARCHIVE_UNKNOWN_KEEPS_FROZEN_ROUND_AND_APPLIES_SCORE_ONCE",
+      "requirement": "Authored Champions RPC supported fixture: submit rpc archive unknown keeps frozen round and applies score once",
+      "test": {
+        "file": "tools/msw/tests/resilience/champions_rpc_phase_regression.py",
+        "method": "ChampionsRpcPhases.test_submit_rpc_archive_unknown_keeps_frozen_round_and_applies_score_once"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestSubmitChampionsRound"
+        ],
+        "phases": [
+          "native_pending"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Exact authenticated RPC -> RunQueuedRequest -> RunAccountOperation -> Endgame application/Champions domain -> frozen shared write or archive native boundary; actual metadata cache and client recovery for scoped proof cases.",
+        "ports": "Native storage returns/clock/transport, roster construction, fixed schedule, deterministic expensive combat, personal reward RESULTS_PENDING or an explicit throw, one independent aggregate. This is not Maker transport or full combat/reward execution.",
+        "notClaimed": [
+          "Maker native latency or client rendering",
+          "all live input shapes",
+          "personal reward completion from shared CAS proof",
+          "process-loss replay of an in-memory intent",
+          "unknown first-initializer ticket recovery"
+        ]
+      }
+    },
+    {
+      "id": "CHAMPIONS_RPC_REGISTRATION_RPC_INGRESS_DENIAL_AND_NORMAL_HAS_ONE_SHARED_READ_AND_CAS",
+      "requirement": "Authored Champions RPC supported fixture: registration rpc ingress denial and normal has one shared read and cas",
+      "test": {
+        "file": "tools/msw/tests/resilience/champions_rpc_phase_regression.py",
+        "method": "ChampionsRpcPhases.test_registration_rpc_ingress_denial_and_normal_has_one_shared_read_and_cas"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestRegisterChampionsRoster"
+        ],
+        "phases": [
+          "prewrite"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Exact authenticated RPC -> RunQueuedRequest -> RunAccountOperation -> Endgame application/Champions domain -> frozen shared write or archive native boundary; actual metadata cache and client recovery for scoped proof cases.",
+        "ports": "Native storage returns/clock/transport, roster construction, fixed schedule, deterministic expensive combat, personal reward RESULTS_PENDING or an explicit throw, one independent aggregate. This is not Maker transport or full combat/reward execution.",
+        "notClaimed": [
+          "Maker native latency or client rendering",
+          "all live input shapes",
+          "personal reward completion from shared CAS proof",
+          "process-loss replay of an in-memory intent",
+          "unknown first-initializer ticket recovery"
+        ]
+      }
+    },
+    {
+      "id": "CHAMPIONS_RPC_REGISTRATION_RPC_NATIVE_UNKNOWN_THEN_READ_FAILURE_RECOVERS_SAME_PAYLOAD_ONCE",
+      "requirement": "Authored Champions RPC supported fixture: registration rpc native unknown then read failure recovers same payload once",
+      "test": {
+        "file": "tools/msw/tests/resilience/champions_rpc_phase_regression.py",
+        "method": "ChampionsRpcPhases.test_registration_rpc_native_unknown_then_read_failure_recovers_same_payload_once"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestRegisterChampionsRoster"
+        ],
+        "phases": [
+          "native_pending"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Exact authenticated RPC -> RunQueuedRequest -> RunAccountOperation -> Endgame application/Champions domain -> frozen shared write or archive native boundary; actual metadata cache and client recovery for scoped proof cases.",
+        "ports": "Native storage returns/clock/transport, roster construction, fixed schedule, deterministic expensive combat, personal reward RESULTS_PENDING or an explicit throw, one independent aggregate. This is not Maker transport or full combat/reward execution.",
+        "notClaimed": [
+          "Maker native latency or client rendering",
+          "all live input shapes",
+          "personal reward completion from shared CAS proof",
+          "process-loss replay of an in-memory intent",
+          "unknown first-initializer ticket recovery"
+        ]
+      }
+    },
+    {
+      "id": "CHAMPIONS_RPC_REGISTRATION_RPC_PREWRITE_THROW_PRESERVES_PRIOR_DIRTY_AND_RELEASES_QUEUE",
+      "requirement": "Authored Champions RPC supported fixture: registration rpc prewrite throw preserves prior dirty and releases queue",
+      "test": {
+        "file": "tools/msw/tests/resilience/champions_rpc_phase_regression.py",
+        "method": "ChampionsRpcPhases.test_registration_rpc_prewrite_throw_preserves_prior_dirty_and_releases_queue"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestRegisterChampionsRoster"
+        ],
+        "phases": [
+          "prewrite"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Exact authenticated RPC -> RunQueuedRequest -> RunAccountOperation -> Endgame application/Champions domain -> frozen shared write or archive native boundary; actual metadata cache and client recovery for scoped proof cases.",
+        "ports": "Native storage returns/clock/transport, roster construction, fixed schedule, deterministic expensive combat, personal reward RESULTS_PENDING or an explicit throw, one independent aggregate. This is not Maker transport or full combat/reward execution.",
+        "notClaimed": [
+          "Maker native latency or client rendering",
+          "all live input shapes",
+          "personal reward completion from shared CAS proof",
+          "process-loss replay of an in-memory intent",
+          "unknown first-initializer ticket recovery"
+        ]
+      }
+    },
+    {
+      "id": "CHAMPIONS_RPC_REGISTRATION_RPC_POSTCOMMIT_RESPONSE_THROW_NEVER_REPLAYS_CONFIRMED_CAS",
+      "requirement": "Authored Champions RPC supported fixture: registration rpc postcommit response throw never replays confirmed cas",
+      "test": {
+        "file": "tools/msw/tests/resilience/champions_rpc_phase_regression.py",
+        "method": "ChampionsRpcPhases.test_registration_rpc_postcommit_response_throw_never_replays_confirmed_cas"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestRegisterChampionsRoster"
+        ],
+        "phases": [
+          "committed_postprocess",
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Exact authenticated RPC -> RunQueuedRequest -> RunAccountOperation -> Endgame application/Champions domain -> frozen shared write or archive native boundary; actual metadata cache and client recovery for scoped proof cases.",
+        "ports": "Native storage returns/clock/transport, roster construction, fixed schedule, deterministic expensive combat, personal reward RESULTS_PENDING or an explicit throw, one independent aggregate. This is not Maker transport or full combat/reward execution.",
+        "notClaimed": [
+          "Maker native latency or client rendering",
+          "all live input shapes",
+          "personal reward completion from shared CAS proof",
+          "process-loss replay of an in-memory intent",
+          "unknown first-initializer ticket recovery"
+        ]
+      }
+    },
+    {
+      "id": "CHAMPIONS_RPC_EACH_COMMAND_SILENT_OR_LATE_TRANSPORT_HAS_ONE_EFFECT_WITHOUT_RETAINING_QUEUE",
+      "requirement": "Authored Champions RPC supported fixture: each command silent or late transport has one effect without retaining queue",
+      "test": {
+        "file": "tools/msw/tests/resilience/champions_rpc_phase_regression.py",
+        "method": "ChampionsRpcPhases.test_each_command_silent_or_late_transport_has_one_effect_without_retaining_queue"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestRegisterChampionsRoster",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestJoinChampionsQueue",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestSubmitChampionsRound",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua#RequestLeaveChampionsQueue"
+        ],
+        "phases": [
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Exact authenticated RPC -> RunQueuedRequest -> RunAccountOperation -> Endgame application/Champions domain -> frozen shared write or archive native boundary; actual metadata cache and client recovery for scoped proof cases.",
+        "ports": "Native storage returns/clock/transport, roster construction, fixed schedule, deterministic expensive combat, personal reward RESULTS_PENDING or an explicit throw, one independent aggregate. This is not Maker transport or full combat/reward execution.",
+        "notClaimed": [
+          "Maker native latency or client rendering",
+          "all live input shapes",
+          "personal reward completion from shared CAS proof",
+          "process-loss replay of an in-memory intent",
+          "unknown first-initializer ticket recovery"
+        ]
+      }
+    },
+    {
+      "id": "DIAMOND_FINALIZER_BOTH_NORMAL_BRANCHES_RELEASED_CREDIT",
+      "requirement": "Both current Finalize normal command modes execute through authored callers and match actual a23 native call baselines",
+      "test": {
+        "file": "tools/msw/tests/resilience/diamond_registration_recovery_regression.py",
+        "method": "DiamondRegistrationRecoveryTests.test_finalizer_both_normal_command_branches_match_actual_released_native_credit_baselines"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua#Register",
+          "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua#FlushPublication",
+          "RootDesk/MyDesk/League/Application/DiamondLeagueRegistrationLogic.mlua#Finalize"
+        ],
+        "phases": [
+          "response"
+        ]
+      },
+      "evidenceScope": {
+        "runtime": "HOST",
+        "actual": "Runs registration and membership actual released/current normal cost comparisons; both current callers invoke actual Finalize.",
+        "notClaimed": [
+          "all uncertain recovery rounds have a finite total cost",
+          "Maker billing"
         ]
       }
     }
