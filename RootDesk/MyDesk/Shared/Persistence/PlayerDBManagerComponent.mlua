@@ -281,6 +281,17 @@ script PlayerDBManagerComponent extends Component
 	method void OnUpdate(number delta)
 		-- A verified catalog/writer activation resumes an incomplete first load once; loaded dirty state uses scoped repair.
 		local protectedReason=self._T.protectedShellReason or ""
+		if self._T.protectedShell == true and protectedReason == "PLAYER_ID_MISSING" then
+			-- Observe native identity in memory; never invent an address or poll storage while it is unavailable.
+			if not isvalid(self.Entity) or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED") then return end
+			local player=self.Entity.PlayerComponent
+			if player==nil or type(player.ProfileCode)~="string" or player.ProfileCode=="" then return end
+			if not _PersistenceResiliencePortLogic:SetProtectedShellBarrier(self.Entity,false) then return end
+			self._T.protectedShell,self._T.protectedShellReason,self._T.persistenceTerminal = nil,nil,nil
+			self._T.notifyProfileRecovered = true
+			self:LoadAndBootstrap()
+			return
+		end
 		if self._T.protectedShell == true and (protectedReason == "CATALOG_NOT_READY"
 			or protectedReason == "LEGACY_TERMINAL_MIGRATION_DISABLED") then
 			local activated=(protectedReason == "CATALOG_NOT_READY" and (_ProjectReadinessLogic.IsReady or _ProjectReadinessLogic.BootstrapReady))

@@ -285,6 +285,43 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
             assert(test_save._T.isolatedDomains.Resources==nil and test_save._T.isolatedDomains.Inventory=='OTHER_ISOLATION')
         ''')
 
+    def test_late_native_profile_resumes_without_storage_poll_or_invented_identity(self):
+        lua = self.make_case()
+        lua.execute('''
+            test_resilience_enabled=true
+            test_manager.Entity.PlayerComponent.ProfileCode=''
+            test_manager:LoadAndBootstrap()
+            assert(test_manager._T.protectedShellReason=='PLAYER_ID_MISSING')
+            assert(#test_reads==0 and #test_timers==0 and not test_manager.RequestReady)
+            test_save._T.isolatedDomains.Inventory='OTHER_ISOLATION'
+            for i=1,120 do test_manager:OnUpdate(1/60)end
+            assert(#test_reads==0 and #test_timers==0)
+            assert(test_manager.Entity.PlayerComponent.ProfileCode=='')
+            test_manager.Entity.PlayerComponent.ProfileCode='stable-profile'
+            test_manager:OnUpdate(1/60)
+            -- The authored bootstrap resumes once and reaches the injected native read timeout.
+            assert(#test_reads==1 and #test_timers==1 and test_manager.LoadAttempt==2)
+            assert(test_manager.LoadRetryTimerId>0 and not test_manager.RequestReady)
+            assert(test_manager._T.protectedShell==nil and test_manager._T.notifyProfileRecovered)
+            assert(test_save._T.isolatedDomains.Inventory=='OTHER_ISOLATION')
+        ''')
+        self.assertEqual(self.terminal_logs(lua), [])
+
+    def test_late_native_profile_switch_off_and_closing_preserve_the_existing_barrier(self):
+        lua = self.make_case()
+        lua.execute('''
+            test_manager.Entity.PlayerComponent.ProfileCode=''
+            test_manager:LoadAndBootstrap()
+            test_manager.Entity.PlayerComponent.ProfileCode='stable-profile'
+            test_manager:OnUpdate(1)
+            assert(#test_reads==0 and test_manager._T.protectedShell)
+            test_resilience_enabled=true;test_save.Closing=true
+            test_manager:OnUpdate(1)
+            assert(#test_reads==0 and #test_timers==0 and test_manager._T.protectedShell)
+            assert(test_save._T.isolatedDomains.Resources=='PROTECTED_SHELL')
+        ''')
+        self.assertEqual(self.terminal_logs(lua), [])
+
     def test_terminal_reference_transient_read_auto_resumes_but_data_failure_does_not_poll(self):
         lua = self.make_case()
         lua.execute('''
@@ -641,6 +678,64 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
         for key, value in lua.globals().rewrite_original.items():
             if key not in {"RunHistory", "PlayerCore"}:
                 self.assertEqual(value, lua.globals().rewrite_durable[key], key)
+
+    def test_postcommit_login_write_budget_alert_does_not_revoke_loaded_account(self):
+        lua = self.make_case()
+        lua.execute('''
+            budget_events={}
+            _ResilienceReportLogic={Record=function(_,owner,event)
+                if event.eventType=='WRITE_BUDGET_EXCEEDED' then
+                    assert(owner==rewrite_owner);table.insert(budget_events,event)
+                end
+            end}
+            local activate=rewrite_manager.SupportFinalizeBootstrapSuccess
+            rewrite_manager.SupportFinalizeBootstrapSuccess=function(self,...)
+                self.LoginBootstrapWriteCalls=2
+                return activate(self,...)
+            end
+            rewrite_manager:LoadAndBootstrap();rewrite_assert_ready()
+            assert(rewrite_kicks==0 and rewrite_writes==1 and rewrite_reads==1)
+            assert(#budget_events==1 and budget_events[1].code=='LOGIN_WRITE_BUDGET_EXCEEDED')
+            assert(budget_events[1].ruleId=='PERSIST.LOGIN.WRITE_BUDGET'
+                and budget_events[1].requestPhase=='POST_COMMIT'
+                and budget_events[1].action=='CONTINUE_CONFIRMED_LOGIN')
+            assert(rewrite_manager._T.protectedShell==nil)
+        ''')
+        self.assert_history_preserved()
+
+    def test_login_budget_observer_and_report_exceptions_cannot_fail_confirmed_login(self):
+        for report_throws in (False, True):
+            with self.subTest(report_throws=report_throws):
+                lua = self.make_case()
+                lua.globals().budget_report_throws = report_throws
+                lua.execute('''
+                    budget_events=0
+                    _PersistenceBootstrapWriteBatchLogic.ReportLoginWriteBudget=function()
+                        error('private diagnostic exception')end
+                    _ResilienceReportLogic={Record=function(_,owner,event)
+                        if event.eventType=='WRITE_BUDGET_EXCEEDED' then
+                            budget_events=budget_events+1
+                            assert(event.code=='LOGIN_WRITE_BUDGET_OBSERVATION_FAILED')
+                            if budget_report_throws then error('private transport exception')end
+                        end
+                    end}
+                    rewrite_manager:LoadAndBootstrap();rewrite_assert_ready()
+                    assert(budget_events==1 and rewrite_writes==1 and rewrite_reads==1 and rewrite_kicks==0)
+                    for _,message in ipairs(rewrite_logs)do assert(not string.find(message,'private',1,true))end
+                ''')
+                self.assert_history_preserved()
+
+    def test_normal_login_budget_has_no_alert_or_additional_storage(self):
+        lua = self.make_case()
+        lua.execute('''
+            budget_events=0
+            _ResilienceReportLogic={Record=function(_,owner,event)
+                if event.eventType=='WRITE_BUDGET_EXCEEDED' then budget_events=budget_events+1 end
+            end}
+            rewrite_manager:LoadAndBootstrap();rewrite_assert_ready()
+            assert(budget_events==0 and rewrite_writes==1 and rewrite_reads==1 and rewrite_kicks==0)
+        ''')
+        self.assert_history_preserved()
 
     def install_presentation_repair_case(self, bundled=False):
         lua = self.make_case()

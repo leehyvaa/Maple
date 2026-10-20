@@ -234,11 +234,19 @@ script PlayerBootstrapWorkflowSupportLogic extends Logic
 			log("DE-RUN_LOCK RECONCILED count=" .. tostring(lockRepair.count)
 				.. " runId=" .. tostring(lockRepair.runId))
 		end
-		local writeBudget = _PersistenceBootstrapWriteBatchLogic:ReportLoginWriteBudget(
-			manager.LoginBootstrapWriteCalls, manager.LoginReconcileWriteCalls)
-		if not writeBudget.ok then
-			manager:FailLoad("LOGIN_WRITE_BUDGET_EXCEEDED")
-			return
+		-- A cost regression is an operational alert, not evidence that an acknowledged account failed to load.
+		local budgetObserved, writeBudget = pcall(function()
+			return _PersistenceBootstrapWriteBatchLogic:ReportLoginWriteBudget(
+				manager.LoginBootstrapWriteCalls, manager.LoginReconcileWriteCalls)
+		end)
+		if not budgetObserved or type(writeBudget) ~= "table" or writeBudget.ok ~= true then
+			pcall(function() _ResilienceReportLogic:Record(manager.Entity, {
+				eventType="WRITE_BUDGET_EXCEEDED", severity="SEV2",
+				code=budgetObserved and "LOGIN_WRITE_BUDGET_EXCEEDED" or "LOGIN_WRITE_BUDGET_OBSERVATION_FAILED",
+				ruleId="PERSIST.LOGIN.WRITE_BUDGET", requestKind="LOGIN_BOOTSTRAP",
+				requestOperation="ACCOUNT_LOAD", requestPhase="POST_COMMIT",
+				action="CONTINUE_CONFIRMED_LOGIN", userVisible="NONE"
+			}) end)
 		end
 		local owner = manager.Entity
 		local canContinue = function()
