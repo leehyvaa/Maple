@@ -756,6 +756,8 @@ C1의 `ResilienceMakerFaultFixtureLogic`은 현행 `PersistenceRecoveryStepLogic
 
 보고 채널 `ResilienceReportLogic`은 `OnUpdate`에서 HTTP를 호출하지 않고 5초 간격으로 일회 타이머만 예약한다. 예약 실패는 제한된 메모리 큐를 보존하고 다음 간격에 다시 시도한다. `OnEndPlay`는 타이머 취소보다 먼저 producer 세대를 폐기하므로 취소 예외 뒤 늦게 호출된 콜백도 전송할 수 없다. 이 정리는 계정 저장이나 퇴장 저장을 수행하지 않는다.
 
+`PersistenceRecoverySupportLogic.ScheduleWriteRecovery`의 예약은 메모리에서 한 번만 소비한다. 이미 소비되거나 교체된 콜백은 현재 타이머 ID와 복구 작업을 변경하지 않는다. 원래 쓰기가 미확정인 동안 같은 영역의 후속 저장을 막고, 확정 후 새 세대를 저장한 뒤 도착한 옛 콜백도 저장·재확인·중복 예약을 수행하지 않는다. 이 식별은 네이티브 타이머 콜백에만 적용되며 계정 접속 소유권이나 저장 키를 추가하지 않는다.
+
 ### 4.1 게이트가 쓰는 세 의존 그래프
 
 `audit_release.cjs`는 목적이 다른 세 그래프를 따로 만듭니다. 하나로 합치면 판정이 섞여 잘못된 수정을 유도합니다.

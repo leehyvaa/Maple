@@ -351,6 +351,56 @@ class PersistenceCommonReleasedEntryRegression(unittest.TestCase):
             commonAutosave();assert(#commonTrace==1);commonAssertObserved()
         """)
 
+    def test_old_recovery_callback_cannot_overwrite_a_new_confirmed_generation_or_steal_its_timer(self):
+        case = self.make_entry_case(self.adapter.copied_domains(), enabled=True)
+        case.lua.execute(r"""
+            local sequence=0
+            _UtilLogic.NewGuid=function()sequence=sequence+1;return string.format('%032x',sequence)end
+            local native=commonStorage.BatchSetAndWait
+            local function loseAck(self,values)
+                native(self,values);return 1000004,{}
+            end
+            commonStorage.BatchSetAndWait=loseAck
+            commonDirtyCore();commonAutosave()
+            local first=rewrite_coordinator._T.pendingWriteRecovery
+            local oldTimer=rewrite_timers[rewrite_coordinator.RecoveryTimerId]
+            assert(first~=nil and oldTimer~=nil and #commonTrace==1)
+            -- The game may not submit a later same-domain save while the first is uncertain.
+            assert(not rewrite_coordinator:SaveAtomicKeysAndWait({'PlayerCore'},'COMMON_FROZEN_WRITE'))
+            assert(#commonTrace==1 and rewrite_coordinator._T.pendingWriteRecovery==first)
+            commonStorage.BatchSetAndWait=native
+            commonFireRecovery()
+            assert(rewrite_coordinator._T.pendingWriteRecovery==nil and #commonTrace==2)
+            commonDirtyCore();commonAutosave()
+            assert(not rewrite_coordinator:IsDirty() and #commonTrace==3)
+            local confirmed=copy(rewrite_durable)
+            local component=rewrite_components['script.PlayerCoreDataComponent']
+            local confirmedMemory=component.PayloadJson
+            local confirmedGeneration=rewrite_coordinator.DomainGenerations.PlayerCore
+            oldTimer.callback()
+            assert(#commonTrace==3 and rewrite_coordinator._T.pendingWriteRecovery==nil)
+            assert(component.PayloadJson==confirmedMemory)
+            assert(rewrite_coordinator.DomainGenerations.PlayerCore==confirmedGeneration)
+            assert(rewrite_coordinator.SavedDomainGenerations.PlayerCore==confirmedGeneration)
+            for key,raw in pairs(confirmed)do assert(rewrite_durable[key]==raw,'old callback changed confirmed data')end
+
+            -- A different later pending write owns a different callback, even on this same entity.
+            commonStorage.BatchSetAndWait=loseAck
+            commonDirtyCore();commonAutosave()
+            local nextPending=rewrite_coordinator._T.pendingWriteRecovery
+            local nextTimerId=rewrite_coordinator.RecoveryTimerId
+            local timerCount=#rewrite_timers
+            assert(nextPending~=nil and nextPending~=first and nextPending.incidentId~=first.incidentId)
+            oldTimer.callback()
+            assert(#commonTrace==4 and rewrite_coordinator._T.pendingWriteRecovery==nextPending)
+            assert(rewrite_coordinator.RecoveryTimerId==nextTimerId and #rewrite_timers==timerCount,
+                'stale callback stole the newer recovery timer')
+            commonStorage.BatchSetAndWait=native
+            commonFireRecovery()
+            assert(#commonTrace==5 and rewrite_coordinator._T.pendingWriteRecovery==nil)
+            assert(not rewrite_coordinator:IsDirty());commonAssertObserved()
+        """)
+
     def test_actual_request_exception_flag_preserves_prior_dirty_and_durable_source(self):
         for enabled in (False, True):
             with self.subTest(enabled=enabled):

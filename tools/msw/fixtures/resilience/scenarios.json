@@ -191,8 +191,11 @@
     {
       "id": "C_LATE_AFTER_NEW_GENERATION",
       "requirement": "Original late write cannot overwrite newer confirmed generation",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED"
+      "test": {
+        "file": "tools/msw/tests/resilience/persistence_common_entry_regression.py",
+        "method": "PersistenceCommonReleasedEntryRegression.test_old_recovery_callback_cannot_overwrite_a_new_confirmed_generation_or_steal_its_timer"
+      },
+      "scope": "Actual autosave/account barrier/recovery -> confirmed first write -> confirmed newer same-domain generation -> old callback -> different pending write -> repeated old callback. Zero stale native I/O, no replacement of data/generations or newer timer. Approved local copy with explicit native/gameplay ports; native platform internal ordering is not simulated."
     },
     {
       "id": "C_PAID_DUPLICATE",
@@ -15034,6 +15037,23 @@
         ],
         "phases": []
       }
+    },
+    {
+      "id": "HANDLER_D2_STALE_CALLBACK_AFTER_CONFIRMED_GENERATION",
+      "requirement": "Consumed recovery callback cannot replay an old write or steal a newer timer",
+      "test": {
+        "file": "tools/msw/tests/resilience/persistence_common_entry_regression.py",
+        "method": "PersistenceCommonReleasedEntryRegression.test_old_recovery_callback_cannot_overwrite_a_new_confirmed_generation_or_steal_its_timer"
+      },
+      "coverage": {
+        "handlers": [
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceRecoverySupportLogic.mlua#ScheduleWriteRecovery"
+        ],
+        "phases": [
+          "committed_postprocess"
+        ]
+      },
+      "scope": "Actual autosave/account barrier/recovery -> confirmed first write -> confirmed newer same-domain generation -> old callback -> different pending write -> repeated old callback. Zero stale native I/O, no replacement of data/generations or newer timer. Approved local copy with explicit native/gameplay ports; native platform internal ordering is not simulated."
     }
   ],
   "currentReleasePolicy": {

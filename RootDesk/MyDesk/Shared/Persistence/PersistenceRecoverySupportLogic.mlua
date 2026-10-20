@@ -83,8 +83,13 @@ script PersistenceRecoverySupportLogic extends Logic
 		if pending == nil or context.closing() or context.timerId() > 0 then return end
 		if _ResiliencePolicyLogic == nil or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_RECHECK_ENABLED") then return end
 		local delay = math.max(10, pending.nextCheckAt - _UtilLogic.ElapsedSeconds)
+		local scheduledCallback = {}
+		context.memory.writeRecoverySchedule = scheduledCallback
 		local scheduled, timerId = pcall(function() return _TimerService:SetTimerOnce(function()
 			if not context.alive() or context.closing() then return end
+			if context.memory.writeRecoverySchedule ~= scheduledCallback then return end
+			-- Consume this reservation once; an old callback cannot clear a newer native timer.
+			context.memory.writeRecoverySchedule = nil
 			context.setTimerId(0)
 			if _ResiliencePolicyLogic == nil or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_RECHECK_ENABLED") then return end
 			pending.rounds = (pending.rounds or 0) + 1
@@ -94,7 +99,10 @@ script PersistenceRecoverySupportLogic extends Logic
 			self:ScheduleWriteRecovery(context)
 		end, delay) end)
 		context.setTimerId(scheduled and type(timerId) == "number" and timerId or 0)
-		if context.timerId() == 0 then log_warning("DE-PERSIST RECOVERY_TIMER_UNAVAILABLE") end
+		if context.timerId() == 0 then
+			context.memory.writeRecoverySchedule = nil
+			log_warning("DE-PERSIST RECOVERY_TIMER_UNAVAILABLE")
+		end
 	end
 
 	@ExecSpace("ServerOnly")
