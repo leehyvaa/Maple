@@ -57,34 +57,34 @@ class PaidPopupTimeoutRegression(unittest.TestCase):
             end
         ''')
 
-    def test_profile_lost_set_expiry_rechecks_frozen_identity_without_auto_loop(self):
+    def test_profile_lost_set_expiry_preserves_frozen_identity_without_manual_replay(self):
         self.lua.execute('''
             p:Confirm();local id=calls[1].id
-            tick(p,11);assert(p.ConfirmButton.Enable,'profile remains permanently disabled')
+            tick(p,11);assert(not p.ScreenRoot.Enable and not p.Submitting)
             p.NameInput.Text='Changed';p.SelectedEmblemId='other'
-            p:Confirm();assert(#calls==2 and calls[2].id==id and calls[2].name=='Original' and calls[2].mark=='mark')
+            p:Confirm();assert(#calls==1 and p.PendingRequestId==id and p._T.profileRequest.name=='Original' and p._T.profileRequest.emblemId=='mark')
             for i=1,100 do tick(p,11)end
-            assert(#calls==2,'timeout automatically replayed a paid mutation')
+            assert(#calls==1,'timeout automatically replayed a paid mutation')
         ''')
 
     def test_profile_reopen_keeps_uncertain_set_and_closed_reply_can_complete_it(self):
         self.lua.execute('''
             p:Confirm();local id=calls[1].id;p:ResetSession();p:Open();tick(p,11);p:Confirm()
-            assert(#calls==2 and calls[2].op=='SET' and calls[2].id==id)
+            assert(#calls==1 and p.PendingRequestId==id and not p.ScreenRoot.Enable)
             p:ResetSession();profileReply(id,true,{profile={name='Original',emblemId='mark',configured=true}})
             assert(p.PendingRequestId=='');p:Open();assert(calls[#calls].op=='GET')
         ''')
 
-    def test_profile_lost_initial_read_has_explicit_retry(self):
+    def test_profile_lost_initial_read_releases_controls_without_manual_retry(self):
         self.lua.execute('''
             p:Open();local id=calls[1].id;tick(p,11);p:Confirm()
-            assert(#calls==2 and calls[2].op=='GET' and calls[2].id==id)
+            assert(#calls==1 and p.PendingRequestId==id and not p.Submitting)
         ''')
 
     def test_profile_invalid_success_cannot_clear_unknown_paid_identity(self):
         self.lua.execute('''
             p:Confirm();local id=calls[1].id;profileReply(id,true,{})
-            assert(p.PendingRequestId==id);p:Confirm();assert(calls[2].id==id)
+            assert(p.PendingRequestId==id);p:Confirm();assert(#calls==1)
         ''')
 
     def test_profile_save_returns_home_silently_after_first_setup_or_rename(self):

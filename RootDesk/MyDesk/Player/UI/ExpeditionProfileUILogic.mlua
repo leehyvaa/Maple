@@ -101,12 +101,14 @@ script ExpeditionProfileUILogic extends Logic
 	method void Open()
 		-- Shows the screen and asks the server for the identity plus the whole mark catalog.
 		self.SessionActive = true
+		if self._T.profileRefresh~=nil then _UIRequestWaitLogic:Close(self._T.profileRefresh); self._T.profileRefresh=nil end
 		local pending = self._T.profileRequest
 		if pending ~= nil and pending.operation == "SetExpeditionProfile" then
 			self.ScreenRoot.Enable = true
 			self.PendingRequestId = pending.id
-			self:SetSubmitting(not pending.retryReady)
-			self:ShowStatusKey(pending.retryReady and "ui.skillchoice.request_timeout" or "ui.profile.008")
+			if pending.nonblocking then self:Close(); return end
+			self:SetSubmitting(true)
+			self:ShowStatusKey("ui.profile.008")
 			return
 		end
 		self.PendingRequestId = ""
@@ -139,6 +141,11 @@ script ExpeditionProfileUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Close()
+		local pending=self._T.profileRequest
+		if pending~=nil then
+			pending.nonblocking=true
+			if pending.operation~="SetExpeditionProfile" then _UIRequestWaitLogic:Close(pending) end
+		end
 		-- Returns to product home. First-play callers reopen this screen until it is configured,
 		-- so closing an unconfigured screen is allowed and simply defers the choice.
 		self.SessionActive = false
@@ -153,6 +160,11 @@ script ExpeditionProfileUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		local pending=self._T.profileRequest
+		if pending~=nil then
+			pending.nonblocking=true
+			if pending.operation~="SetExpeditionProfile" then _UIRequestWaitLogic:Close(pending) end
+		end
 		-- Hides the screen without dropping lifetime handlers.
 		self.SessionActive = false
 		self.ScreenRoot.Enable = false
@@ -315,39 +327,95 @@ script ExpeditionProfileUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void DispatchProfileRequest()
-		-- Rechecks the captured request; edited controls cannot change an uncertain paid operation.
-		local pending = self._T.profileRequest
-		local bridge = self:GetBridge()
-		if pending == nil or bridge == nil then return end
-		pending.remaining = _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS
-		pending.retryReady = false
+		local pending=self._T.profileRequest
+		local bridge=self:GetBridge()
+		if pending==nil or pending.sent or bridge==nil then return end
+		pending.sent=true; pending.active=true
+		if pending.inputName==nil then pending.inputName=isvalid(self.NameInput) and self.NameInput.Text or "" end
+		if pending.inputEmblem==nil then pending.inputEmblem=self.SelectedEmblemId end
 		self:SetSubmitting(true)
-		self:ShowStatusKey(pending.operation == "SetExpeditionProfile" and "ui.profile.008" or "ui.profile.003")
-		if pending.operation == "SetExpeditionProfile" then
-			_GameRequestBridgeProfileLogic:RequestSetExpeditionProfile(bridge, pending.name, pending.emblemId, pending.id)
-		else
-			_GameRequestBridgeProfileLogic:RequestGetExpeditionProfile(bridge, pending.id)
-		end
+		self:ShowStatusKey(pending.operation=="SetExpeditionProfile" and "ui.profile.008" or "ui.profile.003")
+		_UIRequestWaitLogic:Track(pending,pending.operation,pending.id,{
+			visual=function()
+				if self._T.profileRequest~=pending or not self.SessionActive then return end
+				self:SetSubmitting(false)
+				if pending.operation=="SetExpeditionProfile" then self:Close() end
+			end,
+			expired=function()
+				if self._T.profileRequest~=pending then return end
+				self:SetSubmitting(false)
+				if self.SessionActive then self:ShowStatusKey("ui.support.domain_unavailable") end
+				self:RecoverProfileRequest()
+			end})
+		if pending.operation=="SetExpeditionProfile" then
+			_GameRequestBridgeProfileLogic:RequestSetExpeditionProfile(bridge,pending.name,pending.emblemId,pending.id)
+		else _GameRequestBridgeProfileLogic:RequestGetExpeditionProfile(bridge,pending.id) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- A missing reply exposes an explicit same-request recheck, without automatic mutation replay.
-		local pending = self._T.profileRequest
-		if pending == nil or pending.retryReady then return end
-		pending.remaining = (pending.remaining or 0) - math.max(0, delta)
-		if pending.remaining > 0 then return end
-		pending.retryReady = true
+		local pending=self._T.profileRequest or self._T.profileRefresh
+		if pending~=nil and (pending.nonblocking or pending.confirmed) then self:RecoverProfileRequest() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RecoverProfileRequest()
+		local pending=self._T.profileRequest or self._T.profileRefresh
+		if pending==nil then return end
+		local readOnly=pending.operation=="GetExpeditionProfile" or pending.confirmed
+		if readOnly and not self.SessionActive then return end
+		if not readOnly and (pending.proofId~=nil or (pending.waitReads or 0)>=1) then return end
+		_UIRequestWaitLogic:DeferRead(pending,{current=function()
+			return (self._T.profileRequest==pending or self._T.profileRefresh==pending)
+				and (not readOnly or self.SessionActive)
+		end,read=function()
+			local bridge=self:GetBridge()
+			if bridge==nil then return end
+			if pending.operation=="GetExpeditionProfile" or pending.confirmed then
+				_UIRequestWaitLogic:Resolve(pending,pending.id)
+				self._T.profileRefresh=nil
+				self.PendingRequestId="profile-recovery-".._UtilLogic:NewGuid()
+				self._T.profileRequest={operation="GetExpeditionProfile",id=self.PendingRequestId,waitReads=pending.waitReads,
+					inputName=pending.inputName,inputEmblem=pending.inputEmblem}
+				self:DispatchProfileRequest()
+			else
+				pending.proofId="profile-proof-".._UtilLogic:NewGuid()
+				_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge,pending.operation,pending.id,pending.proofId)
+			end
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CompleteProfileSet(string requestId, boolean success)
+		local pending=self._T.profileRequest
+		if pending==nil or pending.operation~="SetExpeditionProfile" or pending.id~=requestId then return end
+		_UIRequestWaitLogic:Resolve(pending,pending.id)
+		self._T.profileRequest=nil; self.PendingRequestId=""
 		self:SetSubmitting(false)
-		if self.SessionActive then self:ShowStatusKey("ui.skillchoice.request_timeout") end
-		log_warning("DE-PROFILE REQUEST_RECHECK_READY op=" .. pending.operation)
+		if success then pending.confirmed=true; self._T.profileRefresh=pending; self:RecoverProfileRequest() end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnProfileObserved(PersistenceObservedResultEvent event)
+		local pending=self._T.profileRequest
+		if pending==nil or pending.operation~="SetExpeditionProfile" or event.Operation~=pending.operation
+			or event.RequestId~=pending.id or event.QueryId~=pending.proofId or not event.Known then return end
+		self:CompleteProfileSet(event.RequestId,event.Ok)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnProfileWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		if event.StorageOperation~="EXPEDITION_PROFILE_SET" or
+			(event.RequestOperation~="RequestSetExpeditionProfile" and event.RequestOperation~="SetExpeditionProfile") then return end
+		self:CompleteProfileSet(event.RequestId,true)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Confirm()
 		-- Submits the identity once. Client-side checks are courtesy only; the server remains authoritative.
 		if self._T.profileRequest ~= nil then
-			if self._T.profileRequest.retryReady then self:DispatchProfileRequest() end
 			return
 		end
 		if not self.ProfileLoaded then return end
@@ -408,14 +476,23 @@ script ExpeditionProfileUILogic extends Logic
 				.. " expected=" .. tostring(self.PendingRequestId) .. " actual=" .. responseId)
 			return
 		end
+		if operation=="SetExpeditionProfile" then
+			local unknown={SAVE_FAILED=true,ATOMIC_COMMIT_UNCERTAIN=true,PERSISTENCE_DOMAIN_UNAVAILABLE=true,
+				REQUEST_EXCEPTION=true,WRITE_UNCONFIRMED=true}
+			if not envelope.ok and unknown[envelope.code or ""] then
+				pending.nonblocking=true; self:SetSubmitting(false); self:RecoverProfileRequest(); return
+			end
+			if pending.nonblocking or not self.SessionActive then self:CompleteProfileSet(pending.id,envelope.ok==true); return end
+		end
 		local result = envelope.ok == true and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation) or nil
 		if envelope.ok == true and (type(result) ~= "table" or type(result.profile) ~= "table") then
-			pending.retryReady = true
+			pending.nonblocking=true; self:RecoverProfileRequest()
 			self:SetSubmitting(false)
 			if self.SessionActive then self:ShowStatusKey("ui.skillchoice.request_timeout") end
 			log_warning("DE-PROFILE RESPONSE_INVALID op=" .. tostring(operation))
 			return
 		end
+		_UIRequestWaitLogic:Resolve(pending,pending.id)
 		self._T.profileRequest = nil
 		self.PendingRequestId = ""
 		self:SetSubmitting(false)
@@ -426,7 +503,13 @@ script ExpeditionProfileUILogic extends Logic
 				.. " code=" .. tostring(envelope.code or ""))
 			return
 		end
+		local draftName=isvalid(self.NameInput) and self.NameInput.Text or ""
+		local draftEmblem=self.SelectedEmblemId
 		self:ApplyProfile(result.profile)
+		if operation=="GetExpeditionProfile" then
+			if draftName~=pending.inputName and isvalid(self.NameInput) then self.NameInput.Text=draftName end
+			if draftEmblem~=pending.inputEmblem then self.SelectedEmblemId=draftEmblem; self:RenderSelection() end
+		end
 		if operation == "SetExpeditionProfile" then
 			-- A saved identity finishes the screen: the confirm used to only rewrite the status line, so a new
 			-- account's first setup looked stuck on this screen (2026-10-03). Return home without a save toast.
