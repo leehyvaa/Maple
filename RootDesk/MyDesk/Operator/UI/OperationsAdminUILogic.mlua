@@ -490,6 +490,7 @@ script OperationsAdminUILogic extends Logic
 		self.AuthorizationRequestId = "admin-refresh:" .. _UtilLogic:NewGuid()
 		self.AuthorizationRequestAge = 0
 			self.StatusText.Text = self:Copy("refreshing_authorization")
+		self:TrackAuthorizationRequest()
 		_GameRequestBridgeFeatureLogic:RequestGetOperatorCommands(bridge, "", self.AuthorizationRequestId)
 	end
 
@@ -504,6 +505,12 @@ script OperationsAdminUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Opens the audited operator surface without bypassing authorization on mutations.
+		self:EndAuthorizationWait()
+		self.CanInspectAccount=false
+		self.AuthorizedCommandCandidates={}
+		self:ClearAdminAudit()
+		self.AdminSnapshot={}
+		_OperatorWorkspaceUILogic:RevokeReadAccess()
 		self.ScreenRoot.Enable = false
 		if isvalid(self.ConfirmPopup) then self.ConfirmPopup.Enable = false end
 		self.SnapshotRefresh = false
@@ -513,12 +520,14 @@ script OperationsAdminUILogic extends Logic
 		self.AuthorizationRequestId = "admin-auth:" .. _UtilLogic:NewGuid()
 		self.AuthorizationRequestAge = 0
 		local bridge = self:GetBridge()
-		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestGetOperatorCommands(bridge, "", self.AuthorizationRequestId)
+		if bridge ~= nil then self:TrackAuthorizationRequest();_GameRequestBridgeFeatureLogic:RequestGetOperatorCommands(bridge, "", self.AuthorizationRequestId)
 		else _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Close()
+		-- The private authorization observer belongs to this visit, never to the next open.
+		self:EndAuthorizationWait()
 		self.AuthorizationRetryDelay = 0
 		-- Returns to product home through canonical navigation.
 		self.AuthorizationRequestId = ""
@@ -530,6 +539,8 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		-- A closed visit cannot receive authority or republish old protected content.
+		self:EndAuthorizationWait()
 		self._T.authUnavailable = false
 		self.AuthorizationRetryDelay = 0
 		self.AuthorizationRetryCount = 0
@@ -551,6 +562,8 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		-- End UI observers before native lifetime handlers disconnect.
+		self:EndAuthorizationWait()
 		self:ClearAdminAudit()
 		self.AuthorizationRetryDelay = 0
 		self.AuthorizationRetryCount = 0
@@ -599,7 +612,7 @@ script OperationsAdminUILogic extends Logic
 		end
 		_OperatorWorkspaceViewSupportLogic:SetOwnRoleState("unavailable")
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHint", _PresentationCopyCatalogLogic:Text("ui.p2.admin2.own_role.retry_hint"))
-		if self.AuthorizationRetryCount < 3 then self.AuthorizationRetryDelay = self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS end
+		self:ScheduleAuthorizationRead()
 		log_warning("DE-OPS AUTH_READ_UNAVAILABLE retained=true")
 	end
 
@@ -607,13 +620,22 @@ script OperationsAdminUILogic extends Logic
 	@EventSender("LocalPlayer")
 	handler OnAuthorizationResult(UIPresentationEvent event)
 		-- Only the current authorization request may reveal or refresh this workspace.
-		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "GetOperatorCommands" or self.AuthorizationRequestId == "" then return end
+		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "GetOperatorCommands" then return end
+		local state=self._T.authorizationWait
+		if state~=nil and (not isvalid(state.player) or _UserService.LocalPlayer~=state.player) then return end
+		local expected=state~=nil and state.id or self.AuthorizationRequestId
+		if expected=="" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope == nil or envelope.clientActionId ~= self.AuthorizationRequestId then return end
+		if envelope == nil or envelope.clientActionId ~= expected then return end
+		if state~=nil then
+			_UIRequestWaitLogic:Resolve(state.owner,expected);_UIRequestWaitLogic:CancelRead(state.owner);state.id=""
+		end
 		self.AuthorizationRequestId = ""
 		self.AuthorizationRequestAge = 0
 		if not envelope.ok then
 			if envelope.code == "FORBIDDEN" or envelope.code == "OPERATOR_FORBIDDEN" or envelope.code == "FEATURE_DISABLED" then
+				self:EndAuthorizationWait()
+				self.CanInspectAccount=false;self.AuthorizedCommandCandidates={}
 				self:ClearAdminAudit()
 				_OperatorWorkspaceUILogic:RevokeReadAccess()
 				_FeatureClientLogic.AdminAuthorized = false
@@ -623,6 +645,8 @@ script OperationsAdminUILogic extends Logic
 		end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 		if payload == nil or payload.admin == nil then self:AuthorizationUnavailable() return end
+		if state~=nil then self.SnapshotRefresh=state.refresh end
+		self:EndAuthorizationWait()
 		self.AuthorizationRetryDelay = 0
 		self.AuthorizationRetryCount = 0
 		self:ApplyAdminSnapshot(payload.admin, payload.candidates or {})
@@ -701,24 +725,50 @@ script OperationsAdminUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Bound authorization reads so lost replies cannot leave a hidden or stale workspace pending forever.
-		if self.AuthorizationRetryDelay > 0 then
-			self.AuthorizationRetryDelay = math.max(0, self.AuthorizationRetryDelay - delta)
-			if self.AuthorizationRetryDelay == 0 then
-				self.AuthorizationRetryCount += 1
-				self:RefreshSnapshot()
-			end
+		local state=self._T.authorizationWait
+		if state~=nil and (not isvalid(state.player) or _UserService.LocalPlayer~=state.player) then
+			self:EndAuthorizationWait();self.AuthorizationRequestId="";self.CanInspectAccount=false
+			self:ClearAdminAudit();_OperatorWorkspaceUILogic:RevokeReadAccess()
+			return
 		end
-		if self.AuthorizationRequestId ~= "" then
-			self.AuthorizationRequestAge += delta
-			if self.AuthorizationRequestAge > self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS then
-				self.AuthorizationRequestId = ""
-				self.AuthorizationRequestAge = 0
-				self.SnapshotRefresh = false
-				log_warning("DE-OPS WORKSPACE_AUTH_TIMEOUT")
-				self:AuthorizationUnavailable()
-				return
-			end
-		end
+		if state~=nil and state.retryWanted then self:ScheduleAuthorizationRead() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EndAuthorizationWait()
+		-- Release display/read callbacks only; server authority and in-flight commands are unchanged.
+		if self._T.authorizationWait~=nil then _UIRequestWaitLogic:Close(self._T.authorizationWait.owner) end
+		self._T.authorizationWait=nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TrackAuthorizationRequest()
+		-- A fresh visit starts without a grant; the same visit may retain its last confirmed read projection.
+		local state=self._T.authorizationReuse
+		if state==nil then self:EndAuthorizationWait();state={owner={active=true},player=_UserService.LocalPlayer} end
+		state.id=self.AuthorizationRequestId;state.retryWanted=false;state.refresh=self.SnapshotRefresh
+		self._T.authorizationWait=state
+		local id=state.id
+		_UIRequestWaitLogic:Track(state.owner,"GetOperatorCommands",id,{visual=function()
+			if self._T.authorizationWait==state and not self.ScreenRoot.Enable then self:ShowAuthorizationPending() end
+		end,expired=function()
+			if self._T.authorizationWait~=state or state.id~=id then return end
+			self:AuthorizationUnavailable()
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleAuthorizationRead()
+		-- Two optional current-visit reads; OFF still leaves the neutral shell and mandatory deadlines usable.
+		local state=self._T.authorizationWait
+		if state==nil or (state.owner.waitReads or 0)>=2 then return end
+		state.retryWanted=true
+		_UIRequestWaitLogic:DeferRead(state.owner,{current=function() return self._T.authorizationWait==state and isvalid(state.player) and _UserService.LocalPlayer==state.player end,read=function()
+			self._T.authorizationReuse=state
+			local ran=pcall(function() self:RefreshSnapshot() end)
+			self._T.authorizationReuse=nil
+			if not ran then state.retryWanted=false;self.AuthorizationRequestId="" end
+		end})
 	end
 
 	@ExecSpace("ClientOnly")

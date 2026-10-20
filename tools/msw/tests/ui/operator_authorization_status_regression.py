@@ -7,6 +7,7 @@ sys.path.insert(0,str(ROOT/'tools/msw/tests/storage'))
 from mlua_test_harness import create_harness
 from operator_ui_fixture import bind_handlers
 h=create_harness()
+h.load_class('UIRequestWaitLogic')
 h.load_class('OperationsAdminUILogic', {'AuthorizationUnavailable','OnUpdate','RefreshSnapshot','GetPolicy','ClearAdminAudit'})
 h.load_class('OperatorWorkspaceViewSupportLogic', {'RenderOwnRole','SetOwnRole','SetOwnRoleState'})
 bind_handlers(h,'OperationsAdminUILogic')
@@ -17,6 +18,8 @@ v.PolicyRules={OPS_UI_ACCOUNT_TIMEOUT_SECONDS=10}
 v.AccountRequestId=''; v.GetBridge=function()return {}end
 v.Copy=function(_,key)return key end
 _FeatureClientLogic={AdminAuthorized=true}
+_UserService.LocalPlayer={PlayerComponent={UserId='operator',ProfileCode='profile'}}
+waiters=_UIRequestWaitLogic;waiters:OnEndPlay();waiters:RegisterPolicyPort({enabled=function()return true end})
 entered, requests, navigated, controls = 0,0,{},{}
 _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
 _OperatorWorkspaceViewSupportLogic.SetText=function(_,path,value)controls[path]=value end
@@ -28,6 +31,7 @@ _UIScreenStateLogic={Navigate=function(_,action)table.insert(navigated,action)en
 _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,_,_,raw)return _HttpService:JSONDecode(raw)end}
 function result(code)
  v.AuthorizationRequestId='auth-request'
+ v:TrackAuthorizationRequest()
  v:OnAuthorizationResult({Topic='REQUEST_RESULT',Action='GetOperatorCommands',PayloadJson=_HttpService:JSONEncode({clientActionId='auth-request',ok=false,code=code})})
 end
 v.PendingCommand='keep-draft'
@@ -38,12 +42,14 @@ assert(cacheEvictions==0,'unavailable authority is not cache revocation')
 assert(v.CanInspectAccount,'transient failure must retain previously confirmed client navigation')
 assert(_OperatorWorkspaceViewSupportLogic.OwnRoleState=='unavailable')
 assert(_FeatureClientLogic.AdminAuthorized and entered==0)
-v:OnUpdate(10)
-assert(requests==1 and v.AuthorizationRetryCount==1)
-v:OnUpdate(11)
-assert(#navigated==0 and v.AuthorizationRequestId=='' and v.AuthorizationRetryDelay==10)
-for i=1,4 do v:OnUpdate(10) v:OnUpdate(11) end
-assert(requests==3, 'authorization retries must be bounded')
+waiters:Advance(2);v:OnUpdate(2)
+assert(requests==1)
+waiters:Advance(10);v:OnUpdate(10)
+assert(#navigated==0 and v.AuthorizationRequestId=='')
+waiters:Advance(2);v:OnUpdate(2)
+waiters:Advance(10);v:OnUpdate(10)
+for i=1,4 do waiters:Advance(10);v:OnUpdate(10) end
+assert(requests==2, 'authorization retries must be bounded')
 local restored=''
 _OperatorWorkspaceUILogic.PageId='EVENTS'
 _OperatorWorkspaceUILogic.Show=function(_,page)restored=page end
