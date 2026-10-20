@@ -25,7 +25,8 @@ class ContentRecoveryBudgetRegression(unittest.TestCase):
             'AutoExplorationUILogic': {'OnUpdate', 'Refresh', 'RequestAutomaticRecovery', 'TrackAutoRequest'},
             'FacilityClinicUILogic': {'OnUpdate', 'RetryRecoveryRequest'},
             'ShopUILogic': {'OnUpdate', 'QueryPurchaseRecovery'},
-            'PostSettlementGrowthQueueLogic': {'OnUpdate', 'RequestRecoverySnapshot', 'StopUnconfirmedRecovery', 'FindCharacter'},
+            'PostSettlementGrowthQueueLogic': {'OnUpdate', 'RequestRecoverySnapshot', 'StopUnconfirmedRecovery', 'FindCharacter',
+                'TrackGrowthWait','ObserveGrowthResult','FinishGrowthIntent','ApplyGrowthSnapshot'},
             'HeadquartersLeaguePresenterLogic': {'OnUpdate', 'Install', 'GetContext', 'RefreshLeague', 'RenderLeagueResult',
                                                  'RenderButtons'},
             'FacilityManagementUILogic': {'OnUpdate', 'StartJob', 'TrackFacilityRequest'},
@@ -170,23 +171,24 @@ class ContentRecoveryBudgetRegression(unittest.TestCase):
             local v=_PostSettlementGrowthQueueLogic;v._T={growthCompletion={
                 Cancel=function()cancelled=cancelled+1 end,Run=function()finished=finished+1 end}}
             v.GetBridge=function()return bridge end;v.ReturnAction='OPEN_PRODUCT_HOME'
-            v.Active=true;v.WaitingLoad=true;v.WaitingResolve=false
+            v.Active=true;v.WaitingLoad=true;v.WaitingResolve=false;v.PendingLoadRequest='initial'
             v.Snapshot={characters={{pendingLevelUps={count=1}}}};local original=v.Snapshot
-            repeatTick(v);assert(reads==2 and cancelled==1 and finished==0 and routes==1)
+            v:TrackGrowthWait('Load','initial');_UIRequestWaitLogic:Advance(2);repeatTick(v)
+            assert(reads==0 and cancelled==1 and finished==0 and routes==1)
             assert(not v.Active and v.Phase=='ERROR' and v.Snapshot==original)
-            v:OnPostSettlementGrowthRequestResult({Topic='REQUEST_RESULT',Action='Load',PayloadJson={ok=true}})
-            assert(finished==0 and routes==1)
+            v:OnPostSettlementGrowthRequestResult({Topic='REQUEST_RESULT',Action='Load',PayloadJson={ok=true,clientActionId='initial',payloadJson={characters={}}}})
+            assert(finished==0 and routes==1 and v.Snapshot==original)
         ''')
 
     def test_growth_failed_reads_and_still_pending_offer_do_not_reset_budget(self):
         self.lua.execute('''
-            local v=_PostSettlementGrowthQueueLogic;v._T={growthRecoveryBudget={}}
+            local v=_PostSettlementGrowthQueueLogic;v._T={}
             v.GetBridge=function()return bridge end;v.Active=true;v.WaitingLoad=true;v.WaitingResolve=false
-            v.ReturnAction='OPEN_PRODUCT_HOME';v.PendingLoadRequest='initial'
+            v.ReturnAction='OPEN_PRODUCT_HOME';v.PendingLoadRequest='initial';v:TrackGrowthWait('Load','initial')
             for i=1,3 do
                 v:OnPostSettlementGrowthRequestResult({Topic='REQUEST_RESULT',Action='Load',
                     PayloadJson={clientActionId=v.PendingLoadRequest,ok=false,code='STORAGE_UNAVAILABLE'}})
-                v:OnUpdate(16)
+                _UIRequestWaitLogic:Advance(2)
             end
             assert(reads==2 and not v.Active and routes==1)
         ''')
@@ -211,9 +213,10 @@ class ContentRecoveryBudgetRegression(unittest.TestCase):
             local v=_PostSettlementGrowthQueueLogic;v._T={growthCompletion={Run=function()finished=finished+1 end}}
             v.Active=true;v.WaitingLoad=true;v.WaitingResolve=false;v.PendingLoadRequest='owned'
             v.Snapshot={characters={{pendingLevelUps={count=1}}}};local original=v.Snapshot
+            v:TrackGrowthWait('Load','owned')
             v:OnPostSettlementGrowthRequestResult({Topic='REQUEST_RESULT',Action='Load',
                 PayloadJson={clientActionId='owned',ok=true,payloadJson={}}})
-            assert(v.Snapshot==original and v.WaitingLoad and finished==0)
+            assert(v.Snapshot==original and not v.WaitingLoad and finished==0 and _UIRequestWaitLogic.PendingReads[v._T.growthWaitOwner]~=nil)
         ''')
 
     def test_growth_still_pending_offer_does_not_replenish_automatic_read_budget(self):
@@ -221,18 +224,13 @@ class ContentRecoveryBudgetRegression(unittest.TestCase):
             local v=_PostSettlementGrowthQueueLogic
             v._T={resolveRecovery={characterId='C1',offerId='offer',requestId='original',policyKind='BALANCED'}}
             v.GetBridge=function()return bridge end;v.Active=true;v.WaitingLoad=false;v.WaitingResolve=true
-            v.ReturnAction='OPEN_PRODUCT_HOME'
-            _GameRequestBridgeCharacterLogic={RequestResolveLevelUp=function(_,b,c,o,p,id)
-                mutations=mutations+1;assert(id=='original')end}
-            local snapshot={characters={{characterId='C1',pendingLevelUps={count=1,
-                offersById={offer={state='PENDING'}}}}}}
-            for i=1,2 do
-                v:OnUpdate(16)
-                v:OnPostSettlementGrowthRequestResult({Topic='REQUEST_RESULT',Action='Load',
-                    PayloadJson={clientActionId=v.PendingLoadRequest,ok=true,payloadJson=snapshot}})
-            end
-            v:OnUpdate(16)
-            assert(reads==2 and mutations==2 and not v.Active and routes==1 and finished==0)
+            v.ReturnAction='OPEN_PRODUCT_HOME';v.PendingResolveRequest='original';v:TrackGrowthWait('ResolveLevelUp','original')
+            _GameRequestBridgeCharacterLogic={RequestResolveLevelUp=function()mutations=mutations+1 end}
+            _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,b,op,id)reads=reads+1;assert(id=='original')end}
+            _UIRequestWaitLogic:Advance(2);_UIRequestWaitLogic:Advance(8);_UIRequestWaitLogic:Advance(2)
+            for i=1,10 do v:OnUpdate(20);_UIRequestWaitLogic:Advance(20)end
+            assert(reads==1 and mutations==0 and not v.Active and routes==1)
+            assert(v._T.resolveRecovery.requestId=='original')
         ''')
 
     def test_scout_legacy_pending_start_never_grants_explicit_mutation_retry(self):

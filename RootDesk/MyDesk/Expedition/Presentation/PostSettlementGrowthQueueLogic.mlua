@@ -46,6 +46,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearActiveWithoutNavigate()
 		-- Account-level notice follows all character growth choices.
+		if self._T.resolveRecovery ~= nil then return end
 		self.PendingResolveRequest = ""
 		self.PendingLoadRequest = ""
 		self._T.resolveRecovery = nil
@@ -67,7 +68,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean BeginWithCompletion(table snapshot, table completion)
 		-- A finished-settlement recovery owns a continuation after existing level-up/skill UI completes.
-		if self.Active or completion == nil or completion.Run == nil then return false end
+		if self.Active or self._T.resolveRecovery ~= nil or completion == nil or completion.Run == nil then return false end
 		self._T.growthCompletion = completion
 		self:BeginWithSnapshotWithOptions(snapshot, "OPEN_PRODUCT_HOME", true)
 		return true
@@ -82,7 +83,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void BeginWithSnapshotWithOptions(table snapshot, string returnAction, boolean navigateWhenEmpty)
 		-- Starts the post-settlement growth queue from an already-decoded client snapshot.
-		if self.Active then
+		if self.Active or self._T.resolveRecovery ~= nil then
 			log("DE-GROWTH-Q SKIP_ALREADY_ACTIVE")
 			return
 		end
@@ -91,6 +92,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 		self._T.resolveRecovery = nil
 		self._T.growthWaitElapsed = 0
 		self._T.growthRecoveryBudget = {}
+		self._T.growthDetached = false
 		self.ReturnAction = returnAction ~= nil and returnAction ~= "" and returnAction or "OPEN_DUNGEON_EXPEDITION"
 		self.NavigateWhenEmpty = navigateWhenEmpty == true
 		self.Snapshot = snapshot
@@ -109,7 +111,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void BeginWithLoadWithOptions(string returnAction, boolean navigateWhenEmpty)
 		-- Loads a fresh snapshot first when settlement payload did not include characters.
-		if self.Active then
+		if self.Active or self._T.resolveRecovery ~= nil then
 			log("DE-GROWTH-Q SKIP_ALREADY_ACTIVE")
 			return
 		end
@@ -118,6 +120,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 		self._T.resolveRecovery = nil
 		self._T.growthWaitElapsed = 0
 		self._T.growthRecoveryBudget = {}
+		self._T.growthDetached = false
 		local bridge = self:GetBridge()
 		if bridge == nil then
 			log_warning("DE-GROWTH-Q NO_BRIDGE")
@@ -138,58 +141,76 @@ script PostSettlementGrowthQueueLogic extends Logic
 		local loadRequest = "growth-q-load-" .. _UtilLogic:NewGuid()
 		self.PendingLoadRequest = loadRequest
 		self._T.growthWaitElapsed = 0
+		self:TrackGrowthWait("Load", loadRequest)
 		bridge:RequestLoadCached(loadRequest, true)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RequestRecoverySnapshot()
-		-- Fresh authority reads recover a missing reply without inventing a new growth operation.
-		self._T.growthRecoveryBudget = self._T.growthRecoveryBudget or {}
-		if not _UIScreenRequestSessionLogic:TakeAutomaticRecoveryRead(self._T.growthRecoveryBudget) then
-			self:StopUnconfirmedRecovery("REQUEST_TIMEOUT")
-			return
-		end
-		self.PendingResolveRequest = ""
-		self.WaitingResolve = false
-		self.WaitingLoad = true
-		self.Phase = "RECOVERING"
-		self._T.growthWaitElapsed = 0
-		self.PendingLoadRequest = "growth-q-recovery-" .. _UtilLogic:NewGuid()
-		local bridge = self:GetBridge()
-		if bridge ~= nil then bridge:RequestLoadCached(self.PendingLoadRequest, true) end
+		-- A snapshot cannot prove non-submission. Resolve an original write only by exact request evidence.
+		local intent = self._T.resolveRecovery
+		if intent ~= nil and not intent.confirmed then self:ObserveGrowthResult() return end
+		if not self.Active or self._T.growthDetached then return end
+		self._T.growthRecoveryWanted = true
+		local owner = self._T.growthWaitOwner
+		if owner == nil then owner = {active=true} self._T.growthWaitOwner = owner end
+		if (owner.waitReads or 0) >= 2 then self:StopUnconfirmedRecovery("REQUEST_TIMEOUT") return end
+		_UIRequestWaitLogic:DeferRead(owner, {current=function() return self.Active and not self._T.growthDetached end,
+			read=function()
+				local bridge = self:GetBridge()
+				if bridge == nil then return end
+				self.PendingLoadRequest = "growth-q-recovery-" .. _UtilLogic:NewGuid()
+				self.WaitingLoad, self.WaitingResolve = true, false
+				self._T.growthRecoveryWanted = false
+				self.Phase = "RECOVERING"
+				self:TrackGrowthWait("Load", self.PendingLoadRequest)
+				bridge:RequestLoadCached(self.PendingLoadRequest, true)
+			end})
 	end
 
 	@ExecSpace("ClientOnly")
 	method void StopUnconfirmedRecovery(string reason)
-		-- Leave only this presentation visit; unresolved offers and settlement records stay server-owned.
+		-- Release this visit once; the original economic identity and server offers survive the UI timeout.
+		local wasActive = self.Active
 		local completion = self._T.growthCompletion
 		self._T.growthCompletion = nil
 		self.Active, self.WaitingLoad, self.WaitingResolve = false, false, false
 		self.PendingLoadRequest, self.PendingResolveRequest = "", ""
-		self._T.resolveRecovery = nil
+		self._T.growthDetached = true
+		self._T.growthRecoveryWanted = false
 		self.Phase = "ERROR"
-		if completion ~= nil and completion.Cancel ~= nil then
-			pcall(function() completion.Cancel() end)
+		if self._T.resolveRecovery ~= nil and self._T.resolveRecovery.confirmed then self:FinishGrowthIntent() end
+		if completion ~= nil and completion.Cancel ~= nil then pcall(function() completion.Cancel() end) end
+		if wasActive then
+			log_warning("DE-GROWTH-Q RECOVERY_STOPPED reason=" .. reason)
+			_UIScreenStateLogic:Navigate(self.ReturnAction ~= "" and self.ReturnAction or "OPEN_PRODUCT_HOME", "")
+			_ToastPresenterLogic:ShowLocalized("ui.support.persistence_background", {}, "WARNING", "growth-recovery")
 		end
-		log_warning("DE-GROWTH-Q RECOVERY_STOPPED reason=" .. reason)
-		_UIScreenStateLogic:Navigate(self.ReturnAction ~= "" and self.ReturnAction or "OPEN_PRODUCT_HOME", "")
-		_ToastPresenterLogic:ShowLocalized("ui.skillchoice.request_timeout", {}, "WARNING", "growth-recovery")
+		if self._T.resolveRecovery == nil and self._T.growthWaitOwner ~= nil then
+			_UIRequestWaitLogic:Close(self._T.growthWaitOwner)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- A queue-owned deadline replaces only reads; a mutation first reconciles its exact offer.
-		if not self.Active or (not self.WaitingLoad and not self.WaitingResolve) then return end
-		self._T.growthWaitElapsed = (self._T.growthWaitElapsed or 0) + math.max(0, delta)
-		if self._T.growthWaitElapsed < 15 then return end
-		log_warning("DE-GROWTH-Q AUTHORITY_RECOVERY phase=" .. tostring(self.Phase))
-		self:RequestRecoverySnapshot()
+		-- Optional proof reads resume after OFF; the shared frame watchdog always owns the two/ten second limits.
+		local intent = self._T.resolveRecovery
+		if intent ~= nil and intent.observeWanted and not intent.confirmed then self:ObserveGrowthResult() end
+		if not self.Active then return end
+		if self.WaitingLoad or self.WaitingResolve or self._T.growthRecoveryWanted then
+			-- A failed response is already counted as received; its delayed replacement must not reset UI time.
+			self._T.growthWaitElapsed = (self._T.growthWaitElapsed or 0) + math.max(0, delta)
+			if self._T.growthWaitElapsed >= 2 then self:StopUnconfirmedRecovery("DISPLAY_TIMEOUT") return end
+		end
+		if self._T.growthRecoveryWanted and not self.WaitingLoad then self:RequestRecoverySnapshot() end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Invalidates all queue-owned replies and recovery state across engine sessions.
 		if self._T.ackWaitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.ackWaitOwner) end
+		if self._T.growthWaitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.growthWaitOwner) end
+		self._T.growthWaitOwner = nil
 		self.Active, self.WaitingLoad, self.WaitingResolve = false, false, false
 		self.PendingLoadRequest, self.PendingResolveRequest = "", ""
 		self.PendingAckRequest = ""
@@ -197,6 +218,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 		self._T.resolveRecovery = nil
 		self._T.growthCompletion = nil
 		self._T.growthWaitElapsed = 0
+		self._T.growthRecoveryWanted = false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -228,7 +250,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 	method void ObserveRecoveryNavigation(string action, string payloadJson)
 		-- Only recovery-owned queues retain a completion callback across internal choice screens.
 		local completion = self._T.growthCompletion
-		if completion == nil then return end
+		if not self.Active then return end
 		if action == "RETURN_SKILL_PARENT" and (payloadJson == "POST_SETTLEMENT" or payloadJson == "LEVEL_UP_SUMMARY") then return end
 		if action == "OPEN_SKILL_CHOICE" or action == "OPEN_LEVEL_UP_SUMMARY" then
 			local payload = _UIPresentationEventBusLogic:DecodeObject(payloadJson or "", action)
@@ -239,15 +261,18 @@ script PostSettlementGrowthQueueLogic extends Logic
 		self._T.growthCompletion = nil
 		self.Active, self.WaitingLoad, self.WaitingResolve = false, false, false
 		self.PendingLoadRequest, self.PendingResolveRequest = "", ""
-		self._T.resolveRecovery = nil
+		self._T.growthDetached = true
+		if self._T.resolveRecovery ~= nil then self:ObserveGrowthResult()
+		elseif self._T.growthWaitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.growthWaitOwner) end
 		self._T.growthWaitElapsed = 0
-		if completion.Cancel ~= nil then completion.Cancel() end
+		if completion ~= nil and completion.Cancel ~= nil then completion.Cancel() end
 		log("DE-SETTLEMENT RECOVERY_VISIT_LEFT action=" .. tostring(action))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void FinishQueue()
 		-- Finishes the queue and navigates to the configured return screen.
+		if self._T.resolveRecovery ~= nil then return end
 		local completion = self._T.growthCompletion
 		self._T.growthCompletion = nil
 		if completion ~= nil and self:CountPendingOffers(self.Snapshot) <= 0 then
@@ -353,6 +378,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 		self._T.growthWaitElapsed = 0
 		self._T.resolveRecovery = { characterId = self.CurrentCharacterId, offerId = self.CurrentOfferId,
 			requestId = resolveRequest, policyKind = nextPlan.policyKind or "BALANCED" }
+		self:TrackGrowthWait("ResolveLevelUp", resolveRequest)
 		_GameRequestBridgeCharacterLogic:RequestResolveLevelUp(bridge,self.CurrentCharacterId, self.CurrentOfferId,
 			nextPlan.policyKind or "BALANCED", resolveRequest)
 	end
@@ -454,6 +480,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnSkillParentReturn()
 		-- Resumes the queue after a post-settlement skill choice closes.
+		if self._T.resolveRecovery ~= nil or self.WaitingResolve or self.WaitingLoad then return end
 		if not self.Active then
 			_UIScreenStateLogic:Navigate(self.ReturnAction ~= "" and self.ReturnAction or "OPEN_DUNGEON_EXPEDITION", "")
 			return
@@ -470,95 +497,140 @@ script PostSettlementGrowthQueueLogic extends Logic
 		local loadRequest = "growth-q-reload-" .. _UtilLogic:NewGuid()
 		self.PendingLoadRequest = loadRequest
 		self._T.growthWaitElapsed = 0
+		self:TrackGrowthWait("Load", loadRequest)
 		bridge:RequestLoadCached(loadRequest, true)
 	end
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnPostSettlementGrowthRequestResult(UIPresentationEvent event)
-		-- Consumes Load / ResolveLevelUp results while the growth queue is active.
-		if not self.Active then
-			return
-		end
+		-- Exact request ownership survives view expiry; foreign snapshots never prove a level-up finished.
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
 			event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope == nil then
-			return
-		end
-		local operation = event.Action
-		if operation == "LoadCached" or operation == "Load" then
-			if not self.WaitingLoad or self.PendingLoadRequest == ""
-				or tostring(envelope.clientActionId or "") ~= self.PendingLoadRequest then
-				return
-			end
-			self.PendingLoadRequest = ""
-			self.WaitingLoad = false
-			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-			if not envelope.ok or type(payload) ~= "table" or type(payload.characters) ~= "table" then
-				log_warning("DE-GROWTH-Q LOAD_FAILED code=" .. tostring(envelope.code))
-				-- Wait before a replacement read; synchronous failures must not recurse or finish an unknown mutation.
-				self.WaitingLoad = true
-				self._T.growthWaitElapsed = 0
-				return
-			end
-			self.Snapshot = payload
-			local recovery = self._T.resolveRecovery
-			if recovery ~= nil then
-				local character = self:FindCharacter(recovery.characterId)
-				local offers = character ~= nil and character.pendingLevelUps ~= nil and character.pendingLevelUps.offersById or nil
-				local offer = offers ~= nil and offers[recovery.offerId] or nil
-				if offer ~= nil and offer.state == "PENDING" then
-					-- Authority proves the same offer is pending. Retain its original business/request ID.
-					local bridge = self:GetBridge()
-					if bridge == nil then self:RequestRecoverySnapshot(); return end
-					self.PendingResolveRequest = recovery.requestId
-					self.WaitingResolve = true
-					self._T.growthWaitElapsed = 0
-					_GameRequestBridgeCharacterLogic:RequestResolveLevelUp(bridge, recovery.characterId,
-						recovery.offerId, recovery.policyKind, recovery.requestId)
-					return
-					end
-				self._T.resolveRecovery = nil
-				self._T.growthRecoveryBudget = {}
-				if character ~= nil and (offer ~= nil or self.LastResolvedOffer ~= nil) then
-					self:ShowLevelUpSummary(character, offer or self.LastResolvedOffer)
-					return
-				end
-			end
-			self._T.growthRecoveryBudget = {}
-			log("DE-GROWTH-Q SNAPSHOT_LOADED pending=" .. tostring(self:CountPendingOffers(self.Snapshot)))
-			self:ContinueQueue()
-			return
-		end
+		if envelope == nil then return end
+		local operation, requestId = event.Action, tostring(envelope.clientActionId or "")
+		local intent = self._T.resolveRecovery
 		if operation == "ResolveLevelUp" then
-			if not self.WaitingResolve or self.PendingResolveRequest == ""
-				or tostring(envelope.clientActionId or "") ~= self.PendingResolveRequest then
+			if intent == nil or requestId ~= intent.requestId then return end
+			if intent.confirmed and not envelope.ok then return end
+			local code = tostring(envelope.code or "UNKNOWN")
+			local uncertain = not envelope.ok and (code == "UNKNOWN" or code == "1000001" or code == "1000004" or code == "1000006"
+				or string.find(code, "SAVE", 1, true) ~= nil or string.find(code, "PERSIST", 1, true) ~= nil
+				or string.find(code, "EXCEPTION", 1, true) ~= nil or string.find(code, "ATOMIC", 1, true) ~= nil
+				or string.find(code, "PENDING", 1, true) ~= nil)
+			if uncertain then self:StopUnconfirmedRecovery(code) self:ObserveGrowthResult() return end
+			if not envelope.ok then
+				self:FinishGrowthIntent()
+				self:StopUnconfirmedRecovery(code)
 				return
 			end
-			self.PendingResolveRequest = ""
-			self.WaitingResolve = false
-			self._T.resolveRecovery = nil
+			_UIRequestWaitLogic:CancelRead(self._T.growthWaitOwner)
+			_UIRequestWaitLogic:Resolve(self._T.growthWaitOwner, requestId)
+			intent.confirmed = true
+			if not self.Active or self._T.growthDetached then self:FinishGrowthIntent() return end
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-			if not envelope.ok or type(payload) ~= "table" or type(payload.characters) ~= "table" then
-				log_warning("DE-GROWTH-Q RESOLVE_FAILED code=" .. tostring(envelope.code))
-				self:StopUnconfirmedRecovery(tostring(envelope.code or "INVALID_PAYLOAD"))
-				return
-			end
-			self._T.growthRecoveryBudget = {}
-			self.Snapshot = payload
-			local character = self:FindCharacter(self.CurrentCharacterId)
-			local offers = character ~= nil and character.pendingLevelUps ~= nil
-				and character.pendingLevelUps.offersById or nil
-			local offer = offers ~= nil and offers[self.CurrentOfferId] or nil
-			if offer == nil then offer = self.LastResolvedOffer end
-			self.LastResolvedOffer = offer
-			if character ~= nil and offer ~= nil then
-				self:ShowLevelUpSummary(character, offer)
-			else
-				self:ContinueQueue()
-			end
+			if type(payload) ~= "table" or type(payload.characters) ~= "table" then self:RequestRecoverySnapshot() return end
+			self:ApplyGrowthSnapshot(payload, true)
 			return
 		end
+		if operation ~= "Load" and operation ~= "LoadCached" then return end
+		if not self.Active or not self.WaitingLoad or self.PendingLoadRequest == "" or requestId ~= self.PendingLoadRequest then return end
+		_UIRequestWaitLogic:Resolve(self._T.growthWaitOwner, requestId)
+		self.PendingLoadRequest, self.WaitingLoad = "", false
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		if not envelope.ok or type(payload) ~= "table" or type(payload.characters) ~= "table" then
+			self:RequestRecoverySnapshot()
+			return
+		end
+		if intent ~= nil and not intent.confirmed then self:ObserveGrowthResult() return end
+		self:ApplyGrowthSnapshot(payload, intent ~= nil)
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void TrackGrowthWait(string operation, string requestId)
+		-- Register before dispatch, including synchronous cached replies; one budget belongs to one queue operation.
+		local owner = self._T.growthWaitOwner
+		if owner == nil or not owner.active then owner = {active=true} self._T.growthWaitOwner = owner end
+		_UIRequestWaitLogic:Track(owner, operation, requestId, {visual=function()
+			if self._T.growthWaitOwner ~= owner then return end
+			self:StopUnconfirmedRecovery("DISPLAY_TIMEOUT")
+		end, expired=function()
+			if self._T.growthWaitOwner ~= owner then return end
+			self:StopUnconfirmedRecovery("REQUEST_TIMEOUT")
+			if self._T.resolveRecovery ~= nil then self:ObserveGrowthResult() end
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveGrowthResult()
+		-- A single bounded memory observer waits for the original result; PENDING/absent offers never resubmit it.
+		local intent = self._T.resolveRecovery
+		if intent == nil or intent.confirmed or (intent.queryId or "") ~= "" then return end
+		intent.observeWanted = true
+		local owner = self._T.growthWaitOwner
+		if owner == nil then return end
+		_UIRequestWaitLogic:DeferRead(owner, {current=function() return self._T.resolveRecovery == intent and not intent.confirmed end,
+			read=function()
+				local bridge = self:GetBridge()
+				if bridge == nil then return end
+				intent.queryId = "growth-q-proof-" .. _UtilLogic:NewGuid()
+				_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge, "ResolveLevelUp", intent.requestId, intent.queryId)
+			end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishGrowthIntent()
+		-- Exact server evidence ends economic observation without advancing an abandoned presentation visit.
+		local intent = self._T.resolveRecovery
+		local owner = self._T.growthWaitOwner
+		if owner ~= nil then
+			if intent ~= nil then _UIRequestWaitLogic:Resolve(owner, intent.requestId) end
+			_UIRequestWaitLogic:Close(owner)
+		end
+		self._T.resolveRecovery, self._T.growthWaitOwner = nil, nil
+		self.PendingResolveRequest, self.WaitingResolve = "", false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyGrowthSnapshot(table payload, boolean resolved)
+		-- A proven result may use its post-write snapshot; only the still-owned visit presents stat gains.
+		self.Snapshot = payload
+		self._T.growthRecoveryWanted = false
+		self:FinishGrowthIntent()
+		if not self.Active or self._T.growthDetached then return end
+		if resolved then
+			local character = self:FindCharacter(self.CurrentCharacterId)
+			local offers = character ~= nil and character.pendingLevelUps ~= nil and character.pendingLevelUps.offersById or nil
+			local offer = offers ~= nil and offers[self.CurrentOfferId] or self.LastResolvedOffer
+			if character ~= nil and offer ~= nil then self:ShowLevelUpSummary(character, offer) return end
+		end
+		self:ContinueQueue()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnGrowthObserved(PersistenceObservedResultEvent event)
+		-- UNKNOWN is observation absence, never evidence to repeat growth or consume the pending offer.
+		local intent = self._T.resolveRecovery
+		if intent == nil or intent.confirmed or (intent.queryId or "") == "" or event.QueryId ~= intent.queryId
+			or event.Operation ~= "ResolveLevelUp" or event.RequestId ~= intent.requestId or not event.Known then return end
+		if not event.Ok then self:FinishGrowthIntent() self:StopUnconfirmedRecovery(event.Code or "UNKNOWN") return end
+		_UIRequestWaitLogic:CancelRead(self._T.growthWaitOwner)
+		intent.confirmed = true
+		if not self.Active or self._T.growthDetached then self:FinishGrowthIntent() else self:RequestRecoverySnapshot() end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnGrowthWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		-- This path submits only ordinary level-up: endpoint, reason and original id must all agree.
+		local intent = self._T.resolveRecovery
+		if intent == nil or event.RequestId ~= intent.requestId or event.RequestOperation ~= "RequestResolveLevelUp"
+			or event.StorageOperation ~= "GROWTH_LEVEL_UP" then return end
+		_UIRequestWaitLogic:CancelRead(self._T.growthWaitOwner)
+		intent.confirmed = true
+		if not self.Active or self._T.growthDetached then self:FinishGrowthIntent() else self:RequestRecoverySnapshot() end
 	end
 
 	@ExecSpace("ClientOnly")

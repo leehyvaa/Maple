@@ -13,6 +13,7 @@ from mlua_test_harness import create_harness
 class PostSettlementGrowthResponseRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class("UIRequestWaitLogic")
         self.h.load_class(
             "PostSettlementGrowthQueueLogic",
             {
@@ -23,7 +24,8 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
                 "ContinueQueue",
                 "FindCharacter",
                 "CountPendingOffers",
-                "OnSkillParentReturn",
+                "OnSkillParentReturn", "TrackGrowthWait", "ObserveGrowthResult", "FinishGrowthIntent",
+                "ApplyGrowthSnapshot", "RequestRecoverySnapshot", "StopUnconfirmedRecovery",
             },
         )
         source = (
@@ -188,6 +190,7 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
             "GetContext", "IsHome", "OfferSettlementRecovery"})
         self.h.load_class("PostSettlementGrowthQueueLogic", {"BeginWithSnapshot"})
         self.h.load_class("ExpeditionPresentationSupportLogic", {"SupportApplyExpeditionRequestEnvelope"})
+        self.h.load_class("ManualSettlementRequestRecoveryLogic")
         self.h.load_class("UITransitionLogic", {
             "Request", "RequestPopup", "DispatchPendingRoute", "DispatchRoute", "HasRoute"})
         self.h.load_class("UIScreenCoordinatorLogic", {"SupportRegisterHubScreenHandlers"})
@@ -335,6 +338,8 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
             q.WaitingResolve = true
             q.WaitingLoad = false
             q.PendingResolveRequest = "resolve-owned"
+            q._T.resolveRecovery={requestId="resolve-owned",characterId="char-B",offerId="offer-B"}
+            q:TrackGrowthWait("ResolveLevelUp","resolve-owned")
             q.CurrentCharacterId = "char-B"
             q.CurrentOfferId = "offer-B"
             q.LastResolvedOffer = nil
@@ -423,6 +428,8 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
             q.WaitingResolve = true
             q.WaitingLoad = false
             q.PendingResolveRequest = "resolve-owned"
+            q._T.resolveRecovery={requestId="resolve-owned",characterId="char-B",offerId="offer-B"}
+            q:TrackGrowthWait("ResolveLevelUp","resolve-owned")
             q.CurrentCharacterId = "char-B"
             q.CurrentOfferId = "offer-B"
             q.LastResolvedOffer = {offerId="offer-B", state="RESOLVED"}
@@ -477,10 +484,13 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
             q.WaitingResolve = true
             q.PendingResolveRequest = "resolve-in-flight"
             q:OnSkillParentReturn()
+            assert(loadCalls==1,"child return cannot start a conflicting load while resolve is outstanding")
+            q.WaitingResolve=false;q.PendingResolveRequest=""
+            q:OnSkillParentReturn()
             assert(loadCalls == 2)
             assert(string.find(loadRequestHistory[2], "growth-q-reload-", 1, true) == 1)
             assert(q.PendingLoadRequest == "" and not q.WaitingLoad)
-            assert(q.WaitingResolve and q.PendingResolveRequest == "resolve-in-flight")
+            assert(not q.WaitingResolve and q.PendingResolveRequest == "")
             assert(q.Snapshot.marker == "reload" and continueCalls == 2)
             """
         )
@@ -518,6 +528,8 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
             q.Active = true
             q.WaitingResolve = true
             q.PendingResolveRequest = "failure-owned"
+            q._T.resolveRecovery={requestId="failure-owned",characterId="char-B",offerId="offer-B"}
+            q:TrackGrowthWait("ResolveLevelUp","failure-owned")
             q.FinishQueue = function(self)
                 finishCalls = finishCalls + 1
                 self.Active = false
@@ -537,6 +549,7 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
         self.assertEqual(self.g._PostSettlementGrowthQueueLogic.Phase, "ERROR")
         self.assertEqual(self.g._PostSettlementGrowthQueueLogic.PendingResolveRequest, "")
         self.assertFalse(self.g._PostSettlementGrowthQueueLogic.WaitingResolve)
+        self.assertEqual(self.g._PostSettlementGrowthQueueLogic._T.resolveRecovery.requestId,"failure-owned")
 
 
 if __name__ == "__main__":

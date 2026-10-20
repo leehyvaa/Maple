@@ -606,6 +606,7 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 |---|---|---|---|---|
 | Lv N / XP x | 수동·자동 결산 COMPLETE | 일반 보상이며 해당 결산 XP 영수증 없음 | PlayerCore·Resources·결산 영수증을 같은 보상 UoW에 저장; +10 XP(임시), 필요 XP(Lv1~9는 `EXPEDITION_LEVEL_EARLY_XP` 표, 이후 80+15×N) 도달마다 승급 및 잔여 XP 이월(한 번에 여러 레벨 가능, 로드 시에는 승급하지 않음); 상승한 레벨마다 에너지 +100(초과 보유 허용)·무료 스카우트권 +1·무료 차원결정 +1 | 갱신된 레벨·XP·에너지 |
 | 결산 연출 / 캐릭터 성장 선택 | 성장 큐 종료 | 미해결 성장 없음, 현재 레벨 > 확인 레벨·이번 세션 표시 레벨 | SHOW_EXPEDITION_LEVEL_UP Navigate → 레벨업 보상 카드(에너지·스카우트권·차원결정 슬롯) | 안내 대기 |
+| 정산 뒤 성장 큐 Load / ResolveLevelUp | 응답 지연·미확정 | 원 요청 ID 유지 | 2초 안에 방문을 반환하고 pending offer를 보존. mutation은 exact 결과/저장 proof로만 해제하며 PENDING/부재 스냅샷을 근거로 재전송하지 않음. 화면 이탈 후 확정은 요약·보상창을 열지 않음 | 원 화면 사용 / 원 성장 요청 백그라운드 관측 |
 | 안내 대기 | 확인 | 현재 서버 레벨 이하의 유효한 정수 | `획득하기`: 확인한 알림을 현재 알림에서 먼저 해제; RequestAcknowledgeExpeditionLevel로 확인 레벨 단조 증가 저장; 지정된 복귀 경로 실행; 공용 획득 연출 1회(표시 전용). 복귀 중 KEEP_ONCE 재표시 금지 | 정상 화면 |
 | 임의 상태 | 중복 결산 / 연습 / 취소 / 미완료 | XP 지급 대상 아님 | 원정대 XP 유지 | 기존 상태 |
 
