@@ -178,6 +178,48 @@ class DispatchRequestWaitTests(unittest.TestCase):
             assert(#calls==1)
         """)
 
+    def test_off_exact_deadlines_and_expired_read_cannot_restore_loading_phase(self):
+        for phase in ('LOADING:INITIAL', 'LOADING:REFRESH'):
+            with self.subTest(phase=phase):
+                self.setUp()
+                self.lua.globals().phase = phase
+                self.lua.execute("""
+                    enabled=false;v.RequestPhase=phase;v.CurrentStep='LOADING'
+                    life:RequestDispatchData('default',bridge,'DISPATCH_MEMBERS');local id=reads[1].id
+                    step(1.99);assert(v.RequestPhase==phase)
+                    step(.01);assert(v.RequestPhase=='IDLE' and v.CurrentStep=='DUNGEON')
+                    assert(v._T.dispatchReadId==id)
+                    step(7.99);assert(v._T.dispatchReadId==id)
+                    step(.01);assert(v._T.dispatchReadId=='' and v.RequestPhase=='IDLE')
+                    local original=v.Snapshot
+                    snapshot(id,{dispatchOverview=false,squads={}})
+                    assert(v.Snapshot==original and v.RequestPhase=='IDLE','expired reply restored loading')
+                    step(30);assert(#reads==1 and #calls==0 and #proofs==0)
+                """)
+
+    def test_consumed_read_render_exception_cannot_strand_loading_after_sdk_completion(self):
+        self.lua.execute("""
+            enabled=false;v.RequestPhase='LOADING:REFRESH'
+            life:RequestDispatchData('default',bridge,'DISPATCH_MEMBERS');local id=reads[1].id
+            v.LoadCatalog=function()error('synthetic dispatch catalog display exception')end
+            local ok=pcall(function()snapshot(id)end)
+            assert(ok,'response consumer escaped its owner')
+            assert(recovery.ReadOwner==nil and v._T.dispatchReadId=='' and v.RequestPhase=='IDLE')
+            assert(_UIScreenRequestSessionLogic:CanRequest(v._T.dispatchSession),'confirmed read retained a recovery barrier')
+            step(30);assert(v.RequestPhase=='IDLE' and #reads==1 and #calls==0)
+        """)
+
+    def test_mutation_decode_exception_keeps_exact_intent_without_replay(self):
+        self.lua.execute("""
+            enabled=false;v:ConfirmMembers();local id=calls[1].id;local before=v.Snapshot
+            _UIPresentationEventBusLogic.DecodeObject=function()error('synthetic dispatch payload decode')end
+            local ok=pcall(function()result('SetSquad',id,true,{})end)
+            assert(ok,'decode escaped the original request owner')
+            assert(recovery.Intent.id==id and v.Snapshot==before and starts==0)
+            step(2);assert(v.RequestPhase=='IDLE');step(8)
+            v:ConfirmMembers();assert(#calls==1 and #reads==0 and #proofs==0)
+        """)
+
     def test_off_keeps_display_finite_and_native_success_cancels_queued_metadata(self):
         self.lua.execute("""
             enabled=false;v:ConfirmMembers();local id=calls[1].id;step(20)

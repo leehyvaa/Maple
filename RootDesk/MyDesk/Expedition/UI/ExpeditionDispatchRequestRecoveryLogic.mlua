@@ -115,6 +115,7 @@ script ExpeditionDispatchRequestRecoveryLogic extends Logic
 		if owner==nil or owner.operation~=operation or owner.id~=envelope.clientActionId then return false end
 		if operation=="GetDispatchData" then
 			if owner.visit~=self.Visit or not context.GetSessionActive() then return false end
+			if (context.GetTemp().dispatchReadId or "")~=envelope.clientActionId then return false end
 			context.SetRequestPhase(owner.phase)
 			return true
 		end

@@ -383,8 +383,29 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyDispatchRequestResult(string sessionKey, UIPresentationEvent event, table envelope)
-		-- Applies one decoded dispatch response: which request this screen owns, the failure status,
-		-- and the step the screen lands on. The facade handler stays plumbing; state lives in context.
+		-- A consumed response must not leave the screen waiting when its display consumer fails.
+		local context = self:GetContext(sessionKey)
+		if context==nil then return end
+		local recovery=_ExpeditionDispatchRequestRecoveryLogic
+		local beforeRead,beforeIntent=recovery.ReadOwner,recovery.Intent
+		local owner=event.Action=="GetDispatchData" and beforeRead or beforeIntent
+		local applied=pcall(function() self:SupportApplyOwnedDispatchResult(sessionKey,event,envelope) end)
+		if applied then return end
+		log_warning("DE-UI DISPATCH_RESULT_CONSUMER_FAILED operation=" .. tostring(event.Action))
+		if owner==nil or owner.id~=envelope.clientActionId or owner.visit~=recovery.Visit or not context.GetSessionActive() then return end
+		-- A child claim or a replacement read already owns its own deadline; do not clear it.
+		if recovery.Intent~=nil and recovery.Intent~=beforeIntent then return end
+		if recovery.ReadOwner~=nil and recovery.ReadOwner~=beforeRead then return end
+		owner.nonblocking=true
+		local wasRecovering=owner.session.recovering
+		pcall(function() recovery:ReleaseDisplay(owner) end)
+		if owner.completed then owner.session.recovering=wasRecovering
+		else recovery:Recover(owner) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyOwnedDispatchResult(string sessionKey, UIPresentationEvent event, table envelope)
+		-- Apply only the original response; errors are caught by the public owner boundary above.
 		local context = self:GetContext(sessionKey)
 		if context==nil then return end
 		local operation=event.Action

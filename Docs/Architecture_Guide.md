@@ -1281,7 +1281,7 @@ bootstrap 예외 진단(2026-10-08): `PlayerDBManagerComponent.LogBootstrapExcep
 
 `GameRequestBridgeComponent.SendTrackedResult`/`SendLegacyResult`는 `ReceiveVersionedResult`에 `BuildSnapshotDomainStamp`를 동봉한다. 전체 Load 투영의 Characters/Squads/ActiveRun/Resources/Inventory/PendingJobs/PlayerCore 세대 및 로드 시도를 비교하고, 불명확한 응답은 보수적으로 캐시를 폐기한다. 캐시 TTL은 5초이며 클라이언트 적중으로 원래 만료 시각을 연장하지 않는다. 조회 이름이 아닌 실제 변경 도메인으로 판정한다.
 
-각인·임무/업적·출정 조회/편성은 공통 요청 세션의 ID·닫힘·12초 만료·조회 복구 계약을 사용한다. 출정은 개요/대원 범위도 비교한다. 변경 명령은 무응답만으로 자동 재전송하지 않는다.
+각인·임무/업적은 공통 요청 세션의 ID·닫힘·조회 복구 계약을 사용한다. 출정 조회/편성은 `UIRequestWaitLogic`의2초 표시 해제·10초 관찰 만료와 원 명령 ID를 함께 사용하고 개요/대원 범위도 비교한다. 만료된 조회 ID는 화면을 다시 로딩 상태로 바꾸지 못한다. 응답 소비 예외는 해당 소유자만 정리하며 이미 시작한 후속 요청이나 확정 저장은 되돌리지 않는다. 변경 명령은 무응답만으로 자동 재전송하지 않는다.
 
 `ChampionsReplayArchiveStorageLogic.SaveChampionshipReplay`는 manifest와 사용/미사용 조각을 최대 20개 키의 동일 원자 저장에 포함한다. 미사용 조각은 빈 값으로 대체해 동시 덮어쓰기와 안전하게 정리한다. 빈 키의 물리 삭제는 최종 삭제 경로가 담당한다.
 
