@@ -379,7 +379,7 @@ P6 자체 추가 DataStorage 호출은 정상/메모리 복구 모두 0, 계정 
 
 item unavailable projection은 저장 원문과 분리한다. 나머지 항목 저장은 unknown subtree·null·배열/객체·수치 lexeme의 lossless 보존과 교차 참조 gate를 증명한 writer만 허용한다. 증명 전에는 domain/physical closure로 넓힌다. PlayerCore+Resources, Quest+Achievement+Outbox의 물리 묶음을 무시하고 논리 필드만 풀지 않는다.
 
-**현재 구현된 첫 범위:** `PersistenceItemIsolationLogic`의 Characters v2 adapter는 실제 기존 validator/skill preflight에서 실패한 행 중 고유 ID와 idle 참조가 입증된 행만 숨긴다. 루트/영수증 오류·중복 ID·카탈로그 미준비·작업 참조는 부분 쓰기를 열지 않는다. 정상 대원의 검토된 필드 변경, 원문 subtree/unknown 필드/영수증 유지, 숨긴 대원 정원 계산, stale 사본 거절, 초기 migration/validator 실패 진입, 접속 중 ON 자동 해제, OFF 뒤 기존 지연 저장·confirmed snapshot 복원을 호스트에서 검증한다. 신규 행 추가/삭제와 시장 보유권/미검토 메타 변경은 제한 상태다. 이미 a23이 거부하는 손상 행은 그대로 보존하므로 해당 입력의 a23 정상 플레이 PASS를 주장하지 않는다. 정상 대표 사본의 a23→후보 ON 저장→OFF 읽기→a23 재로드 검증과 이 손상 입력의 원문 보존 검증을 구분한다. 새 계정 키/DB 호출은 추가하지 않지만, span parser의 CPU/메모리와 최종 저장 바이트/크레딧은 통합 Maker/P7에서 다시 측정한다.
+**현재 구현된 첫 범위:** `PersistenceItemIsolationLogic`의 Characters v2 adapter는 실제 기존 validator/skill preflight에서 실패한 행 중 고유 ID와 idle 참조가 입증된 행만 숨긴다. 루트/영수증 오류·중복 ID·카탈로그 미준비·작업 참조는 부분 쓰기를 열지 않는다. 정상 대원의 검토된 필드 변경, 원문 subtree/unknown 필드/영수증 유지, 숨긴 대원 정원 계산, stale 사본 거절, 초기 migration/validator 실패 진입, 접속 중 ON 자동 해제, OFF 뒤 기존 지연 저장·confirmed snapshot 복원을 호스트에서 검증한다. 격리 시작 원문의 영수증/order만 세션 동안 pin하고 이후 정상 작업의 영수증에는 기존 retention을 허용한다. 재로그인 시 pin의 영속 provenance가 없으므로 누적 용량 경계는 C의 미해결 범위이며 오래된 기록을 추정 삭제하지 않는다. 신규 행 추가/삭제와 시장 보유권/미검토 메타 변경은 제한 상태다. 이미 a23이 거부하는 손상 행은 그대로 보존하므로 해당 입력의 a23 정상 플레이 PASS를 주장하지 않는다. 정상 대표 사본의 a23→후보 ON 저장→OFF 읽기→a23 재로드 검증과 이 손상 입력의 원문 보존 검증을 구분한다. 새 계정 키/DB 호출은 추가하지 않지만, span parser의 CPU/메모리와 최종 저장 바이트/크레딧은 통합 Maker/P7에서 다시 측정한다.
 
 ### 미확정 쓰기·백업·자동 해제
 

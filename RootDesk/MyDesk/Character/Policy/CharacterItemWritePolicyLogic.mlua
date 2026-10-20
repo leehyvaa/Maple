@@ -42,6 +42,12 @@ script CharacterItemWritePolicyLogic extends Logic
 		if not built then return {ok=false,code="ITEM_POLICY_SHAPE_INVALID"} end
 		policy.collections["/characters"]={kind=1,identity="characterId",protectedIds=state.protectedIds,
 			allowInsert=false,allowRemove=false}
+		if state.receiptPins~=nil then
+			policy.collections["/appliedOps"]={kind=2,retainedIds=state.receiptPins.appliedOps,allowInsert=true,allowRemove=true}
+			policy.mutablePaths["/appliedOps/*"]=true
+			policy.retainedSequences["/appliedOpOrder"]={ids=state.receiptPins.appliedOpOrder}
+			policy.retainedSequences["/resolvedOfferOrder"]={ids=state.receiptPins.resolvedOfferOrder}
+		end
 		if fullSnapshot then
 			-- Full protected-row bytes are unavailable to a command draft; only server rollback/confirmed snapshots carry them.
 			policy.collections["/appliedOps"]={kind=2,allowInsert=true,allowRemove=true}

@@ -258,5 +258,21 @@ class CharacterItemIsolation(unittest.TestCase):
             assert(writes==1 and reads==1 and manager.RequestReady)
         ''')
 
+    def test_receipts_created_after_isolation_keep_existing_retention_policy(self):
+        self.lua.execute('''
+            prepare()
+            local draft=target:CreateWorkingCopy();draft.dataVersion=2
+            draft.appliedOps.created_after_isolation=true;table.insert(draft.appliedOpOrder,'created_after_isolation')
+            target:ReplaceData(draft)
+            draft=target:CreateWorkingCopy();draft.dataVersion=3
+            draft.appliedOps={replacement=true};draft.appliedOpOrder={'replacement'}
+            target:ReplaceData(draft)
+            local data=target:GetData()
+            assert(data.appliedOps.old and data.appliedOps.replacement)
+            assert(data.appliedOps.created_after_isolation==nil)
+            assert(#data.appliedOpOrder==2 and data.appliedOpOrder[1]=='old' and data.appliedOpOrder[2]=='replacement')
+            assert(string.find(target.PayloadJson,protected,1,true) and marks==0 and saves==0)
+        ''')
+
 
 if __name__=='__main__':unittest.main()

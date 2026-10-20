@@ -84,7 +84,9 @@ script PersistenceItemOverlayLogic extends Logic
 		if original==nil then assert(writable,"ITEM_OVERLAY_INSERT_DENIED");return self:Slice(context.afterRaw,after)end
 		local collection=(context.policy.collections or {})[path]
 		if collection~=nil then return self:MergeCollection(context,original,before,after,path,collection)end
-		if (context.policy.retainedSequences or {})[path]then return self:MergeRetainedSequence(context,original,after)end
+		local retained=(context.policy.retainedSequences or {})[path]
+		if retained then return self:MergeRetainedSequence(context,original,after,
+			type(retained)=="table" and retained or {all=true})end
 		if original.kind==2 and before.kind==2 and after.kind==2 then
 			return self:MergeObject(context,original,before,after,path)
 		end
@@ -186,15 +188,22 @@ script PersistenceItemOverlayLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string MergeRetainedSequence(table context, table original, table after)
+	method string MergeRetainedSequence(table context, table original, table after, table pins)
 		-- Receipt order entries remain reachable while a hidden owner may still depend on their deduplication evidence.
 		assert(original.kind==1 and after.kind==1,"ITEM_OVERLAY_RECEIPT_ORDER_INVALID")
-		local tokens,seen={},{}
+		local tokens,seen,proposed={},{},{}
+		for _,node in ipairs(after.items)do
+			assert(node.kind==0,"ITEM_OVERLAY_RECEIPT_ORDER_INVALID")
+			local id=_HttpService:JSONDecode(node.raw)
+			assert(type(id)=="string" and not proposed[id],"ITEM_OVERLAY_RECEIPT_ORDER_INVALID")
+			proposed[id]=true
+		end
 		for _,node in ipairs(original.items)do
 			assert(node.kind==0,"ITEM_OVERLAY_RECEIPT_ORDER_INVALID")
 			local id=_HttpService:JSONDecode(node.raw)
 			assert(type(id)=="string" and not seen[id],"ITEM_OVERLAY_RECEIPT_ORDER_INVALID")
-			seen[id]=true;table.insert(tokens,self:Slice(context.sourceRaw,node))
+			seen[id]=true
+			if pins.all==true or (pins.ids or {})[id] or proposed[id]then table.insert(tokens,self:Slice(context.sourceRaw,node))end
 		end
 		for _,node in ipairs(after.items)do
 			assert(node.kind==0,"ITEM_OVERLAY_RECEIPT_ORDER_INVALID")

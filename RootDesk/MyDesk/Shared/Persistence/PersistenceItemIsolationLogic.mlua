@@ -73,6 +73,11 @@ script PersistenceItemIsolationLogic extends Logic
 		local state={domain="Characters",sourceRaw=raw,viewRaw=_HttpService:JSONEncode(data),view=data,
 			protectedIds=protected,protectedRaw=protectedRaw,protectedCount=protectedCount,totalCount=#entries.order,
 			facts={Characters=hiddenActive},witnesses=setmetatable({},{__mode="k"})}
+		state.receiptPins={appliedOps={},appliedOpOrder={},resolvedOfferOrder={}}
+		for id,_ in pairs(data.appliedOps or {})do if id~="schemaVersion"then state.receiptPins.appliedOps[id]=true end end
+		for _,field in ipairs({"appliedOpOrder","resolvedOfferOrder"})do
+			for _,id in ipairs(data[field] or {})do if type(id)=="string"then state.receiptPins[field][id]=true end end
+		end
 		return {ok=true,state=state}
 	end
 
@@ -142,6 +147,7 @@ script PersistenceItemIsolationLogic extends Logic
 		end
 		if built.state.protectedCount~=state.protectedCount then return {ok=false,code="ITEM_OVERLAY_NEW_INVALID_ROW"} end
 		built.state.revision=state.revision+1
+		built.state.receiptPins=state.receiptPins
 		component._T.itemIsolation=built.state
 		return merged
 	end
