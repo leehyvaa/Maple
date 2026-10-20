@@ -129,17 +129,21 @@ class DiamondRegistrationRecoveryTests(unittest.TestCase):
         ''')
 
     def test_completion_ack_loss_never_republishes_or_rebuilds(self):
-        self.lua.execute('''
-            local native=storage.TransactSetByInfoAndWait;local calls=0
-            storage.TransactSetByInfoAndWait=function(self,values)
-                calls=calls+1;local code,keys=native(self,values)
-                if calls==2 then return 1000004,{}end
-                return code,keys
-            end
-            assert(not register().ok and record().phase=='COMPLETION')
-            recover();recover();assert_complete()
-            assert(writes==2 and reads==1 and publicSets==1 and indexSets==1)
-        ''')
+        for incomplete_code in (1000004,0):
+            with self.subTest(incomplete_code=incomplete_code):
+                self.setUp()
+                self.lua.globals().incomplete_code=incomplete_code
+                self.lua.execute('''
+                    local native=storage.TransactSetByInfoAndWait;local calls=0
+                    storage.TransactSetByInfoAndWait=function(self,values)
+                        calls=calls+1;local code,keys=native(self,values)
+                        if calls==2 then return incomplete_code,{}end
+                        return code,keys
+                    end
+                    assert(not register().ok and record().phase=='COMPLETION')
+                    recover();recover();assert_complete()
+                    assert(writes==2 and reads==1 and publicSets==1 and indexSets==1)
+                ''')
 
     def test_public_ack_loss_confirms_identical_bytes_and_only_finishes_index(self):
         self.lua.execute('''
