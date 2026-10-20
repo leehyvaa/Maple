@@ -234,8 +234,9 @@ class MasteryRefundReview(unittest.TestCase):
             v:Close() assert(not v:RetryOwnedRequest())
         ''')
 
-    def test_loadout_lost_read_and_mutation_retry_preserve_id_target_and_versions(self):
-        self.h.load_class('SkillLoadoutUILogic', {'Apply','Reload','DispatchPendingRequest','RetryPendingRequest','OnUpdate','Close','SelectSlot'})
+    def test_loadout_lost_read_recovers_and_mutation_keeps_identity_without_replay(self):
+        self.h.load_class('UIRequestWaitLogic')
+        self.h.load_class('SkillLoadoutUILogic', {'Apply','Reload','DispatchPendingRequest','RetryPendingRequest','OnUpdate','Close','SelectSlot','FinishIntent'})
         self.handler('_SkillLoadoutUILogic','RootDesk/MyDesk/Skill/UI/SkillLoadoutUILogic.mlua','OnResult')
         self.lua.execute('''
             local v=_SkillLoadoutUILogic
@@ -252,26 +253,33 @@ class MasteryRefundReview(unittest.TestCase):
             _UserService={LocalPlayer={GetComponent=function() return bridge end}}
             _UtilLogic.NewGuid=function() serial=(serial or 0)+1 return tostring(serial) end
             reads={} mutations={}
+            proofs={}
+            _UIRequestWaitLogic:RegisterPolicyPort({enabled=function() return true end})
+            _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,b,op,id,query)
+                table.insert(proofs,{operation=op,id=id,query=query}) end}
             _GameRequestBridgeCharacterLogic={RequestUseSkillStone=function(_,b,c,s,slot,iv,cv,id)
                 table.insert(mutations,{c,s,slot,iv,cv,id}) end}
             _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,p) return p end}
             v:Reload() local read=v.PendingId
-            v:OnUpdate(12) assert(v.PendingRetryReady and #reads==1)
-            v:Apply() assert(#reads==2 and reads[2][1]==read and not v.PendingRetryReady and serial==1)
+            _UIRequestWaitLogic:Advance(10);_UIRequestWaitLogic:Advance(2)
+            assert(not v.PendingRetryReady and #reads==2 and reads[2][1]~=read)
+            read=v.PendingId
             v:OnResult({Action='EquipUniqueSkill',PayloadJson={ok=true,clientActionId=read}})
             assert(v.PendingId==read and accepted==nil)
             v:OnResult({Action='Load',PayloadJson={ok=true,clientActionId=read}})
             assert(v.PendingId=='' and accepted==1)
+            v.Confirming=true
             v:Apply() local id=v.PendingId
-            v:OnUpdate(12) assert(v.PendingRetryReady and #mutations==1)
-            v:SelectSlot(1) assert(v.SelectedSlot==5)
+            _UIRequestWaitLogic:Advance(10);_UIRequestWaitLogic:Advance(2)
+            assert(not v.PendingRetryReady and v.PendingId=='' and #mutations==1)
+            assert(v.PendingIntent.id==id and #proofs==1 and proofs[1].id==id)
             v.Snapshot.inventory.dataVersion=99 v.Snapshot.characterDataVersion=99
-            v:Apply() assert(#mutations==2 and mutations[2][6]==id and serial==2 and tracked==1)
-            assert(_HttpService:JSONEncode(mutations[1])==_HttpService:JSONEncode(mutations[2]))
+            v:Apply();v:RetryPendingRequest();_UIRequestWaitLogic:Advance(100)
+            assert(#mutations==1 and #proofs==1 and tracked==1 and mutations[1][4]==8 and mutations[1][5]==11)
             v:OnResult({Action='UseSkillStone',PayloadJson={ok=false,code='FAIL',clientActionId=id}})
-            assert(v.PendingId=='' and not v.PendingRetryReady)
-            v.Confirming=true v:Apply() v:OnUpdate(12) v:Close()
-            assert(not v:RetryPendingRequest() and not v.PendingRetryReady)
+            assert(v.PendingIntent==nil and not v.PendingRetryReady)
+            v:Close();_UIRequestWaitLogic:Advance(100)
+            assert(not v:RetryPendingRequest() and #mutations==1)
         ''')
 
     def test_choice_deadline_is_armed_before_pending_render(self):
@@ -317,9 +325,10 @@ class MasteryRefundReview(unittest.TestCase):
             characters.ReplaceData=function(self,data) self.PayloadJson=_HttpService:JSONEncode(data) end
             local initialInventory,initialCharacters=inventory.PayloadJson,characters.PayloadJson
             local blocks,commits=0,0
-            local manager={RequestReady=true,BlockUnsafeSaves=function(self) blocks=blocks+1 self.RequestReady=false end}
+            local manager={_T={},RequestReady=true,BlockUnsafeSaves=function(self) blocks=blocks+1 self.RequestReady=false end}
             local coordinator={RunAccountOperation=_PlayerSaveCoordinatorComponent.RunAccountOperation,
-                OperationInProgress=false,WriteInProgress=false,Closing=false}
+                _T={},OperationInProgress=false,WriteInProgress=false,Closing=false}
+            setmetatable(coordinator,{__index=_PlayerSaveCoordinatorComponent})
             _PersistenceUnitOfWorkLogic={Begin=function() return {ok=true} end,
                 Commit=function() commits=commits+1 return {ok=true} end}
             _SkillEquipmentApplicationLogic.Result=function(_,owner,result) return result end
@@ -403,14 +412,14 @@ class MasteryRefundReview(unittest.TestCase):
             chars.ReplaceData=function(self,data) self.PayloadJson=_HttpService:JSONEncode(data) end
             chars.RestorePayload=function(self,raw) self.PayloadJson=raw end
             local saveCalls,saveOk=0,false
-            local manager={LoadComplete=true,LoadSucceeded=true,MarkDomainsDirty=function() end,
+            local manager={_T={},LoadComplete=true,LoadSucceeded=true,MarkDomainsDirty=function() end,
                 SaveDomainsAtomicAndWait=function(_,keys)
                     local found={} for _,key in ipairs(keys) do found[key]=true end
                     assert(#keys==2 and found.Inventory and found.Characters,'batch did not save both domains')
                     saveCalls=saveCalls+1 return saveOk
                 end}
             local components={['script.PlayerInventoryComponent']=inv,['script.CharacterDataComponent']=chars,
-                ['script.PlayerDBManagerComponent']=manager,['script.PlayerSaveCoordinatorComponent']={WriteInProgress=false}}
+                ['script.PlayerDBManagerComponent']=manager,['script.PlayerSaveCoordinatorComponent']={_T={},WriteInProgress=false}}
             local owner={GetComponent=function(_,key) return components[key] end}
             _PersistenceDomainRegistryLogic.InventoryKey='Inventory' _PersistenceDomainRegistryLogic.CharactersKey='Characters'
             _PersistenceDomainRegistryLogic.GetDescriptor=function(_,key)

@@ -14,6 +14,7 @@ class FifthSlotUniqueRegression(existing.UniqueSelectionInheritance):
     # Reuse the CSV-backed ports, not the parent's unrelated test methods.
     def setUp(self):
         super().setUp()
+        self.h.load_class('UIRequestWaitLogic')
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/LocaleCharacterData.csv').open(encoding='utf-8-sig', newline='') as stream:
             copy = {row['Key']: row['ko'] for row in csv.DictReader(stream)}
         self.lua.globals()._PresentationCopyCatalogLogic = self.lua.table_from({'Text': lambda _, key: copy[key]})

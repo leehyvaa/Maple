@@ -19,6 +19,93 @@ script SkillLoadoutUILogic extends Logic
 	property integer Page = 1
 	property boolean IsOpen = false
 	property boolean Confirming = false
+	property table PendingIntent = nil
+
+	@ExecSpace("ClientOnly")
+	method void TrackPendingWait()
+		-- The popup visit and the submitted skill change have separate owners and lifetimes.
+		local id, operation, visit = self.PendingId, self.PendingOperation, self._T.visitSerial
+		local intent = self.PendingIntent
+		local owner = operation ~= "Load" and intent ~= nil and intent.owner or self._T.readOwner
+		if owner == nil then owner = {active=true} self._T.readOwner = owner end
+		_UIRequestWaitLogic:Track(owner, operation, id, {visual=function()
+			if self.IsOpen and self._T.visitSerial == visit and self.PendingId == id then
+				self.Confirming = false
+				self:Status(_PresentationCopyCatalogLogic:Text("ui.support.loading"))
+			end
+		end, expired=function()
+			if intent ~= nil and self.PendingIntent == intent then
+				intent.expired = true
+				self:ScheduleIntentProof()
+			end
+			if not self.IsOpen or self._T.visitSerial ~= visit or self.PendingId ~= id then return end
+			self.PendingId, self.PendingOperation, self.PendingRemaining, self.PendingRetryReady = "", "", 0, false
+			self:Render()
+			self:Status(_PresentationCopyCatalogLogic:Text("ui.support.loading"))
+			if operation == "Load" then
+				_UIRequestWaitLogic:DeferRead(owner, {current=function()
+					return self.IsOpen and self._T.visitSerial == visit and self.PendingId == ""
+				end, read=function() self:Reload() end})
+			end
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleIntentProof()
+		-- One metadata query observes the original skill request; reserve the second read for its final snapshot.
+		local intent = self.PendingIntent
+		if intent == nil or intent.queryId ~= "" then return end
+		_UIRequestWaitLogic:DeferRead(intent.owner, {current=function() return self.PendingIntent == intent end,
+			read=function()
+				local player = _UserService.LocalPlayer
+				local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+				if bridge == nil then return end
+				intent.queryId = "skill-loadout-proof-" .. _UtilLogic:NewGuid()
+				_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge, intent.operation, intent.id, intent.queryId)
+			end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean FinishIntent(string requestId, boolean refresh)
+		-- Only an exact response or proof releases the original intent; late confirmation never replays rewards.
+		local intent = self.PendingIntent
+		if intent == nil or intent.id ~= requestId then return false end
+		_UIRequestWaitLogic:Resolve(intent.owner, requestId)
+		self.PendingIntent = nil
+		if refresh then
+			if self.PendingId == requestId then
+				self.PendingId, self.PendingOperation, self.PendingRemaining, self.PendingRetryReady = "", "", 0, false
+			end
+			if self.IsOpen and self.CharacterId == intent.characterId and self.ParentScreen == intent.parentScreen then
+				local visit = self._T.visitSerial
+				self._T.readOwner = intent.owner
+				_UIRequestWaitLogic:DeferRead(intent.owner, {current=function()
+					return self.IsOpen and self._T.visitSerial == visit and self.PendingId == "" and self.PendingIntent == nil
+				end, read=function() self:Reload() end})
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnIntentObserved(PersistenceObservedResultEvent event)
+		-- Metadata contains no snapshot or reward presentation and is bound to the frozen original request.
+		local intent = self.PendingIntent
+		if intent == nil or event.QueryId ~= intent.queryId or intent.queryId == ""
+			or event.Operation ~= intent.operation or event.RequestId ~= intent.id or not event.Known then return end
+		self:FinishIntent(intent.id, true)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnIntentWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		-- Account proof is sufficient for these account-only operations, with exact storage reason matching.
+		local intent = self.PendingIntent
+		if intent == nil or event.RequestId ~= intent.id or event.RequestOperation ~= ("Request" .. intent.operation) then return end
+		local reasons = {UseSkillStone="SKILL_STONE_USE", EquipUniqueSkill="UNIQUE_SKILL_EQUIP", EquipFifthSlotUniqueSkill="FIFTH_SLOT_UNIQUE_EQUIP"}
+		if reasons[intent.operation] == event.StorageOperation then self:FinishIntent(intent.id, true) end
+	end
 
 	@ExecSpace("ClientOnly")
 	method Entity Find(string path)
@@ -71,6 +158,7 @@ script SkillLoadoutUILogic extends Logic
 			or _PlacementCombatPresenterLogic.StartPending) then return end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(payloadJson, "OPEN_CHARACTER_SKILLS") or {}
 		self.ParentScreen = screen
+		self._T.visitSerial = (self._T.visitSerial or 0) + 1
 		self.CharacterId = payload.characterId or ""
 		self.UnitIndex = math.floor(payload.unitIndex or 0)
 		self.Snapshot, self.Character = nil, nil
@@ -87,6 +175,7 @@ script SkillLoadoutUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Reload()
 		-- Requests a fresh snapshot after both opening and any version conflict.
+		if not self.IsOpen or self.PendingId ~= "" then return end
 		local player = _UserService.LocalPlayer
 		if not isvalid(player) then return end
 		---@type GameRequestBridgeComponent
@@ -96,6 +185,7 @@ script SkillLoadoutUILogic extends Logic
 		self.PendingOperation = "Load"
 		self.PendingRemaining = _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS
 		self.PendingRetryReady = false
+		self:TrackPendingWait()
 		self:Render()
 			self:Status(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.loading_skills"))
 		bridge:RequestLoadCached(self.PendingId, true)
@@ -220,6 +310,7 @@ script SkillLoadoutUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean CanChange()
 		-- Mirrors the existing run lock; server validation remains authoritative.
+		if self.PendingIntent ~= nil then return false end
 		local entry = self.Entries[self.SelectedSlot]
 		local ownedUnique = _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1)
 		if self.SelectedSlot == 5 and ownedUnique ~= nil then
@@ -373,7 +464,7 @@ script SkillLoadoutUILogic extends Logic
 				and "ui.skillchoice.loadout.heading_empty" or "ui.skillchoice.loadout.heading_stones")
 		self:Find("Page").TextGUIRendererComponent.Text = tostring(self.Page) .. " / " .. tostring(math.max(1, math.ceil(#self.Candidates / 4)))
 		local apply = self:Find("Apply")
-		apply.ButtonComponent.Enable = self.PendingRetryReady or (self:CanChange() and self.SelectedSkillId ~= "" and self.PendingId == "")
+		apply.ButtonComponent.Enable = self:CanChange() and self.SelectedSkillId ~= "" and self.PendingId == ""
 			apply.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(self.PendingRetryReady
 				and "ui.skillchoice.retry_request" or self.Confirming
 				and ((self.SelectedSlot == 6 or _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil)
@@ -408,7 +499,7 @@ script SkillLoadoutUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Apply()
 		-- Confirm the selected unique stage or stone, then send its versioned server request.
-		if self.IsOpen and self.PendingId ~= "" then self:RetryPendingRequest() return end
+		if self.PendingIntent ~= nil then return end
 		if not self.IsOpen or self.PendingId ~= "" or not self:CanChange() or self.SelectedSkillId == "" then return end
 		if not self.Confirming then
 			self.Confirming = true
@@ -443,7 +534,7 @@ script SkillLoadoutUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean DispatchPendingRequest()
-		-- Reuses captured targets and versions; a recheck cannot become a second purchase or replacement.
+		-- Dispatch a frozen skill intent once; proof queries have no mutation capability.
 		if not self.IsOpen or self.PendingId == "" or _UIScreenStateLogic.CurrentScreen ~= self.ParentScreen then return false end
 		local player = _UserService.LocalPlayer
 		---@type GameRequestBridgeComponent
@@ -453,11 +544,18 @@ script SkillLoadoutUILogic extends Logic
 		self.PendingRetryReady = false
 		self:Render()
 		if self.PendingOperation == "Load" then
+			self:TrackPendingWait()
 			bridge:RequestLoadCached(self.PendingId, true)
 			return true
 		end
 		local request = self._T.pendingSkillRequest
 		if request == nil then return false end
+		if self.PendingOperation ~= "EquipUniqueSkill" and self.PendingOperation ~= "EquipFifthSlotUniqueSkill"
+			and self.PendingOperation ~= "UseSkillStone" then return false end
+		if self.PendingIntent ~= nil then return false end
+		self.PendingIntent = {id=self.PendingId, operation=self.PendingOperation, characterId=request.characterId,
+			parentScreen=self.ParentScreen, visit=self._T.visitSerial, owner={active=true}, queryId="", expired=false}
+		self:TrackPendingWait()
 		if self.PendingOperation == "EquipUniqueSkill" then
 			_GameRequestBridgeCharacterLogic:RequestEquipUniqueSkill(bridge, request.characterId, request.skillId, request.characterVersion, self.PendingId)
 		elseif self.PendingOperation == "EquipFifthSlotUniqueSkill" then
@@ -471,23 +569,45 @@ script SkillLoadoutUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean RetryPendingRequest()
-		-- Only an explicit press after the response deadline rechecks the original request ID.
-		if not self.PendingRetryReady then return false end
-		return self:DispatchPendingRequest()
+		-- Retained compatibility entry point can only observe a pending request, never submit it again.
+		if self.PendingIntent == nil then return false end
+		self:ScheduleIntentProof()
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnResult(UIPresentationEvent event)
 		-- Correlation prevents a late response from changing a different character or reopened popup.
-		if not self.IsOpen then return end
 		if event.Topic == "SCREEN_STATE" and event.Action == "CHANGED" then
 			if _UIScreenStateLogic.CurrentScreen ~= self.ParentScreen then self:Close() end
 			return
 		end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		local intent = self.PendingIntent
+		if envelope ~= nil and intent ~= nil and envelope.clientActionId == intent.id and event.Action == intent.operation then
+			local code = tostring(envelope.code or "UNKNOWN")
+			local uncertain = envelope.ok ~= true and (code == "UNKNOWN" or code == "1000001" or code == "1000004" or code == "1000006"
+				or string.find(code, "EXCEPTION", 1, true) ~= nil
+				or string.find(code, "SAVE", 1, true) ~= nil or string.find(code, "PERSIST", 1, true) ~= nil
+				or string.find(code, "ATOMIC", 1, true) ~= nil or string.find(code, "PENDING", 1, true) ~= nil)
+			if uncertain then
+				intent.expired = true
+				self:ScheduleIntentProof()
+				if self.PendingId == intent.id then self.PendingId, self.PendingOperation, self.PendingRetryReady = "", "", false end
+				if self.IsOpen and intent.visit == self._T.visitSerial and self.CharacterId == intent.characterId then
+					self:Render() self:Status(_PresentationCopyCatalogLogic:Text("ui.support.loading"))
+				end
+				return
+			end
+			local late = not self.IsOpen or intent.visit ~= self._T.visitSerial or intent.expired
+			self:FinishIntent(intent.id, late)
+			if late then return end
+		end
+		if not self.IsOpen then return end
 		if envelope == nil or self.PendingId == "" or envelope.clientActionId ~= self.PendingId
 			or event.Action ~= self.PendingOperation then return end
+		if self._T.readOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.readOwner, self.PendingId) end
 		self.PendingId = ""
 		self.PendingOperation, self.PendingRemaining, self.PendingRetryReady = "", 0, false
 		self._T.pendingSkillRequest = nil
@@ -551,6 +671,9 @@ script SkillLoadoutUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Dismisses only this popup so the selected formation cell is preserved.
+		self._T.visitSerial = (self._T.visitSerial or 0) + 1
+		if self._T.readOwner ~= nil then _UIRequestWaitLogic:Close(self._T.readOwner) end
+		self._T.readOwner = nil
 		self.IsOpen, self.Confirming = false, false
 		_SkillLoadoutViewStateLogic:SetOpen(false)
 		self.PendingId = ""
@@ -578,24 +701,20 @@ script SkillLoadoutUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- External combat or parent transitions must not leave an interactive popup over a replay.
+		if self.PendingIntent ~= nil and self.PendingIntent.expired and self.PendingIntent.queryId == "" then self:ScheduleIntentProof() end
 		if not self.IsOpen then return end
 		if _UIScreenStateLogic.CurrentScreen ~= self.ParentScreen
 			or (self.ParentScreen == "NODE" and not _PlacementCombatPresenterLogic.Preparing) then
 			self:Close()
 			return
 		end
-		if self.PendingId == "" or self.PendingRetryReady then return end
-		self.PendingRemaining -= math.max(0, delta)
-		if self.PendingRemaining > 0 then return end
-		self.PendingRetryReady = true
-		self:Render()
-		self:Status(_PresentationCopyCatalogLogic:Text("ui.skillchoice.request_timeout"))
-		log("DE-SKILL LOADOUT_RECHECK_READY operation=" .. self.PendingOperation .. " request=" .. self.PendingId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases every subscription and invalidates outstanding view responses.
+		if self.PendingIntent ~= nil then _UIRequestWaitLogic:Close(self.PendingIntent.owner) end
+		self.PendingIntent = nil
 		self:ResetSession()
 		for _, record in ipairs(self.Handlers) do
 			if isvalid(record.entity) then record.entity:DisconnectEvent(ButtonClickEvent, record.eventHandler) end
