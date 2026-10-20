@@ -157,7 +157,7 @@ class OwnedItemVisibility(unittest.TestCase):
 
     def test_late_mastery_use_response_does_not_cover_another_screen(self):
         h = create_harness()
-        h.load_class("SkillMasteryUILogic", only={"Close", "SetOpen"})
+        h.load_class("SkillMasteryUILogic", only={"Close", "SetOpen", "ConsumeMasteryResult"})
         h.load_class("ExpeditionMaintenanceUILogic", only={"HandleChildSkillMutationResult"})
         h.load_class(
             "ExpeditionMaintenanceLifecycleSupportLogic",

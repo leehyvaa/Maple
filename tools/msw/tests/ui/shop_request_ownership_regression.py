@@ -48,6 +48,8 @@ def load_authored_handler(harness, class_name, handler_name):
 class ShopRequestOwnershipRegressionTests(unittest.TestCase):
     def setUp(self):
         self.harness = create_harness()
+        self.harness.load_class("UIRequestWaitLogic")
+        self.harness.load_class("StarterWeaponUILogic")
         self.lua = self.harness.lua
         self.view = self.harness.load_class(
             "ShopUILogic",
@@ -69,11 +71,13 @@ class ShopRequestOwnershipRegressionTests(unittest.TestCase):
             _test_payload = nil
             _test_envelope = nil
 
-            _StarterWeaponUILogic = {
+            local authoredStarter = _StarterWeaponUILogic
+            _StarterWeaponUILogic = setmetatable({
+                _T={visit=1,visitActive=true},
                 Waiting = false,
                 InstallSnapshot = function() end,
                 Dispose = function() end
-            }
+            }, {__index=authoredStarter})
             _PresentationCopyCatalogLogic = {
                 Text = function(self,key) return key end,
                 Format = function(self,key,args) return key end
@@ -170,22 +174,17 @@ class ShopRequestOwnershipRegressionTests(unittest.TestCase):
 
         self.view.Close(self.view)
         self.view.Open(self.view)
-        # A preserved uncertain order needs an owned read, then a same-ID recheck.
+        # A preserved uncertain order cannot be submitted again; its late ACK refreshes only the new visit.
         self.view.PurchaseSelected(self.view)
         self.assertEqual(len(self.lua.globals()._test_purchase_ids), 1)
         self._respond("PurchaseShop", purchase_a, "late-a")
         self.assertNotEqual(self.view.Snapshot.marker, "late-a")
-        get_ids = self.lua.globals()._test_get_ids
-        self._respond("GetShop", str(get_ids[len(get_ids)]), "recovery")
-        purchase_b = self._purchase()
-        self.assertEqual(purchase_a, purchase_b)
-        self.assertTrue(self.view.PurchaseInFlight)
-        self.assertEqual(self.view.SelectedProductId, "MESO_PACK")
-
-        self._respond("PurchaseShop", purchase_b, "current-b")
         self.assertFalse(self.view.PurchaseInFlight)
-        self.assertEqual(self.view.SelectedProductId, "")
-        self.assertEqual(self.view.Snapshot.marker, "current-b")
+        self.assertIsNone(self.view._T.shopOrder)
+        self.assertIsNone(self.lua.globals()._test_acquired_operation)
+        self.assertEqual(len(self.lua.globals()._test_purchase_ids), 1)
+        self._respond("PurchaseShop", purchase_a, "duplicate-a")
+        self.assertNotEqual(self.view.Snapshot.marker, "duplicate-a")
 
     def test_delayed_get_shop_from_previous_visit_is_ignored(self):
         self.view.Open(self.view)
@@ -202,6 +201,18 @@ class ShopRequestOwnershipRegressionTests(unittest.TestCase):
 
         self._respond("GetShop", get_b, "current-get-b")
         self.assertEqual(self.view.Snapshot.marker, "current-get-b")
+
+    def test_closed_shop_consumes_original_purchase_ack_without_reopening_or_reward(self):
+        self.view.Open(self.view)
+        purchase_id = self._purchase()
+        self.view.Close(self.view)
+        get_count = len(self.lua.globals()._test_get_ids)
+        self._respond("PurchaseShop", purchase_id, "closed-result")
+        self.assertFalse(self.view.ScreenRoot.Enable)
+        self.assertIsNone(self.view._T.shopOrder)
+        self.assertNotEqual(self.view.Snapshot.marker, "closed-result")
+        self.assertIsNone(self.lua.globals()._test_acquired_operation)
+        self.assertEqual(len(self.lua.globals()._test_get_ids), get_count)
 
     def test_world_shop_async_result_does_not_release_general_purchase(self):
         self.view.Open(self.view)
@@ -242,17 +253,23 @@ class ShopRequestOwnershipRegressionTests(unittest.TestCase):
 
         self.view.Refresh(self.view)
         stale_starter_get = str(get_ids[len(get_ids)])
+        self.lua.execute("_StarterWeaponUILogic.ClaimIntent={id='starter-claim-2',visit=1,owner={active=true},choice={}}")
         self.lua.globals()._StarterWeaponUILogic.Waiting = True
         self._respond("ClaimStarterWeapon", "starter-claim-2", "starter-current")
         self.assertEqual(self.view.Snapshot.marker, "starter-current")
         self._respond("GetShop", stale_starter_get, "stale-pre-starter")
         self.assertEqual(self.view.Snapshot.marker, "starter-current")
 
-    def test_starter_weapon_result_remains_async_and_unowned_by_shop_request_ids(self):
+    def test_starter_weapon_result_requires_its_frozen_child_request_id(self):
         self.view.Open(self.view)
         self.lua.globals()._StarterWeaponUILogic.Waiting = True
 
-        self._respond("ClaimStarterWeapon", "starter-claim-external", "starter-result")
+        self.lua.execute("_StarterWeaponUILogic.ClaimIntent={id='starter-owned',visit=1,owner={active=true},choice={}}")
+        previous = self.view.Snapshot
+        self._respond("ClaimStarterWeapon", "starter-claim-external", "foreign-result")
+        self.assertTrue(self.lua.globals()._StarterWeaponUILogic.Waiting)
+        self.assertEqual(self.lua.globals()._StarterWeaponUILogic.ClaimIntent.id, "starter-owned")
+        self._respond("ClaimStarterWeapon", "starter-owned", "starter-result")
 
         self.assertFalse(self.lua.globals()._StarterWeaponUILogic.Waiting)
         self.assertEqual(self.view.Snapshot.marker, "starter-result")
@@ -260,16 +277,21 @@ class ShopRequestOwnershipRegressionTests(unittest.TestCase):
 
 
 class StarterWeaponOwnershipRegression(unittest.TestCase):
-    def test_detached_picker_confirm_retry_and_cleanup_without_shop_facade(self):
+    def test_detached_picker_confirm_proof_and_cleanup_without_shop_facade(self):
         harness = create_harness()
         install_native_localization(harness)
         harness.load_class("StarterWeaponUILogic")
+        harness.load_class("UIRequestWaitLogic")
+        load_authored_handler(harness,"StarterWeaponUILogic","OnClaimWriteConfirmed")
         harness.load_class("ShopUILogic", {"Refresh"})
         load_authored_handler(harness, "ShopUILogic", "OnStarterWeaponRefreshRequested")
         load_authored_handler(harness, "StarterWeaponUILogic", "OnLocalizationChanged")
         harness.lua.execute('''
             local shop = _ShopUILogic
             local picker = _StarterWeaponUILogic
+            _UIRequestWaitLogic:RegisterPolicyPort({enabled=function()return true end})
+            local proofs=0
+            _GameRequestBridgeObservedResultLogic={RequestObservedResult=function()proofs=proofs+1 end}
             local nativeCopy = _PresentationCopyCatalogLogic
             -- Only native event/button/locale/network boundaries are controlled ports.
             _ShopUILogic = nil
@@ -333,19 +355,16 @@ class StarterWeaponOwnershipRegression(unittest.TestCase):
             assert(claims == 1 and picker.Waiting and not picker.Panel.Enable)
             picker:Confirm() picker:Select(1)
             assert(claims == 1 and picker.SelectedIndex == 2)
-            picker:OnUpdate(11.9)
-            assert(queries == 0 and picker.Waiting)
-            picker:OnUpdate(0.1)
-            assert(queries == 1 and not picker.Waiting and shop.PendingGetShopId ~= '')
-            picker:OnUpdate(100)
-            assert(queries == 1)
-            shop.ScreenRoot.Enable = false
-            picker.Waiting = true picker.WaitSeconds = 12 picker:OnUpdate(0)
-            assert(queries == 1)
-            shop.ScreenRoot.Enable = true shop.PurchaseInFlight = true
-            picker.Waiting = true picker:OnUpdate(12)
-            assert(queries == 1)
-            shop.PurchaseInFlight = false
+            local intent=picker.ClaimIntent
+            _UIRequestWaitLogic:Advance(2)
+            assert(not picker.Waiting and queries==0)
+            _UIRequestWaitLogic:Advance(8);_UIRequestWaitLogic:Advance(2)
+            assert(proofs==1 and queries==0 and picker.ClaimIntent==intent)
+            picker:OnClaimWriteConfirmed({RequestId=intent.id,RequestOperation='RequestClaimStarterWeapon',StorageOperation='STARTER_WEAPON_CLAIM'})
+            _UIRequestWaitLogic:Advance(2)
+            assert(queries==1 and intent.readId~='')
+            picker:OnUpdate(100);assert(queries==1)
+            picker:Dispose();assert(picker.ClaimIntent==intent)
             picker:ApplySnapshot(nil)
             assert(not picker.Pending and #picker.Choices == 0 and not picker.ClaimButton.Entity.Enable)
             picker:InstallSnapshot(snapshot)

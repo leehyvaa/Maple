@@ -1639,11 +1639,33 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void TrackChildSkillMutation(string operation, string requestId, string characterId, string parentScreen)
+	method table TrackChildSkillMutation(string operation, string requestId, string characterId, string parentScreen)
 		-- The actual child caller binds this mutation to the still-open maintenance visit/member.
 		if not self.ScreenRoot.Enable or self.SelectedCharacterId ~= characterId
 			or _UIScreenStateLogic.CurrentScreen ~= parentScreen
 			or (parentScreen ~= "MANAGEMENT" and parentScreen ~= "MEMBER_DETAIL") then return end
+		if operation == "UseMasteryItem" then
+			-- A child receives only the current parent's projection capability, not the parent object.
+			local visit = self._T.waitOwner
+			local current = function()
+				return self.ScreenRoot.Enable and self.SelectedCharacterId == characterId
+					and _UIScreenStateLogic.CurrentScreen == parentScreen and self._T.waitOwner == visit
+			end
+			return {current=current, read=function(readId)
+				if not current() or self.Bridge == nil then return end
+				self._T.maintenanceLoadId = readId
+				self._T.maintenanceLoading = true
+				self.Bridge:RequestLoadCached(readId, true)
+			end, release=function()
+				if not current() then return end
+				self._T.maintenanceLoading = false
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.persistence_background")
+			end, failed=function(code)
+				if not current() then return end
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.001") .. tostring(code)
+				_NoticePopupLogic:Show(self.StatusText.Text, "MAINTENANCE_MASTERY_RESULT")
+			end}
+		end
 		self:TrackMaintenanceMutation(operation, requestId)
 		self._T.maintenanceChildContexts = self._T.maintenanceChildContexts or {}
 		self._T.maintenanceChildContexts[operation] = { characterId = characterId, parentScreen = parentScreen }
@@ -1798,6 +1820,9 @@ script ExpeditionMaintenanceUILogic extends Logic
 			event.Action,
 			event.PayloadJson,
 			"REQUEST_RESULT")
+		if envelope ~= nil and (event.Action == "UseMasteryItem" or (event.Action == "Load"
+			and string.find(tostring(envelope.clientActionId or ""), "mastery-state-", 1, true) == 1))
+			and _SkillMasteryUILogic:ConsumeMasteryResult(event.Action, envelope) then return end
 		if envelope == nil or not self.ScreenRoot.Enable then
 			return
 		end

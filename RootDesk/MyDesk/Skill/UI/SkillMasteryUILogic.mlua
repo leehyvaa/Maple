@@ -1,6 +1,7 @@
 @Logic
 script SkillMasteryUILogic extends Logic
 	property any MutationRequestPort = nil
+	property table MasteryIntent = nil
 
 	@ExecSpace("ClientOnly")
 	method void RegisterMutationRequestPort(any callback)
@@ -196,6 +197,7 @@ script SkillMasteryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases every click handler wired in OnBeginPlay.
+		self:FinishMastery()
 		self.IsOpen = false
 		self:SetOpen(false)
 		for _, record in ipairs(self.Handlers or {}) do
@@ -504,8 +506,9 @@ script SkillMasteryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Confirm()
-		-- Sends one request per row that actually spent stones. The server revalidates the
+		-- Sends one batched request for rows that actually spent stones. The server revalidates the
 		-- balance and recomputes the advance, so a tampered preview cannot bank a free level.
+		if self.MasteryIntent ~= nil then self:Close() return end
 		if self:TotalSpend() <= 0 then
 			self:Close()
 			return
@@ -530,12 +533,143 @@ script SkillMasteryUILogic extends Logic
 		if itemId == nil or itemId == "" then itemId = "mastery_stone" end
 		local trackMutation = self.MutationRequestPort
 		if trackMutation == nil then log_error("DE-UI MASTERY_OWNER_UNWIRED") return end
-		trackMutation("UseMasteryItem", actionId, self.CharacterId, tostring(self._T.parentScreen or ""))
+
+		local ports = trackMutation("UseMasteryItem", actionId, self.CharacterId, tostring(self._T.parentScreen or ""))
+		if type(ports) ~= "table" or ports.current == nil or ports.read == nil or not ports.current() then self:Close() return end
+		local intent = {id=actionId, characterId=self.CharacterId, itemId=itemId, spends=spends,
+			inventoryVersion=self.InventoryVersion, ports=ports, owner={active=true}, queryId="", readId=""}
+		self.MasteryIntent = intent
+		_UIRequestWaitLogic:Track(intent.owner, "UseMasteryItem", actionId, {visual=function()
+			if self.MasteryIntent == intent then intent.background=true;if ports.current() then ports.release() end end
+		end, expired=function() if self.MasteryIntent == intent then intent.background=true;self:ObserveMastery() end end})
 		_GameRequestBridgeCharacterLogic:RequestUseMasteryItem(self.bridgeHandle, self.CharacterId,
 			itemId, spends, self.InventoryVersion, actionId)
 		log("DE-UI SKILL_MASTERY_CONFIRM character=" .. self.CharacterId
 			.. " total=" .. tostring(total) .. " rows=" .. tostring(#spends))
 		self:Close()
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void ObserveMastery()
+		-- Retain the reviewed distribution and original id; a missing reply never consumes more stones.
+		local intent = self.MasteryIntent
+		if intent == nil or intent.confirmed or intent.queryId ~= "" then return end
+		intent.observeWanted = true
+		_UIRequestWaitLogic:DeferRead(intent.owner, {current=function() return self.MasteryIntent == intent and not intent.confirmed end,
+			read=function()
+				if not isvalid(self.bridgeHandle) then return end
+				intent.queryId = "mastery-proof-" .. _UtilLogic:NewGuid()
+				_GameRequestBridgeObservedResultLogic:RequestObservedResult(self.bridgeHandle, "UseMasteryItem", intent.id, intent.queryId)
+			end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfirmMastery(boolean normalResponse)
+		-- Normal success keeps its existing parent refresh even OFF; recovery starts only optional reads.
+		local intent = self.MasteryIntent
+		if intent == nil then return end
+		if not intent.confirmed then _UIRequestWaitLogic:CancelRead(intent.owner) end
+		intent.confirmed = true
+		_UIRequestWaitLogic:Resolve(intent.owner, intent.id)
+		self:ReadMasterySnapshot(normalResponse)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReadMasterySnapshot(boolean normalResponse)
+		-- Repaint only the originating member and visit. All optional proof/snapshot reads share one budget.
+		local intent = self.MasteryIntent
+		if intent == nil or not intent.confirmed or intent.readId ~= "" then return end
+		if not intent.ports.current() then self:FinishMastery() return end
+		if not normalResponse and (intent.owner.waitReads or 0) >= 2 then self:FinishMastery();intent.ports.release();return end
+		local read = function()
+			intent.readId = "mastery-state-" .. _UtilLogic:NewGuid()
+			_UIRequestWaitLogic:Track(intent.owner, "Load", intent.readId, {visual=function()
+				if self.MasteryIntent == intent and intent.ports.current() then intent.ports.release() end
+			end, expired=function() if self.MasteryIntent == intent then intent.readId="";self:ReadMasterySnapshot(false) end end})
+			intent.ports.read(intent.readId)
+		end
+		if normalResponse then read() else
+			_UIRequestWaitLogic:DeferRead(intent.owner, {current=function() return self.MasteryIntent == intent and intent.ports.current() end, read=read})
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishMastery()
+		-- End presentation observation only; the account receipt and spent-item values remain server authority.
+		local intent = self.MasteryIntent
+		if intent == nil then return end
+		_UIRequestWaitLogic:Resolve(intent.owner, intent.id)
+		_UIRequestWaitLogic:Close(intent.owner)
+		self.MasteryIntent = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ConsumeMasteryResult(string operation, table envelope)
+		-- The parent forwards before its visibility guard, so another visit never inherits an old mastery ACK.
+		local intent = self.MasteryIntent
+		if operation == "UseMasteryItem" then
+			if intent == nil or tostring(envelope.clientActionId or "") ~= intent.id then return true end
+			if intent.confirmed and not envelope.ok then return true end
+			local code = tostring(envelope.code or "UNKNOWN")
+			local uncertain = not envelope.ok and (code == "UNKNOWN" or code == "1000001" or code == "1000004" or code == "1000006"
+				or string.find(code,"SAVE",1,true) ~= nil or string.find(code,"PERSIST",1,true) ~= nil
+				or string.find(code,"ATOMIC",1,true) ~= nil or string.find(code,"PENDING",1,true) ~= nil
+				or string.find(code,"EXCEPTION",1,true) ~= nil)
+			if uncertain then
+				intent.background=true
+				if intent.ports.current() then intent.ports.release() end
+				self:ObserveMastery()
+			elseif envelope.ok then self:ConfirmMastery(not intent.background)
+			else
+				local current = intent.ports.current()
+				self:FinishMastery()
+				if current then intent.ports.failed(code) end
+			end
+			return true
+		end
+		if operation ~= "Load" or intent == nil or intent.readId == "" or envelope.clientActionId ~= intent.readId then return false end
+		_UIRequestWaitLogic:Resolve(intent.owner, intent.readId)
+		intent.readId = ""
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		if envelope.ok and type(payload)=="table" and type(payload.characters)=="table" then
+			local current = intent.ports.current()
+			self:FinishMastery()
+			return not current
+		end
+		self:ReadMasterySnapshot(false)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnMasteryObserved(PersistenceObservedResultEvent event)
+		-- Negative/absent memory evidence cannot undo a previously confirmed write.
+		local intent = self.MasteryIntent
+		if intent == nil or intent.confirmed or intent.queryId == "" or event.QueryId ~= intent.queryId
+			or event.Operation ~= "UseMasteryItem" or event.RequestId ~= intent.id or not event.Known then return end
+		if event.Ok then self:ConfirmMastery(false) else
+			local current = intent.ports.current()
+			self:FinishMastery()
+			if current then intent.ports.failed(event.Code or "UNKNOWN") end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnMasteryWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		-- Match the endpoint and account-only mastery reason before rereading the original parent.
+		local intent = self.MasteryIntent
+		if intent ~= nil and event.RequestId == intent.id and event.RequestOperation == "RequestUseMasteryItem"
+			and event.StorageOperation == "MASTERY_STONE_USE" then self:ConfirmMastery(false) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Optional automation may resume after ON without reissuing any reviewed spend distribution.
+		local intent = self.MasteryIntent
+		if intent == nil then return end
+		if intent.confirmed then self:ReadMasterySnapshot(false) elseif intent.observeWanted then self:ObserveMastery() end
 	end
 
 end

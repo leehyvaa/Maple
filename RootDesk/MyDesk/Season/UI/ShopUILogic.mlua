@@ -640,6 +640,7 @@ script ShopUILogic extends Logic
 		-- The immutable order survives visual timeout and navigation until a real result or account proof arrives.
 		local order, owner = self._T.shopOrder, self._T.waitOwner
 		if order == nil or owner == nil then return end
+		if order.originOwner == nil then order.originOwner = owner end
 		order.waitToken = "shop-wait:" .. _UtilLogic:NewGuid()
 		local current = function() return self._T.shopOrder == order and self._T.waitOwner == owner and owner.active and self.ScreenRoot.Enable end
 		order.waitArmed = _UIRequestWaitLogic:Track(owner, "PurchaseShop", order.waitToken, {
@@ -1516,6 +1517,24 @@ script ShopUILogic extends Logic
 		if envelope == nil then
 			return
 		end
+		local previousOrder = self._T.shopOrder
+		if event.Action == "PurchaseShop" and previousOrder ~= nil and previousOrder.requestId == envelope.clientActionId
+			and previousOrder.originOwner ~= nil and (previousOrder.originOwner ~= self._T.waitOwner
+				or previousOrder.originOwner.active == false or not self.ScreenRoot.Enable) then
+			-- The original ACK settles the order, but cannot display its reward or stale payload on a later visit.
+			if envelope.ok then
+				self._T.shopOrder = nil
+				self.PurchaseInFlight, self.PendingPurchaseId, self.PendingGetShopId = false, "", ""
+				self:ScheduleShopRead()
+			end
+			return
+		end
+		local starterAdmission = "OTHER"
+		if event.Action == "ClaimStarterWeapon" or (event.Action == "GetShop"
+			and string.find(tostring(envelope.clientActionId or ""), "starter-state-", 1, true) == 1) then
+			starterAdmission = _StarterWeaponUILogic:AdmitResult(event.Action, envelope)
+		end
+		if starterAdmission == "IGNORE" then return end
 		if not self.ScreenRoot.Enable then
 			return
 		end
@@ -1526,7 +1545,7 @@ script ShopUILogic extends Logic
 		if operation == "GetShop" then
 			if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.waitOwner, envelope.clientActionId or "") end
 			local expectedId = tostring(self.PendingGetShopId or "")
-			if expectedId == "" or tostring(envelope.clientActionId or "") ~= expectedId then return end
+			if starterAdmission ~= "SNAPSHOT" and (expectedId == "" or tostring(envelope.clientActionId or "") ~= expectedId) then return end
 			self.PendingGetShopId = ""
 		elseif operation == "PurchaseShop" then
 			local expectedId = tostring(self.PendingPurchaseId or "")

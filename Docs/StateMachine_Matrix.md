@@ -444,7 +444,7 @@ Recovered resources use the shared validation and normalization boundary during 
 | 시즌 없음 | `GetSnapshot` / `GetEntryOptions` / `BeginMatch` | 카탈로그 로드 성공 | 최하위 등급(BRONZE) 시즌 1 생성. 시드에서 상대 11팀 로스터와 30라운드 대진을 결정적으로 저작 | `REGULAR` 라운드 1 |
 | `REGULAR` | `BeginMatch` | 진행권 ≥ 1, 남은 라운드 존재, pendingMatch 없음, 활성 pendingSettlement 없음, 제출 로스터 3명이 보유·중복 없음·출전 가능 | 진행권 1장 소모 → 등급 던전 난이도 안에서 랜덤 테마 배정 → 선택 3명을 `specialFormations.LEAGUE`에 저장하고 `squad-league`를 확정 → `progressMode`를 포함한 pendingMatch 확정 | `REGULAR` + pendingMatch 열림 |
 | `REGULAR`, pendingMatch 없음 | `BeginMatch(autoProgress=false)` | ActiveRun 상태가 `NONE`/`CLAIMED`가 아님 | 진행권을 소모하거나 pendingMatch를 만들지 않고 `LEAGUE_RUN_IN_PROGRESS` | 현재 상태 유지 |
-| pendingMatch 열림 (`MANUAL`) | 같은 `RequestStartLeagueMatch`의 후속 `StartRun` | 진행권·편성 저장 성공 및 소대·던전·모드·대원·최초 action의 `-run` ID 일치 | `squad-league` ActiveRun 생성. 시작된 run DTO는 `StartRun` 봉투의 `payloadJson` 안에 있으므로 브리지가 그걸 디코드해 클라이언트 payload에 싣는다 | pendingMatch 열림 + ActiveRun `ACTIVE_WAITING_INPUT` |
+| pendingMatch 열림 (`MANUAL`) | 같은 `RequestStartLeagueMatch`의 후속 `StartRun` | 진행권·편성 및 소대·던전·모드·대원·최초 action의 `-run` ID 일치 | `squad-league` ActiveRun 생성. 브리지는 현재 세션의 authoritative RAM run을 다시 검증해 client DTO로 투영한다. 미확정 UI는 원 start를 재전송하지 않으며, 전체 요청 완료 metadata 뒤 `RequestObserveLeagueEntry`로 같은 entry/run만 읽는다 | pendingMatch 열림 + ActiveRun `ACTIVE_WAITING_INPUT` |
 | pendingMatch 열림 (`AUTO`) | 클라이언트 진입 | 자동 잡 시작 시 소대·던전·모드·대원 순서 일치 | 리그가 run을 만들지 않는다. 자동 파견 화면이 `squad-league`로 전략·에너지·잡을 직접 소유한다 | pendingMatch 열림, ActiveRun 없음 |
 | 첫 출전 성장 미확정 | 진행권·run 슬롯·던전·편성 검증 실패 | 출전 엔트리를 열지 않음 | 성장 로스터 사본 폐기·기존 로스터와 rosterGrowthFrozen 유지; 이미 소모한 진행권은 기존 규칙으로 환불 | 성장 미확정 유지 |
 | 열린 경기 | 다른 소대·던전·모드·대원 또는 수동 시작 action으로 run/job 시작 요청 | 경기 계약 불일치 | `LEAGUE_MATCH_*_MISMATCH`; run/job 생성·에너지 차감 없음 | 열린 경기 유지 |
@@ -676,10 +676,11 @@ LIVE 전송은 같은 식별자의 RAM 리플레이 기록 갱신 후 수행합�
 | PENDING | 비용 부족/저장 실패 | 장비·메소 보존, 오류 안내 |
 | 패키지 미구매 | 판매 활성 시 유료 차원결정 결제·구매 기록 저장 성공 | 유료분 차감 + 무기 미수령 권한(현재 판매 중지) |
 | 무기 미수령 | 선택 후 두 번 확인 | ClaimStarterWeapon 대기 |
-| 수령 대기 | 창고 부족/저장 실패 | 미수령 권한 유지 |
+| 수령 대기 | 창고 부족 등 확정 거절 | 미수령 권한 유지 |
+| 수령 대기 | 저장 결과 불명 | 원 선택·요청 ID 유지, 결과 조회/저장 proof로만 확인, 신규 수령 요청 없음 |
 | 수령 대기 | 저장 성공 | 무기 1개 지급 + 영구 수령 완료 |
 | 수령 완료 | 동일 선택 재요청 | 추가 지급 없이 성공 |
-| 수령 대기 | 12초 무응답 | 상점 조회로 권한 재확인, 자동 재지급 요청 없음 |
+| 수령 대기 | 2초/10초 무응답 | 2초 비차단·10초 표시 해제. 원 요청 결과 조회 후 현재 방문의 상점 읽기만 실행(선택적 조회 총 2회 상한), 다른 방문의 늦은 보상 표시 없음 |
 
 ### 차원 침략 테스트 예약
 
