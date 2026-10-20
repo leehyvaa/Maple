@@ -212,6 +212,39 @@ function parseArgs(args) {
   if (!out.help && !out.base) throw new Error("--live-base is required (currently a23a64a6)");
   return out;
 }
+function applySupplementalCases(definitions, results, issues) {
+  const byId = new Map(results.map(row => [row.id, row]));
+  for (const entry of definitions) {
+    if (!entry.supplementalCasePrefixes) continue;
+    const target = byId.get(entry.id);
+    for (const prefix of entry.supplementalCasePrefixes) {
+      const required = results.filter(row => row.id !== entry.id && row.id.startsWith(prefix));
+      if (!required.length) {
+        issues.push({ code: "SUPPLEMENTAL_CASE_GROUP_MISSING", id: entry.id, prefix });
+        target.status = "FAIL"; target.reason = "SUPPLEMENTAL_CASE_GROUP_MISSING";
+        continue;
+      }
+      const missing = required.filter(row => row.status !== "PASS");
+      if (!missing.length) continue;
+      target.supplementalFailures = [...(target.supplementalFailures || []), ...missing.map(row => row.id)];
+      if (target.status === "PASS") {
+        target.status = missing.some(row => row.status === "FAIL") ? "FAIL" : "NOT_RUN";
+        target.reason = "SUPPLEMENTAL_CASES_NOT_PASS";
+      }
+    }
+  }
+}
+
+function checkGeneratedArtifacts(root, spawn = spawnSync) {
+  return ["tools/msw/build_resilience_source_map.cjs", "tools/msw/builders/generate_catalog_snapshot.cjs"].map(file => {
+    try {
+      const result = spawn(process.execPath, [file, "--check"], { cwd: root, encoding: "utf8", windowsHide: true, timeout: 120000 });
+      return { file, command: [process.execPath, file, "--check"], status: result.status === 0 && !result.error ? "PASS" : "FAIL",
+        exitCode: result.status, output: String(result.stdout || "") + String(result.stderr || ""), error: result.error?.message || null };
+    } catch (error) { return { file, status: "FAIL", error: error.message }; }
+  });
+}
+
 function main(args, dependencies = {}) {
   const options = parseArgs(args);
   if (options.help) { console.log("node tools/msw/live_resilience_gate.cjs --live-base a23a64a6 [--summary TEMP/report.json] [--snapshot LOCAL_COPY] [--scan-only]\nHost-only. Missing, skipped and NOT_RUN cases fail release readiness. Maker/runtime evidence remains separate."); return { ok: false, status: "NOT_RUN" }; }
@@ -219,6 +252,8 @@ function main(args, dependencies = {}) {
   const sourceAtStart = sourceFingerprint(root);
   const definitions = readJson(root, FIXTURES + "/scenarios.json");
   const scenarios = new Map(), issues = [];
+  const generatedChecks = checkGeneratedArtifacts(root, dependencies.spawn || spawnSync);
+  for (const check of generatedChecks) if (check.status !== "PASS") issues.push({ code: "GENERATED_ARTIFACT_STALE_OR_FAILED", file: check.file });
   for (const entry of definitions.cases || []) {
     if (!entry.id || scenarios.has(entry.id)) issues.push({ code: "CASE_ID_DUPLICATE_OR_EMPTY", id: entry.id });
     scenarios.set(entry.id, entry);
@@ -262,6 +297,7 @@ function main(args, dependencies = {}) {
     }
     results.push({ id: entry.id, requirement: entry.requirement, ...result });
   }
+  applySupplementalCases(definitions.cases, results, issues);
   const byId = new Map(results.map(row => [row.id, row]));
   for (const row of compatibility.reviews) for (const id of row.caseIds || []) if (byId.get(id)?.status !== "PASS") issues.push({ code: "COMPATIBILITY_REVIEW_NOT_VERIFIED", id });
   const requiredFailures = results.filter(row => row.status !== "PASS");
@@ -274,14 +310,14 @@ function main(args, dependencies = {}) {
     coverage: { handlers: handlers.discovered, registeredHandlers: handlers.registered, classificationRows: classification.registered,
       scenarios: results.length, uniqueExecutedTests: executed.size, pass: results.filter(row => row.status === "PASS").length,
       fail: results.filter(row => row.status === "FAIL").length, notRun: results.filter(row => row.status === "NOT_RUN").length },
-    issues, results, missingOrFailingCases: requiredFailures.map(row => ({ id: row.id, status: row.status, reason: row.reason || "ASSERTION_FAILED" })) };
+    generatedChecks, issues, results, missingOrFailingCases: requiredFailures.map(row => ({ id: row.id, status: row.status, reason: row.reason || "ASSERTION_FAILED" })) };
   summary.status = summary.ok ? "HOST_PASS_MAKER_NOT_RUN" : "FAIL";
   const target = path.resolve(options.summary || path.join(os.tmpdir(), "de-live-resilience-" + Date.now() + ".json"));
   fs.mkdirSync(path.dirname(target), { recursive: true }); fs.writeFileSync(target, JSON.stringify(summary, null, 2) + "\n");
   console.log(JSON.stringify({ status: summary.status, ok: summary.ok, coverage: summary.coverage, issueCount: issues.length, summary: target }, null, 2));
   return summary;
 }
-module.exports = { parseArgs, parseCsv, catalogRisks, scanEntries, checkCoverage, checkRows, diffRisks, main, sha, STAGES };
+module.exports = { parseArgs, parseCsv, catalogRisks, scanEntries, checkCoverage, checkRows, diffRisks, applySupplementalCases, checkGeneratedArtifacts, main, sha, STAGES };
 if (require.main === module) {
   try { if (!main(process.argv.slice(2)).ok) process.exitCode = 1; }
   catch (error) { console.error("LIVE_RESILIENCE_GATE_ERROR " + error.message); process.exitCode = 1; }

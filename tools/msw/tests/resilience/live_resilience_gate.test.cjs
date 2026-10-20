@@ -33,10 +33,33 @@ test("all 77 row identities and executable bindings are mandatory", () => {
   assert(result.issues.some(row => row.code === "CLASSIFICATION_CASE_NOT_IMPLEMENTED"));
   assert.equal(result.issues.filter(row => row.code === "CLASSIFICATION_ROW_MISSING").length, 76);
 });
+
+test("a broad scenario cannot pass when its supplemental actual cases fail or are not run", () => {
+  for (const state of ['FAIL', 'NOT_RUN']) {
+    const rows = [{id:'C_CATALOG',status:'PASS'},{id:'CATALOG_COLD',status:state}];
+    gate.applySupplementalCases([{id:'C_CATALOG',supplementalCasePrefixes:['CATALOG_']}],rows,[]);
+    assert.equal(rows[0].status,state);
+    assert.deepEqual(rows[0].supplementalFailures,['CATALOG_COLD']);
+  }
+  const rows=[{id:'C_CATALOG',status:'PASS'}],issues=[];
+  gate.applySupplementalCases([{id:'C_CATALOG',supplementalCasePrefixes:['CATALOG_']}],rows,issues);
+  assert.equal(rows[0].status,'FAIL');
+  assert.equal(issues[0].code,'SUPPLEMENTAL_CASE_GROUP_MISSING');
+});
 test("live base is explicit and scan-only is never an executing mode", () => {
   assert.throws(() => gate.parseArgs([]), /live-base/);
   assert.throws(() => gate.parseArgs(['--live-base', 'a23a64a6', '--live-base', 'HEAD']), /Duplicate/);
   assert.deepEqual(gate.parseArgs(['--live-base', 'a23a64a6', '--scan-only']), { base: 'a23a64a6', execute: false });
+});
+test("generated source locations and native snapshot drift fail the source gate", () => {
+  const calls=[];
+  const result=gate.checkGeneratedArtifacts('synthetic-root',(command,args,options)=>{
+    calls.push({command,args,options});
+    return {status:args[0].includes('source_map')?1:0,stdout:'',stderr:'stale'};
+  });
+  assert.deepEqual(result.map(row=>row.status),['FAIL','PASS']);
+  assert(calls.every(row=>row.args.at(-1)==='--check'&&row.options.cwd==='synthetic-root'));
+  assert(calls.every(row=>!row.args.includes('--publish')));
 });
 test("RPC, direct timer, native callback and UoW sites are found and stale evidence fails", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "de-handler-gate-"));

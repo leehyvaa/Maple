@@ -21,6 +21,7 @@ class MarketPeriodicRegression(unittest.TestCase):
         base.setUp()
         self.h, self.lua = base.h, base.lua
         self.h.load_class('TransferMarketPeriodicLogic')
+        self.h.load_class('ServerApplicationCompositionLogic', {'InstallMarketSnapshotPorts'})
         self.h.load_class('NotificationBadgeProjectionLogic')
         self.h.load_class('NotificationBadgeLogic', {'ApplyMarketCount'})
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/MarketRuleData.csv').open(encoding='utf-8-sig', newline='') as stream:
@@ -57,6 +58,7 @@ class MarketPeriodicRegression(unittest.TestCase):
             _UserService.UserEntities.Values={winner,loser}
             projection.PublishUpdate=function(_,source,json,revision,user)
                 assert(source=='MARKET');table.insert(pushes,{user=user,count=tonumber(json),revision=revision})end
+            _ServerApplicationCompositionLogic:InstallMarketSnapshotPorts()
             periodic:OnBeginPlay()
             function seedAuction()
                 seedRelease('listing:periodic','seller','BIDDING')

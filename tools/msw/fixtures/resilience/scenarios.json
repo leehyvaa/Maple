@@ -210,8 +210,15 @@
     {
       "id": "C_CATALOG_FALLBACK",
       "requirement": "Cold/warm validated fallback, alias history and invalid new dictionary",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED"
+      "test": {
+        "file": "tools/msw/tests/storage/catalog_set_resilience_regression.py",
+        "method": "CatalogSetResilienceRegression.test_cold_faults_restore_whole_release_instead_of_mixing_valid_fresh_policy"
+      },
+      "supplementalCasePrefixes": [
+        "CATALOG_SET_",
+        "POLICY_SNAPSHOT_",
+        "RELEASED_ALIAS_"
+      ]
     },
     {
       "id": "C_SHARED_MAIL_INBOX",
@@ -459,13 +466,18 @@
     {
       "id": "LOAD_ROW_22",
       "requirement": "Classification row 22: 출시 `(codecId,fingerprint)` 사전 불변 및 이전 reader 보유. 새 alias는 새 codec ID/reader-first. typed alias 검사와 저장 fixture 호환 검사를 배포 gate에 포함. 검증된 fallback snapshot은 부가 방어.",
-      "test": null,
-      "pendingReason": "PRODUCT_OR_EXECUTABLE_CASE_NOT_YET_IMPLEMENTED",
+      "test": {
+        "file": "tools/msw/tests/storage/released_alias_resilience_regression.py",
+        "method": "ReleasedAliasResilienceRegression.test_added_alias_keeps_all_seven_released_readers_and_writers"
+      },
       "coverage": {
         "loadFailureRows": [
           22
         ]
-      }
+      },
+      "supplementalCasePrefixes": [
+        "RELEASED_ALIAS_"
+      ]
     },
     {
       "id": "LOAD_ROW_23",
@@ -1134,6 +1146,1353 @@
       "test": {
         "file": "tools/msw/tests/resilience/recovery_step_regression.py",
         "method": "RecoveryStepRegression.test_replay_failure_or_lost_ack_stays_unknown_without_second_attempt"
+      }
+    },
+    {
+      "id": "REQUEST_EXCEPTION_BEFORE_WRITE_EXCEPTION_RESTORES_REQUEST_MEMORY_AND_PRIOR_DIRTY_PROGRESS",
+      "requirement": "Host authored-path scope: before write exception restores request memory and prior dirty progress",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_before_write_exception_restores_request_memory_and_prior_dirty_progress"
+      }
+    },
+    {
+      "id": "REQUEST_EXCEPTION_AFTER_COMMIT_RESPONSE_EXCEPTION_KEEPS_CONFIRMED_REWARD_AND_RECEIPT",
+      "requirement": "Host authored-path scope: after commit response exception keeps confirmed reward and receipt",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_after_commit_response_exception_keeps_confirmed_reward_and_receipt"
+      }
+    },
+    {
+      "id": "REQUEST_EXCEPTION_NATIVE_EXCEPTION_AFTER_COMMIT_RECONCILES_WITHOUT_SECOND_SUBMISSION",
+      "requirement": "Host authored-path scope: native exception after commit reconciles without second submission",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_native_exception_after_commit_reconciles_without_second_submission"
+      }
+    },
+    {
+      "id": "REQUEST_EXCEPTION_EXCEPTION_AFTER_COMPLETE_ACK_USES_CONFIRMATION_WITHOUT_EXTRA_IO",
+      "requirement": "Host authored-path scope: exception after complete ack uses confirmation without extra io",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_exception_after_complete_ack_uses_confirmation_without_extra_io"
+      }
+    },
+    {
+      "id": "REQUEST_EXCEPTION_RESTORE_EXCEPTION_RELEASES_BUSY_GUARD_AND_SCOPES_BARRIER_WITHOUT_KICK",
+      "requirement": "Host authored-path scope: restore exception releases busy guard and scopes barrier without kick",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_restore_exception_releases_busy_guard_and_scopes_barrier_without_kick"
+      }
+    },
+    {
+      "id": "REQUEST_EXCEPTION_SECOND_INCIDENT_CAPTURES_CURRENT_REQUEST_INSTEAD_OF_OLD_SNAPSHOT",
+      "requirement": "Host authored-path scope: second incident captures current request instead of old snapshot",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_second_incident_captures_current_request_instead_of_old_snapshot"
+      }
+    },
+    {
+      "id": "REQUEST_EXCEPTION_REPEATED_EXCEPTION_SUPPRESSES_ONLY_THAT_OPERATION_WITHOUT_RETRYING_IT",
+      "requirement": "Host authored-path scope: repeated exception suppresses only that operation without retrying it",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_repeated_exception_suppresses_only_that_operation_without_retrying_it"
+      }
+    },
+    {
+      "id": "REQUEST_EXCEPTION_RECHECK_ROLLFORWARD_AND_LIVE_RELOAD_SWITCHES_PRESERVE_PENDING_DATA",
+      "requirement": "Host authored-path scope: recheck rollforward and live reload switches preserve pending data",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_recheck_rollforward_and_live_reload_switches_preserve_pending_data"
+      }
+    },
+    {
+      "id": "REQUEST_EXCEPTION_TWO_INDEPENDENT_PENDING_WRITES_KEEP_SEPARATE_FROZEN_PAYLOADS",
+      "requirement": "Host authored-path scope: two independent pending writes keep separate frozen payloads",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_two_independent_pending_writes_keep_separate_frozen_payloads"
+      }
+    },
+    {
+      "id": "REQUEST_EXCEPTION_EMPTY_STORED_OPERATOR_RECEIPT_IS_NEVER_TREATED_AS_ABSENT",
+      "requirement": "Host authored-path scope: empty stored operator receipt is never treated as absent",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_empty_stored_operator_receipt_is_never_treated_as_absent"
+      }
+    },
+    {
+      "id": "REQUEST_EXCEPTION_ISOLATED_BALANCE_IS_UNKNOWN_AND_CANNOT_CREATE_A_ZERO_DELTA_JOURNAL",
+      "requirement": "Host authored-path scope: isolated balance is unknown and cannot create a zero delta journal",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_isolated_balance_is_unknown_and_cannot_create_a_zero_delta_journal"
+      }
+    },
+    {
+      "id": "REQUEST_EXCEPTION_SHARED_MARKET_WORK_WAITS_FOR_ACCOUNT_CONFIRMATION_AND_RECOVERS_AUTOMATICALLY",
+      "requirement": "Host authored-path scope: shared market work waits for account confirmation and recovers automatically",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_shared_market_work_waits_for_account_confirmation_and_recovers_automatically"
+      }
+    },
+    {
+      "id": "REQUEST_EXCEPTION_SHARED_CONTINUATION_CANNOT_START_FROM_AN_UNPROVEN_DESCRIPTOR",
+      "requirement": "Host authored-path scope: shared continuation cannot start from an unproven descriptor",
+      "test": {
+        "file": "tools/msw/tests/resilience/request_exception_recovery_regression.py",
+        "method": "RequestExceptionRecoveryRegression.test_shared_continuation_cannot_start_from_an_unproven_descriptor"
+      }
+    },
+    {
+      "id": "REPORT_PRODUCER_RECORD_IS_NONBLOCKING_AND_STRIPS_RAW_PAYLOAD",
+      "requirement": "Host authored-path scope: record is nonblocking and strips raw payload",
+      "test": {
+        "file": "tools/msw/tests/resilience/resilience_reporting_regression.py",
+        "method": "ResilienceProducerTests.test_record_is_nonblocking_and_strips_raw_payload"
+      }
+    },
+    {
+      "id": "REPORT_PRODUCER_COLD_CONFIG_AND_QUEUE_OVERFLOW_NEVER_READ_OR_WRITE_DB",
+      "requirement": "Host authored-path scope: cold config and queue overflow never read or write db",
+      "test": {
+        "file": "tools/msw/tests/resilience/resilience_reporting_regression.py",
+        "method": "ResilienceProducerTests.test_cold_config_and_queue_overflow_never_read_or_write_db"
+      }
+    },
+    {
+      "id": "REPORT_PRODUCER_FROZEN_RETRY_IS_BOUNDED_AND_NEVER_USES_ARCHIVE_FALLBACK",
+      "requirement": "Host authored-path scope: frozen retry is bounded and never uses archive fallback",
+      "test": {
+        "file": "tools/msw/tests/resilience/resilience_reporting_regression.py",
+        "method": "ResilienceProducerTests.test_frozen_retry_is_bounded_and_never_uses_archive_fallback"
+      }
+    },
+    {
+      "id": "REPORT_PRODUCER_WINDOWS_ARE_DELTA_AND_DUPLICATES_KEEP_IDENTITY",
+      "requirement": "Host authored-path scope: windows are delta and duplicates keep identity",
+      "test": {
+        "file": "tools/msw/tests/resilience/resilience_reporting_regression.py",
+        "method": "ResilienceProducerTests.test_windows_are_delta_and_duplicates_keep_identity"
+      }
+    },
+    {
+      "id": "REPORT_PRODUCER_KILL_SWITCH_DROPS_UNSENT_EVENT_WITHOUT_DB_ACCESS",
+      "requirement": "Host authored-path scope: kill switch drops unsent event without db access",
+      "test": {
+        "file": "tools/msw/tests/resilience/resilience_reporting_regression.py",
+        "method": "ResilienceProducerTests.test_kill_switch_drops_unsent_event_without_db_access"
+      }
+    },
+    {
+      "id": "REPORT_PRODUCER_SHARED_HTTP_BUDGET_AND_LANE_RESERVATION",
+      "requirement": "Host authored-path scope: shared http budget and lane reservation",
+      "test": {
+        "file": "tools/msw/tests/resilience/resilience_reporting_regression.py",
+        "method": "ResilienceProducerTests.test_shared_http_budget_and_lane_reservation"
+      }
+    },
+    {
+      "id": "REPORT_PRODUCER_ON_END_INVALIDATES_PENDING_CALLBACK",
+      "requirement": "Host authored-path scope: on end invalidates pending callback",
+      "test": {
+        "file": "tools/msw/tests/resilience/resilience_reporting_regression.py",
+        "method": "ResilienceProducerTests.test_on_end_invalidates_pending_callback"
+      }
+    },
+    {
+      "id": "REPORT_PRODUCER_ACTUAL_MARKET_PROJECTION_REACHES_COLLECTOR_WITHOUT_SKIP_COUNTS",
+      "requirement": "Host authored-path scope: actual market projection reaches collector without skip counts",
+      "test": {
+        "file": "tools/msw/tests/resilience/resilience_reporting_regression.py",
+        "method": "ResilienceProducerTests.test_actual_market_projection_reaches_collector_without_skip_counts"
+      }
+    },
+    {
+      "id": "REPORT_PRODUCER_STORAGE_SNAPSHOT_IS_DELTA_AND_FLAG_EVIDENCE_STAYS_LOCAL_FACT",
+      "requirement": "Host authored-path scope: storage snapshot is delta and flag evidence stays local fact",
+      "test": {
+        "file": "tools/msw/tests/resilience/resilience_reporting_regression.py",
+        "method": "ResilienceProducerTests.test_storage_snapshot_is_delta_and_flag_evidence_stays_local_fact"
+      }
+    },
+    {
+      "id": "REPORT_PRODUCER_INFLIGHT_SIGNED_DELTA_IS_A_PERSISTENT_CURRENT_GAUGE",
+      "requirement": "Host authored-path scope: inflight signed delta is a persistent current gauge",
+      "test": {
+        "file": "tools/msw/tests/resilience/resilience_reporting_regression.py",
+        "method": "ResilienceProducerTests.test_inflight_signed_delta_is_a_persistent_current_gauge"
+      }
+    },
+    {
+      "id": "REPORT_COLLECTOR_EVENT_IDENTITY_DEDUP_AND_BUILD_INDEPENDENT_ROOT",
+      "requirement": "Host authored-path scope: event identity dedup and build independent root",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_resilience_reporting.py",
+        "method": "ResilienceCollectorTests.test_event_identity_dedup_and_build_independent_root"
+      }
+    },
+    {
+      "id": "REPORT_COLLECTOR_CONFLICTING_EVENT_ID_ROLLS_BACK_WHOLE_DOCUMENT",
+      "requirement": "Host authored-path scope: conflicting event id rolls back whole document",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_resilience_reporting.py",
+        "method": "ResilienceCollectorTests.test_conflicting_event_id_rolls_back_whole_document"
+      }
+    },
+    {
+      "id": "REPORT_COLLECTOR_PRIVACY_ALLOWLIST_REJECTS_PAYLOAD_BEFORE_PERSISTENCE",
+      "requirement": "Host authored-path scope: privacy allowlist rejects payload before persistence",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_resilience_reporting.py",
+        "method": "ResilienceCollectorTests.test_privacy_allowlist_rejects_payload_before_persistence"
+      }
+    },
+    {
+      "id": "REPORT_COLLECTOR_PRE_FAILURE_IS_PRESERVED_AND_DISTINCT_FROM_TRANSITION",
+      "requirement": "Host authored-path scope: pre failure is preserved and distinct from transition",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_resilience_reporting.py",
+        "method": "ResilienceCollectorTests.test_pre_failure_is_preserved_and_distinct_from_transition"
+      }
+    },
+    {
+      "id": "REPORT_COLLECTOR_MINIMUM_SAMPLE_AND_ONE_PERCENT_BOUNDARY",
+      "requirement": "Host authored-path scope: minimum sample and one percent boundary",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_resilience_reporting.py",
+        "method": "ResilienceCollectorTests.test_minimum_sample_and_one_percent_boundary"
+      }
+    },
+    {
+      "id": "REPORT_COLLECTOR_WATCH_MODE_USES_30_AND_FINISHES_AFTER_TWO_HOURS",
+      "requirement": "Host authored-path scope: watch mode uses 30 and finishes after two hours",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_resilience_reporting.py",
+        "method": "ResilienceCollectorTests.test_watch_mode_uses_30_and_finishes_after_two_hours"
+      }
+    },
+    {
+      "id": "REPORT_COLLECTOR_DUPLICATE_COUNTER_WINDOW_IS_NOT_COUNTED_TWICE",
+      "requirement": "Host authored-path scope: duplicate counter window is not counted twice",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_resilience_reporting.py",
+        "method": "ResilienceCollectorTests.test_duplicate_counter_window_is_not_counted_twice"
+      }
+    },
+    {
+      "id": "REPORT_COLLECTOR_TERMINAL_IS_IMMEDIATE_WITHOUT_SAMPLES",
+      "requirement": "Host authored-path scope: terminal is immediate without samples",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_resilience_reporting.py",
+        "method": "ResilienceCollectorTests.test_terminal_is_immediate_without_samples"
+      }
+    },
+    {
+      "id": "REPORT_COLLECTOR_PATCH_WITHOUT_TRAFFIC_CANNOT_VERIFY_AND_RECURRENCE_REGRESSES",
+      "requirement": "Host authored-path scope: patch without traffic cannot verify and recurrence regresses",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_resilience_reporting.py",
+        "method": "ResilienceCollectorTests.test_patch_without_traffic_cannot_verify_and_recurrence_regresses"
+      }
+    },
+    {
+      "id": "REPORT_COLLECTOR_HEARTBEAT_GAP_IS_OBSERVATION_LOSS_NOT_SERVER_DEATH",
+      "requirement": "Host authored-path scope: heartbeat gap is observation loss not server death",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_resilience_reporting.py",
+        "method": "ResilienceCollectorTests.test_heartbeat_gap_is_observation_loss_not_server_death"
+      }
+    },
+    {
+      "id": "REPORT_COLLECTOR_MAKER_FILTER_KEEPS_ARCHIVE_WITHOUT_SENDING_OR_DELETING",
+      "requirement": "Host authored-path scope: maker filter keeps archive without sending or deleting",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_resilience_reporting.py",
+        "method": "ResilienceCollectorTests.test_maker_filter_keeps_archive_without_sending_or_deleting"
+      }
+    },
+    {
+      "id": "REPORT_COLLECTOR_INVALID_CONFIG_RELOAD_PRESERVES_LAST_GOOD",
+      "requirement": "Host authored-path scope: invalid config reload preserves last good",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_resilience_reporting.py",
+        "method": "ResilienceCollectorTests.test_invalid_config_reload_preserves_last_good"
+      }
+    },
+    {
+      "id": "REPORT_COLLECTOR_MARKET_THREE_TRANSIENTS_RESET_AND_NEUTRAL_SKIPS",
+      "requirement": "Host authored-path scope: market three transients reset and neutral skips",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_resilience_reporting.py",
+        "method": "ResilienceCollectorTests.test_market_three_transients_reset_and_neutral_skips"
+      }
+    },
+    {
+      "id": "REPORT_COLLECTOR_MARKET_IMMEDIATE_COALESCES_INSTANCES_BUILDS_AND_EDITS_ONE_MESSAGE",
+      "requirement": "Host authored-path scope: market immediate coalesces instances builds and edits one message",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_resilience_reporting.py",
+        "method": "ResilienceCollectorTests.test_market_immediate_coalesces_instances_builds_and_edits_one_message"
+      }
+    },
+    {
+      "id": "REPORT_COLLECTOR_MARKET_REPEATED_ACK_NEVER_ADVANCES_STREAK",
+      "requirement": "Host authored-path scope: market repeated ack never advances streak",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_resilience_reporting.py",
+        "method": "ResilienceCollectorTests.test_market_repeated_ack_never_advances_streak"
+      }
+    },
+    {
+      "id": "REPORT_COLLECTOR_MARKET_LATE_SUCCESS_DOES_NOT_RESET_NEWER_FAILURE",
+      "requirement": "Host authored-path scope: market late success does not reset newer failure",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_resilience_reporting.py",
+        "method": "ResilienceCollectorTests.test_market_late_success_does_not_reset_newer_failure"
+      }
+    },
+    {
+      "id": "REPORT_COLLECTOR_MARKET_COALESCING_IS_THIRTY_MINUTES_FROM_FIRST_ALERT",
+      "requirement": "Host authored-path scope: market coalescing is thirty minutes from first alert",
+      "test": {
+        "file": "tools/msw/liveops/tests/test_resilience_reporting.py",
+        "method": "ResilienceCollectorTests.test_market_coalescing_is_thirty_minutes_from_first_alert"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_MAINTENANCE_SILENT_READ_HAS_FINITE_QUERIES_AND_RETAINS_SNAPSHOT",
+      "requirement": "Host authored-path scope: maintenance silent read has finite queries and retains snapshot",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_maintenance_silent_read_has_finite_queries_and_retains_snapshot"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_MAINTENANCE_TIMEOUT_RELEASES_ONLY_OWN_MUTATION_AND_LATE_NEVER_APPLIES_PAYLOAD",
+      "requirement": "Host authored-path scope: maintenance timeout releases only own mutation and late never applies payload",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_maintenance_timeout_releases_only_own_mutation_and_late_never_applies_payload"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_ALLIANCE_SILENT_MUTATION_RELEASES_VIEW_AND_ONLY_READS_SAME_ALLIANCE",
+      "requirement": "Host authored-path scope: alliance silent mutation releases view and only reads same alliance",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_alliance_silent_mutation_releases_view_and_only_reads_same_alliance"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_MAINTENANCE_ACCOUNT_PROOF_USES_RESERVED_READ_WITHOUT_SYNTHETIC_SUCCESS",
+      "requirement": "Host authored-path scope: maintenance account proof uses reserved read without synthetic success",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_maintenance_account_proof_uses_reserved_read_without_synthetic_success"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_LEVEL_ACK_SILENCE_USES_BOUNDED_READS_AND_NEVER_REPEATS_ACK",
+      "requirement": "Host authored-path scope: level ack silence uses bounded reads and never repeats ack",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_level_ack_silence_uses_bounded_reads_and_never_repeats_ack"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_LEVEL_ACK_CONFIRMATION_ONLY_ADVANCES_NEWER_EXPLICIT_NOTICE",
+      "requirement": "Host authored-path scope: level ack confirmation only advances newer explicit notice",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_level_ack_confirmation_only_advances_newer_explicit_notice"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_BOOTSTRAP_LOST_REPLY_HAS_TWO_SAME_ID_READS_AND_ABSOLUTE_DEADLINE",
+      "requirement": "Host authored-path scope: bootstrap lost reply has two same id reads and absolute deadline",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_bootstrap_lost_reply_has_two_same_id_reads_and_absolute_deadline"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_BOOTSTRAP_READY_PUSH_COMPLETES_PROMPTLY_AND_SUCCESS_REMOVES_FALLBACK",
+      "requirement": "Host authored-path scope: bootstrap ready push completes promptly and success removes fallback",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_bootstrap_ready_push_completes_promptly_and_success_removes_fallback"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_BOOTSTRAP_PUSH_BEFORE_NOT_READY_AND_OVERLAPPING_READ_KEEP_IDENTITY",
+      "requirement": "Host authored-path scope: bootstrap push before not ready and overlapping read keep identity",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_bootstrap_push_before_not_ready_and_overlapping_read_keep_identity"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_SESSION_TWO_SECOND_FEEDBACK_TEN_SECOND_EXPIRY_WITHOUT_REPLAY",
+      "requirement": "Host authored-path scope: session two second feedback ten second expiry without replay",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_session_two_second_feedback_ten_second_expiry_without_replay"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_FAST_RESPONSE_REMAINS_IN_MATURED_DENOMINATOR_WITHOUT_TIMEOUT",
+      "requirement": "Host authored-path scope: fast response remains in matured denominator without timeout",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_fast_response_remains_in_matured_denominator_without_timeout"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_LATE_RESPONSE_ONLY_MARKS_ORIGINAL_LIVE_VISIT",
+      "requirement": "Host authored-path scope: late response only marks original live visit",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_late_response_only_marks_original_live_visit"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_SWITCH_OFF_KEEPS_ALL_FINITE_CLEANUP_AND_DISABLES_NEW_READS",
+      "requirement": "Host authored-path scope: switch off keeps all finite cleanup and disables new reads",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_switch_off_keeps_all_finite_cleanup_and_disables_new_reads"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_CALLBACK_EXCEPTION_DOES_NOT_BLOCK_OTHER_OWNERS",
+      "requirement": "Host authored-path scope: callback exception does not block other owners",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_callback_exception_does_not_block_other_owners"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_OVERLAY_RELEASES_ONLY_VISUAL_CLAIM_AND_KEEPS_OTHER_OWNER",
+      "requirement": "Host authored-path scope: overlay releases only visual claim and keeps other owner",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_overlay_releases_only_visual_claim_and_keeps_other_owner"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_SERVER_TELEMETRY_AUTH_BOUNDS_DEDUP_AND_NEVER_MUTATES_ACCOUNT",
+      "requirement": "Host authored-path scope: server telemetry auth bounds dedup and never mutates account",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_server_telemetry_auth_bounds_dedup_and_never_mutates_account"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_OVERLAY_COPY_EXCEPTION_CANNOT_KEEP_EXPIRED_INPUT_BLOCKER",
+      "requirement": "Host authored-path scope: overlay copy exception cannot keep expired input blocker",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_overlay_copy_exception_cannot_keep_expired_input_blocker"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_DEFERRED_READ_IS_COALESCED_BOUNDED_AND_CLOSED_VISIT_DOES_NOT_RUN",
+      "requirement": "Host authored-path scope: deferred read is coalesced bounded and closed visit does not run",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_deferred_read_is_coalesced_bounded_and_closed_visit_does_not_run"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_EVENT_BOARD_MISSING_REPLY_FINISHES_WITH_FINITE_BACKGROUND_READS",
+      "requirement": "Host authored-path scope: event board missing reply finishes with finite background reads",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_event_board_missing_reply_finishes_with_finite_background_reads"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_SHOP_UNKNOWN_ORDER_NEVER_REPLAYS_AND_MATCHING_ACCOUNT_PROOF_REFRESHES",
+      "requirement": "Host authored-path scope: shop unknown order never replays and matching account proof refreshes",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_shop_unknown_order_never_replays_and_matching_account_proof_refreshes"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_SHOP_CONFIRMATION_WHILE_CLOSED_DOES_NOT_REOPEN_OR_ISSUE_READ",
+      "requirement": "Host authored-path scope: shop confirmation while closed does not reopen or issue read",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_shop_confirmation_while_closed_does_not_reopen_or_issue_read"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_LOADING_WARMUP_EXCEPTION_AND_CANCEL_EXCEPTION_RELEASE_INPUT",
+      "requirement": "Host authored-path scope: loading warmup exception and cancel exception release input",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_loading_warmup_exception_and_cancel_exception_release_input"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_LOADING_TWO_SECOND_COVER_RELEASE_DOES_NOT_CONFIRM_ACCOUNT",
+      "requirement": "Host authored-path scope: loading two second cover release does not confirm account",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_loading_two_second_cover_release_does_not_confirm_account"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_READY_LOADING_ANIMATION_IS_NOT_COUNTED_AS_SERVER_WAIT",
+      "requirement": "Host authored-path scope: ready loading animation is not counted as server wait",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_ready_loading_animation_is_not_counted_as_server_wait"
+      }
+    },
+    {
+      "id": "MARKET_PERIODIC_ONE_RANDOMIZED_WORKER_DISABLED_EMPTY_AND_TEARDOWN_HAVE_NO_MARKET_IO",
+      "requirement": "Host authored-path scope: one randomized worker disabled empty and teardown have no market io",
+      "test": {
+        "file": "tools/msw/tests/economy/market_periodic_regression.py",
+        "method": "MarketPeriodicRegression.test_one_randomized_worker_disabled_empty_and_teardown_have_no_market_io"
+      }
+    },
+    {
+      "id": "MARKET_PERIODIC_UNOPENED_MARKET_SETTLES_AND_PUSHES_WINNER_AND_REFUND_WITHOUT_EXTRA_READ",
+      "requirement": "Host authored-path scope: unopened market settles and pushes winner and refund without extra read",
+      "test": {
+        "file": "tools/msw/tests/economy/market_periodic_regression.py",
+        "method": "MarketPeriodicRegression.test_unopened_market_settles_and_pushes_winner_and_refund_without_extra_read"
+      }
+    },
+    {
+      "id": "MARKET_PERIODIC_TWO_INTERLEAVED_SERVERS_CAS_CONFLICT_SKIPS_AND_ENTITLEMENTS_REMAIN_ONCE",
+      "requirement": "Host authored-path scope: two interleaved servers cas conflict skips and entitlements remain once",
+      "test": {
+        "file": "tools/msw/tests/economy/market_periodic_regression.py",
+        "method": "MarketPeriodicRegression.test_two_interleaved_servers_cas_conflict_skips_and_entitlements_remain_once"
+      }
+    },
+    {
+      "id": "MARKET_PERIODIC_TRANSIENT_FAILURE_RECOVERS_NEXT_CYCLE_AND_SCRIPT_ERROR_RELEASES_WORKER",
+      "requirement": "Host authored-path scope: transient failure recovers next cycle and script error releases worker",
+      "test": {
+        "file": "tools/msw/tests/economy/market_periodic_regression.py",
+        "method": "MarketPeriodicRegression.test_transient_failure_recovers_next_cycle_and_script_error_releases_worker"
+      }
+    },
+    {
+      "id": "MARKET_PERIODIC_CACHED_BADGES_TRACK_LOCAL_RECEIPTS_AND_IGNORE_STALE_SNAPSHOT_WITHOUT_DB",
+      "requirement": "Host authored-path scope: cached badges track local receipts and ignore stale snapshot without db",
+      "test": {
+        "file": "tools/msw/tests/economy/market_periodic_regression.py",
+        "method": "MarketPeriodicRegression.test_cached_badges_track_local_receipts_and_ignore_stale_snapshot_without_db"
+      }
+    },
+    {
+      "id": "MARKET_PERIODIC_FRESH_QUERIES_STAY_AUTHORITATIVE_AND_SUCCESSFUL_CAS_UPDATES_CACHE_IMMEDIATELY",
+      "requirement": "Host authored-path scope: fresh queries stay authoritative and successful cas updates cache immediately",
+      "test": {
+        "file": "tools/msw/tests/economy/market_periodic_regression.py",
+        "method": "MarketPeriodicRegression.test_fresh_queries_stay_authoritative_and_successful_cas_updates_cache_immediately"
+      }
+    },
+    {
+      "id": "MARKET_PERIODIC_FAILURE_NORMALIZATION_PRESERVES_RAW_CODE_AND_ONLY_NATIVE_TRANSIENTS_WAIT",
+      "requirement": "Host authored-path scope: failure normalization preserves raw code and only native transients wait",
+      "test": {
+        "file": "tools/msw/tests/economy/market_periodic_regression.py",
+        "method": "MarketPeriodicRegression.test_failure_normalization_preserves_raw_code_and_only_native_transients_wait"
+      }
+    },
+    {
+      "id": "MARKET_PERIODIC_LOST_CAS_ACK_KEEPS_SNAPSHOT_UNTIL_FRESH_CONFIRMATION_AND_NEVER_REAWARDS",
+      "requirement": "Host authored-path scope: lost cas ack keeps snapshot until fresh confirmation and never reawards",
+      "test": {
+        "file": "tools/msw/tests/economy/market_periodic_regression.py",
+        "method": "MarketPeriodicRegression.test_lost_cas_ack_keeps_snapshot_until_fresh_confirmation_and_never_reawards"
+      }
+    },
+    {
+      "id": "MARKET_PERIODIC_DAILY_AND_RELEASE_PUBLICATION_SHARE_ONE_OWNERLESS_REFRESH",
+      "requirement": "Host authored-path scope: daily and release publication share one ownerless refresh",
+      "test": {
+        "file": "tools/msw/tests/economy/market_periodic_regression.py",
+        "method": "MarketPeriodicRegression.test_daily_and_release_publication_share_one_ownerless_refresh"
+      }
+    },
+    {
+      "id": "MARKET_PERIODIC_RELEASE_PROOF_READ_FAILURE_IS_REPORTED_EVEN_IF_INDEPENDENT_REFRESH_SUCCEEDS",
+      "requirement": "Host authored-path scope: release proof read failure is reported even if independent refresh succeeds",
+      "test": {
+        "file": "tools/msw/tests/economy/market_periodic_regression.py",
+        "method": "MarketPeriodicRegression.test_release_proof_read_failure_is_reported_even_if_independent_refresh_succeeds"
+      }
+    },
+    {
+      "id": "MARKET_PERIODIC_OLD_REFRESH_WRITER_MIXED_WITH_PERIODIC_PRODUCES_SAME_SINGLE_RIGHT",
+      "requirement": "Host authored-path scope: old refresh writer mixed with periodic produces same single right",
+      "test": {
+        "file": "tools/msw/tests/economy/market_periodic_regression.py",
+        "method": "MarketPeriodicRegression.test_old_refresh_writer_mixed_with_periodic_produces_same_single_right"
+      }
+    },
+    {
+      "id": "RELEASED_ALIAS_ADDED_ALIAS_KEEPS_ALL_SEVEN_RELEASED_READERS_AND_WRITERS",
+      "requirement": "Host authored-path scope: added alias keeps all seven released readers and writers",
+      "test": {
+        "file": "tools/msw/tests/storage/released_alias_resilience_regression.py",
+        "method": "ReleasedAliasResilienceRegression.test_added_alias_keeps_all_seven_released_readers_and_writers"
+      },
+      "coverage": {
+        "loadFailureRows": [
+          22
+        ]
+      }
+    },
+    {
+      "id": "RELEASED_ALIAS_DELETED_REORDERED_DISABLED_AND_MALFORMED_ALIASES_PRESERVE_EXISTING_PAYLOADS",
+      "requirement": "Host authored-path scope: deleted reordered disabled and malformed aliases preserve existing payloads",
+      "test": {
+        "file": "tools/msw/tests/storage/released_alias_resilience_regression.py",
+        "method": "ReleasedAliasResilienceRegression.test_deleted_reordered_disabled_and_malformed_aliases_preserve_existing_payloads"
+      },
+      "coverage": {
+        "loadFailureRows": [
+          22
+        ]
+      }
+    },
+    {
+      "id": "RELEASED_ALIAS_COLD_MISSING_CSV_AND_FLAG_OFF_KEEP_MANDATORY_RELEASED_DECODER",
+      "requirement": "Host authored-path scope: cold missing csv and flag off keep mandatory released decoder",
+      "test": {
+        "file": "tools/msw/tests/storage/released_alias_resilience_regression.py",
+        "method": "ReleasedAliasResilienceRegression.test_cold_missing_csv_and_flag_off_keep_mandatory_released_decoder"
+      },
+      "coverage": {
+        "loadFailureRows": [
+          22
+        ]
+      }
+    },
+    {
+      "id": "RELEASED_ALIAS_EFFECTIVE_MANIFEST_VALIDATES_PINNED_PROTOCOL_EVEN_IF_EDITING_CANDIDATE_IS_WRONG",
+      "requirement": "Host authored-path scope: effective manifest validates pinned protocol even if editing candidate is wrong",
+      "test": {
+        "file": "tools/msw/tests/storage/released_alias_resilience_regression.py",
+        "method": "ReleasedAliasResilienceRegression.test_effective_manifest_validates_pinned_protocol_even_if_editing_candidate_is_wrong"
+      },
+      "coverage": {
+        "loadFailureRows": [
+          22
+        ]
+      }
+    },
+    {
+      "id": "RELEASED_ALIAS_UNKNOWN_FINGERPRINT_IS_REJECTED_WITHOUT_INTERPRETING_CURRENT_DICTIONARY",
+      "requirement": "Host authored-path scope: unknown fingerprint is rejected without interpreting current dictionary",
+      "test": {
+        "file": "tools/msw/tests/storage/released_alias_resilience_regression.py",
+        "method": "ReleasedAliasResilienceRegression.test_unknown_fingerprint_is_rejected_without_interpreting_current_dictionary"
+      },
+      "coverage": {
+        "loadFailureRows": [
+          22
+        ]
+      }
+    },
+    {
+      "id": "RELEASED_ALIAS_NEW_WIRE_IS_DECODABLE_BY_ACTUAL_A23_DECODER_AND_PINNED_FINGERPRINTS_MATCH_RELEASE",
+      "requirement": "Host authored-path scope: new wire is decodable by actual a23 decoder and pinned fingerprints match release",
+      "test": {
+        "file": "tools/msw/tests/storage/released_alias_resilience_regression.py",
+        "method": "ReleasedAliasResilienceRegression.test_new_wire_is_decodable_by_actual_a23_decoder_and_pinned_fingerprints_match_release"
+      },
+      "coverage": {
+        "loadFailureRows": [
+          22
+        ]
+      }
+    },
+    {
+      "id": "POLICY_SNAPSHOT_RELEASED_SNAPSHOT_MATCHES_ACTUAL_CANDIDATE_ALL_POLICIES_AND_171_ENDPOINTS",
+      "requirement": "Host authored-path scope: released snapshot matches actual candidate all policies and 171 endpoints",
+      "test": {
+        "file": "tools/msw/tests/storage/catalog_snapshot_resilience_regression.py",
+        "method": "CatalogSnapshotResilienceRegression.test_released_snapshot_matches_actual_candidate_all_policies_and_171_endpoints"
+      }
+    },
+    {
+      "id": "POLICY_SNAPSHOT_COLD_BAD_POLICY_OR_RATE_TABLE_USES_VALIDATED_RELEASE_WHEN_ENABLED",
+      "requirement": "Host authored-path scope: cold bad policy or rate table uses validated release when enabled",
+      "test": {
+        "file": "tools/msw/tests/storage/catalog_snapshot_resilience_regression.py",
+        "method": "CatalogSnapshotResilienceRegression.test_cold_bad_policy_or_rate_table_uses_validated_release_when_enabled"
+      }
+    },
+    {
+      "id": "POLICY_SNAPSHOT_COLD_FLAG_OFF_DOES_NOT_ACTIVATE_FALLBACK_BUT_EXISTING_VALID_STATE_SURVIVES_OFF",
+      "requirement": "Host authored-path scope: cold flag off does not activate fallback but existing valid state survives off",
+      "test": {
+        "file": "tools/msw/tests/storage/catalog_snapshot_resilience_regression.py",
+        "method": "CatalogSnapshotResilienceRegression.test_cold_flag_off_does_not_activate_fallback_but_existing_valid_state_survives_off"
+      }
+    },
+    {
+      "id": "POLICY_SNAPSHOT_REJECTED_REFRESH_PRESERVES_COMPLETE_SET_AND_LATER_VALID_CANDIDATE_RECOVERS",
+      "requirement": "Host authored-path scope: rejected refresh preserves complete set and later valid candidate recovers",
+      "test": {
+        "file": "tools/msw/tests/storage/catalog_snapshot_resilience_regression.py",
+        "method": "CatalogSnapshotResilienceRegression.test_rejected_refresh_preserves_complete_set_and_later_valid_candidate_recovers"
+      }
+    },
+    {
+      "id": "POLICY_SNAPSHOT_NEW_LIMIT_RULE_REPORTS_IN_SHADOW_AND_ONLY_ENFORCE_REJECTS_CANDIDATE",
+      "requirement": "Host authored-path scope: new limit rule reports in shadow and only enforce rejects candidate",
+      "test": {
+        "file": "tools/msw/tests/storage/catalog_snapshot_resilience_regression.py",
+        "method": "CatalogSnapshotResilienceRegression.test_new_limit_rule_reports_in_shadow_and_only_enforce_rejects_candidate"
+      }
+    },
+    {
+      "id": "POLICY_SNAPSHOT_EFFECTIVE_MANIFEST_USES_VALIDATED_SNAPSHOT_AFTER_CANDIDATE_MISSING",
+      "requirement": "Host authored-path scope: effective manifest uses validated snapshot after candidate missing",
+      "test": {
+        "file": "tools/msw/tests/storage/catalog_snapshot_resilience_regression.py",
+        "method": "CatalogSnapshotResilienceRegression.test_effective_manifest_uses_validated_snapshot_after_candidate_missing"
+      }
+    },
+    {
+      "id": "CATALOG_SET_NORMAL_FULL_TYPED_CHAIN_KEEPS_CURRENT_REVISION_WITHOUT_STORAGE_IO",
+      "requirement": "Host authored-path scope: normal full typed chain keeps current revision without storage io",
+      "test": {
+        "file": "tools/msw/tests/storage/catalog_set_resilience_regression.py",
+        "method": "CatalogSetResilienceRegression.test_normal_full_typed_chain_keeps_current_revision_without_storage_io"
+      }
+    },
+    {
+      "id": "CATALOG_SET_COLD_FAULTS_RESTORE_WHOLE_RELEASE_INSTEAD_OF_MIXING_VALID_FRESH_POLICY",
+      "requirement": "Host authored-path scope: cold faults restore whole release instead of mixing valid fresh policy",
+      "test": {
+        "file": "tools/msw/tests/storage/catalog_set_resilience_regression.py",
+        "method": "CatalogSetResilienceRegression.test_cold_faults_restore_whole_release_instead_of_mixing_valid_fresh_policy"
+      }
+    },
+    {
+      "id": "CATALOG_SET_WARM_BAD_CANDIDATE_RESTORES_EVERY_TYPED_OWNER_AND_RAW_VIEW_THEN_RECOVERS",
+      "requirement": "Host authored-path scope: warm bad candidate restores every typed owner and raw view then recovers",
+      "test": {
+        "file": "tools/msw/tests/storage/catalog_set_resilience_regression.py",
+        "method": "CatalogSetResilienceRegression.test_warm_bad_candidate_restores_every_typed_owner_and_raw_view_then_recovers"
+      }
+    },
+    {
+      "id": "CATALOG_SET_COLD_OFF_KEEPS_BOOTSTRAP_READERS_AND_LATER_VERIFIED_ON_RECOVERS_WITHOUT_RECONNECT",
+      "requirement": "Host authored-path scope: cold off keeps bootstrap readers and later verified on recovers without reconnect",
+      "test": {
+        "file": "tools/msw/tests/storage/catalog_set_resilience_regression.py",
+        "method": "CatalogSetResilienceRegression.test_cold_off_keeps_bootstrap_readers_and_later_verified_on_recovers_without_reconnect"
+      }
+    },
+    {
+      "id": "CATALOG_SET_INVALID_RELEASED_CROSS_REFERENCE_NEVER_CLAIMS_READY",
+      "requirement": "Host authored-path scope: invalid released cross reference never claims ready",
+      "test": {
+        "file": "tools/msw/tests/storage/catalog_set_resilience_regression.py",
+        "method": "CatalogSetResilienceRegression.test_invalid_released_cross_reference_never_claims_ready"
+      }
+    },
+    {
+      "id": "CATALOG_SET_CATALOG_OWNED_CACHE_RESET_PRESERVES_REGISTRY_ISOLATION_CALLBACK_PORTS",
+      "requirement": "Host authored-path scope: catalog owned cache reset preserves registry isolation callback ports",
+      "test": {
+        "file": "tools/msw/tests/storage/catalog_set_resilience_regression.py",
+        "method": "CatalogSetResilienceRegression.test_catalog_owned_cache_reset_preserves_registry_isolation_callback_ports"
+      }
+    },
+    {
+      "id": "CATALOG_SET_CLIENT_REVISION_RESETS_PUBLIC_CACHES_WITHOUT_EXPOSING_SERVER_ONLY_TABLES",
+      "requirement": "Host authored-path scope: client revision resets public caches without exposing server only tables",
+      "test": {
+        "file": "tools/msw/tests/storage/catalog_set_resilience_regression.py",
+        "method": "CatalogSetResilienceRegression.test_client_revision_resets_public_caches_without_exposing_server_only_tables"
+      }
+    },
+    {
+      "id": "CATALOG_SET_NATIVE_AND_FROZEN_WHOLE_READINESS_HEAP_COMPARISON_AFTER_GC",
+      "requirement": "Host authored-path scope: native and frozen whole readiness heap comparison after gc",
+      "test": {
+        "file": "tools/msw/tests/storage/catalog_set_resilience_regression.py",
+        "method": "CatalogSetResilienceRegression.test_native_and_frozen_whole_readiness_heap_comparison_after_gc"
+      }
+    },
+    {
+      "id": "CATALOG_SET_DEPLOYMENT_SNAPSHOT_GENERATOR_MATCHES_ALL_CURRENT_CSV_AND_OWNER_FIELDS",
+      "requirement": "Host authored-path scope: deployment snapshot generator matches all current csv and owner fields",
+      "test": {
+        "file": "tools/msw/tests/storage/catalog_set_resilience_regression.py",
+        "method": "CatalogSetResilienceRegression.test_deployment_snapshot_generator_matches_all_current_csv_and_owner_fields"
+      }
+    },
+    {
+      "id": "CATALOG_SET_MULTIPLE_CATALOG_FAULT_FAMILIES_AND_REGISTRY_SCHEMA_SHARE_ONE_BASELINE",
+      "requirement": "Host authored-path scope: multiple catalog fault families and registry schema share one baseline",
+      "test": {
+        "file": "tools/msw/tests/storage/catalog_set_resilience_regression.py",
+        "method": "CatalogSetResilienceRegression.test_multiple_catalog_fault_families_and_registry_schema_share_one_baseline"
+      }
+    },
+    {
+      "id": "CATALOG_SET_LIVE_RUNTIME_OFF_CACHE_IS_OUTSIDE_CATALOG_CACHE_RESET",
+      "requirement": "Host authored-path scope: live runtime off cache is outside catalog cache reset",
+      "test": {
+        "file": "tools/msw/tests/storage/catalog_set_resilience_regression.py",
+        "method": "CatalogSetResilienceRegression.test_live_runtime_off_cache_is_outside_catalog_cache_reset"
+      }
+    },
+    {
+      "id": "CATALOG_SET_NATIVE_SNAPSHOT_MISSING_CORRUPT_OR_WRONG_REVISION_NEVER_BECOMES_READY",
+      "requirement": "Host authored-path scope: native snapshot missing corrupt or wrong revision never becomes ready",
+      "test": {
+        "file": "tools/msw/tests/storage/catalog_set_resilience_regression.py",
+        "method": "CatalogSetResilienceRegression.test_native_snapshot_missing_corrupt_or_wrong_revision_never_becomes_ready"
+      }
+    },
+    {
+      "id": "CATALOG_SET_NATIVE_COMPANION_METADATA_PRESERVES_VISIBILITY_AND_UNIQUE_IDENTITY",
+      "requirement": "Host authored-path scope: native companion metadata preserves visibility and unique identity",
+      "test": {
+        "file": "tools/msw/tests/storage/catalog_set_resilience_regression.py",
+        "method": "CatalogSetResilienceRegression.test_native_companion_metadata_preserves_visibility_and_unique_identity"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_ALLIANCE_BUSINESS_PROOF_RELEASES_ONLY_MATCHING_INTENT_AND_RESERVED_READ",
+      "requirement": "Host authored-path scope: alliance business proof releases only matching intent and reserved read",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_alliance_business_proof_releases_only_matching_intent_and_reserved_read"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_COMPLETED_THEN_CLOSED_REQUEST_REMAINS_IN_DENOMINATOR_BUT_CENSORED_WAIT_DOES_NOT",
+      "requirement": "Host authored-path scope: completed then closed request remains in denominator but censored wait does not",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_completed_then_closed_request_remains_in_denominator_but_censored_wait_does_not"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_PROTECTED_PROFILE_NEVER_BLOCKS_OR_OFFERS_RETRY_AND_KEEPS_OTHER_OWNER",
+      "requirement": "Host authored-path scope: protected profile never blocks or offers retry and keeps other owner",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_protected_profile_never_blocks_or_offers_retry_and_keeps_other_owner"
+      }
+    },
+    {
+      "id": "BOOTSTRAP_RECOVERY_COMMITTED_BUT_MISSING_ACK_RELOADS_AUTOMATICALLY_WITHOUT_KICK_OR_REGRANT",
+      "requirement": "Host authored-path scope: committed but missing ack reloads automatically without kick or regrant",
+      "test": {
+        "file": "tools/msw/tests/resilience/bootstrap_write_recovery_regression.py",
+        "method": "BootstrapWriteRecoveryRegression.test_committed_but_missing_ack_reloads_automatically_without_kick_or_regrant"
+      }
+    },
+    {
+      "id": "BOOTSTRAP_RECOVERY_FAILED_COMPLETED_WRITE_REPLAYS_IDENTICAL_STRINGS_ONCE_THEN_RELOADS",
+      "requirement": "Host authored-path scope: failed completed write replays identical strings once then reloads",
+      "test": {
+        "file": "tools/msw/tests/resilience/bootstrap_write_recovery_regression.py",
+        "method": "BootstrapWriteRecoveryRegression.test_failed_completed_write_replays_identical_strings_once_then_reloads"
+      }
+    },
+    {
+      "id": "BOOTSTRAP_RECOVERY_UNCERTAIN_NATIVE_EXCEPTION_NEVER_BLINDLY_REPLAYS_OR_KICKS",
+      "requirement": "Host authored-path scope: uncertain native exception never blindly replays or kicks",
+      "test": {
+        "file": "tools/msw/tests/resilience/bootstrap_write_recovery_regression.py",
+        "method": "BootstrapWriteRecoveryRegression.test_uncertain_native_exception_never_blindly_replays_or_kicks"
+      }
+    },
+    {
+      "id": "BOOTSTRAP_RECOVERY_LEGACY_SOURCE_DOES_NOT_REPLACE_THE_CANONICAL_ABSENCE_WITNESS",
+      "requirement": "Host authored-path scope: legacy source does not replace the canonical absence witness",
+      "test": {
+        "file": "tools/msw/tests/resilience/bootstrap_write_recovery_regression.py",
+        "method": "BootstrapWriteRecoveryRegression.test_legacy_source_does_not_replace_the_canonical_absence_witness"
+      }
+    },
+    {
+      "id": "SCOPED_REPAIR_ACKNOWLEDGED_REPAIR_HAS_NO_EXTRA_READ_AND_PRESERVES_OTHER_DIRTY_STATE",
+      "requirement": "Host authored-path scope: acknowledged repair has no extra read and preserves other dirty state",
+      "test": {
+        "file": "tools/msw/tests/resilience/scoped_repair_recovery_regression.py",
+        "method": "ScopedRepairRecovery.test_acknowledged_repair_has_no_extra_read_and_preserves_other_dirty_state"
+      }
+    },
+    {
+      "id": "SCOPED_REPAIR_LOST_ACK_RECONCILES_WITH_SWITCHES_OFF_AFTER_SUBMISSION",
+      "requirement": "Host authored-path scope: lost ack reconciles with switches off after submission",
+      "test": {
+        "file": "tools/msw/tests/resilience/scoped_repair_recovery_regression.py",
+        "method": "ScopedRepairRecovery.test_lost_ack_reconciles_with_switches_off_after_submission"
+      }
+    },
+    {
+      "id": "SCOPED_REPAIR_KNOWN_UNCOMMITTED_RETRY_USES_SAME_STRINGS_ONCE",
+      "requirement": "Host authored-path scope: known uncommitted retry uses same strings once",
+      "test": {
+        "file": "tools/msw/tests/resilience/scoped_repair_recovery_regression.py",
+        "method": "ScopedRepairRecovery.test_known_uncommitted_retry_uses_same_strings_once"
+      }
+    },
+    {
+      "id": "SCOPED_REPAIR_EXCEPTION_DOES_NOT_AUTHORIZE_REPLAY_AND_LATE_ORIGINAL_RELEASES",
+      "requirement": "Host authored-path scope: exception does not authorize replay and late original releases",
+      "test": {
+        "file": "tools/msw/tests/resilience/scoped_repair_recovery_regression.py",
+        "method": "ScopedRepairRecovery.test_exception_does_not_authorize_replay_and_late_original_releases"
+      }
+    },
+    {
+      "id": "SCOPED_REPAIR_POLICY_ENABLE_SCHEDULES_ONE_BACKGROUND_PROBE_WITHOUT_FRAME_IO",
+      "requirement": "Host authored-path scope: policy enable schedules one background probe without frame io",
+      "test": {
+        "file": "tools/msw/tests/resilience/scoped_repair_recovery_regression.py",
+        "method": "ScopedRepairRecovery.test_policy_enable_schedules_one_background_probe_without_frame_io"
+      }
+    },
+    {
+      "id": "ALLIANCE_CONTINUATION_SHARED_ERROR_DOES_NOT_REFUND_AND_RECOVERS_WITHOUT_NEW_CLIENT_MUTATION",
+      "requirement": "Host authored-path scope: shared error does not refund and recovers without new client mutation",
+      "test": {
+        "file": "tools/msw/tests/resilience/alliance_continuation_regression.py",
+        "method": "AllianceContinuation.test_shared_error_does_not_refund_and_recovers_without_new_client_mutation"
+      }
+    },
+    {
+      "id": "ALLIANCE_CONTINUATION_CATALOG_LIMIT_REDUCTION_DOES_NOT_REJECT_ALREADY_DEBITED_AMOUNT",
+      "requirement": "Host authored-path scope: catalog limit reduction does not reject already debited amount",
+      "test": {
+        "file": "tools/msw/tests/resilience/alliance_continuation_regression.py",
+        "method": "AllianceContinuation.test_catalog_limit_reduction_does_not_reject_already_debited_amount"
+      }
+    },
+    {
+      "id": "ALLIANCE_CONTINUATION_FINGERPRINT_MISMATCH_NEVER_INVENTS_AMOUNT_OR_SHARED_PAYMENT",
+      "requirement": "Host authored-path scope: fingerprint mismatch never invents amount or shared payment",
+      "test": {
+        "file": "tools/msw/tests/resilience/alliance_continuation_regression.py",
+        "method": "AllianceContinuation.test_fingerprint_mismatch_never_invents_amount_or_shared_payment"
+      }
+    },
+    {
+      "id": "ALLIANCE_CONTINUATION_NEXT_LOGIN_DISCOVERS_SAVED_DEBIT_WITH_ZERO_DISCOVERY_IO",
+      "requirement": "Host authored-path scope: next login discovers saved debit with zero discovery io",
+      "test": {
+        "file": "tools/msw/tests/resilience/alliance_continuation_regression.py",
+        "method": "AllianceContinuation.test_next_login_discovers_saved_debit_with_zero_discovery_io"
+      }
+    },
+    {
+      "id": "ALLIANCE_CONTINUATION_SHARED_ACK_FAILURE_RECOVERS_WITHOUT_REGRANT_OR_CURRENT_CATALOG",
+      "requirement": "Host authored-path scope: shared ack failure recovers without regrant or current catalog",
+      "test": {
+        "file": "tools/msw/tests/resilience/alliance_continuation_regression.py",
+        "method": "AllianceShopContinuation.test_shared_ack_failure_recovers_without_regrant_or_current_catalog"
+      }
+    },
+    {
+      "id": "ALLIANCE_CONTINUATION_MISMATCHED_SHARED_CLAIM_IS_NOT_ACKNOWLEDGED_OR_REGRANTED",
+      "requirement": "Host authored-path scope: mismatched shared claim is not acknowledged or regranted",
+      "test": {
+        "file": "tools/msw/tests/resilience/alliance_continuation_regression.py",
+        "method": "AllianceShopContinuation.test_mismatched_shared_claim_is_not_acknowledged_or_regranted"
+      }
+    },
+    {
+      "id": "LEGACY_TERMINAL_FROZEN_MANUAL_PLAN_PRESERVES_ORIGINAL_LEXICAL_BODY_AND_IDENTITY",
+      "requirement": "Host authored-path scope: frozen manual plan preserves original lexical body and identity",
+      "test": {
+        "file": "tools/msw/tests/storage/legacy_terminal_migration_regression.py",
+        "method": "LegacyTerminalMigration.test_frozen_manual_plan_preserves_original_lexical_body_and_identity"
+      }
+    },
+    {
+      "id": "LEGACY_TERMINAL_NO_SIMULATION_OR_GRANT_IS_USED_AND_UNFROZEN_UNKNOWN_SOURCES_ARE_REFUSED",
+      "requirement": "Host authored-path scope: no simulation or grant is used and unfrozen unknown sources are refused",
+      "test": {
+        "file": "tools/msw/tests/storage/legacy_terminal_migration_regression.py",
+        "method": "LegacyTerminalMigration.test_no_simulation_or_grant_is_used_and_unfrozen_unknown_sources_are_refused"
+      }
+    },
+    {
+      "id": "LEGACY_TERMINAL_ARTIFACTS_AND_OPAQUE_SOURCE_ARE_ADDED_ATOMICALLY_WITH_BOUNDS",
+      "requirement": "Host authored-path scope: artifacts and opaque source are added atomically with bounds",
+      "test": {
+        "file": "tools/msw/tests/storage/legacy_terminal_migration_regression.py",
+        "method": "LegacyTerminalMigration.test_artifacts_and_opaque_source_are_added_atomically_with_bounds"
+      }
+    },
+    {
+      "id": "LEGACY_TERMINAL_OFF_STAGE_AND_ORDINARY_ACTIVE_SOURCE_PRODUCE_NO_ARTIFACTS",
+      "requirement": "Host authored-path scope: off stage and ordinary active source produce no artifacts",
+      "test": {
+        "file": "tools/msw/tests/storage/legacy_terminal_migration_regression.py",
+        "method": "LegacyTerminalMigration.test_off_stage_and_ordinary_active_source_produce_no_artifacts"
+      }
+    },
+    {
+      "id": "LEGACY_TERMINAL_REAL_A23_CLEANUP_AND_COLD_CLAIM_READ_THE_NEW_HEADER_AND_SAME_FROZEN_DRAFT",
+      "requirement": "Host authored-path scope: real a23 cleanup and cold claim read the new header and same frozen draft",
+      "test": {
+        "file": "tools/msw/tests/storage/legacy_terminal_migration_regression.py",
+        "method": "LegacyTerminalMigration.test_real_a23_cleanup_and_cold_claim_read_the_new_header_and_same_frozen_draft"
+      }
+    },
+    {
+      "id": "LEGACY_TERMINAL_FULL_BOOTSTRAP_ATOMIC_REWRITE_AND_REAL_A23_ACCOUNT_RELOAD_PRESERVE_ALL_OTHER_DOMAINS",
+      "requirement": "Host authored-path scope: full bootstrap atomic rewrite and real a23 account reload preserve all other domains",
+      "test": {
+        "file": "tools/msw/tests/storage/legacy_terminal_migration_regression.py",
+        "method": "LegacyTerminalMigration.test_full_bootstrap_atomic_rewrite_and_real_a23_account_reload_preserve_all_other_domains"
+      }
+    },
+    {
+      "id": "LEGACY_TERMINAL_FULL_BOOTSTRAP_MANUAL_AND_FROZEN_AUTO_SHARE_ATOMIC_WRITE_AND_OLD_ACCOUNT_READER",
+      "requirement": "Host authored-path scope: full bootstrap manual and frozen auto share atomic write and old account reader",
+      "test": {
+        "file": "tools/msw/tests/storage/legacy_terminal_migration_regression.py",
+        "method": "LegacyTerminalMigration.test_full_bootstrap_manual_and_frozen_auto_share_atomic_write_and_old_account_reader"
+      }
+    },
+    {
+      "id": "LEGACY_TERMINAL_AUTO_USES_ONLY_EXACT_FROZEN_DRAFT_AND_COMPLETED_RECEIPTS_WITHOUT_SIMULATION",
+      "requirement": "Host authored-path scope: auto uses only exact frozen draft and completed receipts without simulation",
+      "test": {
+        "file": "tools/msw/tests/storage/legacy_terminal_migration_regression.py",
+        "method": "LegacyTerminalMigration.test_auto_uses_only_exact_frozen_draft_and_completed_receipts_without_simulation"
+      }
+    },
+    {
+      "id": "LEGACY_TERMINAL_AUTO_REFERENCE_READ_IS_BATCHED_SOURCE_OWNED_AND_TRANSIENT_IS_DISTINCT_FROM_MISSING",
+      "requirement": "Host authored-path scope: auto reference read is batched source owned and transient is distinct from missing",
+      "test": {
+        "file": "tools/msw/tests/storage/legacy_terminal_migration_regression.py",
+        "method": "LegacyTerminalMigration.test_auto_reference_read_is_batched_source_owned_and_transient_is_distinct_from_missing"
+      }
+    },
+    {
+      "id": "LEGACY_TERMINAL_REAL_A23_AUTO_CLEANUP_AND_FROZEN_SETTLEMENT_CONSUMPTION_DO_NOT_RESIMULATE",
+      "requirement": "Host authored-path scope: real a23 auto cleanup and frozen settlement consumption do not resimulate",
+      "test": {
+        "file": "tools/msw/tests/storage/legacy_terminal_migration_regression.py",
+        "method": "LegacyTerminalMigration.test_real_a23_auto_cleanup_and_frozen_settlement_consumption_do_not_resimulate"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_COMPOSED_WINDOW_PRESERVES_DENOMINATORS_AND_HAS_NO_STORAGE_CAPABILITY",
+      "requirement": "Host authored UI flow: composed window preserves denominators and has no storage capability",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_composed_window_preserves_denominators_and_has_no_storage_capability"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_METRIC_BRIDGE_REJECTS_SPOOFED_NONARRAY_PRIVATE_AND_DUPLICATE_ROWS",
+      "requirement": "Host authored UI flow: metric bridge rejects spoofed nonarray private and duplicate rows",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_metric_bridge_rejects_spoofed_nonarray_private_and_duplicate_rows"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_MISSING_OR_BROKEN_PORTS_KEEP_MANDATORY_UI_EXPIRY",
+      "requirement": "Host authored UI flow: missing or broken ports keep mandatory ui expiry",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_missing_or_broken_ports_keep_mandatory_ui_expiry"
+      }
+    },
+    {
+      "id": "LEAGUE_ACK_UI_MANUAL_RECEIPT_CONTINUES_TO_MATCH_AND_FINAL_STANDINGS",
+      "requirement": "Host authored UI flow: manual receipt continues to match and final standings",
+      "test": {
+        "file": "tools/msw/tests/ui/league_result_flow_regression.py",
+        "method": "LeagueResultFlowRegression.test_manual_receipt_continues_to_match_and_final_standings"
+      },
+      "coverage": {
+        "clientWaitRows": [
+          21
+        ]
+      }
+    },
+    {
+      "id": "LEAGUE_ACK_UI_SECOND_MATCH_REENABLES_NEXT_AFTER_PREVIOUS_SETTLEMENT_ACK",
+      "requirement": "Host authored UI flow: second match reenables next after previous settlement ack",
+      "test": {
+        "file": "tools/msw/tests/ui/league_result_flow_regression.py",
+        "method": "LeagueResultFlowRegression.test_second_match_reenables_next_after_previous_settlement_ack"
+      },
+      "coverage": {
+        "clientWaitRows": [
+          21
+        ]
+      }
+    },
+    {
+      "id": "LEAGUE_ACK_UI_AUTO_REPORT_CONTINUES_TO_MATCH_AND_FINAL_STANDINGS",
+      "requirement": "Host authored UI flow: auto report continues to match and final standings",
+      "test": {
+        "file": "tools/msw/tests/ui/league_result_flow_regression.py",
+        "method": "LeagueResultFlowRegression.test_auto_report_continues_to_match_and_final_standings"
+      },
+      "coverage": {
+        "clientWaitRows": [
+          21
+        ]
+      }
+    },
+    {
+      "id": "LEAGUE_ACK_UI_PLAYOFF_HIDES_REGULAR_POINTS_THEN_RESTORES_THEM_FOR_REGULAR_MATCH",
+      "requirement": "Host authored UI flow: playoff hides regular points then restores them for regular match",
+      "test": {
+        "file": "tools/msw/tests/ui/league_result_flow_regression.py",
+        "method": "LeagueResultFlowRegression.test_playoff_hides_regular_points_then_restores_them_for_regular_match"
+      },
+      "coverage": {
+        "clientWaitRows": [
+          21
+        ]
+      }
+    },
+    {
+      "id": "LEAGUE_ACK_UI_UNKNOWN_ACK_RELEASES_DISPLAY_AND_RETAINS_ORIGINAL_ID_WITHOUT_MANUAL_REPLAY",
+      "requirement": "Host authored UI flow: unknown ack releases display and retains original id without manual replay",
+      "test": {
+        "file": "tools/msw/tests/ui/league_result_flow_regression.py",
+        "method": "LeagueResultFlowRegression.test_unknown_ack_releases_display_and_retains_original_id_without_manual_replay"
+      },
+      "coverage": {
+        "clientWaitRows": [
+          21
+        ]
+      }
+    },
+    {
+      "id": "LEAGUE_ACK_UI_RANK_ANIMATION_SKIP_DOES_NOT_SEND_SERVER_ACK",
+      "requirement": "Host authored UI flow: rank animation skip does not send server ack",
+      "test": {
+        "file": "tools/msw/tests/ui/league_result_flow_regression.py",
+        "method": "LeagueResultFlowRegression.test_rank_animation_skip_does_not_send_server_ack"
+      },
+      "coverage": {
+        "clientWaitRows": [
+          21
+        ]
+      }
+    },
+    {
+      "id": "LEAGUE_ACK_UI_MISSING_ACK_RETRIES_SAME_ID_IN_BACKGROUND_WITH_NO_MANUAL_REPLAY_LOOP",
+      "requirement": "Host authored UI flow: missing ack retries same id in background with no manual replay loop",
+      "test": {
+        "file": "tools/msw/tests/ui/league_result_flow_regression.py",
+        "method": "LeagueResultFlowRegression.test_missing_ack_retries_same_id_in_background_with_no_manual_replay_loop"
+      },
+      "coverage": {
+        "clientWaitRows": [
+          21
+        ]
+      }
+    },
+    {
+      "id": "LEAGUE_ACK_UI_EXACT_ACCOUNT_ACK_PROOF_CLEARS_ONLY_MATCHING_INTENT_WITHOUT_REWARD_REPLAY",
+      "requirement": "Host authored UI flow: exact account ack proof clears only matching intent without reward replay",
+      "test": {
+        "file": "tools/msw/tests/ui/league_result_flow_regression.py",
+        "method": "LeagueResultFlowRegression.test_exact_account_ack_proof_clears_only_matching_intent_without_reward_replay"
+      },
+      "coverage": {
+        "clientWaitRows": [
+          21
+        ]
+      }
+    },
+    {
+      "id": "LEAGUE_ACK_UI_ACK_DEFER_NEVER_STEALS_ANOTHER_SCREEN_OR_REOPENS_SAME_UNCONFIRMED_SETTLEMENT",
+      "requirement": "Host authored UI flow: ack defer never steals another screen or reopens same unconfirmed settlement",
+      "test": {
+        "file": "tools/msw/tests/ui/league_result_flow_regression.py",
+        "method": "LeagueResultFlowRegression.test_ack_defer_never_steals_another_screen_or_reopens_same_unconfirmed_settlement"
+      },
+      "coverage": {
+        "clientWaitRows": [
+          21
+        ]
+      }
+    },
+    {
+      "id": "LEAGUE_ACK_UI_PRESENTATION_EXCEPTION_RETURNS_AFTER_CONFIRMED_ACK",
+      "requirement": "Host authored UI flow: presentation exception returns after confirmed ack",
+      "test": {
+        "file": "tools/msw/tests/ui/league_result_flow_regression.py",
+        "method": "LeagueResultFlowRegression.test_presentation_exception_returns_after_confirmed_ack"
+      },
+      "coverage": {
+        "clientWaitRows": [
+          21
+        ]
+      }
+    },
+    {
+      "id": "LEAGUE_ACK_UI_CONTINUATION_EXCEPTION_RETURNS_HOME_WITHOUT_REACKNOWLEDGING",
+      "requirement": "Host authored UI flow: continuation exception returns home without reacknowledging",
+      "test": {
+        "file": "tools/msw/tests/ui/league_result_flow_regression.py",
+        "method": "LeagueResultFlowRegression.test_continuation_exception_returns_home_without_reacknowledging"
+      },
+      "coverage": {
+        "clientWaitRows": [
+          21
+        ]
+      }
+    },
+    {
+      "id": "LEAGUE_ACK_UI_REPEATED_PRESENTER_COMPLETION_IS_CONSUMED_ONCE",
+      "requirement": "Host authored UI flow: repeated presenter completion is consumed once",
+      "test": {
+        "file": "tools/msw/tests/ui/league_result_flow_regression.py",
+        "method": "LeagueResultFlowRegression.test_repeated_presenter_completion_is_consumed_once"
+      },
+      "coverage": {
+        "clientWaitRows": [
+          21
+        ]
+      }
+    },
+    {
+      "id": "LEAGUE_ACK_UI_ABANDONED_PRESENTER_CANNOT_FINISH_A_LATER_FLOW",
+      "requirement": "Host authored UI flow: abandoned presenter cannot finish a later flow",
+      "test": {
+        "file": "tools/msw/tests/ui/league_result_flow_regression.py",
+        "method": "LeagueResultFlowRegression.test_abandoned_presenter_cannot_finish_a_later_flow"
+      },
+      "coverage": {
+        "clientWaitRows": [
+          21
+        ]
+      }
+    },
+    {
+      "id": "LEAGUE_ACK_UI_AUTO_ACK_CONTINUES_ON_LEAGUE_STAGE_WITHOUT_REOPENING_RECEIPT",
+      "requirement": "Host authored UI flow: auto ack continues on league stage without reopening receipt",
+      "test": {
+        "file": "tools/msw/tests/ui/league_result_flow_regression.py",
+        "method": "LeagueResultFlowRegression.test_auto_ack_continues_on_league_stage_without_reopening_receipt"
+      },
+      "coverage": {
+        "clientWaitRows": [
+          21
+        ]
+      }
+    },
+    {
+      "id": "LEAGUE_ACK_UI_MANUAL_CONTINUATION_KEEPS_LEAGUE_RETURN_GUARD",
+      "requirement": "Host authored UI flow: manual continuation keeps league return guard",
+      "test": {
+        "file": "tools/msw/tests/ui/league_result_flow_regression.py",
+        "method": "LeagueResultFlowRegression.test_manual_continuation_keeps_league_return_guard"
+      },
+      "coverage": {
+        "clientWaitRows": [
+          21
+        ]
+      }
+    },
+    {
+      "id": "LEAGUE_ACK_UI_SEASON_OVERLAYS_FADE_THEIR_BACKDROP_IN_AND_OUT",
+      "requirement": "Host authored UI flow: season overlays fade their backdrop in and out",
+      "test": {
+        "file": "tools/msw/tests/ui/league_result_flow_regression.py",
+        "method": "LeagueResultFlowRegression.test_season_overlays_fade_their_backdrop_in_and_out"
+      },
+      "coverage": {
+        "clientWaitRows": [
+          21
+        ]
+      }
+    },
+    {
+      "id": "LEAGUE_ACK_UI_PLAYOFF_INTRO_FADES_THE_REGULAR_TABLE_BEFORE_SWAPPING",
+      "requirement": "Host authored UI flow: playoff intro fades the regular table before swapping",
+      "test": {
+        "file": "tools/msw/tests/ui/league_result_flow_regression.py",
+        "method": "LeagueResultFlowRegression.test_playoff_intro_fades_the_regular_table_before_swapping"
+      },
+      "coverage": {
+        "clientWaitRows": [
+          21
+        ]
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_ENTRY_MISSING_MUTATION_RELEASES_DISPLAY_AND_RESERVES_POST_PROOF_READ",
+      "requirement": "Host authored UI request ownership: entry missing mutation releases display and reserves post proof read",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_entry_missing_mutation_releases_display_and_reserves_post_proof_read"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_ENTRY_NAVIGATION_KEEPS_INTENT_AND_LATE_PROOF_NEVER_REOPENS_OTHER_SCREEN",
+      "requirement": "Host authored UI request ownership: entry navigation keeps intent and late proof never reopens other screen",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_entry_navigation_keeps_intent_and_late_proof_never_reopens_other_screen"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_ENTRY_UNKNOWN_FAILURE_KEEPS_ORIGINAL_INTENT_AND_PREPROOF_READ_CANNOT_FINISH",
+      "requirement": "Host authored UI request ownership: entry unknown failure keeps original intent and preproof read cannot finish",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_entry_unknown_failure_keeps_original_intent_and_preproof_read_cannot_finish"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_ENTRY_SILENT_READS_HAVE_TWO_QUERY_LIMIT_WITHOUT_NATIVE_TIMER_OR_PERMANENT_OWNER",
+      "requirement": "Host authored UI request ownership: entry silent reads have two query limit without native timer or permanent owner",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_entry_silent_reads_have_two_query_limit_without_native_timer_or_permanent_owner"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_ENTRY_GROWTH_RECOVERY_PRESERVES_FULL_SNAPSHOT_AND_ORIGINAL_SLOT_IDENTITY",
+      "requirement": "Host authored UI request ownership: entry growth recovery preserves full snapshot and original slot identity",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_entry_growth_recovery_preserves_full_snapshot_and_original_slot_identity"
+      }
+    },
+    {
+      "id": "CLIENT_WAIT_QUEUED_READ_PAUSES_OFF_AND_RESUMES_ONCE_WITHOUT_EXTENDING_DISPLAY_WAIT",
+      "requirement": "Host authored UI request ownership: queued read pauses off and resumes once without extending display wait",
+      "test": {
+        "file": "tools/msw/tests/resilience/client_wait_regression.py",
+        "method": "ClientWaitTests.test_queued_read_pauses_off_and_resumes_once_without_extending_display_wait"
       }
     }
   ]

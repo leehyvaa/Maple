@@ -8,9 +8,6 @@ script TransferMarketPeriodicLogic extends Logic
 	method void OnBeginPlay()
 		-- One instance-owned worker uses a random start; this is not account/session ownership.
 		self:OnEndPlay()
-		_TransferMarketApplicationLogic:RegisterMarketSnapshotPort(function()
-			_NotificationBadgeProjectionLogic:PushMarketSnapshot()
-		end)
 		local rules = _OperationsPolicyCatalogLogic:GetRules()
 		local interval = rules.MARKET_SETTLEMENT_INTERVAL_SECONDS
 		self.TimerId = _TimerService:SetTimerRepeat(function() self:Tick() end,
@@ -19,11 +16,10 @@ script TransferMarketPeriodicLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnEndPlay()
-		-- Remove the instance timer and observer; no account write is performed during teardown.
+		-- Remove the instance timer; no account write is performed during teardown.
 		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) end
 		self.TimerId = 0
 		self.Running = false
-		_TransferMarketApplicationLogic:RegisterMarketSnapshotPort(nil)
 	end
 
 	@ExecSpace("ServerOnly")

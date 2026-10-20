@@ -59,6 +59,8 @@ node tools/msw/gate_report.cjs <saved-report.json> [failure-filter]
 
 `fixtures/resilience/`의 77행·handler·scenario 목록에서 미매핑, 변경된 소스 근거, 미구현, skip, expected failure, 실패는 모두 통과로 인정하지 않는다. CSV 위험 변경은 기준 커밋과 실행된 호환 회귀에 연결된 검토가 필요하다. 호스트 전체 통과 뒤에도 Maker의 실제 UI·구버전 왕복·보고 도착·현재 비용 측정은 별도 증거가 필요하다. 현재 목록의 NOT_RUN은 제품 복원력 구현과 함께 실제 fixture/test로 채워야 하며 빈 assertion으로 통과시키지 않는다.
 
+B3는 `build_resilience_source_map.cjs --check`와 `builders/generate_catalog_snapshot.cjs --check`도 읽기 전용 소스 검사로 실행한다. 숫자 규칙 위치나 배포 기준 데이터셋이 낡으면 실패하며, `--scan-only`도 이 최신성 검사만 수행하고 제품 회귀 실행 결과를 만들지 않는다.
+
 - 재사용 입력: tools/msw/fixtures/
 - 재사용 조사 도구: tools/msw/probes/
 - 반복 실행 로그·임시 소스·중간 결과: 프로젝트 밖 시스템 임시 폴더
