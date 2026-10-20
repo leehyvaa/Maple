@@ -139,6 +139,7 @@ script PersistenceCompositionLogic extends Logic
 			notify=function(owner,kind,detail)self:SendRecoveryNotification(owner,kind,detail)end,
 			business=function(owner,family)
 				if family=="MANUAL_RUNTIME" then return _ManualRuntimeRecoveryLogic:Finalize(owner) end
+				if family=="AUTO_RUNTIME" then return _AutoRuntimeRecoveryLogic:Finalize(owner) end
 				if family=="DIAMOND_REGISTRATION" then return _DiamondLeagueRegistrationLogic:Finalize(owner) end
 				if family=="ALLIANCE_FINANCIAL" then return _EndgameApplicationSupportLogic:ReconcileConfirmedAccountWrite(owner) end
 				if family=="MARKET_BIDS" or family=="MARKET_RELEASES" or family=="MARKET_ENTITLEMENTS" then
@@ -330,6 +331,7 @@ script PersistenceCompositionLogic extends Logic
 		if kind=="WRITE" then bridge:ReceiveWriteReconciliation(detail.requestId,detail.requestOperation or "",detail.reason or "",userId)
 		elseif kind=="BUSINESS" then
 			if detail.family=="MANUAL_RUNTIME" then bridge:PublishRecoveredRuntimeResult(detail.requestId,detail.requestOperation or "") end
+			if detail.family=="AUTO_RUNTIME" then bridge:PublishRecoveredAutoResult(detail.requestId,detail.requestOperation or "") end
 			bridge:ReceiveBusinessReconciliation(detail.requestId,detail.requestOperation or "",detail.reason or "",detail.family,userId)
 		end
 	end

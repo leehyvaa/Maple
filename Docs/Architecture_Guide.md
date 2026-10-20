@@ -347,6 +347,8 @@ UIScreenDismissLogic은 크기별 종료 입력을 소유한다. L 좌상단 뒤
 
 `ManualRuntimeRecoveryLogic`은 deferred `MANUAL_DISPATCH`가 이미 확정한 원 runtime의 활성화만 담당한다. 정상 publish에는 새 DB 호출과 복구 기록이 없다. publish false/예외에는 원 header 문자열·draft/token·인증된 요청 ID를 RAM에 보존하고 기존 business continuation 스케줄러로 재개한다. 이미 공개된 같은 runtime의 진행은 되돌리지 않는다. 리그 입장은 원 pendingMatch의 started 표시까지 끝낸 뒤 `MANUAL_RUNTIME` 완료를 전달한다. 완료 metadata는 원 subscriber와 이후 read-only 확인에서 읽을 수 있고 다른 진행 중 요청의 staged 결과를 덮지 않는다. header/token/owner 불일치는 자동 재생성을 중단하고 범위를 제한한다. 추가 계정 저장/차감/ID/영수증 형식은 없으며 ROLLFORWARD·RECHECK OFF는 보존한 후처리의 실행만 멈춘다.
 
+`AutoRuntimeRecoveryLogic`은 `AUTO_DISPATCH`의 PendingJobs/Resources deferred commit 뒤 런타임 활성화만 재개한다. 원 job/token/session·장비 예약과 해당 job의 header를 보존하며, 다른 PendingJobs 행이나 이미 진행한 runtime을 되돌리지 않는다. 새 job·seed·에너지 차감·보상 계산을 반복하지 않고, 정상과 일반 runtime 복구의 추가 계정 Get/Set은0이다. 원문/owner가 바뀌면 해당 업무를 requiresRepair로 남긴다. 완성 후 원 표준/연습 출정의 metadata와 `AUTO_RUNTIME` 알림만 전달하고 UI는 같은 ID의 현재 상태를 읽는다. optional 공개 snapshot은 정상처럼1회만 시도한다. 이 복구는 저장 형식이나 기존 RAM-only 종료 손실 정책을 바꾸지 않는다.
+
 ### 리그 충전의 저장 경계
 
 `LeagueApplicationLogic:RechargeTicket`은 기존 `PersistenceUnitOfWorkLogic`에 `League`와 `Resources`를 함께 참여시킵니다. 진행권 증가·일일 충전 횟수·재화 차감·기존 지급 영수증을 한 번에 저장하고, 실패 시 두 aggregate의 payload/cache를 함께 복원합니다. 같은 충전 action의 영수증 검사는 한도 판정보다 먼저 수행하므로 재요청이 무료 추가 지급이나 거짓 한도 오류를 만들지 않습니다. `PlayerLeagueComponent:PushSeasonHistory`의 최근 기록 보존은 저장 key의 문자열 순서가 아니라 시즌 번호의 숫자 순서를 사용합니다.

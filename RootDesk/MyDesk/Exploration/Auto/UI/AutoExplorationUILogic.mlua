@@ -520,6 +520,15 @@ script AutoExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnAutoRuntimeConfirmed(PersistenceBusinessConfirmedEvent event)
+		-- A runtime continuation must finish before a dispatch may be shown as playable.
+		if self._T.autoResilience==nil then return end
+		_AutoRequestRecoveryLogic:RuntimeProof(self._T.autoResilience,event.RequestId,event.RequestOperation,
+			event.StorageOperation,event.Family,self:RecoveryPorts())
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean RouteOwnedAutoResult(string operation, table owner, string action, string payload)
 		-- A mismatched or expired loading ticket cannot force another screen to navigate.
 		if _IllustratedLoadingLogic.Mode ~= "" then

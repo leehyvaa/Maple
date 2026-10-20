@@ -124,6 +124,12 @@ class AutoRequestRecoveryTests(unittest.TestCase):
     def test_client_end_retires_background_observer(self):
         self.check("view:TrackAutoRequest('ClaimAuto','claim','job-1');tick(2);helper:Discard(state());tick(20);assert(#proofs==0 and #reads==0 and state().intent==nil)")
 
+    def test_runtime_completion_cancels_queued_metadata_and_reads_once(self):
+        self.check("view:TrackAutoRequest('StartAuto','start','');tick(2);helper:RuntimeProof(state(),'start','RequestStartAutoExploration','AUTO_DISPATCH_RUNTIME','AUTO_RUNTIME',view:RecoveryPorts());tick(2);assert(#proofs==0 and #reads==1 and state().intent.confirmed)")
+
+    def test_wrong_runtime_proof_and_late_closed_proof_never_reopens(self):
+        self.check("view:TrackAutoRequest('StartAuto','start','');helper:RuntimeProof(state(),'start','RequestClaimAutoExploration','AUTO_DISPATCH_RUNTIME','AUTO_RUNTIME',view:RecoveryPorts());assert(not state().intent.confirmed);tick(2);view:Close();local n=#routes;helper:RuntimeProof(state(),'start','RequestStartPracticeAutoExploration','AUTO_DISPATCH_RUNTIME','AUTO_RUNTIME',view:RecoveryPorts());tick(2);assert(#routes==n and #reads==0 and state().intent.confirmed)")
+
 if __name__=='__main__':unittest.main()
 
 

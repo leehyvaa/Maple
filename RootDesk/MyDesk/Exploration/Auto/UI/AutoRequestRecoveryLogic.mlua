@@ -187,6 +187,18 @@ script AutoRequestRecoveryLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RuntimeProof(table state, string requestId, string requestOperation, string storageOperation, string family, table ports)
+		-- Whole runtime completion permits one current read, without spending another mutation or resetting its budget.
+		local owner=state.intent
+		if owner==nil or owner.operation~="StartAuto" or owner.requestId~=requestId
+			or storageOperation~="AUTO_DISPATCH_RUNTIME" or family~="AUTO_RUNTIME"
+			or (requestOperation~="RequestStartAutoExploration" and requestOperation~="RequestStartPracticeAutoExploration") then return end
+		owner.rejected=nil
+		_UIRequestWaitLogic:CancelRead(owner.observer or owner)
+		self:Confirm(state,owner,ports)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Leave(table state)
 		-- Keep the original intent across visits but cancel all retired presentation callbacks.
 		for _,owner in pairs(state.requests or {}) do _UIRequestWaitLogic:Close(owner) end

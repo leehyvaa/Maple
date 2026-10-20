@@ -128,10 +128,8 @@ script FacilityJobApplicationLogic extends Logic
 					deferKeys = { _PersistenceDomainRegistryLogic.PendingJobsKey, _PersistenceDomainRegistryLogic.ResourcesKey } })
 			if result.ephemeralToken ~= nil and result.job ~= nil then
 				if result.ok and result.saveOk then
-						if not _PendingJobSupportLogic:SupportPublishEphemeralAutoRuntime(pending:BuildSupportHandle(), result.job.jobId, result.ephemeralToken) then
-						owner:GetComponent("script.PlayerDBManagerComponent"):BlockUnsafeSaves("EPHEMERAL_AUTO_RUNTIME_PUBLISH_FAILED")
-						result.ok, result.code, result.saveOk = false, "RUNTIME_PUBLISH_FAILED", false
-					end
+					local published=_AutoRuntimeRecoveryLogic:Publish(owner,result,publicSnapshot)
+					if not published.ok then result.ok,result.code,result.saveOk=false,published.code,false end
 				else
 						_PendingJobSupportLogic:SupportDiscardEphemeralAutoDraft(pending:BuildSupportHandle(), result.job.jobId, result.ephemeralToken)
 				end

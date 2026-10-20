@@ -308,6 +308,18 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method void PublishRecoveredAutoResult(string requestId, string requestOperation)
+		-- Auto runtime completion metadata belongs only to the original authenticated standard/practice dispatch.
+		if requestOperation~="RequestStartAutoExploration" and requestOperation~="RequestStartPracticeAutoExploration" then return end
+		if requestId=="" or #requestId>128 then return end
+		local pending=self.Entity:GetComponent("script.PendingJobComponent")
+		local record=pending~=nil and pending._T.autoRuntimeRecovery or nil
+		if record==nil or record.owner~=self.Entity or record.done~=true or record.requestId~=requestId
+			or record.requestOperation~=requestOperation then return end
+		self:PublishObservedCandidate({operation="StartAuto",requestId=requestId,ok=true,code="OK",version=record.version or 0})
+	end
+
+	@ExecSpace("ServerOnly")
 	method void PublishObservedCandidate(table candidate)
 		-- Cache bounded completion metadata without replacing another in-flight request's staged candidate.
 		self:PruneObservedResults()

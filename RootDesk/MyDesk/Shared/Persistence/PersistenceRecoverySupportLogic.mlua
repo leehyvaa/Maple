@@ -334,12 +334,13 @@ script PersistenceRecoverySupportLogic extends Logic
 		-- Shared effects resume from the proven account outbox/receipts; normal successful writes add no work.
 		if write==nil then return end
 		local runtime=write.kind=="RUNTIME" and write.committed==true
-			and (write.reason=="MANUAL_DISPATCH_RUNTIME" or write.reason=="LEAGUE_DISPATCH_RUNTIME")
+			and (write.reason=="MANUAL_DISPATCH_RUNTIME" or write.reason=="LEAGUE_DISPATCH_RUNTIME" or write.reason=="AUTO_DISPATCH_RUNTIME")
 		if not runtime and (write.confirmed==nil or write.confirmed.ok~=true) then return end
 		local family, keys = nil, nil
 		if runtime then
 			family,keys="MANUAL_RUNTIME",{"ActiveRun"}
 			if write.reason=="LEAGUE_DISPATCH_RUNTIME" then table.insert(keys,"League") end
+			if write.reason=="AUTO_DISPATCH_RUNTIME" then family,keys="AUTO_RUNTIME",{"PendingJobs"} end
 		elseif write.reason=="DIAMOND_ROSTER_REGISTER" or write.reason=="DIAMOND_ROSTER_REGISTERED" then
 			family,keys="DIAMOND_REGISTRATION",{"League"}
 		elseif string.sub(write.reason or "", 1, 11) == "MARKET_BID_" then family, keys = "MARKET_BIDS", { "Resources" }
