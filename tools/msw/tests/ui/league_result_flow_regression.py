@@ -86,6 +86,9 @@ class LeagueResultFlowRegression(unittest.TestCase):
                 assert(row:GetChildByName('PointsText').TextGUIRendererComponent.Text=='3P')
             end
             ackRequests={}
+            proofQueries={};_UIRequestWaitLogic:RegisterPolicyPort({enabled=function()return true end})
+            _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,bridge,operation,id,query)
+                table.insert(proofQueries,{operation=operation,id=id,query=query})end}
             _UserService={LocalPlayer={GetComponent=function()return {}end}}
             _GameRequestBridgeLeagueLogic={RequestAcknowledgeLeagueSettlement=function(_,bridge,id,action)
                 table.insert(ackRequests,{id=id,action=action})end}
@@ -229,6 +232,23 @@ class LeagueResultFlowRegression(unittest.TestCase):
             assert(not flow:IsAckPresentationBlocking() and #routes==count)
             assert(not flow:TryStartSettlementFlow(league,nil) and flow.PendingAckActionId==id)
             ack(true);assert(#routes==count and flow.ActiveFlow==nil)
+        """)
+
+    def test_lost_ack_success_uses_single_metadata_query_and_late_push_without_reopening(self):
+        self.lua.execute("""
+            finished=0
+            assert(flow:TryStartSettlementFlow(league,function()finished=finished+1 end));openStandings()
+            standings:OnActionButtonClicked();local id=flow.PendingAckActionId
+            _UIRequestWaitLogic:Advance(10);_UIRequestWaitLogic:Advance(2)
+            assert(#proofQueries==1 and proofQueries[1].id==id)
+            local query=proofQueries[1].query;local count=#routes
+            flow:ObserveAckResult(query,'AcknowledgeLeagueSettlement',id,false,false)
+            assert(flow.PendingAckActionId==id)
+            flow:ObserveAckResult(query,'GetLeague',id,true,true);assert(flow.PendingAckActionId==id)
+            flow:ObserveAckResult(query,'AcknowledgeLeagueSettlement',id,true,true)
+            flow:OnUpdate(100);_UIRequestWaitLogic:Advance(100)
+            assert(flow.PendingAckActionId=='' and #proofQueries==1 and #ackRequests==1)
+            assert(finished==0 and #routes==count and not flow.PresentingReward)
         """)
 
     def test_presentation_exception_returns_after_confirmed_ack(self):

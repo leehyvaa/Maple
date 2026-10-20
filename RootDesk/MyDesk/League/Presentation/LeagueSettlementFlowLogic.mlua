@@ -137,6 +137,7 @@ script LeagueSettlementFlowLogic extends Logic
 		if self.AckTimerId > 0 then pcall(function() _TimerService:ClearTimer(self.AckTimerId) end) end
 		if self._T.ackWaitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.ackWaitOwner) end
 		self._T.ackWaitOwner, self._T.ackBackground = nil, false
+		self._T.ackProofQuery = nil
 		self.AckTimerId = 0
 		self.PendingAckActionId = ""
 		self.AckTimedOut = false
@@ -173,6 +174,40 @@ script LeagueSettlementFlowLogic extends Logic
 		self.ActiveFlow, self.PresentingReward = nil, false
 		self.AckReturnStage = ""
 		self._T.ackCompletion, self._T.returnRemaining = nil, nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void QueryAckCompletion()
+		-- One zero-storage metadata lookup also observes a later normal success whose original reply was lost.
+		local owner, original = self._T.ackWaitOwner, self.PendingAckActionId
+		if owner == nil or original == "" or self._T.ackProofQuery ~= nil then return end
+		_UIRequestWaitLogic:DeferRead(owner, {current=function()
+			return self.PendingAckActionId == original and self._T.ackWaitOwner == owner
+		end, read=function()
+			local player = _UserService.LocalPlayer
+			local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+			if bridge == nil then return end
+			self._T.ackProofQuery = "league-ack-proof-" .. _UtilLogic:NewGuid()
+			_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge, "AcknowledgeLeagueSettlement", original, self._T.ackProofQuery)
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveAckResult(string queryId, string operation, string originalRequestId, boolean known, boolean ok)
+		-- A proof consumes only its original intent; missing metadata never enables another ACK.
+		if queryId ~= self._T.ackProofQuery or operation ~= "AcknowledgeLeagueSettlement"
+			or originalRequestId ~= self.PendingAckActionId or not known then return end
+		if ok then self:ObserveAckWriteConfirmation(originalRequestId, "LEAGUE_SETTLEMENT_ACK") return end
+		self:ClearAckTracking()
+		self.ActiveFlow, self.PresentingReward = nil, false
+		self.AckReturnStage = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnAckResultObserved(PersistenceObservedResultEvent event)
+		-- This channel contains no reward payload and cannot replay the old result-screen continuation.
+		self:ObserveAckResult(event.QueryId, event.Operation, event.RequestId, event.Known, event.Ok)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -241,7 +276,9 @@ script LeagueSettlementFlowLogic extends Logic
 		self._T.ackWaitOwner = owner
 		_UIRequestWaitLogic:Track(owner, "AcknowledgeLeagueSettlement", self.PendingAckActionId, {
 			visual = function() if self._T.ackWaitOwner == owner then self:DeferAckPresentation() end end,
-			expired = function() if self._T.ackWaitOwner == owner then self:DeferAckPresentation() end end
+			expired = function()
+				if self._T.ackWaitOwner == owner then self:DeferAckPresentation() self:QueryAckCompletion() end
+			end
 		})
 		self:SendSettlementAck()
 	end
@@ -266,6 +303,7 @@ script LeagueSettlementFlowLogic extends Logic
 	method void OnUpdate(number delta)
 		-- Bounds missing replies and a completed callback that never hands ownership to the next screen.
 		local step = math.max(0, delta)
+		if self._T.ackBackground and self.AckTimedOut and self._T.ackProofQuery == nil then self:QueryAckCompletion() end
 		if self.PendingAckActionId ~= "" and not self.AckTimedOut then
 			self._T.ackRemaining = math.max(0, (self._T.ackRemaining or 5) - step)
 			if self._T.ackRemaining <= 0 then self:OnAckTimeout(self.PendingAckActionId) end
