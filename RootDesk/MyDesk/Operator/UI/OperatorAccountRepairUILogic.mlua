@@ -1,0 +1,287 @@
+@Logic
+script OperatorAccountRepairUILogic extends Logic
+	property string PageId = "OPS_ACCOUNT_REPAIR"
+	property string Root = "PageHost/ActionPage/"
+	property boolean Visible = false
+	property string RecipeId = "PRESENTATION_SETTINGS_V1"
+	property string PreviewId = ""
+	property string ApprovedSignature = ""
+	property string PreviewRequest = ""
+	property string StatusRequest = ""
+	property table Preview = nil
+	property table CommitIntent = nil
+	property table WaitOwner = nil
+
+	@ExecSpace("ClientOnly")
+	method string C(string key)
+		-- Repair copy describes only fixed recipes and server-provided impact, never raw economic values.
+		return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.repair." .. key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanRepair()
+		-- Client visibility is advisory; every server endpoint independently checks ACCOUNT_REPAIR and flags.
+		local view = _OperatorWorkspaceViewSupportLogic
+		if view.OwnRoleState ~= "ready" or view.OwnRole.verified ~= true then return false end
+		for _, role in ipairs(view.OwnRole.roles or {}) do if role == "SECURITY_ADMIN" then return true end end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Field(string name)
+		-- Reuse the existing typed operator form, with no arbitrary JSON or economic amount input.
+		return string.match(_OperatorWorkspaceViewSupportLogic:Input(self.Root .. name) or "", "^%s*(.-)%s*$") or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Signature()
+		-- Length-prefixed fields bind approval to the exact target, recipe, reason and case.
+		local out = {}
+		for _, value in ipairs({self:Field("Quantity"), self.RecipeId, self:Field("Reason"), self:Field("CaseId")}) do
+			table.insert(out, tostring(#value) .. ":" .. value)
+		end
+		return table.concat(out, "|")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetVisible(boolean visible)
+		-- Leaving the page cancels visual ownership and approvals, never an already submitted repair.
+		self.Visible = visible
+		if visible then return end
+		if self.WaitOwner ~= nil then _UIRequestWaitLogic:Close(self.WaitOwner) end
+		self.WaitOwner = nil
+		self.PreviewId, self.ApprovedSignature, self.PreviewRequest, self.StatusRequest = "", "", "", ""
+		self.Preview = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Enter(string profileCode)
+		-- Every visit requires a fresh review; the original commit identity survives navigation.
+		self:SetVisible(false)
+		self.Visible = true
+		self.WaitOwner = {active=true, waitReads=self.CommitIntent ~= nil and (self.CommitIntent.statusReads or 0) or 0}
+		self.RecipeId = "PRESENTATION_SETTINGS_V1"
+		if self.CommitIntent ~= nil then profileCode = self.CommitIntent.target self.RecipeId = self.CommitIntent.recipe end
+		_OperatorWorkspaceViewSupportLogic:SetFieldLabels(self:C("target"), self:C("reason"), self:C("case"))
+		_OperatorWorkspaceViewSupportLogic:SetInput(self.Root .. "Quantity", profileCode or "")
+		_OperatorWorkspaceViewSupportLogic:SetInput(self.Root .. "Reason", "")
+		_OperatorWorkspaceViewSupportLogic:SetInput(self.Root .. "CaseId", "")
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", self:C("intro"))
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "ErrorText", "")
+		self:Render()
+		if self.CommitIntent ~= nil and self.CommitIntent.target == (profileCode or "") then self:ScheduleStatus() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleRecipe()
+		-- Choose between the two server-reviewed recipes; arbitrary recipe identifiers cannot be entered.
+		if not self.Visible or not self:CanRepair() or self.CommitIntent ~= nil or self.PreviewRequest ~= "" then return end
+		self.RecipeId = self.RecipeId == "PRESENTATION_SETTINGS_V1" and "LEGACY_TERMINAL_V1" or "PRESENTATION_SETTINGS_V1"
+		self.PreviewId, self.ApprovedSignature, self.Preview = "", "", nil
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Only this visible page owns the shared form controls; unconfirmed commits cannot be sent again.
+		if not self.Visible then return end
+		local view = _OperatorWorkspaceViewSupportLogic
+		view:SetText("PageTitle", self:C("title"))
+		view:SetText("PageHint", self:C("hint"))
+		view:SetEnabled(self.Root .. "TemplatePicker", true)
+		view:SetText(self.Root .. "TemplatePicker", self:C(self.RecipeId))
+		view:SetText(self.Root .. "ReviewButton", self:C(self.CommitIntent ~= nil and "status" or "preview"))
+		view:SetText(self.Root .. "CommitButton", self:C("commit"))
+		local reviewing = self.PreviewRequest ~= "" or self.StatusRequest ~= ""
+		for _, name in ipairs({"ReviewButton", "CommitButton", "TemplatePicker"}) do
+			local control = view:Control(self.Root .. name)
+			if isvalid(control) and control.ButtonComponent ~= nil then
+				control.Enable = true
+				local allowed = self:CanRepair() and not reviewing
+				if name == "CommitButton" then allowed = allowed and self.CommitIntent == nil and self.PreviewId ~= "" and self.Preview ~= nil and self.Preview.requiresRepair == true and self.ApprovedSignature == self:Signature() end
+				if name == "TemplatePicker" then allowed = allowed and self.CommitIntent == nil end
+				control.ButtonComponent.Enable = allowed
+			end
+		end
+		for _, name in ipairs({"Quantity", "Reason", "CaseId"}) do
+			local control = view:Control(self.Root .. name)
+			if isvalid(control) and control.TextGUIRendererInputComponent ~= nil then control.TextGUIRendererInputComponent.Enable = self.CommitIntent == nil end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Track(string operation, string requestId, string kind)
+		-- Presentation expires independently of the server repair, including timer and callback failures.
+		local owner = self.WaitOwner
+		_UIRequestWaitLogic:Track(owner, operation, requestId, {visual=function()
+			if self.Visible and self.WaitOwner == owner then _OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "ErrorText", self:C("pending")) end
+		end, expired=function()
+			if self.WaitOwner ~= owner then return end
+			if kind == "PREVIEW" and self.PreviewRequest == requestId then self.PreviewRequest = "" end
+			if kind == "STATUS" and self.StatusRequest == requestId then self.StatusRequest = "" end
+			self:Render()
+			if kind ~= "PREVIEW" then self:ScheduleStatus() end
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Review()
+		-- The server computes an immutable fixed-recipe plan; a local edit cannot authorize its successor.
+		if not self.Visible or not self:CanRepair() or self.PreviewRequest ~= "" then return end
+		if self.CommitIntent ~= nil then self:RequestStatus() return end
+		local target, reason, caseId = self:Field("Quantity"), self:Field("Reason"), self:Field("CaseId")
+		if target == "" or reason == "" or caseId == "" then
+			_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "ErrorText", self:C("need_fields")) return
+		end
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
+		if bridge == nil then return end
+		self.PreviewId, self.ApprovedSignature, self.Preview = "", "", nil
+		self._T.previewSignature = self:Signature()
+		self.PreviewRequest = "repair-preview-" .. string.gsub(_UtilLogic:NewGuid(), ":", "")
+		self:Track("PreviewOperatorRepair", self.PreviewRequest, "PREVIEW")
+		self:Render()
+		_GameRequestBridgeFeatureLogic:RequestPreviewOperatorRepair(bridge, _HttpService:JSONEncode({
+			targetProfileCode=target, recipeId=self.RecipeId, reason=reason, caseId=caseId}), self.PreviewRequest)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Commit()
+		-- Submit the reviewed preview once; neither timeout, reopen nor status polling repeats the mutation.
+		if not self.Visible or not self:CanRepair() or self.CommitIntent ~= nil or self.PreviewId == ""
+			or self.Preview == nil or self.Preview.requiresRepair ~= true
+			or self.PreviewRequest ~= "" or self.ApprovedSignature ~= self:Signature() then return end
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
+		if bridge == nil then return end
+		local intent = {id="repair-commit-" .. string.gsub(_UtilLogic:NewGuid(), ":", ""), previewId=self.PreviewId,
+			target=self:Field("Quantity"), recipe=self.RecipeId, operationId=self.Preview.operationId, state="UNKNOWN", statusReads=0}
+		self.CommitIntent = intent
+		self.WaitOwner.waitReads = 0
+		self.PreviewId, self.ApprovedSignature = "", ""
+		self:Track("CommitOperatorRepair", intent.id, "COMMIT")
+		self:Render()
+		_GameRequestBridgeFeatureLogic:RequestCommitOperatorRepair(bridge, _HttpService:JSONEncode({previewId=intent.previewId}), intent.id)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleStatus()
+		-- Two coalesced automatic status reads per submitted repair; an unknown result never becomes success.
+		local intent, owner = self.CommitIntent, self.WaitOwner
+		if intent == nil or owner == nil or not self.Visible or self.StatusRequest ~= "" then return end
+		_UIRequestWaitLogic:DeferRead(owner, {current=function()
+			return self.Visible and self.WaitOwner == owner and self.CommitIntent == intent and self:Field("Quantity") == intent.target
+		end, read=function() self:RequestStatus() end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestStatus()
+		-- OFF still permits server-authorized status; this method has no repair or optimistic apply capability.
+		if not self.Visible or self.CommitIntent == nil or self.StatusRequest ~= "" then return end
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
+		if bridge == nil then return end
+		local intent = self.CommitIntent
+		self.StatusRequest = "repair-status-" .. string.gsub(_UtilLogic:NewGuid(), ":", "")
+		intent.statusReads = self.WaitOwner ~= nil and (self.WaitOwner.waitReads or 0) or intent.statusReads
+		local request = intent.operationId ~= "" and {operationId=intent.operationId} or {targetProfileCode=intent.target}
+		self:Track("GetOperatorRepairStatus", self.StatusRequest, "STATUS")
+		self:Render()
+		_GameRequestBridgeFeatureLogic:RequestGetOperatorRepairStatus(bridge, _HttpService:JSONEncode(request), self.StatusRequest)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Summary(table payload)
+		-- Whitelist impact fields; never render arbitrary account payloads, unknown keys or economic balances.
+		if payload == nil then return self:C("pending") end
+		local lines = {self:C("target") .. ": " .. tostring(payload.targetProfileCode or ""),
+			self:C(payload.recipeId == "LEGACY_TERMINAL_V1" and "LEGACY_TERMINAL_V1" or "PRESENTATION_SETTINGS_V1")}
+		for _, key in ipairs({"originalBytes", "writeKeyCount", "writeBytes", "estimatedSetCredits"}) do
+			local value = tonumber(payload[key])
+			if value ~= nil and value >= 0 and value < math.huge then table.insert(lines, self:C(key) .. ": " .. tostring(value)) end
+		end
+		local effects = {PREVIEW=true, PENDING=true, UNCONFIRMED=true, CONFIRMED=true, NOT_STARTED=true}
+		local audits = {NOT_STARTED=true, INTENT_COMMITTED=true, PENDING=true, COMMITTED=true}
+		if effects[payload.effectState or ""] then table.insert(lines, self:C("effect") .. ": " .. self:C("state_" .. payload.effectState)) end
+		if audits[payload.auditState or ""] then table.insert(lines, self:C("audit") .. ": " .. self:C("audit_" .. payload.auditState)) end
+		if type(payload.operationId) == "string" then table.insert(lines, self:C("operation") .. ": " .. payload.operationId) end
+		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Reason(string code)
+		-- Fixed repair failures explain a meaningful next step without exposing account internals.
+		local known = {FEATURE_DISABLED=true, OPERATOR_FORBIDDEN=true, PREVIEW_STALE=true, TARGET_NOT_LOCAL=true,
+			REPAIR_BUSY=true, REPAIR_PLAN_INVALID=true, AUDIT_UNAVAILABLE=true}
+		if known[code] then return self:C("error_" .. code) end
+		return _OperatorWorkspaceViewSupportLogic:Reason(code)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyResponse(string operation, string requestId, boolean ok, string code, table payload)
+		-- Consume exact correlations; a late commit updates private intent but cannot replace another screen.
+		if operation == "PreviewOperatorRepair" then
+			if requestId ~= self.PreviewRequest or requestId == "" then return end
+			self.PreviewRequest = ""
+			if self.WaitOwner ~= nil then _UIRequestWaitLogic:Resolve(self.WaitOwner, requestId) end
+			if not self.Visible then return end
+			if ok and payload ~= nil and type(payload.previewId) == "string" and payload.previewId ~= ""
+				and type(payload.operationId) == "string" and payload.operationId ~= ""
+				and payload.targetProfileCode == self:Field("Quantity") and payload.recipeId == self.RecipeId
+				and self._T.previewSignature == self:Signature() then
+				self.PreviewId, self.ApprovedSignature, self.Preview = payload.previewId, self:Signature(), payload
+				_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", self:Summary(payload))
+			else
+				local message = ok and _PresentationCopyCatalogLogic:Text("ui.p2.admin2.reset.changed_after_review") or self:Reason(code)
+				_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "ErrorText", message)
+			end
+			self:Render() return
+		end
+		local intent = self.CommitIntent
+		if intent == nil then return end
+		if operation == "CommitOperatorRepair" then if requestId ~= intent.id then return end
+		elseif operation == "GetOperatorRepairStatus" then
+			if requestId == "" or requestId ~= self.StatusRequest then return end
+			self.StatusRequest = ""
+		else return end
+		if self.WaitOwner ~= nil then _UIRequestWaitLogic:Resolve(self.WaitOwner, requestId) end
+		if payload ~= nil and (payload.targetProfileCode ~= intent.target
+			or payload.recipeId ~= intent.recipe or payload.operationId ~= intent.operationId) then return end
+		local state = payload ~= nil and payload.effectState or "UNKNOWN"
+		intent.state = state
+		local complete = state == "CONFIRMED" or state == "NOT_STARTED"
+		if self.Visible and self:Field("Quantity") == intent.target then
+			_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", self:Summary(payload))
+			_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "ErrorText", ok and "" or self:Reason(code))
+		end
+		if complete then self.CommitIntent = nil else self:ScheduleStatus() end
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnRepairResult(UIPresentationEvent event)
+		-- Repair responses share the native authenticated bridge but have their own exact UI correlation.
+		if event.Topic ~= "REQUEST_RESULT" or (event.Action ~= "PreviewOperatorRepair" and event.Action ~= "CommitOperatorRepair" and event.Action ~= "GetOperatorRepairStatus") then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil then return end
+		local payload = nil
+		if envelope.payloadJson ~= nil and envelope.payloadJson ~= "" then payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action) end
+		self:ApplyResponse(event.Action, envelope.clientActionId or "", envelope.ok == true, envelope.code or "UNKNOWN", payload)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Field edits invalidate reviewed authority immediately; global request ownership still has finite deadlines.
+		if not self.Visible then return end
+		if self.PreviewId ~= "" and (not self:CanRepair() or self.ApprovedSignature ~= self:Signature()) then
+			self.PreviewId, self.ApprovedSignature, self.Preview = "", "", nil
+			_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "ErrorText", _PresentationCopyCatalogLogic:Text("ui.p2.admin2.reset.changed_after_review"))
+		end
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Only client presentation memory ends here; server operations and audit/receipt state are untouched.
+		self:SetVisible(false)
+		self.CommitIntent = nil
+	end
+end

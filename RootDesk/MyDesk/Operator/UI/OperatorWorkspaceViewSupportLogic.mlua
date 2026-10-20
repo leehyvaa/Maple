@@ -224,6 +224,19 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 			self:SetEnabled("PageHost/ToolsPage/" .. name, labels[index] ~= nil)
 			self:SetText("PageHost/ToolsPage/" .. name, labels[index] or "")
 		end
+		-- The authored ninth slot was a hidden legacy diagnostic button; the existing account overview stays elsewhere.
+		local repairAllowed = false
+		if not testing and self.OwnRoleState == "ready" and self.OwnRole.verified == true then
+			for _, role in ipairs(self.OwnRole.roles or {}) do if role == "SECURITY_ADMIN" then repairAllowed = true end end
+		end
+		local repair = self:Control("PageHost/ToolsPage/Diagnostics")
+		if isvalid(repair) and repair.UITransformComponent ~= nil then
+			repair.UITransformComponent.anchoredPosition = Vector2(456, -105)
+			repair.UITransformComponent.RectSize = Vector2(418, 100)
+			if repair.TextGUIRendererComponent ~= nil then repair.TextGUIRendererComponent.FontSize = 27 end
+		end
+		self:SetEnabled("PageHost/ToolsPage/Diagnostics", repairAllowed)
+		self:SetText("PageHost/ToolsPage/Diagnostics", _PresentationCopyCatalogLogic:Text("ui.p2.admin2.repair.title"))
 		self:SetText("PageHost/ToolsPage/Hint", self:W(testing and "tool_hint_testing" or "tool_hint_ops"))
 	end
 

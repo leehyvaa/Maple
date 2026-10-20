@@ -282,6 +282,7 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		_OperatorConnectionUILogic:ResetSession()
+		if _OperatorAccountRepairUILogic ~= nil then _OperatorAccountRepairUILogic:SetVisible(false) end
 		-- Invalidates the current workspace visit without disconnecting lifetime handlers or resubmitting mutations.
 		self:Invalidate()
 	end
@@ -397,7 +398,9 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/AccountButton", self.ProfileCode ~= "")
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/AuditButton", true)
 		_OperatorWorkspaceViewSupportLogic:SetText("StatusText", "")
-		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/TemplatePicker", pageId == "BULK_EDIT")
+		local repairPage = _OperatorAccountRepairUILogic ~= nil and pageId == _OperatorAccountRepairUILogic.PageId
+		if _OperatorAccountRepairUILogic ~= nil then _OperatorAccountRepairUILogic:SetVisible(repairPage) end
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/TemplatePicker", pageId == "BULK_EDIT" or repairPage)
 		-- The paid/free checkbox belongs to the editable reclaim/mail drafts only; review pages show the result in the body.
 		local gradePage = pageId == "RECLAIM_EDIT" or pageId == "COMPENSATION_EDIT" or pageId == "BULK_EDIT"
 		_OperatorWorkspaceViewSupportLogic:ShowCrystalGrade(self.CrystalChoice and gradePage, self.CrystalGrade)
@@ -405,7 +408,7 @@ script OperatorWorkspaceUILogic extends Logic
 			or pageId == "FLAGS" or pageId == "GLOBAL_MAIL" or pageId == "COMPENSATION_PICK" or pageId == "MAIL_TEMPLATE_PICK" or (string.sub(pageId, 1, 8) == "ACCOUNT_" and pageId ~= "ACCOUNT_EXPORT")
 		local action = pageId == "CASE_CREATE" or pageId == "CASE_EDIT" or pageId == "RECLAIM_EDIT" or pageId == "RECLAIM_REVIEW" or pageId == "COMPENSATION_EDIT"
 			or pageId == "COMPENSATION_REVIEW" or pageId == "RESTORE_REVIEW" or pageId == "RESTRICT_EDIT"
-			or pageId == "FLAG_EDIT" or pageId == "ROLE_EDIT" or pageId == "BULK_EDIT" or pageId == "NOTICE_EDIT" or pageId == "GLOBAL_MAIL_EDIT"
+			or pageId == "FLAG_EDIT" or pageId == "ROLE_EDIT" or pageId == "BULK_EDIT" or pageId == "NOTICE_EDIT" or pageId == "GLOBAL_MAIL_EDIT" or repairPage
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage", grid)
 		local assetPicker = pageId == "COMPENSATION_PICK" and self._T.customMailPicker == true
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/AssetPage",assetPicker)
@@ -479,6 +482,7 @@ script OperatorWorkspaceUILogic extends Logic
 			_OperatorAccountResetUILogic:Enter()
 		end
 		if connectionPage then _OperatorConnectionUILogic:Enter() end
+		if repairPage then _OperatorAccountRepairUILogic:Enter(self.ProfileCode) end
 		self:RenderDraftActions()
 		self:RenderDataFreshness()
 	end
@@ -521,6 +525,12 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnAction(string action)
+		-- The fixed repair form owns its controls and cannot fall through to generic asset mutations.
+		if _OperatorAccountRepairUILogic ~= nil and self.PageId == _OperatorAccountRepairUILogic.PageId then
+			if action == "PageHost/ActionPage/ReviewButton" then _OperatorAccountRepairUILogic:Review() return end
+			if action == "PageHost/ActionPage/CommitButton" then _OperatorAccountRepairUILogic:Commit() return end
+			if action == "MAIL_TEMPLATE_PICK" then _OperatorAccountRepairUILogic:CycleRecipe() return end
+		end
 		if action == "CRYSTAL_PAID" or action == "CRYSTAL_FREE" then self:ChooseCrystalGrade(action == "CRYSTAL_PAID" and "PAID" or "FREE") return end
 		if string.sub(action, 1, 8) == "CATEGORY" then self:CategoryAction(tonumber(string.sub(action, 9)) or 0) return end
 		if string.sub(action, 1, 9) == "CODE_COPY" then self:SelectAccountCode(tonumber(string.sub(action, 10)) or 0) return end
@@ -569,6 +579,10 @@ script OperatorWorkspaceUILogic extends Logic
 		end
 		if self.PageId == "TEST_TOOLS" then self:RunTool(action) return end
 		if self.PageId == "TOOLS" then
+			if action == "PageHost/ToolsPage/Diagnostics" then
+				if _OperatorAccountRepairUILogic ~= nil and _OperatorAccountRepairUILogic:CanRepair() then self:NavigatePage(_OperatorAccountRepairUILogic.PageId) end
+				return
+			end
 			if action == "PageHost/ToolsPage/Console" then self:NavigatePage("OPS_CONNECTION") return end
 			if action == "PageHost/ToolsPage/Events" then self:ShowCatalog("FLAGS") return end
 			if action == "PageHost/ToolsPage/Notices" then self:BeginRole() return end
@@ -1783,7 +1797,7 @@ script OperatorWorkspaceUILogic extends Logic
 		if string.sub(pageId, 1, 5) == "CASE_" then group = "CASES"
 		elseif pageId == "EVENTS" or pageId == "ANNOUNCEMENTS" or pageId == "NOTICE_EDIT" then group = "EVENTS"
 		elseif pageId == "GLOBAL_MAIL" or pageId == "MAIL_TEMPLATE_PICK" or pageId == "BULK_EDIT" or pageId == "BULK_JOBS" then group = "MAIL"
-		elseif pageId == "TOOLS" or pageId == "TEST_TOOLS" or pageId == "FLAGS" or pageId == "ROLE_EDIT" or pageId == "OPS_CONNECTION" or pageId == _OperatorAccountResetUILogic.PageId then group = "TOOLS"
+		elseif pageId == "TOOLS" or pageId == "TEST_TOOLS" or pageId == "FLAGS" or pageId == "ROLE_EDIT" or pageId == "OPS_CONNECTION" or pageId == _OperatorAccountResetUILogic.PageId or (_OperatorAccountRepairUILogic ~= nil and pageId == _OperatorAccountRepairUILogic.PageId) then group = "TOOLS"
 		elseif pageId == "AUDIT" or pageId == "OPERATION_RESULT" then group = "AUDIT" end
 		self._T.category = group
 		local tabs = {
@@ -2480,6 +2494,7 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderDraftActions()
 		-- Every shared form owns visible and component-enabled actions explicitly.
+		if _OperatorAccountRepairUILogic ~= nil and self.PageId == _OperatorAccountRepairUILogic.PageId then _OperatorAccountRepairUILogic:Render() return end
 		local asset = self.DraftKind == "COMPENSATION" or self.DraftKind == "RECLAIM" or self.DraftKind == "RESTORE"
 		local pageAsset = self.PageId == "COMPENSATION_EDIT" or self.PageId == "COMPENSATION_REVIEW"
 			or self.PageId == "RECLAIM_EDIT" or self.PageId == "RECLAIM_REVIEW" or self.PageId == "RESTORE_REVIEW"
