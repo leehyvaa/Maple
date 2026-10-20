@@ -823,7 +823,8 @@ script TutorialFlowLogic extends Logic
 		self.TargetRetryAttempts = 0
 		local owner={active=true}
 		local requestId="tutorial-target-" .. _UtilLogic:NewGuid()
-		self._T.targetWait={owner=owner,id=requestId}
+		local targetWait={owner=owner,id=requestId}
+		self._T.targetWait=targetWait
 		_UIRequestWaitLogic:Track(owner,"TutorialTarget",requestId,{
 			visual=function() if self._T.targetWait~=nil and self._T.targetWait.owner==owner then self:Hide() end end,
 			expired=function()
@@ -836,7 +837,8 @@ script TutorialFlowLogic extends Logic
 		timeoutSeconds = math.min(10,timeoutSeconds)
 		local maximumAttempts = math.max(1, math.ceil(timeoutSeconds / retrySeconds))
 		self._T.targetRetryFrame = {elapsed=0,interval=retrySeconds,maximum=maximumAttempts}
-		self.TargetRetryTimerId = _TimerService:SetTimerRepeat(function()
+		local reserved, timerId = pcall(function() return _TimerService:SetTimerRepeat(function()
+			if self._T.targetWait ~= targetWait or not owner.active or self._T.guidanceSuspended then return end
 			if self.Completed or self.Skipped then self:ClearTargetRetry() return end
 			self.TargetRetryAttempts += 1
 			if self.TargetRetryAttempts >= maximumAttempts then
@@ -844,8 +846,13 @@ script TutorialFlowLogic extends Logic
 				return
 			end
 			self:ShowIfScreenMatches()
-		end, retrySeconds)
-		if self.TargetRetryTimerId > 0 then self._T.targetRetryFrame=nil end
+		end, retrySeconds) end)
+		if self._T.targetWait == targetWait then
+			self.TargetRetryTimerId = reserved and type(timerId) == "number" and timerId > 0 and timerId or 0
+			if self.TargetRetryTimerId > 0 then self._T.targetRetryFrame=nil end
+		elseif reserved and type(timerId) == "number" and timerId > 0 then
+			pcall(function() _TimerService:ClearTimer(timerId) end)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -892,15 +899,14 @@ script TutorialFlowLogic extends Logic
 		self._T.targetRetryFrame=nil
 		local targetWait=self._T.targetWait
 		self._T.targetWait=nil
-		if targetWait~=nil and not self._T.guidanceSuspended then
-			_UIRequestWaitLogic:Resolve(targetWait.owner,targetWait.id)
+		if targetWait~=nil then
+			if not self._T.guidanceSuspended then _UIRequestWaitLogic:Resolve(targetWait.owner,targetWait.id) end
 			_UIRequestWaitLogic:Close(targetWait.owner)
 		end
-		if self.TargetRetryTimerId > 0 then
-			_TimerService:ClearTimer(self.TargetRetryTimerId)
-			self.TargetRetryTimerId = 0
-		end
+		local timerId = self.TargetRetryTimerId
+		self.TargetRetryTimerId = 0
 		self.TargetRetryAttempts = 0
+		if timerId > 0 then pcall(function() _TimerService:ClearTimer(timerId) end) end
 	end
 
 	@ExecSpace("ClientOnly")

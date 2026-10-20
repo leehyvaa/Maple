@@ -125,6 +125,91 @@ class TutorialPersistTests(unittest.TestCase):
             assert(view._T.guidanceSuspended and view._T.targetRetryFrame==nil and registrations==1)
         ''')
 
+    def target_owner_fixture(self):
+        self.h.load_class('TutorialFlowLogic',{'OnEndPlay'})
+        self.check('''
+            target=setmetatable({_T={},Ready=false,Completed=false,Skipped=false,LayoutElapsed=0,
+                TargetRetryTimerId=0,TargetRetryAttempts=0,ReturnHomeTimerId=0,GrantRequestInFlight=false,
+                TutorialRoot={Enable=true},TargetHandlers={},TargetEntities={}}, {__index=_TutorialFlowLogic})
+            target.ClearAdvance=function()end;target.HideMoveFrames=function()end
+            target.Hide=function(self)self.TutorialRoot.Enable=false;quiet=quiet+1 end
+            target.ShowIfScreenMatches=function()targetShows=targetShows+1 end
+            local serial=0;targetCallbacks={};targetShows=0;timerFailure='NONE';timerClears={};nativeAttempts=0
+            _UtilLogic={NewGuid=function()serial=serial+1;return tostring(serial)end}
+            _OnboardingPresentationGateLogic={HelpButtonSpotlight=false}
+            _UIPresentationRuleCatalogLogic={GetNumber=function(_,key)
+                if key=='TUTORIAL_TARGET_RETRY_SECONDS'then return .2 end;return 100 end}
+            _TimerService={SetTimerRepeat=function(_,callback)
+                if timerFailure=='REGISTER_THROW'then error('TARGET_TIMER_REGISTER')end
+                table.insert(targetCallbacks,callback);return #targetCallbacks end,
+                ClearTimer=function(_,id)table.insert(timerClears,id)
+                    if timerFailure=='CLEAR_THROW'then error('TARGET_TIMER_CLEAR')end end}
+            _DataStorageService=setmetatable({},{__index=function()nativeAttempts=nativeAttempts+1;error('NO_CLIENT_DB')end})
+        ''')
+
+    def test_actual_target_owner_off_hides_at_two_and_retires_at_ten_without_tutorial_write(self):
+        self.target_owner_fixture()
+        self.check('''
+            policy=false;target:ScheduleTargetRetry();local original=target._T.targetWait.id
+            waitOwner:Advance(1.99);assert(target.TutorialRoot.Enable)
+            waitOwner:Advance(.01);assert(not target.TutorialRoot.Enable and quiet==1)
+            waitOwner:Advance(8)
+            assert(target._T.guidanceSuspended and target.TargetRetryTimerId==0 and target._T.targetWait==nil)
+            assert(waitOwner.Entries[original]==nil and #sent==0 and #proofs==0 and #loads==0 and nativeAttempts==0)
+            for _,callback in ipairs(targetCallbacks)do callback()end
+            assert(targetShows==0 and not target.TutorialRoot.Enable)
+        ''')
+
+    def test_actual_target_timer_throw_and_clear_throw_cannot_extend_deadline_or_keep_native_owner(self):
+        self.target_owner_fixture()
+        self.check('''
+            timerFailure='REGISTER_THROW'
+            assert(pcall(function()target:ScheduleTargetRetry()end),'optional target timer exception must not abort caller')
+            assert(target._T.targetRetryFrame~=nil and target.TargetRetryTimerId==0)
+            waitOwner:Advance(2);assert(not target.TutorialRoot.Enable)
+            waitOwner:Advance(8);assert(target._T.guidanceSuspended and target._T.targetWait==nil)
+            target._T.guidanceSuspended=false;target.TutorialRoot.Enable=true;timerFailure='NONE'
+            target:ScheduleTargetRetry();local second=target.TargetRetryTimerId
+            assert(second>0);timerFailure='CLEAR_THROW'
+            waitOwner:Advance(2);waitOwner:Advance(8)
+            assert(not target.TutorialRoot.Enable and target.TargetRetryTimerId==0 and target._T.targetWait==nil)
+            assert(#sent==0 and nativeAttempts==0)
+        ''')
+
+    def test_actual_target_replaced_and_endplay_callbacks_cannot_suspend_or_reopen_new_owner(self):
+        self.target_owner_fixture()
+        self.check('''
+            target:ScheduleTargetRetry();local old=targetCallbacks[1]
+            target:ClearTargetRetry();target:ScheduleTargetRetry()
+            local current=target._T.targetWait;local currentTimer=target.TargetRetryTimerId
+            target.TargetRetryAttempts=49;old()
+            assert(target._T.targetWait==current and target.TargetRetryTimerId==currentTimer)
+            assert(target.TargetRetryAttempts==49 and not target._T.guidanceSuspended and targetShows==0)
+            target:OnEndPlay();for _,callback in ipairs(targetCallbacks)do callback()end
+            assert(target.TargetRetryTimerId==0 and target._T.targetWait==nil and targetShows==0)
+            assert(#sent==0 and #proofs==0 and #loads==0 and nativeAttempts==0)
+        ''')
+
+    def test_actual_target_hide_child_and_show_exceptions_cannot_preserve_modal_after_deadline(self):
+        self.target_owner_fixture()
+        source=(ROOT/'RootDesk/MyDesk/Tutorial/TutorialFlowLogic.mlua').read_text(encoding='utf-8-sig')
+        body=next(body for name,_,body in method_bodies(source) if name=='Hide')
+        self.lua.globals().actualTargetHide=self.lua.eval(
+            'function(self)\n'+lower_continue(lower_compound_assignments(body))+'\nend')
+        self.check('''
+            target.Hide=actualTargetHide
+            target.HideMoveFrames=function()error('TARGET_CHILD_HIDE')end
+            target.ShowIfScreenMatches=function()error('TARGET_SHOW_CONSUMER')end
+            target:ScheduleTargetRetry();local original=target._T.targetWait
+            assert(not pcall(targetCallbacks[1]))
+            waitOwner:Advance(2)
+            assert(not target.TutorialRoot.Enable and original.owner.nonblocking)
+            waitOwner:Advance(8)
+            assert(target._T.guidanceSuspended and target._T.targetWait==nil and not original.owner.active)
+            assert(target.TargetRetryTimerId==0 and not target.TutorialRoot.Enable)
+            assert(pcall(targetCallbacks[1]) and #sent==0 and nativeAttempts==0)
+        ''')
+
     def test_real_facade_late_grant_cannot_show_overlay_after_deadline(self):
         self.check('''
             view=_TutorialFlowLogic;view._T={};view.GrantGeneration=1;view.Completed=false;view.Skipped=false
