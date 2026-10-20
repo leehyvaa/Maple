@@ -9,7 +9,7 @@
 | P0 분류표 확정 | 완료 | 77행 코드 대조와 대처 분류. 구현 변경에 따른 위치·회귀 연결 최종 갱신은 B/C에서 수행 |
 | P1 관측·보고 | 진행 중 | 구조화 이벤트, 원래 로드/준비 상태, 위치·업무 fingerprint, 무DB 전송, 로컬 collector 구현. producer14·collector18 호스트 PASS. 실제 Oracle 전달·Discord 수신·운영 리허설 미실행 |
 | P2 즉시 위험 제거 | 진행 중 | 격리 원문 백업, alias 준비 검사, last-good/cold fallback, 메일·bootstrap·로그인 대기 보완. 카탈로그 최소 범위와 전체 관련 장애 주입·Maker 검증 남음 |
-| P3 관대한 읽기·항목 격리 | 진행 중 | core7 안전 조회·물리 키/의존 영역 저장 차단 및 출시 보유 정의 호환 구현. Characters의 독립된 손상 행 원문과 영수증을 보존하는 제한된 부분 writer 구현·호스트 검증; 신규 행 삽입/삭제 및 나머지 영역 부분 writer, 전체 교차 참조·Maker 검증 남음 |
+| P3 관대한 읽기·항목 격리 | 범위 축소 | 이번 배포는 core7 영역/물리 키/의존 업무의 쓰기 차단·원문 보존·표시용 안전 조회를 유지한다. 항목 단위 부분 writer와 관련 전용 시험은 차기 업데이트로 분리하여 후보에서 제거했다. |
 | P4 쓰기 경로 2초화 | 진행 중 | 동결 payload·저널 기반 공통 복구, 리그 상자·유료·시장·우편 등 호스트 회귀. 실시간 인계 후 runtime 마무리 보강 중. 모든 업무 후속처리·UI51 경로·실제 p95 검증 미완료 |
 | P5 격리 해제·운영 수리 | 진행 중 | 권한·감사·원문/세대 대조·원자 수리·동일 세션 해제 및 운영 UI 구현. 허용 recipe는 설정·구형 terminal 등 고정 범위이며 임의 경제 금액 수리는 제공하지 않음. 수리 범위 정합과 Maker 리허설 남음 |
 | P6 Shadow 검증 장치 | 진행 중 | shadow/enforce 분리 플래그와 로그 전용 거부 회귀 구현. 새 검증 전체의 shadow 연결과 ON/OFF 교차·Maker 확인 남음 |
@@ -21,7 +21,7 @@
 | 추가3 플레이 중 강퇴·대기 | 진행 중 | terminal/예외 전수 표, 업무별 복구·UI51 조사, 대표6916 호스트 회귀. 일반화 후속처리와 잔여 UI·전체 C 실행 남음 |
 | 추가4 및 4-보완의 시장 주기정산·배지 | 진행 중 | 서버별90초·무접속skip·CAS충돌skip·메모리 배지·3회/즉시 경보·30분집계 구현과 호스트 회귀. 실제2서버/구버전 혼합·Maker 비용 측정 미착수 |
 
-남은 구현의 중심은 P3 항목 단위 보존 저장, P4 업무별 후속처리와 UI 소유자 잔여, 전체 B3/C·문서 정합이다. UI2 출정, UI23 성장 큐, UI30의 잔여 handoff는 진행 중이고, UI7 챔피언십·18/19 수동 정산·22 리그 입장·38 대화·41 소개 카드·45 Commerce·46~51 문의/운영 경계 등은 전용 마무리·회귀가 남는다. 공통 deadline이 들어갔다는 사실만으로 이 목록을 완료 처리하지 않는다. 기존 허용 범위 밖의 기능·최적화·전역 리팩터링은 추가하지 않는다.
+항목 단위 부분 저장(P3)은 차기 업데이트로 분리했다. 이번 배포의 남은 작업은 P4 업무별 후속처리와 UI 소유자 잔여, 축소된 배포 범위의 B3/C·문서 정합이다. UI2 출정, UI23 성장 큐, UI30의 잔여 handoff는 진행 중이고, UI7 챔피언십·18/19 수동 정산·22 리그 입장·38 대화·41 소개 카드·45 Commerce·46~51 문의/운영 경계 등은 전용 마무리·회귀가 남는다. 공통 deadline이 들어갔다는 사실만으로 이 목록을 완료 처리하지 않는다. 기존 허용 범위 밖의 기능·최적화·전역 리팩터링은 추가하지 않는다.
 
 예상 소요는 확정 일정이 아닌 현재 잔여량 기준 순수 작업시간이다. 구현·호스트 통합 검증 약 **16~32시간**, clean feature/live4 통합 뒤 Maker 장애 주입·롤백·플레이북·크레딧 실측 약 **4~8시간**을 잠정 범위로 둔다. 통합 충돌·Maker 실패 시 수정 시간이 추가되며, 배포 직후 2시간 감시와 장기 fingerprint VERIFIED 관측 기간은 별도다. 최종 C11 자체는20분이나 준비·로그 대조·퇴장 저장 측정을 포함해야 한다.
 
@@ -379,7 +379,7 @@ P6 자체 추가 DataStorage 호출은 정상/메모리 복구 모두 0, 계정 
 
 item unavailable projection은 저장 원문과 분리한다. 나머지 항목 저장은 unknown subtree·null·배열/객체·수치 lexeme의 lossless 보존과 교차 참조 gate를 증명한 writer만 허용한다. 증명 전에는 domain/physical closure로 넓힌다. PlayerCore+Resources, Quest+Achievement+Outbox의 물리 묶음을 무시하고 논리 필드만 풀지 않는다.
 
-**현재 구현된 첫 범위:** `PersistenceItemIsolationLogic`의 Characters v2 adapter는 실제 기존 validator/skill preflight에서 실패한 행 중 고유 ID와 idle 참조가 입증된 행만 숨긴다. 루트/영수증 오류·중복 ID·카탈로그 미준비·작업 참조는 부분 쓰기를 열지 않는다. 정상 대원의 검토된 필드 변경, 원문 subtree/unknown 필드/영수증 유지, 숨긴 대원 정원 계산, stale 사본 거절, 초기 migration/validator 실패 진입, 접속 중 ON 자동 해제, OFF 뒤 기존 지연 저장·confirmed snapshot 복원을 호스트에서 검증한다. 격리 시작 원문의 영수증/order만 세션 동안 pin하고 이후 정상 작업의 영수증에는 기존 retention을 허용한다. 재로그인 시 pin의 영속 provenance가 없으므로 누적 용량 경계는 C의 미해결 범위이며 오래된 기록을 추정 삭제하지 않는다. 신규 행 추가/삭제와 시장 보유권/미검토 메타 변경은 제한 상태다. 이미 a23이 거부하는 손상 행은 그대로 보존하므로 해당 입력의 a23 정상 플레이 PASS를 주장하지 않는다. 정상 대표 사본의 a23→후보 ON 저장→OFF 읽기→a23 재로드 검증과 이 손상 입력의 원문 보존 검증을 구분한다. 새 계정 키/DB 호출은 추가하지 않지만, span parser의 CPU/메모리와 최종 저장 바이트/크레딧은 통합 Maker/P7에서 다시 측정한다.
+**이번 배포 제외 범위:** 2026-10-20 사용자 결정에 따라 Characters 부분 writer 및 Inventory/PendingJobs 확장을 이번 배포에서 제외한다. 항목을 숨긴 사본으로 같은 문서의 정상 항목만 변경·저장하는 연결은 없다. 기존 `PersistenceIsolatedReadViewLogic`은 표시 전용이고, 손상 영역의 원문과 전체 쓰기 차단을 유지한다. `2ad24457`·`bff4eb42`에서 추가한 부분 writer의 과거 호스트 결과는 이번 배포 검증 수에 포함하지 않는다. 차기 작업에서는 unknown subtree·영수증·교차 참조·정원·구버전 왕복과 재접속을 포함한 보존 기록 용량을 다시 설계·검증해야 한다. 이번 배포는 정상 대표 사본 왕복, 손상 영역 원문 불변, 독립 영역 저장, 기존 미확정 거래 복구를 검증한다.
 
 ### 미확정 쓰기·백업·자동 해제
 
@@ -499,7 +499,7 @@ catalog 후보는 전체 세트 검증 후 atomic swap하고 실패가 활성 sn
 | P1+A | noDB report/60초분모·집계·SEV·회귀·sourceMap | synthetic 규칙/저표본·실제Maker→collector→testDiscord |
 | B | privacy shape/generator/corpus/단일gate | 정상/손상·old/current·credit tier·CSVdiff 회귀 |
 | P2+C | raw backup71·공유메일/카탈로그·원인보존·부트대기 | 손상+다른쓰기 조합과부트권리·원문보존 |
-| P3+C | core7 최소항목/physical/dependency 격리 | 정상진행·독립쓰기·lossless원문·old roundtrip |
+| P3+C | 이번 배포의 core7 영역/physical/dependency 격리(부분 writer 제외) | 정상 계정 진행·독립 영역 쓰기·손상 원문 불변·old roundtrip |
 | P4+C | 대표17개군과 전수 handler manifest의 저장형태별2초응답·frozen 후속처리·예외단계/기존dirty보존·client51개군 | latecommit/notcommit/lateack/leave·Batch부분ACK·paid/shared권리·on/off·중복지급0; manifest 미매핑은FAIL |
 | P5 | 접속중reload·운영수리/감사 | 권한·expectedrevision·dirty충돌·미지급권 보존 |
 | P6 | 신규검증shadow/enforce·기능별kill | on/off전후 reader·barrier·새writer안전 |

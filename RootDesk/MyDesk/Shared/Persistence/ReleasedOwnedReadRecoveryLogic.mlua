@@ -2,17 +2,10 @@
 script ReleasedOwnedReadRecoveryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method boolean Enabled()
-		-- These switches allow new memory-only reinterpretation; mandatory released readers remain independent.
-		return _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED")
-			and (_ResiliencePolicyLogic:IsEnabled("RESILIENCE_OWNED_CATALOG_RECOVERY_ENABLED")
-				or _ResiliencePolicyLogic:IsEnabled("RESILIENCE_ITEM_ISOLATION_ENABLED"))
-	end
-
-	@ExecSpace("ServerOnly")
 	method table TryRecover(Entity owner)
 		-- Reinterpret a verified original without writing; unknown schemas/IDs and unrelated isolation remain protected.
-		if not isvalid(owner) or not self:Enabled() then return {ok=false,code="FEATURE_DISABLED"} end
+		if not isvalid(owner) or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_OWNED_CATALOG_RECOVERY_ENABLED")
+			or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED") then return {ok=false,code="FEATURE_DISABLED"} end
 		local manager=owner:GetComponent("script.PlayerDBManagerComponent")
 		local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		if manager==nil or save==nil or not manager.RequestReady or not manager.LoadComplete or not manager.LoadSucceeded
@@ -23,7 +16,8 @@ script ReleasedOwnedReadRecoveryLogic extends Logic
 		if layout==nil or layout.confirmed==nil then return {ok=false,code="ACCOUNT_LAYOUT_NOT_LOADED"} end
 		local prepared=self:CollectCandidates(owner,{manager=manager,save=save,layout=layout})
 		if #prepared==0 then return {ok=false,code="OWNED_SOURCE_NOT_RECOVERABLE"} end
-		if not self:Enabled()
+		if not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_OWNED_CATALOG_RECOVERY_ENABLED")
+			or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED")
 			or not manager.RequestReady or manager.IsLoading or manager.UnsafeSession or save.Closing
 			or save.OperationInProgress or save.WriteInProgress or save._T.pendingWriteRecovery~=nil
 			or next(save._T.pendingWriteRecoveries or {})~=nil then return {ok=false,code="REPAIR_BUSY"} end
@@ -36,17 +30,13 @@ script ReleasedOwnedReadRecoveryLogic extends Logic
 			end
 		end
 		local installed=pcall(function()
-			for _,entry in ipairs(prepared) do
-				entry.target:Hydrate(entry.logical)
-				entry.target._T.itemIsolation=entry.itemState
-			end
+			for _,entry in ipairs(prepared) do entry.target:Hydrate(entry.logical) end
 		end)
 		if not installed then
 			for _,entry in ipairs(prepared) do
 				entry.target.PayloadJson=entry.payload
 				entry.target.CachedJson,entry.target.CachedData=entry.cachedJson,entry.cachedData
 				entry.target._T.loadIsolationView=entry.view
-				entry.target._T.itemIsolation=entry.previousItemState
 			end
 			return {ok=false,code="OWNED_INSTALL_FAILED"}
 		end
@@ -59,7 +49,6 @@ script ReleasedOwnedReadRecoveryLogic extends Logic
 		end
 		for _,entry in ipairs(prepared) do
 			entry.target._T.loadIsolation,entry.target._T.loadIsolationView=nil,nil
-			if entry.itemState~=nil then _PersistenceItemIsolationLogic:ReportPrepared(owner,entry.key,entry.itemState) end
 			manager._T.loadIsolatedDomains[entry.key]=nil
 			for _,dependent in ipairs(_PersistenceDomainRegistryLogic:LoadIsolationBlockedDomains(entry.key)) do
 				if not retained[dependent] and save._T.isolatedDomains[dependent]==entry.reason then save._T.isolatedDomains[dependent]=nil end
@@ -89,21 +78,14 @@ script ReleasedOwnedReadRecoveryLogic extends Logic
 					local snapshot={key=key,target=target,reason=reason,raw=layout.confirmed[key],payload=target.PayloadJson,
 						revision=target._T.loadIsolationRevision,generation=save.DomainGenerations[key],saved=save.SavedDomainGenerations[key],
 						cachedJson=target.CachedJson,cachedData=_MasterDataValueLogic:CopyValue(target.CachedData),
-						view=_MasterDataValueLogic:CopyValue(target._T.loadIsolationView),previousItemState=target._T.itemIsolation}
+						view=_MasterDataValueLogic:CopyValue(target._T.loadIsolationView)}
 					local ran,valid=pcall(function()
 						local decoded=_PersistenceDomainRegistryLogic:DecodePayloads({[key]=snapshot.raw},{key})
 						if not decoded.ok then return false end
 						snapshot.logical=decoded.values[key]
 						if snapshot.payload~=snapshot.raw and snapshot.payload~=snapshot.logical then return false end
 						local data=_HttpService:JSONDecode(snapshot.logical)
-						if key=="Characters" and _ResiliencePolicyLogic:IsEnabled("RESILIENCE_ITEM_ISOLATION_ENABLED") then
-							local partial=_PersistenceItemIsolationLogic:PrepareCharacters(owner,target,snapshot.logical)
-							if partial.ok then
-								partial.state.revision=(snapshot.revision or 0)+1;snapshot.itemState=partial.state;return true
-							end
-						end
-						if not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_OWNED_CATALOG_RECOVERY_ENABLED")
-							or not target:ValidateData(data) then return false end
+						if not target:ValidateData(data) then return false end
 						if key=="Characters" then
 							for _,character in ipairs(data.characters) do
 								if not _CharacterDomainLogic:PreflightCharacterSkills(character).ok then return false end

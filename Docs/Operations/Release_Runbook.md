@@ -228,7 +228,7 @@ Maker 작업 폴더는 `C:/DungeonExplorers`로 유지한다. 격리 폴더에�
 | 제안 flagId | 기본값 | OFF 동작 | 데이터 영향 |
 |---|---|---|---|
 | `RESILIENCE_TOLERANT_READ_ENABLED` | true | 추가 호환 해석이 필요한 항목을 readonly로 제한 | reader 자체/원문 보존, 구형으로 재작성 안 함 |
-| `RESILIENCE_ITEM_ISOLATION_ENABLED` | true | 새 항목 격리/부분 변경 중지; 초기 로드는 검증된 영역 격리로 확대 | 이미 수락한 지연 저장과 frozen 확정 복원은 완료; 보유분 삭제·빈 영역 저장 없음 |
+| `RESILIENCE_ITEM_ISOLATION_ENABLED` | true | 항목 표시용 안전 조회를 중지하고 영역 unavailable 표시 사용 | 원문·영역 쓰기 차단 유지; 부분 writer는 이번 배포에 없음 |
 | `RESILIENCE_REPAIR_AUDIO_V1_ENABLED` | false | 알려진 음량 설정 수리의 신규 쓰기 중지 | 표시용 기본값과 원문을 분리; 이미 남긴 사본·수리 결과 reader 유지 |
 | `RESILIENCE_REPAIR_DISPLAY_V1_ENABLED` | false | 알려진 화면 설정 수리의 신규 쓰기 중지 | 표시용 기본값과 원문을 분리; 미래 schema 강등 금지 |
 | `RESILIENCE_ROLLFORWARD_ENABLED` | true | 신규 재전송 중지, RECHECK가 ON이면 이미 제출한 거래 결과 확인 유지 | 동결 payload/거래 ID/원문 유지, 미확정을 미지급으로 바꾸지 않음 |
@@ -422,7 +422,7 @@ A2 초기 제안은 로그인 실패율 1% 또는 비교 가능한 이전 빌드
 
 a23이 원래 거부하던 손상 데이터를 후보가 격리해 받아 준 경우, raw를 보존했다는 이유로 a23에서 정상 플레이까지 보장할 수 없다. gate의 `expectedOldReject`는 원문 보존 검증이며 **rollback 정상 플레이 PASS로 치환하지 않는다.** 이 범위가 남으면 full rollback PASS/전체 배포 준비 완료를 선언하지 않고, 호환 reader 유지 또는 검증된 무손실 수리 방안을 별도 승인받는다.
 
-P3 Characters 부분 저장 리허설은 고유 ID가 있는 독립 손상 대원 + 정상 대원 사본으로 한다. 정상 대원 변경 후 격리 행/unknown subtree/기존 영수증을 바이트 비교하고, 같은 old draft의 source·revision·generation 변경 거절을 확인한다. 신규 행 추가/삭제는 아직 제한됨을 확인하며 지원 완료로 표시하지 않는다. ITEM_ISOLATION OFF 직전 수락한 지연 저장은 flush할 수 있어야 하고, ACK 유실 뒤 OFF에서도 frozen full snapshot만 자동 확정해야 한다. 접속 중 ON + LIVE_RELOAD에서는 DB 재조회 없이 깨끗한 원문만 다시 검증해 해제하고, UNKNOWN/dirty/종료 중에는 풀지 않는다. `character_item_isolation_regression.py`·`item_overlay_regression.py`의 호스트 통과는 Maker 실연과 나머지 core7 부분 writer 완료를 대신하지 않는다.
+P3 항목 단위 부분 저장은 이번 배포 검증 대상에서 제외하고 차기 업데이트로 분리한다. 이번 리허설은 손상 core7 영역의 원문 불변·쓰기 차단과 표시용 안전 조회, 독립 정상 영역의 저장, 미확정 거래의 frozen 복원 및 정상 대표 사본의 a23 왕복을 확인한다. 표시용 조회 사본으로 UoW·직접 저장을 실행할 수 없어야 한다. 제거한 부분 writer 전용 테스트의 과거 통과 수를 후보 결과에 합산하지 않는다. 이미 a23이 거부하는 손상 입력은 구버전 정상 플레이 PASS로 치환하지 않는다.
 
 ### 유저 공지·보상 정책 — 승인안
 

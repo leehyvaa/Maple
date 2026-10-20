@@ -305,10 +305,6 @@ script PersistenceDomainRegistryLogic extends Logic
 			end)
 			valid = checked and valid == true
 			if not valid then
-				local attempted,partial=pcall(function()
-					return _PersistenceResiliencePortLogic:PrepareItemIsolation(owner,descriptor.key,logicalJson)
-				end)
-				if attempted and partial.ok then continue end
 				if not self:IsolateForLoad(owner, descriptor.key, "VALIDATION_FAILED") then
 					log_error("DE-PERSIST PAYLOAD_INVALID key=" .. descriptor.key)
 					return false
@@ -330,9 +326,6 @@ script PersistenceDomainRegistryLogic extends Logic
 		local values = {}
 		if not self:EnsureLoaded() or owner == nil then
 			return { ok = false, code = "PERSIST_CODEC_REGISTRY", values = values }
-		end
-		if not _PersistenceResiliencePortLogic:CanSerializeItems(owner,keys or self.CachedStorageKeys) then
-			return {ok=false,code="ITEM_ISOLATION_WRITE_DISABLED",values=values}
 		end
 		for _, key in ipairs(keys or self.CachedStorageKeys) do
 			if self:IsLoadIsolated(owner, key) then

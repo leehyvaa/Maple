@@ -57,8 +57,7 @@ script PersistenceUnitOfWorkLogic extends Logic
 		for _, entry in ipairs(unitOfWork ~= nil and unitOfWork.entries or {}) do
 			if entry.target ~= nil then
 				-- Rollback is lossless; load-time migrations belong only to Hydrate.
-				if entry.target.RestoreCapturedPayload~=nil then entry.target:RestoreCapturedPayload(entry.payloadJson or "")
-				else entry.target:RestorePayload(entry.payloadJson or "") end
+				entry.target:RestorePayload(entry.payloadJson or "")
 			end
 		end
 	end
@@ -102,12 +101,6 @@ script PersistenceUnitOfWorkLogic extends Logic
 		-- Trusted application evidence from its existing receipt lookup; never supplied by a client payload.
 		unitOfWork.readWitnesses = commitOptions.readWitnesses
 		local changed = self:ChangedEntries(unitOfWork)
-		local itemKeys={}
-		for _,entry in ipairs(changed)do table.insert(itemKeys,entry.domainKey)end
-		if not _PersistenceResiliencePortLogic:CanWriteItems(unitOfWork.owner,itemKeys)then
-			self:Rollback(unitOfWork)
-			return {ok=false,code="ITEM_ISOLATION_WRITE_DISABLED",mutated=false,changedEntries=changed}
-		end
 		for _,entry in ipairs(changed) do
 			local limitCode=_PersistenceResiliencePortLogic:ValidateOwnedWrite(entry.domainKey,entry.payloadJson or "",entry.target.PayloadJson or "")
 			if limitCode~="OK" then

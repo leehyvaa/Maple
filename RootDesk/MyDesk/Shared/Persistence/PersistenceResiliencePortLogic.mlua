@@ -102,52 +102,6 @@ script PersistenceResiliencePortLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table PrepareItemIsolation(Entity owner, string domain, string raw)
-		-- A rejected original may use only a reviewed item adapter, never an inferred empty aggregate.
-		local ports=self.ResilienceRecoveryPort
-		if ports==nil or ports.itemPrepare==nil then return {ok=false,code="ITEM_ISOLATION_UNWIRED"} end
-		return ports.itemPrepare(owner,domain,raw)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table ReadItemIsolation(Entity owner, string domain, string raw, boolean working)
-		-- An item view is available only with the exact original aggregate and its nonserialized witness.
-		local ports=self.ResilienceRecoveryPort
-		if ports==nil or ports.itemRead==nil then return nil end
-		return ports.itemRead(owner,domain,raw,working)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table MergeItemIsolation(Entity owner, string domain, string currentRaw, string proposedRaw)
-		-- Missing merge wiring cannot publish a filtered view over a protected original.
-		local ports=self.ResilienceRecoveryPort
-		if ports==nil or ports.itemMerge==nil then return {ok=false,code="ITEM_ISOLATION_UNWIRED"} end
-		return ports.itemMerge(owner,domain,currentRaw,proposedRaw,false)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table RestoreCapturedItems(Entity owner, string domain, string currentRaw, string capturedRaw)
-		-- Only persistence rollback and a proven frozen outcome call this exact full-snapshot boundary.
-		local ports=self.ResilienceRecoveryPort
-		if ports==nil or ports.itemMerge==nil then return {ok=false,code="ITEM_ISOLATION_UNWIRED"} end
-		return ports.itemMerge(owner,domain,currentRaw,capturedRaw,true)
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean CanWriteItems(Entity owner, table keys)
-		-- Normal aggregates have no item state; registered adapters own partial-write kill-switch admission.
-		local ports=self.ResilienceRecoveryPort
-		return ports==nil or ports.itemCanWrite==nil or ports.itemCanWrite(owner,keys,true)==true
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean CanSerializeItems(Entity owner, table keys)
-		-- OFF must still flush already accepted deferred progress; only a source-proven full document may serialize.
-		local ports=self.ResilienceRecoveryPort
-		return ports==nil or ports.itemCanWrite==nil or ports.itemCanWrite(owner,keys,false)==true
-	end
-
-	@ExecSpace("ServerOnly")
 	method table FinalizeRuntimeContinuation(Entity owner, table metadata)
 		-- The frozen storage outcome authorizes only the exact prepared runtime capability registered by composition.
 		if metadata==nil then return {ok=true} end
