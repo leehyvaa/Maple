@@ -111,7 +111,7 @@ script HeadquartersExplorationEntryLogic extends Logic
 		if self.TimeoutId > 0 then pcall(function() _TimerService:ClearTimer(self.TimeoutId) end) end
 		self.TimeoutId = 0
 		if self._T.entryWaitOwner == nil then self._T.entryWaitOwner = {active=true} end
-		if phase ~= "VERIFY_RECOVERY" and phase ~= "VERIFY_GROWTH_RECOVERY" and self._T.entryPending == nil then self._T.entryWaitOwner.waitReads = 0 end
+		if phase ~= "VERIFY_RECOVERY" and phase ~= "VERIFY_GROWTH_RECOVERY" and phase ~= "PROOF_RECOVERY" and self._T.entryPending == nil then self._T.entryWaitOwner.waitReads = 0 end
 		self:TrackEntryWait(phase, self.RequestId)
 	end
 
@@ -128,7 +128,7 @@ script HeadquartersExplorationEntryLogic extends Logic
 			end,
 			expired = function()
 				if self._T.entryWaitOwner ~= owner or self.RequestId ~= expected then return end
-				if phase ~= "VERIFY_RECOVERY" and phase ~= "VERIFY_GROWTH_RECOVERY" then self._T.entryPending = {id=expected, phase=phase, confirmed=false} end
+				if phase ~= "VERIFY_RECOVERY" and phase ~= "VERIFY_GROWTH_RECOVERY" and phase ~= "PROOF_RECOVERY" then self._T.entryPending = {id=expected, phase=phase, confirmed=false} end
 				self.RequestId, self.Phase = "", "RECOVERING"
 				self:ScheduleEntryRecovery()
 			end
@@ -153,7 +153,11 @@ script HeadquartersExplorationEntryLogic extends Logic
 			local context = self:GetContext("default")
 			local bridge = context ~= nil and context.GetBridge() or nil
 			if bridge == nil then return end
-			if pending.phase == "RECOVERY_LOAD" then
+			if not readOnly and not pending.confirmed then
+				self:BeginRequest("PROOF_RECOVERY")
+				pending.proofQueryId = self.RequestId
+				_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge, self:EntryResultOperation(pending.phase), pending.id, self.RequestId)
+			elseif pending.phase == "RECOVERY_LOAD" then
 				self:BeginRequest("VERIFY_GROWTH_RECOVERY")
 				bridge:RequestLoadCached(self.RequestId, true)
 			else
@@ -167,14 +171,46 @@ script HeadquartersExplorationEntryLogic extends Logic
 	method void ObserveEntryConfirmation(string requestId)
 		-- Only a matching server proof permits the next cleanup step; another screen is never reopened.
 		local pending = self._T.entryPending
-		if pending == nil or pending.id ~= requestId then return end
+		if pending == nil or pending.id ~= requestId or pending.confirmed then return end
 		pending.confirmed = true
 		-- Replace an already issued pre-proof read so its snapshot cannot be used as post-proof evidence.
-		if self.RequestId ~= "" and (self.Phase == "VERIFY_RECOVERY" or self.Phase == "VERIFY_GROWTH_RECOVERY") then
+		if self.RequestId ~= "" and (self.Phase == "VERIFY_RECOVERY" or self.Phase == "VERIFY_GROWTH_RECOVERY" or self.Phase == "PROOF_RECOVERY") then
 			_UIRequestWaitLogic:Resolve(self._T.entryWaitOwner, self.RequestId)
 			self.RequestId, self.Phase = "", "RECOVERING"
 		end
 		self:ScheduleEntryRecovery()
+	end
+
+	@ExecSpace("ClientOnly")
+	method string EntryResultOperation(string phase)
+		-- Proof addresses the original response family, never a guessed persistence write or a new request.
+		local operations = {READ="GetDispatchData", VERIFY="GetDispatchData", ABANDON="ManualCommand", ACK_REPLAY="ManualCommand",
+			CLAIM="ClaimResult", CLAIM_AUTO="ClaimAuto", CANCEL_AUTO="CancelAuto", ACK_AUTO="AcknowledgeAuto",
+			RECOVERY_LOAD="Load", ACK_CLOSURE="AcknowledgeExplorationClosure"}
+		return operations[phase] or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveEntryResult(string queryId, string operation, string originalRequestId, boolean known, boolean ok, string code)
+		-- Only an exact finalized-result proof releases the original intent; missing proof remains unknown.
+		local pending = self._T.entryPending
+		if pending == nil or pending.confirmed or pending.id ~= originalRequestId or pending.proofQueryId ~= queryId
+			or self:EntryResultOperation(pending.phase) ~= operation then return end
+		if self.RequestId == queryId then
+			_UIRequestWaitLogic:Resolve(self._T.entryWaitOwner, queryId)
+			self.RequestId, self.Phase = "", "RECOVERING"
+		end
+		if not known then return end
+		if ok then self:ObserveEntryConfirmation(originalRequestId) return end
+		self._T.entryPending = nil
+		self:Fail(code)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnEntryResultObserved(PersistenceObservedResultEvent event)
+		-- A separate metadata event cannot replay old snapshot application or reward presentation.
+		self:ObserveEntryResult(event.QueryId, event.Operation, event.RequestId, event.Known, event.Ok, event.Code)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -298,7 +334,7 @@ script HeadquartersExplorationEntryLogic extends Logic
 	method void ResetSession()
 		-- Navigation drops display ownership but retains an unconfirmed mutation until exact server proof.
 		if self.TimeoutId > 0 then pcall(function() _TimerService:ClearTimer(self.TimeoutId) end) end
-		local readOnly = self.Phase == "READ" or self.Phase == "VERIFY" or self.Phase == "RECOVERY_LOAD" or self.Phase == "VERIFY_RECOVERY" or self.Phase == "VERIFY_GROWTH_RECOVERY"
+		local readOnly = self.Phase == "READ" or self.Phase == "VERIFY" or self.Phase == "RECOVERY_LOAD" or self.Phase == "VERIFY_RECOVERY" or self.Phase == "VERIFY_GROWTH_RECOVERY" or self.Phase == "PROOF_RECOVERY"
 		if self.RequestId ~= "" and not readOnly and self.Phase ~= "IDLE" then
 			self._T.entryPending = self._T.entryPending or {id=self.RequestId, phase=self.Phase, confirmed=false}
 		end

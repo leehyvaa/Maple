@@ -476,8 +476,10 @@ script GameRequestBridgeSupportLogic extends Logic
 		local retryPolicy = _PersistenceRuntimePolicyCatalogLogic:GetClientLoadPollPolicy()
 		while #queue.items > 0 do
 			local work = table.remove(queue.items, 1)
+			local completed = false
 			local executed = pcall(function()
 				if self:IsCallerBridge(work.bridge, work.userId) then
+					work.bridge._T.observedResultCandidate = nil
 					work.bridge._T.authorizedRequestId = ""
 					work.bridge._T.activeOperation = work.functionName
 					work.bridge._T.operatorReplyRequest = work.replyRequestId or ""
@@ -493,6 +495,7 @@ script GameRequestBridgeSupportLogic extends Logic
 						or work.functionName == "RequestResumeOperatorOperation"
 					if targetOwned then
 						work.invoke()
+						completed = true
 					elseif manager ~= nil and manager.RequestReady and coordinator ~= nil then
 						local invoked = false
 						local result = coordinator:RunAccountOperation(work.functionName, true, function()
@@ -500,6 +503,7 @@ script GameRequestBridgeSupportLogic extends Logic
 							work.invoke()
 							return { ok = true }
 						end)
+						completed = invoked and (type(result) ~= "table" or result.ok ~= false)
 						if not invoked then
 							self:RejectQueuedOperator(work.bridge, work.userId, work.replyOperation, work.replyRequestId,
 								type(result) == "table" and result.code or "ACCOUNT_BUSY")
@@ -517,12 +521,14 @@ script GameRequestBridgeSupportLogic extends Logic
 					else
 						-- Bootstrap reads may reply NOT_READY; ordinary RPCs fail their readiness gate.
 						work.invoke()
+						completed = true
 					end
 				end
 			end)
 			local operatorReplied = isvalid(work.bridge) and work.bridge._T.operatorReplySent == true
 			-- Storage waits can outlive logout; stale handles must not interrupt queue cleanup.
 			if isvalid(work.bridge) then
+				pcall(function() work.bridge:FinalizeObservedResult(executed and completed) end)
 				work.bridge._T.authorizedRequestId = ""
 				work.bridge._T.activeOperation = ""
 				work.bridge._T.operatorReplyRequest = ""
@@ -594,6 +600,11 @@ script GameRequestBridgeSupportLogic extends Logic
 		local queue = self._T.requestQueues ~= nil and self._T.requestQueues[owner.Id] or nil
 		if queue ~= nil then queue.items = {} end
 		local bridge=owner:GetComponent("script.GameRequestBridgeComponent")
+		if isvalid(bridge) then
+			bridge._T.observedResultCandidate, bridge._T.observedResults = nil, nil
+			bridge._T.observedResultWaiters = nil
+			bridge.ResilienceMetricPort = nil
+		end
 		local supportQueue=isvalid(bridge) and bridge._T.supportRequestQueue or nil
 		if supportQueue~=nil then
 			supportQueue.closed=true supportQueue.items={} supportQueue.bytes=0 bridge._T.supportRequestQueue=nil

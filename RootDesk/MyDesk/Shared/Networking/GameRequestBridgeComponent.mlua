@@ -50,6 +50,13 @@ script GameRequestBridgeComponent extends Component
 	property string CachedStaticContentJson = ""
 	property string CachedDomainStamp = ""
 	property number SnapshotCacheAge = 0
+	property table ResilienceMetricPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterResilienceMetricPort(table port)
+		-- Server composition supplies memory-only observation capabilities, never storage operations.
+		self.ResilienceMetricPort = port
+	end
 
 	@HideFromInspector
 	property any LoadPort = nil
@@ -243,18 +250,132 @@ script GameRequestBridgeComponent extends Component
 				context.responseElapsedMs = math.max(0, _UtilLogic.ElapsedSeconds - (started or context.startedAt or _UtilLogic.ElapsedSeconds)) * 1000
 				if context.pendingCommit then
 					context.pendingReported = true
-					_ResilienceReportLogic:RecordCounter("request_unknown", operation, 1)
-				else _ResilienceReportLogic:ObserveResponse(operation, context.responseElapsedMs, not ok) end
+					if self.ResilienceMetricPort ~= nil then self.ResilienceMetricPort.counter("request_unknown", operation, 1) end
+				elseif self.ResilienceMetricPort ~= nil then self.ResilienceMetricPort.response(operation, context.responseElapsedMs, not ok) end
 			end
 		end)
 		-- Carry the domain version with the same response, avoiding a separate out-of-order RPC.
 		pcall(function() self._T.supportResponses = _OperatorAccountInspectionLogic:CaseObserveResponse(self._T.supportResponses or {},operation,ok,code,currentVersion,clientActionId) end)
+		pcall(function() self:StageObservedResult(operation, ok, code, currentVersion, clientActionId, forUserId) end)
 		self:ReceiveVersionedResult(operation, ok, code, messageKey, payloadJson, currentVersion,
 			clientActionId, self:BuildSnapshotDomainStamp(), forUserId)
 		-- The operator queue reports an exception only if this exact request has not already replied.
 		if self._T.operatorReplyRequest == clientActionId and self._T.operatorReplyOperation == operation then
 			self._T.operatorReplySent = true
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StageObservedResult(string operation, boolean ok, string code, integer version, string requestId, string forUserId)
+		-- Stage metadata only; the account queue publishes proof after the entire authored request completes.
+		if requestId == "" or requestId ~= (self._T.authorizedRequestId or "") or #requestId > 128
+			or #operation > 96 or string.match(operation, "^[%w_]+$") == nil or #code > 128
+			or self.Entity.PlayerComponent == nil or self.Entity.PlayerComponent.UserId ~= forUserId then return end
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		local save = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		local context = manager ~= nil and manager._T.resilienceRequestContext or nil
+		if context == nil or context.pendingCommit then return end
+		local rejected = {INVENTORY_FULL=true, BLOCKED_USER_CHOICE=true, EXPLORATION_SLOT_OCCUPIED=true,
+			LEAGUE_SETTLEMENT_NOT_PENDING=true, LEAGUE_SETTLEMENT_ID_MISMATCH=true, LEAGUE_REWARD_CHEST_UNOPENED=true}
+		if (ok and code ~= "OK") or (not ok and not rejected[code]) then return end
+		self._T.observedResultCandidate = {operation=operation, requestId=requestId, ok=ok, code=code,
+			version=version, context=context, units=save ~= nil and save._T.requestUnits or nil}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void FinalizeObservedResult(boolean completed)
+		-- An emitted optimistic response or a later exception cannot become completion proof.
+		local candidate = self._T.observedResultCandidate
+		self._T.observedResultCandidate = nil
+		if not completed or candidate == nil or candidate.context.pendingCommit then return end
+		if candidate.ok then
+			for _, unit in ipairs(candidate.units or {}) do if unit.committed ~= true then return end end
+		end
+		self:PruneObservedResults()
+		local cache = self._T.observedResults
+		local key = candidate.operation .. ":" .. candidate.requestId
+		local previous = cache.values[key]
+		if previous ~= nil and previous.ok then return end
+		if previous ~= nil then
+			cache.bytes -= previous.bytes
+			cache.values[key] = nil
+			for i, item in ipairs(cache.order) do if item == key then table.remove(cache.order, i) break end end
+		end
+		-- Worst-case JSON escaping plus scalar/key overhead bounds serialized metadata, not native heap size.
+		local bytes = 6 * (#candidate.operation + #candidate.requestId + #candidate.code) + 256
+		while #cache.order >= 64 or cache.bytes + bytes > 65536 do
+			local oldest = table.remove(cache.order, 1)
+			local removed = cache.values[oldest]
+			cache.values[oldest] = nil
+			if removed ~= nil then cache.bytes -= removed.bytes end
+		end
+		cache.sequence += 1
+		cache.values[key] = {operation=candidate.operation, requestId=candidate.requestId, ok=candidate.ok,
+			code=candidate.code, version=candidate.version, sequence=cache.sequence, at=_UtilLogic.ElapsedSeconds, bytes=bytes}
+		table.insert(cache.order, key)
+		cache.bytes += bytes
+		local observer = (self._T.observedResultWaiters or {})[key]
+		if observer ~= nil then
+			self._T.observedResultWaiters[key] = nil
+			pcall(function() self:ReceiveObservedResult(observer.queryId, candidate.operation, candidate.requestId,
+				true, candidate.ok, candidate.code, candidate.version, cache.sequence, self.Entity.PlayerComponent.UserId) end)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PruneObservedResults()
+		-- This cache has only the current native entity's lifetime; expiration never permits transaction replay.
+		local cache = self._T.observedResults or {values={},order={},bytes=0,sequence=0}
+		self._T.observedResults = cache
+		while #cache.order > 0 do
+			local key = cache.order[1]
+			local row = cache.values[key]
+			if row ~= nil and _UtilLogic.ElapsedSeconds - row.at < 300 then break end
+			table.remove(cache.order, 1)
+			cache.values[key] = nil
+			if row ~= nil then cache.bytes -= row.bytes end
+		end
+		for key, observer in pairs(self._T.observedResultWaiters or {}) do
+			if _UtilLogic.ElapsedSeconds - observer.at >= 300 then self._T.observedResultWaiters[key] = nil end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ObserveResultUntilKnown(string operation, string requestId, string queryId)
+		-- One bounded observer per original identity pushes only a subsequently finalized result, without polling.
+		local proof = self:FindObservedResult(operation, requestId)
+		if proof.known then return proof end
+		local waiters = self._T.observedResultWaiters or {}
+		self._T.observedResultWaiters = waiters
+		local key = operation .. ":" .. requestId
+		local count, oldestKey, oldestAt = 0, "", math.huge
+		for identity, observer in pairs(waiters) do
+			count += 1
+			if observer.at < oldestAt then oldestKey, oldestAt = identity, observer.at end
+		end
+		if waiters[key] == nil and count >= 16 then waiters[oldestKey] = nil end
+		waiters[key] = {queryId=queryId, at=_UtilLogic.ElapsedSeconds}
+		return proof
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindObservedResult(string operation, string requestId)
+		-- Return a detached status proof; original version is historical and never a current snapshot version.
+		self:PruneObservedResults()
+		local row = self._T.observedResults.values[operation .. ":" .. requestId]
+		if row == nil then return {known=false,ok=false,code="UNKNOWN",version=0,sequence=0} end
+		return {known=true,ok=row.ok,code=row.code,version=row.version,sequence=row.sequence}
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveObservedResult(string queryId, string operation, string requestId, boolean known, boolean ok, string code, integer originalVersion, integer observationSequence)
+		-- A separate event carries metadata only: no snapshot applier, reward effect or response counter is replayed.
+		if not isvalid(self.Entity) then return end
+		local event = PersistenceObservedResultEvent()
+		event.QueryId, event.Operation, event.RequestId = queryId, operation, requestId
+		event.Known, event.Ok, event.Code = known, ok, code
+		event.OriginalVersion, event.ObservationSequence = originalVersion, observationSequence
+		self.Entity:SendEvent(event)
 	end
 
 	@ExecSpace("ServerOnly")

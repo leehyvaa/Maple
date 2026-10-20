@@ -80,12 +80,14 @@ class ClientWaitTests(unittest.TestCase):
     def entry_fixture(self):
         self.check('''
           entry=_HeadquartersExplorationEntryLogic;entry._T={};entry.RequestId='';entry.Phase='IDLE';entry.TimeoutId=0
-          entryReads={};entryFullReads={};entryRoutes={};entryButton={Enable=false};local serial=0
+          entryReads={};entryProofReads={};entryFullReads={};entryRoutes={};entryButton={Enable=false};local serial=0
           entryBridge={RequestLoadCached=function(_,id)table.insert(entryFullReads,id)end}
           _UtilLogic={NewGuid=function()serial=serial+1 return tostring(serial)end}
           _TimerService={ClearTimer=function()error('NATIVE_TIMER_UNAVAILABLE')end,SetTimerOnce=function()error('NO_TIMER')end}
           _UIScreenStateLogic.CurrentScreen='PRODUCT_HOME';_UIScreenStateLogic.Navigate=function(_,action)table.insert(entryRoutes,action)end
           _GameRequestBridgeSessionLogic={RequestScreenData=function(_,bridge,scope,id)table.insert(entryReads,id)end}
+          _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,bridge,operation,id,query)
+            table.insert(entryProofReads,{operation=operation,id=id,query=query})end}
           _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,raw)return raw end,
             DecodeObject=function(_,raw)return raw end}
           _PostSettlementGrowthQueueLogic.Active=false
@@ -103,12 +105,12 @@ class ClientWaitTests(unittest.TestCase):
           waiters:Advance(2);assert(entryButton.Enable)
           waiters:Advance(8);assert(entry.RequestId=='' and entry._T.entryPending.id==original)
           waiters:Advance(2);local first=entry.RequestId
-          assert(#entryReads==1 and entry.Phase=='VERIFY_RECOVERY')
-          entry:OnRequestResult({Topic='REQUEST_RESULT',Action='GetDispatchData',PayloadJson={clientActionId=first,ok=true,payloadJson={}}})
+          assert(#entryReads==0 and #entryProofReads==1 and entry.Phase=='PROOF_RECOVERY')
+          entry:ObserveEntryResult(first,'ManualCommand',original,false,false,'UNKNOWN')
           assert(entry.Phase=='RECOVERING' and entry._T.entryPending.id==original and #entryRoutes==0)
-          entry:OnUpdate(100);waiters:Advance(100);assert(#entryReads==1)
+          entry:OnUpdate(100);waiters:Advance(100);assert(#entryProofReads==1 and #entryReads==0)
           entry:ObserveEntryConfirmation('wrong');assert(not entry._T.entryPending.confirmed)
-          entry:ObserveEntryConfirmation(original);waiters:Advance(2);assert(#entryReads==2)
+          entry:ObserveEntryConfirmation(original);waiters:Advance(2);assert(#entryReads==1)
           entry:OnRequestResult({Topic='REQUEST_RESULT',Action='GetDispatchData',PayloadJson={clientActionId=entry.RequestId,ok=true,payloadJson={}}})
           assert(entry.Phase=='IDLE' and entry._T.entryPending==nil and #entryRoutes==1)
         ''')
@@ -131,11 +133,31 @@ class ClientWaitTests(unittest.TestCase):
           entry:OnRequestResult({Topic='REQUEST_RESULT',Action='AcknowledgeExplorationClosure',
             PayloadJson={clientActionId=original,ok=false,code='SAVE_FAILED'}})
           assert(entry.Phase=='RECOVERING' and entryButton.Enable and entry._T.entryPending.id==original)
-          waiters:Advance(2);local stale=entry.RequestId;assert(#entryReads==1)
+          waiters:Advance(2);local stale=entry.RequestId;assert(#entryProofReads==1 and #entryReads==0)
           entry:ObserveEntryConfirmation(original)
           entry:OnRequestResult({Topic='REQUEST_RESULT',Action='GetDispatchData',PayloadJson={clientActionId=stale,ok=true,payloadJson={}}})
           assert(#entryRoutes==0)
-          waiters:Advance(2);assert(#entryReads==2 and entry.RequestId~=stale)
+          waiters:Advance(2);assert(#entryReads==1 and entry.RequestId~=stale)
+        ''')
+
+    def test_entry_lost_success_proof_and_later_push_finish_only_original_live_home(self):
+        self.entry_fixture()
+        self.check('''
+          entry:BeginRequest('ABANDON');local original=entry.RequestId
+          waiters:Advance(10);waiters:Advance(2);local query=entry.RequestId
+          entry:ObserveEntryResult(query,'ManualCommand',original,false,false,'UNKNOWN')
+          assert(entry.Phase=='RECOVERING' and #entryReads==0)
+          entry:ObserveEntryResult(query,'ClaimResult',original,true,true,'OK')
+          assert(not entry._T.entryPending.confirmed)
+          _UIScreenStateLogic.CurrentScreen='SHOP';entry:ResetSession()
+          entry:ObserveEntryResult(query,'ManualCommand',original,true,true,'OK')
+          waiters:Advance(20);assert(#entryReads==0 and #entryRoutes==0)
+          _UIScreenStateLogic.CurrentScreen='PRODUCT_HOME';entry:OnUpdate(.1);waiters:Advance(2)
+          local latest=entry.RequestId;assert(#entryReads==1 and #entryProofReads==1)
+          entry:ObserveEntryResult(query,'ManualCommand',original,true,true,'OK')
+          assert(entry.RequestId==latest)
+          entry:OnRequestResult({Topic='REQUEST_RESULT',Action='GetDispatchData',PayloadJson={clientActionId=latest,ok=true,payloadJson={}}})
+          assert(entry.Phase=='IDLE' and #entryRoutes==1)
         ''')
 
     def test_entry_silent_reads_have_two_query_limit_without_native_timer_or_permanent_owner(self):

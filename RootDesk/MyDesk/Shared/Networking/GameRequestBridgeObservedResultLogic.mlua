@@ -1,0 +1,14 @@
+@Logic
+script GameRequestBridgeObservedResultLogic extends Logic
+	@ExecSpace("Server")
+	method void RequestObservedResult(GameRequestBridgeComponent bridge, string operation, string originalRequestId, string queryId)
+		-- Query only this caller's recorded result; an absent entry never executes or retries the original operation.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({operation, originalRequestId, queryId}) then return end
+		if #operation > 96 or string.match(operation, "^[%w_]+$") == nil or #originalRequestId > 128 or #queryId > 128 then return end
+		if not _GameRequestBridgeSupportLogic:AdmitRequest(bridge.Entity, "RequestObservedResult") then return end
+		local proof = bridge:ObserveResultUntilKnown(operation, originalRequestId, queryId)
+		bridge:ReceiveObservedResult(queryId, operation, originalRequestId, proof.known, proof.ok, proof.code,
+			proof.version, proof.sequence, senderUserId)
+	end
+end
