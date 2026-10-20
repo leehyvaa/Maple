@@ -186,6 +186,28 @@ class RequestExceptionRecoveryRegression(unittest.TestCase):
             assert(inventory.PayloadJson=='{"preservedItem":1}' and manager.RequestReady)
         ''')
 
+    def test_confirmed_write_finalization_retries_after_autosave_exception_without_io(self):
+        self.lua.execute('''
+            local native=storage.BatchSetAndWait
+            storage.BatchSetAndWait=function(self,values)native(self,values);return 1000004,{}end
+            local attempts=0
+            manager.EnsureAutosaveTimer=function()
+                attempts=attempts+1
+                if attempts==1 then error('injected autosave registration failure')end
+            end
+            assert(not coordinator:RunAccountOperation('SYNTHETIC',false,function()return ack()end).ok)
+            assert(writes==1 and manager.RequestReady)
+            fire()
+            local pending=coordinator._T.pendingWriteRecovery
+            assert(pending~=nil and pending.confirmed.ok and attempts==1)
+            assert(manager._T.writeRecoveryHeld==true,'finalization lost its retry witness')
+            local readCount=reads
+            fire()
+            assert(coordinator._T.pendingWriteRecovery==nil and manager._T.writeRecoveryHeld==nil)
+            assert(writes==1 and reads==readCount and attempts==2 and manager.RequestReady)
+            assert(stored.League==league.PayloadJson and league:GetPendingSettlement()==nil)
+        ''')
+
     def test_empty_stored_operator_receipt_is_never_treated_as_absent(self):
         self.h.load_class('OperatorOperationReceiptStorageLogic')
         self.h.load_class('SharedStorageLogic', {'MissingCode'})
