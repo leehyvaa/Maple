@@ -127,6 +127,22 @@ B3 호스트 게이트의 현재 명령은 다음과 같다. 승인된 로컬 �
 node tools/msw/live_resilience_gate.cjs --live-base a23a64a6 --snapshot "<승인된 로컬 계정 사본>" --summary "<시스템-임시-폴더/report.json>"
 ```
 
+### B1/B2 형식 반출과 합성 코퍼스
+
+`resilienceShapes` reader를 지원하는 collector와 `storage_shapes.py`, 공개 정본 `tools/msw/fixtures/resilience/storage_shape_contract.json`을 먼저 배포한다. 단독 collector 폴더에는 계약 JSON을 `storage_shapes.py` 옆에 둔다. 기존 secret/DB/다른 의존 파일을 유지하며, 실제 배포는 별도 승인 후 수행한다. 구 collector는 새 봉투를 거절할 수 있으므로 reader 확인 전 `RESILIENCE_SHAPE_CAPTURE_ENABLED`를 켜지 않는다. OFF는 새 수집 및 미전송 형식을 버리고 이미 진행 중인 HTTP를 되돌리지는 않는다. 게임 계정 저장 키·스키마와 원문은 변경하지 않는다.
+
+다음은 **이미 로컬에 있는 승인된 수집 사본**을 조회하는 명령이며 원격 서비스·게임 운영 DB·Discord를 호출하지 않는다. 월드·환경·build를 모두 지정하고, stdout의 값 없는 JSON 배열을 시스템 임시 폴더에 UTF-8로 보관한다.
+
+```text
+python tools/msw/liveops/collector.py --database "<승인된 로컬 수집 사본.sqlite>" --storage-shapes --world "<월드ID>" --environment PUBLISHED --shape-build "<buildID>"
+python tools/msw/probes/resilience_corpus.py --shapes "<시스템-임시-폴더/shapes.json>" --output "tools/msw/fixtures/<검토한-합성-corpus>.json"
+python tools/msw/probes/resilience_corpus.py --write-fixture
+```
+
+지문은 migration **전 입력 형식**이며 원문/값/동적 ID/계정 식별자를 포함하지 않는다. world/environment/build/domain/hash별 관측이며 고유 계정 수는 입증하지 않는다. 알려진 정상 저장3 recipe의23형식과 신규 빈 저장소1 recipe의13 ABSENT 형식을 분리한다. 빈 저장소 recipe는 입력이 정확13domain 각1개·전부ABSENT/schema0/root missing/LEGACY_KEY인 독립 집합일 때만 허용한다. 단일·부분·중복·정상 저장형식과 혼합한 ABSENT를 자동으로 새 계정으로 바꾸지 않는다. 전체 반출에 두 종류가 섞였으면 검토된 합성 입력 집합으로 명시 분리한다. 미지원/incomplete/hash 불일치/개인 필드가 있으면 nonzero 실패이며 기본 계정으로 대체하지 않는다. 코퍼스는 공개 seed로만 생성하고 실제 계정 복원 도구로 사용하지 않는다.
+
+게임측 수집은 기존 메모리/HTTP 예산만 사용해 추가 Get/Set0이다. 형식당8,192B·큐64건/262,144B·봉투4형식/32,768B·동일 본문3시도/300초 만료로 제한한다. 공개 합성 정상13영역은4봉투/28,337B였으며 이는 HTTP bytes이지 DB 크레딧이 아니다. 누락/만료/OFF는 관측 공백으로 남긴다. B1 actual producer·privacy·NEW 판정·온오프·예산 호스트12개와 collector7개는 PASS이며, B2·77손상·old-reader·전체 C의 실행 결과는 각 binding으로 별도 확인한다. 최종 Maker와 원격 수신 리허설은 NOT_RUN이다.
+
 기존에 존재하는 명령은 아래와 같다. `live`는 현재15개 기존 보호 파일이며 이번 전 범위를 포함하지 않는다. 동일 검사를 suite·개별·종합 감사로 중복 실행하지 않는다.
 
 ```powershell

@@ -2,7 +2,9 @@
 
 2026-09-21. 이 문서는 현재 구현의 사용법과 관측 한계를 설명한다. 기존 [문의 조사](Support_Inquiries.md), [개별 계정 조회](Account_Inspection.md), [배포·복구](Release_Runbook.md)를 함께 사용한다.
 
-> **2026-10-20 복구 확장 설계 승인 대기:** 새 비율 경보·형식 지문·요청 예외 보고·18개 킬 스위치는 [Live_Release_Hardening](Live_Release_Hardening.md)의 제안이며 아직 메뉴에 구현된 기능이 아니다. 기존 운영 플래그의 typed 경로, 300초 보완 조회의 전파 한계, 환경별 Discord 채널 분리, 웹훅 실제 전송 확인과 10개 플레이북은 [Release_Runbook](Release_Runbook.md)에 정리했다. 신규 구현은 설계 승인 뒤 진행하며 라이브 DB·배포·설정 변경 승인은 별도다. 보고 수집 공백은 실패0으로 해석하지 않는다.
+> **2026-10-20 승인된 복구 확장 구현 중:** 비율 경보·형식 지문·요청 예외 보고와 기능별 킬 스위치의 로컬 구현·호스트 회귀가 진행됐다. 메뉴 전체/원격 배포/Maker 리허설의 완료를 뜻하지 않는다. 현재 범위와 미확인은 [Live_Release_Hardening](Live_Release_Hardening.md), 운영 플래그 typed 경로·전파 한계·환경별 Discord 분리·실제 전송 확인과10개 플레이북은 [Release_Runbook](Release_Runbook.md)이 정본이다. 라이브 DB·배포·설정 변경 승인은 별도이며 수집 공백을 실패0으로 해석하지 않는다.
+
+형식 지문은 새 운영 화면이 아닌 기존 HTTP 보고 경로의 `resilienceShapes`와 collector 로컬 `--storage-shapes` 조회로 제공한다. 로그인에서 이미 읽은 migration 전 입력의 허용된 경로·타입·schema·배열 길이 구간·codec/bundle만 포함하며 값/동적 ID/계정 식별자는 없다. 격리 영역은 제외한다. 정상 저장 형식과 신규13영역 전체 부재 입력은 구별하고 부분 부재를 신규 계정으로 추정하지 않는다. `RESILIENCE_SHAPE_CAPTURE_ENABLED` OFF는 새 수집과 미전송 큐를 중지하며 저장 보호에는 영향이 없다. 수집기 reader를 먼저 갱신해야 하고, 실제 배포/도착은 아직 NOT_RUN이다. 비용·상한·반출과 합성 코퍼스 명령은 기존 Release_Runbook의 B1/B2 절을 따른다.
 
 ## 시작
 

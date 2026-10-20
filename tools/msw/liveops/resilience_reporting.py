@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 import time
+from storage_shapes import normalize_shape, shape_hash
 
 
 DEFAULT_CONFIG = dict(version=1, minimum_samples=100, watch_minimum_samples=30,
@@ -24,7 +25,8 @@ EVENT_TYPES = set(('LOAD_FAILED WRITE_UNCERTAIN WRITE_BUDGET_EXCEEDED REQUEST_EX
 METRICS = set(('login_attempted login_succeeded login_failed login_degraded request_completed '
                'request_failed request_slow request_max_ms request_inflight request_unknown '
                'client_wait_eligible client_wait_timeout commit_success commit_failed '
-               'commit_unknown commit_exhausted rule_evaluated auto_action').split())
+               'commit_unknown commit_exhausted rule_evaluated auto_action '
+               'shape_captured shape_incomplete shape_capture_failed').split())
 RATES = {'loadFailureRate': ('login_failed', 'login_attempted'),
          'degradedLoginRate': ('login_degraded', 'login_attempted'),
          'requestErrorRate': ('request_failed', 'request_completed'),
@@ -109,23 +111,28 @@ def validate_document(doc):
     # A new producer must not smuggle raw account data into the legacy health envelope.
     require(not set(doc) - {'kind', 'schemaVersion', 'sampleId', 'worldId', 'environment', 'buildId',
                            'observedAtUtcMs', 'coverage', 'resilienceVersion', 'resilienceEvents',
-                           'resilienceWindow', 'groups', 'activeProfiles', 'transportAcknowledged'})
+                           'resilienceWindow', 'resilienceShapes', 'groups', 'activeProfiles', 'transportAcknowledged'})
     require(doc.get('groups', []) == [] and doc.get('activeProfiles', {}) == {})
     events = doc.get('resilienceEvents', [])
     require((isinstance(events, list) or events == {}) and len(events) <= 32)
     for event in events:
         validate_event(event, doc)
+    shapes = doc.get('resilienceShapes', [])
+    require((type(shapes) is list or shapes == {}) and len(shapes) <= 4)
+    for shape in shapes:
+        normalize_shape(shape)
     window = doc.get('resilienceWindow')
     if window is not None:
         require(isinstance(window, dict) and not set(window) - {
             'producerId', 'generation', 'sequence', 'windowStartedAtUtcMs', 'windowEndedAtUtcMs',
             'counters', 'activeSessions', 'droppedEvents', 'droppedWindows', 'droppedCounters',
-            'reportingEnabled', 'countersEnabled', 'flagApplications'})
+            'reportingEnabled', 'countersEnabled', 'flagApplications', 'droppedShapes'})
         require(isinstance(window.get('producerId'), str) and TOKEN.fullmatch(window['producerId']))
         for field in ('generation', 'sequence', 'windowStartedAtUtcMs', 'windowEndedAtUtcMs',
                       'activeSessions', 'droppedEvents', 'droppedWindows', 'droppedCounters'):
             require(integer(window.get(field)))
         require(0 < window['windowEndedAtUtcMs'] - window['windowStartedAtUtcMs'] <= 300000)
+        require(integer(window.get('droppedShapes', 0)))
         for field in ('reportingEnabled', 'countersEnabled'):
             require(type(window.get(field)) is bool)
         counters = window.get('counters')
@@ -228,6 +235,12 @@ class ResilienceEngine:
             scope TEXT NOT NULL,producer TEXT NOT NULL,streak INTEGER NOT NULL,last_observed REAL NOT NULL,
             PRIMARY KEY(scope,producer));
           CREATE INDEX IF NOT EXISTS resilience_market_bucket ON resilience_market(scope,alert_code,bucket);
+          CREATE TABLE IF NOT EXISTS resilience_shapes(
+            scope TEXT NOT NULL,build TEXT NOT NULL,domain TEXT NOT NULL,shape_hash TEXT NOT NULL,
+            body TEXT NOT NULL,first_seen REAL NOT NULL,last_seen REAL NOT NULL,observations INTEGER NOT NULL,
+            PRIMARY KEY(scope,build,domain,shape_hash));
+          CREATE TABLE IF NOT EXISTS resilience_shape_documents(
+            scope TEXT NOT NULL,sample_id TEXT NOT NULL,PRIMARY KEY(scope,sample_id));
         ''')
 
     def notice(self, db, scope, kind, key, content, now):
@@ -242,6 +255,18 @@ class ResilienceEngine:
     def ingest(self, db, doc, scope):
         if 'resilienceVersion' not in doc:
             return
+        shapes = doc.get('resilienceShapes', [])
+        if shapes:
+            db.execute('INSERT OR IGNORE INTO resilience_shape_documents VALUES(?,?)', (scope, doc['sampleId']))
+            if not db.execute('SELECT changes()').fetchone()[0]:
+                shapes = []
+        for shape in shapes:
+            safe = normalize_shape(shape)
+            at = doc['observedAtUtcMs'] / 1000
+            db.execute('''INSERT INTO resilience_shapes VALUES(?,?,?,?,?,?,?,1)
+                ON CONFLICT(scope,build,domain,shape_hash) DO UPDATE SET
+                last_seen=MAX(last_seen,excluded.last_seen),observations=observations+1''',
+                (scope, doc['buildId'], safe['domain'], shape_hash(safe), canonical(safe), at, at))
         for event in doc.get('resilienceEvents', []):
             body = canonical(event)
             payload_hash = digest(event)

@@ -21,6 +21,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from resilience_reporting import ResilienceEngine, validate_document
+from storage_shapes import export_shapes
 
 
 SUPPORT_MAX_BYTES = 1200000
@@ -777,6 +778,8 @@ def main():
     parser.add_argument('--operator')
     parser.add_argument('--verify-rule', metavar='ROOT_FINGERPRINT')
     parser.add_argument('--resilience-tick', action='store_true', help='Aggregate locally without sending notifications')
+    parser.add_argument('--storage-shapes', action='store_true', help='Export value-free input shapes locally; requires world/environment/shape-build')
+    parser.add_argument('--shape-build')
     parser.add_argument('--world')
     parser.add_argument('--environment', choices=['MAKER', 'PUBLISHED'])
     parser.add_argument('--port', type=int, default=8765)
@@ -785,6 +788,11 @@ def main():
         parser.error('--world and --environment must be specified together')
     resilience = ResilienceEngine(config_path=args.resilience_config)
     archive = Archive(args.database, resilience=resilience)
+    if args.storage_shapes:
+        if not args.world or not args.environment or not args.shape_build:
+            parser.error('--storage-shapes requires --world, --environment and --shape-build')
+        print(encoded(export_shapes(archive, args.world, args.environment, args.shape_build)))
+        return
     if args.resilience_status:
         print(encoded(resilience.status(archive)))
         return

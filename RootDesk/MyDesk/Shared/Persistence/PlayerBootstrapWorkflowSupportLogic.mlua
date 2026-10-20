@@ -5,12 +5,17 @@ script PlayerBootstrapWorkflowSupportLogic extends Logic
 	method table MigratePayloads(PlayerDBManagerComponent manager, table storageContext, table payloads, table keys, table legacyKeys,
 			string ownerProfileCode)
 		-- Creates only genuinely empty profiles; returning profiles must retain every required domain.
+		manager._T.bootstrapShapeAllAbsent=false
+		manager._T.bootstrapStagedShapes=nil
+		manager._T.bootstrapStagedShapesAreNew=false
 		local batch = storageContext.batch
 		local foundCount = _PersistenceBootstrapWriteBatchLogic:CountPresentPayloads(payloads, keys)
 		local migratedKeyCount = 0
 		if foundCount == 0 and #(storageContext.originalRoots or {}) == 0
 			and next(manager._T.loadIsolatedDomains or {}) == nil then
 			manager._T.bootstrapAccountKind = "NEW"
+			-- This witness comes from successful input reads, before starter defaults replace the empty payload map.
+			manager._T.bootstrapShapeAllAbsent=true
 			manager._T.bootstrapMigrationStage = "FIRST_LOGIN"
 			payloads = manager:BuildFirstLoginPayloads(ownerProfileCode)
 			if _PersistenceBootstrapWriteBatchLogic:CountPresentPayloads(payloads, keys) ~= #keys then
@@ -107,6 +112,7 @@ script PlayerBootstrapWorkflowSupportLogic extends Logic
 				.. "_" .. tostring(decoded.code) }
 		end
 		local decodedPayloads = decoded.values
+		pcall(function() self:StageInputShapes(manager,storageContext,payloads,decodedPayloads,keys) end)
 		self:RecordCodecCensus(manager, decoded, #keys, storageContext.player.ProfileCode)
 		-- Preserve already-frozen legacy terminal input before any economic migration can recalculate it.
 		local legacyTerminal = _LegacyTerminalMigrationLogic:Stage(manager.Entity,decodedPayloads,batch,storageContext)
@@ -171,6 +177,7 @@ script PlayerBootstrapWorkflowSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ObserveActivation(PlayerDBManagerComponent manager, table keys, integer migratedKeyCount, table schemaMigration)
 		-- Observe confirmed login only after readiness; reporting cannot roll back the activation.
+		pcall(function() self:PublishInputShapes(manager) end)
 		if manager._T.resilienceLoginCompleted ~= true then
 			manager._T.resilienceLoginCompleted = true
 			pcall(function()
@@ -204,6 +211,60 @@ script PlayerBootstrapWorkflowSupportLogic extends Logic
 		log("DE-PH3 LOAD_OK keys=" .. tostring(#keys) .. " migratedKeys=" .. tostring(migratedKeyCount)
 			.. " schemaMigrated=" .. tostring(schemaMigration.changedCount)
 			.. " storage=canonical owner=canonical")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StageInputShapes(PlayerDBManagerComponent manager, table context, table encoded, table decoded, table keys)
+		-- Retain only format projections of already-read input, before any migration; never retain extra raw copies.
+		manager._T.bootstrapStagedShapes={}
+		manager._T.bootstrapStagedShapesAreNew=false
+		if not _ResilienceReportLogic:Enabled("RESILIENCE_SHAPE_CAPTURE_ENABLED") then return end
+		if manager._T.bootstrapAccountKind=="NEW" then
+			if manager._T.bootstrapShapeAllAbsent~=true or next(manager._T.loadIsolatedDomains or {})~=nil then return end
+			local domains=_ResilienceShapeLogic:Contract().domains;local seen={};local count=0
+			for _,key in ipairs(keys) do
+				if domains[key]==nil or seen[key] then return end
+				seen[key]=true;count=count+1
+			end
+			for key,_ in pairs(domains) do if not seen[key] then return end end
+			if count~=13 then return end
+			local staged={}
+			for _,key in ipairs(keys) do table.insert(staged,_ResilienceShapeLogic:Capture(key,nil,"ABSENT","LEGACY_KEY")) end
+			manager._T.bootstrapStagedShapes=staged;manager._T.bootstrapStagedShapesAreNew=true
+			return
+		end
+		for _,key in ipairs(keys) do
+			if (manager._T.loadIsolatedDomains or {})[key]~=nil then continue end
+			if encoded[key]==nil or encoded[key]=="" or decoded[key]==nil or decoded[key]=="" then continue end
+			local ok,shape=pcall(function()
+				local data=decoded[key]~=nil and _HttpService:JSONDecode(decoded[key]) or nil
+				if data~=nil and type(data)~="table" then error("SHAPE_INPUT_NOT_OBJECT") end
+				local layout=context.layout or {};local anchor=_PersistenceAccountLayoutLogic:Anchor(key)
+				local bundle="LEGACY_KEY"
+				if (layout.bundles or {})[anchor] then
+					bundle=_ResilienceShapeLogic:StoredCodec((layout.physicalConfirmed or {})[anchor],true)
+				end
+				return _ResilienceShapeLogic:Capture(key,data,_ResilienceShapeLogic:StoredCodec(encoded[key],false),bundle)
+			end)
+			if ok and shape~=nil then table.insert(manager._T.bootstrapStagedShapes,shape)
+			else _ResilienceReportLogic:RecordCounter("shape_capture_failed","INPUT_SHAPE",1) end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PublishInputShapes(PlayerDBManagerComponent manager)
+		-- Only real successful activation publishes; isolated physical dependencies never become normal samples.
+		local shapes=manager._T.bootstrapStagedShapes;manager._T.bootstrapStagedShapes=nil
+		local newInput=manager._T.bootstrapStagedShapesAreNew==true;manager._T.bootstrapStagedShapesAreNew=false
+		local absentWitness=manager._T.bootstrapShapeAllAbsent==true;manager._T.bootstrapShapeAllAbsent=false
+		if not manager.RequestReady or not manager.LoadComplete or not manager.LoadSucceeded or shapes==nil then return end
+		local excluded={}
+		for key,reason in pairs(manager._T.loadIsolatedDomains or {}) do excluded[key]=reason end
+		local state=_PersistenceHooksLogic:SaveCoordinatorState(manager.Entity)
+		for key,reason in pairs(state.blockedDomains or {}) do excluded[key]=reason end
+		if newInput and (not absentWitness or manager._T.bootstrapAccountKind~="NEW" or #shapes~=13 or next(excluded)~=nil) then return end
+		manager._T.resilienceShapeMemo=manager._T.resilienceShapeMemo or {}
+		_ResilienceReportLogic:RecordShapes(manager._T.resilienceShapeMemo,shapes,excluded)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -453,6 +514,9 @@ script PlayerBootstrapWorkflowSupportLogic extends Logic
 		manager.LoadAttempt += 1
 		manager._T.bootstrapMigrationStage = "LOAD"
 		manager._T.bootstrapAccountKind = "UNKNOWN"
+		manager._T.bootstrapShapeAllAbsent=false
+		manager._T.bootstrapStagedShapes=nil
+		manager._T.bootstrapStagedShapesAreNew=false
 		manager._T.bootstrapExceptionType, manager._T.bootstrapExceptionContext = "", ""
 		manager._T.persistenceFailureDomain, manager._T.persistenceFailureDetail = "", ""
 		manager.RequestReady = false

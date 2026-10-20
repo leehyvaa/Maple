@@ -10,8 +10,10 @@ script ResilienceReportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void InitializeMemory()
 		-- This reporter owns only bounded volatile diagnostics, never account state or storage handles.
+		self._T.shapes,self._T.shapeBytes,self._T.droppedShapes=self._T.shapes or {},self._T.shapeBytes or 0,self._T.droppedShapes or 0
 		if self._T.events ~= nil then return end
 		self._T.events, self._T.windows, self._T.counters = {}, {}, {}
+		self._T.shapes,self._T.shapeBytes,self._T.droppedShapes={},0,0
 		self._T.seenEvents, self._T.seenOrder = {}, {}
 		self._T.gauges, self._T.gaugeCount = {}, 0
 		self._T.eventBytes, self._T.counterCount = 0, 0
@@ -144,6 +146,31 @@ script ResilienceReportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void RecordShapes(table memo, table shapes, table excluded)
+		-- Accept value-free staged input shapes only after successful login; memo has no exported account identity.
+		local ok=pcall(function()
+			self:InitializeMemory()
+			if not self:Enabled("RESILIENCE_SHAPE_CAPTURE_ENABLED") then return end
+			local build=self:Token(_SupportInquiryPolicyLogic.BuildId)
+			if memo.build~=build then memo.build=build;memo.seen={};memo.count=0 end
+			for _,shape in ipairs(shapes or {}) do
+				if (excluded or {})[shape.domain]~=nil then continue end
+				local safe=_ResilienceShapeLogic:Normalize(shape)
+				if safe==nil then self._T.droppedShapes=self._T.droppedShapes+1;continue end
+				local signature=_ResilienceShapeLogic:Signature(safe)
+				if memo.seen[signature] then continue end
+				local raw=_HttpService:JSONEncode(safe)
+				if memo.count>=64 or #self._T.shapes>=64 or self._T.shapeBytes+#raw>262144 then self._T.droppedShapes=self._T.droppedShapes+1;continue end
+				table.insert(self._T.shapes,raw);self._T.shapeBytes=self._T.shapeBytes+#raw
+				memo.seen[signature]=true;memo.count=memo.count+1
+				self:RecordCounter("shape_captured",safe.domain,1)
+				if safe.incomplete then self:RecordCounter("shape_incomplete",safe.domain,1) end
+			end
+		end)
+		if not ok then self._T.droppedShapes=(self._T.droppedShapes or 0)+1;self:RecordCounter("shape_capture_failed","INPUT_SHAPE",1) end
+	end
+
+	@ExecSpace("ServerOnly")
 	method void RecordCounter(string metric, string operation, number amount)
 		-- Counters are bounded deltas, not profile sets; no DataStorage or transport calls occur here.
 		if not self:Enabled("RESILIENCE_COUNTERS_ENABLED") then
@@ -155,7 +182,7 @@ script ResilienceReportLogic extends Logic
 			request_completed=true, request_failed=true, request_slow=true, request_max_ms=true,
 			request_inflight=true, request_unknown=true, client_wait_eligible=true, client_wait_timeout=true,
 			commit_success=true, commit_failed=true, commit_unknown=true, commit_exhausted=true,
-			rule_evaluated=true, auto_action=true}
+			rule_evaluated=true, auto_action=true,shape_captured=true,shape_incomplete=true,shape_capture_failed=true}
 		if allowed[metric] ~= true or type(amount) ~= "number" or amount ~= amount or math.abs(amount) > 1000000000
 			or (amount < 0 and metric ~= "request_inflight") then return end
 		local label = self:Token(operation)
@@ -270,7 +297,7 @@ script ResilienceReportLogic extends Logic
 		document.resilienceWindow = {producerId=self._T.producerId, generation=self._T.generation, sequence=self._T.sequence,
 			windowStartedAtUtcMs=self._T.started, windowEndedAtUtcMs=now, counters=counters,
 			activeSessions=active, droppedEvents=self._T.droppedEvents, droppedWindows=self._T.droppedWindows,
-			droppedCounters=self._T.droppedCounters, reportingEnabled=reporting, countersEnabled=countersEnabled}
+			droppedCounters=self._T.droppedCounters, droppedShapes=self._T.droppedShapes, reportingEnabled=reporting, countersEnabled=countersEnabled}
 		local evidenceOk, evidence = pcall(function() return _OperationalFlagLogic:GetApplicationEvidence() end)
 		if evidenceOk and type(evidence) == "table" then
 			local rows = {}
@@ -288,6 +315,7 @@ script ResilienceReportLogic extends Logic
 			if #raw <= 32768 and #self._T.windows < 3 and now > self._T.started and now - self._T.started <= 300000 then
 				table.insert(self._T.windows, {raw=raw, id=document.sampleId, count=0, window=true})
 				self._T.droppedEvents, self._T.droppedWindows, self._T.droppedCounters = 0, 0, 0
+				self._T.droppedShapes=0
 			else self._T.droppedWindows += 1 end
 		end
 		self._T.counters, self._T.counterCount, self._T.started = {}, 0, now
@@ -300,10 +328,14 @@ script ResilienceReportLogic extends Logic
 		if self._T.busy then return end
 		local reporting = self:Enabled("RESILIENCE_REPORTING_ENABLED")
 		local counters = self:Enabled("RESILIENCE_COUNTERS_ENABLED")
+		local shapes = self:Enabled("RESILIENCE_SHAPE_CAPTURE_ENABLED")
 		if not reporting then self._T.events, self._T.eventBytes = {}, 0 end
-		if not reporting and not counters then self._T.windows, self._T.pending = {}, nil return end
+		if not shapes then self._T.shapes,self._T.shapeBytes={},0 end
+		if not reporting and not counters then self._T.windows={} end
+		if not reporting and not counters and not shapes then self._T.pending=nil;return end
 		local pending = self._T.pending
-		if pending ~= nil and not pending.window and not reporting then self._T.pending = nil pending = nil end
+		if pending~=nil and ((pending.shape and not shapes) or (pending.window and not reporting and not counters)
+			or (not pending.window and not pending.shape and not reporting)) then self._T.pending=nil;pending=nil end
 		if pending == nil then
 			if #self._T.windows > 0 then pending = table.remove(self._T.windows, 1)
 			elseif #self._T.events > 0 then
@@ -316,6 +348,13 @@ script ResilienceReportLogic extends Logic
 					table.insert(document.resilienceEvents, _HttpService:JSONDecode(raw))
 				end
 				pending = {raw=_HttpService:JSONEncode(document), id=document.sampleId, count=#document.resilienceEvents, window=false}
+			elseif #self._T.shapes>0 then
+				local document=self:Envelope();document.resilienceShapes={};local size=0
+				while #self._T.shapes>0 and #document.resilienceShapes<4 and size+#self._T.shapes[1]<28000 do
+					local raw=table.remove(self._T.shapes,1);self._T.shapeBytes=self._T.shapeBytes-#raw;size=size+#raw
+					table.insert(document.resilienceShapes,_HttpService:JSONDecode(raw))
+				end
+				pending={raw=_HttpService:JSONEncode(document),id=document.sampleId,count=#document.resilienceShapes,window=false,shape=true}
 			end
 			if pending == nil then return end
 			pending.attempts, pending.created = 0, _UtilLogic.ElapsedSeconds
@@ -335,7 +374,8 @@ script ResilienceReportLogic extends Logic
 		end
 		if ok and result.ok == true then self._T.pending = nil
 		elseif pending.attempts >= 3 or _UtilLogic.ElapsedSeconds - pending.created >= 300 then
-			if pending.window then
+			if pending.shape then self._T.droppedShapes=self._T.droppedShapes+pending.count
+			elseif pending.window then
 				self._T.droppedWindows += 1
 			else
 				self._T.droppedEvents += pending.count
@@ -378,6 +418,7 @@ script ResilienceReportLogic extends Logic
 		if (self._T.timer or 0) > 0 then _TimerService:ClearTimer(self._T.timer) end
 		self._T.generation = (self._T.generation or 0) + 1
 		self._T.events, self._T.windows, self._T.counters, self._T.pending = nil, nil, nil, nil
+		self._T.shapes,self._T.shapeBytes=nil,0
 		self._T.timer, self._T.busy = 0, false
 	end
 end
