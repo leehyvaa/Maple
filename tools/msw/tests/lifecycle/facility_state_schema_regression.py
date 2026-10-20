@@ -6,6 +6,7 @@ All records are synthetic format copies; no live DB or Maker is accessed.
 """
 from pathlib import Path
 import json
+import re
 import sys
 import unittest
 
@@ -17,10 +18,41 @@ from mlua_test_harness import method_bodies, lower_compound_assignments, lower_c
 
 
 class FacilityStateSchemaRegression(unittest.TestCase):
+    def test_row_59_legacy_and_current_squad_job_collision_preserves_both_receipts(self):
+        self.fixture(5)
+        self.lua.execute("""
+            local baseline=pending.PayloadJson
+            for _,oldKey in ipairs({pending:AutoJobKey('prototype'),'AUTO'})do
+                local data=_HttpService:JSONDecode(baseline)
+                local newKey=pending:AutoJobKey('squad-01')
+                assert(oldKey~=newKey)
+                data.jobs[oldKey]={jobId='old-job',state='SETTLEMENT',receipt='old-receipt',snapshot={squadId='squad-01'}}
+                data.jobs[newKey]={jobId='new-job',state='SETTLEMENT',receipt='new-receipt'}
+                pending.PayloadJson=_HttpService:JSONEncode(data);pending.CachedJson='';pending.CachedData=nil
+                local before=pending.PayloadJson
+                local result=pending:MigrateToCurrent()
+                assert(not result.ok and result.code=='SQUAD_ID_MIGRATION_CONFLICT')
+                assert(pending.PayloadJson==before and restores==0)
+            end
+            for _,oldKey in ipairs({pending:AutoJobKey('prototype'),'AUTO'})do
+                local data=_HttpService:JSONDecode(baseline)
+                local newKey=pending:AutoJobKey('squad-01')
+                data.jobs[oldKey]={jobId='old-job',state='SETTLEMENT',receipt='old-receipt',snapshot={squadId='squad-01'}}
+                pending.PayloadJson=_HttpService:JSONEncode(data);pending.CachedJson='';pending.CachedData=nil
+                local result=pending:MigrateToCurrent()
+                assert(result.ok and result.changed)
+                local saved=pending:CreateWorkingCopy()
+                assert(saved.jobs[oldKey]==nil and saved.jobs[newKey].receipt=='old-receipt')
+                assert(saved.appliedOps.entries['auto-paid'] and saved.marketReleaseOutbox.pending.listing=='waiting')
+            end
+        """)
+
     def setUp(self):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         g = self.lua.globals()
         for name, relative, selected in (
+            ("MasterDataValueLogic", "RootDesk/MyDesk/Shared/Common/MasterDataValueLogic.mlua", None),
+            ("PersistencePayloadCacheLogic", "RootDesk/MyDesk/Shared/Persistence/PersistencePayloadCacheLogic.mlua", None),
             ("CoreSchemaLogic", "RootDesk/MyDesk/Shared/Common/CoreSchemaLogic.mlua", {"IsRequestInteger", "IsFiniteInteger"}),
             ("FacilityRandomPolicyLogic", "RootDesk/MyDesk/Facility/Policy/FacilityRandomPolicyLogic.mlua", {"LegacySequenceSeedV1"}),
             ("FacilityStatePolicyLogic", "RootDesk/MyDesk/Facility/Policy/FacilityStatePolicyLogic.mlua", None),
@@ -34,7 +66,17 @@ class FacilityStateSchemaRegression(unittest.TestCase):
             g["_" + name] = obj
             for field, expression in property_initializers(source):
                 obj[field] = self.lua.eval(expression)
-            for method, params, body in method_bodies(source):
+            definitions = list(method_bodies(source))
+            if selected is not None:
+                selected = set(selected)
+                bodies = {method: body for method, _, body in definitions}
+                pending_methods = list(selected)
+                while pending_methods:
+                    for helper in re.findall(r'\bself\s*:\s*(\w+)\s*\(', bodies.get(pending_methods.pop(), '')):
+                        if helper in bodies and helper not in selected:
+                            selected.add(helper); pending_methods.append(helper)
+            obj['_T'] = self.lua.table()
+            for method, params, body in definitions:
                 if selected is None or method in selected:
                     names = [p.strip().split()[-1] for p in params.split(",") if p.strip()]
                     lowered = lower_continue(lower_compound_assignments(body))
@@ -82,6 +124,7 @@ class FacilityStateSchemaRegression(unittest.TestCase):
             registry.EnsureLoaded = function() return true end
             registry.CachedDescriptors = {descriptor}
             registry.CachedDescriptorsByKey = {PendingJobs=descriptor}
+            pending.Entity = {GetComponent=function()return nil end}
             owner = {GetComponent = function(self, name)
                 assert(name=='script.PendingJobComponent'); return pending end}
             encodeCalls = 0

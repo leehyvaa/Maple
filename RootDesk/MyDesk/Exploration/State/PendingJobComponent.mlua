@@ -136,7 +136,11 @@ script PendingJobComponent extends Component
 			local legacy = data.jobs.AUTO
 			local squadId = legacy.snapshot ~= nil and legacy.snapshot.squadId
 				or _SquadRuleCatalogLogic:BuildRegularSquadId(1)
-			data.jobs[self:AutoJobKey(squadId)] = legacy
+			local targetKey = self:AutoJobKey(squadId)
+			if data.jobs[targetKey] ~= nil then
+				return { ok = false, changed = false, code = "SQUAD_ID_MIGRATION_CONFLICT" }
+			end
+			data.jobs[targetKey] = legacy
 			data.jobs.AUTO = nil
 			changed = true
 		end
