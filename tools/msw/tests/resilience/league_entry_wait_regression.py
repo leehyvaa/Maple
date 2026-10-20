@@ -98,6 +98,112 @@ class LeagueEntryWaitTests(unittest.TestCase):
             assert(#proofs==0 and #reads==1 and reads[1].original==id and #calls==1)
         """)
 
+    def test_registered_read_start_and_preset_transports_throw_with_exact_off_deadlines(self):
+        for operation in ('GetLeagueEntry','StartLeagueMatch','SaveDispatchPreset'):
+            with self.subTest(operation=operation):
+                self.setUp();self.lua.globals().operation=operation
+                self.lua.execute("""
+                    enabled=false;nativeCalls=0
+                    _DataStorageService=setmetatable({},{__index=function()nativeCalls=nativeCalls+1;error('unexpected storage')end})
+                    local target=operation=='SaveDispatchPreset' and _GameRequestBridgeCharacterLogic or _GameRequestBridgeLeagueLogic
+                    local name=operation=='GetLeagueEntry' and 'RequestGetLeagueEntry'
+                        or (operation=='StartLeagueMatch' and 'RequestStartLeagueMatch' or 'RequestSetSquad')
+                    local send=target[name];target[name]=function(...)send(...);error('after native submission')end
+                    assert(not pcall(function()
+                        if operation=='GetLeagueEntry'then v:Refresh()elseif operation=='StartLeagueMatch'then v:StartMatch()else v:SavePreset()end
+                    end))
+                    local owner=r.Intent or r.ReadOwner;local original=owner.id
+                    tick(1.5);assert(not owner.background);tick(.5)
+                    assert(owner.background and v.PendingActionId=='' and v._T.state=='ERROR')
+                    tick(7.5);assert(_UIRequestWaitLogic.Entries[original]~=nil);tick(.5)
+                    assert(_UIRequestWaitLogic.Retired[original].hard and #proofs==0)
+                    assert(#calls+#reads==1 and nativeCalls==0)
+                    if r.Intent~=nil then v.Selected={'C','B','A'};v:StartMatch();v:SavePreset();assert(#calls==1 and r.Intent==owner)end
+                    r:OnEndPlay();tick(30);assert(#calls+#reads==1 and #proofs==0 and r.Intent==nil and r.ReadOwner==nil)
+                """)
+
+    def test_owned_read_start_and_preset_decoder_faults_keep_original_until_deadline(self):
+        for operation in ('GetLeagueEntry','StartLeagueMatch','SaveDispatchPreset'):
+            with self.subTest(operation=operation):
+                self.setUp();self.lua.globals().operation=operation
+                self.lua.execute("""
+                    enabled=false
+                    if operation=='GetLeagueEntry'then v:Refresh()elseif operation=='StartLeagueMatch'then v:StartMatch()else v:SavePreset()end
+                    local owner=r.Intent or r.ReadOwner;local previous=v.League
+                    _UIPresentationEventBusLogic.DecodeObject=function()error('owned payload decode')end
+                    assert(not pcall(function()reply(operation,owner.id,true,{})end))
+                    tick(2);tick(8)
+                    assert(v.PendingActionId=='' and v._T.state=='ERROR' and v.League==previous and #entered==0)
+                    assert((r.Intent or r.ReadOwner)==owner and #calls+#reads==1 and #proofs==0)
+                """)
+
+    def test_confirmed_start_render_failure_cannot_prevent_original_entry_delivery(self):
+        self.lua.execute("""
+            v:StartMatch();local id=calls[1].id
+            v.RenderSelection=function()error('entry toolbar renderer')end
+            assert(pcall(function()reply('StartLeagueMatch',id,true,entry(id))end))
+            assert(r.Intent==nil and #entered==1 and entered[1].entryActionId==id and v.PendingActionId=='')
+            reply('StartLeagueMatch',id,true,entry(id));tick(30)
+            assert(#entered==1 and #calls==1 and #proofs+#reads==0)
+        """)
+
+    def test_consumed_read_option_failure_does_not_leave_resolved_loading_owner(self):
+        self.lua.execute("""
+            v._T.state='LOADING';v:Refresh();local id=reads[1].id;local previous=v.League
+            v.ApplyEntryOptions=function()error('entry options consumer')end
+            pcall(function()reply('GetLeagueEntry',id,true,{league={entryVersion=5}})end)
+            assert(r.ReadOwner==nil and v.League==previous and v._T.state=='ERROR',
+                'consumed read left loading after retiring its observation')
+            tick(30);assert(#reads==1 and #calls==0)
+        """)
+
+    def test_actual_entry_navigation_failure_retains_confirmed_intent_without_new_ticket_or_hidden_screen(self):
+        self.lua.execute('v.EnterStartedMatch=nil')
+        self.h.load_class('LeagueEntryUILogic',{'EnterStartedMatch'})
+        self.lua.execute("""
+            _PresentationCopyCatalogLogic.ContentText=function(_,kind,id)return id end
+            loading=0;_IllustratedLoadingLogic={Begin=function()loading=loading+1 end,Complete=function()end}
+            navigation=0;_UIScreenStateLogic.Navigate=function()navigation=navigation+1;error('entry native navigation')end
+            v:StartMatch();local original=r.Intent;local id=original.id
+            assert(pcall(function()reply('StartLeagueMatch',id,true,entry(id))end))
+            assert(r.Intent==original and original.confirmed and v.ScreenRoot.Enable and v.SessionActive,
+                'confirmed entry delivery failure hid the screen or released original write identity')
+            assert(v.PendingActionId=='' and v._T.state=='ERROR' and navigation==1)
+            v:StartMatch();v:SavePreset();tick(2)
+            assert(#calls==1 and #proofs==0 and #reads==1 and reads[1].original==id)
+            reply('ObserveLeagueEntry',reads[1].id,true,{entry=entry(id),league={}})
+            assert(r.Intent==original and navigation==2 and v.ScreenRoot.Enable)
+            for i=1,4 do tick(30)end
+            assert(#calls==1 and #reads==1 and navigation==2,'navigation failure extended its query/delivery budget')
+            v:ResetSession();v.ScreenRoot.Enable=false;tick(2)
+            assert(r.Intent==nil and navigation==2)
+        """)
+
+    def test_registered_start_and_preset_display_failure_cannot_lose_or_retarget_one_submission(self):
+        for operation in ('StartLeagueMatch','SaveDispatchPreset'):
+            with self.subTest(operation=operation):
+                self.setUp();self.lua.globals().operation=operation
+                self.lua.execute("""
+                    v.RenderSelection=function()v.Selected={'C','B','A'};error('entry pre-send renderer')end
+                    v.ShowNotice=function()error('preset pre-send notice')end
+                    assert(pcall(function()if operation=='StartLeagueMatch'then v:StartMatch()else v:SavePreset()end end))
+                    assert(#calls==1 and r.Intent~=nil and r.Intent.id==calls[1].id)
+                    if operation=='StartLeagueMatch'then assert(_HttpService:JSONDecode(calls[1].raw).memberIds[1]=='A')
+                    else assert(calls[1].a=='A' and calls[1].slot=='PRESET:1')end
+                    tick(2);tick(8);v:StartMatch();v:SavePreset();assert(#calls==1)
+                """)
+
+    def test_normal_registration_keeps_original_preparation_read_after_confirmed_delivery(self):
+        self.lua.execute('v.EnterStartedMatch=nil')
+        self.h.load_class('LeagueEntryUILogic',{'EnterStartedMatch'})
+        self.lua.execute("""
+            v.ClearSelection=function()v.Selected={}end
+            v:StartMatch();local id=calls[1].id
+            reply('StartLeagueMatch',id,true,{registrationOnly=true})
+            assert(r.Intent==nil and #calls==1 and #proofs==0 and #reads==1 and reads[1].legacy,
+                'normal confirmed registration changed its existing GetLeagueEntry preparation read')
+        """)
+
     def test_actual_read_observer_has_no_storage_mutation_and_requires_current_runtime(self):
         self.lua.execute("""
             _DataStorageService=setmetatable({},{__index=function()error('storage forbidden')end})

@@ -183,8 +183,8 @@ script PostSettlementGrowthQueueLogic extends Logic
 		if completion ~= nil and completion.Cancel ~= nil then pcall(function() completion.Cancel() end) end
 		if wasActive then
 			log_warning("DE-GROWTH-Q RECOVERY_STOPPED reason=" .. reason)
-			_UIScreenStateLogic:Navigate(self.ReturnAction ~= "" and self.ReturnAction or "OPEN_PRODUCT_HOME", "")
-			_ToastPresenterLogic:ShowLocalized("ui.support.persistence_background", {}, "WARNING", "growth-recovery")
+			pcall(function() _UIScreenStateLogic:Navigate(self.ReturnAction ~= "" and self.ReturnAction or "OPEN_PRODUCT_HOME", "") end)
+			pcall(function() _ToastPresenterLogic:ShowLocalized("ui.support.persistence_background", {}, "WARNING", "growth-recovery") end)
 		end
 		if self._T.resolveRecovery == nil and self._T.growthWaitOwner ~= nil then
 			_UIRequestWaitLogic:Close(self._T.growthWaitOwner)
@@ -528,7 +528,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 			_UIRequestWaitLogic:Resolve(self._T.growthWaitOwner, requestId)
 			intent.confirmed = true
 			if not self.Active or self._T.growthDetached then self:FinishGrowthIntent() return end
-			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+			local payload = self:DecodeRecoverySnapshot(envelope.payloadJson, operation)
 			if type(payload) ~= "table" or type(payload.characters) ~= "table" then self:RequestRecoverySnapshot() return end
 			self:ApplyGrowthSnapshot(payload, true)
 			return
@@ -537,7 +537,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 		if not self.Active or not self.WaitingLoad or self.PendingLoadRequest == "" or requestId ~= self.PendingLoadRequest then return end
 		_UIRequestWaitLogic:Resolve(self._T.growthWaitOwner, requestId)
 		self.PendingLoadRequest, self.WaitingLoad = "", false
-		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		local payload = self:DecodeRecoverySnapshot(envelope.payloadJson, operation)
 		if not envelope.ok or type(payload) ~= "table" or type(payload.characters) ~= "table" then
 			self:RequestRecoverySnapshot()
 			return
@@ -546,6 +546,11 @@ script PostSettlementGrowthQueueLogic extends Logic
 		self:ApplyGrowthSnapshot(payload, intent ~= nil)
 	end
 
+	@ExecSpace("ClientOnly")
+	method table DecodeRecoverySnapshot(string payloadJson, string operation)
+		local ok, payload = pcall(function() return _UIPresentationEventBusLogic:DecodeObject(payloadJson, operation) end)
+		return ok and type(payload) == "table" and payload or nil
+	end
 
 	@ExecSpace("ClientOnly")
 	method void TrackGrowthWait(string operation, string requestId)
@@ -603,7 +608,11 @@ script PostSettlementGrowthQueueLogic extends Logic
 			local character = self:FindCharacter(self.CurrentCharacterId)
 			local offers = character ~= nil and character.pendingLevelUps ~= nil and character.pendingLevelUps.offersById or nil
 			local offer = offers ~= nil and offers[self.CurrentOfferId] or self.LastResolvedOffer
-			if character ~= nil and offer ~= nil then self:ShowLevelUpSummary(character, offer) return end
+			if character ~= nil and offer ~= nil then
+				local delivered = pcall(function() self:ShowLevelUpSummary(character, offer) end)
+				if not delivered then self:StopUnconfirmedRecovery("SUMMARY_DELIVERY_FAILED") end
+				return
+			end
 		end
 		self:ContinueQueue()
 	end

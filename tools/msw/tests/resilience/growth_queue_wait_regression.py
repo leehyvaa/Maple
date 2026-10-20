@@ -143,5 +143,59 @@ class GrowthQueueWaitTests(unittest.TestCase):
           assert(q._T.resolveRecovery==intent and summaries==0 and #calls==1)
         ''')
 
+    def test_initial_load_decoder_exception_keeps_finite_recovery_after_owner_consumption(self):
+        self.lua.execute('''
+          enabled=false;q:BeginWithLoadWithOptions('OPEN_PRODUCT_HOME',false)
+          local id=calls[1].id
+          _UIPresentationEventBusLogic.DecodeObject=function()error('growth owned load decode')end
+          assert(pcall(function()reply('Load',id,true,pending)end))
+          q:OnUpdate(2);waiters:Advance(2)
+          assert(not q.Active and #routes==1 and q.Snapshot==nil and #calls==1)
+          waiters:Advance(8);assert(summaries==0 and q._T.resolveRecovery==nil)
+        ''')
+
+    def test_confirmed_summary_delivery_failure_releases_queue_without_replaying_growth_or_ack(self):
+        self.lua.execute('''
+          start();local id=calls[1].id;q.ShowLevelUpSummary=function()error('summary delivery')end
+          assert(pcall(function()reply('ResolveLevelUp',id,true,final)end))
+          assert(not q.Active and q._T.resolveRecovery==nil and q.Snapshot==final and #routes==1)
+          assert(not q.WaitingResolve and not q.WaitingLoad and #calls==1 and summaries==0)
+          reply('ResolveLevelUp',id,true,final);waiters:Advance(30)
+          assert(#calls==1 and #routes==1 and finished==0)
+        ''')
+
+    def test_load_and_resolve_transports_throw_off_with_exact_display_and_closed_hard_deadlines(self):
+        for operation in ('Load','ResolveLevelUp'):
+            with self.subTest(operation=operation):
+                self.setUp();self.lua.globals().operation=operation
+                self.lua.execute('''
+                  enabled=false;nativeCalls=0
+                  _DataStorageService=setmetatable({},{__index=function()nativeCalls=nativeCalls+1;error('native forbidden')end})
+                  if operation=='Load'then local send=bridge.RequestLoadCached;bridge.RequestLoadCached=function(...)send(...);error('load transport')end
+                  else local send=_GameRequestBridgeCharacterLogic.RequestResolveLevelUp
+                    _GameRequestBridgeCharacterLogic.RequestResolveLevelUp=function(...)send(...);error('growth transport')end end
+                  assert(not pcall(function()if operation=='Load'then q:BeginWithLoadWithOptions('OPEN_PRODUCT_HOME',false)else start()end end))
+                  local owner=q._T.growthWaitOwner;local intent=q._T.resolveRecovery;local id=calls[1].id
+                  waiters:Advance(1.5);assert(q.Active);waiters:Advance(.5)
+                  assert(not q.Active and #routes==1 and q._T.resolveRecovery==intent)
+                  waiters:Advance(7.5);assert(waiters.Entries[id]~=nil);waiters:Advance(.5)
+                  assert(waiters.Retired[id].hard and #calls==1 and nativeCalls==0)
+                  if operation=='Load'then assert(waiters.Retired[id].closed)else assert(intent.requestId==id)end
+                  q:OnEndPlay();reply(operation,id,true,final);waiters:Advance(30)
+                  assert(q._T.resolveRecovery==nil and #calls==1 and #routes==1 and summaries==0)
+                ''')
+
+    def test_timeout_navigation_and_cancel_exceptions_still_detach_before_late_proof(self):
+        self.lua.execute('''
+          start();local intent=q._T.resolveRecovery
+          q._T.growthCompletion={Cancel=function()cancelled=cancelled+1;error('cancel consumer')end}
+          local attempts=0;_UIScreenStateLogic.Navigate=function()attempts=attempts+1;error('navigation delivery')end
+          waiters:Advance(2);assert(not q.Active and cancelled==1 and attempts==1 and q._T.resolveRecovery==intent)
+          waiters:Advance(8);waiters:Advance(2)
+          assert(#calls==2 and calls[2].op=='ObservedResult' and attempts==1)
+          q:OnGrowthWriteConfirmed({RequestId=intent.requestId,RequestOperation='RequestResolveLevelUp',StorageOperation='GROWTH_LEVEL_UP'})
+          assert(q._T.resolveRecovery==nil and summaries==0 and attempts==1 and finished==0)
+        ''')
+
 
 if __name__=='__main__':unittest.main()

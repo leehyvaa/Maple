@@ -45,8 +45,8 @@ script LeagueEntryRequestRecoveryLogic extends Logic
 		owner.background=true
 		if not self:Current(owner) then return end
 		self.Context.SetPending("")
-		self.Context.State("ERROR")
-		self.Context.Render()
+		pcall(function() self.Context.State("ERROR") end)
+		pcall(function() self.Context.Render() end)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -111,7 +111,7 @@ script LeagueEntryRequestRecoveryLogic extends Logic
 		_UIRequestWaitLogic:Resolve(owner,owner.id);_UIRequestWaitLogic:Close(owner.observer)
 		self.Intent=nil
 		self.Context.ClearRequest(owner.operation,owner.id)
-		if self:Current(owner) then self.Context.Render() end
+		if self:Current(owner) then pcall(function() self.Context.Render() end) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -140,10 +140,13 @@ script LeagueEntryRequestRecoveryLogic extends Logic
 			or operation=="SaveDispatchPreset" and type(result)=="table" and type(result.dispatchPresets)=="table"
 		if envelope.ok and valid then
 			local current=self:Current(owner)
+			if operation=="StartLeagueMatch" and current then
+				if (owner.deliveryCount or 0)==0 then self:DeliverEntry(owner,result) end
+				return
+			end
 			self:Finish(owner)
 			if current then
-				if operation=="StartLeagueMatch" then self.Context.Enter(result)
-				else self.Context.Presets(result.dispatchPresets);self.Context.Render();self.Context.State("CONTENT") end
+				self.Context.Presets(result.dispatchPresets);self.Context.Render();self.Context.State("CONTENT")
 			end
 			return
 		end
@@ -165,7 +168,10 @@ script LeagueEntryRequestRecoveryLogic extends Logic
 		local result=envelope.ok and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,"LeagueEntryRead") or nil
 		if type(result)~="table" or type(result.league)~="table" then self:Release(owner);self:RetryRead(owner);return end
 		_UIRequestWaitLogic:Resolve(owner,owner.id);_UIRequestWaitLogic:CancelRead(owner);self.ReadOwner=nil
-		if self.Intent==nil then self.Context.Options(result.league) else self.Context.Render() end
+		local applied=pcall(function()
+			if self.Intent==nil then self.Context.Options(result.league) else self.Context.Render() end
+		end)
+		if not applied then self:Release(owner) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -176,8 +182,28 @@ script LeagueEntryRequestRecoveryLogic extends Logic
 		if type(result)~="table" then self:Release(owner);return end
 		if owner.operation=="StartLeagueMatch" and not self:ValidEntry(result.entry,owner.id) then self:Release(owner);return end
 		if owner.operation=="SaveDispatchPreset" and type(result.league)~="table" then self:Release(owner);return end
-		self:Finish(owner)
-		if owner.operation=="StartLeagueMatch" then self.Context.Enter(result.entry) else self.Context.Options(result.league) end
+		if owner.operation=="StartLeagueMatch" then
+			if not owner.readDelivered then owner.readDelivered=true;self:DeliverEntry(owner,result.entry) end
+		else self:Finish(owner);self.Context.Options(result.league) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DeliverEntry(table owner, table result)
+		-- One normal handoff and one already-budgeted confirmed read may deliver this same entry.
+		if result.registrationOnly then
+			-- Registration has no navigation handoff; retain its existing post-registration preparation read.
+			self:Finish(owner)
+			local shown=pcall(function() self.Context.Enter(result) end)
+			if not shown then self:Release(owner) end
+			return
+		end
+		owner.confirmed=true
+		owner.deliveryCount=(owner.deliveryCount or 0)+1
+		_UIRequestWaitLogic:CancelRead(owner.observer)
+		local ok, delivered=pcall(function() return self.Context.Enter(result) end)
+		if ok and delivered~=false then self:Finish(owner);return end
+		self:Release(owner)
+		self:Schedule(owner)
 	end
 
 	@ExecSpace("ClientOnly")

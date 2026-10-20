@@ -390,15 +390,16 @@ script LeagueEntryUILogic extends Logic
 		local preset = (self.Presets or {})[key]
 		local actionId = "league-preset-" .. _UtilLogic:NewGuid()
 		self:InstallRecovery()
-		local request = { actionId = actionId, visit = self._T.entryVisit or 0, slot = self.SelectedPresetSlot }
+		local request = { actionId = actionId, visit = self._T.entryVisit or 0, slot = self.SelectedPresetSlot,
+			first = self.Selected[1], second = self.Selected[2], third = self.Selected[3], version = preset ~= nil and preset.version or 1 }
 		if not _LeagueEntryRequestRecoveryLogic:Begin("SaveDispatchPreset",request) then return end
 		self._T.presetRequest = request
 		-- Repaints the toolbar (저장 중…) and turns the start button off until the acknowledgement arrives.
-		self:RenderSelection()
-		self:ShowNotice(_PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_prefix")
-			.. tostring(self.SelectedPresetSlot) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_saving_suffix"))
-		_GameRequestBridgeCharacterLogic:RequestSetSquad(bridge, key, self.Selected[1], self.Selected[2],
-			self.Selected[3], preset ~= nil and preset.version or 1, actionId)
+		pcall(function() self:RenderSelection() end)
+		pcall(function() self:ShowNotice(_PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_prefix")
+			.. tostring(request.slot) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_saving_suffix")) end)
+		_GameRequestBridgeCharacterLogic:RequestSetSquad(bridge, key, request.first, request.second,
+			request.third, request.version, actionId)
 		log("DE-LEAGUE ENTRY_PRESET_SAVE slot=" .. tostring(self.SelectedPresetSlot))
 	end
 
@@ -702,7 +703,7 @@ script LeagueEntryUILogic extends Logic
 		if not _LeagueEntryRequestRecoveryLogic:Begin("StartLeagueMatch",request) then return end
 		self._T.entryRequest=request
 		self.PendingActionId=request.actionId
-		self:SetState("SUBMITTING");self:RenderSelection()
+		pcall(function() self:SetState("SUBMITTING");self:RenderSelection() end)
 		_GameRequestBridgeLeagueLogic:RequestStartLeagueMatch(bridge,request.rosterJson,request.autoProgress,request.actionId)
 	end
 
@@ -712,12 +713,12 @@ script LeagueEntryUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void EnterStartedMatch(table payload)
+	method boolean EnterStartedMatch(table payload)
 		-- Registering the first Diamond roster completes selection without consuming a match ticket.
 		if payload ~= nil and payload.registrationOnly == true then
 			self:ClearSelection()
 			self:Refresh()
-			return
+			return true
 		end
 		-- Hands the opened league entry to the progress screen its stored mode selected: the auto
 		-- exploration screen the player watches, or the manual node screen the player drives.
@@ -730,12 +731,11 @@ script LeagueEntryUILogic extends Logic
 			self:SetState("ERROR")
 			log_warning("DE-LEAGUE MATCH_ENTER_INVALID mode=" .. progressMode
 				.. " dungeon=" .. dungeonId .. " runMissing=" .. tostring(runMissing))
-			return
+			return false
 		end
-		self.SessionActive = false
+		local visit = self._T.entryVisit or 0
 		self.RenderGeneration += 1
 		_LeagueRewardTablePresenterLogic:Hide()
-		self.ScreenRoot.Enable = false
 		local loadingTicket = progressMode ~= "AUTO" and ("league-entry-" .. _UtilLogic:NewGuid()) or ""
 		local handoffJson = _HttpService:JSONEncode({
 			loadingTicket = loadingTicket,
@@ -754,7 +754,17 @@ script LeagueEntryUILogic extends Logic
 			_IllustratedLoadingLogic:Begin("MANUAL", tostring(payload.themeId or ""), loadingTicket)
 			log("[VRF] DE-LEAGUE ENTRY_LOADING mode=MANUAL ticket=" .. loadingTicket)
 		end
-		_UIScreenStateLogic:Navigate(progressMode == "AUTO" and "OPEN_AUTO" or "OPEN_MANUAL", handoffJson)
+		self.SessionActive = false
+		self.ScreenRoot.Enable = false
+		local delivered = pcall(function()
+			_UIScreenStateLogic:Navigate(progressMode == "AUTO" and "OPEN_AUTO" or "OPEN_MANUAL", handoffJson)
+		end)
+		if delivered then return true end
+		if (self._T.entryVisit or 0) ~= visit or _UIScreenStateLogic.CurrentScreen ~= "LEAGUE_ENTRY" then return true end
+		self.SessionActive = true
+		self.ScreenRoot.Enable = true
+		if loadingTicket ~= "" then pcall(function() _IllustratedLoadingLogic:Complete("MANUAL", loadingTicket, "", "") end) end
+		return false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -791,7 +801,7 @@ script LeagueEntryUILogic extends Logic
 			SetPending=function(id)self.PendingActionId=id end,
 			State=function(value)self:SetState(value)end,Failure=function(code)self:ShowFailure(code)end,
 			Render=function()self:RenderSelection()end,Options=function(value)self:ApplyEntryOptions(value)end,
-			Enter=function(value)self:EnterStartedMatch(value)end,Presets=function(value)self.Presets=value end,
+			Enter=function(value)return self:EnterStartedMatch(value)end,Presets=function(value)self.Presets=value end,
 			ClearRequest=function(operation,id)
 				if operation=="StartLeagueMatch" and self._T.entryRequest~=nil and self._T.entryRequest.actionId==id then
 					self._T.entryRequest=nil;self.PendingActionId=""

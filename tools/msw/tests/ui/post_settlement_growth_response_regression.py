@@ -25,7 +25,7 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
                 "FindCharacter",
                 "CountPendingOffers",
                 "OnSkillParentReturn", "TrackGrowthWait", "ObserveGrowthResult", "FinishGrowthIntent",
-                "ApplyGrowthSnapshot", "RequestRecoverySnapshot", "StopUnconfirmedRecovery",
+                "ApplyGrowthSnapshot", "RequestRecoverySnapshot", "StopUnconfirmedRecovery", "DecodeRecoverySnapshot",
             },
         )
         source = (
