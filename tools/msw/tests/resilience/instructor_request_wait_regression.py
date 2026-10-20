@@ -60,6 +60,24 @@ class InstructorRequestWaitTests(unittest.TestCase):
           function assigned()return {lifecycle={instructors={['instructor-a']={assignedCharacterId='member-a'}}}}end
         ''')
 
+    def test_native_proof_replaces_queued_metadata_and_duplicate_proof_keeps_read_deadline(self):
+        self.lua.execute('''
+          local intent=begin();reply(intent.operation,intent.requestId,false,nil,'SAVE_FAILED')
+          local e={RequestId=intent.requestId,RequestOperation='RequestAssignLifecycleInstructor',StorageOperation='LIFECYCLE_INSTRUCTOR_ASSIGN'}
+          recovery:OnWriteConfirmed(e);waiters:Advance(1);recovery:OnWriteConfirmed(e);waiters:Advance(1)
+          assert(#calls==2 and calls[2].op=='Load' and intent.owner.waitReads==1)
+        ''')
+
+    def test_failed_metadata_after_native_proof_cannot_erase_confirmed_assignment(self):
+        self.lua.execute('''
+          local intent=begin();reply(intent.operation,intent.requestId,false,nil,'SAVE_FAILED');waiters:Advance(2)
+          local query=calls[2].id
+          recovery:OnWriteConfirmed({RequestId=intent.requestId,RequestOperation='RequestAssignLifecycleInstructor',StorageOperation='LIFECYCLE_INSTRUCTOR_ASSIGN'})
+          recovery:OnObserved({Operation=intent.operation,RequestId=intent.requestId,QueryId=query,Known=true,Ok=false})
+          waiters:Advance(2)
+          assert(recovery.Intent==intent and intent.confirmed and #calls==3 and calls[3].op=='Load')
+        ''')
+
     def test_normal_assignment_commits_once_and_adds_no_recovery_read(self):
         self.lua.execute('''
           local intent=begin();reply(intent.operation,intent.requestId,true,assigned());waiters:Advance(100)

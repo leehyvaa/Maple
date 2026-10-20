@@ -58,6 +58,15 @@ class SkillLoadoutWaitTests(unittest.TestCase):
           end
         ''')
 
+    def test_native_confirmation_replaces_queued_metadata_with_one_snapshot_read(self):
+        self.lua.execute('''
+          local intent=submit();reply(intent.operation,intent.id,false,'SAVE_FAILED')
+          assert(waiters.PendingReads[intent.owner]~=nil)
+          view:OnIntentWriteConfirmed({RequestId=intent.id,RequestOperation='RequestUseSkillStone',StorageOperation='SKILL_STONE_USE'})
+          waiters:Advance(2)
+          assert(#calls==2 and calls[2].op=='Load' and intent.owner.waitReads==1 and view.PendingIntent==nil)
+        ''')
+
     def test_initial_read_timeout_recovers_twice_without_mutation_and_closes_cleanly(self):
         self.lua.execute('''
           view:Reload();view:Reload();assert(#calls==1)

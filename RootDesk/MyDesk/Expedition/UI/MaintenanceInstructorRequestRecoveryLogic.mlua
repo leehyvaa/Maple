@@ -79,7 +79,7 @@ script MaintenanceInstructorRequestRecoveryLogic extends Logic
 		-- One exact result query reserves the second automatic-read slot for a post-proof snapshot.
 		if self.Intent ~= intent or not intent.submitted or intent.confirmed or (intent.queryId or "") ~= "" then return end
 		intent.observeWanted = true
-		_UIRequestWaitLogic:DeferRead(intent.owner, {current=function() return self.Intent == intent end, read=function()
+		_UIRequestWaitLogic:DeferRead(intent.owner, {current=function() return self.Intent == intent and not intent.confirmed end, read=function()
 			intent.queryId = "instructor-proof-" .. _UtilLogic:NewGuid()
 			_GameRequestBridgeObservedResultLogic:RequestObservedResult(intent.context.GetBridge(), intent.operation, intent.requestId, intent.queryId)
 		end})
@@ -151,6 +151,7 @@ script MaintenanceInstructorRequestRecoveryLogic extends Logic
 			return true
 		end
 		if operation ~= intent.operation or requestId ~= intent.requestId then return false end
+		if intent.confirmed and not envelope.ok then return true end
 		local code = tostring(envelope.code or "UNKNOWN")
 		if not envelope.ok and (code == "UNKNOWN" or code == "1000001" or code == "1000004" or code == "1000006"
 			or string.find(code, "SAVE", 1, true) ~= nil or string.find(code, "PERSIST", 1, true) ~= nil
@@ -167,6 +168,7 @@ script MaintenanceInstructorRequestRecoveryLogic extends Logic
 			if current then intent.context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. code end
 			return true
 		end
+		if not intent.confirmed then _UIRequestWaitLogic:CancelRead(intent.owner) end
 		intent.confirmed = true
 		if not self:Current(intent) then self:Finish(intent, nil) return true end
 		if operation == "InstructorTendency" then self:ReadSnapshot(intent) return true end
@@ -185,10 +187,11 @@ script MaintenanceInstructorRequestRecoveryLogic extends Logic
 	handler OnObserved(PersistenceObservedResultEvent event)
 		-- UNKNOWN is not failure or completion; the server may push the same observer after finalization.
 		local intent = self.Intent
-		if intent == nil or event.RequestId ~= intent.requestId or event.Operation ~= intent.operation
+		if intent == nil or intent.confirmed or event.RequestId ~= intent.requestId or event.Operation ~= intent.operation
 			or event.QueryId ~= (intent.queryId or "") or not event.Known then return end
 		_UIRequestWaitLogic:Resolve(intent.owner, intent.requestId)
 		if not event.Ok then self:Finish(intent, nil) return end
+		_UIRequestWaitLogic:CancelRead(intent.owner)
 		intent.confirmed = true
 		self:ScheduleSnapshot(intent)
 	end
@@ -204,6 +207,7 @@ script MaintenanceInstructorRequestRecoveryLogic extends Logic
 		local request = intent.operation == "InstructorTendency" and "RequestCharacterMetaInstructorTendency" or "Request" .. intent.operation
 		if event.RequestOperation ~= request or event.StorageOperation ~= reasons[intent.operation] then return end
 		_UIRequestWaitLogic:Resolve(intent.owner, intent.requestId)
+		if not intent.confirmed then _UIRequestWaitLogic:CancelRead(intent.owner) end
 		intent.confirmed = true
 		self:ReleaseView(intent)
 		self:ScheduleSnapshot(intent)

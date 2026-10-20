@@ -58,6 +58,14 @@ class PromotionPersonalityWaitTests(unittest.TestCase):
           end
         ''')
 
+    def test_native_claim_reply_cancels_queued_metadata_before_normal_preview(self):
+        self.lua.execute('''
+          p:TrackClaim('member-a','claim-a',context);waiters:Advance(10)
+          local owner=p._T.waitOwner;assert(waiters.PendingReads[owner]~=nil)
+          p:HandleClaimResult({ok=true,clientActionId='claim-a'});waiters:Advance(2)
+          assert(#calls==1 and calls[1].op=='Snapshot' and (owner.waitReads or 0)==0)
+        ''')
+
     def test_normal_claim_and_choice_add_no_recovery_read_or_repeat(self):
         self.lua.execute('''
           preview();p:Resolve(true);local id=p.ResolveId

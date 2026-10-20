@@ -80,6 +80,7 @@ script SkillChoiceRequestRecoveryLogic extends Logic
 		local intent = self.Intent
 		if intent == nil or operation ~= intent.operation or envelope.clientActionId ~= intent.id then return false end
 		local current = intent.ports.current ~= nil and intent.ports.current()
+		if intent.confirmed and envelope.ok ~= true then return true end
 		if envelope.ok ~= true and self:IsUncertain(tostring(envelope.code or "UNKNOWN")) then
 			intent.background = true
 			if current then intent.ports.release() end
@@ -87,11 +88,12 @@ script SkillChoiceRequestRecoveryLogic extends Logic
 			return true
 		end
 		if current and not intent.background then
-			if envelope.ok and operation == "StartRetirement" then intent.confirmed = true
+			if envelope.ok and operation == "StartRetirement" then _UIRequestWaitLogic:CancelRead(intent.owner) intent.confirmed = true
 			else self:Finish(intent) end
 			return false
 		end
 		if envelope.ok == true and operation == "StartRetirement" then
+			if not intent.confirmed then _UIRequestWaitLogic:CancelRead(intent.owner) end
 			intent.confirmed = true
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", "RETIREMENT_RECOVERY")
 			if not self:ContinueRetirement(intent, payload) then self:ReadConfirmedRetirement() end
@@ -104,7 +106,7 @@ script SkillChoiceRequestRecoveryLogic extends Logic
 		-- A single memory-only metadata query reserves one read for a confirmed retirement's exact job.
 		local intent = self.Intent
 		if intent == nil or not intent.submitted or not intent.background or intent.queryId ~= "" or intent.confirmed then return false end
-		return _UIRequestWaitLogic:DeferRead(intent.owner, {current=function() return self.Intent == intent end, read=function()
+		return _UIRequestWaitLogic:DeferRead(intent.owner, {current=function() return self.Intent == intent and not intent.confirmed end, read=function()
 			local bridge = intent.ports.bridge()
 			if not isvalid(bridge) then return end
 			intent.queryId = "skill-choice-proof-" .. _UtilLogic:NewGuid()
@@ -116,6 +118,7 @@ script SkillChoiceRequestRecoveryLogic extends Logic
 	method void Confirm(table intent)
 		-- A write proof confirms account persistence; retirement still requires its separate claim transaction.
 		if self.Intent ~= intent then return end
+		if not intent.confirmed then _UIRequestWaitLogic:CancelRead(intent.owner) end
 		intent.background = true
 		if intent.ports.current ~= nil and intent.ports.current() then intent.ports.release() end
 		intent.confirmed = true
@@ -188,7 +191,7 @@ script SkillChoiceRequestRecoveryLogic extends Logic
 	handler OnObserved(PersistenceObservedResultEvent event)
 		-- Absence is UNKNOWN; a late known observation changes only the exact private operation.
 		local intent = self.Intent
-		if intent == nil or intent.queryId == "" or event.QueryId ~= intent.queryId or event.RequestId ~= intent.id
+		if intent == nil or intent.confirmed or intent.queryId == "" or event.QueryId ~= intent.queryId or event.RequestId ~= intent.id
 			or event.Operation ~= intent.operation or not event.Known then return end
 		if event.Ok then self:Confirm(intent) else self:Finish(intent) end
 	end

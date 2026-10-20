@@ -59,6 +59,17 @@ class SkillChoiceWaitTests(unittest.TestCase):
           end
         ''')
 
+    def test_retirement_native_proof_replaces_queued_metadata_without_spending_its_credit(self):
+        self.lua.execute('''
+          local id=begin('StartRetirement');view:OnSkillChoiceRequestResult(event('StartRetirement',id,false,'SAVE_FAILED'))
+          local intent=recovery.Intent;assert(waiters.PendingReads[intent.owner]~=nil)
+          recovery:OnWriteConfirmed({RequestId=id,RequestOperation='RequestStartRetirement',StorageOperation='RETIREMENT_START'})
+          waiters:Advance(2)
+          assert(#calls==2 and calls[2].op=='Load' and intent.owner.waitReads==1)
+          recovery:OnRecoveryResponse(event('StartRetirement',id,false,'APPLICATION_RESULT_INVALID'))
+          assert(recovery.Intent==intent and intent.confirmed)
+        ''')
+
     def test_normal_choice_response_preserves_existing_flow_and_adds_no_read(self):
         self.lua.execute('''
           local id=begin('ResolveSkillChoice')
