@@ -6,6 +6,8 @@
 
 형식 지문은 새 운영 화면이 아닌 기존 HTTP 보고 경로의 `resilienceShapes`와 collector 로컬 `--storage-shapes` 조회로 제공한다. 로그인에서 이미 읽은 migration 전 입력의 허용된 경로·타입·schema·배열 길이 구간·codec/bundle만 포함하며 값/동적 ID/계정 식별자는 없다. 격리 영역은 제외한다. 정상 저장 형식과 신규13영역 전체 부재 입력은 구별하고 부분 부재를 신규 계정으로 추정하지 않는다. `RESILIENCE_SHAPE_CAPTURE_ENABLED` OFF는 새 수집과 미전송 큐를 중지하며 저장 보호에는 영향이 없다. 수집기 reader를 먼저 갱신해야 하고, 실제 배포/도착은 아직 NOT_RUN이다. 비용·상한·반출과 합성 코퍼스 명령은 기존 Release_Runbook의 B1/B2 절을 따른다.
 
+보고 채널의 세 스위치는 독립적이다. REPORTING OFF는 상세 이벤트, COUNTERS OFF는 counter/heartbeat의 새 생성 및 미전송 window, SHAPE_CAPTURE OFF는 형식 수집/대기열을 중지한다. COUNTERS OFF 동안 남은 counter/gauge는 폐기하고 다시 켰을 때 과거 구간을 정상0으로 이어 붙이지 않는다. 기존 직접 장애 알림·계정 원문·미확정 거래 barrier는 유지한다. `report_transport_contract_regression.py`는 actual reporter→cached transport→로컬 HTTP collector까지 outage/429·큐 상한·재시작·ACK 유실 중복 및 typed event/fingerprint/counter 도착을 검사한다. Discord 전달 워커는 가짜 응답 포트로만 확인하며 원격 수신과 Maker 실행의 증거가 아니다.
+
 ## 시작
 
 1. 본부 → 운영 → 도구 → 명령어 콘솔로 들어간다. 일반 변경은 운영 화면의 typed form으로 검토·실행하고, 명령 콘솔은 도구 페이지의 예외 경로다.

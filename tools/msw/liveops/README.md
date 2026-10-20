@@ -167,6 +167,8 @@ python tools/msw/liveops/verify_analytics.py --suite core
 
 ## 검증
 
+`python tools/msw/tests/resilience/report_transport_contract_regression.py`는 작성된 게임 reporter/캐시 전송을 loopback HTTP `/ingest`와 실제 임시 SQLite collector에 연결한다. collector 503/429, event·window 큐 상한, 휘발 producer 재시작, 영속 collector 재시작과 중복 ACK, DiscordWorker의 가짜429→SENT, event 형식 전체·fingerprint·counter를 확인한다. HTTP 목적지는 해당 테스트의127.0.0.1 포트로만 제한하고 Discord에는 가짜 transport만 주입한다. 게임 native 저장 접근은 횟수까지0을 검사해 내부 pcall이 DB fallback 시도를 숨겨도 실패한다. 보고3개 flag의 OFF/ON은 해당 채널만 중지하며 COUNTERS OFF 때 미전송 heartbeat와 오래된 counter/gauge도 폐기한다. 전체 기능의 C_FLAG_CROSS·Maker·원격 수신 리허설을 이 검사로 대체하지 않는다.
+
 `python tools/msw/liveops/test_collector.py`, `python tools/msw/tests/storage/liveops_durable_regression.py`, `node --test tools/msw/liveops/analysis.test.cjs`. 수집기 테스트는 임시 SQLite·로컬 HTTP·가짜 Discord 응답만 사용하며 실제 메시지를 보내지 않는다. 게시 HTTPS → 실제 Discord 경로는 설정 후 따로 확인해야 한다.
 
 `verify_analytics.py --suite core`에는 `test_analytics_export_regression.py`와 `test_analytics_remote_regression.py`도 포함한다. 누락 ZIP·기존 파일 보존·이어받기·redirect·반출 권한/범위·대기 상한·실패/재시작·만료 사본 정리와 실제 collector→fetch 연결을 임시 SQLite·loopback HTTP로 검증한다. 이 결과는 운영 HTTPS·실제 비밀키 설정·대용량 처리 성능 검증을 대신하지 않는다.

@@ -28,6 +28,9 @@ class StorageShapeCaptureTests(unittest.TestCase):
     def warm(self):
         reporting_ports.ResilienceProducerTests.warm(self)
 
+    def tearDown(self):
+        reporting_ports.ResilienceProducerTests.tearDown(self)
+
     def lua_shape(self, domain, payload, codec='RAW_JSON', bundle='LEGACY_KEY'):
         value = self.lua.table_from(payload, recursive=True) if payload is not None else None
         shaped = self.shape.Capture(self.shape, domain, value, codec, bundle)

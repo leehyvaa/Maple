@@ -32,7 +32,8 @@ class ResilienceProducerTests(unittest.TestCase):
           _ResiliencePolicyLogic={IsEnabled=function() return flags end}
           _UserService={UserEntities={Values={}}}
           _TimerService={SetTimerOnce=function(_,fn,delay) scheduled=fn return 1 end,ClearTimer=function() end}
-          poison=setmetatable({}, {__index=function() error('UNEXPECTED_DB') end})
+          native_storage_accesses=0
+          poison=setmetatable({}, {__index=function() native_storage_accesses=native_storage_accesses+1;error('UNEXPECTED_DB') end})
           _DataStorageService=poison; _SharedStorageLogic=poison
           HttpContentType={ApplicationJson=1}
           _HttpService.PostAndWait=function(_,url,raw)
@@ -42,6 +43,10 @@ class ResilienceProducerTests(unittest.TestCase):
           end
         ''')
         self.report.InitializeMemory(self.report)
+
+    def tearDown(self):
+        # A reporting pcall must not hide attempted fallback IO from the host verdict.
+        self.assertEqual(self.lua.globals().native_storage_accesses, 0)
 
     def event(self):
         return self.lua.table_from(dict(eventType='DOMAIN_ISOLATED', ruleId='PERSIST.MAIL.SHAPE',

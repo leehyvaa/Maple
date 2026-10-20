@@ -286,6 +286,13 @@ script ResilienceReportLogic extends Logic
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
 		local reporting = self:Enabled("RESILIENCE_REPORTING_ENABLED")
 		local countersEnabled = self:Enabled("RESILIENCE_COUNTERS_ENABLED")
+		if not countersEnabled then
+			-- A disabled counter channel must not emit heartbeats or carry old deltas into a later enabled window.
+			self._T.counters,self._T.counterCount,self._T.gauges,self._T.gaugeCount={},0,{},0
+			self._T.windows,self._T.started={},now
+			if self._T.pending~=nil and self._T.pending.window then self._T.pending=nil end
+			return
+		end
 		self:CaptureStorageCounters()
 		local counters = {}
 		for _, value in pairs(self._T.counters) do table.insert(counters, value) end
@@ -310,7 +317,7 @@ script ResilienceReportLogic extends Logic
 			end
 			document.resilienceWindow.flagApplications = rows
 		end
-		if reporting or countersEnabled then
+		if countersEnabled then
 			local raw = _HttpService:JSONEncode(document)
 			if #raw <= 32768 and #self._T.windows < 3 and now > self._T.started and now - self._T.started <= 300000 then
 				table.insert(self._T.windows, {raw=raw, id=document.sampleId, count=0, window=true})
@@ -331,10 +338,13 @@ script ResilienceReportLogic extends Logic
 		local shapes = self:Enabled("RESILIENCE_SHAPE_CAPTURE_ENABLED")
 		if not reporting then self._T.events, self._T.eventBytes = {}, 0 end
 		if not shapes then self._T.shapes,self._T.shapeBytes={},0 end
-		if not reporting and not counters then self._T.windows={} end
+		if not counters then
+			self._T.windows,self._T.counters,self._T.counterCount,self._T.gauges,self._T.gaugeCount={},{},0,{},0
+			self._T.started=_UtcSchedulePolicyLogic:NowUtcMs()
+		end
 		if not reporting and not counters and not shapes then self._T.pending=nil;return end
 		local pending = self._T.pending
-		if pending~=nil and ((pending.shape and not shapes) or (pending.window and not reporting and not counters)
+		if pending~=nil and ((pending.shape and not shapes) or (pending.window and not counters)
 			or (not pending.window and not pending.shape and not reporting)) then self._T.pending=nil;pending=nil end
 		if pending == nil then
 			if #self._T.windows > 0 then pending = table.remove(self._T.windows, 1)
