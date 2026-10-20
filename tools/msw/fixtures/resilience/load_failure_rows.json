@@ -127,7 +127,12 @@
       "classification": "T는 실제 저장소 실패만. 현재 코드는 native cause 손실.",
       "policy": "hook의 원인 코드 보존; 정상 inbox 미확인일 때 bounded/background 재확인. 이미 실행/불명인 리셋 작업은 해당 durable job·receipt로 재개하고 경제 쓰기 barrier 유지.",
       "preservationRisk": "hook 전체를 무조건 다시 실행하지 않는다(선행 hooks 지급/정산 포함). 운영 리셋을 무시하고 쓰기를 열면 기존 진행을 다시 덮어쓸 수 있다. 자체 계정 lease/세션 소유권 구현 금지.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/tests/resilience/operator_reset_login_recovery_regression.py",
+        "kind": "EXECUTABLE_INLINE_FAULT_FIXTURE",
+        "scope": "Actual RESET inbox/job/receipt readers, bootstrap/PDB and deferred hook registry with local native ports. Sparse transient recovery keeps mandatory economic protection and does not repeat completed hooks. Actual Finish cleanup is covered separately by row13.",
+        "limitations": "Host branch evidence is bound here; final integrated gate reruns after all source edits. Maker/actual latency/billing/full rollback NOT_RUN."
+      },
       "caseIds": [
         "LOAD_ROW_07"
       ]
@@ -220,9 +225,16 @@
       "classification": "C 유지(지정 LIMIT 계열 한정); AUTO_ARCHIVE_SAVE 전체는 T/A/E도 포함.",
       "policy": "제한 초과 archive는 해당 기록 저장/정산만 보류. 과거 읽기 한도와 신규 쓰기 한도를 분리하고, 보상 영수증과 재생 기록의 결합을 풀어도 되는지 검증 후 독립화.",
       "preservationRisk": "리플레이 버리기로 정산을 강제 성공시키지 않는다. 이미 존재하는 보상/draft/receipt 참조는 보존. 새로운 archive 형식은 old reader 검증 필요.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/tests/resilience/archive_failure_provenance_regression.py",
+        "kind": "EXECUTABLE_INLINE_FAULT_FIXTURE",
+        "scope": "Actual Archive/SaveArchive/Checkpoint/SharedUserJson and journal limit leafs. Native code and ACK causes survive; deterministic size failures submit no native write; job, frozen settlement and receipt references remain. Actual a23 JSON reader/writer field and byte-count roundtrip. The invoking login continuation is row11 and is not inferred from these leaf tests.",
+        "limitations": "Host branch evidence is bound here; final integrated gate reruns after all source edits. Maker/actual latency/billing/full rollback NOT_RUN."
+      },
       "caseIds": [
-        "LOAD_ROW_12"
+        "LOAD_ROW_12",
+        "LOAD_ROW_12_EVIDENCE_01",
+        "LOAD_ROW_12_EVIDENCE_02"
       ]
     },
     {
@@ -234,9 +246,15 @@
       "classification": "D 단일분류 아님: E/A/T/결과 불명/코드 예외 혼합.",
       "policy": "운영 작업 기록·계정 resetEpoch·receipt·공유 cleanup 상태를 기준으로 작업별 자동 정산; 결정적 불일치는 운영자 수리. 경제 변경을 안전하게 열 수 없는 동안 열람/무보상 기능만 허용.",
       "preservationRisk": "“강퇴는 없애되 리셋 fence도 삭제”하면 안 된다. authorized reset 결과가 불명인 상태의 일반 저장은 원본과 새 상태를 교차 덮어쓸 수 있다.",
-      "fixture": null,
+      "fixture": {
+        "file": "tools/msw/tests/resilience/operator_reset_completion_recovery_regression.py",
+        "kind": "EXECUTABLE_INLINE_FAULT_FIXTURE",
+        "scope": "Actual same-job receipt-bound Finish, market/mail CAS, audit append, operation transition, Diamond frozen publication, PDB and deferred hook recovery with local native/auth/backup ports. Cold audit/publication UNKNOWN without original bytes remains protected; only a matching persisted result can finish. Actual a23 operation reader/write/current read roundtrip does not substitute for full-account Maker rollback.",
+        "limitations": "Host branch evidence is bound here; final integrated gate reruns after all source edits. Maker/actual latency/billing/full rollback NOT_RUN."
+      },
       "caseIds": [
-        "LOAD_ROW_13"
+        "LOAD_ROW_13",
+        "LOAD_ROW_13_EVIDENCE_01"
       ]
     },
     {
