@@ -226,6 +226,76 @@ class TutorialPersistTests(unittest.TestCase):
             assert(view.StarterReady and not view.TutorialRoot.Enable and view._T.requestGuidanceDeferred and #sent==1)
         ''')
 
+    def request_facade_fixture(self):
+        self.check('''
+            requestView=setmetatable({_T={},GrantGeneration=1,Completed=false,Skipped=false,ReturnHomeTimerId=0,
+                TargetRetryTimerId=0,TargetRetryAttempts=0,TutorialRoot={Enable=true},
+                StepsByFlow={FLOW_MAIN={{stepId='A'}}},StepIndexById={['FLOW_MAIN:A']=1}},
+                {__index=_TutorialFlowLogic})
+            requestView.Hide=function(self)self.TutorialRoot.Enable=false end
+            requestView.ClearAdvance=function()end;requestView.HideMoveFrames=function()end
+            _UIScreenStateLogic={AccountMaintenanceBlocked=false}
+            _OnboardingPresentationGateLogic={HelpButtonSpotlight=false}
+            _UserService={LocalPlayer={GetComponent=function()return bridge end}}
+            _TimerService={ClearTimer=function()error('NO_REQUEST_TIMER')end}
+            nativeAttempts=0
+            _DataStorageService=setmetatable({},{__index=function()nativeAttempts=nativeAttempts+1;error('NO_CLIENT_DB')end})
+            requestView:InstallRequestPorts()
+        ''')
+
+    def test_actual_grant_and_progress_transport_throw_off_deadlines_never_replay_or_keep_overlay(self):
+        for operation in ('TutorialGrant','TutorialPersist'):
+            with self.subTest(operation=operation):
+                self.setUp()
+                self.request_facade_fixture()
+                self.lua.globals().operation=operation
+                self.check('''
+                    policy=false
+                    local grant=_GameRequestBridgeTutorialLogic.RequestGrantStarterBundle
+                    local persist=_GameRequestBridgeTutorialLogic.RequestPersist
+                    _GameRequestBridgeTutorialLogic.RequestGrantStarterBundle=function(...)grant(...);error('GRANT_TRANSPORT')end
+                    _GameRequestBridgeTutorialLogic.RequestPersist=function(...)persist(...);error('PERSIST_TRANSPORT')end
+                    assert(not pcall(function()
+                        if operation=='TutorialGrant'then requestView:RequestStarterGrant()else progress('A')end
+                    end))
+                    local entry=recovery.Entries[operation];local original=entry.id
+                    assert(#sent==1 and sent[1].id==original)
+                    tick(1.99);assert(requestView.TutorialRoot.Enable)
+                    tick(.01);assert(not requestView.TutorialRoot.Enable and requestView._T.requestGuidanceDeferred)
+                    tick(8);assert(waitOwner.Entries[original]==nil and entry.expired and not entry.finished)
+                    tick(100);assert(#sent==1 and #proofs==0 and #loads==0 and nativeAttempts==0)
+                    recovery:OnEndPlay()
+                    assert(not recovery:ObserveResult(operation,{clientActionId=original,ok=true,payloadJson='late'}))
+                    assert(next(waitOwner.PendingReads)==nil and #sent==1)
+                ''')
+
+    def test_actual_grant_decoder_throw_keeps_original_pending_and_facade_hides_without_claiming_success(self):
+        self.request_facade_fixture()
+        self.check('''
+            requestView:RequestStarterGrant();local entry=recovery.Entries.TutorialGrant;local original=entry.id
+            _UIPresentationEventBusLogic.DecodeObject=function()error('GRANT_PAYLOAD_DECODE')end
+            assert(not pcall(function()answer('TutorialGrant',original,true)end))
+            tick(2);assert(not requestView.TutorialRoot.Enable and entry.quiet and not entry.confirmed)
+            tick(2);tick(6)
+            assert(#sent==1 and #proofs==1 and #loads==0 and waitOwner.Entries[original]==nil)
+            assert(not entry.finished and nativeAttempts==0)
+        ''')
+
+    def test_actual_confirmed_grant_display_throw_retires_overlay_without_reapplying_or_resending(self):
+        self.request_facade_fixture()
+        self.check('''
+            requestView.ShowIfScreenMatches=function()error('CONFIRMED_GRANT_DISPLAY')end
+            requestView:RequestStarterGrant();local original=sent[1].id
+            decoded={tutorialState={flowId='FLOW_MAIN',stepId='A',grantGeneration=1,rewardGranted=true}}
+            pcall(function()answer('TutorialGrant',original,true)end)
+            assert(recovery.Entries.TutorialGrant.finished and recovery.Entries.TutorialGrant.confirmed)
+            assert(requestView.StarterReady and requestView.GrantGeneration==1)
+            assert(not requestView.TutorialRoot.Enable,'confirmed display failure must release its overlay')
+            for i=1,5 do tick(10)end
+            answer('TutorialGrant',original,true)
+            assert(#sent==1 and #proofs==0 and #loads==0 and nativeAttempts==0)
+        ''')
+
     def test_server_same_confirmed_step_does_not_write_or_increment_version(self):
         self.check('''
             data={dataVersion=7,gold=12111,tutorialState={grantGeneration=1,flowId='FLOW_MAIN',stepId='A'}}

@@ -147,7 +147,13 @@ script TutorialRequestRecoveryLogic extends Logic
 			self.Entries.TutorialPersist = nil
 			self:Pump()
 		else
-			self.Ports.apply(tutorialState, entry.quiet == true)
+			local displayed = pcall(function() self.Ports.apply(tutorialState, entry.quiet == true) end)
+			if not displayed then
+				-- The saved grant remains confirmed; a display failure only retires its optional overlay.
+				entry.quiet = true
+				pcall(function() self.Ports.quiet() end)
+				log_warning("DE-TUTORIAL CONFIRMED_DISPLAY_FAILED")
+			end
 		end
 	end
 

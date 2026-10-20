@@ -824,6 +824,8 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 대상 준비 대기는 복구 기능 OFF에서도 2초에 안내를 숨기고 10초에 관측 소유권을 회수한다. 반복 타이머의 예약 예외·0 반환은 기존 프레임 시계로 제한하고, 해제할 타이머 ID와 `targetWait`를 먼저 분리한다. 늦은 이전 타이머는 자신이 만든 `targetWait`와 활성 소유자가 같을 때만 재탐색하므로 새 안내를 중지하거나 종료한 화면을 다시 열지 않는다. 이 처리는 저장된 단계·지급·건너뛰기를 바꾸지 않는다.
 
+초기 튜토리얼 확인 요청의 성공이 증명된 뒤 화면 적용에서 예외가 발생해도 확인 상태를 되돌리거나 요청을 다시 보내지 않는다. `TutorialRequestRecoveryLogic.Confirm`은 확정된 원요청을 유지하고 기존 quiet 표시 경계로 안내만 숨긴다. 응답 해독이 실패해 아직 확정하지 못한 요청은 원 ID·세대를 보존한 채 기존 2초/10초 표시 기한과 제한된 확인 조회를 따른다.
+
 본부 HUD의 generic tutorial `Load`가 최신 단계 저장과 경쟁하면 같은 `grantGeneration`의 낮은 단계나 terminal 상태를 되돌리는 snapshot을 적용하지 않고 `DE-TUTORIAL LOAD_STALE_IGNORED`를 남긴다. 전체 흐름을 다시 시험할 때는 Maker·라이브 모두 운영자 메뉴의 계정 초기화에서 TUTORIAL 범위를 고른다. 캐릭터·재화·다른 진행은 지우지 않고 `tutorialState`(지급 세대 증가·확인한 첫 진입 카드 포함)를 초기화하며, 다음 접속의 계정 스냅샷이 새 상태를 적용한다. 첫 탐험 업적은 PROGRESS·CURRENCY·INVENTORY·ROSTER 범위까지 함께 초기화할 때만 다시 열린다(2026-10-10 Maker 전용 `tutorialreset` 명령은 폐기했다). 온보딩 자체는 이용권을 지급하지 않는다.
 
 신규 계정은 환영 안내인 대화를 자동 재생하지 않고 기존 튜토리얼로 바로 진행한다. `DungeonDialogUILogic.QueueFirstLoginIntro`는 저장된 `Resources.introPending` 값과 무관하게 자동 대기와 튜토리얼 차단을 해제한다. 해당 저장 필드는 호환성을 위해 유지하며 자동 대화 때문에 추가 저장하지 않는다. 메인 `GuideButton`은 없다. 운영자 콘솔의 Maker 전용 `intro`(별칭 `intro.play`, `introreset`)는 명시적인 점검용 재생만 지원하며 튜토리얼 진행·지급 세대·캐릭터를 초기화하지 않는다. 대화 시작·다음·선택 응답이 2초 동안 오지 않으면 해당 대화만 닫고 이전 화면으로 돌아간다. 서버 선택을 자동 반복하지 않으며 늦은 응답으로 화면을 다시 열지 않는다. 운영자 재생을 위한 기능 flag 미확인도 2초 뒤 안내 대기를 해제한다.
