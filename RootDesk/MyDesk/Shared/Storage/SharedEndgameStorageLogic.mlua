@@ -84,7 +84,7 @@ script SharedEndgameStorageLogic extends Logic
 		local code = storage:SetAndWait(storageKey, encoded)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 		return { ok = code == 0, code = code == 0 and "OK" or ("USER_JSON_SAVE_" .. tostring(code)),
-			value = safeValue }
+			value = safeValue, nativeCode = code, failureStage = code ~= 0 and "ARCHIVE_BODY_WRITE" or nil }
 	end
 
 	@ExecSpace("ServerOnly")

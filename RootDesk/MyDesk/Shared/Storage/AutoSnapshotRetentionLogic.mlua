@@ -212,7 +212,9 @@ script AutoSnapshotRetentionLogic extends Logic
 		record.liveReplayManifest = simulation.liveReplayManifest
 		local save = self:SaveArchive(owner, record)
 		if not save.ok then
-			return { ok = false, code = "AUTO_ARCHIVE_SAVE_" .. tostring(save.code) }
+			return { ok = false, code = "AUTO_ARCHIVE_SAVE_" .. tostring(save.code),
+				nativeCode = save.nativeCode, failureStage = save.failureStage or "ARCHIVE_PREPARE",
+				detailCode = save.detailCode or save.code }
 		end
 		local jsonSafeRecord = save.value
 		job.snapshotStorageKey = jsonSafeRecord.storageKey
