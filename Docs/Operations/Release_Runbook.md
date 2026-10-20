@@ -104,27 +104,25 @@
 6. 서버 변경 경로의 실행·상태 증거와 payload/Credit 측정 기록
 7. Play stop 후 Timer/Event MemoryLeak 0 확인
 
-### 통합 배포 게이트 — DRAFT / 승인 전
+### 통합 배포 게이트 — 코드 동결 후 6개 기준
 
-P0~P7과 추가 A(비율 경보)·B(형식 코퍼스/배포 게이트)·C(장애 주입), 추가 지시3의 플레이 중 복구를 모두 구현한 **하나의 release candidate를 한 번 배포**한다. 커밋은 단계별로 분리하고 상점 가격·드롭·보상표 등 무관한 diff를 섞지 않는다. 단계별 부분 배포 계획은 취소한다. 새 형식의 reader-first 원칙은 유지하며, `a23a64a6`이 읽을 수 없는 writer를 일괄 배포라는 이유로 켜지 않는다.
+2026-10-20 최신 사용자 지시에 따라 **하나의 release candidate를 한 번 배포**하되, 차단 조건은 아래 여섯 가지로 한정한다. 통합·롤백 기준은 `24652947abd7d86b168b64341b4d23c81d75ea09` (`live-20261020`)이다. 단계별 커밋과 무관한 가격·보상 변경 분리는 유지한다. 새 형식의 reader-first 원칙을 유지하며 현재 라이브가 읽지 못하는 writer를 켜지 않는다.
 
 | 필수 게이트 | 합격 증거 | 현재 새 확장 상태 |
 |---|---|---|
-| B3 단일 게이트 | 지정한 라이브 기준 commit, 신규 계정 생성→load→save→reload, 코퍼스 전체 load→보충→save→reload, old-code 왕복, CSV 위험 diff, 정상 비용 증가0, C4 전체 실행, 실패 exit≠0 및 요약 파일 | 미구현 / NOT_RUN |
-| C 장애 주입 | 77행 leaf 원인·17개 대표 업무군과 추가 handler manifest의 쓰기/예외 단계·51개 client 요청 소유 경로와 공통 overlay, 응답 유실·3/10/30초 지연·저장 전/중/후 예외; 실측 최초 응답·Get/Set·보고·자동 해제; 정상 계정 kick/불필요 격리0 | NOT_RUN |
-| 기능 플래그 교차 | ON에서 쓴 데이터의 OFF 로드/저장/재로드와 반대 순서, 이미 시작한 거래·receipt 보존 | NOT_RUN |
-| Maker 롤백 리허설 | 후보로 합성 계정 생성→a23a64a6 load/save/reload→후보 reload; 경제·진행·영수증·quarantine·journal 비교 | NOT_RUN |
-| 플레이북 리허설 | 아래1~10 모두 경보 수신→플래그 전환→해소 및8단계 기록 | 전부 NOT_RUN |
-| 현재 비용/응답 | 현재 코드 실제 C11 20분, Get/Set/기타/오류와 분당값; 최초 사용자 응답 p95·2초초과율 및 최종 확정 지연 별도 | NOT_RUN |
-| 선행 기준 측정(신규 P7와 별도) | main의 실제20분 관측 및 후보의 6916 host 회귀 | 1,201.162초 관측: Set226=11.2891/분, Get430=21.4792/분. 당시 조건 Set10 목표 미달. 이후 후보 host 3분기는 전경 확인읽기0·작성 wait0초·kick0·중복지급0 PASS. 실제 UI≤2초·p95·퇴장 비용과 최종 후보 C11은 미확인 |
-| 관측 실제 도착 | Maker→기존 수집기→테스트 Discord의 event/counter/fingerprint, 웹훅 설정 존재·실제 SENT 영수증·환경 교차 누출0, 소표본 비발화·임계 발화, 게시 주입 비활성 | NOT_RUN |
+| 1 데이터 보존 | 출시 형식 load/save/reload, 후보→24652947a load/save/reload→후보; 경제·진행·영수증·quarantine·journal·mapLandmarks 보존 | 호스트와 Maker 결과를 별도 기록 |
+| 2 경제 멱등 | 같은 지급·차감 요청의 중복·미확정·늦은 완료에서 중복 지급/이중 차감0 | 최종 후보 실행 필요 |
+| 3 관측 장애 네 종류 | 리그 상자1000001·튜토리얼1000001·초기화 우편함·신규 계정 오판 재현에서 kick0 및 자동 복구 | 최종 후보 실행 필요 |
+| 4 전원 강퇴 방지 | 요청 예외·잘못된 카탈로그에서 원문 보존·영향 기능 제한, 전원 kick0 | 최종 후보 실행 필요 |
+| 5 Maker 핵심 흐름 | Error0, 로그인→출정→정산→상점→시장 정상 | NOT_RUN |
+| 6 같은 조건 비용 | 동일 시나리오·시간·작업량의 변경 전/후 Get·Set 모두 감소 | NOT_RUN |
 
-`NOT_RUN`은 PASS도 FAIL도 아니다. RPC 등록 목록과 직접 timer/결제 callback의 각 handler/reason을 C case에 매핑하고, 누락 또는 근거 없는 N/A가 있으면 gate FAIL이다. `flagCases`·`rollbackCases`·`creditCase`는 실제 실행 binding과 해당 handler의 coverage를 갖춘 case를 참조해야 한다. 빈 배열·상태만 적은 객체는 미완료이며, N/A도 이유와 실행 가능한 `evidenceCase`가 필수다. 대표17업무만 통과한 것으로 전수 검증을 닫지 않는다. 필수 셀 누락·skip·미확인 상태에서는 “배포 준비 완료”라고 보고하지 않는다. B1 형식 지문은 배포 뒤 로그인한 계정에서만 쌓인다. 이번 코퍼스는 기존 fixture와 손상 예시가 중심이며 미접속 유저·희귀 미수집 형식을 모두 포괄한다고 주장하지 않는다. 지문은 허용된 필드 경로/타입/schema/배열 길이 구간/codec만 포함하고 값·동적 ID·계정 식별자를 전송하지 않는다.
+`NOT_RUN`은 PASS도 FAIL도 아니다. 실제 Server RPC184개를 목록화하고 위 여섯 결과만 검사한다. 내부 callback·표시 함수마다 증거를 요구하던 전수 B3/C는 이번 차단 조건에서 제외한다. RPC 등록을 개별 실행으로 보고하지 않으며 누락·skip·미확인인 필수 결과는 “배포 준비 완료”로 보고하지 않는다. 여섯 조건 밖의 표시 예외·잠금, 전체 shadow 연결과 플레이북 확대는 다음 업데이트에 기록하고 이번 작업에서 고치지 않는다. 기존 코퍼스가 모든 미접속·희귀 계정 형식을 포괄한다고 주장하지 않는다.
 
-B3 호스트 게이트의 현재 명령은 다음과 같다. 승인된 로컬 사본만 사용하며 운영 DB를 조회하지 않는다. 명령 구현과 전 범위 통과는 별개이고, 누락·NOT_RUN·SKIP은 배포 통과가 아니다.
+현재 명령은 다음과 같다. 승인된 로컬 사본만 사용하며 운영 DB를 조회하지 않는다. 기본 scope는 six이고 과거 감사는 `--scope extended`로만 실행한다. Maker 증거 없이 호스트 실행만으로 배포 PASS를 만들지 않는다.
 
 ```text
-node tools/msw/live_resilience_gate.cjs --live-base a23a64a6 --snapshot "<승인된 로컬 계정 사본>" --summary "<시스템-임시-폴더/report.json>"
+node tools/msw/live_resilience_gate.cjs --live-base 24652947a --scope six --snapshot "<승인된 로컬 계정 사본>" --deadline-utc "<단계 종료 UTC>" --summary "<시스템-임시-폴더/report.json>"
 ```
 
 ### B1/B2 형식 반출과 합성 코퍼스
@@ -231,23 +229,23 @@ UI 대표 시험은 서버에서 `_ResilienceMakerFaultFixtureLogic:EnableClient
 
 ### 최종 통합 후 Maker 검증 고정 순서
 
-Maker 작업 폴더는 `C:/DungeonExplorers`로 유지한다. 격리 폴더에서는 구현과 호스트 회귀만 수행한다. `feature/live4`의 무관한 미커밋 변경을 분리해 clean HEAD로 만든 뒤 후보를 합치고, **그 통합 SHA**를 아래 모든 결과의 기준으로 사용한다. 무관한 가격·보상·UI 변경을 장애 패치 커밋에 섞지 않는다.
+Maker 작업 폴더는 `C:/DungeonExplorers`로 유지한다. 사용 금지는 해제됐지만 현재 메인 폴더의 우편·안정성 미커밋 WIP를 덮어쓰거나 임의로 stash/reset하지 않는다. 격리 후보에 `24652947a`를 먼저 병합하고, WIP가 보존된 통합 절차를 확정한 뒤 **실제 통합 SHA**로 Maker를 검증한다. 무관한 가격·보상·UI 변경을 장애 패치 커밋에 섞지 않는다.
 
-현재 커밋끼리의 `git merge-tree --write-tree <후보HEAD> feature/live4` 사전 점검에서는 `Docs/GDD_Appendices/02_DB_Table_Spec.md`, `tools/msw/tests/test_catalog.json` 두 파일이 충돌했다. 비교 대상에는 `0bf5bfa5`, `cb478401`, `e2ac2768`이 포함된다. 작업 중 변경은 포함하지 않은 결과이므로 실제 합치기 전에 다시 검사하며, `PlayerInventorySupportLogic`, `PlayerRunStateSupportLogic`, `PlayerRunStateClientProjectionSupportLogic`은 의미 충돌도 검토한다.
+`24652947a` 병합에서 DB명세·API목록·DataSetManifestData·ClientDisplaySettingsPersistenceLogic·SkillProjectionDomainLogic·test_catalog의6파일 충돌을 확인했다. 표시 설정은 신규 mapLandmarks/6인자 계약과 후보의 원요청 저장 보호를 함께 보존한다. 맨손 표시와 휴식 노드 간격은 라이브 쪽 동작을 유지한다. 이전 e2ac2768 비교의4파일 또는 그 이전2파일 기록은 현재 병합 결과가 아니다.
 
-- [ ] **호스트 게이트:** `node tools/msw/live_resilience_gate.cjs --live-base a23a64a6 --snapshot "<승인된 로컬 계정 사본>" --summary "<프로젝트 밖 임시 결과.json>"`. 종료 코드 0과 모든 B3/C 상태를 확인한다. `--scan-only`, SKIP, NOT_RUN은 배포 통과가 아니다.
+- [ ] **호스트 게이트:** 위 `--live-base 24652947a --scope six` 명령으로 기준1~4의 호스트 결과와 기준1 Maker 왕복·기준5/6의 미검증 상태를 구분한다. 내부 callback/표시 함수의 extended 감사 미완료는 현재 배포 차단 사유가 아니다.
 - [ ] **Maker 등록·빌드:** 신규 `.mlua`의 메타데이터를 Refresh로 생성한다. 실제 통합 소스와 build Error/Warning·normal 변환 오류를 확인한다. 기존 미저장 Maker 편집과 혼합하지 않는다.
-- [ ] **정상 플레이:** 기존 대표 계정·신규 계정의 로그인→요청→저장→재접속, 이전 미수령 보상·진행 작업·결제/중복 처리 영수증을 대조한다. 화면은 `Navigate`와 `TRANSITION_DONE`/OWNER로 검증한다.
+- [ ] **정상 플레이:** 기존 대표 계정·신규 계정의 로그인→출정→정산→상점→시장과 저장→재접속, 이전 미수령 보상·진행 작업·결제/중복 처리 영수증을 대조한다. 화면은 `Navigate`와 `TRANSITION_DONE`/OWNER로 검증한다.
 - [ ] **대표 장애 6916:** `LEAGUE_REWARD_CHEST` 쓰기1000001+확인읽기1000006을 주입한다. 실제 미저장/ACK 유실/늦은 완료를 나누어 kick0, 사용자 최초 비차단 응답≤2초, 중복 지급0, 수동 재확인 없이 자동 정산, 다음 로그인 저널 일치를 확인한다.
 - [ ] **탐험 요청·표시 분리:** 수동/자동 출발·정산·종료·실시간 수동 전환에서 원 응답 유실, 2초 전후 ACK, 10초 이후 확정, 화면 닫기/재방문, 타이머 등록 실패와 플래그 OFF→ON을 재현한다. 원 ID·jobId 유지, 새 차감/지급0, 관측 RPC의 native Get/Set0, 다른 run 적용0을 확인한다. 실시간 보상/전투 결과 화면은 실제 소유권을 확인하고, 진입/복귀 누락의 자동 Navigate는 최대1회인지 기록한다. 도움말이나 실제 보상 화면에 머무는 시간은 전송 장애 시간과 분리한다.
-- [ ] **C 전체:** 데이터/인프라, 저장 전/native 중/확정 ACK 후/표시 예외, 이전 deferred 진행, 복수 독립 pending, 유료 callback·운영 actor/target, 3·10·30초 지연·late 결과·timer 실패·화면 종료를 포함한다. 한 차례의 통합 Play 안에서 재현하고 각 시나리오의 실제 로그를 남긴다.
+- [ ] **나머지 관측 장애:** 튜토리얼1000001·계정초기화 우편함 읽기 실패·신규 계정 오판에서 강퇴 없이 복구되는지 확인한다. 요청 예외·카탈로그 오류는 해당 기능 제한과 원문 보존을 확인한다. 전체 C의 비경제 표시 예외 확대는 다음 업데이트다.
 - [ ] **시장:** 90→180→90 운영 전환에서 실제 서버별 반영 시간과 읽기 간격을 기록하고, 서버마다1명인 경우 배지0회/40회 시나리오의 총 Get을 비교한다. 화면을 열지 않아도 마감 후 한 주기 안에 낙찰/환불 배지, 2서버 동시 CAS·구버전 혼합에서 1회 정산, 일시 실패 다음 주기 회복, 사용자0명/무변경 write0, BuildCountsJson 시장 Get0, 실제 UI/입찰/수령 fresh read를 확인한다.
 - [ ] **현재 스위치 전체 교차:** `OperationalFlagData`의 이번 변경 플래그 목록을 통합 SHA에서 고정한다. ON 저장→OFF 로드·플레이·저장→ON 재로드, 원문/영수증·in-flight 보존. 운영 오버라이드 OFF 전파와 새 ON의 검증 읽기, stale revision 거절·반영 로그를 서버 간 확인한다. 출시 데이터 호환 reader는 자동 복구 스위치 OFF에서도 유지한다.
-- [ ] **Maker 롤백 리허설:** 신규 빌드로 설정 보정·quarantine 포함 대표 사본 생성→`a23a64a6` 로드·저장·재로드→신규 빌드 재로드. raw·경제 값·진행·receipt·새 키를 비교한다. 구버전 거부는 정상 플레이 PASS로 치환하지 않는다. 실제 운영 계정은 사용하지 않는다.
+- [ ] **Maker 롤백 리허설:** 신규 빌드로 설정 보정·quarantine·mapLandmarks 포함 대표 사본 생성→`24652947a` 로드·저장·재로드→신규 빌드 재로드. raw·경제 값·진행·receipt·새 키를 비교한다. 구버전 거부는 정상 플레이 PASS로 치환하지 않는다. 실제 운영 계정은 사용하지 않는다.
 - [ ] **현재 크레딧:** 통합 SHA·source hash·시나리오를 고정하고 C11 20분을 실행한다. 시작/종료 스냅샷 차이에서 Get/Set/List/Delete별 native calls, 값 UTF-8 bytes/4,000-byte tier, 크레딧/분, 1000005, 누락·in-flight를 보고한다. 유저별 변동 비용 증가0·서버별 시장 고정 예산(90초당 조회 최대1회, 읽기3크레딧 기준2/분;180초1/분)·장애 시 추가 G/2G를 구분하여 검증한다. 퇴장 저장은 별도 창에서 측정한다. 9/28의 7.7 및 10/20의 다른 workload 결과는 동일 조건 비교가 아님을 명시한다.
-- [ ] **플레이북 1~10:** Maker 전용 경보 수신→해당 스위치→해소 확인을 실제 수행하고 아래 표에 PASS/FAIL·messageId·전파시간·런북과의 차이를 기록한다. Published 채널로 테스트 경보를 보내지 않는다.
+- [ ] **다음 업데이트 목록:** 여섯 완료 기준 밖의 화면 잠금·표시 예외, 전체C·전체shadow 연결·플레이북1~10 확대는 기록만 한다. 이번 시간 제한 안에서 새 수정을 시작하지 않는다.
 
-하나라도 미실행/실패하면 배포 준비 완료로 보고하지 않는다. 반복 로그·중간 diff·측정 원문은 프로젝트 밖 임시 폴더, 재사용 회귀 입력과 테스트만 fixtures/tests에 둔다.
+위 목록의 확장 절차 중 이번 여섯 기준에 해당하지 않는 것은 참고용이며 추가 차단 조건이 아니다. 여섯 필수 결과 중 하나라도 미실행/실패면 배포 준비 완료로 보고하지 않는다. 게이트1시간→위반 수정2시간→통합→Maker·비용3시간의 각 제한을 넘기면 연장하지 않고 결과를 보고하고 멈춘다. 반복 로그·중간 diff·측정 원문은 프로젝트 밖 임시 폴더, 재사용 회귀 입력과 테스트만 fixtures/tests에 둔다.
 
 - 부분 성공이면 성공 key를 재기록하지 않고 dirty generation을 유지한다.
 - schema가 없거나 손상된 payload는 기본값으로 덮어쓰지 않고 save를 차단한다.
@@ -454,7 +452,7 @@ A2 초기 제안은 로그인 실패율 1% 또는 비교 가능한 이전 빌드
 
 1. 통합 candidate·live-base SHA/현재 buildId·flag revision을 기록한다.
 2. 원인 신규 writer를 중지하고 in-flight 정산은 유지한다.
-3. 격리 worktree의 검증된 `a23a64a6a1805e506e95f4705924e4008c46e1fd` artifact와 호환성 보고서를 확인한다.
+3. 격리 worktree의 `24652947abd7d86b168b64341b4d23c81d75ea09` (`live-20261020`) artifact와 **그 기준으로 실행한** 호환성 보고서를 확인한다. a23a64a6/e2ac2768의 과거 결과를 현재 롤백 PASS로 재사용하지 않는다.
 4. Maker에서 실제 대상 월드·환경·소스를 확인한 뒤 Stop/Refresh/build와 비공개 검증을 수행한다.
 5. 승인된 MSW 게시 절차로 같은 라이브 월드에 이전 artifact를 재게시한다.
 6. 새 buildId와 배포 완료를 확인한다.
