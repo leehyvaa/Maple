@@ -37,7 +37,7 @@ class PersonalMailAckRegression(unittest.TestCase):
                 DateTime.UtcNow.Elapsed = now + _UtcSchedulePolicyLogic.UnixEpochOffsetMs
             end
             enabled, catalogReady = true, true
-            _OperationalFlagLogic = { IsFeatureEnabled = function() return enabled end }
+            _OperationalFlagLogic = setmetatable({ IsFeatureEnabled = function() return enabled end }, {__index=_OperationalFlagLogic})
             _MailCatalogLogic = { EnsureLoaded = function() return catalogReady end,
                 MailTemplates = { TEST = { enabled = true, title = "Original",
                     message = "Original body", sender = "System",
@@ -53,8 +53,8 @@ class PersonalMailAckRegression(unittest.TestCase):
             personal = _PersonalMailDeliveryLogic
             saveAttempts, casAttempts, notifications = 0, 0, 0
             saveFails, concurrentAppend, loseAckResponse = false, false, false
-            coordinator = { WriteInProgress = false, MarkDomainDirty = function() end }
-            manager = { LoadComplete = true, LoadSucceeded = true,
+            coordinator = { _T={}, WriteInProgress = false, MarkDomainDirty = function() end }
+            manager = { _T={}, LoadComplete = true, LoadSucceeded = true,
                 MarkDomainsDirty = function() end }
             bridge = { NotifyGeneralMailChanged = function() notifications = notifications + 1 end }
             owner = { PlayerComponent = { UserId = "recipient" },
