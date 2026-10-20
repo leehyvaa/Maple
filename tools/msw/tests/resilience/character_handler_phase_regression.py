@@ -132,6 +132,48 @@ class CharacterHandlerPhaseRegression(unittest.TestCase):
                         assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and writes==count)
                     """)
 
+    def test_paid_rpc_prewrite_exception_restores_both_domains_and_prior_dirty_progress(self):
+        for kind in ("Rename", "Customize"):
+            with self.subTest(kind=kind):
+                self.fixture.setUp()
+                self.lua.globals().kind = kind
+                self.lua.execute(r"""
+                    _ResiliencePolicyLogic.IsEnabled=function()return true end
+                    local data=resources:CreateWorkingCopy()
+                    data.wallet.rename_token=data.wallet.rename_token+1
+                    resources:ReplaceData(data);coordinator:MarkDomainDirty('Resources')
+                    local beforeC,beforeR=characters.PayloadJson,resources.PayloadJson
+                    local generation=coordinator.DomainGenerations.Resources
+                    local acknowledged=coordinator.SavedDomainGenerations.Resources
+                    local replace=characters.ReplaceData
+                    local tentative=false
+                    characters.ReplaceData=function(self,data)
+                        replace(self,data);tentative=true
+                        error('synthetic exception after wallet and character mutation before storage')
+                    end
+                    requestedKind=kind
+                    if kind=='Rename'then
+                        _GameRequestBridgeCharacterLogic:RequestCharacterMetaRename(
+                            bridge,'C001','Original','prewrite-original')
+                    else
+                        _GameRequestBridgeCharacterLogic:RequestCharacterMetaCustomizeParts(bridge,'C001',
+                            '1|1|1|0|1|0|1|1|1|0|COAT_PANTS','NONE','prewrite-original')
+                    end
+                    assert(tentative and #responses==0 and writes==0 and kicked==0)
+                    assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR)
+                    assert(coordinator.DomainGenerations.Resources==generation
+                        and coordinator.SavedDomainGenerations.Resources==acknowledged)
+                    assert(not coordinator.OperationInProgress and not coordinator.WriteInProgress)
+                    assert(next(_GameRequestBridgeSupportLogic._T.requestQueues)==nil)
+                    assert(coordinator._T.pendingWriteRecovery==nil and next(coordinator:GetBlockedDomains())==nil)
+                    assert(manager.RequestReady and manager.LoadSucceeded)
+                    characters.ReplaceData=replace
+                    assert(request(kind,'prewrite-original',kind=='Customize' and 1 or 'Original').ok)
+                    assert(writes==1)
+                    local expected=kind=='Rename' and 100 or 99
+                    assert(resources:GetData().wallet[kind=='Rename' and 'rename_token' or 'appearance_token']==expected)
+                """)
+
     def test_paid_rpc_projection_and_transport_exceptions_preserve_the_confirmed_change(self):
         for kind in ("Rename", "Customize"):
             for phase in ("PROJECTION", "RESPONSE_THROW", "RESPONSE_DROP"):
