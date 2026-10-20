@@ -8,11 +8,15 @@ from mlua_test_harness import create_harness
 from operator_ui_fixture import bind_handlers
 
 h = create_harness()
+for name in ('UIRequestWaitLogic','OperatorReadWaitLogic','OperatorCommandWaitLogic'):
+    h.load_class(name)
 h.load_class('OperatorAccountResetUILogic')
 h.load_class('OperatorProfileCodeLogic')
 bind_handlers(h, 'OperatorAccountResetUILogic')
 h.lua.execute(r'''
 local ui=_OperatorAccountResetUILogic
+_UserService.LocalPlayer={GetComponent=function()return {}end}
+_PresentationCopyCatalogLogic={Text=function(_,key)return key end}
 Color=setmetatable({white={r=1,g=1,b=1,a=1}}, {__call=function(_,r,g,b,a)return {r=r,g=g,b=b,a=a}end})
 local controls={}
 local function control(path)
@@ -50,8 +54,10 @@ _GameRequestBridgeFeatureLogic={RequestResumeOperatorOperation=function()resumes
 ui.OperationId='operation';ui:RequestStatus();ui:RequestStatus();ui:RequestCancel()
 assert(resumes==1 and cancels==0)
 assert(not control(ui.Root..'StatusButton').ButtonComponent.Enable)
-ui.RequestTimeoutSeconds=1;ui:OnUpdate(2)
+_UIRequestWaitLogic:Advance(2);_UIRequestWaitLogic:Advance(8)
 assert(ui.StatusRequest=='' and control(ui.Root..'StatusButton').ButtonComponent.Enable)
+assert(ui:HasPendingMutation(),'a display timeout cleared reset resume uncertainty')
+ui:RequestStatus();assert(resumes==1,'display cleanup replayed the reset operation')
 ''')
 h.load_class('UIInteractionFeedbackLogic')
 bind_handlers(h, 'UIInteractionFeedbackLogic')
@@ -93,6 +99,7 @@ assert(transient~=ui:Reason('BACKUP_TRANSPORT_DISABLED',{}), 'temporary read fai
 assert(transient:find('잠시 후',1,true), 'transient reset Reason has no retry guidance')
 _OperationsPolicyCatalogLogic={GetRules=function()return {OPS_REASON_MIN=4,OPS_REASON_MAX=180}end}
 _UIPresentationEventBusLogic.DecodePresentationEnvelope=function(_,_,_,raw)return _HttpService:JSONDecode(raw)end
+_OperatorCommandWaitLogic:Discard(ui._T);_UIRequestWaitLogic:OnEndPlay()
 ui:ResetSession();ui.Visible=true;ui.RequestTimeoutSeconds=60
 ui.Selected={TUTORIAL=true}
 _OperatorWorkspaceViewSupportLogic:SetInput(ui.Root..'Target','TARGET1')
@@ -137,21 +144,20 @@ _OperatorWorkspaceViewSupportLogic.SetText=function(self,path,value)
  setText(self,path,value)
 end
 ui:Review();assert(sends==1 and ui:HasPendingRequest())
-assert(text('Body')==string.format(ui:C('reviewing'),'60'))
-assert(text('ReviewButton')==string.format(ui:C('review_countdown'),'60'))
+assert(text('Body')==string.format(ui:C('reviewing'),'2'))
+assert(text('ReviewButton')==string.format(ui:C('review_countdown'),'2'))
 ui:OnUpdate(0.25);assert(bodyWrites==1,'countdown repaints every frame')
-ui:OnUpdate(0.75);assert(text('ReviewButton')==string.format(ui:C('review_countdown'),'59'))
-ui:OnUpdate(19);assert(ui:HasPendingRequest(),'20 seconds is inside the configured 60 second limit')
-assert(text('Body')==string.format(ui:C('reviewing'),'40'))
+ui:OnUpdate(0.75);assert(text('ReviewButton')==string.format(ui:C('review_countdown'),'1'))
 local oldId=ui.PreviewRequest
-ui:OnUpdate(40);assert(not ui:HasPendingRequest() and ui.PreviewId=='')
-assert(text('Body')==ui:C('preview_timeout') and text('ReviewButton')==ui:C('review'))
+_UIRequestWaitLogic:Advance(2);assert(ui:HasPendingRequest() and _UIRequestWaitLogic.Entries[oldId].owner.nonblocking)
+_UIRequestWaitLogic:Advance(8);assert(not ui:HasPendingRequest() and ui.PreviewId=='')
+assert(text('Body')~='' and text('ReviewButton')==ui:C('review'))
 assert(_OperatorWorkspaceViewSupportLogic:Control(ui.Root..'Target').TextGUIRendererInputComponent.Enable)
 -- A late timed-out approval is never accepted; a new review owns a different id.
 ui:OnResetResult({Topic='REQUEST_RESULT',Action='PreviewOperatorAccountReset',PayloadJson=_HttpService:JSONEncode({ok=true,code='OK',clientActionId=oldId,payloadJson='{}'})})
 assert(ui.PreviewId=='')
 ui:Review();assert(sends==2 and ui.PreviewRequest~=oldId)
-assert(text('ReviewButton')==string.format(ui:C('review_countdown'),'60'),'retry did not restart countdown')
+assert(text('ReviewButton')==string.format(ui:C('review_countdown'),'2'),'fresh review did not own its display countdown')
 local currentId=ui.PreviewRequest
 ui:OnResetResult({Topic='REQUEST_RESULT',Action='PreviewOperatorAccountReset',PayloadJson=_HttpService:JSONEncode({ok=false,code='RESET_PREVIEW_FAILED',clientActionId=currentId,payloadJson=''})})
 assert(not ui:HasPendingRequest() and ui.PreviewId=='')

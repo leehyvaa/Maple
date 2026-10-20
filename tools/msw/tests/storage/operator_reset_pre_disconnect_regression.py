@@ -9,7 +9,7 @@ from operator_ui_fixture import bind_handlers
 h = create_harness()
 h.load_class('OperatorAccountResetPreparationLogic')
 h.load_class('OperatorAccountResetLogic', {'KickForReset', 'Park', 'FindOwner'})
-h.load_class('PlayerSaveCoordinatorComponent', {'RunAccountOperation'})
+h.load_class('PlayerSaveCoordinatorComponent', {'RunAccountOperation', 'GetBlockedDomains'})
 h.load_class('PlayerRunStateComponent', {'OnUpdate'})
 h.lua.execute(r'''
 local prep,reset=_OperatorAccountResetPreparationLogic,_OperatorAccountResetLogic
@@ -66,6 +66,7 @@ local function setup()
   state='BACKUP_PENDING',revision=1,plan={resetEpoch=1,scopes={'ALL'}}}
  save={_T={},Closing=false,OperationInProgress=false,WriteInProgress=false,
   RunAccountOperation=_PlayerSaveCoordinatorComponent.RunAccountOperation,
+  GetBlockedDomains=_PlayerSaveCoordinatorComponent.GetBlockedDomains,
   SaveAtomicAndWait=function()assert(save.OperationInProgress);record('flush');return flushOk end}
  owner={PlayerComponent={ProfileCode='target',UserId='user'},GetComponent=function(_,n)
   if n=='script.PlayerSaveCoordinatorComponent'then return save end
@@ -158,7 +159,8 @@ _OperatorOperationRecoveryLogic:OnOperatorHint(hint);assert(calls==1)
 hint.TargetUserId='';hint.TargetProfileCode='target'
 _OperatorOperationRecoveryLogic:OnOperatorHint(hint);assert(calls==2,'profile-routed remote targets need no actor-local UserId')
 ''')
-h.load_class('OperatorAccountResetUILogic', {'ReceiveProgress', 'ShowOperation'})
+h.load_class('OperatorAccountResetUILogic', {'ReceiveProgress', 'ShowOperation', 'PresentAccountBlock'})
+h.load_class('OperatorCommandWaitLogic')
 h.load_class('AccountMaintenanceOverlayLogic')
 h.lua.execute(r'''
 local ui=_OperatorAccountResetUILogic
@@ -178,10 +180,12 @@ _OperationsPolicyCatalogLogic={GetRules=function()return {OPS_UI_RESET_TIMEOUT_S
 _OperatorWorkspaceViewSupportLogic={SetText=function(_,path,value)text=value end}
 ui.SetError=function()end
 _UserService={LocalPlayer={PlayerComponent={ProfileCode='target'}}}
+ui._T.operatorIntents={CommitRequest={id='same-request',actor=_UserService.LocalPlayer,
+ ports={businessId='operation',targetProfileCode='target',current=function()return true end}}}
 local duration=0
 _ToastPresenterLogic={Clear=function()end,ShowText=function(_,message,args,severity,key,seconds)duration=seconds end}
 ui:ReceiveProgress('operation','target','BACKUP_IN_PROGRESS','')
-assert(text=='backup_in_progress' and duration==60 and ui.RequestTimeoutSeconds==60)
+assert(text=='backup_in_progress' and duration==2 and ui.RequestTimeoutSeconds==60)
 assert(ui.OperationId=='operation' and ui.CommitRequest=='same-request','progress must not consume the final response')
 ui:ReceiveProgress('operation','target','PREPARATION_UNKNOWN','')
 assert(text=='preparation_unknown','uncertain pause cannot be labeled stopped')
@@ -205,7 +209,7 @@ assert(not _UIScreenStateLogic.AccountMaintenanceBlocked and not ui.AccountBlock
 ''')
 h2=create_harness()
 h2.load_class('OperatorAccountResetLogic', {'OnAccountLogin', 'KickForReset'})
-h2.load_class('PlayerSaveCoordinatorComponent', {'FlushOnLeave'})
+h2.load_class('PlayerSaveCoordinatorComponent', {'FlushOnLeave', 'CanWriteDomains', 'GetBlockedDomains'})
 h2.lua.globals().testReadInbox = h2.load_class('OperatorOperationStorageLogic', {'ReadInbox'}).ReadInbox
 h2.lua.execute(r'''
 local reset=_OperatorAccountResetLogic
@@ -213,7 +217,9 @@ local events={}
 local function record(s)table.insert(events,s)end
 local job={id='login-reset',action='RESET_ACCOUNT',state='BACKUP_PENDING',targetProfileCode='target'}
 local manager={_T={},RequestReady=false,IsLoading=true,LoadSucceeded=true,LoadComplete=true}
-local save={_T={},Closing=false,WriteInProgress=false,OperationInProgress=false,
+local save={_T={},RecoveryTimerId=0,Closing=false,WriteInProgress=false,OperationInProgress=false,
+ CanWriteDomains=_PlayerSaveCoordinatorComponent.CanWriteDomains,
+ GetBlockedDomains=_PlayerSaveCoordinatorComponent.GetBlockedDomains,
  FenceEphemeralTerminalsOnLeave=function()return{ok=true}end,
  TrySettleFencedEphemeralRuns=function()end,AbandonEphemeralActiveOnLeave=function()return{ok=true}end,
  SaveDirtyAndWait=function()record('leave-save');return true end}

@@ -64,6 +64,8 @@ script OperatorAccountResetUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- The reset blocker belongs to this connection, never a later play session.
+		_OperatorCommandWaitLogic:Discard(self._T)
+		_OperatorReadWaitLogic:CloseAll(self._T)
 		_AccountMaintenanceOverlayLogic:Release("RESET", self.BlockedOperationId)
 		self.BlockedOperationId = ""
 		for _, binding in pairs(self.Handlers) do
@@ -75,11 +77,13 @@ script OperatorAccountResetUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
-		-- A new session cannot inherit a target, approval, request or commit retry from its predecessor.
+		-- Navigation clears presentation while native lifetime teardown separately discards private intents.
+		self:SetVisible(false)
 		self.Selected = {}
 		self.RiskAcknowledged = false
 		self:ClearApproval()
 		self.OperationId = ""
+		self._T.operationTarget = nil
 		self.PreviewRequest, self.CommitRequest, self.StatusRequest, self.CancelRequest = "", "", "", ""
 		self.RequestAge = 0
 		self.Visible = false
@@ -89,33 +93,84 @@ script OperatorAccountResetUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- A dropped reply only releases the button. A commit retried later reuses its id, so it cannot run twice.
-		if self.PreviewRequest == "" and self.CommitRequest == "" and self.StatusRequest == "" and self.CancelRequest == "" then return end
-		self.RequestAge += math.max(0, delta)
-		if self.RequestAge < self.RequestTimeoutSeconds then
-			self:RenderPreviewCountdown()
+		-- The common SDK owns two/ten-second deadlines; progress cannot renew this display wait.
+		if self._T.requestActor~=nil and (not isvalid(self._T.requestActor) or self._T.requestActor~=_UserService.LocalPlayer) then
+			_OperatorCommandWaitLogic:Discard(self._T);self._T.requestActor=nil;self:ResetSession();return
+		end
+		if self.PreviewRequest~="" and self.RequestAge<2 then
+			self.RequestAge+=math.max(0,delta)
+			if self.RequestAge<2 then self:RenderPreviewCountdown() end
+		end
+		for _,slot in ipairs({"CommitRequest","StatusRequest","CancelRequest"}) do _OperatorCommandWaitLogic:Current(self._T,slot) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HasPendingMutation()
+		-- Protect only the reset feature; no client timeout releases an authorized server reset fence.
+		for _,slot in ipairs({"CommitRequest","StatusRequest","CancelRequest"}) do
+			if _OperatorCommandWaitLogic:Current(self._T,slot)~=nil then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearRequest(string slot, string requestId)
+		-- Clear only the exact presentation field; the immutable command record remains separate.
+		if slot=="PreviewRequest" and self.PreviewRequest==requestId then self.PreviewRequest="" end
+		if slot=="CommitRequest" and self.CommitRequest==requestId then self.CommitRequest="" end
+		if slot=="StatusRequest" and self.StatusRequest==requestId then self.StatusRequest="" end
+		if slot=="CancelRequest" and self.CancelRequest==requestId then self.CancelRequest="" end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TrackRequest(string slot, string operation, string requestId)
+		-- Each submitted reset plan freezes the server preview's operation ID before any possible acknowledgement loss.
+		local visit=self._T.visit or 0
+		local actor=_UserService.LocalPlayer
+		self._T.requestActor=actor
+		local operationId=slot=="CommitRequest" and (self._T.previewOperationId or "") or self.OperationId
+		local target=self.ReviewedTarget~="" and self.ReviewedTarget or self:Field("Target")
+		if slot~="CommitRequest" and slot~="PreviewRequest" then target=self._T.operationTarget or target end
+		local current=function()return self:IsVisible() and (self._T.visit or 0)==visit and isvalid(actor) and actor==_UserService.LocalPlayer end
+		local release=function(hard)
+			if hard then self:ClearRequest(slot,requestId) end
+			if not current() then return end
+			self.RequestAge=2
+			if hard then self:Render() end
+			_OperatorWorkspaceViewSupportLogic:SetText(self.Root.."Body",_PresentationCopyCatalogLogic:Text("ui.p2.command.result_timeout"))
+			self:SetError("");self:Render()
+		end
+		if slot=="PreviewRequest" then
+			_OperatorReadWaitLogic:Begin(self._T,slot,operation,requestId,{current=current,
+				visual=function()release(false)end,expired=function()release(true)end})
 			return
 		end
-		local previewTimedOut = self.PreviewRequest ~= ""
-		self.RequestAge = 0
-		self.PreviewRequest = ""
-		self.StatusRequest = ""
-		self.CancelRequest = ""
-		if self.CommitRequest ~= "" then self._T.commitRetryId = self.CommitRequest end
-		self.CommitRequest = ""
-		if previewTimedOut then
-			_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", self:C("preview_timeout"))
-			self:SetError("")
-		else
-			self:SetError(self:C("timeout"))
-		end
-		self:Render()
-		log_warning("DE-OPS RESET_UI_TIMEOUT")
+		_OperatorCommandWaitLogic:Begin(self._T,slot,operation,requestId,{current=current,businessId=operationId,targetProfileCode=target,
+			release=function(record,hard)release(hard)end,
+			canCompleteFailure=function(code,payload)return type(payload)=="table" and payload.effectState=="NOT_STARTED" end,
+			read=function(action,originalId,queryId)
+				if not isvalid(actor) or actor~=_UserService.LocalPlayer then return end
+				---@type GameRequestBridgeComponent
+				local bridge=actor:GetComponent("script.GameRequestBridgeComponent")
+				if not isvalid(bridge) then return end
+				if operationId~="" then _GameRequestBridgeFeatureLogic:RequestGetOperatorOperation(bridge,operationId,queryId)
+				else _GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge,action,originalId,queryId) end
+			end,
+			complete=function(record,ok,code,metadata)
+				self:ClearRequest(slot,requestId)
+				if current() then
+					self:Render()
+					if metadata then _OperatorWorkspaceViewSupportLogic:SetText(self.Root.."Body",
+						_PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter.generic_ok")) end
+				end
+			end})
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Enter()
 		-- Every visit starts unchecked and unapproved; a restored page never restores an approval.
+		self._T.visit=(self._T.visit or 0)+1
+		_OperatorReadWaitLogic:CloseAll(self._T)
 		self:Wire()
 		self._T.progressOperationId, self._T.progressStage = "", ""
 		self.Selected = {}
@@ -142,6 +197,15 @@ script OperatorAccountResetUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SetVisible(boolean visible)
 		-- The workspace reports page changes so this page never names its facade back.
+		if not visible then
+			self._T.visit=(self._T.visit or 0)+1
+			_OperatorReadWaitLogic:CloseAll(self._T)
+			self.PreviewRequest=""
+			for _,slot in ipairs({"CommitRequest","StatusRequest","CancelRequest"}) do
+				local pending=_OperatorCommandWaitLogic:Current(self._T,slot)
+				if pending~=nil then self:ClearRequest(slot,pending.id);_OperatorCommandWaitLogic:CloseDisplay(self._T,slot) end
+			end
+		end
 		self.Visible = visible
 	end
 
@@ -158,11 +222,13 @@ script OperatorAccountResetUILogic extends Logic
 		if key == nil then return end
 		local message = self:C(key)
 		if stage == "BACKUP_FAILED" and code ~= "" then message = message .. "\n" .. code end
-		local matching = self.OperationId == operationId or (self.CommitRequest ~= "" and self.ReviewedTarget == profileCode)
+		local pending=_OperatorCommandWaitLogic:Current(self._T,"CommitRequest")
+		local matching = self.OperationId == operationId or (pending~=nil and pending.ports.businessId==operationId
+			and pending.ports.targetProfileCode==profileCode and pending.ports.current())
 		if self:IsVisible() and matching then
 			self.OperationId = operationId
+			self._T.operationTarget=profileCode
 			self._T.progressOperationId, self._T.progressStage = operationId, stage
-			self.RequestAge = 0
 			_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", message)
 			self:SetError("")
 		end
@@ -172,7 +238,7 @@ script OperatorAccountResetUILogic extends Logic
 			-- A reset success must not wait behind older toast messages before the disconnect delay.
 			_ToastPresenterLogic:Clear()
 			_ToastPresenterLogic:ShowText(message, {}, stage == "BACKUP_FAILED" and "ERROR" or "INFO",
-				"reset:" .. operationId .. ":" .. stage, stage == "BACKUP_IN_PROGRESS" and self.RequestTimeoutSeconds or 5)
+				"reset:" .. operationId .. ":" .. stage, 2)
 		end
 		log("DE-OPS RESET_UI_PROGRESS stage=" .. stage)
 	end
@@ -208,6 +274,7 @@ script OperatorAccountResetUILogic extends Logic
 		self.ReviewedTarget = ""
 		self.HighRisk = false
 		self._T.commitRetryId = ""
+		self._T.previewOperationId = nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -316,7 +383,8 @@ script OperatorAccountResetUILogic extends Logic
 			end
 			return
 		end
-		local remaining = math.max(0, math.ceil(self.RequestTimeoutSeconds - self.RequestAge))
+		if self.RequestAge>=2 then return end
+		local remaining = math.max(0, math.ceil(2 - self.RequestAge))
 		if self._T.previewCountdownRequest == self.PreviewRequest and self._T.previewCountdownSecond == remaining then return end
 		self._T.previewCountdownRequest, self._T.previewCountdownSecond = self.PreviewRequest, remaining
 		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", string.format(self:C("reviewing"), tostring(remaining)))
@@ -400,7 +468,7 @@ script OperatorAccountResetUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Review()
 		-- Asks the server for the plan and per-scope impact. Nothing is written here.
-		if self:HasPendingRequest() then self:SetError(self:C("pending")) return end
+		if self:HasPendingRequest() or self:HasPendingMutation() then self:SetError(self:C("pending")) return end
 		local inputError = self:ReviewInputError()
 		if inputError ~= "" then self:SetError(inputError) return end
 		local target = self:Field("Target")
@@ -416,11 +484,13 @@ script OperatorAccountResetUILogic extends Logic
 		self:SetError("")
 		self:Render()
 		local requestId = self.PreviewRequest
+		self:TrackRequest("PreviewRequest","PreviewOperatorAccountReset",requestId)
 		local sent = pcall(function()
 			_GameRequestBridgeFeatureLogic:RequestPreviewOperatorAccountReset(bridge, _HttpService:JSONEncode({
 				targetProfileCode = target, scopes = scopes, reason = reason, caseId = self:Field("CaseId") }), requestId)
 		end)
 		if not sent and self.PreviewRequest == requestId then
+			_OperatorReadWaitLogic:Close(self._T,"PreviewRequest")
 			self.PreviewRequest, self.RequestAge = "", 0
 			_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", self:C("preview_failed"))
 			self:SetError("")
@@ -434,7 +504,7 @@ script OperatorAccountResetUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Commit()
 		-- The typed ProfileCode is the confirmation; the server compares it again with its own plan.
-		if self:HasPendingRequest() then self:SetError(self:C("pending")) return end
+		if self:HasPendingRequest() or self:HasPendingMutation() then self:SetError(self:C("pending")) return end
 		if self.PreviewId == "" then self:SetError(self:C("need_review")) return end
 		if self:Signature() ~= self.ReviewedSignature then
 			self:ClearApproval()
@@ -446,12 +516,12 @@ script OperatorAccountResetUILogic extends Logic
 		if self.HighRisk and not self.RiskAcknowledged then self:SetError(self:C("need_risk")) return end
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
-		local retry = self._T.commitRetryId or ""
-		self.CommitRequest = retry ~= "" and retry or self:SafeId("reset")
+		self.CommitRequest = self:SafeId("reset")
 		self._T.commitRetryId = ""
 		self.RequestAge = 0
 		self:SetError(self:C("backup_preparing"))
 		self:Render()
+		self:TrackRequest("CommitRequest","CommitOperatorAccountReset",self.CommitRequest)
 		_GameRequestBridgeFeatureLogic:RequestCommitOperatorAccountReset(bridge, _HttpService:JSONEncode({
 			previewId = self.PreviewId, confirmProfileCode = self:Field("Confirm"), acknowledgeHighRisk = self.HighRisk and self.RiskAcknowledged }), self.CommitRequest)
 		log("DE-OPS RESET_UI_COMMIT_SENT")
@@ -459,24 +529,26 @@ script OperatorAccountResetUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestStatus()
-		if self.OperationId == "" or self:HasPendingRequest() then return end
+		if self.OperationId == "" or self:HasPendingRequest() or self:HasPendingMutation() then return end
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		self.StatusRequest = self:SafeId("resetst")
 		self.RequestAge = 0
 		self:Render()
+		self:TrackRequest("StatusRequest","ResumeOperatorOperation",self.StatusRequest)
 		_GameRequestBridgeFeatureLogic:RequestResumeOperatorOperation(bridge, self.OperationId, self.StatusRequest)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RequestCancel()
 		-- The server cancels only a job that has not started on the target.
-		if self.OperationId == "" or self:HasPendingRequest() then return end
+		if self.OperationId == "" or self:HasPendingRequest() or self:HasPendingMutation() then return end
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		self.CancelRequest = self:SafeId("resetcx")
 		self.RequestAge = 0
 		self:Render()
+		self:TrackRequest("CancelRequest","CancelOperatorOperation",self.CancelRequest)
 		_GameRequestBridgeFeatureLogic:RequestCancelOperatorOperation(bridge, self.OperationId, self:C("cancel_reason"), self.CancelRequest)
 	end
 
@@ -588,6 +660,48 @@ script OperatorAccountResetUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
+	handler OnResetObserved(PersistenceObservedResultEvent event)
+		-- Old previews lacking a business reference can observe only their exact in-memory request acknowledgement.
+		for _,slot in ipairs({"CommitRequest","StatusRequest","CancelRequest"}) do
+			_OperatorCommandWaitLogic:Observed(self._T,slot,event.QueryId,event.Operation,event.RequestId,event.Known,event.Ok,event.Code)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnResetJobObserved(UIPresentationEvent event)
+		-- Pure job reads acknowledge a published plan or exact terminal state; they never invoke reset preparation.
+		if event.Topic~="REQUEST_RESULT" or event.Action~="GetOperatorOperation" then return end
+		local envelope=_UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,event.Action,event.PayloadJson,"REQUEST_RESULT")
+		if envelope==nil or not envelope.ok then return end
+		for _,slot in ipairs({"CommitRequest","StatusRequest","CancelRequest"}) do
+			local pending=_OperatorCommandWaitLogic:Current(self._T,slot)
+			if pending~=nil and pending.queries[envelope.clientActionId] then
+				local payload=_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,event.Action)
+				local job=type(payload)=="table" and payload.operation or nil
+				if type(job)~="table" or job.id~=pending.ports.businessId or job.targetProfileCode~=pending.ports.targetProfileCode
+					or job.action~="RESET_ACCOUNT" then return end
+				local accepted={BACKUP_PENDING=true,BACKUP_FAILED=true,READY=true,WAITING_TARGET=true,EXECUTION_RESERVED=true,
+					UNKNOWN=true,SHARED_CLEANUP_PENDING=true,EFFECT_COMMITTED_AUDIT_PENDING=true,COMPLETED=true,CANCELED=true}
+				local confirmed=slot=="CommitRequest" and accepted[job.state]==true
+				if slot=="CancelRequest" then confirmed=job.state=="CANCELED" end
+				if slot=="StatusRequest" then confirmed=job.state=="COMPLETED" or job.state=="CANCELED" end
+				if not confirmed then return end
+				local visible=pending.ports.current()
+				-- This proves job acceptance only when the effect remains UNKNOWN; never relabel it as completed.
+				_OperatorCommandWaitLogic:Complete(self._T,slot,pending,true,"JOB_OBSERVED",false)
+				if visible then
+					if slot=="CommitRequest" then self:ClearApproval() end
+					self._T.operationTarget=job.targetProfileCode
+					self:ShowOperation({operationId=job.id,effectState=job.state,auditState=job.auditState},true,job.state)
+				end
+				return
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
 	handler OnResetResult(UIPresentationEvent event)
 		-- Matches only this page's outstanding ids; the workspace handles its own on the same topic.
 		if event.Topic ~= "REQUEST_RESULT" then return end
@@ -597,9 +711,13 @@ script OperatorAccountResetUILogic extends Logic
 			ResumeOperatorOperation = "StatusRequest", CancelOperatorOperation = "CancelRequest" }
 		local field = fields[event.Action]
 		local id = expected[event.Action] or ""
+		local pending=field~=nil and _OperatorCommandWaitLogic:Current(self._T,field) or nil
+		if pending~=nil then id=pending.id end
 		if field == nil or id == "" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= id then return end
+		local current=true
+		if field=="PreviewRequest" then current=_OperatorReadWaitLogic:Resolve(self._T,field,id) end
 		if field == "PreviewRequest" then self.PreviewRequest = ""
 		elseif field == "CommitRequest" then self.CommitRequest = ""
 		elseif field == "StatusRequest" then self.StatusRequest = ""
@@ -607,8 +725,13 @@ script OperatorAccountResetUILogic extends Logic
 		self.RequestAge = 0
 		local payload = nil
 		if envelope.payloadJson ~= nil and envelope.payloadJson ~= "" then payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action) end
+		if pending~=nil then
+			current=pending.ports.current()
+			if current then self._T.operationTarget=pending.ports.targetProfileCode end
+			_OperatorCommandWaitLogic:Response(self._T,field,id,envelope.ok,envelope.code,payload)
+		end
 		log("DE-OPS RESET_UI_RESULT action=" .. event.Action .. " ok=" .. tostring(envelope.ok) .. " code=" .. tostring(envelope.code))
-		if not self:IsVisible() then return end
+		if not current or not self:IsVisible() then return end
 		-- Re-enable controls on every matched reply, including early stale-signature/error returns.
 		self:Render()
 		if field == "PreviewRequest" then
@@ -618,6 +741,7 @@ script OperatorAccountResetUILogic extends Logic
 					return
 				end
 				self.PreviewId = payload.previewId
+				self._T.previewOperationId = payload.operationId
 				self.ReviewedSignature = self._T.pendingSignature
 				self.ReviewedTarget = tostring(payload.targetProfileCode or "")
 				self.HighRisk = payload.highRisk == true

@@ -95,8 +95,8 @@ class IncidentTests(unittest.TestCase):
     def test_reset_and_recovery_do_not_dismiss_each_other(self):
         self.check("overlay:SetClaim('RESET','r','reset',150);overlay:ReceivePersistence('p','CHECKING');assert(overlay.Message.Text=='reset');overlay:Release('RESET','r');assert(overlay.Blocker.Enable);overlay:ReceivePersistence('p','DONE');assert(not overlay.Blocker.Enable)")
 
-    def test_reset_may_resume_same_job_after_failed_backup(self):
-        self.check("overlay:SetClaim('RESET','r','reset',150);overlay:Release('RESET','r');overlay:SetClaim('RESET','r','retry',150);assert(overlay.Blocker.Enable and overlay.Message.Text=='retry')")
+    def test_same_reset_job_progress_cannot_restart_retired_visual_barrier(self):
+        self.check("overlay:SetClaim('RESET','r','reset',150);overlay:Release('RESET','r');overlay:SetClaim('RESET','r','retry',150);assert(not overlay.Blocker.Enable and overlay.Claims.RESET==nil)")
 
     def test_essential_read_disconnect_is_delayed_once_and_bootstrap_cannot_reopen(self):
         self.check('''
