@@ -14,6 +14,8 @@ class ContentRecoveryBudgetRegression(unittest.TestCase):
         cls.h = create_harness()
         for name, methods in {
             'UIScreenRequestSessionLogic': None,
+            'UIRequestWaitLogic': None,
+            'AutoRequestRecoveryLogic': None,
             'MagicEngravingUILogic': {'OnUpdate', 'FetchSnapshotAndRefresh', 'GetBridge'},
             'QuestAchievementUILogic': {'OnUpdate', 'Refresh', 'GetBridge'},
             'ExpeditionDispatchUILogic': {'OnUpdate', 'GetBridge'},
@@ -56,7 +58,7 @@ class ContentRecoveryBudgetRegression(unittest.TestCase):
             _GameRequestBridgeSessionLogic={RequestScreenData=function()reads=reads+1 end,
                 RequestCachedDispatch=function()reads=reads+1 end}
             _GameRequestBridgeFeatureLogic={RequestGetObjectives=function()reads=reads+1 end}
-            _GameRequestBridgeExplorationLogic={RequestGetAutoExploration=function()reads=reads+1 end}
+            _GameRequestBridgeExplorationLogic={RequestGetAutoExploration=function()reads=reads+1 end,RequestObserveAutoExploration=function()reads=reads+1 end}
             _GameRequestBridgeSeasonLogic={RequestGetShop=function()reads=reads+1 end}
             _GameRequestBridgeFacilityLogic={RequestStartLifecycleJob=function(_,b,k,c,id)
                 mutations=mutations+1;retriedId=id end}
@@ -105,24 +107,29 @@ class ContentRecoveryBudgetRegression(unittest.TestCase):
             assert(v._T.dispatchReadId=='' and v._T.dispatchSession.recovering)
         ''')
 
-    def test_auto_exploration_stops_read_replacement_and_explicit_refresh_can_resume(self):
+    def test_auto_exploration_stops_read_replacement_without_resetting_budget_on_refresh(self):
         self.lua.execute('''
             local v=_AutoExplorationUILogic;v._T={requestTimeoutSeconds=10};v.ScreenRoot={Enable=true}
-            v.GetBridge=function()return bridge end;v.DispatchButton={};v.DirectiveText={};v.WaitingText={}
+            v.GetBridge=function()return bridge end;v.DispatchButton={};v.DirectiveText={};v.WaitingText={};v.CloseButton={}
+            _UIRequestWaitLogic:OnEndPlay();_UIRequestWaitLogic:RegisterPolicyPort({enabled=function()return true end})
             _ManualExplorationRequestViewPolicyLogic={FormatAutoRequestError=function(_,code)return code end}
-            v.SelectedSquadId='S1';v.SelectedDungeonId='D1';v:Refresh();repeatTick(v)
-            assert(reads==3 and v._T.autoRecoveryPaused and not v.AutoStateReady)
-            v:Refresh();assert(reads==4 and not v._T.autoRecoveryPaused)
+            v.SelectedSquadId='S1';v.SelectedDungeonId='D1';v:Refresh()
+            for i=1,100 do _UIRequestWaitLogic:Advance(16);v:OnUpdate(16)end
+            assert(reads==3 and not v.AutoStateReady)
+            v:Refresh();assert(reads==3 and v._T.autoResilience.requests.GetAuto.expired)
         ''')
 
     def test_auto_unknown_start_stays_guarded_without_automatic_repurchase(self):
         self.lua.execute('''
             local v=_AutoExplorationUILogic;v._T={requestTimeoutSeconds=10};v.ScreenRoot={Enable=true}
-            v.GetBridge=function()return bridge end;v.DispatchButton={};v.DirectiveText={};v.WaitingText={}
+            v.GetBridge=function()return bridge end;v.DispatchButton={};v.DirectiveText={};v.WaitingText={};v.CloseButton={}
+            _UIRequestWaitLogic:OnEndPlay();_UIRequestWaitLogic:RegisterPolicyPort({enabled=function()return true end})
             _ManualExplorationRequestViewPolicyLogic={FormatAutoRequestError=function(_,code)return code end};v.StartRequestInFlight=true
             v.SelectedSquadId='S1';v.SelectedDungeonId='D1';v:TrackAutoRequest('StartAuto','original','')
-            repeatTick(v);assert(reads==2 and v._T.autoRecoveryPaused and v.StartRequestInFlight)
-            assert(v._T.autoRecovery.requestId=='original' and mutations==0)
+            proofs=0;_GameRequestBridgeObservedResultLogic={RequestObservedResult=function()proofs=proofs+1 end}
+            for i=1,100 do _UIRequestWaitLogic:Advance(16);v:OnUpdate(16)end
+            assert(reads==0 and proofs==1 and not v.StartRequestInFlight)
+            assert(v._T.autoRecovery.requestId=='original' and mutations==0 and v._T.autoResilience.intent~=nil)
         ''')
 
     def test_clinic_legacy_timer_and_retry_cannot_replay_original_mutation(self):

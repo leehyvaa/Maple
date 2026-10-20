@@ -248,6 +248,19 @@ script GameRequestBridgeExplorationLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestObserveAutoExploration(GameRequestBridgeComponent bridge, string squadId, string requestId)
+		-- Authenticate the player before returning a pure in-memory snapshot for bounded recovery.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge,senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({squadId,requestId}) then return end
+		local callerUserId=senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge,callerUserId,"RequestObserveAutoExploration",function()
+			_GameRequestBridgeSupportLogic:DispatchRead(bridge,"GetAuto",callerUserId,requestId,function()
+				return _FacilityJobApplicationLogic:ObserveAutoExploration(bridge.Entity,squadId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestGetAutoExploration(GameRequestBridgeComponent bridge, string squadId, string requestId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end

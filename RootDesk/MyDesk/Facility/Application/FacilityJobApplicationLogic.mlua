@@ -200,6 +200,31 @@ script FacilityJobApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ObserveAutoExploration(Entity owner, string squadId)
+		-- Recovery observes the loaded state only: no legacy lazy completion, cleanup, shared query or save.
+		local pending=owner:GetComponent("script.PendingJobComponent")
+		local data=pending~=nil and pending:GetData() or nil
+		if data==nil then return self:Result({ok=false,code="LOAD_NOT_READY",mutated=false},"",0) end
+		local job=pending:GetAutoJobFromData(data,squadId)
+		if job~=nil and _PendingJobSupportLogic:SupportIsEphemeralAutoHeader(job) and job.state~="SETTLEMENT" then
+			local runtime=_PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending:BuildSupportHandle(),job.jobId)
+			if runtime==nil then return self:Result({ok=false,code="EPHEMERAL_RUN_NOT_AVAILABLE",mutated=false},"",job.version or 0) end
+			job=runtime.job
+		end
+		local projected=nil
+		if job==nil then projected={state="NONE",jobId="",squadId=squadId}
+		else projected=pending:ProjectAutoJobForClient(job,{includeReplay=false}) end
+		if projected==nil then return self:Result({ok=false,code="LOAD_NOT_READY",mutated=false},"",0) end
+		projected.squadId=squadId
+		if projected.snapshot~=nil then projected.snapshot.squadId=squadId end
+		local resource=owner:GetComponent("script.PlayerResourceComponent")
+		local resources=resource~=nil and resource:GetData() or nil
+		local payload={job=projected,serverNowUtcMs=DateTime.UtcNow.Elapsed}
+		if resources~=nil then payload.gold=resources.gold end
+		return self:Result({ok=true,code="OK",mutated=false},_HttpService:JSONEncode(payload),job~=nil and (job.version or 0) or 0)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetAutoExploration(Entity owner, string squadId)
 			-- Reads completed ephemeral headers without RAM; only legacy lazy completion can mutate.
 			local nowUtcMs = DateTime.UtcNow.Elapsed
