@@ -14,13 +14,15 @@ class LeagueBackgroundRecoveryRegression(unittest.TestCase):
         self.h = create_harness()
         for name in ('PlayerSaveCoordinatorComponent', 'PlayerDBManagerComponent',
                      'PersistenceBootstrapWriteBatchLogic',
-                     'PersistenceWriteRecoveryLogic', 'LiveOpsJournalStorageLogic',
+                     'PersistenceWriteRecoveryLogic', 'PersistenceRecoveryStepLogic', 'LiveOpsJournalStorageLogic',
                      'LeagueApplicationSupportLogic', 'AccountMaintenanceOverlayLogic',
                      'LeagueSettlementFlowLogic'):
             self.h.load_class(name)
         self.lua = self.h.lua
         self.lua.execute('''
             calls={read=0,write=0,batch=0,kick=0,notice=0,ack=0}
+            recoveryFlags=true
+            _ResiliencePolicyLogic={IsEnabled=function()return recoveryFlags end}
             timers={};nextTimer=0;_UtilLogic.ElapsedSeconds=0
             _TimerService={SetTimerOnce=function(_,callback,delay)
                 nextTimer=nextTimer+1;timers[nextTimer]={callback=callback,delay=delay};return nextTimer end,
@@ -35,7 +37,7 @@ class LeagueBackgroundRecoveryRegression(unittest.TestCase):
             local keys={'PlayerCore','Resources','League','Inventory','ActiveRun'}
             _PersistenceDomainRegistryLogic.GetStorageKeys=function()return keys end
             _PersistenceDomainRegistryLogic.GetDescriptor=function(_,key)
-                for _,k in ipairs(keys)do if key==k then return {componentType='script.'..key}end end end
+                for _,k in ipairs(keys)do if key==k then return {componentType='script.'..key,maxBytes=300000,warnBytes=280000}end end end
             parts={}
             for _,key in ipairs(keys)do parts['script.'..key]={PayloadJson='old-'..key,
                 RestorePayload=function(self,raw)self.PayloadJson=raw end}end
@@ -64,7 +66,7 @@ class LeagueBackgroundRecoveryRegression(unittest.TestCase):
             physical={keys={'PlayerCore','League'},values={PlayerCore='new-bundle',League='new-League'},
                 selected={Resources='new-Resources',League='new-League'},mapping={Resources='PlayerCore',League='League'},
                 bundles={PlayerCore=true}}
-            confirmation={incidentId='incident',reason='LEAGUE_REWARD_CHEST',code=1000004,
+            confirmation={incidentId='incident',reason='LEAGUE_REWARD_CHEST',code=1000004,nativeCompleted=true,
                 values={PlayerCore='new-bundle',League='new-League',['opsjournal:one']='frozen-journal'},
                 before={PlayerCore='old-bundle',League='old-League'},
                 journal={key='opsjournal:one',raw='frozen-journal',balances={['Resources.gold']=7,
@@ -80,7 +82,7 @@ class LeagueBackgroundRecoveryRegression(unittest.TestCase):
             function hold()
                 parts['script.Resources'].PayloadJson='new-Resources'
                 parts['script.League'].PayloadJson='new-League'
-                assert(save:HoldWriteRecovery(confirmation,physical,{'Resources','League'},
+                assert(_PersistenceRecoverySupportLogic:HoldWriteRecovery(save:BuildPersistenceContext(),confirmation,physical,{'Resources','League'},
                     {Resources=1,League=1},{ok=true},{reads=3,nextCheckDelay=10}))
                 -- The original chest UoW rolls back after Save returns false.
                 parts['script.Resources']:RestorePayload('old-Resources')
@@ -120,11 +122,22 @@ class LeagueBackgroundRecoveryRegression(unittest.TestCase):
         ''')
 
     def test_infrastructure_exhaustion_has_no_button_or_unbounded_timer_loop(self):
-        self.lua.execute('''hold();for i=1,3 do fire()end
-            assert(save.RecoveryTimerId==0 and calls.read==9 and calls.write==0)
+        self.lua.execute('''hold()
+            -- Current policy is one native attempt per sparse server round, not three
+            -- synchronous reads and a permanently abandoned transaction after round three.
+            for round,delay in ipairs({10,30,60})do
+                assert(timers[save.RecoveryTimerId].delay==delay)
+                fire()
+                assert(calls.read==round and calls.write==0 and manager.RequestReady)
+            end
+            assert(save.RecoveryTimerId>0 and timers[save.RecoveryTimerId].delay==300)
             assert(save._T.pendingWriteRecovery~=nil and manager.RequestReady)
+            local timer=save.RecoveryTimerId
             manager:RequestWriteRecovery('incident')
-            assert(calls.read==9 and save.RecoveryTimerId==0,'legacy manual endpoint bypassed budget')
+            assert(calls.read==3 and save.RecoveryTimerId==timer,'legacy manual endpoint bypassed budget')
+            recoveryFlags=false;fire()
+            assert(calls.read==3 and calls.write==0 and save.RecoveryTimerId==0)
+            assert(save._T.pendingWriteRecovery~=nil and not save:CanWriteDomains({'Resources','League'}))
             assert(parts['script.Resources'].PayloadJson=='old-Resources' and calls.kick==0)
         ''')
 
@@ -138,9 +151,9 @@ class LeagueBackgroundRecoveryRegression(unittest.TestCase):
     def test_dirty_flush_excludes_protected_physical_domains(self):
         self.lua.execute('''hold();save.DomainGenerations.Inventory=1
             _LiveOpsJournalStorageLogic.Prepare=function()return {ok=true,changeCount=0}end
-            save.CollectWritePayloads=function(_,keys)
+            _PersistenceDomainRegistryLogic.CollectPayloadsResult=function(_,entity,keys)
+                assert(entity==owner)
                 assert(#keys==1 and keys[1]=='Inventory');return {ok=true,values={Inventory='newer-inventory'}}end
-            save.PrepareInlineCheckpoints=function()return {ok=true}end
             _DataStorageService={GetUserDataStorage=function()return {BatchSetAndWait=function(_,values)
                 calls.batch=calls.batch+1;assert(values.PlayerCore==nil and values.Resources==nil and values.League==nil)
                 assert(values.Inventory=='newer-inventory');durable.Inventory=values.Inventory;return 0,{'Inventory'}end}end}
@@ -167,10 +180,11 @@ class LeagueBackgroundRecoveryRegression(unittest.TestCase):
 
     def test_archive_retains_pending_journal_with_user_id_dictionary(self):
         self.lua.execute('''hold()
-            _UserService.UserEntities={user=owner}
+            _UserService.UserEntities={Values={owner}}
             assert(_LiveOpsJournalStorageLogic:HasPendingAccountWrite('fixture'))
             assert(not _LiveOpsJournalStorageLogic:HasPendingAccountWrite('different-profile'))
             save._T.pendingWriteRecovery=nil
+            save._T.pendingWriteRecoveries={}
             assert(not _LiveOpsJournalStorageLogic:HasPendingAccountWrite('fixture'))
         ''')
 

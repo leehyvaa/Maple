@@ -801,6 +801,7 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                 self.lua.globals().hooksAccepted = accepted
                 self.lua.execute("""
                     manager=_PlayerDBManagerComponent; manager.Entity=owner
+                    Environment.IsMakerPlay=function()return false end
                     _ProjectReadinessLogic={EnsureReady=function()return true end}
                     _PersistenceDomainRegistryLogic.GetLegacyStorageKeys=function()return {} end
                     manager.LoadBootstrapStoragePayloads=function(_,context)
@@ -825,8 +826,8 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                         if name=='script.PlayerRunStateComponent' then return {GetData=function()return {}end} end
                         return get(self,name)
                     end
-                    _AccountLoginHookRegistryLogic={RunLogin=function(_,entity,canContinue)
-                        assert(entity==owner and canContinue() and not manager.RequestReady)
+                    _AccountLoginHookRegistryLogic={RunLoginWithProgress=function(_,entity,control,progress)
+                        assert(entity==owner and control.canContinue() and progress.owner==owner and not manager.RequestReady)
                         _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+0.5
                         return hooksAccepted
                     end}
