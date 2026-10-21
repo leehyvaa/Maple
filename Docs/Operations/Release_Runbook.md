@@ -644,3 +644,5 @@ Default LocaleDataSet 8개는 ko/en 번역을 제공하며 Source와 WorldConfig
 기존 RunCase는 계속 RAM_ONLY이다. 추가 ArmAccountCase는 Maker+검증된 RESILIENCE_FAULT_INJECTION_ENABLED ON에서 고정 가상 계정 MFN22/NEW_ACCOUNT, MFL21/LEAGUE_CHEST, MFT21/TUTORIAL, MFR21/RESET_INBOX만 받는다. 실제 계정에 초기화·기본값 덮어쓰기를 주입하지 않는다. LEAGUE_REWARD_CHEST/TUTORIAL_PROGRESS의 실제 native 저장 성공 뒤 ACK 한 번만1000001로 바꾸며 확인 읽기3회만1000006으로 응답한다. RESET은 정확한 운영 inbox 조회1회만1000001이다. NEW는 실제 native nil/*0 행을 관찰하고 데이터를 바꾸지 않는다.
 
 각 저장·읽기·보고 연결에도 Published 거절을 두며, OFF이면 추가 주입/관찰을 하지 않는다. ClearAccountCases 및 OnEndPlay가 RAM 계획을 제거한다. 실행 뒤 운영 플래그를 SetValue(...,"false")로 저장하고 Available=false와 재접속 후 OFF를 확인한다. 주입기의 native 계정 결과와 UI SDK_ONLY 결과는 구분해 기록하며 둘을 합쳐 실제 클라이언트 RPC 왕복 PASS로 보고하지 않는다.
+
+2026-10-21 native 실행 결과:4개 고정 가상 계정의 강퇴 없음·재접속 데이터/영수증·보고 이벤트를 확인했다. add_virtual_player는 개별 client 문맥을 제공하지 않았으므로 같은 계정의 요청 시작→화면2초는 미검증이다. 다른 실제 클라이언트에 안내 RPC를 전달한37/50/30ms 측정을 전체 요청 PASS로 합성하지 않는다. 정확한 결과와 다음 검증 조건은 Live_Release_Hardening.md의 기준3 추가 Maker 결과를 따른다. 같은 프로필로 재접속할 때는 add_virtual_player -user_id "41021002" -nickname "MakerFaultNew2" -profile_code "MFN22"처럼 문자열 인자를 따옴표로 감싸고, Play 전환 완료를 context 목록으로 확인한 다음 실행한다.

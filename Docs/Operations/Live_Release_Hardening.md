@@ -26,6 +26,29 @@
 새 라이브 계약은 `Resources.displaySettings.schemaVersion=1`과 `mapLandmarks` 보존, 누락 기본값 BOSS=true/TREASURE=false/ALTAR=false, 설정 setter의 nil 인자 시 기존 값 유지, 6인자 표시 설정 RPC, 장착 무기만 표시, 휴식 노드 간격 보존이다. 자동 병합으로 끝내지 않고 저장 왕복과 호출 사슬을 검증한다.
 
 
+### 기준3 추가 Maker 장애 주입 결과 — 2026-10-21 09:35~10:28 KST
+
+제품 검증 SHA는 `be2e932d6ddf5c39f10edbe656de87b5fe32d2cb`다. 2시간 한도(11:35:38 KST) 안에서 실행했다. 09:56:27 Refresh 뒤 09:56:29 build Error0/Warning4를40초 이상 기다려 확인했다. 아래 서버 PASS와 전체 사용자 화면 검증은 구분한다. **2초 전체 경로가 미검증이므로 기준3 전체 PASS·배포 준비 완료로 선언하지 않는다.**
+
+| 사례 / Maker 프로필 | 강퇴 없이 서버 복구 | 재접속 후 데이터·영수증 | 보고 이벤트 | 요청 시작→화면 ≤2초 | 종합 |
+|---|---|---|---|---|---|
+| 리그 상자1000001 / MFL21 | PASS: 실제 성공 ACK1회 유실, 확인 읽기3회1000006, ready 유지 | PASS: JOURNAL_CONFIRMED·grantReplayed=false, gold20000→23000, 동일 요청 후23000, 지급 영수증/선택1 보존 | PASS: WRITE_UNCERTAIN·1000001·ATOMIC_COMMIT_UNCERTAIN, Collector 전달 로그 | 미검증 | 미검증 |
+| 튜토리얼1000001 / MFT21 | PASS: 동일 ACK 유실, ready 유지 | PASS: SELECT_SQUAD 복원, 재요청ALREADY_SAVED, TUTORIAL_PROGRESS opsjournal1건 보존 | PASS: WRITE_UNCERTAIN·1000001·ATOMIC_COMMIT_UNCERTAIN, Collector 전달 로그 | 미검증 | 미검증 |
+| 초기화 우편함 / MFR21 | PASS: inbox1회1000001, 약20.7초 뒤 자동ready, 재접속 요구 없음 | PASS:13영역 의미상 완전 동일 | PASS:LOAD_FAILED→RETRY_RECOVERED, raw1000001·원인 위치 보존 | 미검증 | 미검증 |
+| 신규 계정 오판 / MFN22 | PASS: 실제 canonical/legacy 각각13개의 nil/*0로 최초 생성, 초기 대원3·편성1 | PASS:13영역 의미상 완전 동일, 재생성 없음 | PASS:Maker 전용 FAULT_INJECTION_NATIVE_ABSENCE 관찰 이벤트 | 미검증 | 미검증 |
+
+네이티브 장애는 정상 계정 업무 직렬화·인증 검사 아래 서버 요청 본문으로 실행했다. 가상 플레이어의 native UserId를 사용했으며 클라이언트 senderUserId를 위조하거나 인증을 완화하지 않았다. NEW는 과거 오판 입력인 native 부재 행을 관찰하는 시험이며, 존재하는 계정을 빈 데이터로 바꾸는 주입이 아니다. 4계정×13영역=52영역 중49영역은 재접속 전후 동일하고, 나머지3영역은 리그 보상/선택/영수증과 튜토리얼 단계·dataVersion의 예상 변경뿐이다.
+
+**UI 한계:** maker_get_context_keys는 server_main/client 두 문맥뿐이며, 추가한 가상 계정에는 개별 client가 없다. QlJpXE의 PRODUCT_HOME Navigate 완료 후 실제 복구 안내 RPC를 별도로 전달해 비차단 안내를 확인했다(서버 발신→클라이언트 관찰:우편함37ms·리그50ms·튜토리얼30ms). 이는 원 장애 계정의 요청 시작→실제 화면까지의 측정이 아니다. 리그/튜토리얼 서버 요청 본문 반환은 각각5.516초/4.737초였다. 이 값과 안내 RPC 지연을 합성하거나2초 PASS로 바꾸지 않는다. 동일 테스트 계정을 소유한 실제 클라이언트에서 원 요청·입력 차단·안내 타임스탬프를 연결하는 검증이 남는다.
+
+**추가 변경:** be2e932d는 기존 fixture·저장 어댑터에 Maker 전용 ACK/읽기 주입과 관찰 연결을 추가한 시험 지원 커밋이다. 신규 스키마·경제 규칙·보상 변경은 없다. 호스트 검증20개는19개(52.590초)+native 호출 경계1개(2.112초)의 별도 실행 PASS이며 한 번의20개 실행으로 세지 않는다. 실제 Published 실행은 하지 않았으며 fixture Available(:14), ResiliencePolicyLogic IsEnabled(:52~53), LiveOpsJournalStorageLogic AdjustMakerWriteAck(:166) 및 각 호출부의 환경 조건으로 차단을 확인했다.
+
+**종료:** 10:18:47 운영 flag 저장OFF·revision4 확인, Stop/Play 재접속 뒤 Available=false/armed=false, 10:26:46 OFF 상태 ArmAccountCase/ConfigureFailureInjection 거절, 10:28:25 네 계정 loaded/ready=true·UnsafeSession=false 확인 후 Stop했다. 생성 메타64개는 이번 작업 시작본과 경로·바이트 해시 모두 동일하며 사용자 커밋 대상으로 남긴다. 운영 DB 접근·게시·push0.
+
+**다음 업데이트/별도 관찰:** 최초 준비 세션의09:46:17 Maker Stop에서 USER_LEAVE native 저장 ACK 성공 뒤 RunSerializedSave의파괴된 _T 참조 예외2건이 있었다. 이번 네 계정 재접속에서 손실은 관측되지 않았고, 최종 세션에서는 재발하지 않았다. 강제 종료와 일반 퇴장의 정확한 후처리 경계는 별도 점검 대상으로 남기며 데이터 보존 PASS의 증거로 이 예외를 숨기지 않는다. 표시용 DTO를 CopyJsonSafe 없이 JSONEncode한 probe1건은 LEA-3001로 실패했고, 안전 복사 후 재실행했다. 제품 결함 수정으로 세지 않는다.
+
+근거는 프로젝트 밖 `reviews/maker-four-incidents-20261021/`의 four-cases-native.json, reconnect-and-ui-rpc.json, reconnect-domain-diff.json, 20261021_101622·102151/server_main.json, host-fixture-verification.json, generated-metadata-64.json이다. 반복 원문 로그와 생성 메타 목록을 Git에 추가하지 않는다.
+
 ### 4단계 실제 검증 기록 — 2026-10-21, 후보83f2e2fe
 
 현재 검증 제품 SHA는 `83f2e2fe37a714ef6436680f97653153984effc5`다. 아래 결과는 과거 NOT_RUN 기록을 갱신하며, 전체 배포 준비 완료 선언이 아니다. 마감은 사용자 승인으로03:43:24 KST까지 연장됐다.
