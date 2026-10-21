@@ -207,6 +207,25 @@ script PersistenceRecoveryLogic extends Logic
 		-- Terminal settlement drafts are dependencies of the small manual/auto headers.
 		local draftKey = value.settlementDraftStorageKey
 		if draftKey ~= nil and draftKey ~= "" then
+			-- Pre-ephemeral legacy records keep their original draft keys; they are copied when present, never validated.
+			if (value.storageModel == nil or value.storageModel == "") and type(draftKey) == "string" and #draftKey <= 100
+				and ((value.jobType == "AUTO_EXPLORATION" and string.sub(draftKey, 1, 22) == "auto-settlement-draft:")
+					or (value.jobType == nil and string.sub(draftKey, 1, 24) == "manual-settlement-draft:")) then
+				if not context.visited[draftKey] then
+					context.visited[draftKey] = true
+					local read = self:ReadSource(context, draftKey)
+					if not read.ok and read.code ~= "BACKUP_SOURCE_MISSING" then return read end
+					local parsed, draft = false, nil
+					if read.ok then parsed, draft = pcall(function() return _HttpService:JSONDecode(read.raw) end) end
+					if parsed and type(draft) == "table" then
+						local result = self:CollectReferences(context, draft, depth + 1)
+						if not result.ok then return result end
+					end
+				end
+				draftKey = nil
+			end
+		end
+		if draftKey ~= nil and draftKey ~= "" then
 			local manual = value.storageModel == "EPHEMERAL_RUN_V1" and type(value.runId) == "string"
 			local automatic = value.storageModel == "EPHEMERAL_RUN_V1" and value.jobType == "AUTO_EXPLORATION"
 			local id = manual and value.runId or (automatic and value.jobId or nil)
@@ -214,8 +233,12 @@ script PersistenceRecoveryLogic extends Logic
 				return { ok = false, code = "BACKUP_DRAFT_REFERENCE_INVALID" }
 			end
 			local prefix = (manual and "manual-settlement-draft:" or "auto-settlement-draft:") .. id
-			if string.sub(draftKey, 1, #prefix) ~= prefix
-				or (draftKey ~= prefix and not string.match(string.sub(draftKey, #prefix + 1), "^:r%d+$")) then
+			-- Legacy terminal conversion writes the frozen draft under a copy-scoped key; identity is checked from the draft below.
+			local legacyPrefix = manual and "manual-settlement-draft:legacy:" or "auto-settlement-draft:legacy:"
+			local converted = #draftKey <= 100 and string.sub(draftKey, 1, #legacyPrefix) == legacyPrefix
+				and string.match(string.sub(draftKey, #legacyPrefix + 1), manual and "^[%w%-]+$" or "^[%w%-]+:%d+$") ~= nil
+			if not converted and (string.sub(draftKey, 1, #prefix) ~= prefix
+				or (draftKey ~= prefix and not string.match(string.sub(draftKey, #prefix + 1), "^:r%d+$"))) then
 				return { ok = false, code = "BACKUP_DRAFT_REFERENCE_INVALID" }
 			end
 			local read = self:ReadSource(context, draftKey)
