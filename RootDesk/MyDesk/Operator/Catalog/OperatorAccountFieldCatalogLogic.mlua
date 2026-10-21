@@ -111,7 +111,7 @@ script OperatorAccountFieldCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table MailAssetRows()
-		-- Enumerates registered balances, every skill stone, and equipment templates without reading any account.
+		-- Enumerates grantable balances, every skill stone, and equipment templates without reading any account.
 		local rows = {}
 		if not _ResourceLedgerCatalogLogic:EnsureLoaded() or not _EquipmentCatalogLogic:EnsureLoaded()
 			or not _MonsterSkillCatalogLogic:EnsureLoaded() then return rows end
@@ -119,7 +119,11 @@ script OperatorAccountFieldCatalogLogic extends Logic
 			local entries = _ResourceLedgerCatalogLogic:GetEntriesByStore(store)
 			for _, id in ipairs(entries.order) do
 				local entry = entries.byId[id]
-				table.insert(rows, {id=id,kind=store,category=entry.category,maxQuantity=self:AssetPolicy(store,id).maxPerOperation})
+				-- The mail pickers offer current items only (2026-10-20): retired LEGACY rows and IDs that saves
+				-- migrate into another identity stay registered for old balances and reclaim, but are not offered.
+				if entry.category ~= "LEGACY" and _PaidRandomConsumablePolicyLogic:StorageId(id) == id then
+					table.insert(rows, {id=id,kind=store,category=entry.category,maxQuantity=self:AssetPolicy(store,id).maxPerOperation})
+				end
 			end
 		end
 		table.insert(rows, {id="energy",kind="ENERGY",category="CURRENCY",maxQuantity=self:GetPolicy().OPS_RECLAIM_CURRENCY_MAX})

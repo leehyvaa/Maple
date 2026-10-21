@@ -266,14 +266,19 @@ class LandmarkEdgeAreaTests(unittest.TestCase):
         h = create_harness()
         h.lua.execute("Vector2=function(x,y) return {x=x,y=y} end")
         h.load_class('ManualExplorationLandmarkPresenterLogic', {
-            'WindowRect', 'ClearArea', 'VisibleArea', 'MeasureArea', 'InClearArea', 'BorderHit', 'SpreadOnBorder'})
+            'LayerRect', 'ClearArea', 'VisibleArea', 'MeasureArea', 'InClearArea', 'BorderHit', 'SpreadOnBorder'})
         h.lua.execute(f"""
             V=function(x,y) return {{x=x,y=y}} end
             Vector2=V
+            Vector3=function(x,y,z) return {{x=x,y=y,z=z or 0}} end
             isvalid=function(e) return type(e)=='table' end
-            local function transform(x,y,w,h,anchor,pivot)
+            -- Unscaled screen-centre world space: each transform's pivot sits at world (wx, wy).
+            local function transform(x,y,w,h,anchor,pivot,wx,wy)
+                wx,wy=wx or x,wy or y
                 return {{AnchorsMin=anchor or V(0.5,0.5),AnchorsMax=anchor or V(0.5,0.5),Pivot=pivot or V(0.5,0.5),
-                    anchoredPosition=V(x,y),RectSize=V(w,h)}}
+                    anchoredPosition=V(x,y),RectSize=V(w,h),
+                    ToWorldPoint=function(_,p) return Vector3(wx+p.x,wy+p.y,p.z) end,
+                    ToLocalPoint=function(_,p) return Vector3(p.x-wx,p.y-wy,p.z) end}}
             end
             -- Authored 1920x1080 map screen: CommandPanel/HeaderStatus are window-sized layers at the centre.
             local layer={{UITransformComponent=transform(0,0,1920,1080)}}
@@ -291,14 +296,14 @@ class LandmarkEdgeAreaTests(unittest.TestCase):
                 [W..'CommandPanel/EscapeButton']=control('EscapeButton',-752,-172,328,144),
                 ['/ui/PartyStatusHudUI/ScreenRoot']={{UITransformComponent=transform(0,0,1920,1080)}},
                 ['/ui/PartyStatusHudUI/ScreenRoot/PlayerPartyRoot']={{EnabledInHierarchy=true,
-                    UITransformComponent=transform(44,-128,344,488,V(0,1),V(0,1))}},
+                    UITransformComponent=transform(44,-128,344,488,V(0,1),V(0,1),-916,412)}},
             }}
             local chip=control('SupplyChip',-228,-232,640,56,'');chip.TextGUIRendererComponent=nil
             byPath[W..'HeaderStatus/SupplyChip']=chip
             _EntityService={{GetEntityByPath=function(_,path) return byPath[path] end}}
             lm=_ManualExplorationLandmarkPresenterLogic
-            lm.EdgeLayer={{UITransformComponent={{RectSize=V(1384,744)}},
-                Parent={{Parent={{UITransformComponent={{anchoredPosition=V(-228,128)}}}}}}}}
+            -- The edge layer fills the map panel, whose centre sits at (-228, 128) on the 1920x1080 screen.
+            lm.EdgeLayer={{UITransformComponent=transform(0,0,1384,744,nil,nil,-228,128)}}
             lm.Toggles=nil
             function hit(x,y) local h=lm:BorderHit(lm:ClearArea(),x,y) return h end
         """)

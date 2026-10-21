@@ -74,6 +74,9 @@ class ManualMapLayoutRegression(unittest.TestCase):
             _EntityService={GetEntityByPath=function(_,p)return paths[p]end}
             _UIPresentationRuleCatalogLogic={GetNumber=function(_,key)
                 assert(key=='MAP_LANDMARK_TOGGLE_AUTO_DROP');return 120 end}
+            -- Port of ClientDisplaySettingsLogic: the account's saved toggle choice outlives every rebind.
+            local saved={BOSS=false,TREASURE=false,ALTAR=false}
+            _ClientDisplaySettingsLogic={GetMapLandmarks=function() return saved end}
             local view=_ManualExplorationLandmarkPresenterLogic
             for i=1,8 do
                 assert(view:Bind());view.Shown.BOSS=true;view:PlaceToggles()

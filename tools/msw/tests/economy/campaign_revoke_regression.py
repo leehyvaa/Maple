@@ -97,12 +97,14 @@ class CampaignRevokeRegression(unittest.TestCase):
                 ["script.PlayerSaveCoordinatorComponent"] = coordinator,
                 ["script.CharacterDataComponent"] = {ReconcileRunLocks = function() return {changed=false} end},
                 ["script.PlayerRunStateComponent"] = {GetData = function() return {} end},
-                ["script.GameRequestBridgeComponent"] = {
+                ["script.GameRequestBridgeComponent"] = {_T = {},
                     NotifyGeneralMailChanged = function() notifications = notifications + 1 end} }
             mail.Entity, resources.Entity, manager.Entity, coordinator.Entity = owner, owner, owner, owner
             _UserService = {UserEntities = {Values = {owner}}}
             manager.LoadComplete, manager.LoadSucceeded, manager.RequestReady = true, true, true
             manager.LoadAttempt = 1
+            -- Runtime-only scratch exists on every live component; write recovery reads it before any login.
+            manager._T = manager._T or {}
             coordinator:Initialize()
             mail:Hydrate(mail:BuildDefaultPayload())
             resources:Hydrate('{"schemaVersion":1,"dataVersion":1,"gold":0,"appliedOps":{"schemaVersion":1}}')

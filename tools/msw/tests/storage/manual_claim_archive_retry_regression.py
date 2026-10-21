@@ -82,6 +82,8 @@ _PlayerRunStateClientProjectionSupportLogic.BuildClientGraphProjectionWithCache=
  _PlayerRunStateClientProjectionSupportLogic.BuildClientGraphProjection
 _ManualExplorationProjectionPolicyLogic.ProjectClientCombatDefeat=function() return {schemaVersion=1} end
 _ExplorationRunQueryLogic.BuildAvailableMoves=function() return {} end
+_ExplorationRunQueryLogic.GetBossNodeId=function() return "" end
+_ExplorationRunQueryLogic.GetNodeForRun=function(_,r,id) return r.frozenNodeLayout and r.frozenNodeLayout[id] or nil end
 _PlayerRunStateClientProjectionSupportLogic.ProjectClientNodeStates=function() return {schemaVersion=1} end
 _PlayerRunStateClientProjectionSupportLogic.ProjectClientEnvironment=function() return {schemaVersion=1} end
 for _,comp in ipairs({resources,inventory,characters}) do

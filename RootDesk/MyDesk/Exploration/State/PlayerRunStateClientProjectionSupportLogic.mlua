@@ -533,13 +533,16 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 		end
 		local environment = manual.environment or {}
 		local bossNodeId = _ExplorationRunQueryLogic:GetBossNodeId(manual)
+		local bossNode = bossNodeId ~= "" and _ExplorationRunQueryLogic:GetNodeForRun(manual, bossNodeId) or nil
+		-- Erosion replaces the original boss seat and blocks every exit, even if the gate was opened earlier.
+		local bossNodeAvailable = bossNode ~= nil and bossNode.eroded ~= true
 		local bossHealth = environment.bossHealth
 		-- The server run records the kill as bossDefeated (bossHealth exists only on the client projection).
-		if bossNodeId ~= "" and environment.invasionActive ~= true and environment.bossDefeated ~= true
+		if bossNodeAvailable and environment.invasionActive ~= true and environment.bossDefeated ~= true
 			and not (type(bossHealth) == "table" and bossHealth.defeated == true) then
 			add(bossNodeId, "BOSS", "")
 		end
-		if bossNodeId ~= "" and environment.centralGateOpen == true then
+		if bossNodeAvailable and environment.centralGateOpen == true then
 			add(bossNodeId, "PORT", environment.centralGateUsed == true and "CLOSED" or "OPEN")
 		end
 		local hidden = environment.hiddenBoss

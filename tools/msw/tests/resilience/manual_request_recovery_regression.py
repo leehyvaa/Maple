@@ -150,7 +150,8 @@ class ManualRequestRecoveryTests(unittest.TestCase):
             _UIScreenStateLogic.Navigate=function()navigationCalls=navigationCalls+1 end
             _IllustratedLoadingLogic.Complete=function()end
             presenter:Install('default',c)
-            decoded={activeRun={state='RUNNING',version=7,run={runId='run-1',version=7,manual={}}}}
+            -- A stored ActiveRun state with a rendered map; invalid states now pause into explicit recovery.
+            decoded={activeRun={state='ACTIVE_WAITING_INPUT',version=7,run={runId='run-1',version=7,manual={graph={}}}}}
         ''')
 
     def test_actual_release_fault_cannot_skip_two_second_controls_or_hard_cleanup_off(self):

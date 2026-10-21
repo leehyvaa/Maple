@@ -117,9 +117,13 @@ Git의 실제 add/add 충돌은 `domain_load_isolation_regression.py`·`league_b
 
 six 게이트는 위 병합 SHA에서 14:00:54.762~14:08:58.588 UTC에 실제 실행했다. sourceSha256은 시작/종료 모두 `eb606de40d4435523a4158b93515e7b42c211217f9da5b58a8ef2e164f2619e8`로 같았다. C1 호스트 보존·C2 단회 경제 처리·C3 관측 장애4종·C4 실패 범위 제한은 호스트 PASS다. C1의 Maker rollback과 C5/C6이 없으므로 전체 상태는 `PENDING_RUNTIME_OR_UNEXECUTED`이며 배포 준비 완료가 아니다. 근거는 외부 `reviews/phase3-live246-six-final.json`, `wip-tests3-merge-final-evidence.json`, `merge50c1-canonical-report-evidence.json`, `merge50-mail-two-run2-evidence.json`, `wip-merge-preservation-final.json`이다.
 
-**다음 업데이트/미확인:** 우편 UI fixture 의존성 정합과 새 대상 선택 우편의 미연결 부분을 남긴다. WIP 원문 `manual_state_recovery_regression.py:328`의 EOF 빈 줄 때문에 전체 `git diff --check`에는 경고1건이 남았고 원본 보존·코드 동결에 따라 고치지 않았다. 앞선 실행 준비의 catalog 미등록/빈 state파일 누락은 테스트0개에서 중단된 도구 오류로 별도 보존했으며 PASS 수에 포함하지 않았다.
+**다음 업데이트/미확인:** 우편 UI fixture 의존성 정합과 새 대상 선택 우편의 미연결 부분을 남긴다. (2026-10-21 후속: 수기·대상 선택 우편, 신규 지급 종료, 수동 지도 배치·상태 복구를 연결했다. 아래 「WIP 보존 기능 완성」 참고.) WIP 원문 `manual_state_recovery_regression.py:328`의 EOF 빈 줄 때문에 전체 `git diff --check`에는 경고1건이 남았고 원본 보존·코드 동결에 따라 고치지 않았다. 앞선 실행 준비의 catalog 미등록/빈 state파일 누락은 테스트0개에서 중단된 도구 오류로 별도 보존했으며 PASS 수에 포함하지 않았다.
 
 현재 RootDesk는 mlua915개, 짝 codeblock853개로 부족62쌍이 후보1999와 동일하다. `.codeblock`을 손으로 생성하지 않았으며 Maker Refresh 후 등록·빌드는 아직 확인하지 않았다. 메인 파일·체크아웃·운영 DB·게시·push를 변경하지 않았다. 통합 결과 기록 뒤 최종 SHA로의 **사용자 체크아웃 완료를 기다리며**,4단계3시간 창은 아직 시작하지 않는다.
+
+### WIP 보존 기능 완성 — 2026-10-21
+
+3단계에서 원문만 보존한 두 묶음을 연결했다. 우편: 서버 `GlobalMailCampaignLogic.RegisterWithOptions`(대상·수기 사본 검증)·`ResolveAudience`·`EndNewAccounts`, 저장 검증의 새 선택 필드 타입 검사, 운영 명령 `MAIL_GLOBAL` 4인자·`MAIL_END_NEW`, 운영 화면 작성기·첨부 선택·`EndNewButton`과 locale. 수동 탐험: `RefreshMapLayout`(지형·탈출 카드·랜드마크 재배치), 배율 부모를 따르는 `LayerRect`·`BorderHit`, 상태 거절 시 `PauseStateRecovery`→재조회/본부 복귀 선택, 종료 파티 정산 복구, 침식된 보스 자리 표시 차단. 저장 형식은 캠페인 행의 선택 필드 두 개만 추가했고 기존 행은 그대로 읽는다(구형 행 호환 시험 포함). 혼합 배포·롤백 중 구버전은 대상 제한·종료를 무시하므로 해당 기능은 전 인스턴스 배포 뒤에만 쓴다. 호스트 시험 결과와 Maker 확인 범위는 해당 커밋 보고를 따른다.
 
 ### 4단계 시작·빌드 차단 — 2026-10-20
 

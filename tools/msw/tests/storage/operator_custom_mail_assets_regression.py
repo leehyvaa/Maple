@@ -16,6 +16,7 @@ class CustomMailAssetTests(unittest.TestCase):
         cls.h.load_class("OperatorAssetMutationLogic")
         cls.h.load_class("GameRequestBridgeOperatorLogic", {'EncodeAdminArray','EncodePayload','EncodeOwnRole','EncodeCandidates','EncodeCandidate'})
         cls.h.load_class("GameRequestBridgeSupportLogic", {'JsonString','JsonNumber','JsonBoolean','JsonStringArray'})
+        cls.h.load_class("PaidRandomConsumablePolicyLogic")
         cls.h.lua.execute('''
 catalog=_OperatorAccountFieldCatalogLogic
 catalog.PolicyRules={OPS_ASSET_SELECTION_MAX=20,OPS_RECLAIM_CURRENCY_MAX=1000000000000,
@@ -81,6 +82,32 @@ assert(#payload.admin.mailAssets==2 and payload.admin.mailAssets[1].id=='energy'
 assert(payload.admin.mailAssets[2].maxQuantity==20)
 assert(string.find(raw,'"candidates":[]',1,true))
 assert(_GameRequestBridgeOperatorLogic:EncodeAdminArray('mailAssets',{})=='[]')
+''')
+
+    def test_mail_picker_offers_current_items_only(self):
+        # Retired LEGACY rows and save-migrated IDs stay mailable/reclaimable but are not offered (2026-10-20).
+        self.h.lua.execute('''
+local ledger,equipment,skills=_ResourceLedgerCatalogLogic,_EquipmentCatalogLogic,_MonsterSkillCatalogLogic
+local stores={
+ GOLD={order={'gold'},byId={gold={category='CURRENCY'}}},
+ WALLET={order={'scout_ticket','scout_ticket_free','scout_instant_ticket','scout_instant_ticket_free',
+  'promotion_speed_ticket','major_remedy','appearance_token'},
+  byId={scout_ticket={category='TICKET'},scout_ticket_free={category='TICKET'},scout_instant_ticket={category='TICKET'},
+  scout_instant_ticket_free={category='TICKET'},promotion_speed_ticket={category='TICKET'},
+  major_remedy={category='LEGACY'},appearance_token={category='COSMETIC'}}},
+ STACKABLE={order={'engraving_scroll_chaos','engraving_scroll_high_str'},
+  byId={engraving_scroll_chaos={category='ENGRAVING'},engraving_scroll_high_str={category='LEGACY'}}}}
+_ResourceLedgerCatalogLogic={EnsureLoaded=function() return true end,DynamicStackablePrefix='skill_stone.',
+ GetEntriesByStore=function(_,store) return stores[store] end}
+_EquipmentCatalogLogic={EnsureLoaded=function() return true end,TemplateOrder={}}
+_MonsterSkillCatalogLogic={EnsureLoaded=function() return true end,GetIds=function() return {} end}
+local ids={}
+for _,row in ipairs(catalog:MailAssetRows()) do ids[#ids+1]=row.id end
+_ResourceLedgerCatalogLogic,_EquipmentCatalogLogic,_MonsterSkillCatalogLogic=ledger,equipment,skills
+assert(table.concat(ids,',')=='gold,scout_ticket,scout_ticket_free,promotion_speed_ticket,appearance_token,'
+ ..'engraving_scroll_chaos,energy,league_ticket',table.concat(ids,','))
+-- Hiding is presentation only: a legacy balance is still a valid mail identity for old flows.
+assert(attachment('WALLET','major_remedy','1').ok)
 ''')
 
     def test_dynamic_stones_reject_unknown_skills(self):

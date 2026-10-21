@@ -105,6 +105,86 @@ class GlobalMailAudienceRegression(unittest.TestCase):
             assert(campaign:LoadCampaignState().code == 'MAIL_CAMPAIGN_SCHEMA_INVALID')
         """)
 
+    def advance(self, ms):
+        self.lua.execute(f"""
+            now = now + {ms}
+            DateTime.UtcNow.Elapsed = now + _UtcSchedulePolicyLogic.UnixEpochOffsetMs
+        """)
+
+    def test_ending_new_accounts_keeps_older_accounts_and_delivered_mail(self):
+        self.lua.execute("""
+            assert(campaign:Register('TEST', 'everyone').ok)
+            coreData = {createdAtUtcMs = now - 1}
+            assert(reconcile().complete and delivered('everyone'))
+        """)
+        self.advance(60000)
+        self.lua.execute("""
+            local before = globalRaw
+            local activeBefore = campaign:CountActiveCampaigns(campaign:LoadCampaignState().data.campaigns)
+            local ended = campaign:EndNewAccounts('everyone')
+            assert(ended.ok and ended.code == 'OK', tostring(ended.code))
+            local item = row('everyone')
+            assert(item.newAccountsEndedAtUtcMs == now and item.audience == nil and not item.revoked)
+            -- The end is one additive field: every released field keeps its value.
+            local old = nil
+            for _, campaignRow in ipairs(_HttpService:JSONDecode(before).campaigns) do
+                if campaignRow.campaignId == 'everyone' then old = campaignRow end
+            end
+            for key, value in pairs(old) do
+                if type(value) ~= 'table' then assert(item[key] == value, key) end
+            end
+            -- Already delivered mail stays, unclaimed and not revoked.
+            assert(reconcile().complete and delivered('everyone'))
+            local kept = mail:GetData().mails['mail:campaign:everyone']
+            assert(not kept.revoked and not kept.claimed)
+            -- An account created before the end that has not logged in yet still receives it.
+            freshMailbox() coreData = {createdAtUtcMs = now - 1}
+            assert(reconcile().complete and delivered('everyone'))
+            -- Accounts saved before createdAtUtcMs existed are older accounts.
+            freshMailbox() coreData = {initialized = true}
+            assert(reconcile().complete and delivered('everyone'))
+            freshMailbox() coreData = {createdAtUtcMs = now}
+            local result = reconcile()
+            assert(result.complete and not delivered('everyone'), 'an account created after the end received the campaign')
+            assert(mail:GetData().delivered['campaign:everyone'] == nil, 'a skipped account must not burn the receipt')
+            -- Unknown account age retries instead of guessing.
+            freshMailbox() coreData = nil
+            assert(not reconcile().complete and not delivered('everyone'))
+            local writes = casCalls
+            assert(campaign:EndNewAccounts('everyone').code == 'ALREADY_ENDED' and casCalls == writes)
+            assert(campaign:EndNewAccounts('missing').code == 'MAIL_CAMPAIGN_NOT_FOUND')
+            assert(campaign:CountActiveCampaigns(campaign:LoadCampaignState().data.campaigns) == activeBefore,
+                'an ended campaign still delivers to older accounts and keeps its slot')
+        """)
+
+    def test_ending_a_new_only_campaign_closes_its_signup_window(self):
+        self.lua.execute("""
+            assert(campaign:RegisterWithOptions('TEST', 'welcome', 'NEW', nil).ok)
+            registeredAt = now
+        """)
+        self.advance(60000)
+        self.lua.execute("""
+            assert(campaign:EndNewAccounts('welcome').ok)
+            coreData = {createdAtUtcMs = registeredAt + 1}
+            assert(reconcile().complete and delivered('welcome'), 'a signup inside the window lost its gift')
+            freshMailbox() coreData = {createdAtUtcMs = now + 1}
+            assert(reconcile().complete and not delivered('welcome'))
+            freshMailbox() coreData = {createdAtUtcMs = registeredAt - 1}
+            assert(reconcile().complete and not delivered('welcome'), 'an existing account received a new-only campaign')
+        """)
+
+    def test_revoked_campaign_cannot_be_ended_and_bad_end_fails_closed(self):
+        self.lua.execute("""
+            assert(campaign:Register('TEST', 'gone').ok)
+            assert(campaign:Revoke('gone').ok)
+            local writes = casCalls
+            assert(campaign:EndNewAccounts('gone').code == 'MAIL_CAMPAIGN_REVOKED' and casCalls == writes)
+            local state = _HttpService:JSONDecode(globalRaw)
+            state.campaigns[1].newAccountsEndedAtUtcMs = 'soon'
+            globalRaw = _HttpService:JSONEncode(state)
+            assert(campaign:LoadCampaignState().code == 'MAIL_CAMPAIGN_SCHEMA_INVALID')
+        """)
+
     def test_operator_written_tickets_are_frozen_paid_once_and_survive_reload(self):
         self.lua.execute("""
             local content = custom('  Appearance gift  ', 'Line one\\nLine <two>',

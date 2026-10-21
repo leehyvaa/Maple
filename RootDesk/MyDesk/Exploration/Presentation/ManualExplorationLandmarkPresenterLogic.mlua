@@ -67,7 +67,8 @@ script ManualExplorationLandmarkPresenterLogic extends Logic
 		end
 		self.Template.Enable = false
 		self.IndicatorTemplate.Enable = false
-		self.TogglesHome = self.Toggles.UITransformComponent.anchoredPosition
+		local home = self.Toggles.UITransformComponent.anchoredPosition
+		self.TogglesHome = Vector2(home.x, home.y)
 		self.Markers = self.Markers or {}
 		self.Indicators = self.Indicators or {}
 		-- Toggles are the account's saved choice (2026-10-20: boss on, chest/altar off until changed);
@@ -134,8 +135,10 @@ script ManualExplorationLandmarkPresenterLogic extends Logic
 		local takeover = _EntityService:GetEntityByPath(
 			"/ui/ManualExplorationUI/ScreenRoot/Window/CommandPanel/TakeoverButton")
 		local crowded = (isvalid(autoProgress) and autoProgress.Enable) or (isvalid(takeover) and takeover.Enable)
-		local target = crowded and Vector2(self.TogglesHome.x, self.TogglesHome.y - self:ToggleAutoDrop()) or self.TogglesHome
 		local transform = self.Toggles.UITransformComponent
+		-- Common responsive layout owns x/width; this presenter owns only the temporary vertical drop.
+		self.TogglesHome = Vector2(transform.anchoredPosition.x, self.TogglesHome.y)
+		local target = crowded and Vector2(self.TogglesHome.x, self.TogglesHome.y - self:ToggleAutoDrop()) or self.TogglesHome
 		if transform.anchoredPosition.x ~= target.x or transform.anchoredPosition.y ~= target.y then
 			transform.anchoredPosition = target
 		end
@@ -206,19 +209,20 @@ script ManualExplorationLandmarkPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table WindowRect(Entity entity)
-		-- Rect of a fixed-anchor control on a window-sized layer centred in the map window (CommandPanel,
-		-- HeaderStatus), in window units; nil for a missing or stretched one.
-		if not isvalid(entity) or entity.Parent == nil then return nil end
+	method table LayerRect(Entity entity)
+		-- Measure controls from either UI group in the indicator layer's coordinates, including parent and button scales.
+		if not isvalid(entity) or not isvalid(self.EdgeLayer) then return nil end
 		local t = entity.UITransformComponent
-		local parent = entity.Parent.UITransformComponent
-		if t == nil or parent == nil or t.AnchorsMin.x ~= t.AnchorsMax.x or t.AnchorsMin.y ~= t.AnchorsMax.y then return nil end
-		local size = t.RectSize
-		local left = parent.anchoredPosition.x + (0.5 - parent.Pivot.x) * parent.RectSize.x
-			+ (t.AnchorsMin.x - 0.5) * parent.RectSize.x + t.anchoredPosition.x - t.Pivot.x * size.x
-		local bottom = parent.anchoredPosition.y + (0.5 - parent.Pivot.y) * parent.RectSize.y
-			+ (t.AnchorsMin.y - 0.5) * parent.RectSize.y + t.anchoredPosition.y - t.Pivot.y * size.y
-		return { left = left, right = left + size.x, bottom = bottom, top = bottom + size.y }
+		local layer = self.EdgeLayer.UITransformComponent
+		if not isvalid(t) or not isvalid(layer) then return nil end
+		local rect = { left = math.huge, right = -math.huge, bottom = math.huge, top = -math.huge }
+		for _, corner in ipairs({ Vector2(0, 0), Vector2(0, 1), Vector2(1, 1), Vector2(1, 0) }) do
+			local point = layer:ToLocalPoint(t:ToWorldPoint(Vector3(
+				(corner.x - t.Pivot.x) * t.RectSize.x, (corner.y - t.Pivot.y) * t.RectSize.y, 0)))
+			rect.left = math.min(rect.left, point.x); rect.right = math.max(rect.right, point.x)
+			rect.bottom = math.min(rect.bottom, point.y); rect.top = math.max(rect.top, point.y)
+		end
+		return rect
 	end
 
 	@ExecSpace("ClientOnly")
@@ -253,29 +257,18 @@ script ManualExplorationLandmarkPresenterLogic extends Logic
 		end
 		area.notchRight = area.left
 		area.notchTop = area.bottom
-		local mapPanel = self.EdgeLayer.Parent ~= nil and self.EdgeLayer.Parent.Parent or nil
-		if not isvalid(mapPanel) then return area end
-		local panelAt = mapPanel.UITransformComponent.anchoredPosition
 		-- Read straight from the HUD's entities so the presenter does not depend on the HUD's UI logic.
-		if not isvalid(self.PartyHudRoot) then
-			self.PartyHudRoot = _EntityService:GetEntityByPath("/ui/PartyStatusHudUI/ScreenRoot")
-		end
 		if not isvalid(self.PartyRail) then
 			self.PartyRail = _EntityService:GetEntityByPath("/ui/PartyStatusHudUI/ScreenRoot/PlayerPartyRoot")
 		end
 		local rail = self.PartyRail
-		local hudRoot = self.PartyHudRoot
-		if isvalid(rail) and rail.EnabledInHierarchy and isvalid(hudRoot) then
+		if isvalid(rail) and rail.EnabledInHierarchy then
 			local t = rail.UITransformComponent
 			if t.AnchorsMin.x == 0 and t.AnchorsMax.x == 0 and t.AnchorsMin.y == 1 and t.AnchorsMax.y == 1 then
-				-- Screen-centre units: the rail's right edge, then shifted into the map panel's centre.
-				local screen = hudRoot.UITransformComponent.RectSize
-				local railRight = -screen.x / 2 + t.anchoredPosition.x + (1 - t.Pivot.x) * t.RectSize.x
-				local railTop = screen.y / 2 + t.anchoredPosition.y + (1 - t.Pivot.y) * t.RectSize.y
-				local railBottom = railTop - t.RectSize.y
+				local rect = self:LayerRect(rail)
 				-- Only a rail that reaches into the clear band narrows it.
-				if railBottom - panelAt.y < area.top and railTop - panelAt.y > area.bottom then
-					area.left = math.max(area.left, railRight - panelAt.x + obstacleInset)
+				if rect ~= nil and rect.bottom < area.top and rect.top > area.bottom then
+					area.left = math.max(area.left, rect.right + obstacleInset)
 				end
 			end
 		end
@@ -283,9 +276,9 @@ script ManualExplorationLandmarkPresenterLogic extends Logic
 		if not isvalid(self.EscapeCard) then
 			self.EscapeCard = _EntityService:GetEntityByPath(controls .. "CommandPanel/EscapeButton")
 		end
-		local escape = isvalid(self.EscapeCard) and self.EscapeCard.EnabledInHierarchy and self:WindowRect(self.EscapeCard) or nil
-		if escape ~= nil and escape.bottom - panelAt.y < area.top and escape.top - panelAt.y > area.bottom then
-			area.left = math.max(area.left, escape.right - panelAt.x + obstacleInset)
+		local escape = isvalid(self.EscapeCard) and self.EscapeCard.EnabledInHierarchy and self:LayerRect(self.EscapeCard) or nil
+		if escape ~= nil and escape.bottom < area.top and escape.top > area.bottom then
+			area.left = math.max(area.left, escape.right + obstacleInset)
 		end
 		if self.BottomControls == nil then
 			self.BottomControls = {}
@@ -300,10 +293,10 @@ script ManualExplorationLandmarkPresenterLogic extends Logic
 			-- A cooldown caption only takes room while it shows a number.
 			local shown = isvalid(entity) and entity.EnabledInHierarchy
 				and (entity.ButtonComponent ~= nil or entity.Name == "SupplyChip" or (text ~= nil and text.Text ~= ""))
-			local rect = shown and self:WindowRect(entity) or nil
-			if rect ~= nil and rect.bottom - panelAt.y < area.top then
-				area.notchTop = math.max(area.notchTop, rect.top - panelAt.y + obstacleInset)
-				area.notchRight = math.max(area.notchRight, rect.right - panelAt.x + obstacleInset)
+			local rect = shown and self:LayerRect(entity) or nil
+			if rect ~= nil and rect.bottom < area.top then
+				area.notchTop = math.max(area.notchTop, rect.top + obstacleInset)
+				area.notchRight = math.max(area.notchRight, rect.right + obstacleInset)
 			end
 		end
 		-- The view centre must stay inside; a notch across the whole width is just a higher bottom edge.
@@ -324,21 +317,31 @@ script ManualExplorationLandmarkPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table BorderHit(table area, number dx, number dy)
-		-- The border spot toward (dx, dy) and the edge it lies on: horizontal (slides along x) or vertical (slides
-		-- along y), with that edge's span. The line from the view centre meets the outer border first; a spot that
-		-- falls on the buttons is lifted along the same line onto the edge above them (or the left edge), while one
-		-- beside them stays on the open bottom-right of the border.
+		-- Cast from a point inside the usable region, which need not contain the viewport centre on narrow screens.
 		local notched = area.notchTop > area.bottom
-		local sx = dx > 0 and area.right / dx or (dx < 0 and area.left / dx or math.huge)
-		local sy = dy > 0 and area.top / dy or (dy < 0 and area.bottom / dy or math.huge)
+		local ox = math.max(area.left, math.min(area.right, 0))
+		local oy = math.max(area.bottom, math.min(area.top, 0))
+		if notched and ox < area.notchRight and oy < area.notchTop then oy = area.notchTop end
+		dx, dy = dx - ox, dy - oy
+		if math.abs(dx) + math.abs(dy) < 0.001 then
+			return { x = area.right, y = oy, horizontal = false, low = area.bottom, high = area.top }
+		end
+		local sx = dx > 0 and (area.right - ox) / dx or (dx < 0 and (area.left - ox) / dx or math.huge)
+		local sy = dy > 0 and (area.top - oy) / dy or (dy < 0 and (area.bottom - oy) / dy or math.huge)
 		local scale = math.min(sx, sy)
-		local x, y = dx * scale, dy * scale
+		local x, y = ox + dx * scale, oy + dy * scale
 		if notched and x < area.notchRight and y < area.notchTop then
-			local lift = area.notchTop / dy
-			if dx < 0 and dx * lift < area.left then
-				return { x = area.left, y = dy * (area.left / dx), horizontal = false, low = area.notchTop, high = area.top }
+			if dy < 0 then
+				local lift = (area.notchTop - oy) / dy
+				local atX = ox + dx * lift
+				if lift >= 0 and atX >= area.left and atX <= area.notchRight then
+					return { x = atX, y = area.notchTop, horizontal = true, low = area.left, high = area.notchRight }
+				end
 			end
-			return { x = dx * lift, y = area.notchTop, horizontal = true, low = area.left, high = area.notchRight }
+			if dx < 0 then
+				local across = (area.notchRight - ox) / dx
+				return { x = area.notchRight, y = oy + dy * across, horizontal = false, low = area.bottom, high = area.notchTop }
+			end
 		end
 		if sy <= sx then
 			if dy > 0 or not notched then return { x = x, y = y, horizontal = true, low = area.left, high = area.right } end
@@ -375,17 +378,20 @@ script ManualExplorationLandmarkPresenterLogic extends Logic
 		if not isvalid(self.EdgeLayer) or not self.HasFocus then return end
 		local area = self:ClearArea()
 		local visible = self:VisibleArea()
+		local drawable = area.left < area.right and area.bottom < area.top
 		local live, placed = {}, {}
 		for _, row in ipairs(self.Rows or {}) do
-			if row.edge == true then
+			if drawable and row.edge == true then
 				-- Graph offsets are scaled by the map zoom on screen; the border layer itself never scales.
 				local dx = (row.position.x - self.Focus.x) * self.Zoom
 				local dy = (row.position.y - self.Focus.y) * self.Zoom
+				local length = math.sqrt(dx * dx + dy * dy)
 				-- The marker's icon sits off the node centre (patch_manual_map_landmarks_ui.cjs VISUALS); judge that spot.
 				local marker = self.Markers ~= nil and self.Markers[row.key] or nil
 				local icon = isvalid(marker) and marker:GetChildByName(row.visual) or nil
 				local offset = isvalid(icon) and icon.UITransformComponent.anchoredPosition or Vector2(0, 0)
-				if not self:InClearArea(visible, dx + offset.x * self.Zoom, dy + offset.y * self.Zoom) then
+				-- A landmark at the camera has no direction; never normalize its zero vector into a NaN arrow.
+				if length > 0.001 and not self:InClearArea(visible, dx + offset.x * self.Zoom, dy + offset.y * self.Zoom) then
 					local indicator = self:Acquire(self.Indicators, self.IndicatorTemplate, "LandmarkEdge_", row.key)
 					if isvalid(indicator) then
 						live[row.key] = true
@@ -395,7 +401,6 @@ script ManualExplorationLandmarkPresenterLogic extends Logic
 						self:ShowVisual(indicator, row.visual)
 						local arrow = indicator:GetChildByName("Arrow")
 						if isvalid(arrow) then
-							local length = math.sqrt(dx * dx + dy * dy)
 							arrow.UITransformComponent.anchoredPosition = Vector2(dx / length * self.ArrowDistance,
 								dy / length * self.ArrowDistance)
 							arrow.UITransformComponent.UIRotation = Vector3(0, 0, math.deg(math.atan(dy, dx)))
@@ -434,6 +439,25 @@ script ManualExplorationLandmarkPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RefreshLayout()
+		-- Reconcile retained landmarks immediately after shell geometry changes, without requiring another map render.
+		if isvalid(self.Toggles) then self:PlaceToggles() end
+		self:UpdateEdges()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RestoreTogglePosition()
+		-- Leave the authored panel at its unshifted position before the next Bind captures its home.
+		if not isvalid(self.Toggles) or not isvalid(self.Toggles.UITransformComponent) then return end
+		local transform = self.Toggles.UITransformComponent
+		self.TogglesHome = Vector2(transform.anchoredPosition.x, self.TogglesHome.y)
+		if transform.anchoredPosition.x ~= self.TogglesHome.x or transform.anchoredPosition.y ~= self.TogglesHome.y then
+			transform.anchoredPosition = Vector2(self.TogglesHome.x, self.TogglesHome.y)
+			log("[VRF] DE-MANUAL LANDMARK_TOGGLES_RESTORED")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Release()
 		-- The map pool is being rebuilt; clones go with it and bindings resolve again on open.
 		for _, marker in pairs(self.Markers or {}) do
@@ -443,6 +467,7 @@ script ManualExplorationLandmarkPresenterLogic extends Logic
 			if isvalid(indicator) then indicator:Destroy() end
 		end
 		self:UnwireToggles()
+		self:RestoreTogglePosition()
 		self.Markers = {}
 		self.Indicators = {}
 		self.Rows = nil
@@ -461,6 +486,7 @@ script ManualExplorationLandmarkPresenterLogic extends Logic
 	method void OnEndPlay()
 		-- Pooled clones belong to the UI tree; only handlers and bindings are dropped here.
 		self:UnwireToggles()
+		self:RestoreTogglePosition()
 		self.Layer = nil
 		self.Template = nil
 		self.EdgeLayer = nil

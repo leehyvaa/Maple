@@ -93,6 +93,8 @@ script OperationsAdminUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ConfigureForm()
 		local tab = self.CurrentTab
+		-- Keep a hand-written global mail before the shared fields below are cleared.
+		_GlobalMailComposeUILogic:Detach()
 		local labels = {}
 		if tab == "EVENT" then labels = {"event_id", "preview", "start", "end", "close", "enabled"}
 		elseif tab == "MESSAGE" then labels = {"message_id", "start", "end", "interval", "duration", "priority", "message_text"}
@@ -110,22 +112,53 @@ script OperationsAdminUILogic extends Logic
 		end
 		local toggle = self:Control("Content/Editor/Toggle")
 		toggle.Enable = tab == "EVENT" or tab == "FLAG"
-		toggle.UITransformComponent.anchoredPosition = Vector2(126, tab == "EVENT" and -132 or 100)
+		-- The toggle takes the hidden input's place on the "enabled" label's row.
+		for i, label in ipairs(labels) do
+			if label == "enabled" then
+				local row = self:Control("Content/Editor/Label" .. tostring(i - 1)).UITransformComponent.anchoredPosition
+				toggle.UITransformComponent.anchoredPosition = Vector2(126, row.y)
+			end
+		end
 		self:SetToggle(true)
 		self.BodyText.Text = self:Copy("guide_" .. tab)
 			self.StatusText.Text = self:Copy("steps_review")
 		self.ApplyButton.Entity.Enable = tab ~= "AUDIT"
 		self.ApplyButton.Entity.TextGUIRendererComponent.Text = self:Copy("review")
 		self.DeleteButton.Entity.Enable = false
+		self:SetEndNewVisible(false)
 		self:Control("New").Enable = tab == "EVENT" or tab == "MESSAGE" or tab == "MAIL"
 		self:Control("New").TextGUIRendererComponent.Text = self:Copy("new_" .. tab)
 		self.ConfirmPopup.Enable = false
 		self.PendingCommand = ""
 		self.PendingFormAction = ""
 		self.PendingFormFields = {}
-		self:Control("Content/Editor/TemplatePicker").Enable = tab == "MAIL"
-		self:Control("Content/Editor/TemplateSummary").Enable = tab == "MAIL"
 			self:Control("Content/Editor/TemplateSummary").TextGUIRendererComponent.Text = self:Copy("template_summary_hint")
+		self:ApplyMailMode()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyMailMode()
+		-- A new send is written by hand unless a catalog template is chosen; existing campaigns show their frozen content.
+		local mail = self.CurrentTab == "MAIL"
+		local editing = mail and self.SelectedIndex == 0
+		local custom = editing and (self.ValueInput.Text or "") == ""
+		_GlobalMailComposeUILogic:Show(editing, custom)
+		-- The hand-written title takes the template-id row; an empty template id is what marks that form.
+		if mail then
+			self.ValueInput.Entity.Enable = not custom
+			self:Control("Content/Editor/Label1").Enable = not custom
+		end
+		self:Control("Content/Editor/TemplatePicker").Enable = editing
+		self:Control("Content/Editor/TemplateSummary").Enable = mail and not custom
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetEndNewVisible(boolean visible)
+		-- Shown only for a selected campaign that still issues to new accounts; it takes the hidden apply button's place.
+		local button = self:Control("Content/Editor/EndNewButton")
+		if not isvalid(button) then return end
+		button.Enable = visible
+		if visible then button.TextGUIRendererComponent.Text = self:Copy("end_new") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -169,10 +202,17 @@ script OperationsAdminUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void WireExtra(string path, string action)
 		local entity = self:Control(path)
+		if not isvalid(entity) then log_warning("DE-OPS EDITOR_CONTROL_MISSING path=" .. path) return end
 		local connection = entity:ConnectEvent(ButtonClickEvent, function()
 			-- Maker test tools moved to the workspace TEST_TOOLS page (RunTool); only editor controls remain here.
 			if action == "NEW" then self:NewEntry()
-			elseif action == "TOGGLE" then self:SetToggle(not self.ToggleValue) end
+			elseif action == "TOGGLE" then self:SetToggle(not self.ToggleValue)
+			elseif action == "MAIL_ADD" then _OperatorWorkspaceUILogic:BeginGlobalMailAsset()
+			elseif action == "MAIL_CUSTOM" then
+				-- Leaves the catalog template and returns to the hand-written fields.
+				self.ValueInput.Text = ""
+				self:UpdateTemplateSummary()
+			elseif action == "MAIL_END_NEW" then self:PrepareEndNew() end
 		end)
 		table.insert(self.ExtraBindings, { entity = entity, connection = connection })
 	end
@@ -198,6 +238,9 @@ script OperationsAdminUILogic extends Logic
 		self.GridRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity) self:UpdateGridCell(index, entity) end
 		self:WireExtra("New", "NEW")
 		self:WireExtra("Content/Editor/Toggle", "TOGGLE")
+		self:WireExtra("Content/Editor/MailCompose/Custom/AddItem", "MAIL_ADD")
+		self:WireExtra("Content/Editor/MailCompose/WriteCustom", "MAIL_CUSTOM")
+		self:WireExtra("Content/Editor/EndNewButton", "MAIL_END_NEW")
 		_OperatorWorkspaceUILogic:Install(self:BuildWorkspaceContext())
 		_OperatorPlayerManagementUILogic:Install(self:BuildPlayerContext())
 	end
@@ -286,10 +329,15 @@ script OperationsAdminUILogic extends Logic
 				label = self:FeatureName(item.flagId) .. " | " .. self:Copy(tostring(item.value) == "true" and "on_short" or "off_short"), key = item.flagId,
 				value = tostring(item.value), detail = item.clientSync and "PUBLIC" or "SERVER_ONLY" }) end
 		elseif tab == "MAIL" then
-			for _, item in ipairs(self.AdminSnapshot.campaigns or {}) do table.insert(self.GridRows, {
-				label = item.campaignId .. " | " .. self:Copy(item.revoked and "revoked" or "active"), key = item.campaignId,
+			for _, item in ipairs(self.AdminSnapshot.campaigns or {}) do
+				-- Ended campaigns still reach accounts created before the end; only new accounts stop receiving them.
+				local endedAt = tonumber(item.newAccountsEndedAtUtcMs) or 0
+				local status = item.revoked and "revoked" or endedAt > 0 and "mail_status_ended" or "active"
+				table.insert(self.GridRows, {
+				label = item.campaignId .. " | " .. self:Copy(status), key = item.campaignId,
 				value = item.templateId, revoked = item.revoked == true, templateSnapshot = item.templateSnapshot,
-				detail = item.revoked and "REVOKED" or "ACTIVE" }) end
+				audience = tostring(item.audience or "ALL"), ended = endedAt > 0, endedAtUtcMs = endedAt,
+				detail = item.revoked and "REVOKED" or endedAt > 0 and "ENDED" or "ACTIVE" }) end
 		elseif tab == "AUDIT" then
 			local auditRows = self.AdminSnapshot.audit
 			if self.AdminSnapshot.auditState == "UNAVAILABLE" then auditRows = self._T.adminAuditRows end
@@ -317,6 +365,19 @@ script OperationsAdminUILogic extends Logic
 		elseif self.CurrentTab == "MESSAGE" then self.PendingFormAction = "messagedelete" self.PendingFormFields = { messageId = row.key }
 		else self.PendingFormAction = "mailrevoke" self.PendingFormFields = { campaignId = row.key } end
 		self:ReviewCommand(self.PendingCommand, self:Copy("delete_" .. self.CurrentTab) .. "\n" .. row.key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareEndNew()
+		-- Review first: ending stops accounts created from now on; older accounts and sent mail are unchanged.
+		local row = self.GridRows[self.SelectedIndex]
+		if self.CurrentTab ~= "MAIL" or row == nil or (row.key or "") == "" or row.revoked or row.ended then
+			self.StatusText.Text = self:Copy("select_required") return
+		end
+		self.PendingCommand = "mailendnew " .. row.key
+		self.PendingFormAction = "mailendnew"
+		self.PendingFormFields = { campaignId = row.key }
+		self:ReviewCommand(self.PendingCommand, self:Copy("end_new_MAIL") .. "\n" .. row.key .. "\n" .. self:Copy("end_new_note"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -356,10 +417,10 @@ script OperationsAdminUILogic extends Logic
 		elseif self.CurrentTab == "FLAG" then self:SetToggle(row.value == "true")
 		elseif self.CurrentTab == "MAIL" then
 			self.ValueInput.Text = row.value
-			self:Control("Content/Editor/TemplatePicker").Enable = false
 			self:UpdateTemplateSummary()
 			self.ApplyButton.Entity.Enable = false
-			self.BodyText.Text = self:Copy(row.revoked and "mail_revoked" or "mail_active")
+			self.BodyText.Text = self:Copy(row.revoked and "mail_revoked" or row.ended and "mail_ended" or "mail_active")
+			self:SetEndNewVisible(not row.revoked and not row.ended)
 		else self.BodyText.Text = row.detail end
 		self.DeleteButton.Entity.Enable = self.CurrentTab == "EVENT" or self.CurrentTab == "MESSAGE" or (self.CurrentTab == "MAIL" and not row.revoked)
 		self.DeleteButton.Entity.TextGUIRendererComponent.Text = self:Copy(self.CurrentTab == "MAIL" and "revoke" or "delete")
@@ -375,7 +436,10 @@ script OperationsAdminUILogic extends Logic
 		if tab == "FLAG" then return "flag " .. key .. " " .. tostring(self.ToggleValue) end
 		if tab == "MAIL" then
 			local template = self.ValueInput.Text or ""
-			if self.SelectedIndex ~= 0 or string.match(template, "^[%w_%-%.]+$") == nil then return "" end
+			if self.SelectedIndex ~= 0 then return "" end
+			-- An empty template is the hand-written form; its content travels only as a structured field.
+			if template == "" then return "mailglobal OPERATOR_GLOBAL_CUSTOM " .. key end
+			if string.match(template, "^[%w_%-%.]+$") == nil then return "" end
 			return "mailglobal " .. template .. " " .. key
 		end
 		if tab ~= "EVENT" and tab ~= "MESSAGE" then return "" end
@@ -414,9 +478,20 @@ script OperationsAdminUILogic extends Logic
 		elseif self.CurrentTab == "MESSAGE" then self.PendingFormAction = "messageupsert" self.PendingFormFields = { messageId = key, schedule = schedule }
 		elseif self.CurrentTab == "FLAG" then self.PendingFormAction = "flag" self.PendingFormFields = { flagId = key, value = tostring(self.ToggleValue) }
 		elseif self.CurrentTab == "MAIL" then
-			local template = self:FindMailTemplate(self.ValueInput.Text or "")
-				if template == nil then self.StatusText.Text = self:Copy("mail_template_required") self.PendingCommand = "" return end
-			self.PendingFormAction = "mailglobal" self.PendingFormFields = { templateId = self.ValueInput.Text, campaignId = key }
+			local compose = _GlobalMailComposeUILogic
+			local audience = compose:Audience()
+			if audience == "" then self.StatusText.Text = compose:Copy("audience_required") self.PendingCommand = "" return end
+			if (self.ValueInput.Text or "") == "" then
+				local content = compose:BuildContentJson()
+				if content == "" then self.StatusText.Text = compose:Copy(compose:MissingReason()) self.PendingCommand = "" return end
+				self.PendingFormAction = "mailglobal"
+				self.PendingFormFields = { templateId = "OPERATOR_GLOBAL_CUSTOM", campaignId = key, audience = audience, contentJson = content }
+			else
+				local template = self:FindMailTemplate(self.ValueInput.Text or "")
+					if template == nil then self.StatusText.Text = self:Copy("mail_template_required") self.PendingCommand = "" return end
+				self.PendingFormAction = "mailglobal"
+				self.PendingFormFields = { templateId = self.ValueInput.Text, campaignId = key, audience = audience }
+			end
 		end
 		local summary = self:Copy("review_" .. self.CurrentTab)
 		for i, label in ipairs(self.FieldLabels) do
@@ -425,10 +500,15 @@ script OperationsAdminUILogic extends Logic
 		end
 			self.StatusText.Text = self:Copy("steps_review")
 		if self.CurrentTab == "MAIL" then
+			local compose = _GlobalMailComposeUILogic
+			local audienceLine = "\n" .. compose:AudienceText(self.PendingFormFields.audience or "ALL")
 			local template = self:FindMailTemplate(self.ValueInput.Text)
-				if template ~= nil then summary = summary .. "\n" .. _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("mail_review_title"), { tostring(template.title) })
-					.. "\n" .. self:Copy("mail_target_all")
-				.. _OperatorOperationPresenterLogic:MailAttachments(template.attachmentJson) end
+			if (self.ValueInput.Text or "") == "" then
+				summary = summary .. "\n" .. _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("mail_review_title"), { tostring(compose.Draft.title) })
+					.. audienceLine .. "\n" .. compose:Copy("attachments") .. ": " .. compose:AttachmentText()
+					.. "\n" .. tostring(compose.Draft.message or "")
+			elseif template ~= nil then summary = summary .. "\n" .. _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("mail_review_title"), { tostring(template.title) })
+				.. audienceLine .. _OperatorOperationPresenterLogic:MailAttachments(template.attachmentJson) end
 		end
 		self:ReviewCommand(self.PendingCommand, summary)
 	end
@@ -472,10 +552,18 @@ script OperationsAdminUILogic extends Logic
 			and selected.templateSnapshot ~= nil then template = selected.templateSnapshot end
 			local summary = self:Copy("mail_template_missing")
 			if template ~= nil then
-				summary = _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("mail_template_summary"), { tostring(template.title or ""), tostring(template.sender or ""), tostring(template.retentionDays or "") })
+				local sender = tostring(template.sender or "")
+				if sender == "mail.operator.sender" then sender = _PresentationCopyCatalogLogic:Text(sender) end
+				summary = _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("mail_template_summary"), { tostring(template.title or ""), sender, tostring(template.retentionDays or "") })
 					.. _OperatorOperationPresenterLogic:MailAttachments(template.attachmentJson) .. "\n" .. tostring(template.message or "")
 		end
+		if selected ~= nil and selected.key == self.KeyInput.Text then
+			local status = _GlobalMailComposeUILogic:AudienceText(selected.audience or "ALL")
+			if selected.ended then status = status .. "\n" .. string.format(self:Copy("mail_ended_at"), self:FormatDate(selected.endedAtUtcMs or 0)) end
+			summary = status .. "\n" .. summary
+		end
 		self:Control("Content/Editor/TemplateSummary").TextGUIRendererComponent.Text = summary
+		self:ApplyMailMode()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -556,6 +644,7 @@ script OperationsAdminUILogic extends Logic
 		self.PendingSupportProfile = ""
 		_OperatorWorkspaceUILogic:ResetSession()
 		_OperatorPlayerManagementUILogic:ResetSession()
+		_GlobalMailComposeUILogic:Reset()
 		self.GridRows = {}
 		self.KeyInput.Text = ""
 	end
@@ -789,5 +878,8 @@ script OperationsAdminUILogic extends Logic
 		end
 		self.ApplyButton.Entity.TextGUIRendererComponent.Text = self:Copy("review")
 		self:SetToggle(self.ToggleValue)
+		local endNew = self:Control("Content/Editor/EndNewButton")
+		if isvalid(endNew) and endNew.Enable then endNew.TextGUIRendererComponent.Text = self:Copy("end_new") end
+		if _GlobalMailComposeUILogic.Editing then _GlobalMailComposeUILogic:RenderLabels() end
 	end
 end

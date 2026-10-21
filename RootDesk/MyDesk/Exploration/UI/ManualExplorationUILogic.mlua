@@ -1121,6 +1121,14 @@ script ManualExplorationUILogic extends Logic
 		end
 	end
 	@ExecSpace("ClientOnly")
+	method void RefreshMapLayout()
+		-- The shell invokes this after viewport fitting, including while the player is idle between commands.
+		_ManualExplorationMapPresenterLogic:RefreshTerrainLayout()
+		self:PlaceEscapeUnderPartyRail()
+		_ManualExplorationLandmarkPresenterLogic:RefreshLayout()
+		log("[VRF] DE-MANUAL MAP_LAYOUT_REFRESH")
+	end
+	@ExecSpace("ClientOnly")
 	method void PlaceEscapeUnderPartyRail()
 		-- The escape card sits at the map's bottom-left under the portrait rail (2026-10-19; the bottom-right is left
 		-- open for landmark indicators). The rail is pinned to the screen's top-left while this window stays centred,
@@ -1133,16 +1141,22 @@ script ManualExplorationUILogic extends Logic
 			or not rail.SpriteGUIRendererComponent.Enable then return end
 		local t = rail.UITransformComponent
 		if t.AnchorsMin.x ~= 0 or t.AnchorsMax.x ~= 0 or t.AnchorsMin.y ~= 1 or t.AnchorsMax.y ~= 1 then return end
-		-- Screen-centre units; the card's parent CommandPanel is the window-sized layer centred on the screen.
-		local screen = hudRoot.UITransformComponent.RectSize
-		local railLeft = -screen.x / 2 + t.anchoredPosition.x - t.Pivot.x * t.RectSize.x
-		local railBottom = screen.y / 2 + t.anchoredPosition.y - t.Pivot.y * t.RectSize.y
+		local cardEntity = self.EscapeButton.Entity
+		if not isvalid(cardEntity.Parent) or not isvalid(cardEntity.Parent.UITransformComponent) then return end
+		local parent = cardEntity.Parent.UITransformComponent
+		local hud = hudRoot.UITransformComponent
+		-- The HUD and map window can have different scales. Convert the rail's bottom-left and HUD-sized gap
+		-- into the card parent's local space, then account for its anchor and the card's own sliced-button scale.
+		local railBottom = hud:ToLocalPoint(t:ToWorldPoint(Vector3(-t.Pivot.x * t.RectSize.x, -t.Pivot.y * t.RectSize.y, 0)))
+		local target = parent:ToLocalPoint(hud:ToWorldPoint(Vector3(railBottom.x, railBottom.y - self.EscapeRailGap, railBottom.z)))
 		local card = self.EscapeButton.Entity.UITransformComponent
-		local x = railLeft + card.Pivot.x * card.RectSize.x
-		local y = railBottom - self.EscapeRailGap - (1 - card.Pivot.y) * card.RectSize.y
+		local anchorX = card.AnchorsMin.x + (card.AnchorsMax.x - card.AnchorsMin.x) * card.Pivot.x
+		local anchorY = card.AnchorsMin.y + (card.AnchorsMax.y - card.AnchorsMin.y) * card.Pivot.y
+		local x = target.x - (anchorX - parent.Pivot.x) * parent.RectSize.x + card.Pivot.x * card.RectSize.x * card.UIScale.x
+		local y = target.y - (anchorY - parent.Pivot.y) * parent.RectSize.y - (1 - card.Pivot.y) * card.RectSize.y * card.UIScale.y
 		if math.abs(card.anchoredPosition.x - x) > 0.5 or math.abs(card.anchoredPosition.y - y) > 0.5 then
 			card.anchoredPosition = Vector2(x, y)
-			log("[VRF] DE-MANUAL ESCAPE_UNDER_RAIL pos=" .. tostring(card.anchoredPosition) .. " screen=" .. tostring(screen))
+			log("[VRF] DE-MANUAL ESCAPE_UNDER_RAIL pos=" .. tostring(card.anchoredPosition) .. " screen=" .. tostring(hud.RectSize))
 		end
 	end
 	@ExecSpace("ClientOnly")

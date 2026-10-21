@@ -77,6 +77,24 @@ workspace:FilterAssetGrid('ALL')
 assert(#workspace._T.filteredAssets==1 and workspace._T.filteredAssets[1].category=='SKILL')
 ''')
 
+    def test_paid_and_free_twins_are_named_apart(self):
+        # Same-name, same-icon balances split by origin read "(유료)"/"(무료)"; other items keep their plain name.
+        self.h.lua.execute('''
+local copy=_PresentationCopyCatalogLogic
+local texts={['ui.p2.admin2.workspace.asset_origin_format']='%s (%s)',
+ ['ui.p2.admin2.workspace.crystal_grade_paid']='PAID',['ui.p2.admin2.workspace.crystal_grade_free']='FREE'}
+_PresentationCopyCatalogLogic={Text=function(_,key) return texts[key] or key end}
+local presenter=_OperatorOperationPresenterLogic.AssetName
+_OperatorOperationPresenterLogic.AssetName=function(_,id) return 'name-'..string.gsub(id,'_free$','') end
+local function name(id) return workspace:MailAssetName({id=id,kind='WALLET',category='TICKET'}) end
+local paid,free,plain=name('scout_ticket'),name('scout_ticket_free'),name('appearance_token')
+local stonePaid,stoneFree=name('engraving_refine_stone'),name('engraving_refine_stone_free')
+_PresentationCopyCatalogLogic=copy _OperatorOperationPresenterLogic.AssetName=presenter
+assert(paid=='name-scout_ticket (PAID)' and free=='name-scout_ticket (FREE)',paid..'|'..free)
+assert(stonePaid=='name-engraving_refine_stone (PAID)' and stoneFree=='name-engraving_refine_stone (FREE)')
+assert(plain=='name-appearance_token',plain)
+''')
+
     def test_quantity_edit_invalidates_approval_and_pending_reply(self):
         self.h.lua.execute('''
 workspace:BeginCompensation() workspace:OpenCompensationAsset(admin.AdminSnapshot.mailAssets[2])

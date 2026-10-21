@@ -615,6 +615,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		c.GetTemp().BagDiscard = nil
 		c.GetTemp().RewardHeldScene = nil
 		c.GetTemp().EventAmbushPending = nil
+		c.GetTemp().StateRecoveryPrompt = nil
 		if isvalid(c.AbandonConfirmRoot) then c.AbandonConfirmRoot.Enable = false end
 		c.SetAbandonConfirmOpen(false)
 		if isvalid(c.ScreenRoot) then
@@ -831,6 +832,14 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		end
 		local bridge = c.GetBridge()
 		if bridge == nil then
+			-- A missing transport must not disable the deadline watchdog itself.
+			if c.GetRequestDeadline() > 0 and _UtilLogic.ElapsedSeconds >= c.GetRequestDeadline() then
+				local presenter = _ManualExplorationMapGraphRequestPresenterLogic
+				local state = presenter:BuildOwnedResultState(c)
+				local plan = _ManualExplorationRequestViewPolicyLogic:PauseStateRecovery(state, { state = state }, "REQUEST_BRIDGE_UNAVAILABLE")
+				presenter:SupportSyncViewFromPlanState(c, state)
+				presenter:SupportApplyViewPlanActions(c, plan)
+			end
 			return
 		end
 		local now = _UtilLogic.ElapsedSeconds
@@ -879,6 +888,10 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		c.SetPendingCommandResult(state.pendingCommandResult)
 		c.SetPendingRequestId(state.pendingRequestId)
 		c.SetRequestDeadline(state.requestDeadline)
+		if plan.recoveryChoices == true then
+			_ManualExplorationMapGraphRequestPresenterLogic:SupportApplyViewPlanActions(c, plan)
+			return
+		end
 		c.StatusText.Text = plan.status
 		c.SetRunInteractionEnabled(false)
 		if plan.request ~= nil then

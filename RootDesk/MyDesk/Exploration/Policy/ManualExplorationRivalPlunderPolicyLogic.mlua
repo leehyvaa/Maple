@@ -38,7 +38,9 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 		end
 		-- The fixed win/loss supply pair is optional (older runs lack it) but must be whole when present.
 		if policy.winnerSupplyGain ~= nil or policy.loserSupplyLoss ~= nil then
-			for _, value in ipairs({ policy.winnerSupplyGain, policy.loserSupplyLoss }) do
+			-- Iterate field names: ipairs over the values would stop at a missing half of the pair.
+			for _, key in ipairs({ "winnerSupplyGain", "loserSupplyLoss" }) do
+				local value = policy[key]
 				if type(value) ~= "number" or value < 0 or value ~= math.floor(value) then
 					return { ok = false, code = "RIVAL_PLUNDER_POLICY_INVALID" }
 				end

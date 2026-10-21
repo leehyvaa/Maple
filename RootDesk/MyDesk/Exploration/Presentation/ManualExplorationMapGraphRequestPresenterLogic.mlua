@@ -129,6 +129,7 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportApplyViewPlanActions(table c, table plan)
+		-- All recovery exits share the same presenter, including the poll watchdog.
 		if plan.clearTimers == true then
 			c.ClearPresentationTimers()
 		end
@@ -156,6 +157,50 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			self:SupportApplyPlanRequest(c, plan)
 		end
 		self:SupportApplyPlanTail(c, plan)
+		if plan.recoveryChoices == true then self:SupportPresentStateRecoveryChoices(c) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportPresentStateRecoveryChoices(table c)
+		-- The buttons only read current authority or leave the view; neither cancels nor claims the run.
+		_SupplyBlackoutOverlayLogic:CancelPredictedBlackout("STATE_RECOVERY")
+		_SupplyBlackoutOverlayLogic:CancelEscapeWait("STATE_RECOVERY")
+		_BattleTransitionOverlayLogic:Abort("STATE_RECOVERY")
+		if c.GetLoadingTicket() ~= "" then
+			_IllustratedLoadingLogic:Complete("MANUAL", c.GetLoadingTicket(), "", "")
+			c.SetLoadingTicket("")
+		end
+		local temp = c.GetTemp()
+		local token = {}
+		local recoveryRun = c.GetRun()
+		temp.StateRecoveryPrompt = token
+		local function ownsPrompt()
+			return temp.StateRecoveryPrompt == token and c.GetSessionActive()
+				and c.GetRun() == recoveryRun
+				and c.GetRequestPhase() == "RECOVERY_REQUIRED"
+		end
+		local function leaveView()
+			if not ownsPrompt() then return end
+			temp.StateRecoveryPrompt = nil
+			c.SetSessionActive(false); c.SetPendingRequestId(""); c.SetRequestDeadline(0)
+			c.ClearPollTimer()
+			log("[VRF] DE-MANUAL STATE_RECOVERY_HOME retained=true")
+			_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+		end
+		local shown = _NoticePopupLogic:ShowNotice({
+			message = _PresentationCopyCatalogLogic:Text("ui.manual.state_recovery_choices"),
+			reason = "MANUAL_STATE_RECOVERY", priority = 0, resetPolicy = "DROP",
+			dedupKey = "MANUAL_STATE_RECOVERY:" .. _UtilLogic:NewGuid(),
+			onConfirm = function()
+				if not ownsPrompt() then return end
+				temp.StateRecoveryPrompt = nil
+				local state = self:BuildOwnedResultState(c)
+				local nextPlan = _ManualExplorationRequestViewPolicyLogic:BeginStateRecovery(state, { state = state }, "USER_RETRY")
+				self:SupportSyncViewFromPlanState(c, state)
+				self:SupportApplyViewPlanActions(c, nextPlan)
+			end,
+			onCancel = leaveView })
+		if not shown then leaveView() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -200,6 +245,13 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 		-- Issues the follow-up load / detail / start-run request the plan asked for.
 		c.SetPendingRequestId(plan.request.prefix .. _UtilLogic:NewGuid())
 		local bridge = c.GetBridge()
+		if bridge == nil then
+			local state = self:BuildOwnedResultState(c)
+			local recovery = _ManualExplorationRequestViewPolicyLogic:PauseStateRecovery(state, { state = state }, "REQUEST_BRIDGE_UNAVAILABLE")
+			self:SupportSyncViewFromPlanState(c, state)
+			self:SupportApplyViewPlanActions(c, recovery)
+			return
+		end
 		local operation=plan.request.kind=="LOAD" and "Load" or (plan.request.kind=="DETAIL" and "ManualRunDetail" or "StartRun")
 		if not _ManualRequestRecoveryLogic:Track(c,operation,c.GetPendingRequestId()) then return end
 		if plan.request.kind == "LOAD" then

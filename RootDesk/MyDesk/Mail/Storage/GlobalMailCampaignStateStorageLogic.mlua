@@ -27,6 +27,8 @@ script GlobalMailCampaignStateStorageLogic extends Logic
 			if type(campaign) ~= "table" or type(campaign.campaignId) ~= "string" or campaign.campaignId == ""
 				or seen[campaign.campaignId] or type(campaign.templateId) ~= "string" or campaign.templateId == ""
 				or (campaign.revoked ~= nil and type(campaign.revoked) ~= "boolean")
+				or (campaign.audience ~= nil and type(campaign.audience) ~= "string")
+				or (campaign.newAccountsEndedAtUtcMs ~= nil and not _CoreSchemaLogic:IsFiniteInteger(campaign.newAccountsEndedAtUtcMs, 0, 9007199254740991))
 				or (campaign.createdAtUtcMs ~= nil and not _CoreSchemaLogic:IsFiniteInteger(campaign.createdAtUtcMs, 0, 9007199254740991)) then return false end
 			seen[campaign.campaignId] = true
 			if campaign.templateSnapshot ~= nil then

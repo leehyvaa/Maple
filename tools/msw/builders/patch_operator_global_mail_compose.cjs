@@ -2,6 +2,8 @@
 // Hand-written global mail (2026-10-19). Adds the title/body/attachment fields and the existing/new-account
 // checkboxes to the operations editor's MAIL tab. GlobalMailComposeUILogic owns the draft and these controls;
 // OperationsAdminUILogic.ApplyMailMode switches them against the catalog-template view.
+// Campaign end (2026-10-21): EndNewButton ("신규 지급 종료") sits on the apply button's place, which a selected
+// campaign hides; OperationsAdminUILogic.SetEndNewVisible shows it for an active campaign only.
 // Layout (editor-local, center origin): the title takes the template-id row (hidden while writing by hand),
 // the body/attachment/audience rows sit between TemplatePicker and the apply button. Rows are written in the
 // pre-fit coordinates and lifted with the rest of the editor by patch_operator_editor_fit.editorY.
@@ -19,7 +21,8 @@ const INPUT_ART = "f58fab7d5f6f405ea7616f322b3043aa", MARK_ART = "2860136c06ab07
 const INK = "#253F64";
 const LABEL_X = -372, FIELD_X = 126, FIELD_W = 678;
 // Every touch target is 88 tall; the three lower rows keep 10px gaps down to the apply button.
-const ROWS = { title: editorY(132), message: editorY(-42), attach: editorY(-136), audience: editorY(-232), picker: editorY(51) }, TOUCH = 88;
+const ROWS = { title: editorY(132), message: editorY(-42), attach: editorY(-136), audience: editorY(-232), picker: editorY(51),
+  apply: editorY(-330) }, TOUCH = 88;
 
 function label(b, path, y) {
   b.text(path, "", { pos: [LABEL_X, y], rect_size: [252, 48], size: 23, color: INK, alignment: 3, overflow: 1 });
@@ -73,9 +76,19 @@ function layout(b) {
   b.patch(ROOT + "/Audience/Existing", { pos: [40, ROWS.audience], rect_size: [220, 58] });
   b.patch(ROOT + "/Audience/New", { pos: [300, ROWS.audience], rect_size: [220, 58] });
   for (const name of ["Existing", "New"]) b.patch(ROOT + "/Audience/" + name + "/TouchArea", { pos: [0, 0], rect_size: [220, TOUCH] });
+  b.patch(EDITOR + "/EndNewButton", { pos: [167, ROWS.apply], rect_size: [450, TOUCH] });
+}
+
+function endNewButton(b) {
+  // Outside MailCompose: that tree is hidden while a sent campaign is selected, which is when this button is used.
+  if (b.find(EDITOR + "/EndNewButton")) return;
+  actionButton(b, EDITOR + "/EndNewButton", 167, ROWS.apply, 450, TOUCH);
+  b.patchComponent(EDITOR + "/EndNewButton", T, { FontSize: 23 });
+  b.patch(EDITOR + "/EndNewButton", { enable: false });
 }
 
 function applyGlobalMailCompose(b) {
+  endNewButton(b);
   if (b.find(ROOT + "/Audience/New/TouchArea")) { layout(b); return b; }
   if (b.find(ROOT)) b.remove(ROOT);
   // Full-size containers keep children in editor coordinates; disabled until the MAIL tab shows them.

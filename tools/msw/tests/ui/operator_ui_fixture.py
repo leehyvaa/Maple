@@ -37,7 +37,8 @@ class OperatorUIFixture(unittest.TestCase):
         for name in ['UIRequestWaitLogic', 'OperatorReadWaitLogic', 'OperatorCommandWaitLogic', 'OperatorAssetActionUILogic', 'OperatorAccountFieldCatalogLogic', 'OperatorInspectionPolicyLogic',
                      'OperatorPlayerDirectoryLogic', 'OperatorPlayerDetailLogic',
                      'OperatorAccountPresenterLogic', 'OperatorPlayerManagementUILogic',
-                     'OperatorWorkspaceUILogic', 'OperatorWorkspaceViewSupportLogic']:
+                     'OperatorWorkspaceUILogic', 'OperatorWorkspaceViewSupportLogic', 'GlobalMailComposeUILogic',
+                     'PaidRandomConsumablePolicyLogic']:
             self.h.load_class(name)
         self.h.load_class('OperationsAdminUILogic', {'SelectRow', 'ResetSession', 'Copy'})
         bind_handlers(self.h, 'OperatorPlayerManagementUILogic')
