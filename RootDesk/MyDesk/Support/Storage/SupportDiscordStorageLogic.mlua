@@ -151,6 +151,9 @@ script SupportDiscordStorageLogic extends Logic
 		if record.stage == "LEAVE" then
 			title = "DungeonExplorers 퇴장 저장 실패 알림"
 			reason = "유저 퇴장 시 마지막 저장을 끝내지 못했습니다. 실패 사유를 확인하고 해당 계정의 다음 접속 상태를 점검하세요."
+		elseif record.stage == "LOAD" and record.outcome == "READ_ONLY" then
+			title = "DungeonExplorers 로그인 보호 모드 진입 알림"
+			reason = "계정을 정상 로드하지 못해 보호 모드(플레이 제한)로 들어갔습니다. 신규 계정이면 첫 접속 생성 실패일 수 있으니 실패 사유를 우선 확인하세요."
 		end
 		local fields = {
 			{name="오류 번호", value=self:IncidentField(record, "incidentId")},
@@ -182,7 +185,11 @@ script SupportDiscordStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void QueueIncident(table record)
 		-- Capture a memory-only notification before the collector queue; this call does no storage or HTTP work.
-		if type(record) ~= "table" or (record.outcome ~= "TERMINAL" and record.stage ~= "LEAVE" and not (record.stage == "CONNECTION"
+		-- A login that ends in the protected shell leaves the player unable to play; storage-credit exhaustion has its own alert.
+		local protectedLogin = type(record) == "table" and record.stage == "LOAD" and record.outcome == "READ_ONLY"
+			and not string.find(tostring(record.resolution or ""), "1000005", 1, true)
+		if type(record) ~= "table" or (record.outcome ~= "TERMINAL" and record.stage ~= "LEAVE" and not protectedLogin
+			and not (record.stage == "CONNECTION"
 			and (record.operation == "USER_DISCONNECTED" or record.operation == "WORLD_ERROR_KICK"))) then return end
 		local id, profile = record.incidentId, record.profileCode or ""
 		if type(id) ~= "string" or id == "" or #id > 120 or type(profile) ~= "string" then return end

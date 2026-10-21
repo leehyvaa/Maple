@@ -569,7 +569,10 @@ class ClientWaitTests(unittest.TestCase):
           client:AdvanceLoadRecovery(12);assert(#reads==3)
           assert(reads[1]=='boot' and reads[2]=='boot' and reads[3]=='boot')
           client:AdvanceLoadRecovery(1);assert(next(client._T.loadRetries)==nil)
-          assert(not client:ResumeBootstrapRead());client:AdvanceLoadRecovery(100);assert(#reads==3)
+          -- A readiness push after the bounded retries still owes the client its first snapshot: one fresh read.
+          assert(client:ResumeBootstrapRead() and #reads==4 and reads[4]~='boot')
+          client._T.bootstrapSnapshotAccepted=true;client:CancelLoadRetry(reads[4])
+          assert(not client:ResumeBootstrapRead());client:AdvanceLoadRecovery(100);assert(#reads==4)
         ''')
 
     def test_bootstrap_ready_push_completes_promptly_and_success_removes_fallback(self):
@@ -579,7 +582,7 @@ class ClientWaitTests(unittest.TestCase):
           client:AdvanceLoadRecovery(.5);assert(client:ResumeBootstrapRead())
           assert(#reads==2 and reads[2]=='boot')
           client:ResumeBootstrapRead();assert(#reads==2)
-          client:CancelLoadRetry('boot');client:AdvanceLoadRecovery(30)
+          client._T.bootstrapSnapshotAccepted=true;client:CancelLoadRetry('boot');client:AdvanceLoadRecovery(30)
           assert(not client:ResumeBootstrapRead() and #reads==2)
         ''')
 

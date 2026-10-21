@@ -196,6 +196,16 @@ class DiscordTests(unittest.TestCase):
             assert(p.embeds[1].title=='DungeonExplorers 퇴장 저장 실패 알림')
         ''')
 
+    def test_protected_login_alerts_except_credit_exhaustion(self):
+        self.lua.execute('''
+            local row=incidentRecord('shell','new-profile');row.stage='LOAD';row.outcome='READ_ONLY'
+            row.resolution='BOOTSTRAP_PAYLOAD_INCOMPLETE';d:QueueIncident(row);assert(#d._T.incidentPending==1)
+            local p=_HttpService:JSONDecode(d:IncidentPayload(row))
+            assert(p.embeds[1].title=='DungeonExplorers 로그인 보호 모드 진입 알림')
+            row=incidentRecord('quota','quota-profile');row.stage='LOAD';row.outcome='READ_ONLY'
+            row.resolution='BATCH_GET_1000005';d:QueueIncident(row);assert(#d._T.incidentPending==1)
+        ''')
+
     def test_terminal_kick_and_disconnect_are_one_notification(self):
         self.lua.execute('''
             local row=incidentRecord('fatal');row.stage='TERMINAL';row.outcome='TERMINAL'

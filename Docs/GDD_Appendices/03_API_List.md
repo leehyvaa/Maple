@@ -288,7 +288,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 | code 계열 | Client 처리 |
 |---|---|
 | AUTH / NOT_OWNER | mutation 중단, 소유 snapshot 재조회 |
-| LOAD_NOT_READY | loading 유지 후 bounded 재조회 |
+| LOAD_NOT_READY | loading 유지 후 bounded 재조회(같은 ID 최대 2회·25초). 그 뒤 서버 준비 완료 알림이 오면 아직 계정 스냅샷을 받지 못한 클라이언트만 새 Load 1회를 보낸다 |
 | RATE_LIMITED / 요청 무응답 | 응답이 있으면 실패 안내. 서버 admission·큐 초과는 무응답 종료도 가능하므로 공통 세션의 만료·재조회 복구로 처리 |
 | INVALID_PAYLOAD / INVALID_ACTION | 현재 화면 유지, 서버 상태 재조회 |
 | VERSION_STALE | 최신 version과 가능한 행동으로 다시 렌더링 |

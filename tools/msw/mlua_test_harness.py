@@ -414,7 +414,8 @@ def create_harness():
     end
     _MasterDataValueLogic = { CopyValue = function(self, value) return copy(value) end }
     DateTime = { UtcNow = { Elapsed = 1000 } }
-    Environment = { IsPublishedPlay = function() return false end }
+    -- Host fixtures are neither a published world nor Maker play unless a test opts in.
+    Environment = { IsPublishedPlay = function() return false end, IsMakerPlay = function() return false end }
     -- Operational storage is a port for unrelated use-case fixtures. Live-release tests
     -- replace it with the authored flag implementation and failing storage responses.
     _OperationalFlagLogic = { IsFeatureEnabled = function() return true end }

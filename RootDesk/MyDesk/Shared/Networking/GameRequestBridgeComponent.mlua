@@ -682,6 +682,12 @@ script GameRequestBridgeComponent extends Component
 			if retry.awaitingReady and not retry.inFlight then self:SendLoadRecovery(id, retry) end
 			resumed = true
 		end
+		if not resumed and self._T.bootstrapSnapshotAccepted ~= true then
+			-- A slow first login can outlast the bounded NOT_READY retries; readiness then starts one fresh read.
+			self._T.bootstrapReadId = "load-" .. _UtilLogic:NewGuid()
+			self:RequestLoadThroughPort(self._T.bootstrapReadId)
+			resumed = true
+		end
 		return resumed
 	end
 
