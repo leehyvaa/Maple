@@ -314,7 +314,7 @@ List의 사용자 증가분은 별도 **2/분**이다. Get 절감을 Set 절감�
 | [PersistenceAccountLayoutLogic](../../RootDesk/MyDesk/Shared/Persistence/PersistenceAccountLayoutLogic.mlua) | `EnableBundleMigrations=true`, `ACCOUNT_BUNDLE_1` |
 | [AutoSnapshotRetentionLogic](../../RootDesk/MyDesk/Shared/Storage/AutoSnapshotRetentionLogic.mlua) | `ArchivePacketWritesEnabled`, `TaggedArchiveWritesEnabled`, `CompressArchiveWritesEnabled` 모두 true |
 | [PersistenceRuntimePolicyData.csv](../../RootDesk/MyDesk/Data/Catalogs/PersistenceRuntimePolicyData.csv) / `PlayerDBManagerComponent:EnsureAutosaveTimer` | `AUTOSAVE_INTERVAL_SECONDS=600`, dirty-only. 로그 사유 이름 `PERIODIC_5M`이 남아 있어도 실제 주기는 5분이 아닌 600초 |
-| [OperationsPolicyData.csv](../../RootDesk/MyDesk/Data/Catalogs/OperationsPolicyData.csv) / `OperationalFlagLogic` | `FLAG_RECONCILE_SECONDS=300`. 플래그 보완 조회 주기 |
+| [OperationsPolicyData.csv](../../RootDesk/MyDesk/Data/Catalogs/OperationsPolicyData.csv) / `OperationalFlagLogic` | `FLAG_RECONCILE_SECONDS=300`. 플래그 보완 조회 주기. 조회 실패 시에만 `FLAG_FAILURE_RETRY_SECONDS=15`부터 두 배씩(상한 300초) 재시도 |
 | 같은 CSV / `LiveOpsCatalogLogic`, `LiveOpsRuntimeCatalogSupportLogic`, `GlobalMailCampaignLogic` | `CATALOG_RECONCILE_SECONDS=300`, `CATALOG_REFRESH_DELAY_SECONDS=0.1`. LiveOps·전역 메일 revision 보완 조회 및 변경 알림 병합 |
 | 같은 CSV / `PersonalMailDeliveryLogic:ShouldRefresh`, `RememberDeliveryRead` | **개인 우편** `MAIL_POLL_SECONDS=5`, 정상 idle `MAIL_RECONCILE_SECONDS=30`. 기한 도래/배송 대기/명시 조회는 5초 read ceiling을 공유. 전역 메일의 300초와 혼동하지 않음 |
 | 같은 CSV | `ACTIVITY_FLUSH_SECONDS=300`, `JOURNAL_ARCHIVE_SECONDS=300`, `TRANSPORT_CONFIG_CACHE_SECONDS=300`. 업무별 flush/cache 값이며 모든 요청의 공통 poll 주기가 아님 |

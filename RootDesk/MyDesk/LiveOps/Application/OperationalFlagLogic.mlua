@@ -23,6 +23,7 @@ script OperationalFlagLogic extends Logic
 	property table CommittedOffRevisions = {}
 	property table ApplicationEvidence = {}
 	property string LastErrorCode = ""
+	property integer FailureStreak = 0
 	-- Revision events refresh immediately; this slow reconcile only covers a missed hint (credit budget).
 
 	@ExecSpace("ServerOnly")
@@ -38,7 +39,7 @@ script OperationalFlagLogic extends Logic
 	method void OnEndPlay()
 		-- A later Maker play cannot inherit verified authority or an in-flight response.
 		self.RefreshGeneration += 1
-		self.RefreshInProgress, self.AccDelta = false, 0
+		self.RefreshInProgress, self.AccDelta, self.FailureStreak = false, 0, 0
 		self.Values, self.CommittedOffRevisions, self.ApplicationEvidence = {}, {}, {}
 		self.LastVerifiedAt, self.StorageRevision, self.HighestHintRevision = 0, 0, 0
 	end
@@ -54,11 +55,17 @@ script OperationalFlagLogic extends Logic
 		self.RefreshInProgress = false
 		if generation ~= self.RefreshGeneration then return end
 		if not success or state.ok ~= true then
-			-- Cached enabled values are not authority to admit new work during a read failure.
-			self.Values = {}
-			self.LastVerifiedAt = 0
+			-- Keep the last verified snapshot: IsSnapshotVerified still expires it at FLAG_MAX_VERIFIED_AGE_SECONDS,
+			-- and committed OFF events apply without a read. Only the next attempt moves earlier, with backoff.
+			self.LastErrorCode = "FLAG_READ_FAILED"
+			self.FailureStreak += 1
+			local policy = self:GetPolicy()
+			local delay = math.min(policy.FLAG_RECONCILE_SECONDS,
+				policy.FLAG_FAILURE_RETRY_SECONDS * 2 ^ math.min(self.FailureStreak - 1, 8))
+			self.AccDelta = math.max(self.AccDelta, policy.FLAG_RECONCILE_SECONDS - delay)
 			return
 		end
+		self.FailureStreak = 0
 		if state.data.revision < self.StorageRevision or state.data.revision < self.HighestHintRevision then
 			self.LastErrorCode = "FLAG_STALE_REVISION"
 			return

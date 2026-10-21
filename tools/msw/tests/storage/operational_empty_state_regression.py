@@ -45,6 +45,62 @@ class OperationalEmptyStateRegression(unittest.TestCase):
             assert(not flags:IsFeatureEnabled('OBJECTIVES_ENABLED'))
         ''')
 
+    def test_read_failure_keeps_verified_snapshot_and_retries_with_bounded_backoff(self):
+        h = create_harness()
+        h.load_class('OperationalFlagLogic')
+        h.lua.execute('''
+            _LiveOpsCatalogLogic={Revision=1,EnsureLoaded=function()return true end,
+                Flags={OBJECTIVES_ENABLED={valueType='boolean',defaultValue='true',enabled=true}}}
+            local flags=_OperationalFlagLogic
+            local policy=flags:GetPolicy()
+            local raw=_HttpService:JSONEncode({schemaVersion=1,revision=3,values={OBJECTIVES_ENABLED='true'}})
+            local failing,reads=false,0
+            _SharedStorageLogic={Get=function()
+                reads=reads+1
+                if failing then return {ok=false} end
+                return {ok=true,value=raw,missing=false}
+            end}
+            DateTime.UtcNow.Elapsed=1000
+            flags:RefreshCatalog();assert(flags:IsFeatureEnabled('OBJECTIVES_ENABLED'))
+            -- One failed read must not switch the feature off; the last verified snapshot still holds.
+            failing=true;reads=0;flags:OnUpdate(policy.FLAG_RECONCILE_SECONDS)
+            assert(reads==1 and flags:IsFeatureEnabled('OBJECTIVES_ENABLED') and flags.FailureStreak==1)
+            -- Retries back off from FLAG_FAILURE_RETRY_SECONDS and never exceed the normal reconcile cadence.
+            local function secondsUntilRead()
+                local before,elapsed=reads,0
+                while reads==before do flags:OnUpdate(1);elapsed=elapsed+1;assert(elapsed<=policy.FLAG_RECONCILE_SECONDS) end
+                return elapsed
+            end
+            local base=policy.FLAG_FAILURE_RETRY_SECONDS
+            assert(secondsUntilRead()==base and secondsUntilRead()==base*2 and secondsUntilRead()==base*4)
+            for i=1,6 do assert(secondsUntilRead()<=policy.FLAG_RECONCILE_SECONDS) end
+            assert(secondsUntilRead()==policy.FLAG_RECONCILE_SECONDS)
+            -- A long outage still expires the snapshot at FLAG_MAX_VERIFIED_AGE_SECONDS (fail closed).
+            DateTime.UtcNow.Elapsed=1000+(policy.FLAG_MAX_VERIFIED_AGE_SECONDS+1)*1000
+            assert(not flags:IsFeatureEnabled('OBJECTIVES_ENABLED'))
+            -- Recovery restores the feature and the normal cadence.
+            failing=false;secondsUntilRead()
+            assert(flags:IsFeatureEnabled('OBJECTIVES_ENABLED') and flags.FailureStreak==0)
+            assert(secondsUntilRead()==policy.FLAG_RECONCILE_SECONDS)
+        ''')
+
+    def test_committed_off_applies_while_reads_fail(self):
+        h = create_harness()
+        h.load_class('OperationalFlagLogic')
+        h.lua.execute('''
+            _LiveOpsCatalogLogic={Revision=1,EnsureLoaded=function()return true end,
+                Flags={OBJECTIVES_ENABLED={valueType='boolean',defaultValue='true',enabled=true}}}
+            local flags=_OperationalFlagLogic
+            local raw=_HttpService:JSONEncode({schemaVersion=1,revision=3,values={OBJECTIVES_ENABLED='true'}})
+            local failing=false
+            _SharedStorageLogic={Get=function() if failing then return {ok=false} end return {ok=true,value=raw,missing=false} end}
+            DateTime.UtcNow.Elapsed=1000
+            flags:RefreshCatalog();assert(flags:IsFeatureEnabled('OBJECTIVES_ENABLED'))
+            failing=true;flags:OnUpdate(flags:GetPolicy().FLAG_RECONCILE_SECONDS)
+            flags:ObserveCommittedChange('OBJECTIVES_ENABLED','false',4,'COMMITTED_OFF_HINT')
+            assert(not flags:IsFeatureEnabled('OBJECTIVES_ENABLED'),'an operator OFF needs no successful read')
+        ''')
+
     def test_corrupt_existing_empty_state_never_admits_or_initializes_default_flags(self):
         h = create_harness()
         h.load_class('OperationalFlagLogic')

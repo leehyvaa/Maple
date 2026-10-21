@@ -264,7 +264,7 @@ B1/B2는 개인정보 없는 입력 형식 수집과 합성4입력/13영역/36�
 
 `OperationalFlagLogic`는 `DE_OPERATIONAL_FLAGS_V1` 별칭의 실제 저장소에 `operational-flags:state:v1` 문서를 사용한다. 문서에 schemaVersion/revision/values를 함께 저장한다. 기존 개별 키 override는 문서 최초 생성 때 보존한다. 운영 변경 성공 후 `LiveOpsRevisionChangedEvent(PolicyKey=OPERATIONAL_FLAGS)`로 무효화 힌트를 보내고, 모든 서버가 300초마다 독립 재조회한다(`OperationsPolicyData.FLAG_RECONCILE_SECONDS`). 알림은 값을 직접 적용하지 않는다.
 
-오류·손상·LAST_KNOWN_GOOD 응답은 신규 허용의 근거로 쓰지 않는다. 재조회 실패 시 Values를 비우고 차단하며, 마지막 정상 조회로부터 660초가 지나도 차단한다(`FLAG_MAX_VERIFIED_AGE_SECONDS`). 저장소·스케줄러가 정상일 때의 300초 재조회 주기이지 네트워크 장애 중 300초 전파 보장은 아니다. 클라이언트 스냅샷도 같은 판정을 사용한다.
+오류·손상·LAST_KNOWN_GOOD 응답은 신규 허용의 근거로 쓰지 않는다. 2026-10-21부터 재조회 실패는 마지막 정상 스냅샷을 비우지 않는다. 한 번의 저장소 오류로 서버 전체의 우편·목표·대화가 최대 5분 꺼지던 문제를 막기 위해서다. 대신 다음 조회만 앞당겨 `FLAG_FAILURE_RETRY_SECONDS`(15초)부터 연속 실패마다 두 배(상한 `FLAG_RECONCILE_SECONDS`)로 재시도하므로 장애 중 추가 조회는 인스턴스당 몇 회에 그친다. 마지막 정상 조회로부터 660초가 지나면 그대로 차단하고(`FLAG_MAX_VERIFIED_AGE_SECONDS`), 운영자가 커밋한 OFF는 조회 없이 즉시 적용된다. 첫 조회 전(인스턴스 시작 직후)은 여전히 차단 상태다. 저장소·스케줄러가 정상일 때의 300초 재조회 주기이지 네트워크 장애 중 300초 전파 보장은 아니다. 클라이언트 스냅샷도 같은 판정을 사용한다.
 
 | 스위치 | 차단 대상 | 계속 허용하는 경계 |
 |---|---|---|
