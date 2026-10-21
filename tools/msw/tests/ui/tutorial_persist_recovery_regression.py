@@ -62,8 +62,21 @@ class TutorialPersistTests(unittest.TestCase):
     def test_turning_reads_on_after_deadline_does_not_resubmit(self):
         self.check("policy=false;recovery:StartGrant(1);tick(20);policy=true;tick(1);tick(2);assert(#sent==1 and #proofs==1)")
 
-    def test_transient_rejections_use_same_frozen_id_at_most_three_times(self):
-        self.check("progress('A');local id=sent[1].id;for i=1,3 do answer('TutorialPersist',id,false,'LOAD_NOT_READY');tick(2)end;assert(#sent==3 and #rejected==1);for _,r in ipairs(sent)do assert(r.id==id and r.stepId=='A')end")
+    def test_transient_rejections_use_same_frozen_id_with_bounded_backoff(self):
+        self.check("progress('A');local id=sent[1].id;for i=1,6 do answer('TutorialPersist',id,false,'LOAD_NOT_READY');tick(2*i)end;assert(#sent==6 and #rejected==1);for _,r in ipairs(sent)do assert(r.id==id and r.stepId=='A')end")
+
+    def test_cold_server_feature_disabled_grant_is_resent_even_when_policy_is_off(self):
+        # 2026-10-03: a fresh server rejects the first grant before its switches load; the tutorial must not vanish.
+        self.check("policy=false;recovery:StartGrant(1);local id=sent[1].id;answer('TutorialGrant',id,false,'FEATURE_DISABLED');tick(2);assert(#sent==2 and sent[2].id==id and #rejected==0)")
+
+    def test_known_failure_proof_is_final_not_a_stuck_read(self):
+        self.check("progress('A');answer('TutorialPersist',sent[1].id,false,'SAVE_FAILED');tick(2);assert(#proofs==1);local p=proofs[1];recovery:OnObservedResult({Operation=p.operation,RequestId=sent[1].id,QueryId=p.query,Known=true,Ok=false,Code='SAVE_FAILED'});assert(not recovery:IsPending() and #rejected==1)")
+
+    def test_not_started_proof_resends_same_identity(self):
+        self.check("progress('A');tick(2);tick(2);local p=proofs[1];recovery:OnObservedResult({Operation=p.operation,RequestId=sent[1].id,QueryId=p.query,Known=true,Ok=false,Code='REQUEST_NOT_STARTED'});tick(2);assert(#sent==2 and sent[2].id==sent[1].id and #rejected==0)")
+
+    def test_final_progress_rejection_does_not_block_later_progress(self):
+        self.check("progress('A');answer('TutorialPersist',sent[1].id,false,'TUTORIAL_STEP_INVALID');progress('B');tick(1);assert(#rejected==1 and #sent==2 and sent[2].stepId=='B')")
 
     def test_validation_rejection_is_not_retried(self):
         self.check("recovery:StartGrant(1);answer('TutorialGrant',sent[1].id,false,'TUTORIAL_GRANT_STALE');for i=1,20 do tick(20)end;assert(#sent==1 and #proofs==0 and #rejected==1 and #applied==0)")

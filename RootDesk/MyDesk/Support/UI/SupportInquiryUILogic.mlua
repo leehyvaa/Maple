@@ -738,9 +738,9 @@ script SupportInquiryUILogic extends Logic
 		local state=self._T.submitWait
 		if state==nil or state.queryId~="" or state.exhausted then return end
 		if not self:IsSubmissionOwnerCurrent(self._T.submissionOwner) then return end
-		if (state.owner.waitReads or 0)>=2 then state.exhausted=true;self:SubmissionStatus("unconfirmed");return end
+		if (state.owner.waitReads or 0)>=2 then state.exhausted=true;self:ReleaseSubmissionWait(state);return end
 		state.statusWanted=true
-		_UIRequestWaitLogic:DeferRead(state.owner,{current=function() return self._T.submitWait==state and self:IsSubmissionOwnerCurrent(self._T.submissionOwner) end,
+		local deferred=_UIRequestWaitLogic:DeferRead(state.owner,{current=function() return self._T.submitWait==state and self:IsSubmissionOwnerCurrent(self._T.submissionOwner) end,
 			read=function()
 				local player=_UserService.LocalPlayer
 				local bridge=isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
@@ -754,6 +754,21 @@ script SupportInquiryUILogic extends Logic
 				_GameRequestBridgeSupportInquiryLogic:RequestReadSupportInquiry(bridge,_HttpService:JSONEncode({kind="SUBMISSION_STATUS",
 					submissionId=state.submissionId,requestId=state.id,part=state.part}),state.queryId)
 			end})
+		-- Recovery reads OFF: no proof can arrive, so the lock must not outlive this deadline either.
+		if not deferred then state.exhausted=true;self:ReleaseSubmissionWait(state) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseSubmissionWait(table state)
+		-- Proof is spent: unlock Submit but keep the frozen identity, so a press re-sends the same submission.
+		-- The server answers a repeated identity from its stored ticket or idempotent upload parts, never a second ticket.
+		if self._T.submitWait~=state then return end
+		_UIRequestWaitLogic:Close(state.owner)
+		self._T.submitWait=nil
+		self.SubmitRequestId="" self._T.uploadNextAt=nil
+		if self:VisibleSubmissionForm() then self:RefreshForm() end
+		self:SubmissionStatus("unconfirmed")
+		log("[VRF] DE-SUPPORT SUBMIT_PROOF_RELEASED part="..tostring(state.part))
 	end
 
 	@ExecSpace("ClientOnly")

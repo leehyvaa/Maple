@@ -283,18 +283,18 @@ Maker 작업 폴더는 `C:/DungeonExplorers`로 유지한다. 에이전트는 �
 | `RESILIENCE_SHADOW_ENABLED` | true | 신규 would-reject 관측 중지 | 현재 경제 안전 검증 유지 |
 | `RESILIENCE_ENFORCE_ENABLED` | false | 새 검증 enforcement 해제 | 기존 경제 검증은 유지; reader 호환성 유지 |
 | `RESILIENCE_REQUEST_EXCEPTION_GUARD_ENABLED` | true | 새 요청 자동 복원 중지; 실패 범위 readonly와 오류 응답 유지 | 요청 직전 dirty/generation 보존; 경제 barrier·무강퇴 실패 종료는 유지 |
-| `RESILIENCE_REQUEST_FAILURE_SUPPRESSION_ENABLED` | true | 신규 반복 실패 억제 판정 중지; 이미 제한한 기능은 검증 뒤 별도 해제 | 공유 DB/전역 flag 자동 변경 없음; receipt·원문 불변 |
+| `RESILIENCE_REQUEST_FAILURE_SUPPRESSION_ENABLED` | true | 신규 반복 실패 억제 판정 중지; 이미 제한한 기능도 60초 냉각 뒤 다음 요청에서 재평가 | 공유 DB/전역 flag 자동 변경 없음; receipt·원문 불변 |
 | `RESILIENCE_CLIENT_WAIT_RECOVERY_ENABLED` | true | 새 자동 화면 재조회 중지; 소유 UI의 유한 timeout·비차단 안내 유지 | 표시 timeout은 서버 거래 취소가 아님; late 결과·서버 정산 보호 유지 |
 | `RESILIENCE_FAULT_INJECTION_ENABLED` | false | 새 주입 거절·기존 주입 적용 중지 | 코드도 Maker를 요구, Published에서는 미리 설정한 주입도 거절. 공유 포트 잔여 횟수는 OFF 중 소비하지 않고 OnEndPlay에서 제거 |
 | `RESILIENCE_MARKET_PERIODIC_ENABLED` | true | 새 서버 주기 REFRESH 중지; 기존 화면 진입 정산·in-flight 수습 유지 | 메모리 배지 snapshot 유지, 공유 schema/key 변경 없음 |
 | `RESILIENCE_MARKET_SLOW_POLL_ENABLED` | false | 기본90초 주기 사용; ON이면 카탈로그 절약 주기180초 선택 | 운영 override만 변경, 계정·시장 schema/key 변경 없음 |
-| `RESILIENCE_LEGACY_TERMINAL_MIGRATION_ENABLED` | false | 새 legacy terminal 표현 변환 중지; 미수령 지급권과 원문은 보호 | 이미 변환한 a23 지원 header/draft reader 유지 |
+| `RESILIENCE_LEGACY_TERMINAL_MIGRATION_ENABLED` | true | 새 legacy terminal 표현 변환 중지(OFF면 해당 계정의 탐험 기록 연관 도메인이 읽기 전용 격리됨 — 긴급 시에만); 미수령 지급권과 원문은 보호 | 이미 변환한 a23 지원 header/draft reader 유지 |
 
 카탈로그 fallback/보유 정의 복구 플래그를 제거한 현재 resilience 플래그는20개(전체40행)다. all-false 문자열 공유 상태의 호스트 직렬화 크기는 761→1,648 bytes로, 4,000-byte Set tier는1→1이다. 기존 출시20개 legacy key 조회 목록은 고정되어 플래그 추가로 정상 읽기가 늘지 않는다. 기존 상태 문서의 정상 갱신은 Get1회이고, 문서 부재의 legacy 읽기는 종전처럼 문서+20키의 Get21회다. Maker 전파/실제 크레딧은 위 체크리스트에서 확인한다.
 
 스위치 조합 규칙: ROLLFORWARD OFF는 재전송만 중단하며 RECHECK ON인 동안 기존 UNKNOWN 확인은 계속한다. RECHECK OFF는 예정된 확인도 정지하므로 자동 해제가 일시 중단되는 긴급 운영 상태다. pending이 있는 OFF는 SEV2로 계속 표시하고 운영자가 원인을 해결한 뒤 RECHECK/LIVE_RELOAD를 다시 켜야 한다. 재활성화 책임을 유저 재시도/재접속으로 넘기지 않는다. 이를 정상 해소나 무중단 계약 PASS로 기록하지 않는다. 두 플래그가 OFF여도 동결 거래·원문·지급 영수증·경제 barrier는 남으며 이미 시작한 native 응답은 안전하게 수습한다.
 
-표의 **20개 플래그**는 새 동작의 선택을 제어한다. 기본 안전 장치(원문/영수증/경제 barrier 보존, 무강퇴 오류 응답, 유한 UI timeout)는 OFF에서도 유지한다. 반복 실패 억제는 추가 지시3의 요청종류+root fingerprint별 메모리 제한으로 제안하며, 전 월드 SEV1 자동 킬 스위치 조작과 다르다. 초기 제안은 **60초 동안 같은 원인 3회 연속 실패** 후 해당 기능만 SEV2 제한, 확인된 코드/카탈로그 변경 또는 부작용 없는 검증 조회 후 해제다. 이 수치도 승인 전 확정하지 않는다.
+표의 **20개 플래그**는 새 동작의 선택을 제어한다. 기본 안전 장치(원문/영수증/경제 barrier 보존, 무강퇴 오류 응답, 유한 UI timeout)는 OFF에서도 유지한다. 반복 실패 억제는 추가 지시3의 요청종류+root fingerprint별 메모리 제한으로 제안하며, 전 월드 SEV1 자동 킬 스위치 조작과 다르다. 현재 구현은 **60초 동안 같은 원인 3회 연속 실패** 후 해당 기능만 SEV2 제한하고, 제한 시점부터 **60초 냉각 뒤 다음 요청에서 실패 창을 새로 평가**한다(세션 고정 잠금 아님). 원인이 계속되면 다시 3회 실패 후 제한된다.
 
 **실제 운영 경로:** 본부의 운영 관리(`Navigate("OPEN_OPERATIONS_ADMIN", "")`) → 설정·도구 → **기능 켜기 · 끄기** → 기능 설정에서 flag 선택 → 새 값 확인 → **이 값으로 저장**. `OperatorWorkspaceUILogic.OpenFlag/ReviewDraft`의 typed form을 사용한다. 텍스트 명령 콘솔은 현 코드에서 Maker 전용이므로 라이브 대응 경로로 쓰지 않는다. 필요 권한은 `LIVEOPS_FLAG_WRITE`(OPERATIONS/SECURITY_ADMIN 또는 명시 legacy capability)이며 Maker도 권한을 면제하지 않는다.
 

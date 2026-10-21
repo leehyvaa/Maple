@@ -14,9 +14,10 @@ class ObservedResultTests(unittest.TestCase):
         cls.h = create_harness()
         cls.lua = cls.h.lua
         cls.h.load_class('GameRequestBridgeComponent', {'SendTrackedResult', 'FindObservedResult',
-            'FinalizeObservedResult', 'ReceiveObservedResult', 'ObserveResultUntilKnown'})
+            'FinalizeObservedResult', 'ReceiveObservedResult', 'ObserveResultUntilKnown',
+            'NoteRequestAdmission', 'ResolveSilentWaiters'})
         cls.h.load_class('GameRequestBridgeSupportLogic', {'IsCallerBridge', 'IsRequestEnvelope',
-            'AdmitRequest', 'ReleaseRequestState', 'RunQueuedRequest'})
+            'AdmitRequest', 'ReleaseRequestState', 'RunQueuedRequest', 'HasQueuedRequests'})
         cls.h.load_class('GameRequestBridgeObservedResultLogic')
 
     def setUp(self):
@@ -85,7 +86,8 @@ class ObservedResultTests(unittest.TestCase):
           send(true,'OK');bridge:FinalizeObservedResult(true)
           senderUserId='other';query();assert(#events==0)
           senderUserId='u';query('ClaimResult');assert(not events[1].Known)
-          query('ManualCommand','different');assert(not events[2].Known)
+          query('ManualCommand','different')
+          assert(events[2].Known and not events[2].Ok and events[2].Code=='REQUEST_NOT_STARTED')
           query(nil,nil,'');assert(#events==2)
           query();query();query();assert(#events==4,'per-endpoint proof budget was bypassed')
           assert(delivered==1)
@@ -133,11 +135,15 @@ class ObservedResultTests(unittest.TestCase):
 
     def test_definitive_failure_can_be_replaced_by_success_but_success_never_regresses(self):
         self.lua.execute('''
+          -- A business rejection tracks no committed write unit for its own request.
+          save._T.requestUnits={}
           send(false,'INVENTORY_FULL');bridge:FinalizeObservedResult(true)
           assert(bridge:FindObservedResult('ManualCommand','original').known)
           assert(not bridge:FindObservedResult('ManualCommand','original').ok)
+          save._T.requestUnits={unit}
           send(true,'OK');bridge:FinalizeObservedResult(true)
           local sequence=bridge:FindObservedResult('ManualCommand','original').sequence
+          save._T.requestUnits={}
           send(false,'INVENTORY_FULL');bridge:FinalizeObservedResult(true)
           local proof=bridge:FindObservedResult('ManualCommand','original')
           assert(proof.ok and proof.sequence==sequence and #bridge._T.observedResults.order==1)
@@ -145,6 +151,8 @@ class ObservedResultTests(unittest.TestCase):
 
     def test_observers_replace_same_identity_bound_expire_and_never_push_unknown(self):
         self.lua.execute('''
+          bridge:NoteRequestAdmission('original','OK')
+          for i=1,40 do bridge:NoteRequestAdmission('wait-'..i,'OK')end
           bridge:ObserveResultUntilKnown('ManualCommand','original','old-query')
           bridge:ObserveResultUntilKnown('ManualCommand','original','new-query')
           context.pendingCommit=true;send(true,'OK');bridge:FinalizeObservedResult(true);assert(#events==0)
@@ -155,8 +163,59 @@ class ObservedResultTests(unittest.TestCase):
           local n=0;for _,unused in pairs(bridge._T.observedResultWaiters)do n=n+1 end;assert(n==16)
           _UtilLogic.ElapsedSeconds=311;bridge:PruneObservedResults()
           assert(next(bridge._T.observedResultWaiters)==nil)
+          bridge:NoteRequestAdmission('leaving','OK')
           bridge:ObserveResultUntilKnown('ManualCommand','leaving','q-leave')
           support:ReleaseRequestState(owner);assert(bridge._T.observedResultWaiters==nil)
+        ''')
+
+    def test_request_dropped_before_admission_is_final_not_started(self):
+        # Rate-limit/queue drops send no reply; a proof query must not leave the client waiting forever.
+        self.lua.execute('''
+          query('ManualCommand','dropped','q-drop')
+          assert(#events==1 and events[1].Known and not events[1].Ok and events[1].Code=='REQUEST_NOT_STARTED')
+          bridge:NoteRequestAdmission('rejected','PERSISTENCE_DOMAIN_UNAVAILABLE')
+          query('ManualCommand','rejected','q-rej')
+          assert(events[2].Known and not events[2].Ok and events[2].Code=='PERSISTENCE_DOMAIN_UNAVAILABLE')
+        ''')
+
+    def test_admitted_or_pending_requests_are_never_reported_not_started(self):
+        self.lua.execute('''
+          bridge:NoteRequestAdmission('retry','LOAD_NOT_READY');bridge:NoteRequestAdmission('retry','OK')
+          bridge:NoteRequestAdmission('retry','RATE_LIMITED')
+          assert(bridge:ResolveSilentRequest('retry')==nil,'an admitted identity may have run')
+          save._T.pendingWriteRecoveries={incident={requestId='pending'}}
+          assert(bridge:ResolveSilentRequest('pending')==nil)
+          save._T.pendingWriteRecoveries=nil
+          save._T.pendingBusinessContinuations={MARKET_BIDS={requests={market={operation='RequestBid'}}}}
+          assert(bridge:ResolveSilentRequest('market')==nil)
+          save._T.pendingBusinessContinuations=nil;save.OperationInProgress=true
+          assert(bridge:ResolveSilentRequest('busy')==nil);save.OperationInProgress=false
+        ''')
+
+    def test_query_behind_queued_work_is_answered_when_queue_drains(self):
+        self.lua.execute('''
+          save.RunAccountOperation=function(_,name,ready,invoke)return invoke()end
+          manager.BlockUnsafeSaves=function()error('queued work must not throw')end
+          support:RunQueuedRequest(bridge,'u','RequestManualCommand',function()
+            query('ManualCommand','late-drop','q-late')
+            assert(#events==1 and not events[1].Known,'queued work may still be the original request')
+          end,'','','')
+          assert(#events==2 and events[2].QueryId=='q-late' and events[2].Known and not events[2].Ok)
+          assert(events[2].Code=='REQUEST_NOT_STARTED' and next(bridge._T.observedResultWaiters)==nil)
+        ''')
+
+    def test_completed_failure_without_committed_write_becomes_final(self):
+        self.lua.execute('''
+          unit.committed=false;send(false,'SAVE_FAILED');bridge:FinalizeObservedResult(true)
+          -- Rollback left only an uncommitted unit: the server's own reply is final.
+          local proof=bridge:FindObservedResult('ManualCommand','original')
+          assert(proof.known and not proof.ok and proof.code=='SAVE_FAILED')
+          save._T.pendingWriteRecoveries={incident={requestId='uncertain'}}
+          send(false,'ATOMIC_COMMIT_UNCERTAIN','uncertain');bridge:FinalizeObservedResult(true)
+          assert(not bridge:FindObservedResult('ManualCommand','uncertain').known)
+          save._T.pendingWriteRecoveries=nil;unit.committed=true
+          send(false,'LEAGUE_RESPONSE_UNCERTAIN','partial');bridge:FinalizeObservedResult(true)
+          assert(not bridge:FindObservedResult('ManualCommand','partial').known,'a committed unit is not a final failure')
         ''')
 
     def test_proof_rpc_observer_and_response_exceptions_remain_local_and_reported(self):

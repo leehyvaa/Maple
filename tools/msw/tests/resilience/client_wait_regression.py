@@ -164,6 +164,45 @@ class ClientWaitTests(unittest.TestCase):
           assert(entry.Phase=='IDLE' and #entryRoutes==1)
         ''')
 
+    def test_entry_unanswered_proof_is_requeried_every_thirty_seconds_and_known_failure_releases_home(self):
+        # The server observer can expire without a push; HOME must not stay RECOVERING for the session.
+        self.entry_fixture()
+        self.check('''
+          _UtilLogic.ElapsedSeconds=100
+          entry:BeginRequest('ABANDON');local original=entry.RequestId
+          waiters:Advance(10);waiters:Advance(2);local first=entry.RequestId
+          entry:ObserveEntryResult(first,'ManualCommand',original,false,false,'UNKNOWN')
+          _UtilLogic.ElapsedSeconds=129;entry:OnUpdate(.1);assert(#entryProofReads==1)
+          _UtilLogic.ElapsedSeconds=130;entry:OnUpdate(.1);assert(#entryProofReads==2 and entryProofReads[2].id==original)
+          entry:OnUpdate(.1);assert(#entryProofReads==2)
+          local second=entry.RequestId
+          entry:ObserveEntryResult(second,'ManualCommand',original,true,false,'REQUEST_NOT_STARTED')
+          assert(entry.Phase=='IDLE' and entry._T.entryPending==nil and entryButton.Enable and #entryRoutes==0)
+        ''')
+
+    def test_entry_late_definite_rejection_of_original_mutation_is_final(self):
+        self.entry_fixture()
+        self.check('''
+          entry:BeginRequest('ABANDON');local original=entry.RequestId
+          waiters:Advance(10);waiters:Advance(2);assert(entry.Phase=='PROOF_RECOVERY')
+          entry:OnRequestResult({Topic='REQUEST_RESULT',Action='ManualCommand',PayloadJson={clientActionId=original,ok=false,code='SAVE_FAILED'}})
+          assert(entry._T.entryPending~=nil)
+          entry:OnRequestResult({Topic='REQUEST_RESULT',Action='ManualCommand',PayloadJson={clientActionId=original,ok=false,code='RUN_VERSION_CONFLICT'}})
+          assert(entry.Phase=='IDLE' and entry._T.entryPending==nil and entry.RequestId=='')
+        ''')
+
+    def test_entry_confirmed_intent_with_spent_read_budget_is_released(self):
+        self.entry_fixture()
+        self.check('''
+          entry:BeginRequest('ABANDON');local original=entry.RequestId
+          waiters:Advance(10);waiters:Advance(2)
+          entry:ObserveEntryConfirmation(original);waiters:Advance(2);assert(#entryReads==1)
+          local verify=entry.RequestId
+          entry:OnRequestResult({Topic='REQUEST_RESULT',Action='GetDispatchData',PayloadJson={clientActionId=verify,ok=false,code='STORAGE_READ_FAILED'}})
+          entry:OnUpdate(.1);waiters:Advance(2)
+          assert(entry.Phase=='IDLE' and entry._T.entryPending==nil and entryButton.Enable)
+        ''')
+
     def test_entry_silent_reads_have_two_query_limit_without_native_timer_or_permanent_owner(self):
         self.entry_fixture()
         self.check('''
@@ -861,6 +900,31 @@ class ClientWaitTests(unittest.TestCase):
           waiters:Advance(2);assert(reads==2 and not shop.PurchaseInFlight)
         ''')
 
+    def test_shop_dropped_order_asks_final_result_and_known_answer_releases_it(self):
+        # A purchase dropped before admission gets no reply; the shop must not stay locked for the session.
+        self.h.load_class('ShopUILogic', {'QueryShopOrder'})
+        load_authored_handler(self.h, 'ShopUILogic', 'OnShopObserved')
+        self.check('''
+          local shop=_ShopUILogic;local serial=0;local proofs={}
+          shop._T={waitOwner={active=true},shopOrder={requestId='order',productId='item',quantity=1}}
+          shop.ScreenRoot={Enable=true};shop.StatusText={Text=''};shop.ConfirmPopup={Enable=true}
+          shop.PurchaseInFlight=true;shop.PendingGetShopId='';shop.PendingPurchaseId='order'
+          shop.Render=function()end;shop.CloseConfirmPopup=function()shop.ConfirmPopup.Enable=false end
+          shop.ErrorMessage=function(_,code)return 'error:'..code end
+          _UtilLogic={ElapsedSeconds=100,NewGuid=function()serial=serial+1 return tostring(serial)end}
+          _UserService={LocalPlayer={GetComponent=function()return {}end}}
+          _GameRequestBridgeSeasonLogic={RequestGetShop=function()end,
+            RequestPurchaseShopProduct=function()error('MUTATION_REPLAY')end}
+          _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,b,op,id,q)
+            table.insert(proofs,{operation=op,id=id,query=q})end}
+          shop:TrackShopOrder();waiters:Advance(2);waiters:Advance(8)
+          assert(#proofs==1 and proofs[1].operation=='PurchaseShop' and proofs[1].id=='order')
+          shop:OnShopObserved({RequestId='order',QueryId='other',Known=true,Ok=false,Code='REQUEST_NOT_STARTED'})
+          assert(shop._T.shopOrder~=nil)
+          shop:OnShopObserved({RequestId='order',QueryId=proofs[1].query,Known=true,Ok=false,Code='REQUEST_NOT_STARTED'})
+          assert(shop._T.shopOrder==nil and shop.PendingPurchaseId=='' and shop.StatusText.Text=='error:REQUEST_NOT_STARTED')
+        ''')
+
     def test_shop_confirmation_while_closed_does_not_reopen_or_issue_read(self):
         self.check('''
           local shop=_ShopUILogic
@@ -898,14 +962,25 @@ class ClientWaitTests(unittest.TestCase):
           assert(not loading.Canvas.BlocksRaycasts and not loading.StartupBlackoutCanvas.BlocksRaycasts and not busy)
         ''')
 
-    def test_loading_two_second_cover_release_does_not_confirm_account(self):
+    def test_slow_loading_keeps_cover_through_request_wait_deadlines(self):
+        # A slow device load is not a stalled request: the 2 s/10 s wait deadlines must not lift or cancel it.
         self.loading_fixture()
         self.check('''
-          loading:OnUpdate(.1);waiters:Advance(2)
-          assert(not loading.Root.Enable and not loading.StartupBlackout.Enable and not busy)
-          assert(not loading.ContentReady and loading.Mode=='STARTUP')
-          waiters:Advance(8)
-          assert(loading.Mode=='' and not loading.ContentReady)
+          for i=1,120 do loading:OnUpdate(.1);waiters:Advance(.1) end
+          assert(loading.Mode=='STARTUP' and loading.Root.Enable and loading.StartupBlackout.Enable and busy)
+          assert(loading.Canvas.BlocksRaycasts and toasts==0)
+          assert(waiters.Counters['IllustratedLoading:VISUAL']==nil)
+        ''')
+
+    def test_loading_exception_routes_to_queued_destination(self):
+        self.loading_fixture()
+        self.check('''
+          routes={};_UIScreenStateLogic={Navigate=function(_,action,payload)table.insert(routes,action)end}
+          loading.QueuedAction='OPEN_PRODUCT_HOME';loading.QueuedPayload=''
+          loading.TickStartupWarmup=function()error('synthetic-warmup')end
+          loading:OnUpdate(.1)
+          assert(loading.Mode=='' and not loading.Root.Enable and not busy)
+          assert(#routes==1 and routes[1]=='OPEN_PRODUCT_HOME')
         ''')
 
     def test_ready_loading_animation_is_not_counted_as_server_wait(self):
@@ -914,7 +989,7 @@ class ClientWaitTests(unittest.TestCase):
           loading.AssetsReady=true;loading.ContentReady=true;loading.UIWarmReady=true
           loading:OnUpdate(.1);waiters:Advance(2)
           assert(loading.Root.Enable and toasts==0)
-          assert(waiters.Counters['IllustratedLoading:VISUAL'].timedOut==0)
+          assert(waiters.Counters['IllustratedLoading:VISUAL']==nil)
         ''')
 
 
@@ -977,7 +1052,8 @@ class ClientWaitTests(unittest.TestCase):
           _UIPresentationEventBusLogic.DecodePresentationEnvelope=function()error('ENTRY_ENVELOPE')end
           assert(not pcall(function()entry:OnRequestResult({})end))
           enabled=false;waiters:Advance(2);waiters:Advance(8)
-          assert(entryButton.Enable and entry._T.entryPending.id==original and #entryReads==1)
+          -- A read-only intent with automatic reads OFF is released instead of locking HOME for the session.
+          assert(entryButton.Enable and entry._T.entryPending==nil and entry.Phase=='IDLE' and #entryReads==1)
           entry:OnEndPlay();waiters:Advance(100);assert(next(waiters.PendingReads)==nil)
           _UIPresentationEventBusLogic.DecodePresentationEnvelope=function(_,topic,action,value)return value end
           _UIPresentationEventBusLogic.DecodeObject=function(_,value)return value end

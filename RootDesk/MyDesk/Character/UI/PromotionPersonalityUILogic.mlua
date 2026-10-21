@@ -55,6 +55,8 @@ script PromotionPersonalityUILogic extends Logic
 				if self.ClaimRequestId == requestId then self._T.claimProofWanted = true self:ScheduleClaimProof() end
 				return
 			end
+			-- A sent choice with no reply (possibly dropped before admission) asks the server for its final result.
+			if operation == "Personality" and self.ResolveId == requestId then self:QueryResolve() end
 			if self._T.readRequestId == requestId then self._T.readRequestId = "" end
 			self.Busy = false
 			self._T.observationWanted = true
@@ -66,12 +68,46 @@ script PromotionPersonalityUILogic extends Logic
 	method void ScheduleClaimProof()
 		-- A lost promotion claim reply is observed by original ID before reading or resolving its candidate.
 		local owner = self._T.waitOwner
-		if owner == nil or self.ClaimRequestId == "" or (self._T.claimQueryId or "") ~= "" or self.OwnerContext == nil then return end
-		_UIRequestWaitLogic:DeferRead(owner, {current=function() return self._T.waitOwner == owner and self.ClaimRequestId ~= "" end,
-			read=function()
-				self._T.claimQueryId = "promotion-claim-proof-" .. _UtilLogic:NewGuid()
-				_GameRequestBridgeObservedResultLogic:RequestObservedResult(self.OwnerContext.bridge, "ClaimLifecycleJob", self.ClaimRequestId, self._T.claimQueryId)
-			end})
+		if owner == nil or self.ClaimRequestId == "" or self.OwnerContext == nil then return end
+		if (self._T.claimQueryId or "") ~= "" then
+			-- An unanswered or unknown answer is asked again at most every 30 s; it must not block later promotions.
+			if _UtilLogic.ElapsedSeconds - (self._T.claimQueriedAt or 0) >= 30 then self:SendClaimProof() end
+			return
+		end
+		if _UIRequestWaitLogic:DeferRead(owner, {current=function() return self._T.waitOwner == owner and self.ClaimRequestId ~= "" end,
+			read=function() self:SendClaimProof() end}) then return end
+		-- A spent read budget cannot strand the claim; OFF still pauses automatic reads.
+		if _UIRequestWaitLogic:Enabled() then self:SendClaimProof() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendClaimProof()
+		-- Metadata-only final-result query; it never resubmits the promotion claim.
+		if self.ClaimRequestId == "" or self.OwnerContext == nil then return end
+		self._T.claimQueriedAt = _UtilLogic.ElapsedSeconds
+		self._T.claimQueryId = "promotion-claim-proof-" .. _UtilLogic:NewGuid()
+		_GameRequestBridgeObservedResultLogic:RequestObservedResult(self.OwnerContext.bridge, "ClaimLifecycleJob", self.ClaimRequestId, self._T.claimQueryId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void QueryResolve()
+		-- Metadata-only final-result query for the sent choice, at most every 30 s; it never resubmits KEEP or APPLY.
+		if self.ResolveId == "" or not self._T.resolveSent or self.OwnerContext == nil or self.OwnerContext.bridge == nil then return end
+		if self._T.resolveQueriedAt ~= nil and _UtilLogic.ElapsedSeconds - self._T.resolveQueriedAt < 30 then return end
+		self._T.resolveQueriedAt = _UtilLogic.ElapsedSeconds
+		self._T.resolveQueryId = "promotion-personality-proof-" .. _UtilLogic:NewGuid()
+		_GameRequestBridgeObservedResultLogic:RequestObservedResult(self.OwnerContext.bridge, "Personality", self.ResolveId, self._T.resolveQueryId)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnPersonalityObserved(PersistenceObservedResultEvent event)
+		-- A known final result ends the sent choice; a failure leaves the server's pending choice untouched.
+		if self.ResolveId == "" or event.RequestId ~= self.ResolveId or event.Operation ~= "Personality"
+			or event.QueryId ~= (self._T.resolveQueryId or "") or not event.Known then return end
+		if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.waitOwner, self.ResolveId) end
+		if not event.Ok then log_warning("DE-UI PROMOTION_PERSONALITY_FAILED code=" .. tostring(event.Code)) end
+		self:ResetSession()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -91,8 +127,12 @@ script PromotionPersonalityUILogic extends Logic
 		-- At most two authoritative reads observe the choice receipt; no timeout repeats a selection.
 		local owner = self._T.waitOwner
 		if owner == nil or self.OwnerContext == nil or (self._T.readRequestId or "") ~= "" then return end
-		_UIRequestWaitLogic:DeferRead(owner, {current=function() return self._T.waitOwner == owner and self.OwnerContext ~= nil end,
-			read=function() self:RequestSnapshotRead() end})
+		if _UIRequestWaitLogic:DeferRead(owner, {current=function() return self._T.waitOwner == owner and self.OwnerContext ~= nil end,
+			read=function() self:RequestSnapshotRead() end}) or not _UIRequestWaitLogic:Enabled() then return end
+		-- The read budget is spent: a sent choice is settled by its final-result query; an unsent comparison is
+		-- abandoned like any hidden one (the server keeps its pending choice) so later promotions are not blocked.
+		if self.ResolveId ~= "" and self._T.resolveSent then self:QueryResolve()
+		elseif self.ClaimRequestId == "" then self:ResetSession() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -159,6 +199,7 @@ script PromotionPersonalityUILogic extends Logic
 		self._T.waitOwner, self._T.readRequestId, self._T.resolveSent = nil, "", false
 		self._T.background, self._T.claimBackground, self._T.observationWanted = false, false, false
 		self._T.claimQueryId, self._T.claimProofWanted, self._T.claimConfirmed, self._T.keepReady = "", false, false, false
+		self._T.claimQueriedAt, self._T.resolveQueryId, self._T.resolveQueriedAt = nil, "", nil
 		if isvalid(self.PopupRoot) then self.PopupRoot.Enable = false end
 		self.ClaimRequestId = ""
 		self.CharacterId = ""
@@ -437,6 +478,7 @@ script PromotionPersonalityUILogic extends Logic
 			end
 			self.PopupRoot.Enable, self.Busy, self._T.background = false, false, true
 			if self.ResolveId ~= "" then self.Dismissed = true end
+			if operation == "Personality" and not envelope.ok then self:QueryResolve() end
 			self._T.observationWanted = true
 			self:ScheduleSnapshotRead()
 			return
@@ -468,6 +510,7 @@ script PromotionPersonalityUILogic extends Logic
 		if self:IsHandingOffGrowth() then self:TickGrowthHandoff(delta) return end
 		self:DispatchConfirmedDismissal()
 		if self._T.claimProofWanted and self.ClaimRequestId ~= "" then self:ScheduleClaimProof() end
+		if (self._T.resolveQueryId or "") ~= "" then self:QueryResolve() end
 		if self._T.observationWanted and self.CharacterId ~= "" and self.ClaimRequestId == "" then self:ScheduleSnapshotRead() end
 		if self.Dismissed then return end
 		if self.CharacterId ~= "" and self.OwnerContext ~= nil and (not self.OwnerRoot.EnabledInHierarchy

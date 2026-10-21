@@ -84,7 +84,8 @@ script TutorialRequestRecoveryLogic extends Logic
 			end,
 			expired=function()
 				if not self:Current(entry) then return end
-				entry.expired, entry.quiet, entry.retryIn = true, true, nil
+				entry.expired, entry.quiet = true, true
+				if not entry.resendSafe then entry.retryIn = nil end
 				self.Ports.quiet()
 			end})
 		self:Send(entry)
@@ -93,7 +94,8 @@ script TutorialRequestRecoveryLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Send(table entry)
 		-- Only a confirmed transient rejection may reach this path again, using the same ID and fields.
-		if not self:Current(entry) or entry.expired or entry.failed or entry.confirmed then return end
+		if not self:Current(entry) or entry.failed or entry.confirmed then return end
+		if entry.expired and not entry.resendSafe then return end
 		local bridge = self.Ports.bridge()
 		if bridge == nil then entry.quiet=true; self.Ports.quiet(); return end
 		entry.attempts += 1
@@ -168,19 +170,36 @@ script TutorialRequestRecoveryLogic extends Logic
 			return true
 		end
 		local code = envelope.code or ""
-		local transient = code == "LOAD_NOT_READY" or code == "ACCOUNT_BUSY" or code == "RATE_LIMITED"
-			or code == "STORAGE_UNAVAILABLE" or code == "STORAGE_READ_FAILED"
-		if transient and entry.attempts < 3 and not entry.expired and _UIRequestWaitLogic:Enabled() then
-			entry.retryIn = 2
-			return true
-		end
+		if self:RetryBeforeAdmission(entry, code) then return true end
 		local uncertain = {SAVE_FAILED=true, ATOMIC_COMMIT_UNCERTAIN=true, PERSISTENCE_RECOVERING=true,
-			PERSISTENCE_DOMAIN_UNAVAILABLE=true, REQUEST_EXCEPTION=true, INTERNAL_ERROR=true}
+			REQUEST_EXCEPTION=true, INTERNAL_ERROR=true}
 		entry.quiet = true
 		self.Ports.quiet()
-		if uncertain[code] then self:ScheduleRead(entry)
-		else entry.failed=true; entry.retryIn=nil; _UIRequestWaitLogic:Resolve(entry.owner,entry.id); self.Ports.reject(code) end
+		if uncertain[code] then self:ScheduleRead(entry) else self:Fail(entry, code) end
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean RetryBeforeAdmission(table entry, string code)
+		-- A rejection before admission ran no business code, so the released client's same-identity resend is safe.
+		-- It must not wait for the recovery policy: a fresh server rejects with FEATURE_DISABLED before its flags load.
+		local preAdmission = code == "LOAD_NOT_READY" or code == "ACCOUNT_BUSY" or code == "RATE_LIMITED"
+			or code == "STORAGE_UNAVAILABLE" or code == "STORAGE_READ_FAILED" or code == "FEATURE_DISABLED"
+			or code == "REQUEST_TEMPORARILY_UNAVAILABLE" or code == "REQUEST_NOT_STARTED"
+			or code == "PERSISTENCE_DOMAIN_UNAVAILABLE"
+		if not preAdmission or entry.attempts >= 6 then return false end
+		entry.resendSafe, entry.queryId, entry.retryIn = true, nil, 2 * entry.attempts
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Fail(table entry, string code)
+		-- A final rejection retires this request; later progress must not queue behind it for the whole session.
+		entry.failed, entry.retryIn = true, nil
+		_UIRequestWaitLogic:Resolve(entry.owner, entry.id)
+		_UIRequestWaitLogic:Close(entry.owner)
+		if entry.operation == "TutorialPersist" and self.Entries.TutorialPersist == entry then self.Entries.TutorialPersist = nil end
+		self.Ports.reject(code)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -203,7 +222,7 @@ script TutorialRequestRecoveryLogic extends Logic
 		for _,entry in pairs(self.Entries) do
 			if entry.retryIn ~= nil then
 				entry.retryIn = math.max(0,entry.retryIn-math.max(0,delta))
-				if entry.retryIn == 0 and _UIRequestWaitLogic:Enabled() then entry.retryIn=nil; self:Send(entry) end
+				if entry.retryIn == 0 then entry.retryIn=nil; self:Send(entry) end
 			end
 			if entry.quiet and not entry.finished and not entry.failed then self:ScheduleRead(entry) end
 		end
@@ -216,8 +235,10 @@ script TutorialRequestRecoveryLogic extends Logic
 		-- Metadata is never routed through ApplyResult, so an old reward or snapshot cannot be presented twice.
 		local entry = self.Entries[event.Operation]
 		if entry == nil or entry.id ~= event.RequestId or entry.queryId ~= event.QueryId or not event.Known then return end
-		if event.Ok then self:Confirm(entry,nil)
-		else self:ObserveResult(event.Operation,{clientActionId=event.RequestId,ok=false,code=event.Code}) end
+		if event.Ok then self:Confirm(entry,nil); return end
+		-- A known failure is the server's final answer; never route it back into the uncertain read path.
+		if entry.finished or self:RetryBeforeAdmission(entry, event.Code) then return end
+		self:Fail(entry, event.Code)
 	end
 
 	@ExecSpace("ClientOnly")

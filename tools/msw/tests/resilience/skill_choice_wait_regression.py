@@ -29,7 +29,7 @@ class SkillChoiceWaitTests(unittest.TestCase):
           _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,raw)return raw end,
             DecodeObject=function(_,raw)return type(raw)=='table' and raw or nil end}
           _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
-          local serial=0;_UtilLogic={NewGuid=function()serial=serial+1 return 'id'..serial end}
+          local serial=0;_UtilLogic={ElapsedSeconds=100,NewGuid=function()serial=serial+1 return 'id'..serial end}
           calls={};routes={};renders=0;enabled=true
           _UIScreenStateLogic={CurrentScreen='SKILL_CHOICE',Navigate=function(_,action,payload)table.insert(routes,{action=action,payload=payload})end}
           _UIScreenRequestSessionLogic={GetOperationsPolicy=function()return {UI_REQUEST_TIMEOUT_SECONDS=12}end}
@@ -126,8 +126,44 @@ class SkillChoiceWaitTests(unittest.TestCase):
           waiters:Advance(2)
           recovery:OnRecoveryResponse(event('Load',calls[2].id,true,'OK',snapshot('another-start')))
           waiters:Advance(100);recovery:OnUpdate(100)
-          assert(#calls==2 and recovery.Intent.id==id and recovery.Intent.confirmed)
+          assert(#calls==2 and recovery.Intent==nil,'a confirmed start without its exact job must not hold the lock')
+          view:InvalidatePendingRequest();assert(view:BeginOwnedRequest('ResolveSkillChoice','after-')~='')
+        ''')
+
+    def test_retirement_malformed_jobs_never_continue(self):
+        self.lua.execute('''
+          begin('StartRetirement');recovery.Intent.confirmed=true
           assert(not recovery:ContinueRetirement(recovery.Intent,{lifecycle={jobs='malformed'}}))
+        ''')
+
+    def test_retirement_lost_recovery_read_releases_without_claim(self):
+        self.lua.execute('''
+          local id=begin('StartRetirement');waiters:Advance(2)
+          recovery:OnWriteConfirmed({RequestId=id,RequestOperation='RequestStartRetirement',StorageOperation='RETIREMENT_START'})
+          waiters:Advance(2);assert(#calls==2 and calls[2].op=='Load')
+          waiters:Advance(10);recovery:OnUpdate(1)
+          assert(recovery.Intent==nil and #calls==2)
+        ''')
+
+    def test_dropped_choice_is_asked_again_and_known_failure_is_final(self):
+        # A request dropped before admission never replies; the choice lock must resolve by a later final answer.
+        self.lua.execute('''
+          local id=begin('ResolveSkillChoice');waiters:Advance(2);waiters:Advance(8);waiters:Advance(2)
+          assert(#calls==2 and calls[2].op=='ObservedResult')
+          recovery:OnUpdate(1);assert(#calls==2,'re-query is rate limited')
+          _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+30;recovery:OnUpdate(1)
+          assert(#calls==3 and calls[3].op=='ObservedResult' and calls[3].original==id)
+          recovery:OnObserved({QueryId=calls[2].id,Operation='ResolveSkillChoice',RequestId=id,Known=true,Ok=false,Code='REQUEST_NOT_STARTED'})
+          assert(recovery.Intent~=nil,'a superseded query cannot settle the intent')
+          recovery:OnObserved({QueryId=calls[3].id,Operation='ResolveSkillChoice',RequestId=id,Known=true,Ok=false,Code='REQUEST_NOT_STARTED'})
+          assert(recovery.Intent==nil and #calls==3)
+        ''')
+
+    def test_spent_read_budget_still_sends_final_result_query(self):
+        self.lua.execute('''
+          local id=begin('RejectSkillChoice');waiters:Advance(2)
+          recovery.Intent.owner.waitReads=2;waiters:Advance(8)
+          assert(#calls==2 and calls[2].op=='ObservedResult' and calls[2].original==id)
         ''')
 
     def test_retirement_late_snapshot_pauses_new_child_while_off_then_keeps_stable_id(self):

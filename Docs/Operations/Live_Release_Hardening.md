@@ -532,7 +532,7 @@ Maker 현재 작업 트리는 빌드 Error/Warning 0, 최종 13도메인 정상 
 
 사용자 추가 지시2에 따라 P0~P7+A/B/C 및 추가 지시3의 플레이 중 예외·미확정 쓰기·클라이언트 대기를 **모두 완성해 한 번 배포**하고 단계별 커밋만 분리한다. 상점 가격·드롭/보상 표 등 무관 변경은 포함하지 않는다. 킬 스위치 이름·기본값·OFF 동작과 플레이북 정본은 기존 [Release_Runbook.md](Release_Runbook.md#기능별-킬-스위치--draft--미구현)의 승인 전 설계 절이다. 신규 런북 파일은 만들지 않는다. 추가 지시3 원문까지 확인했으며 아래 신규 계정·업무·대기 조사와 함께 적용한다.
 
-동일 세션의 과거 탐험 변환: `LegacyTerminalMigrationLogic`의 고정 결과/원문 사본 계획도 동일 `SubmitScopedRepair` 경계를 사용한다. 경제 보상을 재계산하지 않으며, ActiveRun/PendingJobs의 원문·generation·격리 revision을 재검증하고 같은 transaction의 ACK/재조회 확인 후에만 해당 격리를 해제한다. 명시적으로 일시적인 외부 draft 조회 실패만 10초(1000005는 60초) 이후 재계획하며, 형식 오류는 같은 revision에서 반복 조회하지 않는다. 원문/변환본과 다른 영역의 dirty 상태 보존을 실제 Coordinator 호스트 회귀 5개로 확인했다. Maker의 새→a23→새 실행은 여전히 NOT_RUN이다.
+동일 세션의 과거 탐험 변환: `LegacyTerminalMigrationLogic`의 고정 결과/원문 사본 계획도 동일 `SubmitScopedRepair` 경계를 사용한다. 경제 보상을 재계산하지 않으며, ActiveRun/PendingJobs의 원문·generation·격리 revision을 재검증하고 같은 transaction의 ACK/재조회 확인 후에만 해당 격리를 해제한다. 명시적으로 일시적인 외부 draft 조회 실패만 10초(1000005는 60초) 이후 재계획하며, 형식 오류는 같은 revision에서 반복 조회하지 않는다. 변환할 수 없는 구형 기록은 같은 계획에서 원문 사본을 남기고 그 기록만 정리(로그인 경로와 동일)하며, 확정 후 SEV2 `LEGACY_TERMINAL_QUARANTINED`(ITEM_ISOLATED, detailCode=사본 키)를 보고한다. 미래 storageModel은 격리를 유지한다. 원문/변환본과 다른 영역의 dirty 상태 보존을 실제 Coordinator 호스트 회귀 5개로 확인했다. Maker의 새→a23→새 실행은 여전히 NOT_RUN이다.
 
 저장 책임 분리: `PlayerSaveCoordinatorComponent`는 계정 업무 직렬화·generation·퇴장 저장을 소유한다. `PersistenceRecoverySupportLogic`은 제한된 메모리 핸들과 명시적 상태/ACK 콜백을 받아 복구 예약·확인·완료를 수행하고, `PersistenceWritePipelineLogic`은 기존 participant와 영수증의 실제 저장 경계를 담당한다. raw Component를 table로 넘겨 타입·의존성 검사를 우회하지 않는다. `PersistenceResiliencePortLogic`은 상태 조회·업무 후속 처리·대상 클라이언트 알림·고정 수리 계획을 기존 composition root에 연결한다. 이 분리는 저장 키/형식·스키마·영수증 의미를 바꾸지 않는다.
 

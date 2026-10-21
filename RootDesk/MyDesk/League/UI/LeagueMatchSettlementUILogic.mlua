@@ -575,7 +575,11 @@ script LeagueMatchSettlementUILogic extends Logic
 		local chest = settlement ~= nil and settlement.rewardChest or nil
 		if chest == nil or chest.available ~= true or chest.picked == true or self.PendingChestActionId ~= "" then return end
 		local previous = self._T.chestPendingIntent
-		if previous ~= nil and previous.settlementId == (settlement.settlementId or "") then return end
+		if previous ~= nil and previous.settlementId == (settlement.settlementId or "") then
+			-- The earlier pick is unresolved; ask for its final result instead of locking this chest silently.
+			if previous.stopped then self:QueryChestIntent(previous) end
+			return
+		end
 		local player = _UserService.LocalPlayer
 		if not isvalid(player) or player:GetComponent("script.GameRequestBridgeComponent") == nil then return end
 		self.PendingChestActionId = "league-chest-" .. _UtilLogic:NewGuid()
@@ -625,6 +629,36 @@ script LeagueMatchSettlementUILogic extends Logic
 		self:ClearChestRequest()
 		self:DeferChestPresentation(request)
 		log_warning("DE-LEAGUE REWARD_CHEST_PICK_TIMEOUT actionId=" .. actionId)
+		self:QueryChestIntent(request)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void QueryChestIntent(table request)
+		-- Metadata-only final-result query, at most every 30 s; it never resubmits the pick.
+		if request == nil or request.confirmed or self._T.chestPendingIntent ~= request
+			or (request.queriedAt ~= nil and _UtilLogic.ElapsedSeconds - request.queriedAt < 30) then return end
+		local player = _UserService.LocalPlayer
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge == nil then return end
+		request.queriedAt = _UtilLogic.ElapsedSeconds
+		request.queryId = "league-chest-proof-" .. _UtilLogic:NewGuid()
+		_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge, "PickLeagueRewardChest", request.actionId, request.queryId)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnChestObserved(PersistenceObservedResultEvent event)
+		-- A committed pick follows the write-proof read; a known failure frees the chest for a new pick.
+		local request = self._T.chestPendingIntent
+		if not event.Known or request == nil or request.actionId ~= event.RequestId or request.queryId ~= event.QueryId then return end
+		if event.Ok then self:ObserveChestWriteConfirmation(request.actionId, "LEAGUE_REWARD_CHEST") return end
+		request.stopped = true
+		self._T.chestPendingIntent = nil
+		if self._T.chestWaitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.chestWaitOwner, request.actionId) end
+		log_warning("DE-LEAGUE REWARD_CHEST_PICK_FAILED code=" .. tostring(event.Code))
+		if self.PendingChestActionId ~= "" or _UIScreenStateLogic.CurrentScreen ~= "LEAGUE_MATCH_SETTLEMENT"
+			or self.CachedSettlement == nil or self.CachedSettlement.settlementId ~= request.settlementId then return end
+		pcall(function() self:SetChestButtonsInteractable(true) end)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -659,6 +693,7 @@ script LeagueMatchSettlementUILogic extends Logic
 				local settlementId = ownsIntent and intent.settlementId or (self.CachedSettlement ~= nil and self.CachedSettlement.settlementId or "")
 				self:ClearChestRequest()
 				self:DeferChestPresentation(ownsIntent and intent or {settlementId=settlementId,actionId=envelope.clientActionId})
+				if ownsIntent then self:QueryChestIntent(intent) end
 				return
 			end
 			if ownsIntent then self._T.chestPendingIntent = nil end

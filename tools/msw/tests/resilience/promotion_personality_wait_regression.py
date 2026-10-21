@@ -16,7 +16,7 @@ class PromotionPersonalityWaitTests(unittest.TestCase):
         cls.h.load_class('UIRequestWaitLogic')
         cls.h.load_class('PromotionPersonalityUILogic')
         cls.h.load_class('CharacterMetaLogic', {'HandleResolvePersonality','DispatchAppearanceResult'})
-        for name in ('OnPresentation','OnPromotionClaimObserved','OnPersonalityWriteConfirmed'):
+        for name in ('OnPresentation','OnPromotionClaimObserved','OnPersonalityWriteConfirmed','OnPersonalityObserved'):
             load_authored_handler(cls.h,'PromotionPersonalityUILogic',name)
 
     def setUp(self):
@@ -24,7 +24,7 @@ class PromotionPersonalityWaitTests(unittest.TestCase):
           isvalid=function(v)return type(v)=='table'end
           log=function()end;log_warning=function()end;log_error=function()end
           _DataStorageService=setmetatable({},{__index=function()error('NO_CLIENT_DB')end})
-          local serial=0;_UtilLogic={NewGuid=function()serial=serial+1 return 'id'..serial end}
+          local serial=0;_UtilLogic={ElapsedSeconds=100,NewGuid=function()serial=serial+1 return 'id'..serial end}
           enabled=true;calls={};refreshes=0;visit=1
           waiters=_UIRequestWaitLogic;waiters:OnEndPlay();waiters:RegisterPolicyPort({enabled=function()return enabled end})
           p=_PromotionPersonalityUILogic
@@ -77,11 +77,58 @@ class PromotionPersonalityWaitTests(unittest.TestCase):
         self.lua.execute('''
           preview();p:Resolve(true);local id=p.ResolveId
           p:HandleMetaResult('Personality',result(false,'SAVE_FAILED'));waiters:Advance(2)
-          assert(not p.PopupRoot.Enable and p.ResolveId==id and p.ApplyCandidate and calls[3].op=='Snapshot')
-          p:HandleMetaResult('Snapshot',{ok=true,payloadJson=snap(calls[3].id)})
-          waiters:Advance(2);assert(calls[4].op=='Snapshot')
+          assert(calls[3].op=='ObservedResult' and calls[3].originalOp=='Personality' and calls[3].original==id)
+          assert(not p.PopupRoot.Enable and p.ResolveId==id and p.ApplyCandidate and calls[4].op=='Snapshot')
+          p:HandleMetaResult('Snapshot',{ok=true,payloadJson=snap(calls[4].id)})
+          waiters:Advance(2);assert(calls[5].op=='Snapshot')
           for i=1,20 do waiters:Advance(10);p:OnUpdate(10);p:Retry() end
-          assert(#calls==4 and p.ResolveId==id and p.Choice.candidateTag=='KEEN' and not p.RetryButton.Entity.Enable)
+          assert(#calls==5 and p.ResolveId==id and p.Choice.candidateTag=='KEEN' and not p.RetryButton.Entity.Enable)
+        ''')
+
+    def test_known_choice_failure_is_final_and_unblocks_next_promotion(self):
+        self.lua.execute('''
+          preview();p:Resolve(true);local id=p.ResolveId
+          p:HandleMetaResult('Personality',result(false,'SAVE_FAILED'))
+          local q=calls[3];assert(q.op=='ObservedResult' and q.original==id)
+          p:OnPersonalityObserved({Operation='Personality',RequestId=id,QueryId='other',Known=true,Ok=false,Code='SAVE_FAILED'})
+          assert(p.ResolveId==id)
+          p:OnPersonalityObserved({Operation='Personality',RequestId=id,QueryId=q.id,Known=true,Ok=false,Code='SAVE_FAILED'})
+          assert(p.ResolveId=='' and p.CharacterId=='' and not p.Dismissed)
+          assert(p:TrackClaim('member-b','claim-b',context))
+        ''')
+
+    def test_dropped_choice_asks_final_result_at_deadline_and_again_after_thirty_seconds(self):
+        # A choice dropped before admission never replies; it must not block later promotions for the session.
+        self.lua.execute('''
+          preview();p:Resolve(false);local id=p.ResolveId
+          waiters:Advance(10)
+          local first=calls[#calls];assert(first.op=='ObservedResult' and first.originalOp=='Personality' and first.original==id)
+          local count=#calls;p:OnUpdate(1);assert(#calls==count,'re-query is rate limited')
+          _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+30;p:OnUpdate(1)
+          local second=calls[#calls];assert(#calls==count+1 and second.op=='ObservedResult' and second.id~=first.id)
+          p:OnPersonalityObserved({Operation='Personality',RequestId=id,QueryId=second.id,Known=true,Ok=false,Code='REQUEST_NOT_STARTED'})
+          assert(p.ResolveId=='' and p:TrackClaim('member-b','claim-b',context))
+          for _,call in ipairs(calls)do assert(call.op~='Personality' or call.id==id,'choice was resubmitted') end
+        ''')
+
+    def test_lost_claim_query_is_asked_again_after_thirty_seconds(self):
+        self.lua.execute('''
+          p:TrackClaim('member-a','claim-a',context);waiters:Advance(10);waiters:Advance(2)
+          assert(#calls==1 and calls[1].op=='ObservedResult')
+          p:OnUpdate(1);assert(#calls==1)
+          _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+30;p:OnUpdate(1)
+          assert(#calls==2 and calls[2].op=='ObservedResult' and calls[2].original=='claim-a')
+          p:OnPromotionClaimObserved({Operation='ClaimLifecycleJob',RequestId='claim-a',QueryId=calls[2].id,Known=true,Ok=false})
+          assert(p.ClaimRequestId=='' and p:TrackClaim('member-b','claim-b',context))
+        ''')
+
+    def test_dismissed_comparison_with_lost_reads_is_abandoned_without_keep(self):
+        self.lua.execute('''
+          p:TrackClaim('member-a','claim-a',context);visit=2;_UIScreenStateLogic.CurrentScreen='HOME';p:OnUpdate(1)
+          p:HandleClaimResult({ok=true,clientActionId='claim-a'})
+          for i=1,10 do waiters:Advance(10);waiters:Advance(2);p:OnUpdate(1) end
+          assert(p.CharacterId=='' and p.ResolveId=='' and not p.Dismissed)
+          for _,call in ipairs(calls)do assert(call.op~='Personality','a lost read must not manufacture KEEP') end
         ''')
 
     def test_lost_preview_releases_at_two_seconds_and_never_selects_keep(self):

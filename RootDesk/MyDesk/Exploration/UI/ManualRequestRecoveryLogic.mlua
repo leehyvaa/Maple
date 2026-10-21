@@ -32,6 +32,15 @@ script ManualRequestRecoveryLogic extends Logic
 		state.epoch+=1
 		if state.intent==nil then return false end
 		local owner=state.intent
+		-- A known outcome whose fresh view was already attempted (or cannot be read) goes back to the normal load path.
+		if (owner.confirmed or owner.rejected) and (owner.refreshSent or (owner.waitReads or 0)>=2) then
+			_UIRequestWaitLogic:Close(owner)
+			state.intent=nil
+			return false
+		end
+		-- An unanswered proof may be asked again after 30 s; its server observer can expire without a push.
+		if not owner.confirmed and not owner.rejected and owner.queryId~=nil
+			and _UtilLogic.ElapsedSeconds-(owner.queriedAt or 0)>=30 then owner.queryId=nil end
 		owner.active,owner.epoch=true,state.epoch
 		c.SetRequestPhase("RECOVERING")
 		c.SetPendingRequestId("")
@@ -125,6 +134,7 @@ script ManualRequestRecoveryLogic extends Logic
 			if bridge==nil then return end
 			if not owner.readOnly and not owner.confirmed and not owner.rejected then
 				owner.queryId="manual-proof-" .. _UtilLogic:NewGuid()
+				owner.queriedAt=_UtilLogic.ElapsedSeconds
 				_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge,owner.operation,owner.id,owner.queryId)
 			else
 				owner.refreshSent=true
@@ -167,9 +177,9 @@ script ManualRequestRecoveryLogic extends Logic
 		local intent=state.intent
 		if intent~=nil and intent.id==envelope.clientActionId and intent.operation==operation
 			and (owner~=intent or intent.expired or not self:Visible(c,intent)) then
-			if envelope.ok then intent.confirmed=true
-			elseif not self:Uncertain(envelope.code) then intent.rejected=true end
-			self:Schedule(c,intent)
+			if envelope.ok then self:Settle(c,intent,true)
+			elseif not self:Uncertain(envelope.code) then self:Settle(c,intent,false)
+			else self:Schedule(c,intent) end
 			return true
 		end
 		if owner==nil or owner.id~=envelope.clientActionId or owner.operation~=operation then return false end
@@ -234,7 +244,15 @@ script ManualRequestRecoveryLogic extends Logic
 		local intent=c~=nil and self:State(c).intent or nil
 		if intent==nil or intent.id~=event.RequestId or intent.operation~=event.Operation
 			or intent.queryId~=event.QueryId or not event.Known then return end
-		if event.Ok then intent.confirmed=true else intent.rejected=true end
+		self:Settle(c,intent,event.Ok)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Settle(table c, table intent, boolean ok)
+		-- A known failure is final (nothing committed), so it stops guarding new commands; one fresh view may still follow.
+		if ok then intent.confirmed=true else intent.rejected=true end
+		local state=self:State(c)
+		if not ok and state.intent==intent then state.intent=nil end
 		self:Schedule(c,intent)
 	end
 

@@ -395,6 +395,8 @@ script TransferMarketUILogic extends Logic
 		_UIRequestWaitLogic:Track(owner, operation, requestId, {
 			visual=function() if current() then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.loading") end end,
 			expired=function()
+				-- No reply in 10 s (possibly dropped before admission): ask the server for the bid's final result.
+				if operation == "PlaceTransferBid" and (self._T.marketPendingIntent or {}).requestId == requestId then pcall(function() self:QueryBidIntent() end) end
 				if not current() then return end
 				local owned = operation == "PlaceTransferBid" and self.LatestMutationRequestId == requestId
 					or operation == "QueryTransferMarket" and self.LatestQueryRequestId == requestId
@@ -440,6 +442,61 @@ script TransferMarketUILogic extends Logic
 		self.LatestQueryRequestId = ""
 		if self._T.marketWaitOwner ~= nil then self._T.marketWaitOwner.confirmedRefresh = true end
 		if self._T.marketWaitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.marketWaitOwner, requestId) end
+		self:ScheduleMarketRead()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean SettleBidIntent(string operation, table envelope)
+		-- Only a reply that may hide a committed bid keeps the intent; it then asks the server for the final result.
+		local intent = self._T.marketPendingIntent
+		local requestId = envelope.clientActionId or ""
+		if operation ~= "PlaceTransferBid" or intent == nil or intent.requestId ~= requestId then return false end
+		local code = envelope.code or ""
+		local uncertain = {SAVE_FAILED=true, ATOMIC_COMMIT_UNCERTAIN=true, WRITE_UNCONFIRMED=true, PERSISTENCE_RECOVERING=true,
+			REQUEST_EXCEPTION=true, ACCOUNT_OPERATION_EXCEPTION=true, INTERNAL_ERROR=true, UNKNOWN=true,
+			STORAGE_WRITE_FAILED=true, CONTINUATION_UNKNOWN=true}
+		if envelope.ok ~= true and (uncertain[code] or string.find(code, "UNCERTAIN", 1, true) ~= nil
+			or string.find(code, "UNCONFIRMED", 1, true) ~= nil or string.find(code, "PENDING", 1, true) ~= nil) then
+			self:QueryBidIntent()
+			return false
+		end
+		self._T.marketPendingIntent = nil
+		if self.LatestMutationRequestId == requestId then return false end
+		if not self.VisitActive or not self.ScreenRoot.Enable then return true end
+		self.LatestQueryRequestId = ""
+		if self._T.marketWaitOwner ~= nil then self._T.marketWaitOwner.confirmedRefresh = true end
+		if self._T.marketWaitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.marketWaitOwner, requestId) end
+		self:ScheduleMarketRead()
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void QueryBidIntent()
+		-- Metadata-only final-result query; repeated at most every 30 s so a re-entry cannot flood the server.
+		local intent = self._T.marketPendingIntent
+		if intent == nil or (intent.queriedAt ~= nil and _UtilLogic.ElapsedSeconds - intent.queriedAt < 30) then return end
+		local player = _UserService.LocalPlayer
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge == nil then return end
+		intent.queriedAt = _UtilLogic.ElapsedSeconds
+		intent.queryId = "market-proof-" .. _UtilLogic:NewGuid()
+		_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge, "PlaceTransferBid", intent.requestId, intent.queryId)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnMarketObserved(PersistenceObservedResultEvent event)
+		-- A known final result releases the bid lock; the next read shows whether the bid actually stands.
+		local intent = self._T.marketPendingIntent
+		if not event.Known or intent == nil or intent.requestId ~= event.RequestId or intent.queryId ~= event.QueryId then return end
+		self._T.marketPendingIntent = nil
+		if self.LatestMutationRequestId == event.RequestId then self.LatestMutationRequestId = "" end
+		if not self.VisitActive or not self.ScreenRoot.Enable then return end
+		self.LatestQueryRequestId = ""
+		if self._T.marketWaitOwner ~= nil then
+			self._T.marketWaitOwner.waitReads = 0
+			_UIRequestWaitLogic:Resolve(self._T.marketWaitOwner, event.RequestId)
+		end
 		self:ScheduleMarketRead()
 	end
 
@@ -812,6 +869,8 @@ script TransferMarketUILogic extends Logic
 		if envelope == nil then
 			return
 		end
+		-- The bid intent outlives the visit, so its reply settles it even after the screen closed.
+		if self:SettleBidIntent(event.Action, envelope) then return end
 		if not self.VisitActive or not self.ScreenRoot.Enable then
 			return
 		end
@@ -821,18 +880,6 @@ script TransferMarketUILogic extends Logic
 		end
 		local requestId = envelope.clientActionId or ""
 		if self._T.marketWaitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.marketWaitOwner, requestId) end
-		local rejected = { BID_STATE_CHANGED=true, BID_AMOUNT_INVALID=true, AUCTION_CLOSED=true,
-			OWN_LISTING_BID_FORBIDDEN=true, LISTING_NOT_AVAILABLE=true, RESOURCE_LOW_gold=true }
-		if operation == "PlaceTransferBid" and self._T.marketPendingIntent ~= nil
-			and self._T.marketPendingIntent.requestId == requestId and (envelope.ok or rejected[envelope.code or ""]) then
-			self._T.marketPendingIntent = nil
-			if self.LatestMutationRequestId ~= requestId then
-				self.LatestQueryRequestId = ""
-				if self._T.marketWaitOwner ~= nil then self._T.marketWaitOwner.confirmedRefresh = true end
-				self:ScheduleMarketRead()
-				return
-			end
-		end
 		if operation == "QueryTransferMarket" then
 			if requestId == "" or requestId ~= self.LatestQueryRequestId
 				or self.LatestMutationRequestId ~= "" then return end
@@ -960,6 +1007,8 @@ script TransferMarketUILogic extends Logic
 		self._T.marketNotice = nil
 		self._T.marketNoticeCode = ""
 		self._T.automaticRecoveryReads = 0
+		-- A bid left unresolved by an earlier visit (closed before its deadline) is asked about on re-entry.
+		if active then self:QueryBidIntent() end
 	end
 
 	@ExecSpace("ClientOnly")

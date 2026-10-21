@@ -48,8 +48,16 @@ script LiveAutoRequestRecoveryLogic extends Logic
 		-- One immutable command owns each job even after its presentation has closed.
 		state.jobs=state.jobs or {}
 		local pending=state.jobs[owner.jobId]
+		-- A known outcome whose view read failed or can no longer run stops owning the job, so the new command proceeds.
+		local known=pending~=nil and (pending.readOnly or pending.confirmed or pending.rejected)
+		if known and (pending.invalid or (pending.observer.waitReads or 0)>=2) then
+			self:Finish(state,pending)
+			pending=nil
+		end
 		if pending~=nil then
 			pending.active,pending.visit=true,owner.visit
+			-- An unanswered proof may be asked again after 30 s; its server observer can expire without a push.
+			if not known and pending.queryId~=nil and _UtilLogic.ElapsedSeconds-(pending.queriedAt or 0)>=30 then pending.queryId=nil end
 			ports.release(pending)
 			self:Schedule(state,pending,ports)
 			return false
@@ -83,6 +91,7 @@ script LiveAutoRequestRecoveryLogic extends Logic
 		end,read=function()
 			if proof then
 				owner.queryId="live-auto-proof-" .. _UtilLogic:NewGuid()
+				owner.queriedAt=_UtilLogic.ElapsedSeconds
 				ports.proof(owner)
 			else
 				owner.readId="live-auto-observe-" .. _UtilLogic:NewGuid()
@@ -151,7 +160,8 @@ script LiveAutoRequestRecoveryLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Snapshot(table state, table owner, table envelope, table ports)
 		-- Unknown/missing/malformed state never becomes an empty run or a fabricated successful claim.
-		if not ports.current(owner) then return end
+		-- A reply for a closed visit frees the read slot so re-entry can observe again instead of waiting forever.
+		if not ports.current(owner) then owner.readId=nil return end
 		if not envelope.ok then
 			ports.release(owner)
 			owner.invalid=true

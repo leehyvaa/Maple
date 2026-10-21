@@ -27,27 +27,42 @@ class SupportInquiryWaitTests(unittest.TestCase):
           end
         ''')
 
-    def test_off_releases_display_by_two_and_ten_without_replaying_original_part(self):
+    def test_off_releases_display_by_two_and_lock_at_ten_without_automatic_replay(self):
         self.lua.execute('''
           recoveryEnabled=false;view.NoticeExpanded=true;view.CategoryExpanded=true
-          view:Submit();local original=sent[1];local frozen=view.SubmissionJson
+          view:Submit();local original=sent[1];local frozen=view.SubmissionJson;local submission=view.SubmissionId
           advance(2);assert(view._T.submitWait.background and not view.NoticeExpanded and not view.CategoryExpanded)
           assert(shownStatus=='unconfirmed')
-          advance(8);assert(view.SubmitRequestId=='');view:Submit();advance(100)
-          assert(#sent==1 and view.SubmissionJson==frozen and view._T.submitWait.id==original.id)
+          advance(8);assert(view.SubmitRequestId=='' and view._T.submitWait==nil,'OFF must not hold the form for the session')
+          advance(100);assert(#sent==1 and view.SubmissionJson==frozen and shownStatus=='unconfirmed')
+          view:Submit();assert(#sent==2 and sent[2].kind=='SUBMIT')
+          assert(sent[2].raw==original.raw and view.SubmissionId==submission,'explicit recheck re-sends the frozen identity')
           assert(#navigations==0 and #notices==0)
         ''')
 
-    def test_unknown_status_has_two_queries_and_never_replays_or_drops_frozen_input(self):
+    def test_unknown_status_has_two_queries_then_unlocks_same_identity_recheck(self):
+        # The server dedups a repeated submission identity (stored ticket / idempotent parts), so an exhausted
+        # proof must hand control back to the player instead of locking the form for the whole session.
         self.lua.execute('''
-          view:Submit();local original=sent[1];local frozen=view.SubmissionJson
+          view:Submit();local original=sent[1];local frozen=view.SubmissionJson;local submission=view.SubmissionId
           advance(10);advance(2);assert(#sent==2 and sent[2].kind=='READ')
           local query=_HttpService:JSONDecode(sent[2].raw)
           assert(query.kind=='SUBMISSION_STATUS' and query.requestId==original.id and query.part==1)
           statusReply(sent[2].id,{known=false});advance(2);assert(#sent==3)
-          statusReply(sent[3].id,{known=false});advance(100);view:Submit()
-          assert(#sent==3 and view._T.submitWait.exhausted and view.SubmissionJson==frozen)
+          statusReply(sent[3].id,{known=false});advance(100)
+          assert(#sent==3 and view._T.submitWait==nil and view.SubmissionJson==frozen,'no automatic replay')
           for i=2,#sent do assert(sent[i].kind=='READ' and not string.find(sent[i].raw,'synthetic inquiry',1,true))end
+          view:Submit();assert(#sent==4 and sent[4].kind=='SUBMIT' and sent[4].raw==original.raw)
+          assert(view.SubmissionId==submission and view.SubmissionJson==frozen)
+        ''')
+
+    def test_failed_reply_with_unknown_proof_does_not_lock_submit_for_session(self):
+        self.lua.execute('''
+          view:Submit();local original=sent[1]
+          view:OnSubmissionResult({clientActionId=original.id,ok=false,code='SUPPORT_UNAVAILABLE',payloadJson='{}'})
+          advance(2);statusReply(sent[2].id,{known=false});advance(2);statusReply(sent[3].id,{known=false});advance(2)
+          assert(view._T.submitWait==nil and view.SubmitRequestId=='' and view._T.uploadNextAt==nil)
+          view:Submit();assert(sent[#sent].kind=='SUBMIT' and sent[#sent].raw==original.raw)
         ''')
 
     def test_exact_part_proof_advances_only_next_part_and_rejects_foreign_identity(self):
@@ -133,11 +148,13 @@ class SupportInquiryWaitTests(unittest.TestCase):
           view:Control('Status').TextGUIRendererComponent=setmetatable({},{__newindex=function()error('STATUS_TEXT_FAILURE')end})
           assert(pcall(function()view:Submit()end),'status presentation suppressed original submission')
           assert(#sent==1);local original=sent[1].id;local frozen=view.SubmissionJson
-          advance(2);advance(8);view:Submit();advance(100)
-          assert(#sent==1 and view.SubmissionJson==frozen and view._T.submitWait.id==original)
+          advance(2);advance(8);advance(100)
+          assert(#sent==1 and view.SubmissionJson==frozen and view._T.submitWait==nil)
+          -- The explicit recheck re-sends the same single-part identity; the server answers it from the stored ticket.
+          view:Submit();assert(#sent==2 and sent[2].id==original and view._T.submitWait.id==original)
           assert(pcall(function()reply(original,{ticketId='ticket:confirmed'})end))
           assert(view.SubmissionJson=='' and view._T.submitWait==nil and view._T.pendingReceipt.dedupKey=='ticket:confirmed')
-          assert(#sent==1)
+          assert(#sent==2)
         ''')
 
     def test_actual_list_render_exception_clears_reader_and_keeps_authoritative_rows(self):

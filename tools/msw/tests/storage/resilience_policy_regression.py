@@ -48,8 +48,7 @@ class ResiliencePolicyRegression(unittest.TestCase):
         self.assertEqual(20, len(added))
         expected_false = {'RESILIENCE_REPAIR_AUDIO_V1_ENABLED', 'RESILIENCE_REPAIR_DISPLAY_V1_ENABLED',
                           'RESILIENCE_OPERATOR_REPAIR_ENABLED', 'RESILIENCE_ENFORCE_ENABLED',
-                          'RESILIENCE_FAULT_INJECTION_ENABLED', 'RESILIENCE_LEGACY_TERMINAL_MIGRATION_ENABLED',
-                          'RESILIENCE_MARKET_SLOW_POLL_ENABLED'}
+                          'RESILIENCE_FAULT_INJECTION_ENABLED', 'RESILIENCE_MARKET_SLOW_POLL_ENABLED'}
         self.assertEqual(expected_false, {r['flagId'] for r in added if r['defaultValue'] == 'false'})
         before = dict(schemaVersion=1, revision=1, values={r['flagId']: 'false' for r in self.rows if r not in added})
         after = dict(schemaVersion=1, revision=1, values={r['flagId']: 'false' for r in self.rows})

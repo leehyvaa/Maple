@@ -225,6 +225,13 @@ script GameRequestBridgeComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void SendTrackedResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId, string forUserId)
+		-- A reply from a path without an admission record proves the request ran; never report it as not started.
+		pcall(function()
+			local book = self._T.requestAdmissions
+			if (clientActionId or "") ~= "" and (book == nil or book.values[clientActionId] == nil) then
+				self:NoteRequestAdmission(clientActionId, "OK")
+			end
+		end)
 		pcall(function()
 			local measured=self._T.operationTimings or {}
 			local started=measured[clientActionId]
@@ -275,10 +282,7 @@ script GameRequestBridgeComponent extends Component
 		local save = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
 		local context = manager ~= nil and manager._T.resilienceRequestContext or nil
 		if context == nil or context.pendingCommit then return end
-		local rejected = {INVENTORY_FULL=true, BLOCKED_USER_CHOICE=true, EXPLORATION_SLOT_OCCUPIED=true,
-			LEAGUE_SETTLEMENT_NOT_PENDING=true, LEAGUE_SETTLEMENT_ID_MISMATCH=true, LEAGUE_REWARD_CHEST_UNOPENED=true}
-		local connectionAck=operation=="ExecuteOperatorForm" and (code=="CONNECTION_SAVED" or code=="CONNECTION_VERIFIED")
-		if (ok and code ~= "OK" and not connectionAck) or (not ok and not rejected[code]) then return end
+		-- Every completed reply is a candidate; FinalizeObservedResult publishes only when no effect is still in doubt.
 		self._T.observedResultCandidate = {operation=operation, requestId=requestId, ok=ok, code=code,
 			version=version, context=context, units=save ~= nil and save._T.requestUnits or nil}
 	end
@@ -289,9 +293,12 @@ script GameRequestBridgeComponent extends Component
 		local candidate = self._T.observedResultCandidate
 		self._T.observedResultCandidate = nil
 		if not completed or candidate == nil or candidate.context.pendingCommit then return end
-		if candidate.ok then
-			for _, unit in ipairs(candidate.units or {}) do if unit.committed ~= true then return end end
+		for _, unit in ipairs(candidate.units or {}) do
+			-- Success needs every write committed; a failure is final only when none of its writes committed.
+			if candidate.ok and unit.committed ~= true then return end
+			if not candidate.ok and unit.committed == true then return end
 		end
+		if not candidate.ok and self:HasUnresolvedWrite(candidate.requestId) then return end
 		self:PublishObservedCandidate(candidate)
 	end
 
@@ -391,6 +398,8 @@ script GameRequestBridgeComponent extends Component
 		-- One bounded observer per original identity pushes only a subsequently finalized result, without polling.
 		local proof = self:FindObservedResult(operation, requestId)
 		if proof.known then return proof end
+		local silent = self:ResolveSilentRequest(requestId)
+		if silent ~= nil then return silent end
 		local waiters = self._T.observedResultWaiters or {}
 		self._T.observedResultWaiters = waiters
 		local key = operation .. ":" .. requestId
@@ -402,6 +411,76 @@ script GameRequestBridgeComponent extends Component
 		if waiters[key] == nil and count >= 16 then waiters[oldestKey] = nil end
 		waiters[key] = {queryId=queryId, at=_UtilLogic.ElapsedSeconds}
 		return proof
+	end
+
+	@ExecSpace("ServerOnly")
+	method void NoteRequestAdmission(string requestId, string code)
+		-- Bounded memory of authorization outcomes; an identity admitted once is never reported as not started.
+		if requestId == "" or #requestId > 128 then return end
+		local book = self._T.requestAdmissions or {values={}, order={}}
+		self._T.requestAdmissions = book
+		local row = book.values[requestId]
+		if row == nil then
+			row = {admitted=false, code=""}
+			book.values[requestId] = row
+			table.insert(book.order, requestId)
+			-- Generous bound: an evicted admitted identity would later read as not started (IDs are <=128 bytes).
+			if #book.order > 1024 then book.values[table.remove(book.order, 1)] = nil end
+		end
+		if code == "OK" then row.admitted = true else row.code = code end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasPendingEffect(string requestId)
+		-- Queued work, a running operation or an unresolved write may still finish the original request.
+		if _GameRequestBridgeSupportLogic:HasQueuedRequests(self.Entity) then return true end
+		-- Support inquiries serialize in their own queue and record admission only when processed.
+		if self._T.supportRequestQueue ~= nil then return true end
+		local save = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save == nil or save.OperationInProgress then return true end
+		return self:HasUnresolvedWrite(requestId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasUnresolvedWrite(string requestId)
+		-- An unknown account write or shared continuation owned by this request is still allowed to finish.
+		local save = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save == nil then return true end
+		for _, pending in pairs(save._T.pendingWriteRecoveries or {}) do
+			if pending.requestId == requestId then return true end
+		end
+		for _, pending in pairs(save._T.pendingBusinessContinuations or {}) do
+			if type(pending.requests) == "table" and pending.requests[requestId] ~= nil then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveSilentRequest(string requestId)
+		-- A request that never passed admission ran no business code, so its absence of a result is final.
+		local row = ((self._T.requestAdmissions or {}).values or {})[requestId]
+		if row ~= nil and row.admitted then return nil end
+		if self:HasPendingEffect(requestId) then return nil end
+		local code = row ~= nil and row.code ~= "" and row.code or "REQUEST_NOT_STARTED"
+		return {known=true, ok=false, code=code, version=0, sequence=0}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResolveSilentWaiters()
+		-- Push the final non-execution answer to observers that were waiting behind queued work.
+		local waiters = self._T.observedResultWaiters
+		if waiters == nil or self.Entity.PlayerComponent == nil then return end
+		local resolved = {}
+		for key, observer in pairs(waiters) do
+			local operation, requestId = string.match(key, "^([^:]+):(.+)$")
+			local silent = requestId ~= nil and self:ResolveSilentRequest(requestId) or nil
+			if silent ~= nil then table.insert(resolved, {key=key, operation=operation, requestId=requestId, observer=observer, proof=silent}) end
+		end
+		for _, item in ipairs(resolved) do
+			waiters[item.key] = nil
+			pcall(function() self:ReceiveObservedResult(item.observer.queryId, item.operation, item.requestId,
+				true, false, item.proof.code, 0, 0, self.Entity.PlayerComponent.UserId) end)
+		end
 	end
 
 	@ExecSpace("ServerOnly")

@@ -545,38 +545,12 @@ script IllustratedLoadingLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- The independent owner clock survives warmup/layout exceptions before legacy timeout checks.
-		local owner = self._T.waitOwner
-		if self.Mode == "" then
-			if owner ~= nil and owner.active then _UIRequestWaitLogic:Resolve(owner, owner.id) owner.active = false end
-			return
-		end
-		if owner == nil or owner.generation ~= self.Generation or owner.active == false then
-			if owner ~= nil then _UIRequestWaitLogic:Close(owner) owner.active = false end
-			owner = {active=true, generation=self.Generation, id="illustrated-wait:" .. _UtilLogic:NewGuid()}
-			self._T.waitOwner, self._T.waitVisualReleased = owner, false
-			local generation = self.Generation
-			_UIRequestWaitLogic:Track(owner, "IllustratedLoading", owner.id, {
-				visual=function()
-					if self.Generation ~= generation or self.Mode == "" then return end
-					self._T.waitVisualReleased = true
-					self:ReleaseWaitVisual()
-					_ToastPresenterLogic:ShowLocalized("ui.support.loading", {}, "INFO", owner.id)
-				end,
-				expired=function() if self.Generation == generation and self.Mode ~= "" then self:CancelSafely("REQUEST_WAIT_TIMEOUT") end end})
-		end
+		-- The loading screen owns its 4 s minimum hold and 30 s timeout; a 2 s request-wait deadline must not lift it.
+		-- A callback exception still ends the cover and routes to the queued destination.
+		if self.Mode == "" then return end
 		local generation = self.Generation
 		local ok = pcall(function() self:AdvanceLoading(delta) end)
 		if not ok and self.Generation == generation then self:CancelSafely("LOADING_CALLBACK_ERROR") end
-		if self.Mode == "" then
-			_UIRequestWaitLogic:Resolve(owner, owner.id)
-			owner.active = false
-		elseif self.Generation == generation then
-			local ready = self.Mode == "RETURN" and self._T.returnPhase == "IN"
-				or (self.Mode ~= "RETURN" and self.ContentReady and self.AssetsReady and (self.Mode ~= "STARTUP" or self.UIWarmReady))
-			if ready then _UIRequestWaitLogic:Resolve(owner, owner.id) end
-			if self._T.waitVisualReleased then self:ReleaseWaitVisual() end
-		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -687,7 +661,8 @@ script IllustratedLoadingLogic extends Logic
 		-- Release the loading overlay and restore the destination screen's music.
 		if self.Mode == "" then return end
 		local expeditionLoading = self.Mode == "MANUAL" or self.Mode == "AUTO"
-		local recoveryAction = (reason == "TIMEOUT" or reason == "ASSET_FAILED") and self.QueuedAction or ""
+		local recoveryAction = (reason == "TIMEOUT" or reason == "ASSET_FAILED" or reason == "LOADING_CALLBACK_ERROR")
+			and (self.QueuedAction or "") or ""
 		local recoveryPayload = self.QueuedPayload
 		log("DE-LOADING END mode=" .. self.Mode .. " reason=" .. reason)
 		if self.Mode == "STARTUP" and reason ~= "SESSION_END" then

@@ -105,13 +105,29 @@ script SkillChoiceRequestRecoveryLogic extends Logic
 	method boolean Observe()
 		-- A single memory-only metadata query reserves one read for a confirmed retirement's exact job.
 		local intent = self.Intent
-		if intent == nil or not intent.submitted or not intent.background or intent.queryId ~= "" or intent.confirmed then return false end
-		return _UIRequestWaitLogic:DeferRead(intent.owner, {current=function() return self.Intent == intent and not intent.confirmed end, read=function()
-			local bridge = intent.ports.bridge()
-			if not isvalid(bridge) then return end
-			intent.queryId = "skill-choice-proof-" .. _UtilLogic:NewGuid()
-			_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge, intent.operation, intent.id, intent.queryId)
-		end})
+		if intent == nil or not intent.submitted or not intent.background or intent.confirmed then return false end
+		if intent.queryId ~= "" then
+			-- An unanswered or unknown answer is asked again at most every 30 s; it must not hold the choice for the session.
+			if _UtilLogic.ElapsedSeconds - (intent.queriedAt or 0) < 30 then return false end
+			return self:SendQuery(intent)
+		end
+		if _UIRequestWaitLogic:DeferRead(intent.owner, {current=function() return self.Intent == intent and not intent.confirmed end,
+			read=function() self:SendQuery(intent) end}) then return true end
+		-- A spent read budget cannot strand the intent; OFF still pauses automatic reads.
+		if _UIRequestWaitLogic:Enabled() then return self:SendQuery(intent) end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean SendQuery(table intent)
+		-- Metadata-only final-result query; it never resubmits the original choice or retirement.
+		if self.Intent ~= intent then return false end
+		local bridge = intent.ports.bridge()
+		if not isvalid(bridge) then return false end
+		intent.queriedAt = _UtilLogic.ElapsedSeconds
+		intent.queryId = "skill-choice-proof-" .. _UtilLogic:NewGuid()
+		_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge, intent.operation, intent.id, intent.queryId)
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -133,9 +149,13 @@ script SkillChoiceRequestRecoveryLogic extends Logic
 		_UIRequestWaitLogic:DeferRead(intent.owner, {current=function() return self.Intent == intent end, read=function()
 			local bridge = intent.ports.bridge()
 			if not isvalid(bridge) then return end
-			intent.readId = "retirement-recovery-" .. _UtilLogic:NewGuid()
-			_UIRequestWaitLogic:Track(intent.owner, "Load", intent.readId, {})
-			bridge:RequestLoadCached(intent.readId, true)
+			local readId = "retirement-recovery-" .. _UtilLogic:NewGuid()
+			intent.readId = readId
+			-- A lost read ends only the automatic claim; the started job stays claimable from the normal retirement view.
+			_UIRequestWaitLogic:Track(intent.owner, "Load", readId, {expired=function()
+				if self.Intent == intent and intent.readId == readId then self:Finish(intent) end
+			end})
+			bridge:RequestLoadCached(readId, true)
 		end})
 	end
 
@@ -217,7 +237,9 @@ script SkillChoiceRequestRecoveryLogic extends Logic
 		if envelope == nil then return end
 		if event.Action == "Load" and intent.readId ~= "" and envelope.clientActionId == intent.readId then
 			_UIRequestWaitLogic:Resolve(intent.owner, intent.readId)
-			if envelope.ok then self:ContinueRetirement(intent, _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "RETIREMENT_RECOVERY")) end
+			local continued = envelope.ok and self:ContinueRetirement(intent, _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "RETIREMENT_RECOVERY"))
+			-- No exact job to continue: release the lock without minting a claim; the normal view lists the job.
+			if not continued then self:Finish(intent) end
 		elseif intent.background then self:ConsumeResult(event.Action, envelope) end
 	end
 

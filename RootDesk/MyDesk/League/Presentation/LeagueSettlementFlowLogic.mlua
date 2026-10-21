@@ -179,17 +179,25 @@ script LeagueSettlementFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void QueryAckCompletion()
 		-- One zero-storage metadata lookup also observes a later normal success whose original reply was lost.
+		-- An unanswered lookup (dropped, or its server observer expired) is repeated at most every 30 s,
+		-- otherwise the pending ACK would refuse every later settlement flow for the rest of the session.
 		local owner, original = self._T.ackWaitOwner, self.PendingAckActionId
-		if owner == nil or original == "" or self._T.ackProofQuery ~= nil then return end
-		_UIRequestWaitLogic:DeferRead(owner, {current=function()
-			return self.PendingAckActionId == original and self._T.ackWaitOwner == owner
-		end, read=function()
+		if owner == nil or original == "" then return end
+		local send = function()
 			local player = _UserService.LocalPlayer
 			local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
 			if bridge == nil then return end
 			self._T.ackProofQuery = "league-ack-proof-" .. _UtilLogic:NewGuid()
+			self._T.ackProofAt = _UtilLogic.ElapsedSeconds
 			_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge, "AcknowledgeLeagueSettlement", original, self._T.ackProofQuery)
-		end})
+		end
+		if self._T.ackProofQuery ~= nil then
+			if _UtilLogic.ElapsedSeconds - (self._T.ackProofAt or 0) >= 30 and _UIRequestWaitLogic:Enabled() then send() end
+			return
+		end
+		_UIRequestWaitLogic:DeferRead(owner, {current=function()
+			return self.PendingAckActionId == original and self._T.ackWaitOwner == owner
+		end, read=send})
 	end
 
 	@ExecSpace("ClientOnly")
@@ -303,7 +311,7 @@ script LeagueSettlementFlowLogic extends Logic
 	method void OnUpdate(number delta)
 		-- Bounds missing replies and a completed callback that never hands ownership to the next screen.
 		local step = math.max(0, delta)
-		if self._T.ackBackground and self.AckTimedOut and self._T.ackProofQuery == nil then self:QueryAckCompletion() end
+		if self._T.ackBackground and self.AckTimedOut then self:QueryAckCompletion() end
 		if self.PendingAckActionId ~= "" and not self.AckTimedOut then
 			self._T.ackRemaining = math.max(0, (self._T.ackRemaining or 5) - step)
 			if self._T.ackRemaining <= 0 then self:OnAckTimeout(self.PendingAckActionId) end

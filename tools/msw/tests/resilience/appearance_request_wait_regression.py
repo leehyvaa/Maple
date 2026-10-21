@@ -128,6 +128,36 @@ class AppearanceRequestWaitTests(unittest.TestCase):
         """)
 
 
+    def test_failed_confirmed_refresh_releases_apply_lock(self):
+        self.load_detail_reply_handler()
+        self.lua.execute("""
+            ready();support:SaveAppearance(ctx);step(2);step(2);proof(true,true);step(2)
+            local p=support.PendingApply;assert(p.operationApplied and #snapshots==1)
+            support:ReceiveApplySnapshot(ctx,{ok=false,code='LOAD_NOT_READY',payloadJson=_HttpService:JSONEncode({requestId=snapshots[1]})})
+            assert(support.PendingApply==nil and #requests==1)
+        """)
+
+    def test_confirmed_refresh_left_with_the_visit_releases_apply_lock(self):
+        self.load_detail_reply_handler()
+        self.lua.execute("""
+            ready();support:SaveAppearance(ctx);step(2);step(2);proof(true,true);step(2)
+            assert(support.PendingApply.refreshRequestId==snapshots[1])
+            support:DetachPaidPresentation();step(1)
+            assert(support.PendingApply==nil and #requests==1)
+        """)
+
+    def test_unknown_apply_is_asked_again_and_known_failure_is_final(self):
+        # A dropped apply never replies; the paid lock must resolve by a later final answer, never a resend.
+        self.lua.execute("""
+            ready();support:SaveAppearance(ctx);local id=requests[1].action
+            step(2);step(2);assert(#proofs==1 and proofs[1].id==id)
+            proof(false,false);step(1);assert(#proofs==1,'re-query is rate limited')
+            _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+30;step(1)
+            assert(#proofs==2 and proofs[2].id==id and proofs[2].q~=proofs[1].q)
+            proof(true,false)
+            assert(support.PendingApply==nil and #requests==1)
+        """)
+
     def test_navigation_during_purchase_completion_render_never_submits_the_next_paid_phase(self):
         self.lua.execute("""
             state.tokens=0;ready();support:PurchaseAppearanceToken(ctx);local id=purchases[1].action

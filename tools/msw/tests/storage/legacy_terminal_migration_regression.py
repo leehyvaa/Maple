@@ -1,7 +1,11 @@
 """Frozen legacy terminal representation migration; no Maker/network/operational DB."""
+import io
 import json
 import os
+import subprocess
 import sys
+import tarfile
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -131,8 +135,9 @@ class LegacyTerminalMigration(unittest.TestCase):
         ''')
 
     def test_dependency_block_keeps_each_legacy_terminal_explicitly_guarded(self):
+        # An unknown (future) storage model is never retired, so it still isolates and blocks its dependency.
         self.lua.execute('''
-            local manual=_HttpService:JSONDecode(legacyRaw);manual.run.settlement=nil
+            local manual=_HttpService:JSONDecode(legacyRaw);manual.run.storageModel='FUTURE_RUN_V9'
             local activeRaw=_HttpService:JSONEncode(manual)
             local pending=_HttpService:JSONDecode(autoPendingRaw)
             local job=pending.jobs['auto:squad-1'];job.state='SETTLEMENT';job.settlementDraftStorageKey=nil
@@ -153,7 +158,7 @@ class LegacyTerminalMigration(unittest.TestCase):
             local batch={keys={},values={}};local values={ActiveRun=activeRaw,PendingJobs=pendingRaw}
             local result=migration:Stage(legacyOwner,values,batch,{storage={BatchGetAndWait=function()error('no draft read')end}})
             assert(result.ok and not result.changed and #batch.keys==0)
-            assert(isolated.ActiveRun=='LEGACY_TERMINAL_FROZEN_SETTLEMENT_REQUIRED')
+            assert(isolated.ActiveRun=='LEGACY_TERMINAL_FORMAT')
             assert(isolated.PendingJobs=='LEGACY_TERMINAL_DEPENDENCY_UNAVAILABLE')
             assert(values.ActiveRun==activeRaw and values.PendingJobs==pendingRaw)
         ''')
@@ -187,6 +192,174 @@ class LegacyTerminalMigration(unittest.TestCase):
             assert(claim.data.run.settlement.cargo.receipt=='preserved-receipt' and draftReads==1)
             assert(oldRun.PayloadJson==before)
         ''')
+
+    RETIRE_HELPER = '''
+        function retireManual(mutate,expected)
+            local data=_HttpService:JSONDecode(legacyRaw);mutate(data)
+            local raw=_HttpService:JSONEncode(data);legacyRun:Hydrate(raw)
+            local strict=migration:BuildManual(legacyOwner,raw,'strict')
+            assert(not strict.ok and strict.code==expected,tostring(strict.code))
+            local plan=migration:BuildOrRetire(legacyOwner,'ActiveRun',raw,'copy-id',{})
+            assert(plan.ok and plan.changed and plan.retired and plan.failureCode==expected,plan.code)
+            assert(#plan.drafts==0 and plan.copyKey=='quarantine:terminal:copy-id:ActiveRun' and plan.originalLogical==raw)
+            assert(#plan.retiredRecords==1 and plan.retiredRecords[1].recordId=='run-1' and plan.retiredRecords[1].code==expected)
+            local header=_HttpService:JSONDecode(plan.value)
+            assert(header.state=='NONE' and header.run.runId=='' and header.run.state=='NONE')
+            assert(header.version==data.version+1 and header.run.version==header.version and header.dataVersion==data.dataVersion+1)
+            assert(header.lastActionKind=='LEGACY_RUN_DISCARD' and header.lastActionId=='legacy-quarantine:copy-id')
+            assert(header.ownerProfileCode=='profile')
+            assert(migration:BuildOrRetire(legacyOwner,'ActiveRun',raw,'copy-id',{}).value==plan.value,'revalidation needs a deterministic retire')
+            legacyRun:Hydrate(plan.value);assert(legacyRun:ValidatePayload())
+            assert(not migration:NeedsPreservationBarrier('ActiveRun',plan.value),'the retired header is not a legacy terminal again')
+            return plan,raw
+        end
+    '''
+
+    def test_unconvertible_manual_shapes_retire_to_live_discard_header_behind_exact_copy(self):
+        self.lua.execute(self.RETIRE_HELPER + '''
+            local plan=retireManual(function(d)d.run.settlement=nil end,'LEGACY_TERMINAL_FROZEN_SETTLEMENT_REQUIRED')
+            retireManual(function(d)d.run.transferredFromAuto=true end,'LEGACY_TERMINAL_ORIGIN_UNPROVEN')
+            retireManual(function(d)d.state='ACTIVE';d.run.state='ACTIVE'
+                d.run.settlementDraftStorageKey='manual-settlement-draft:interrupted' end,'LEGACY_TERMINAL_STATE')
+            local physical={keys={'ActiveRun'},values={ActiveRun=plan.value}}
+            local added=migration:AddArtifacts(physical,{legacyTerminalArtifacts={plan}},
+                {layout={bundles={}},originalPayloads={ActiveRun='EXACT-ORIGINAL-PHYSICAL'}})
+            assert(added.ok and #physical.keys==2 and physical.values[plan.copyKey]=='EXACT-ORIGINAL-PHYSICAL')
+            assert(added.migratedCount==1 and added.convertedCount==0 and #added.retired==1)
+            assert(added.retired[1].domain=='ActiveRun' and added.retired[1].copyKey==plan.copyKey
+                and added.retired[1].code=='LEGACY_TERMINAL_FROZEN_SETTLEMENT_REQUIRED' and added.retired[1].recordId=='run-1')
+        ''')
+
+    def test_future_formats_and_corrupt_records_still_isolate_instead_of_retiring(self):
+        self.lua.execute('''
+            local data=_HttpService:JSONDecode(legacyRaw);data.run.storageModel='FUTURE_RUN_V9'
+            local raw=_HttpService:JSONEncode(data);legacyRun:Hydrate(raw)
+            assert(migration:BuildOrRetire(legacyOwner,'ActiveRun',raw,'copy',{}).code=='LEGACY_TERMINAL_FORMAT')
+            local pending=_HttpService:JSONDecode(autoPendingRaw);pending.jobs['auto:squad-1'].storageModel='FUTURE_AUTO_V9'
+            assert(migration:BuildOrRetire(legacyOwner,'PendingJobs',_HttpService:JSONEncode(pending),'copy',{}).code
+                =='LEGACY_TERMINAL_FORMAT')
+            pending=_HttpService:JSONDecode(autoPendingRaw);pending.schemaVersion=2
+            assert(migration:BuildOrRetire(legacyOwner,'PendingJobs',_HttpService:JSONEncode(pending),'copy',{}).code
+                =='LEGACY_TERMINAL_PENDING_SHAPE')
+            for _,code in ipairs({'LEGACY_TERMINAL_FORMAT','LEGACY_TERMINAL_PENDING_SHAPE','LEGACY_TERMINAL_READ_1000002',
+                'LEGACY_TERMINAL_REFERENCE_LIMIT','LEGACY_TERMINAL_MIGRATION_DISABLED','LEGACY_TERMINAL_DEPENDENCY_UNAVAILABLE'})do
+                assert(not migration:IsRetirable(code),code)
+            end
+            assert(migration:IsRetirable('LEGACY_TERMINAL_PLAN_EXCEPTION'))
+        ''')
+
+    def test_stage_retires_without_isolation_and_rerun_after_commit_is_a_no_op(self):
+        self.lua.execute('''
+            local manual=_HttpService:JSONDecode(legacyRaw);manual.run.settlement=nil
+            local activeRaw=_HttpService:JSONEncode(manual)
+            local components={['script.PlayerRunStateComponent']=legacyRun}
+            legacyOwner.GetComponent=function(_,name)return components[name]end
+            local isolated,staged={},{}
+            _PersistenceDomainRegistryLogic={GetDescriptor=function()return {componentType='script.PlayerRunStateComponent'}end,
+                IsLoadIsolated=function(_,owner,key)return isolated[key]~=nil end,
+                IsolateForLoad=function(_,owner,key,reason)isolated[key]=reason;return true end,
+                FilterLoadWritable=function(_,owner,keys)return keys end,
+                EncodePayloads=function(_,values,keys)return {ok=true,values=values}end}
+            _PersistenceBootstrapWriteBatchLogic={Stage=function(_,batch,values)for k,v in pairs(values)do staged[k]=v end end}
+            local values={ActiveRun=activeRaw}
+            local batch={keys={},values={}}
+            local result=migration:Stage(legacyOwner,values,batch,{})
+            assert(result.ok and result.changed and next(isolated)==nil,'an unconvertible record must not make the account read-only')
+            local plan=batch.legacyTerminalArtifacts[1]
+            assert(plan.retired and plan.failureCode=='LEGACY_TERMINAL_FROZEN_SETTLEMENT_REQUIRED')
+            assert(values.ActiveRun==plan.value and staged.ActiveRun==plan.value and legacyRun.PayloadJson==plan.value)
+            local again={keys={},values={}}
+            local rerun=migration:Stage(legacyOwner,{ActiveRun=plan.value},again,{})
+            assert(rerun.ok and not rerun.changed and #again.legacyTerminalArtifacts==0 and next(isolated)==nil)
+        ''')
+
+    def test_mixed_pending_jobs_convert_good_remove_only_unconvertible_and_keep_others_exact(self):
+        self.lua.execute('''
+            local pending=_HttpService:JSONDecode(autoPendingRaw)
+            local bad=_HttpService:JSONDecode(_HttpService:JSONEncode(pending.jobs['auto:squad-1']))
+            bad.jobId='auto-2';bad.settlementId='claim:auto-2';bad.settlementDraftStorageKey='auto-settlement-draft:lost'
+            bad.snapshot.squadId='squad-2';bad.snapshot.memberIds={'c4','c5','c6'}
+            pending.jobs['auto:squad-2']=bad
+            pending.jobs['auto:squad-3']={schemaVersion=1,jobId='auto-3',jobType='AUTO_EXPLORATION',state='RUNNING',
+                version=2,snapshot={schemaVersion=1,squadId='squad-3',memberIds={'c7'}}}
+            local raw=_HttpService:JSONEncode(pending)
+            raw=string.sub(raw,1,#raw-1)..',"futureTail":1.50e+3}'
+            local running=string.match(raw,'"auto:squad%-3":(%b{})');assert(running)
+            local drafts={['auto-settlement-draft:existing']=frozenAutoRaw}
+            assert(migration:BuildPending(legacyOwner,raw,'mixed',drafts,false).code=='LEGACY_TERMINAL_AUTO_FROZEN_INPUT_REQUIRED')
+            local plan=migration:BuildOrRetire(legacyOwner,'PendingJobs',raw,'mixed',drafts)
+            assert(plan.ok and plan.changed and plan.retired and plan.migratedJobs==1 and #plan.drafts==1,plan.code)
+            assert(plan.drafts[1].raw==frozenAutoRaw and plan.copyKey=='quarantine:terminal:mixed:PendingJobs')
+            assert(#plan.retiredRecords==1 and plan.retiredRecords[1].recordId=='auto-2'
+                and plan.retiredRecords[1].code=='LEGACY_TERMINAL_AUTO_FROZEN_INPUT_REQUIRED')
+            local after=_HttpService:JSONDecode(plan.value)
+            assert(after.jobs['auto:squad-2']==nil and after.jobs['auto:squad-1'].storageModel=='EPHEMERAL_RUN_V1')
+            assert(string.match(plan.value,'"auto:squad%-3":(%b{})')==running,'unrelated jobs stay byte-exact')
+            assert(string.find(plan.value,'"futureTail":1.50e+3',1,true))
+            assert(migration:BuildOrRetire(legacyOwner,'PendingJobs',raw,'mixed',drafts).value==plan.value)
+            assert(not migration:NeedsPreservationBarrier('PendingJobs',plan.value))
+            local only=_HttpService:JSONDecode(autoPendingRaw)
+            local retiredOnly=migration:BuildOrRetire(legacyOwner,'PendingJobs',_HttpService:JSONEncode(only),'only',{})
+            assert(retiredOnly.ok and retiredOnly.retired and retiredOnly.migratedJobs==0 and #retiredOnly.drafts==0)
+            assert(_HttpService:JSONDecode(retiredOnly.value).jobs['auto:squad-1']==nil)
+            local added=migration:AppendArtifacts({keys={'PendingJobs'},values={PendingJobs=retiredOnly.value}},
+                {legacyTerminalArtifacts={retiredOnly}},{layout={bundles={}},originalPayloads={PendingJobs='PHYSICAL'}})
+            assert(added.ok and added.convertedCount==0 and #added.retired==1 and #added.added==1)
+        ''')
+
+    def test_retired_sources_are_reported_once_only_after_commit_confirmation(self):
+        self.lua.execute('''
+            local events={}
+            _ResilienceReportLogic={RecordRuleEvaluation=function()end,Record=function(_,owner,event)table.insert(events,event)end}
+            local pending={incidentId='incident-1',legacyTerminalMigrationCount=1,legacyTerminalConvertedCount=0,
+                legacyTerminalRetired={{domain='ActiveRun',copyKey='quarantine:terminal:c:ActiveRun',
+                    code='LEGACY_TERMINAL_STATE',recordId='run-1'}}}
+            migration:ReportConfirmed(legacyOwner,pending);assert(#events==0,'nothing before confirmation')
+            pending.confirmed={ok=false};migration:ReportConfirmed(legacyOwner,pending);assert(#events==0)
+            pending.confirmed={ok=true};migration:ReportConfirmed(legacyOwner,pending);migration:ReportConfirmed(legacyOwner,pending)
+            assert(#events==1,'retire-only commit reports no FORMAT_MIGRATED and reports once')
+            local event=events[1]
+            assert(event.eventType=='ITEM_ISOLATED' and event.code=='LEGACY_TERMINAL_QUARANTINED' and event.severity=='SEV2')
+            assert(event.action=='QUARANTINED_RETIRED' and event.ruleId=='PERSIST.LEGACY_TERMINAL' and event.domain=='ActiveRun')
+            assert(event.detailCode=='quarantine:terminal:c:ActiveRun' and event.causeCode=='LEGACY_TERMINAL_STATE')
+            assert(event.requestId=='run-1' and event.eventId=='incident-1:LEGACY_TERMINAL_QUARANTINE:1')
+            events={};pending={incidentId='incident-2',legacyTerminalMigrationCount=2,legacyTerminalConvertedCount=1,
+                legacyTerminalRetired={},confirmed={ok=true}}
+            migration:ReportConfirmed(legacyOwner,pending)
+            assert(#events==1 and events[1].eventType=='REPAIRED' and events[1].evaluatedCount==1)
+        ''')
+
+    def test_released_readers_accept_the_retired_manual_header(self):
+        self.lua.execute(self.RETIRE_HELPER + '''
+            retiredPlan=retireManual(function(d)d.run.settlement=nil end,'LEGACY_TERMINAL_FROZEN_SETTLEMENT_REQUIRED')
+        ''')
+        header_raw = self.lua.globals().retiredPlan.value
+        live = tempfile.TemporaryDirectory(prefix='de-live-reader-')
+        try:
+            archive = subprocess.check_output(['git', 'archive', '--format=tar', '24652947a', 'RootDesk/MyDesk'],
+                                              cwd=rollback.ROOT)
+            with tarfile.open(fileobj=io.BytesIO(archive)) as source:
+                for entry in source.getmembers():
+                    if entry.isfile() and entry.name.endswith(('.mlua', '.csv')):
+                        target = Path(live.name) / entry.name
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_bytes(source.extractfile(entry).read())
+            for root in (Path(live.name), rollback.PresentationRepairRollbackRegression.old_root):
+                with patch.object(rollback.harness_module, 'ROOT', root):
+                    old = stage3.EphemeralExplorationStage3Regression()
+                    old.setUp()
+                    for name in ('PlayerRunStateComponent', 'ExplorationRunQueryLogic'):
+                        old.h.load_class(name)
+                    run = old._run_state()
+                old.lua.globals().oldRun = run
+                old.lua.globals().headerRaw = header_raw
+                old.lua.execute('''
+                    oldRun:Hydrate(headerRaw);assert(oldRun:ValidatePayload())
+                    local cleanup=oldRun:PrepareEphemeralDisconnectAbandon()
+                    assert(cleanup.ok and not cleanup.changed and oldRun.PayloadJson==headerRaw)
+                ''')
+        finally:
+            live.cleanup()
 
     def test_full_bootstrap_atomic_rewrite_and_real_a23_account_reload_preserve_all_other_domains(self):
         fixture = rollback.PresentationRepairRollbackRegression()

@@ -75,6 +75,7 @@ script GameRequestBridgeSupportInquiryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Process(GameRequestBridgeComponent bridge, string action, string input, string requestId)
 		-- Keep support storage failures isolated from gameplay saves; never accept session state over RPC.
+		pcall(function() bridge:NoteRequestAdmission(requestId,"OK") end)
 		local success,result=pcall(function()
 			if action=="SUBMIT" then
 				local data=_RequestPayloadCodecLogic:DecodeRequestJson(input)

@@ -20,6 +20,7 @@ class LiveAutoRecoveryTests(unittest.TestCase):
     def setUp(self):
         self.lua.execute('''
             function log()end;function log_warning()end;function isvalid(v)return v~=nil end
+            _UtilLogic.ElapsedSeconds=0
             helper=_LiveAutoRequestRecoveryLogic;helper:OnEndPlay();waits=_UIRequestWaitLogic;waits:OnEndPlay();policy=true
             waits:RegisterPolicyPort({enabled=function()return policy end})
             view=_LiveAutoExplorationUILogic;view._T={};view.JobId='job';view.SquadId='squad';view.StepPaused=false
@@ -82,6 +83,16 @@ class LiveAutoRecoveryTests(unittest.TestCase):
 
     def test_other_job_snapshot_cannot_release_original_mutation(self):
         self.check("view:Send('default','AUTO_STEP','');tick(2);tick(2);proof(proofs[1],true);tick(2);decoded={run={runId='other'}};consume('LiveAutoState',reads[1].id,true);assert(state().jobs.job~=nil and #applied==0);tick(100);assert(#reads==1)")
+
+    def test_failed_view_after_known_outcome_releases_job_on_next_command(self):
+        # A wrong/failed snapshot keeps the job only for this visit; the next command must not be blocked for the session.
+        self.check("view:Send('default','AUTO_STEP','');tick(2);tick(2);proof(proofs[1],true);tick(2);decoded={run={runId='other'}};consume('LiveAutoState',reads[1].id,true);assert(state().jobs.job~=nil);view:Configure({liveAutoJobId='job',squadId='squad'});c.SetRequestPhase('IDLE');view:Send('default','AUTO_LOAD','');assert(#sent==2 and sent[2].id~=sent[1].id and state().jobs.job.id==sent[2].id)")
+
+    def test_known_failure_proof_leads_to_a_view_and_then_releases_the_job(self):
+        self.check("view:Send('default','AUTO_STEP','');tick(2);tick(2);proof(proofs[1],false);tick(2);assert(#reads==1 and state().jobs.job.rejected);assert(consume('LiveAutoState',reads[1].id,true));assert(next(state().jobs)==nil and #applied==1)")
+
+    def test_snapshot_for_closed_visit_frees_read_and_unanswered_proof_is_requeried_after_thirty_seconds(self):
+        self.check("view:Send('default','AUTO_STEP','');tick(2);tick(2);assert(#proofs==1);_UtilLogic.ElapsedSeconds=29;view:Configure({liveAutoJobId='job',squadId='squad'});c.SetRequestPhase('IDLE');view:Send('default','AUTO_LOAD','');tick(2);assert(#proofs==1);_UtilLogic.ElapsedSeconds=31;view:Configure({liveAutoJobId='job',squadId='squad'});c.SetRequestPhase('IDLE');view:Send('default','AUTO_LOAD','');tick(2);assert(#proofs==2 and proofs[2].id==sent[1].id and #sent==1)")
 
     def test_missing_initial_load_response_uses_pure_observation_once(self):
         self.check("view:Send('default','AUTO_LOAD','');tick(2);tick(2);assert(#proofs==0 and #reads==1);for i=1,20 do tick(20)end;assert(#sent==1 and #reads==1 and next(waits.Entries)==nil)")

@@ -30,6 +30,30 @@ class LeagueChestCloseTests(unittest.TestCase):
             assert(view._T.chestPendingIntent==nil and advanced==0 and celebrated==0 and not view.ChestPopup.Enable)
         ''')
 
+    def test_unanswered_pick_asks_final_result_and_known_failure_frees_the_chest(self):
+        # A pick dropped before admission gets no reply; the chest must not stay unpickable for the session.
+        self.h.lua.execute('''
+            view:OnChestClicked(2);local first=sent[1]
+            view:OnUpdate(5);view:OnUpdate(5);view:OnUpdate(5)
+            assert(#sent==3 and view._T.chestPendingIntent.stopped)
+            assert(#proofs==1 and proofs[1].operation=='PickLeagueRewardChest' and proofs[1].id==first.action)
+            view:OnChestClicked(1);assert(#sent==3 and #proofs==1,'re-click must not resend or flood queries')
+            view:OnChestObserved({RequestId=first.action,QueryId='other',Known=true,Ok=false,Code='REQUEST_NOT_STARTED'})
+            assert(view._T.chestPendingIntent~=nil)
+            view:OnChestObserved({RequestId=first.action,QueryId=proofs[1].query,Known=true,Ok=false,Code='REQUEST_NOT_STARTED'})
+            assert(view._T.chestPendingIntent==nil)
+            view:OnChestClicked(1);assert(#sent==4 and sent[4].action~=first.action and sent[4].slot==1)
+        ''')
+
+    def test_known_committed_pick_uses_confirmation_read(self):
+        self.h.lua.execute('''
+            reads={};_GameRequestBridgeLeagueLogic.RequestGetLeague=function(_,b,id)table.insert(reads,id)end
+            view:OnChestClicked(2);local first=sent[1]
+            view:OnUpdate(5);view:OnUpdate(5);view:OnUpdate(5)
+            view:OnChestObserved({RequestId=first.action,QueryId=proofs[1].query,Known=true,Ok=true,Code='OK'})
+            assert(#reads==1 and view._T.chestPendingIntent.confirmed and #sent==3)
+        ''')
+
     def test_two_second_defer_retains_frozen_background_delivery_and_never_reopens(self):
         self.h.lua.execute('''
             view:OnChestClicked(2);local first=sent[1]
@@ -109,10 +133,11 @@ class LeagueChestCloseTests(unittest.TestCase):
         self.h.load_class('UIScreenCoordinatorLogic', {'InstallResilienceWaitPorts'})
         self.h.load_class('LeagueMatchSettlementUILogic')
         source = (ROOT / 'RootDesk/MyDesk/League/UI/LeagueMatchSettlementUILogic.mlua').read_text(encoding='utf-8-sig')
-        source = source.replace('handler OnRewardChestResult(', 'method void OnRewardChestResult(')
-        _, _, body = next(row for row in method_bodies(source) if row[0] == 'OnRewardChestResult')
-        self.h.lua.globals()._LeagueMatchSettlementUILogic.OnRewardChestResult = self.h.lua.eval(
-            'function(self,event)\n' + body + '\nend')
+        for handler in ('OnRewardChestResult', 'OnChestObserved'):
+            source = source.replace('handler ' + handler + '(', 'method void ' + handler + '(')
+            _, _, body = next(row for row in method_bodies(source) if row[0] == handler)
+            self.h.lua.globals()._LeagueMatchSettlementUILogic[handler] = self.h.lua.eval(
+                'function(self,event)\n' + body + '\nend')
         self.h.lua.execute(r'''
             isvalid=function(v)return type(v)=='table' and v.destroyed~=true end
             ButtonClickEvent={}
@@ -138,6 +163,9 @@ class LeagueChestCloseTests(unittest.TestCase):
             sent={}
             _GameRequestBridgeLeagueLogic={RequestPickLeagueRewardChest=function(_,b,id,slot,action)
                 table.insert(sent,{id=id,slot=slot,action=action})end}
+            proofs={};_UtilLogic.ElapsedSeconds=100
+            _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,b,op,id,q)
+                table.insert(proofs,{operation=op,id=id,query=q})end}
             advanced=0
             _UIScreenStateLogic={CurrentScreen='LEAGUE_MATCH_SETTLEMENT'}
             _ResiliencePolicyLogic={IsClientWaitRecoveryEnabled=function()return true end}

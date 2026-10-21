@@ -80,7 +80,15 @@ script GameRequestBridgeSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string AuthorizeMutation(GameRequestBridgeComponent bridge, string userId, string clientActionId)
-		-- Centralizes mutation RPC caller validation for domain bridge entry points.
+		-- Centralizes mutation RPC caller validation and remembers whether this request identity was admitted.
+		local code = self:EvaluateMutationAdmission(bridge, userId, clientActionId)
+		pcall(function() bridge:NoteRequestAdmission(clientActionId, code) end)
+		return code
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EvaluateMutationAdmission(GameRequestBridgeComponent bridge, string userId, string clientActionId)
+		-- Applies the mutation admission gates in order; no business work runs here.
 		bridge._T.authorizedRequestId = clientActionId
 		self:StartTiming(bridge,clientActionId)
 		local code = bridge:ValidateCaller(userId, clientActionId, true)
@@ -96,7 +104,15 @@ script GameRequestBridgeSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string AuthorizeRead(GameRequestBridgeComponent bridge, string userId, string requestId)
-		-- Centralizes read RPC caller validation for domain bridge entry points.
+		-- Centralizes read RPC caller validation and remembers whether this request identity was admitted.
+		local code = self:EvaluateReadAdmission(bridge, userId, requestId)
+		pcall(function() bridge:NoteRequestAdmission(requestId, code) end)
+		return code
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EvaluateReadAdmission(GameRequestBridgeComponent bridge, string userId, string requestId)
+		-- Applies the read admission gates in order; no business work runs here.
 		bridge._T.authorizedRequestId = requestId
 		self:StartTiming(bridge,requestId)
 		local code = bridge:ValidateCaller(userId, requestId, true)
@@ -496,6 +512,8 @@ script GameRequestBridgeSupportLogic extends Logic
 					work.bridge._T.operatorReplyRequest = work.replyRequestId or ""
 					work.bridge._T.operatorReplyOperation = work.replyOperation or ""
 					work.bridge._T.operatorReplySent = false
+					-- Operator work carries its identity here; it may run without the shared admission helpers.
+					if (work.replyRequestId or "") ~= "" then work.bridge:NoteRequestAdmission(work.replyRequestId, "OK") end
 					local manager = work.owner:GetComponent("script.PlayerDBManagerComponent")
 					local coordinator = work.owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 					if coordinator ~= nil and coordinator.Closing then return end
@@ -559,6 +577,14 @@ script GameRequestBridgeSupportLogic extends Logic
 		if queue.dropped > 0 then
 			log_warning("DE-SECURITY RPC_QUEUE_LIMIT dropped=" .. tostring(queue.dropped))
 		end
+		-- A drained queue makes "never admitted" final for proof queries that arrived while work was queued.
+		if isvalid(bridge) then pcall(function() bridge:ResolveSilentWaiters() end) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasQueuedRequests(Entity owner)
+		-- True while this account's serialized request queue is still running or holding work.
+		return isvalid(owner) and self._T.requestQueues ~= nil and self._T.requestQueues[owner.Id] ~= nil
 	end
 
 	@ExecSpace("ServerOnly")

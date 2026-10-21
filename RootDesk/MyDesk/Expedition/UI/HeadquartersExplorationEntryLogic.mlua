@@ -141,22 +141,24 @@ script HeadquartersExplorationEntryLogic extends Logic
 		local owner, pending = self._T.entryWaitOwner, self._T.entryPending
 		if owner == nil or pending == nil or not self:IsHome() or self.RequestId ~= "" then return end
 		local readOnly = pending.phase == "READ" or pending.phase == "VERIFY" or pending.phase == "RECOVERY_LOAD"
-		if readOnly and (owner.waitReads or 0) >= 2 then
+		-- A known outcome (read-only or confirmed) whose verification budget is spent is released, not held for the session.
+		if (readOnly or pending.confirmed) and (owner.waitReads or 0) >= 2 then
 			self._T.entryPending = nil
 			self:ResetSession()
 			return
 		end
-		if not readOnly and not pending.confirmed and (owner.waitReads or 0) >= 1 then return end
-		_UIRequestWaitLogic:DeferRead(owner, {current = function()
+		if not readOnly and not pending.confirmed and (owner.waitReads or 0) >= 1 then
+			self:RequeryEntryProof(pending)
+			return
+		end
+		local deferred = _UIRequestWaitLogic:DeferRead(owner, {current = function()
 			return self._T.entryWaitOwner == owner and self:IsHome() and self.RequestId == ""
 		end, read = function()
 			local context = self:GetContext("default")
 			local bridge = context ~= nil and context.GetBridge() or nil
 			if bridge == nil then return end
 			if not readOnly and not pending.confirmed then
-				self:BeginRequest("PROOF_RECOVERY")
-				pending.proofQueryId = self.RequestId
-				_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge, self:EntryResultOperation(pending.phase), pending.id, self.RequestId)
+				self:SendEntryProof(pending, bridge)
 			elseif pending.phase == "RECOVERY_LOAD" then
 				self:BeginRequest("VERIFY_GROWTH_RECOVERY")
 				bridge:RequestLoadCached(self.RequestId, true)
@@ -165,6 +167,29 @@ script HeadquartersExplorationEntryLogic extends Logic
 				_GameRequestBridgeSessionLogic:RequestScreenData(bridge, "DISPATCH_OVERVIEW", self.RequestId)
 			end
 		end})
+		if not deferred and (readOnly or pending.confirmed) then
+			self._T.entryPending = nil
+			self:ResetSession()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendEntryProof(table pending, GameRequestBridgeComponent bridge)
+		-- Metadata-only inquiry about the original request; it never resubmits the cleanup mutation.
+		self:BeginRequest("PROOF_RECOVERY")
+		pending.proofQueryId = self.RequestId
+		pending.proofAt = _UtilLogic.ElapsedSeconds
+		_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge, self:EntryResultOperation(pending.phase), pending.id, self.RequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequeryEntryProof(table pending)
+		-- An unanswered proof (e.g. its server observer expired) is asked again at most every 30 s, so HOME cannot stay locked.
+		if pending.proofAt == nil or _UtilLogic.ElapsedSeconds - pending.proofAt < 30 or not _UIRequestWaitLogic:Enabled() then return end
+		local context = self:GetContext("default")
+		local bridge = context ~= nil and context.GetBridge() or nil
+		if bridge == nil then return end
+		self:SendEntryProof(pending, bridge)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -383,7 +408,17 @@ script HeadquartersExplorationEntryLogic extends Logic
 		local pending = self._T.entryPending
 		if pending ~= nil and pending.id == envelope.clientActionId and event.Action == expected[pending.phase] then
 			_UIRequestWaitLogic:Resolve(self._T.entryWaitOwner, pending.id)
-			if envelope.ok == true then self:ObserveEntryConfirmation(pending.id) end
+			if envelope.ok == true then self:ObserveEntryConfirmation(pending.id) return end
+			-- A late definite rejection of the original mutation is final; only write-uncertain codes keep waiting for proof.
+			local uncertain = {SAVE_FAILED=true, ATOMIC_COMMIT_UNCERTAIN=true, PERSISTENCE_DOMAIN_UNAVAILABLE=true,
+				PERSISTENCE_RECOVERING=true, REQUEST_EXCEPTION=true, INTERNAL_ERROR=true, WRITE_UNCONFIRMED=true}
+			local readOnly = pending.phase == "READ" or pending.phase == "VERIFY" or pending.phase == "RECOVERY_LOAD"
+			if not readOnly and not pending.confirmed and not uncertain[envelope.code or ""] then
+				if self.RequestId ~= "" and self.Phase == "PROOF_RECOVERY" then _UIRequestWaitLogic:Resolve(self._T.entryWaitOwner, self.RequestId) end
+				self.RequestId, self.Phase = "", "RECOVERING"
+				self._T.entryPending = nil
+				self:Fail(envelope.code or "")
+			end
 			return
 		end
 		if envelope.clientActionId ~= self.RequestId or not self:IsHome() then return end

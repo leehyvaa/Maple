@@ -252,6 +252,24 @@ class LeagueResultFlowRegression(unittest.TestCase):
             assert(finished==0 and #routes==count and not flow.PresentingReward)
         """)
 
+    def test_unanswered_ack_proof_is_repeated_every_thirty_seconds_until_known_failure_releases(self):
+        # A dropped proof query (or a server observer that expired) must not keep the ACK pending for the session.
+        self.lua.execute("""
+            _UtilLogic.ElapsedSeconds=0
+            assert(flow:TryStartSettlementFlow(league,nil));openStandings()
+            standings:OnActionButtonClicked();local id=flow.PendingAckActionId
+            ack(false);flow:OnUpdate(0);_UIRequestWaitLogic:Advance(2)
+            assert(#proofQueries==1 and proofQueries[1].id==id)
+            _UtilLogic.ElapsedSeconds=29;flow:OnUpdate(1);assert(#proofQueries==1)
+            _UtilLogic.ElapsedSeconds=33;flow:OnUpdate(1);flow:OnUpdate(1)
+            assert(#proofQueries==2 and proofQueries[2].id==id and proofQueries[2].query~=proofQueries[1].query)
+            flow:ObserveAckResult(proofQueries[1].query,'AcknowledgeLeagueSettlement',id,true,true)
+            assert(flow.PendingAckActionId==id,'a superseded query cannot settle the ACK')
+            flow:ObserveAckResult(proofQueries[2].query,'AcknowledgeLeagueSettlement',id,true,false)
+            assert(flow.PendingAckActionId=='' and flow.ActiveFlow==nil and #ackRequests==1)
+            assert(flow:TryStartSettlementFlow(league,nil),'known failure must let the settlement be shown again')
+        """)
+
     def test_recovery_off_keeps_ack_deadlines_and_original_bounded_delivery_then_exact_late_proof(self):
         self.lua.execute("""
             local enabled=false

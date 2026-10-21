@@ -652,8 +652,40 @@ script ShopUILogic extends Logic
 					self:Render()
 				end
 			end,
-			expired=function() if current() then self:QueryPurchaseRecovery() end end})
+			expired=function()
+				-- No reply in 10 s (possibly dropped before admission): ask the server for the order's final result.
+				if current() then self:QueryPurchaseRecovery() end
+				if self._T.shopOrder == order then pcall(function() self:QueryShopOrder() end) end
+			end})
 		if order.waitArmed then self.PendingPurchaseId = order.requestId end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void QueryShopOrder()
+		-- Metadata-only final-result query, at most every 30 s; it never resubmits the purchase.
+		local order = self._T.shopOrder
+		if order == nil or (order.queriedAt ~= nil and _UtilLogic.ElapsedSeconds - order.queriedAt < 30) then return end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		order.queriedAt = _UtilLogic.ElapsedSeconds
+		order.queryId = "shop-proof-" .. _UtilLogic:NewGuid()
+		_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge, "PurchaseShop", order.requestId, order.queryId)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnShopObserved(PersistenceObservedResultEvent event)
+		-- A known final result ends the held order; success follows the account-write proof path.
+		local order = self._T.shopOrder
+		if not event.Known or order == nil or order.requestId ~= event.RequestId or order.queryId ~= event.QueryId then return end
+		if event.Ok then self:AcceptShopWriteConfirmation(order.requestId, "PurchaseShop", "SHOP_PURCHASE") return end
+		if self._T.waitOwner ~= nil and order.waitToken ~= nil then _UIRequestWaitLogic:Resolve(self._T.waitOwner, order.waitToken) end
+		self._T.shopOrder = nil
+		self.PurchaseInFlight, self.PendingPurchaseId = false, ""
+		if not self.ScreenRoot.Enable then return end
+		self:CloseConfirmPopup()
+		self.StatusText.Text = self:ErrorMessage(event.Code or "")
+		self:Render()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1559,6 +1591,8 @@ script ShopUILogic extends Logic
 		if envelope.ok ~= true then
 			if operation == "PurchaseShop" and self._T.shopOrder ~= nil and
 				(envelope.code == "SAVE_FAILED" or envelope.code == "PERSISTENCE_NOT_READY" or envelope.code == "RATE_LIMITED" or envelope.code == "LOAD_NOT_READY") then
+				-- This reply already resolved the deadline, so the final-result query must start here.
+				self:QueryShopOrder()
 				self:QueryPurchaseRecovery()
 				return
 			end

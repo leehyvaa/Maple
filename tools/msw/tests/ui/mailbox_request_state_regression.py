@@ -21,10 +21,11 @@ class MailboxRequestStateRegression(unittest.TestCase):
         self.h.load_class("PresentationCopyCatalogLogic")
         self.lua = self.h.lua
         source = (ROOT / "RootDesk/MyDesk/Market/UI/MailboxUILogic.mlua").read_text(encoding="utf-8-sig")
-        source = source.replace("handler OnMailboxRequestResult(", "method void OnMailboxRequestResult(")
-        name, _, body = next(row for row in method_bodies(source) if row[0] == "OnMailboxRequestResult")
-        self.lua.globals()._MailboxUILogic[name] = self.lua.eval(
-            "function(self,event)\n" + lower_compound_assignments(body) + "\nend")
+        for handler in ("OnMailboxRequestResult", "OnMailboxObserved"):
+            source = source.replace("handler " + handler + "(", "method void " + handler + "(")
+            name, _, body = next(row for row in method_bodies(source) if row[0] == handler)
+            self.lua.globals()._MailboxUILogic[name] = self.lua.eval(
+                "function(self,event)\n" + lower_compound_assignments(body) + "\nend")
         self.lua.execute("""
             ui = _MailboxUILogic
             ui._T = {mailVisit=1,mailListReady=true}
@@ -187,6 +188,49 @@ class MailboxRequestStateRegression(unittest.TestCase):
             ui.Mails[1].claimed=true
             response('GetGeneralMail',pendingId('GetGeneralMail'),true,'OK')
             assert(ui:CanSendMailboxAction())
+        ''')
+
+    def install_proof_port(self):
+        self.lua.execute('''
+            proofs={};guid=0
+            _UtilLogic=_UtilLogic or {};_UtilLogic.NewGuid=function()guid=guid+1;return 'g'..guid end
+            _UtilLogic.ElapsedSeconds=100
+            _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,b,op,id,q)
+                table.insert(proofs,{operation=op,id=id,query=q})end}
+            function proven(row,ok,code)ui:OnMailboxObserved({Operation=row.operation,RequestId=row.id,
+                QueryId=row.query,Known=true,Ok=ok,Code=code or 'OK'})end
+        ''')
+
+    def test_dropped_claim_asks_final_result_once_and_known_answer_releases_tab(self):
+        # A request dropped before admission gets no reply; the tab must not stay locked for the session.
+        self.install_proof_port()
+        self.lua.execute('''
+            ui:ClaimAttachment();local id=pendingId('ClaimGeneralMail')
+            _UIRequestWaitLogic:Advance(10);_UIRequestWaitLogic:Advance(10)
+            assert(#proofs==1 and proofs[1].id==id and proofs[1].operation=='ClaimGeneralMail')
+            assert(not ui:CanSendMailboxAction())
+            ui:OnMailboxObserved({Operation='ClaimGeneralMail',RequestId=id,QueryId='other',Known=true,Ok=false})
+            assert(ui._T.mailPendingIntents.GENERAL~=nil)
+            local reads=sends.query
+            proven(proofs[1],false,'REQUEST_NOT_STARTED')
+            assert(ui._T.mailPendingIntents.GENERAL==nil)
+            _UIRequestWaitLogic:Advance(2);assert(sends.query==reads+1 and sends.claim==1)
+            response('GetGeneralMail',pendingId('GetGeneralMail'),true,'OK')
+            assert(ui:CanSendMailboxAction())
+        ''')
+
+    def test_uncertain_claim_reply_queries_and_final_rejection_releases_immediately(self):
+        self.install_proof_port()
+        self.lua.execute('''
+            ui:ClaimAttachment();local id=pendingId('ClaimGeneralMail')
+            response('ClaimGeneralMail',id,false,'SAVE_FAILED')
+            assert(#proofs==1 and ui._T.mailPendingIntents.GENERAL~=nil)
+            proven(proofs[1],true)
+            assert(ui._T.mailPendingIntents.GENERAL==nil)
+            ui._T.mailListReady=true;ui._T.mailRequests={}
+            ui:ClaimAttachment();id=pendingId('ClaimGeneralMail')
+            response('ClaimGeneralMail',id,false,'REQUEST_TEMPORARILY_UNAVAILABLE')
+            assert(#proofs==1 and ui._T.mailPendingIntents.GENERAL==nil)
         ''')
 
     def test_successful_recovery_read_releases_guard_and_resets_budget(self):

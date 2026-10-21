@@ -186,7 +186,8 @@ class ExplorationClosureNoticeRegression(unittest.TestCase):
             notices[1].onConfirm(); assert(#requests==1,'unknown ACK was reissued with a new id')
             _UIRequestWaitLogic:Advance(10); assert(button.Enable and #timers==0)
             reply(requests[1].id,true); assert(#navigations==0, 'late success must wait for post-proof read')
-            assert(entry._T.entryPending.confirmed)
+            -- Reads are OFF here (no policy port): the confirmed outcome frees HOME instead of holding RECOVERING for the session.
+            assert(entry._T.entryPending==nil and entry.Phase=='IDLE' and button.Enable)
             entry:OnEndPlay()
             entry:Present(view); notices[#notices].onConfirm()
             reply(requests[2].id,true)

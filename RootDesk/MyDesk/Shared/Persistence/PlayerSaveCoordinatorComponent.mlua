@@ -183,7 +183,13 @@ script PlayerSaveCoordinatorComponent extends Component
 	method boolean IsRequestSuppressed(string operation)
 		-- A local failure barrier is checked after RPC authentication so denials carry the original request id.
 		local failure = (self._T.requestFailures or {})[operation]
-		return failure ~= nil and failure.suppressed == true
+		if failure == nil or failure.suppressed ~= true then return false end
+		-- The barrier is a bounded cool-down, not a session lock: a later attempt re-evaluates the failure window.
+		if _UtilLogic.ElapsedSeconds - (failure.suppressedAt or failure.startedAt) >= 60 then
+			self._T.requestFailures[operation] = nil
+			return false
+		end
+		return true
 	end
 
 	@ExecSpace("ServerOnly")
@@ -196,6 +202,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		if failure == nil or now - failure.startedAt > 60 then failure = { startedAt = now, count = 0 } end
 		failure.count = failure.count + 1
 		failure.suppressed = failure.count >= 3
+		if failure.count == 3 then failure.suppressedAt = now end
 		self._T.requestFailures[operation] = failure
 		if failure.count == 3 then
 			pcall(function() _ResilienceReportLogic:Record(self.Entity, { eventType = "REQUEST_EXCEPTION",

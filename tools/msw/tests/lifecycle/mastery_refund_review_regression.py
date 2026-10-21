@@ -206,6 +206,7 @@ class MasteryRefundReview(unittest.TestCase):
             _CharacterGrowthPresentationLogic={Clear=function() end}
             _UIScreenStateLogic={CurrentScreen='SKILL_CHOICE',Navigate=function() end}
             _UtilLogic.NewGuid=function() serial=(serial or 0)+1 return tostring(serial) end
+            _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds or 100
             _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,p) return p end}
             calls={}
             proofs={}

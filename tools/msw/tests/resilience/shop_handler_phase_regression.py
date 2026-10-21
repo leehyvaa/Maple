@@ -79,6 +79,22 @@ class ShopHandlerPhases(unittest.TestCase):
         self.assertTrue(all(message == 'DE-PERSIST ACCOUNT_OPERATION_EXCEPTION reason=RequestPurchaseShopProduct errorType=string'
                             for message in logs), logs)
 
+    def test_repeated_exception_suppression_is_a_bounded_cool_down_not_a_session_lock(self):
+        self.lua.execute('''
+            for i=1,3 do coordinator:NoteRequestException('PurchaseShop') end
+            assert(coordinator:IsRequestSuppressed('PurchaseShop') and not coordinator:IsRequestSuppressed('GetShop'))
+            local reported=0;for _,r in ipairs(reports)do if r.code=='REQUEST_FAILURE_SUPPRESSED' then reported=reported+1 end end
+            assert(reported==1)
+            _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+59.9
+            assert(coordinator:IsRequestSuppressed('PurchaseShop'))
+            _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+0.1
+            assert(not coordinator:IsRequestSuppressed('PurchaseShop'),'suppression must expire after 60 s')
+            coordinator:NoteRequestException('PurchaseShop')
+            assert(not coordinator:IsRequestSuppressed('PurchaseShop'),'expiry starts a fresh failure window')
+            coordinator:NoteRequestException('PurchaseShop');coordinator:NoteRequestException('PurchaseShop')
+            assert(coordinator:IsRequestSuppressed('PurchaseShop'))
+        ''')
+
     def test_shop_read_rpc_is_memory_only_and_preserves_dirty_payload_with_flags_off_and_on(self):
         self.lua.execute('''
             local before=payloads()

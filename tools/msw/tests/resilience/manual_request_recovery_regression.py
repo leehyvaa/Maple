@@ -87,6 +87,19 @@ class ManualRequestRecoveryTests(unittest.TestCase):
     def test_read_only_recovery_is_at_most_two_reads(self):
         self.check("track('Load','one');for i=1,20 do tick(20)end;assert(#proofReads==0 and #detailReads==2 and next(waitOwner.Entries)==nil)")
 
+    def test_known_failure_proof_releases_the_command_guard_immediately(self):
+        # A never-admitted command (REQUEST_NOT_STARTED) must not block new commands for the session.
+        self.check("track('ManualCommand','one');tick(10);tick(2);local p=proofReads[1];recovery:OnObservedResult({Operation=p.operation,RequestId=p.id,QueryId=p.query,Known=true,Ok=false,Code='REQUEST_NOT_STARTED'});assert(temp.manualRequestRecovery.intent==nil);assert(track('ManualCommand','two'))")
+
+    def test_late_definite_rejection_releases_the_command_guard(self):
+        self.check("track('ManualCommand','one');tick(10);assert(recovery:Consume('ManualCommand',{clientActionId='one',ok=false,code='RUN_VERSION_CONFLICT'}));assert(temp.manualRequestRecovery.intent==nil)")
+
+    def test_unanswered_proof_is_asked_again_on_reentry_after_thirty_seconds(self):
+        self.check("track('ManualCommand','one');tick(10);tick(2);assert(#proofReads==1);recovery:Leave(c,false);_UtilLogic.ElapsedSeconds=20;assert(recovery:Enter(c));tick(2);assert(#proofReads==1);recovery:Leave(c,false);_UtilLogic.ElapsedSeconds=31;assert(recovery:Enter(c));tick(2);assert(#proofReads==2 and proofReads[2].id=='one')")
+
+    def test_confirmed_intent_with_failed_view_is_released_on_reentry(self):
+        self.check("track('ManualCommand','one');tick(10);tick(2);prove(proofReads[1]);tick(2);decoded={activeRun={run={runId='different'}}};recovery:Consume('ManualRunDetail',{clientActionId=detailReads[1],ok=true,payloadJson='fixture'});assert(temp.manualRequestRecovery.intent~=nil);recovery:Leave(c,false);assert(not recovery:Enter(c));assert(temp.manualRequestRecovery.intent==nil and track('ManualCommand','two'))")
+
     def test_wrong_proof_request_is_ignored(self):
         self.check("track('ManualCommand','one');tick(10);tick(2);local p=proofReads[1];recovery:OnObservedResult({Operation=p.operation,RequestId='wrong',QueryId=p.query,Known=true,Ok=true});tick(2);assert(#detailReads==0)")
 

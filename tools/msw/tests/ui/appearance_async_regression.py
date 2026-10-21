@@ -52,7 +52,7 @@ class AppearanceAsyncRegression(unittest.TestCase):
             _OperationsPolicyCatalogLogic={GetRules=function()return {UI_APPEARANCE_TIMEOUT_SECONDS=8}end}
             _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
             _UIScreenStateLogic={CurrentScreen="APPEARANCE"}
-            _UtilLogic={NewGuid=function()state.guid=state.guid+1;return tostring(state.guid)end}
+            _UtilLogic={ElapsedSeconds=100,NewGuid=function()state.guid=state.guid+1;return tostring(state.guid)end}
             _GameRequestBridgeCharacterLogic={
                 RequestCharacterMetaCustomizeParts=function(_,bridge,id,code,wing,action)
                     table.insert(requests,{id=id,code=code,wing=wing,action=action})end,

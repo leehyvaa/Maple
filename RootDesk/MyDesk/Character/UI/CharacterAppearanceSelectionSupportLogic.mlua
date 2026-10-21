@@ -107,6 +107,11 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 			end
 		end
 		local pending=self.PendingApply
+		if pending~=nil and pending.operationApplied and pending.visitSerial~=self.VisitSerial then
+			-- The saved change needs no refresh once its visit left; the next visit reads its own snapshot.
+			_CharacterAppearanceRequestRecoveryLogic:Resolve(pending.waitOwner)
+			self:CompletePaidOperation(context,true); pending=self.PendingApply
+		end
 		if pending~=nil and pending.operationApplied and pending.refreshRequestId==nil then self:CompletePaidOperation(context,true) end
 		if pending~=nil and pending.waitOwner~=nil and pending.waitOwner.nonblocking then
 			_CharacterAppearanceRequestRecoveryLogic:Recover(pending.waitOwner)
@@ -735,8 +740,14 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		else
 			pending.operationApplied=true
 			local owner=pending.waitOwner
-			_UIRequestWaitLogic:DeferRead(owner,{current=function() return self.PendingApply==pending and context.ScreenRoot.Enable and pending.visitSerial==self.VisitSerial end,
+			local queued=_UIRequestWaitLogic:DeferRead(owner,{current=function() return self.PendingApply==pending and context.ScreenRoot.Enable and pending.visitSerial==self.VisitSerial end,
 				read=function() pending.refreshRequestId=context.RequestAppearanceSnapshot(2) end})
+			-- A refused refresh (read budget spent) must not hold the saved change's lock; OFF waits for the switch.
+			if not queued and _UIRequestWaitLogic:Enabled() then
+				_CharacterAppearanceRequestRecoveryLogic:Resolve(owner)
+				self.PendingApply=nil; context.SetAppearancePurchaseInFlight(false)
+				if not self:ResumeDeferredPreview(context) and context.ScreenRoot.Enable then context.RenderActionLabels() end
+			end
 		end
 	end
 
@@ -747,10 +758,11 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", "Snapshot")
 		if pending == nil or pending.phase ~= "APPLY" or pending.operationApplied ~= true
 			or payload == nil or payload.requestId ~= pending.refreshRequestId then return false end
-		if envelope.ok ~= true then return false end
 		_CharacterAppearanceRequestRecoveryLogic:Resolve(pending.waitOwner)
 		self.PendingApply = nil
 		contextIn.SetAppearancePurchaseInFlight(false)
+		-- The change is already saved; a failed refresh only leaves the snapshot screen's own retry, never the apply lock.
+		if envelope.ok ~= true then return false end
 		if not self:ResumeDeferredPreview(contextIn) and contextIn.ScreenRoot.Enable then contextIn.RenderActionLabels() end
 		return true
 	end

@@ -41,7 +41,7 @@ class RetirementJourney(unittest.TestCase):
             _PresentationCopyCatalogLogic={Text=function(_,key)return key end,
                 FormatLegacy=function(_,text,args)return text..'|'..table.concat(args,',')end}
             _UIScreenRequestSessionLogic={GetOperationsPolicy=function()return {UI_REQUEST_TIMEOUT_SECONDS=2}end}
-            _UtilLogic={NewGuid=function()nextId=nextId+1;return tostring(nextId)end}
+            _UtilLogic={ElapsedSeconds=100,NewGuid=function()nextId=nextId+1;return tostring(nextId)end}
             _UIScreenStateLogic={CurrentLayer='MODAL',CurrentScreen='RETIREMENT',Navigate=function(_,action,payload)
                 table.insert(routes,{action=action,payload=payload})end}
             _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,payload)return payload end,
@@ -313,7 +313,7 @@ class InstructorJourney(unittest.TestCase):
             _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
             _PresentationAssetCatalogLogic={GetSkillDisplayName=function(_,id)return id end}
             _ExpeditionMaintenanceInteractionSupportLogic={SupportEquipmentConfirmGeneration=function()return 0 end}
-            _UtilLogic={NewGuid=function()nextId=nextId+1;return tostring(nextId)end}
+            _UtilLogic={ElapsedSeconds=100,NewGuid=function()nextId=nextId+1;return tostring(nextId)end}
             _UIPresentationEventBusLogic={DecodeObject=function(_,payload)return type(payload)=='table' and payload or nil end,
                 DecodePresentationEnvelope=function(_,topic,op,payload,want)return topic==want and payload or nil end}
             _NoticePopupLogic={Show=function(_,msg)table.insert(notices,msg)end}
