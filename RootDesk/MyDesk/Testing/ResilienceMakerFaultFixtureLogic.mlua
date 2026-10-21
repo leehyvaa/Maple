@@ -181,6 +181,7 @@ script ResilienceMakerFaultFixtureLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnEndPlay()
 		-- Captured callbacks remain closed; no native route is restored because none was replaced.
+		self:ClearAccountCases()
 		self:Close("END_PLAY")
 		self.ClientProbeEnabled=false
 	end
@@ -208,4 +209,94 @@ script ResilienceMakerFaultFixtureLogic extends Logic
 		self:Close("USER_LEAVE")
 		self.ClientProbeEnabled=false
 	end
+	property table AccountFaults = {}
+
+	@ExecSpace("ServerOnly")
+	method boolean ArmAccountCase(string profile, string caseName)
+		-- Only explicitly named Maker virtual profiles can consume these one-shot failures.
+		if not self:Available() then return false end
+		local allowed={MFN22="NEW_ACCOUNT",MFL21="LEAGUE_CHEST",MFT21="TUTORIAL",MFR21="RESET_INBOX"}
+		if allowed[profile]~=caseName or self.AccountFaults[profile]~=nil then return false end
+		self.AccountFaults[profile]={profile=profile,caseName=caseName,armedAt=_UtilLogic.ElapsedSeconds,
+			writesMasked=0,nativeWrites=0,confirmationErrors=0,sharedErrors=0,absentRows=0,absentReads=0,reports={}}
+		log("[VRF] FAULT_INJECTION_ARM profile="..profile.." case="..caseName)
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AccountCase(string profile)
+		-- A dormant fixture does not read flags or acquire storage; Published always rejects armed state.
+		local state=self.AccountFaults[profile or ""]
+		if state==nil or not self:Available() then return nil end
+		return state
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MaskAccountWriteAck(Entity owner, string reason, table acknowledgement)
+		-- The native write has already completed. Drop only its ACK; never calculate or submit another grant.
+		local state=isvalid(owner) and owner.PlayerComponent~=nil and self:AccountCase(owner.PlayerComponent.ProfileCode) or nil
+		if state==nil then return acknowledgement end
+		local matches=(state.caseName=="LEAGUE_CHEST" and reason=="LEAGUE_REWARD_CHEST")
+			or (state.caseName=="TUTORIAL" and reason=="TUTORIAL_PROGRESS")
+		if not matches then return acknowledgement end
+		state.nativeWrites+=1
+		if acknowledgement.code~=0 or state.writesMasked>0 then return acknowledgement end
+		state.writesMasked=1;state.maskedAt=_UtilLogic.ElapsedSeconds
+		log("[VRF] FAULT_INJECTION_WRITE_ACK profile="..state.profile.." case="..state.caseName.." native=0 delivered=1000001")
+		return {code=1000001,keys={},faultInjection=true}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BeforeAccountConfirmation(Entity owner)
+		-- Bounded simulated read failures retain the actual native committed account and journal.
+		local state=isvalid(owner) and owner.PlayerComponent~=nil and self:AccountCase(owner.PlayerComponent.ProfileCode) or nil
+		if state==nil or state.writesMasked~=1 or state.confirmationErrors>=3 then return nil end
+		state.confirmationErrors+=1
+		log("[VRF] FAULT_INJECTION_CONFIRM profile="..state.profile.." code=1000006 attempt="..tostring(state.confirmationErrors))
+		return {code=1000006,faultInjection=true}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BeforeResetInboxRead(string storageName, string key)
+		-- Match one virtual account inbox, never operational flags, other users, or arbitrary shared keys.
+		local profile=string.match(key or "","^inbox:(.+)$")
+		local state=self:AccountCase(profile or "")
+		if state==nil or state.caseName~="RESET_INBOX" or state.sharedErrors>=1
+			or storageName~=_OperatorAccountFieldCatalogLogic:OperationStorageName() then return nil end
+		state.sharedErrors=1;state.failedAt=_UtilLogic.ElapsedSeconds
+		log("[VRF] FAULT_INJECTION_RESET_INBOX profile="..state.profile.." code=1000001")
+		return {ok=false,code="STORAGE_READ_FAILED",nativeCode=1000001,value="",retryable=true,injected=true}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ObserveNativeAbsence(Entity owner, table pageRead, boolean legacy)
+		-- Reproduce the released nil/*0 shape without manufacturing absence or replacing any stored value.
+		local state=isvalid(owner) and owner.PlayerComponent~=nil and self:AccountCase(owner.PlayerComponent.ProfileCode) or nil
+		if state==nil or state.caseName~="NEW_ACCOUNT" then return end
+		local absent,present=0,0
+		for _,item in ipairs(pageRead.items or {}) do
+			if item.Value==nil and item.KeyInfo.Version=="*0" then absent=absent+1 else present=present+1 end
+		end
+		state.absentRows=state.absentRows+absent;state.absentReads=state.absentReads+1;state.presentRows=(state.presentRows or 0)+present
+		log("[VRF] FAULT_INJECTION_NATIVE_ABSENCE profile="..state.profile.." absent="..tostring(absent).." present="..tostring(present).." legacy="..tostring(legacy))
+		if not legacy and absent>0 and present==0 then
+			_ResilienceReportLogic:Record(owner,{eventType="RETRY_RECOVERED",code="FAULT_INJECTION_NATIVE_ABSENCE",
+				ruleId="MAKER.NEW_ACCOUNT_ABSENCE",domain="Account",requestKind="FAULT_INJECTION",
+				requestOperation="NEW_ACCOUNT",requestPhase="NATIVE_READ",action="FAULT_INJECTION"})
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ObserveReport(table safe)
+		-- Capture only the reporter's already-sanitized events for the four virtual fixtures.
+		local state=type(safe)=="table" and self:AccountCase(safe.profileCode or "") or nil
+		if state~=nil and #state.reports<24 then table.insert(state.reports,_HttpService:JSONEncode(safe)) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ClearAccountCases()
+		-- Explicit cleanup works even after OFF; no account value, receipt, or native storage is changed.
+		self.AccountFaults={}
+	end
+
 end

@@ -124,6 +124,10 @@ script SharedStorageLogic extends Logic
 	method table Get(string storageName, string key)
 		-- Reads one opaque Priority-2 shared value through the single adapter boundary.
 		storageName = self:ResolveStorageName(storageName)
+		if Environment:IsMakerPlay() and not Environment:IsPublishedPlay() then
+			local ok,injected=pcall(function() return _ResilienceMakerFaultFixtureLogic:BeforeResetInboxRead(storageName,key) end)
+			if ok and injected~=nil then return injected end
+		end
 		if self:ShouldInjectFailure("GET") then
 			local injectedFallback = self.LastKnownGood[self:CacheKey(storageName, key)]
 			if injectedFallback ~= nil then return { ok = true, code = "LAST_KNOWN_GOOD", value = injectedFallback, stale = true, injected = true } end

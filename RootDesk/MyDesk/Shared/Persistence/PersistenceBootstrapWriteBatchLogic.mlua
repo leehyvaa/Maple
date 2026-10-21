@@ -165,6 +165,9 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 		if not pageRead.ok then
 			return { ok = false, code = prefix .. "BATCH_GET_PAGE_" .. tostring(pageRead.code) }
 		end
+		if Environment:IsMakerPlay() and not Environment:IsPublishedPlay() then
+			pcall(function() _ResilienceMakerFaultFixtureLogic:ObserveNativeAbsence(storageContext.owner,pageRead,fromLegacyOwner) end)
+		end
 		local physical = pageRead.values
 		local expanded = _PersistenceAccountLayoutLogic:ExpandForBootstrap(storageContext.owner, physical, keys)
 		if not expanded.ok then return expanded end

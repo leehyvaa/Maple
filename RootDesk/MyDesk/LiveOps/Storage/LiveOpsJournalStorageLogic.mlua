@@ -97,7 +97,7 @@ script LiveOpsJournalStorageLogic extends Logic
 		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation(source,"BatchSetAndWait",values,0,reason,1) end)
 		local code,keys=_DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode):BatchSetAndWait(values)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
-		return {code=code,keys=keys}
+		return self:AdjustMakerWriteAck(owner,reason,{code=code,keys=keys})
 	end
 
 	@ExecSpace("ServerOnly")
@@ -124,7 +124,7 @@ script LiveOpsJournalStorageLogic extends Logic
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
 		local keys={}
 		if saved~=nil then for i=1,#saved do table.insert(keys,saved[i].Key) end end
-		return {code=code,keys=keys}
+		return self:AdjustMakerWriteAck(owner,reason,{code=code,keys=keys})
 	end
 
 	@ExecSpace("ServerOnly")
@@ -138,7 +138,7 @@ script LiveOpsJournalStorageLogic extends Logic
 			pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("PLAYER_ATOMIC","TransactSetAndWait",values,0,reason,1) end)
 			local code,keys=_DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode):TransactSetAndWait(values)
 			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
-			return {code=code,keys=keys}
+			return self:AdjustMakerWriteAck(owner,reason,{code=code,keys=keys})
 		end
 		local tagged={}
 		local count=1
@@ -157,12 +157,24 @@ script LiveOpsJournalStorageLogic extends Logic
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
 		local keys={}
 		if saved~=nil then for i=1,#saved do table.insert(keys,saved[i].Key) end end
-		return {code=code,keys=keys}
+		return self:AdjustMakerWriteAck(owner,reason,{code=code,keys=keys})
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AdjustMakerWriteAck(Entity owner, string reason, table acknowledgement)
+		-- Test-only ACK loss leaves the native transaction untouched and cannot run in Published.
+		if Environment:IsPublishedPlay() or not Environment:IsMakerPlay() then return acknowledgement end
+		local ok,result=pcall(function() return _ResilienceMakerFaultFixtureLogic:MaskAccountWriteAck(owner,reason,acknowledgement) end)
+		return ok and type(result)=="table" and result or acknowledgement
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ReadRecoveryValues(Entity owner, table keys)
 		-- One bounded BatchGet; a failed/incomplete page is never an empty account snapshot.
+		if Environment:IsMakerPlay() and not Environment:IsPublishedPlay() then
+			local ok,injected=pcall(function() return _ResilienceMakerFaultFixtureLogic:BeforeAccountConfirmation(owner) end)
+			if ok and injected~=nil then return injected end
+		end
 		local observation = nil
 		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("PLAYER_ATOMIC", "BatchGetAndWait", nil, #keys, "WRITE_CONFIRM", 1) end)
 		local code, pages = _DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode):BatchGetAndWait(keys)

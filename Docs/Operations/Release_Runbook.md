@@ -638,3 +638,9 @@ Maker HOME의 미니게임 테스트는 종류 선택→스탯(1~9999 정수)·�
 Default LocaleDataSet 8개는 ko/en 번역을 제공하며 Source와 WorldConfig.SourceLanguage는 한국어다. zh-cn(간체), zh-tw(번체), ja(일본어), es(스페인어)는 빈 번역 열로 준비했으며 LanguageOptionData.enabled=false다. 번역 완료 전에는 지원 언어로 등록하지 않는다. 고정 문구는 IsLocalizationKey·AllowAutomaticTranslation을 모두 켠다. 숫자 접미사가 붙은 이름 필드를 포함해 이름·계정 코드·입력값은 자동번역 대상에서 제외한다.
 
 릴리즈 설정의 지원 언어에 ko/en을 등록하고, 게시 클라이언트의 MSW 메뉴 → 월드 언어에서 영어 및 미지원 언어 자동번역 선택을 확인한다. 외국 접속 자체가 자동번역 선택을 의미하지 않는다. Maker의 GetText/GetLocalizedText 확인은 게시 자동번역 서비스·릴리즈 언어 등록의 검증을 대신하지 않는다.
+
+### Maker 관측 장애4종의 native 주입 경계
+
+기존 RunCase는 계속 RAM_ONLY이다. 추가 ArmAccountCase는 Maker+검증된 RESILIENCE_FAULT_INJECTION_ENABLED ON에서 고정 가상 계정 MFN22/NEW_ACCOUNT, MFL21/LEAGUE_CHEST, MFT21/TUTORIAL, MFR21/RESET_INBOX만 받는다. 실제 계정에 초기화·기본값 덮어쓰기를 주입하지 않는다. LEAGUE_REWARD_CHEST/TUTORIAL_PROGRESS의 실제 native 저장 성공 뒤 ACK 한 번만1000001로 바꾸며 확인 읽기3회만1000006으로 응답한다. RESET은 정확한 운영 inbox 조회1회만1000001이다. NEW는 실제 native nil/*0 행을 관찰하고 데이터를 바꾸지 않는다.
+
+각 저장·읽기·보고 연결에도 Published 거절을 두며, OFF이면 추가 주입/관찰을 하지 않는다. ClearAccountCases 및 OnEndPlay가 RAM 계획을 제거한다. 실행 뒤 운영 플래그를 SetValue(...,"false")로 저장하고 Available=false와 재접속 후 OFF를 확인한다. 주입기의 native 계정 결과와 UI SDK_ONLY 결과는 구분해 기록하며 둘을 합쳐 실제 클라이언트 RPC 왕복 PASS로 보고하지 않는다.

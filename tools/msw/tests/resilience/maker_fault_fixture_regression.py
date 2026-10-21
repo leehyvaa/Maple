@@ -249,4 +249,84 @@ class MakerFaultFixtureTests(unittest.TestCase):
         ''')
 
 
+
+    def test_native_ack_hooks_are_fixed_profile_reason_and_one_shot_only(self):
+        self.lua.execute('''
+            assert(not fixture:ArmAccountCase('real-profile','LEAGUE_CHEST'))
+            assert(not fixture:ArmAccountCase('MFL21','TUTORIAL'))
+            assert(fixture:ArmAccountCase('MFL21','LEAGUE_CHEST'))
+            local owner={PlayerComponent={ProfileCode='MFL21'}}
+            local ack={code=0,keys={'Resources','League'}}
+            assert(fixture:MaskAccountWriteAck(owner,'OTHER',ack)==ack)
+            local lost=fixture:MaskAccountWriteAck(owner,'LEAGUE_REWARD_CHEST',ack)
+            assert(lost.code==1000001 and #lost.keys==0 and ack.code==0 and #ack.keys==2)
+            assert(fixture:MaskAccountWriteAck(owner,'LEAGUE_REWARD_CHEST',ack)==ack)
+            for i=1,3 do assert(fixture:BeforeAccountConfirmation(owner).code==1000006)end
+            assert(fixture:BeforeAccountConfirmation(owner)==nil)
+            assert(fixture.AccountFaults.MFL21.nativeWrites==2 and fixture.AccountFaults.MFL21.writesMasked==1)
+            assert(nativeCalls==0 and kicks==0)
+        ''')
+
+    def test_prearmed_native_hooks_deny_published_off_and_nonmaker_without_consumption(self):
+        for denial in ('published=true','enabled=false','maker=false'):
+            with self.subTest(denial=denial):
+                self.setUp()
+                self.lua.execute('''
+                    assert(fixture:ArmAccountCase('MFT21','TUTORIAL'))
+                    owner={PlayerComponent={ProfileCode='MFT21'}};ack={code=0,keys={'Resources'}}
+                '''+denial)
+                self.lua.execute('''
+                    assert(fixture:MaskAccountWriteAck(owner,'TUTORIAL_PROGRESS',ack)==ack)
+                    assert(fixture:BeforeAccountConfirmation(owner)==nil)
+                    assert(fixture.AccountFaults.MFT21.writesMasked==0)
+                    assert(not fixture:ArmAccountCase('MFN22','NEW_ACCOUNT'))
+                    fixture:OnEndPlay();assert(next(fixture.AccountFaults)==nil and nativeCalls==0)
+                ''')
+
+    def test_reset_inbox_injection_never_consumes_other_storage_or_profile(self):
+        self.lua.execute('''
+            _OperatorAccountFieldCatalogLogic={OperationStorageName=function()return 'OPS' end}
+            assert(fixture:ArmAccountCase('MFR21','RESET_INBOX'))
+            assert(fixture:BeforeResetInboxRead('FLAGS','inbox:MFR21')==nil)
+            assert(fixture:BeforeResetInboxRead('OPS','inbox:real-profile')==nil)
+            assert(fixture:BeforeResetInboxRead('OPS','op:MFR21')==nil)
+            local result=fixture:BeforeResetInboxRead('OPS','inbox:MFR21')
+            assert(not result.ok and result.nativeCode==1000001 and result.retryable)
+            assert(fixture:BeforeResetInboxRead('OPS','inbox:MFR21')==nil)
+            assert(fixture.AccountFaults.MFR21.sharedErrors==1 and nativeCalls==0)
+        ''')
+
+    def test_native_absence_observer_never_replaces_present_or_corrupt_input(self):
+        self.lua.execute('''
+            events={};_ResilienceReportLogic={Record=function(_,owner,event)table.insert(events,event)end}
+            assert(fixture:ArmAccountCase('MFN22','NEW_ACCOUNT'))
+            local owner={PlayerComponent={ProfileCode='MFN22'}}
+            local absent={items={{KeyInfo={Key='Resources',Version='*0'}}}}
+            fixture:ObserveNativeAbsence(owner,absent,false)
+            assert(absent.items[1].Value==nil and #events==1 and events[1].action=='FAULT_INJECTION')
+            local existing={items={{KeyInfo={Key='Resources',Version='v1'},Value=''}}}
+            fixture:ObserveNativeAbsence(owner,existing,false)
+            assert(existing.items[1].Value=='' and #events==1)
+            fixture:ObserveReport({profileCode='MFN22',eventType='RETRY_RECOVERED'})
+            assert(#fixture.AccountFaults.MFN22.reports==1)
+            enabled=false;fixture:ObserveReport({profileCode='MFN22',eventType='TERMINAL'})
+            assert(#fixture.AccountFaults.MFN22.reports==1 and nativeCalls==0)
+        ''')
+
+
+    def test_native_storage_caller_keeps_published_ack_and_only_masks_maker_fixture(self):
+        self.h.load_class('LiveOpsJournalStorageLogic', {'AdjustMakerWriteAck'})
+        self.lua.execute('''
+            assert(fixture:ArmAccountCase('MFL21','LEAGUE_CHEST'))
+            local owner={PlayerComponent={ProfileCode='MFL21'}}
+            local ack={code=0,keys={'Resources','League'}}
+            published=true
+            assert(_LiveOpsJournalStorageLogic:AdjustMakerWriteAck(owner,'LEAGUE_REWARD_CHEST',ack)==ack)
+            assert(fixture.AccountFaults.MFL21.writesMasked==0)
+            published=false
+            assert(_LiveOpsJournalStorageLogic:AdjustMakerWriteAck(owner,'LEAGUE_REWARD_CHEST',ack).code==1000001)
+            assert(ack.code==0 and nativeCalls==0)
+        ''')
+
+
 if __name__=='__main__':unittest.main(verbosity=2)

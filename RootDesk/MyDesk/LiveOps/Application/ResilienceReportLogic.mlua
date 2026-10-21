@@ -142,6 +142,9 @@ script ResilienceReportLogic extends Logic
 			if #raw > 4096 or #self._T.events >= 256 or self._T.eventBytes + #raw > 131072 then
 				self._T.droppedEvents += 1 return
 			end
+			if Environment:IsMakerPlay() and not Environment:IsPublishedPlay() then
+				pcall(function() _ResilienceMakerFaultFixtureLogic:ObserveReport(safe) end)
+			end
 			table.insert(self._T.events, raw)
 			self._T.eventBytes += #raw
 			self._T.seenEvents[safe.eventId] = true
