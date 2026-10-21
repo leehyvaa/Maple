@@ -79,7 +79,7 @@ NATIVE_PORTS = r'''
     bootUnixNowMs=1789876800000
     DateTime.UtcNow.Elapsed=_UtcSchedulePolicyLogic.UnixEpochOffsetMs+bootUnixNowMs
     _UtilLogic.ElapsedSeconds=100
-    Environment={IsPublishedPlay=function()return true end}
+    Environment={IsPublishedPlay=function()return true end,IsMakerPlay=function()return false end}
     KickReason={WorldError='WorldError'}
     function wait(seconds)
         _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+seconds

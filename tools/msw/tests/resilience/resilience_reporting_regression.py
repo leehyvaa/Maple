@@ -28,7 +28,7 @@ class ResilienceProducerTests(unittest.TestCase):
           _UtilLogic={ElapsedSeconds=0,NewGuid=function() guid=guid+1 return 'synthetic-'..guid end}
           _UtcSchedulePolicyLogic={NowUtcMs=function() return now end}
           _SupportInquiryPolicyLogic={BuildId='synthetic-build'}
-          Environment={WorldId='synthetic-world',IsPublishedPlay=function() return true end}
+          Environment={WorldId='synthetic-world',IsPublishedPlay=function() return true end,IsMakerPlay=function() return false end}
           _ResiliencePolicyLogic={IsEnabled=function() return flags end}
           _UserService={UserEntities={Values={}}}
           _TimerService={SetTimerOnce=function(_,fn,delay) scheduled=fn return 1 end,ClearTimer=function() end}
