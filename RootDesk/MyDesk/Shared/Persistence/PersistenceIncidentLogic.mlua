@@ -106,7 +106,7 @@ script PersistenceIncidentLogic extends Logic
 		log_warning("DE-PERSIST INCIDENT id=" .. id .. " operation=" .. record.operation .. " native="
 			.. tostring(nativeCode) .. " stage=" .. stage .. " outcome=" .. outcome .. " resolution=" .. record.resolution)
 		pcall(function()
-			local origin = record.originEventType or (stage == "WRITE" and "WRITE_UNCERTAIN" or "LOAD_FAILED")
+			local origin = record.originEventType or ((stage == "WRITE" or stage == "LEAVE") and "WRITE_UNCERTAIN" or "LOAD_FAILED")
 			local eventType = outcome == "TERMINAL" and "TERMINAL" or (outcome == "RECOVERED" and "RETRY_RECOVERED" or origin)
 			_ResilienceReportLogic:Record(owner, {eventId=id .. ":" .. stage .. ":" .. outcome,
 				incidentId=id, eventType=eventType, originEventType=origin,

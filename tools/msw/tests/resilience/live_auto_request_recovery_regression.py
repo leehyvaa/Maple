@@ -94,6 +94,22 @@ class LiveAutoRecoveryTests(unittest.TestCase):
     def test_snapshot_for_closed_visit_frees_read_and_unanswered_proof_is_requeried_after_thirty_seconds(self):
         self.check("view:Send('default','AUTO_STEP','');tick(2);tick(2);assert(#proofs==1);_UtilLogic.ElapsedSeconds=29;view:Configure({liveAutoJobId='job',squadId='squad'});c.SetRequestPhase('IDLE');view:Send('default','AUTO_LOAD','');tick(2);assert(#proofs==1);_UtilLogic.ElapsedSeconds=31;view:Configure({liveAutoJobId='job',squadId='squad'});c.SetRequestPhase('IDLE');view:Send('default','AUTO_LOAD','');tick(2);assert(#proofs==2 and proofs[2].id==sent[1].id and #sent==1)")
 
+    def test_unknown_proofs_keep_being_asked_after_the_read_budget_is_spent(self):
+        # Unknown answers used to spend the two-read budget and keep the job guarded for the session.
+        self.check('''
+            view:Send('default','AUTO_STEP','');local id=sent[1].id;tick(2);tick(2);assert(#proofs==1)
+            local function later(s)_UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+s;tick(s)end
+            helper:Observed(state(),{queryId=proofs[1].query,operation=proofs[1].operation,requestId=id,known=false},view:RecoveryPorts())
+            later(29);assert(#proofs==1);later(1);assert(#proofs==2 and proofs[2].id==id)
+            state().jobs.job.observer.waitReads=2
+            later(30);assert(#proofs==3 and #sent==1)
+            policy=false;later(60);assert(#proofs==3);policy=true
+            proof(proofs[3],false);assert(state().jobs.job.rejected)
+        ''')
+
+    def test_fenced_reply_is_a_final_not_executed_answer(self):
+        self.check("view:Send('default','AUTO_STEP','');tick(2);assert(consume('ManualCommand',sent[1].id,false,'REQUEST_FENCED'));assert(state().jobs.job.rejected and #proofs==0 and #sent==1)")
+
     def test_missing_initial_load_response_uses_pure_observation_once(self):
         self.check("view:Send('default','AUTO_LOAD','');tick(2);tick(2);assert(#proofs==0 and #reads==1);for i=1,20 do tick(20)end;assert(#sent==1 and #reads==1 and next(waits.Entries)==nil)")
 

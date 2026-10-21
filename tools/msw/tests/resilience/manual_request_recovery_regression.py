@@ -100,6 +100,20 @@ class ManualRequestRecoveryTests(unittest.TestCase):
     def test_confirmed_intent_with_failed_view_is_released_on_reentry(self):
         self.check("track('ManualCommand','one');tick(10);tick(2);prove(proofReads[1]);tick(2);decoded={activeRun={run={runId='different'}}};recovery:Consume('ManualRunDetail',{clientActionId=detailReads[1],ok=true,payloadJson='fixture'});assert(temp.manualRequestRecovery.intent~=nil);recovery:Leave(c,false);assert(not recovery:Enter(c));assert(temp.manualRequestRecovery.intent==nil and track('ManualCommand','two'))")
 
+    def test_unknown_proofs_keep_being_asked_after_the_read_budget_is_spent(self):
+        # Two unknown/unanswered proofs used to spend the budget and leave the command guard for the session.
+        self.check('''
+            track('ManualCommand','one');tick(10);tick(2);assert(#proofReads==1)
+            local function later(s)_UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+s;tick(s)end
+            later(29);assert(#proofReads==1)
+            later(1);assert(#proofReads==2 and proofReads[2].id=='one')
+            temp.manualRequestRecovery.intent.waitReads=2
+            later(30);assert(#proofReads==3 and #commands==0)
+            policy=false;later(60);assert(#proofReads==3);policy=true
+            local p=proofReads[3];recovery:OnObservedResult({Operation=p.operation,RequestId=p.id,QueryId=p.query,Known=true,Ok=false,Code='REQUEST_NOT_STARTED'})
+            assert(temp.manualRequestRecovery.intent==nil,'known failure releases the command guard')
+        ''')
+
     def test_wrong_proof_request_is_ignored(self):
         self.check("track('ManualCommand','one');tick(10);tick(2);local p=proofReads[1];recovery:OnObservedResult({Operation=p.operation,RequestId='wrong',QueryId=p.query,Known=true,Ok=true});tick(2);assert(#detailReads==0)")
 

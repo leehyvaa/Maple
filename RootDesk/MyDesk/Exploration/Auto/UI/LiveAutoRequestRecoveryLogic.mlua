@@ -84,20 +84,32 @@ script LiveAutoRequestRecoveryLogic extends Logic
 		-- At most one metadata inquiry and one detached RAM snapshot; no mutation retry.
 		if owner==nil or state.jobs[owner.jobId]~=owner or owner.invalid then return end
 		local proof=not owner.readOnly and not owner.confirmed and not owner.rejected
-		if proof and owner.queryId~=nil then return end
+		if proof and owner.queryId~=nil then
+			-- An unanswered or unknown proof is asked again every 30 s outside the read budget; never a command resend.
+			if _UIRequestWaitLogic:Enabled() and _UtilLogic.ElapsedSeconds-(owner.queriedAt or 0)>=30 then self:SendQuery(owner,ports) end
+			return
+		end
 		if not proof and (not ports.current(owner) or owner.readId~=nil) then return end
-		_UIRequestWaitLogic:DeferRead(owner.observer,{current=function()
+		local queued=_UIRequestWaitLogic:DeferRead(owner.observer,{current=function()
 			return state.jobs[owner.jobId]==owner and (proof or ports.current(owner))
 		end,read=function()
 			if proof then
-				owner.queryId="live-auto-proof-" .. _UtilLogic:NewGuid()
-				owner.queriedAt=_UtilLogic.ElapsedSeconds
-				ports.proof(owner)
+				self:SendQuery(owner,ports)
 			else
 				owner.readId="live-auto-observe-" .. _UtilLogic:NewGuid()
 				ports.read(owner)
 			end
 		end})
+		-- A spent read budget only limits snapshot reads; the metadata proof query still goes out.
+		if not queued and proof and _UIRequestWaitLogic:Enabled() then self:SendQuery(owner,ports) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendQuery(table owner, table ports)
+		-- Metadata-only final-result query for the original command identity.
+		owner.queryId="live-auto-proof-" .. _UtilLogic:NewGuid()
+		owner.queriedAt=_UtilLogic.ElapsedSeconds
+		ports.proof(owner)
 	end
 
 	@ExecSpace("ClientOnly")

@@ -334,7 +334,8 @@ class LiveReplayUIRegression(unittest.TestCase):
             view.RequestPhase='IDLE';live:Send('default','AUTO_ACK_REPLAY','job:1')
             assert(reply(false,'SAVE_FAILED'))
             for i=1,20 do _UtilLogic.ElapsedSeconds=12+i*20;live:Poll('default');live:RequestTakeover('default')end
-            assert(#requests==1 and #proofs==1 and #observations==0 and live.StepPaused)
+            -- An unknown proof is asked again at most every 30 s (~400 s here); the command itself is never resent.
+            assert(#requests==1 and #proofs>=2 and #proofs<=14 and #observations==0 and live.StepPaused)
             assert(next(_UIRequestWaitLogic.Entries)==nil)
         ''')
 
@@ -365,7 +366,7 @@ class LiveReplayUIRegression(unittest.TestCase):
         ''')
 
     def test_explicit_takeover_click_does_not_reset_uncertain_request_budget(self):
-        self.lua.execute("view.RequestPhase='IDLE';live:Send('default','AUTO_TAKEOVER','');local id=view.PendingRequestId;reply(false,'SAVE_FAILED');_UtilLogic.ElapsedSeconds=12;live:Poll('default');for i=1,20 do live:RequestTakeover('default');_UtilLogic.ElapsedSeconds=20+i*20;live:Poll('default')end;assert(#requests==1 and #proofs==1 and #observations==0 and live:RecoveryState().jobs.job.id==id)")
+        self.lua.execute("view.RequestPhase='IDLE';live:Send('default','AUTO_TAKEOVER','');local id=view.PendingRequestId;reply(false,'SAVE_FAILED');_UtilLogic.ElapsedSeconds=12;live:Poll('default');for i=1,20 do live:RequestTakeover('default');_UtilLogic.ElapsedSeconds=20+i*20;live:Poll('default')end;assert(#requests==1 and #proofs>=2 and #proofs<=15 and #observations==0 and live:RecoveryState().jobs.job.id==id)")
 
     def prepare_node_presentation(self):
         self.lua.execute('''

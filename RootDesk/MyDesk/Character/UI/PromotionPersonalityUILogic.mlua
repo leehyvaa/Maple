@@ -71,7 +71,8 @@ script PromotionPersonalityUILogic extends Logic
 		if owner == nil or self.ClaimRequestId == "" or self.OwnerContext == nil then return end
 		if (self._T.claimQueryId or "") ~= "" then
 			-- An unanswered or unknown answer is asked again at most every 30 s; it must not block later promotions.
-			if _UtilLogic.ElapsedSeconds - (self._T.claimQueriedAt or 0) >= 30 then self:SendClaimProof() end
+			-- OFF pauses this automatic re-query like every other automatic read.
+			if _UIRequestWaitLogic:Enabled() and _UtilLogic.ElapsedSeconds - (self._T.claimQueriedAt or 0) >= 30 then self:SendClaimProof() end
 			return
 		end
 		if _UIRequestWaitLogic:DeferRead(owner, {current=function() return self._T.waitOwner == owner and self.ClaimRequestId ~= "" end,

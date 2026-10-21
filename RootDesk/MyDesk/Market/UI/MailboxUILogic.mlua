@@ -417,6 +417,15 @@ script MailboxUILogic extends Logic
 			STORAGE_WRITE_FAILED=true, MAIL_REWARD_FAILED=true}
 		return uncertain[code] == true or string.find(code, "UNCERTAIN", 1, true) ~= nil
 			or string.find(code, "UNCONFIRMED", 1, true) ~= nil or string.find(code, "PENDING", 1, true) ~= nil
+			or string.find(code, "SAVE_FAILED", 1, true) ~= nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequeryMailboxIntent(string source)
+		-- An unknown or unanswered proof is asked again; a never-queried claim waits for its own deadline query.
+		local intent = (self._T.mailPendingIntents or {})[source]
+		if intent == nil or intent.queriedAt == nil or not _UIRequestWaitLogic:Enabled() then return end
+		self:QueryMailboxIntent(intent)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -493,6 +502,7 @@ script MailboxUILogic extends Logic
 		self:ResetSession()
 		self.CurrentSource = source == "MARKET" and "MARKET" or "GENERAL"
 		self.SelectedIndex = 0
+		self:RequeryMailboxIntent(self.CurrentSource)
 		self:Refresh()
 	end
 
@@ -686,6 +696,7 @@ script MailboxUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		if isvalid(self.ScreenRoot) and self.ScreenRoot.Enable then self:RequeryMailboxIntent(self.CurrentSource) end
 		if self._T.mailWaitOwner ~= nil then
 			if self._T.mailWaitOwner.confirmedRefresh and _UIRequestWaitLogic:Enabled() then self:ScheduleMailboxRead() end
 			return

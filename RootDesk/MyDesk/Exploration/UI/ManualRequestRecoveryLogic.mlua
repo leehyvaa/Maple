@@ -127,20 +127,35 @@ script ManualRequestRecoveryLogic extends Logic
 	method void Schedule(table c, table owner)
 		-- One exact result proof plus one fresh detailed view, or two retries of a read-only request.
 		if not self:Visible(c,owner) then return end
-		if not owner.readOnly and not owner.confirmed and not owner.rejected and owner.queryId~=nil then return end
+		local unknown=not owner.readOnly and not owner.confirmed and not owner.rejected
+		if unknown and owner.queryId~=nil then
+			-- An unanswered or unknown proof is asked again every 30 s outside the read budget; never a command resend.
+			if _UIRequestWaitLogic:Enabled() and _UtilLogic.ElapsedSeconds-(owner.queriedAt or 0)>=30 then self:SendQuery(c,owner) end
+			return
+		end
 		if not owner.readOnly and (owner.confirmed or owner.rejected) and owner.refreshSent then return end
-		_UIRequestWaitLogic:DeferRead(owner,{current=function()return self:Visible(c,owner)end,read=function()
+		local queued=_UIRequestWaitLogic:DeferRead(owner,{current=function()return self:Visible(c,owner)end,read=function()
 			local bridge=c.GetBridge()
 			if bridge==nil then return end
 			if not owner.readOnly and not owner.confirmed and not owner.rejected then
-				owner.queryId="manual-proof-" .. _UtilLogic:NewGuid()
-				owner.queriedAt=_UtilLogic.ElapsedSeconds
-				_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge,owner.operation,owner.id,owner.queryId)
+				self:SendQuery(c,owner)
 			else
 				owner.refreshSent=true
 				self:ReadCurrent(c,owner,bridge)
 			end
 		end})
+		-- A spent read budget only limits snapshot reads; the metadata proof query still goes out.
+		if not queued and unknown and _UIRequestWaitLogic:Enabled() then self:SendQuery(c,owner) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendQuery(table c, table owner)
+		-- Metadata-only final-result query for the original command identity.
+		local bridge=c.GetBridge()
+		if bridge==nil then return end
+		owner.queryId="manual-proof-" .. _UtilLogic:NewGuid()
+		owner.queriedAt=_UtilLogic.ElapsedSeconds
+		_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge,owner.operation,owner.id,owner.queryId)
 	end
 
 	@ExecSpace("ClientOnly")

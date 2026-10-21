@@ -40,7 +40,8 @@ class TutorialPersistTests(unittest.TestCase):
                 table.insert(proofs,{operation=op,id=id,query=q})end}
             _UIPresentationEventBusLogic={DecodeObject=function()return decoded end}
             function progress(step,g)recovery:Persist({flowId='FLOW_MAIN',stepId=step,completed=false,skipped=false,generation=g or 1})end
-            function tick(dt)waitOwner:Advance(dt);recovery:OnUpdate(dt)end
+            _UtilLogic.ElapsedSeconds=0
+            function tick(dt)_UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+dt;waitOwner:Advance(dt);recovery:OnUpdate(dt)end
             function answer(op,id,ok,code)recovery:ObserveResult(op,{clientActionId=id,ok=ok,code=code,payloadJson='fixture'})end
             function proof(row,ok,code)recovery:OnObservedResult({Operation=row.operation,RequestId=row.id,QueryId=row.query,Known=true,Ok=ok,Code=code})end
         ''')
@@ -54,7 +55,8 @@ class TutorialPersistTests(unittest.TestCase):
         self.check("progress('A');progress('B');progress('C');tick(2);tick(2);tick(6);assert(#sent==1 and quiet>0);proof(proofs[1],true);assert(#sent==2 and sent[2].stepId=='C')")
 
     def test_timeout_never_replays_a_mutation(self):
-        self.check("progress('A');for i=1,40 do tick(20)end;assert(#sent==1 and #proofs==1 and #loads==0 and recovery:IsPending());assert(next(waitOwner.Entries)==nil)")
+        # Unanswered proofs are re-asked at most every 30 s; the mutation itself is never replayed.
+        self.check("progress('A');for i=1,40 do tick(20)end;assert(#sent==1 and #proofs>1 and #proofs<=1+800//30 and #loads==0 and recovery:IsPending());assert(next(waitOwner.Entries)==nil)")
 
     def test_off_switch_still_unblocks_at_two_seconds_and_retires_at_ten(self):
         self.check("policy=false;recovery:StartGrant(1);tick(1.99);assert(quiet==0);tick(.01);assert(quiet==1);tick(8);assert(next(waitOwner.Entries)==nil);assert(#sent==1 and #proofs==0 and #loads==0)")
@@ -72,8 +74,14 @@ class TutorialPersistTests(unittest.TestCase):
     def test_known_failure_proof_is_final_not_a_stuck_read(self):
         self.check("progress('A');answer('TutorialPersist',sent[1].id,false,'SAVE_FAILED');tick(2);assert(#proofs==1);local p=proofs[1];recovery:OnObservedResult({Operation=p.operation,RequestId=sent[1].id,QueryId=p.query,Known=true,Ok=false,Code='SAVE_FAILED'});assert(not recovery:IsPending() and #rejected==1)")
 
-    def test_not_started_proof_resends_same_identity(self):
-        self.check("progress('A');tick(2);tick(2);local p=proofs[1];recovery:OnObservedResult({Operation=p.operation,RequestId=sent[1].id,QueryId=p.query,Known=true,Ok=false,Code='REQUEST_NOT_STARTED'});tick(2);assert(#sent==2 and sent[2].id==sent[1].id and #rejected==0)")
+    def test_not_started_proof_resends_under_a_new_identity_because_the_old_one_is_fenced(self):
+        self.check("progress('A');tick(2);tick(2);local p=proofs[1];recovery:OnObservedResult({Operation=p.operation,RequestId=sent[1].id,QueryId=p.query,Known=true,Ok=false,Code='REQUEST_NOT_STARTED'});tick(2);assert(#sent==2 and sent[2].id~=sent[1].id and sent[2].stepId=='A' and #rejected==0)")
+
+    def test_fenced_reply_reissues_once_then_fails_instead_of_looping(self):
+        self.check("progress('A');answer('TutorialPersist',sent[1].id,false,'REQUEST_FENCED');tick(2);assert(#sent==2 and sent[2].id~=sent[1].id);answer('TutorialPersist',sent[2].id,false,'REQUEST_FENCED');tick(10);assert(#sent==2 and #rejected==1 and not recovery:IsPending())")
+
+    def test_unknown_proof_is_asked_again_every_thirty_seconds_outside_the_read_budget(self):
+        self.check("progress('A');answer('TutorialPersist',sent[1].id,false,'SAVE_FAILED');tick(2);assert(#proofs==1);local p=proofs[1];recovery:OnObservedResult({Operation=p.operation,RequestId=sent[1].id,QueryId=p.query,Known=false,Ok=false});for i=1,14 do tick(2)end;assert(#proofs==1);tick(2);assert(#proofs==2 and proofs[2].id==sent[1].id and #sent==1);for i=1,15 do tick(2)end;assert(#proofs==3 and #sent==1);policy=false;for i=1,30 do tick(2)end;assert(#proofs==3)")
 
     def test_final_progress_rejection_does_not_block_later_progress(self):
         self.check("progress('A');answer('TutorialPersist',sent[1].id,false,'TUTORIAL_STEP_INVALID');progress('B');tick(1);assert(#rejected==1 and #sent==2 and sent[2].stepId=='B')")

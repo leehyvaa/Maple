@@ -70,11 +70,14 @@ script GameRequestBridgeSupportInquiryLogic extends Logic
 			end
 		end
 		if isvalid(bridge) and bridge._T.supportRequestQueue==queue then bridge._T.supportRequestQueue=nil end
+		-- Proof queries parked behind this queue get their final answer once it is empty.
+		if isvalid(bridge) then pcall(function() bridge:ResolveSilentWaiters() end) end
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Process(GameRequestBridgeComponent bridge, string action, string input, string requestId)
 		-- Keep support storage failures isolated from gameplay saves; never accept session state over RPC.
+		if bridge.IsRequestFenced ~= nil and bridge:IsRequestFenced(requestId) then return {ok=false,code="REQUEST_FENCED"} end
 		pcall(function() bridge:NoteRequestAdmission(requestId,"OK") end)
 		local success,result=pcall(function()
 			if action=="SUBMIT" then

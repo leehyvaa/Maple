@@ -45,6 +45,20 @@ class LeagueChestCloseTests(unittest.TestCase):
             view:OnChestClicked(1);assert(#sent==4 and sent[4].action~=first.action and sent[4].slot==1)
         ''')
 
+    def test_commit_uncertain_reply_is_queried_and_unknown_answers_are_asked_again(self):
+        self.h.lua.execute('''
+            view:OnChestClicked(2);local first=sent[1]
+            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function()
+                return {clientActionId=first.action,ok=false,code='ATOMIC_COMMIT_UNCERTAIN'}end}
+            view:OnRewardChestResult({Topic='REQUEST_RESULT',Action='PickLeagueRewardChest',PayloadJson='uncertain'})
+            assert(view._T.chestPendingIntent~=nil and #proofs==1 and #sent==1,'an uncertain commit is not a free chest')
+            view:OnChestObserved({RequestId=first.action,QueryId=proofs[1].query,Known=false,Ok=false})
+            view:OnUpdate(1);assert(#proofs==1)
+            _UtilLogic.ElapsedSeconds=130;view:OnUpdate(1);assert(#proofs==2 and proofs[2].id==first.action and #sent==1)
+            view:OnChestObserved({RequestId=first.action,QueryId=proofs[2].query,Known=true,Ok=false,Code='REQUEST_NOT_STARTED'})
+            assert(view._T.chestPendingIntent==nil)
+        ''')
+
     def test_known_committed_pick_uses_confirmation_read(self):
         self.h.lua.execute('''
             reads={};_GameRequestBridgeLeagueLogic.RequestGetLeague=function(_,b,id)table.insert(reads,id)end
@@ -202,7 +216,7 @@ class LeagueChestCloseTests(unittest.TestCase):
                         {slot=2,itemId='expedition_token',amount=100,iconRuid='token-icon',picked=true},
                         {slot=3,itemId='dimension_crystal_fragment',amount=10,iconRuid='fragment-icon',picked=false}}}}
                 _UIPresentationEventBusLogic={DecodePresentationEnvelope=function()
-                    return {clientActionId=action,ok=ok,code=ok and 'OK' or 'SAVE_FAILED',payloadJson='result'}end,
+                    return {clientActionId=action,ok=ok,code=ok and 'OK' or 'LEAGUE_REWARD_CHEST_GRANT_FAILED',payloadJson='result'}end,
                     DecodeObject=function()return {league={settlement=settlement}}end}
                 view:OnRewardChestResult({Topic='REQUEST_RESULT',Action='PickLeagueRewardChest',PayloadJson='envelope'})
             end

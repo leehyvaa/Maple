@@ -688,7 +688,11 @@ script LeagueMatchSettlementUILogic extends Logic
 			if self._T.chestWaitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.chestWaitOwner, intent.actionId) end
 		end
 		if envelope.ok ~= true then
-			if (envelope.code == "LEAGUE_REWARD_PENDING" or (envelope.code == "PERSISTENCE_DOMAIN_UNAVAILABLE"
+			-- A commit-uncertain reply may hide a committed pick, so it is settled by the final-result query, not re-enabled.
+			local code = envelope.code or ""
+			local uncertain = code == "ATOMIC_COMMIT_UNCERTAIN" or code == "WRITE_UNCONFIRMED" or code == "REQUEST_EXCEPTION"
+				or code == "INTERNAL_ERROR" or code == "PERSISTENCE_RECOVERING" or string.find(code, "SAVE_FAILED", 1, true) ~= nil
+			if (code == "LEAGUE_REWARD_PENDING" or (uncertain and ownsIntent) or (code == "PERSISTENCE_DOMAIN_UNAVAILABLE"
 				and ownsIntent and intent.retries > 0)) and (expected or ownsIntent) then
 				local settlementId = ownsIntent and intent.settlementId or (self.CachedSettlement ~= nil and self.CachedSettlement.settlementId or "")
 				self:ClearChestRequest()
@@ -812,6 +816,8 @@ script LeagueMatchSettlementUILogic extends Logic
 		if request ~= nil and request.confirmed and not request.confirmationReadSent then
 			self:ObserveChestWriteConfirmation(request.actionId, "LEAGUE_REWARD_CHEST")
 		end
+		-- An unknown or unanswered final-result query is asked again (30 s spacing); the pick is never resent.
+		if request ~= nil and request.queriedAt ~= nil and _UIRequestWaitLogic:Enabled() then self:QueryChestIntent(request) end
 		if request == nil or request.stopped then return end
 		request.remaining = math.max(0, request.remaining - math.max(0, delta))
 		if request.remaining <= 0 then self:OnChestRequestTimeout(request.actionId) end

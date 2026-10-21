@@ -118,6 +118,8 @@ class PromotionPersonalityWaitTests(unittest.TestCase):
           p:OnUpdate(1);assert(#calls==1)
           _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+30;p:OnUpdate(1)
           assert(#calls==2 and calls[2].op=='ObservedResult' and calls[2].original=='claim-a')
+          enabled=false;_UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+60;p:OnUpdate(1)
+          assert(#calls==2,'OFF pauses the automatic claim re-query');enabled=true
           p:OnPromotionClaimObserved({Operation='ClaimLifecycleJob',RequestId='claim-a',QueryId=calls[2].id,Known=true,Ok=false})
           assert(p.ClaimRequestId=='' and p:TrackClaim('member-b','claim-b',context))
         ''')

@@ -204,6 +204,54 @@ class ObservedResultTests(unittest.TestCase):
           assert(events[2].Code=='REQUEST_NOT_STARTED' and next(bridge._T.observedResultWaiters)==nil)
         ''')
 
+    def test_refused_recovery_hold_keeps_failure_unknown(self):
+        # BlockUnsafeSaves marks the request context when HoldWriteRecovery was refused.
+        self.lua.execute('''
+          unit.committed=false;context.writeUncertain=true
+          send(false,'ATOMIC_COMMIT_UNCERTAIN','blocked');bridge:FinalizeObservedResult(true)
+          assert(not bridge:FindObservedResult('ManualCommand','blocked').known,'a blocked write may have landed')
+        ''')
+
+    def test_not_started_answer_fences_identity_against_late_arrival(self):
+        self.h.load_class('GameRequestBridgeComponent', {'IsRequestFenced'})
+        self.lua.execute('''
+          query('ManualCommand','late','q1')
+          assert(events[1].Known and events[1].Code=='REQUEST_NOT_STARTED' and bridge:IsRequestFenced('late'))
+          ran=false;save.RunAccountOperation=function(_,name,ready,invoke)return invoke()end
+          support:RunQueuedRequest(bridge,'u','RequestOperatorAction',function()ran=true end,'','ManualCommand','late')
+          assert(not ran,'a fenced identity must never execute')
+          local row=bridge._T.requestAdmissions.values['late']
+          assert(not row.admitted and row.code=='REQUEST_FENCED')
+          query('ManualCommand','late','q2')
+          assert(events[#events].Known and not events[#events].Ok)
+        ''')
+
+    def test_rejected_operator_and_read_replies_are_not_recorded_as_admitted(self):
+        self.lua.execute('''
+          support:RejectQueuedOperator(bridge,'u','ManualCommand','limited','RATE_LIMITED')
+          local proof=bridge:ResolveSilentRequest('limited')
+          assert(proof~=nil and proof.code=='RATE_LIMITED','a refused operator request never ran')
+          bridge._T.authorizedReadId='read-1';send(true,'OK','read-1')
+          assert(bridge._T.requestAdmissions.values['read-1']==nil,'reads stay out of the bounded book')
+        ''')
+
+    def test_evicting_an_admitted_identity_disables_absence_proof(self):
+        self.lua.execute('''
+          bridge:NoteRequestAdmission('first','OK')
+          for i=1,1024 do bridge:NoteRequestAdmission('fill-'..i,'RATE_LIMITED') end
+          assert(bridge._T.requestAdmissions.values['first']==nil and bridge._T.requestAdmissions.lostAdmitted)
+          assert(bridge:ResolveSilentRequest('first')==nil,'an evicted admitted identity may have run')
+          assert(bridge:ResolveSilentRequest('fill-1024').code=='RATE_LIMITED','retained refusals stay provable')
+        ''')
+
+    def test_throwing_save_barrier_does_not_strand_the_queue(self):
+        self.lua.execute('''
+          save.RunAccountOperation=function(_,name,ready,invoke)return invoke()end
+          manager.BlockUnsafeSaves=function()error('barrier failure')end
+          support:RunQueuedRequest(bridge,'u','RequestManualCommand',function()error('application failure')end,'','','')
+          assert(support._T.requestQueues['entity']==nil,'a later request would otherwise queue forever')
+        ''')
+
     def test_completed_failure_without_committed_write_becomes_final(self):
         self.lua.execute('''
           unit.committed=false;send(false,'SAVE_FAILED');bridge:FinalizeObservedResult(true)

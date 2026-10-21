@@ -502,6 +502,8 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void BlockUnsafeSaves(string reason)
 		-- Protect affected data while keeping an already loaded player connected and able to use safe domains.
+		-- A write blocked during a request leaves that request's outcome unknown: it must never become a final failure.
+		if self._T.resilienceRequestContext ~= nil then self._T.resilienceRequestContext.writeUncertain = true end
 		local origin = string.find(reason, "EXCEPTION", 1, true) and "REQUEST_EXCEPTION" or "WRITE_UNCERTAIN"
 		self:CapturePersistenceFailure(reason, origin,
 			"Shared/Persistence/PlayerDBManagerComponent.mlua:BlockUnsafeSaves")

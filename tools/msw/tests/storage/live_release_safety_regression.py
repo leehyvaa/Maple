@@ -47,9 +47,16 @@ class LiveReleaseSafety(unittest.TestCase):
             _DataStorageService={GetUserDataStorage=function()error('no session storage access')end}
             assert(coordinator:FlushOnLeave() and calls==1)
             assert(not manager.RequestReady and not manager.LoadComplete and not manager.LoadSucceeded)
+            assert(incidents==nil,'a successful leave save reports nothing')
+            incidents={};_PersistenceIncidentLogic={Record=function(_,o,id,operation,native,stage,outcome,detail)
+                table.insert(incidents,{operation=operation,stage=stage,outcome=outcome,code=detail.resolution})end}
             manager.UnsafeSession=true
             coordinator.SaveDirtyAndWait=function()return false end
             assert(not coordinator:FlushOnLeave(),'uncertain saves must not report success')
+            assert(#incidents==1 and incidents[1].stage=='LEAVE' and incidents[1].outcome=='UNRESOLVED'
+                and incidents[1].code=='LEAVE_SAVE_FAILED','a failed last save must reach the incident path')
+            _PersistenceIncidentLogic.Record=function()error('reporter down')end
+            assert(not coordinator:FlushOnLeave(),'a reporter failure cannot change the leave result')
             manager.UnsafeSession=false
             coordinator.SaveDirtyAndWait=function()error('never save failed load defaults')end
             assert(coordinator:FlushOnLeave(),'a failed load has no data to flush')

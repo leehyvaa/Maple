@@ -293,6 +293,14 @@ class MarketRequestStateRegression(unittest.TestCase):
             proven(proofs[1],true);assert(ui._T.marketPendingIntent==nil)
         ''')
 
+    def test_bid_save_failure_is_uncertain_because_the_debit_may_have_committed(self):
+        self.install_proof_port()
+        self.lua.execute('''
+            ui:PlaceBid();local old=bids[1].id
+            reply('PlaceTransferBid',old,snapshot('A'),false,'MARKET_BID_SAVE_FAILED')
+            assert(ui._T.marketPendingIntent~=nil and #proofs==1)
+        ''')
+
     def test_late_bid_result_refreshes_current_page_without_applying_old_payload(self):
         self.lua.execute('''
             ui:PlaceBid();local old=bids[1].id

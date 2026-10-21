@@ -155,6 +155,10 @@ script PlayerBootstrapWorkflowSupportLogic extends Logic
 		if not manager:HydrateDomains(decodedPayloads) then return { ok = false, code = "BOOTSTRAP_VALIDATION_FAILED" } end
 		-- Unavailable aggregates and their dependencies must never enter bootstrap/codec/layout rewrites.
 		batch.keys = _PersistenceDomainRegistryLogic:FilterLoadWritable(manager.Entity, batch.keys)
+		-- A legacy conversion whose domain left the write set must not stay converted in memory without its copy.
+		local reverted = _LegacyTerminalMigrationLogic:RevertUnwritten(manager.Entity, batch, batch.keys,
+			"LEGACY_TERMINAL_DEPENDENCY_UNAVAILABLE")
+		if not reverted.ok then return reverted end
 		-- Live-auto exploration is ephemeral: only a small header persists, so PendingJobs bootstrap
 		-- has no inline checkpoint to materialize before the atomic write.
 		batch.ownerWriteAttempted = false

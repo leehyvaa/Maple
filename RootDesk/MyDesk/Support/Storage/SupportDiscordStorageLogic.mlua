@@ -148,6 +148,10 @@ script SupportDiscordStorageLogic extends Logic
 			title = "DungeonExplorers 요청 처리 예외 알림"
 			reason = "플레이 요청 처리 중 예외가 발생했습니다. 초기 로그인 실패와 구분해 조사하세요."
 		end
+		if record.stage == "LEAVE" then
+			title = "DungeonExplorers 퇴장 저장 실패 알림"
+			reason = "유저 퇴장 시 마지막 저장을 끝내지 못했습니다. 실패 사유를 확인하고 해당 계정의 다음 접속 상태를 점검하세요."
+		end
 		local fields = {
 			{name="오류 번호", value=self:IncidentField(record, "incidentId")},
 			{name="프로필 코드", value=self:IncidentField(record, "profileCode")},
@@ -178,7 +182,7 @@ script SupportDiscordStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void QueueIncident(table record)
 		-- Capture a memory-only notification before the collector queue; this call does no storage or HTTP work.
-		if type(record) ~= "table" or (record.outcome ~= "TERMINAL" and not (record.stage == "CONNECTION"
+		if type(record) ~= "table" or (record.outcome ~= "TERMINAL" and record.stage ~= "LEAVE" and not (record.stage == "CONNECTION"
 			and (record.operation == "USER_DISCONNECTED" or record.operation == "WORLD_ERROR_KICK"))) then return end
 		local id, profile = record.incidentId, record.profileCode or ""
 		if type(id) ~= "string" or id == "" or #id > 120 or type(profile) ~= "string" then return end

@@ -185,7 +185,9 @@ script HeadquartersExplorationEntryLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RequeryEntryProof(table pending)
 		-- An unanswered proof (e.g. its server observer expired) is asked again at most every 30 s, so HOME cannot stay locked.
-		if pending.proofAt == nil or _UtilLogic.ElapsedSeconds - pending.proofAt < 30 or not _UIRequestWaitLogic:Enabled() then return end
+		-- A budget spent before any proof was sent leaves proofAt nil; that is due now, not never.
+		if not _UIRequestWaitLogic:Enabled() then return end
+		if pending.proofAt ~= nil and _UtilLogic.ElapsedSeconds - pending.proofAt < 30 then return end
 		local context = self:GetContext("default")
 		local bridge = context ~= nil and context.GetBridge() or nil
 		if bridge == nil then return end

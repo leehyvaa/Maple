@@ -222,9 +222,17 @@ class LegacyTerminalMigration(unittest.TestCase):
             retireManual(function(d)d.state='ACTIVE';d.run.state='ACTIVE'
                 d.run.settlementDraftStorageKey='manual-settlement-draft:interrupted' end,'LEGACY_TERMINAL_STATE')
             local physical={keys={'ActiveRun'},values={ActiveRun=plan.value}}
-            local added=migration:AddArtifacts(physical,{legacyTerminalArtifacts={plan}},
+            assert(migration:AddArtifacts({keys={'ActiveRun'},values={ActiveRun=plan.value}},{legacyTerminalArtifacts={plan}},
+                {layout={bundles={}},originalPayloads={ActiveRun='EXACT-ORIGINAL-PHYSICAL'}}).code=='LEGACY_TERMINAL_INDEX_UNREAD',
+                'a retirement is never written without its durable pointer')
+            local physical={keys={'ActiveRun'},values={ActiveRun=plan.value}}
+            local added=migration:AddArtifacts(physical,{legacyTerminalArtifacts={plan},legacyTerminalIndex={atUtcMs=77}},
                 {layout={bundles={}},originalPayloads={ActiveRun='EXACT-ORIGINAL-PHYSICAL'}})
-            assert(added.ok and #physical.keys==2 and physical.values[plan.copyKey]=='EXACT-ORIGINAL-PHYSICAL')
+            assert(added.ok and #physical.keys==3 and physical.values[plan.copyKey]=='EXACT-ORIGINAL-PHYSICAL')
+            local index=_HttpService:JSONDecode(physical.values[migration.IndexKey])
+            assert(index.schemaVersion==1 and #index.entries==1 and index.entries[1].copyKey==plan.copyKey
+                and index.entries[1].recordId=='run-1' and index.entries[1].atUtcMs==77)
+            assert(added.added[2].key==migration.IndexKey and added.added[2].before==nil)
             assert(added.migratedCount==1 and added.convertedCount==0 and #added.retired==1)
             assert(added.retired[1].domain=='ActiveRun' and added.retired[1].copyKey==plan.copyKey
                 and added.retired[1].code=='LEGACY_TERMINAL_FROZEN_SETTLEMENT_REQUIRED' and added.retired[1].recordId=='run-1')
@@ -245,7 +253,10 @@ class LegacyTerminalMigration(unittest.TestCase):
                 'LEGACY_TERMINAL_REFERENCE_LIMIT','LEGACY_TERMINAL_MIGRATION_DISABLED','LEGACY_TERMINAL_DEPENDENCY_UNAVAILABLE'})do
                 assert(not migration:IsRetirable(code),code)
             end
-            assert(migration:IsRetirable('LEGACY_TERMINAL_PLAN_EXCEPTION'))
+            for _,code in ipairs({'LEGACY_TERMINAL_PLAN_EXCEPTION','LEGACY_TERMINAL_INDEX_INVALID','LEGACY_TERMINAL_INDEX_LIMIT'})do
+                assert(not migration:IsRetirable(code),code)
+            end
+            assert(migration:IsRetirable('LEGACY_TERMINAL_STATE') and migration:IsRetirable('LEGACY_TERMINAL_AUTO_IDENTITY'))
         ''')
 
     def test_stage_retires_without_isolation_and_rerun_after_commit_is_a_no_op(self):
@@ -261,6 +272,10 @@ class LegacyTerminalMigration(unittest.TestCase):
                 FilterLoadWritable=function(_,owner,keys)return keys end,
                 EncodePayloads=function(_,values,keys)return {ok=true,values=values}end}
             _PersistenceBootstrapWriteBatchLogic={Stage=function(_,batch,values)for k,v in pairs(values)do staged[k]=v end end}
+            local indexReads=0
+            _LegacyTerminalReferenceStorageLogic={Read=function(_,context,keys)
+                assert(#keys==1 and keys[1]==migration.IndexKey);indexReads=indexReads+1;return {ok=true,values={}}end}
+            _UtcSchedulePolicyLogic={NowUtcMs=function()return 77 end}
             local values={ActiveRun=activeRaw}
             local batch={keys={},values={}}
             local result=migration:Stage(legacyOwner,values,batch,{})
@@ -268,9 +283,11 @@ class LegacyTerminalMigration(unittest.TestCase):
             local plan=batch.legacyTerminalArtifacts[1]
             assert(plan.retired and plan.failureCode=='LEGACY_TERMINAL_FROZEN_SETTLEMENT_REQUIRED')
             assert(values.ActiveRun==plan.value and staged.ActiveRun==plan.value and legacyRun.PayloadJson==plan.value)
+            assert(indexReads==1 and batch.legacyTerminalIndex.before==nil and batch.legacyTerminalIndex.atUtcMs==77)
             local again={keys={},values={}}
             local rerun=migration:Stage(legacyOwner,{ActiveRun=plan.value},again,{})
             assert(rerun.ok and not rerun.changed and #again.legacyTerminalArtifacts==0 and next(isolated)==nil)
+            assert(indexReads==1,'no index read without a retirement')
         ''')
 
     def test_mixed_pending_jobs_convert_good_remove_only_unconvertible_and_keep_others_exact(self):
@@ -302,9 +319,14 @@ class LegacyTerminalMigration(unittest.TestCase):
             local retiredOnly=migration:BuildOrRetire(legacyOwner,'PendingJobs',_HttpService:JSONEncode(only),'only',{})
             assert(retiredOnly.ok and retiredOnly.retired and retiredOnly.migratedJobs==0 and #retiredOnly.drafts==0)
             assert(_HttpService:JSONDecode(retiredOnly.value).jobs['auto:squad-1']==nil)
+            local before='{"schemaVersion":1,"entries":[{"copyKey":"quarantine:terminal:old:ActiveRun"}]}'
             local added=migration:AppendArtifacts({keys={'PendingJobs'},values={PendingJobs=retiredOnly.value}},
-                {legacyTerminalArtifacts={retiredOnly}},{layout={bundles={}},originalPayloads={PendingJobs='PHYSICAL'}})
-            assert(added.ok and added.convertedCount==0 and #added.retired==1 and #added.added==1)
+                {legacyTerminalArtifacts={retiredOnly},legacyTerminalIndex={before=before,atUtcMs=5}},
+                {layout={bundles={}},originalPayloads={PendingJobs='PHYSICAL'}})
+            assert(added.ok and added.convertedCount==0 and #added.retired==1 and #added.added==2)
+            local index=_HttpService:JSONDecode(added.added[2].raw)
+            assert(added.added[2].before==before and #index.entries==2,'an earlier pointer is kept and the new one appended')
+            assert(index.entries[1].copyKey=='quarantine:terminal:old:ActiveRun' and index.entries[2].recordId=='auto-1')
         ''')
 
     def test_retired_sources_are_reported_once_only_after_commit_confirmation(self):

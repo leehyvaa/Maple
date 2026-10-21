@@ -233,6 +233,23 @@ class MailboxRequestStateRegression(unittest.TestCase):
             assert(#proofs==1 and ui._T.mailPendingIntents.GENERAL==nil)
         ''')
 
+    def test_unknown_proof_is_requeried_on_frames_and_tab_switch_and_fenced_is_final(self):
+        self.install_proof_port()
+        self.lua.execute('''
+            ui:ClaimAttachment();local id=pendingId('ClaimGeneralMail')
+            response('ClaimGeneralMail',id,false,'MAIL_CLAIM_SAVE_FAILED')
+            assert(#proofs==1 and ui._T.mailPendingIntents.GENERAL~=nil,'any *SAVE_FAILED code is uncertain')
+            ui:OnMailboxObserved({Operation=proofs[1].operation,RequestId=id,QueryId=proofs[1].query,Known=false,Ok=false})
+            ui:OnUpdate(.1);assert(#proofs==1)
+            _UtilLogic.ElapsedSeconds=130;ui:OnUpdate(.1);assert(#proofs==2 and proofs[2].id==id)
+            _UtilLogic.ElapsedSeconds=160;ui:SelectSource('MARKET');ui:SelectSource('GENERAL');assert(#proofs==3)
+            proven(proofs[3],false,'REQUEST_NOT_STARTED');assert(ui._T.mailPendingIntents.GENERAL==nil)
+            ui.Mails={{mailId='general-2',claimed=false}};ui.SelectedIndex=1;ui._T.mailListReady=true;ui._T.mailRequests={}
+            ui:ClaimAttachment();id=pendingId('ClaimGeneralMail')
+            response('ClaimGeneralMail',id,false,'REQUEST_FENCED')
+            assert(#proofs==3 and ui._T.mailPendingIntents.GENERAL==nil)
+        ''')
+
     def test_successful_recovery_read_releases_guard_and_resets_budget(self):
         self.lua.execute('''
             ui:MarkRead();_UIRequestWaitLogic:Advance(10);_UIRequestWaitLogic:Advance(2)

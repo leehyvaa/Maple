@@ -1,6 +1,9 @@
 @Logic
 script LegacyTerminalMigrationLogic extends Logic
 
+	-- Rollback-safe account key: older builds never read it, and it does not start with the "quarantine:" copy prefix.
+	property string IndexKey = "legacy-terminal-quarantine-index"
+
 	@ExecSpace("ServerOnly")
 	method table ObjectFields(table node)
 		-- Reject duplicate semantic field names before changing representation metadata.
@@ -103,9 +106,11 @@ script LegacyTerminalMigrationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsRetirable(string code)
-		-- Unknown future formats, record-level corruption and storage reads stay isolated; other frozen-shape failures retire.
+		-- Retire only a parsed legacy record this build cannot convert (state, identity, owner or frozen-input checks).
+		-- A future storage model, an unparsable container, storage reads, barriers and our own converter exceptions stay isolated.
 		return string.sub(code,1,16)=="LEGACY_TERMINAL_" and code~="LEGACY_TERMINAL_FORMAT"
 			and code~="LEGACY_TERMINAL_PENDING_SHAPE" and code~="LEGACY_TERMINAL_REFERENCE_LIMIT"
+			and code~="LEGACY_TERMINAL_PLAN_EXCEPTION" and string.sub(code,1,22)~="LEGACY_TERMINAL_INDEX_"
 			and code~="LEGACY_TERMINAL_BARRIER_FAILED" and code~="LEGACY_TERMINAL_DEPENDENCY_UNAVAILABLE"
 			and code~="LEGACY_TERMINAL_MIGRATION_DISABLED" and string.sub(code,1,21)~="LEGACY_TERMINAL_READ_"
 	end
@@ -139,7 +144,7 @@ script LegacyTerminalMigrationLogic extends Logic
 			if key=="ActiveRun" then return self:BuildManual(owner,raw,copyId) end
 			return self:BuildPending(owner,raw,copyId,drafts,false)
 		end)
-		-- A converter exception is retired too: the copy comes from the physical bytes, not from the failed parse.
+		-- A converter exception is a defect in this build, not bad data: it stays isolated for a fixed build to convert.
 		if not ran or type(built)~="table" then built={ok=false,code="LEGACY_TERMINAL_PLAN_EXCEPTION"} end
 		if built.ok or not self:IsRetirable(built.code) then return built end
 		local retiredRan,retired=pcall(function()
@@ -205,7 +210,6 @@ script LegacyTerminalMigrationLogic extends Logic
 			or type(job.settlementId)~="string" or job.settlementId=="" then
 			return {ok=false,code="LEGACY_TERMINAL_AUTO_IDENTITY"}
 		end
-		ids[job.jobId]=true
 		local profile=owner.PlayerComponent.ProfileCode
 		if job.ownerProfileCode~=nil and job.ownerProfileCode~=profile then return {ok=false,code="LEGACY_TERMINAL_AUTO_OWNER"} end
 		local copied=_MasterDataValueLogic:CopyValue(job)
@@ -255,6 +259,8 @@ script LegacyTerminalMigrationLogic extends Logic
 		field.value=node.root
 		-- The frozen draft is staged only once its job is converted, so a refused job leaves no orphan draft.
 		if draftRow~=nil then table.insert(draftRows,draftRow) end
+		-- Only a converted job claims its id; a retired duplicate must not refuse the job that really converts.
+		ids[job.jobId]=true
 		return nil
 	end
 
@@ -304,7 +310,7 @@ script LegacyTerminalMigrationLogic extends Logic
 			if not self:NeedsPreservationBarrier(key,raw) then continue end
 			local drafts={ok=true,values={}}
 			if key=="PendingJobs" then drafts=self:ReadPendingDrafts(context,raw) end
-			if not drafts.ok and drafts.transient then return drafts end
+			-- A failed draft read isolates this domain below; the scoped repair retries the read without failing login.
 			local executed,result=pcall(function()
 				if not drafts.ok then return drafts end
 				component:Hydrate(raw)
@@ -318,6 +324,31 @@ script LegacyTerminalMigrationLogic extends Logic
 				component._T.legacyTerminalDraftCache={raw=raw,revision=component._T.loadIsolationRevision or 0,values=drafts.values}
 			end
 		end
+		local retiredRecords={}
+		for _,plan in ipairs(plans) do
+			for _,record in ipairs(plan.retiredRecords or {}) do
+				table.insert(retiredRecords,{domain=plan.domain,copyKey=plan.copyKey,code=record.code,recordId=record.recordId})
+			end
+		end
+		batch.legacyTerminalIndex=nil
+		if #retiredRecords>0 then
+			local outcome=self:ReadIndex(context)
+			if outcome.ok then
+				local index={before=outcome.value,atUtcMs=_UtcSchedulePolicyLogic:NowUtcMs()}
+				outcome=self:BuildIndex(index,retiredRecords)
+				if outcome.ok then batch.legacyTerminalIndex=index end
+			end
+			if not outcome.ok then
+				-- No retirement without its durable pointer: keep those sources isolated for the scoped repair.
+				local kept={}
+				for _,plan in ipairs(plans) do
+					if plan.retired~=true then table.insert(kept,plan)
+					elseif not registry:IsolateForLoad(owner,plan.domain,outcome.code) then return {ok=false,code="LEGACY_TERMINAL_BARRIER_FAILED"} end
+				end
+				plans=kept
+			end
+		end
+		batch.legacyTerminalOwner,batch.legacyTerminalPayloads=owner,payloads
 		batch.legacyTerminalArtifacts={}
 		for _,plan in ipairs(plans) do
 			if #registry:FilterLoadWritable(owner,{plan.domain})==0 then
@@ -343,7 +374,81 @@ script LegacyTerminalMigrationLogic extends Logic
 			and not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LEGACY_TERMINAL_MIGRATION_ENABLED") then
 			return {ok=false,code="LEGACY_TERMINAL_MIGRATION_DISABLED"}
 		end
-		return self:AppendArtifacts(physical,batch,context)
+		local added=self:AppendArtifacts(physical,batch,context)
+		if not added.ok and added.code=="LEGACY_TERMINAL_KEY_LIMIT" and batch.legacyTerminalOwner~=nil then
+			-- One login transaction cannot hold every copy. Failing here would refuse every login, so the originals
+			-- return behind a barrier and the smaller scoped repair converts them after login.
+			local deferred=self:RevertUnwritten(batch.legacyTerminalOwner,batch,{},"LEGACY_TERMINAL_KEY_LIMIT")
+			if not deferred.ok then return deferred end
+			return {ok=false,code="LEGACY_TERMINAL_DEFERRED",retryCommit=true}
+		end
+		return added
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RevertUnwritten(Entity owner, table batch, table writableKeys, string reason)
+		-- A staged conversion stays in memory only together with its write; otherwise the original returns behind a barrier.
+		local registry=_PersistenceDomainRegistryLogic
+		local changed=true
+		while changed do
+			changed=false
+			local writable,kept={},{}
+			for _,key in ipairs(registry:FilterLoadWritable(owner,writableKeys)) do writable[key]=true end
+			for _,plan in ipairs(batch.legacyTerminalArtifacts or {}) do
+				if writable[plan.domain] then table.insert(kept,plan)
+				else
+					changed=true
+					local component=owner:GetComponent(registry:GetDescriptor(plan.domain).componentType)
+					if batch.legacyTerminalPayloads~=nil then batch.legacyTerminalPayloads[plan.domain]=plan.originalLogical end
+					component:Hydrate(plan.originalLogical)
+					if not registry:IsLoadIsolated(owner,plan.domain) and not registry:IsolateForLoad(owner,plan.domain,reason) then
+						return {ok=false,code="LEGACY_TERMINAL_BARRIER_FAILED"}
+					end
+					local cache=component._T.legacyTerminalDraftCache
+					if cache~=nil and cache.raw==plan.originalLogical then cache.revision=component._T.loadIsolationRevision or 0 end
+				end
+			end
+			-- Isolating one source also blocks its dependants, so repeat until the remaining plans are all writable.
+			batch.legacyTerminalArtifacts=kept
+		end
+		batch.keys=registry:FilterLoadWritable(owner,batch.keys or {})
+		if type(batch.values)=="table" then
+			local values={}
+			for _,key in ipairs(batch.keys) do values[key]=batch.values[key] end
+			batch.values=values
+		end
+		return {ok=true}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadIndex(table context)
+		-- One bounded read, made only when a retirement needs its durable pointer.
+		local read=_LegacyTerminalReferenceStorageLogic:Read(context,{self.IndexKey})
+		if not read.ok then return read end
+		local value=read.values[self.IndexKey]
+		if value~=nil and type(value)~="string" then return {ok=false,code="LEGACY_TERMINAL_INDEX_INVALID"} end
+		return {ok=true,value=value}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildIndex(table index, table retired)
+		-- Append-only per-account pointer to every quarantine copy, written in the same transaction as the retirement.
+		if type(index)~="table" or type(index.atUtcMs)~="number" then return {ok=false,code="LEGACY_TERMINAL_INDEX_UNREAD"} end
+		local data={schemaVersion=1,entries={}}
+		if index.before~=nil then
+			local decoded,stored=pcall(function() return _HttpService:JSONDecode(index.before) end)
+			if not decoded or type(stored)~="table" or stored.schemaVersion~=1 or type(stored.entries)~="table" then
+				return {ok=false,code="LEGACY_TERMINAL_INDEX_INVALID"}
+			end
+			data=stored
+		end
+		for _,item in ipairs(retired) do
+			table.insert(data.entries,{domain=item.domain,copyKey=item.copyKey,recordId=item.recordId,code=item.code,atUtcMs=index.atUtcMs})
+		end
+		if #data.entries>64 then return {ok=false,code="LEGACY_TERMINAL_INDEX_LIMIT"} end
+		local raw=_HttpService:JSONEncode(data)
+		if #raw>300000 then return {ok=false,code="LEGACY_TERMINAL_INDEX_LIMIT"} end
+		return {ok=true,raw=raw}
 	end
 
 	@ExecSpace("ServerOnly")
@@ -371,6 +476,12 @@ script LegacyTerminalMigrationLogic extends Logic
 			for _,record in ipairs(plan.retiredRecords or {}) do
 				table.insert(retired,{domain=plan.domain,copyKey=plan.copyKey,code=record.code,recordId=record.recordId})
 			end
+		end
+		if #retired>0 then
+			if physical.values[self.IndexKey]~=nil then return {ok=false,code="LEGACY_TERMINAL_ARTIFACT_INVALID"} end
+			local index=self:BuildIndex(batch.legacyTerminalIndex,retired)
+			if not index.ok then return index end
+			table.insert(additions,{key=self.IndexKey,raw=index.raw,before=batch.legacyTerminalIndex.before})
 		end
 		if #physical.keys+#additions > 20 then return {ok=false,code="LEGACY_TERMINAL_KEY_LIMIT"} end
 		for _,item in ipairs(additions) do physical.values[item.key]=item.raw;table.insert(physical.keys,item.key) end
@@ -464,10 +575,22 @@ script LegacyTerminalMigrationLogic extends Logic
 			if type(raw)~="string" or raw=="" then return {ok=false,code="LEGACY_REPAIR_PREIMAGE"} end
 			plan.before[key]=raw
 		end
-		local added=self:AppendArtifacts(physical,{legacyTerminalArtifacts=plan.artifacts},
+		for _,artifact in ipairs(plan.artifacts) do
+			if #(artifact.retiredRecords or {})>0 and plan.index==nil then
+				local read=self:ReadIndex({profileCode=owner.PlayerComponent.ProfileCode})
+				if not read.ok then
+					if read.transient then read.retryAfterSeconds=string.find(read.code,"1000005",1,true) and 60 or 10 end
+					return read
+				end
+				plan.index={before=read.value,atUtcMs=_UtcSchedulePolicyLogic:NowUtcMs()}
+			end
+		end
+		local added=self:AppendArtifacts(physical,{legacyTerminalArtifacts=plan.artifacts,legacyTerminalIndex=plan.index},
 			{layout=save._T.accountLayout,originalPayloads=save._T.accountLayout.physicalConfirmed})
 		if not added.ok then return added end
-		for _,item in ipairs(added.added) do plan.absentBefore[item.key]=true end
+		for _,item in ipairs(added.added) do
+			if item.before~=nil then plan.before[item.key]=item.before else plan.absentBefore[item.key]=true end
+		end
 		plan.physical=physical
 		if not self:ValidateScopedPlan(owner,plan,true) then return {ok=false,code="LEGACY_REPAIR_SOURCE_CHANGED"} end
 		return {ok=true,plan=plan}
@@ -515,12 +638,14 @@ script LegacyTerminalMigrationLogic extends Logic
 			if type(before[key])~="string" or before[key]=="" then return false end
 			if requireFlags and (save._T.accountLayout.physicalConfirmed or {})[key]~=before[key] then return false end
 		end
-		if not self:SameTable(before,plan.before) then return false end
-		local added=self:AppendArtifacts(physical,{legacyTerminalArtifacts=artifacts},{layout=save._T.accountLayout,originalPayloads=before})
+		local added=self:AppendArtifacts(physical,{legacyTerminalArtifacts=artifacts,legacyTerminalIndex=plan.index},
+			{layout=save._T.accountLayout,originalPayloads=before})
 		if not added.ok then return false end
 		local absent={}
-		for _,item in ipairs(added.added) do absent[item.key]=true end
-		return self:SameTable(absent,plan.absentBefore) and self:SameTable(physical,plan.physical)
+		for _,item in ipairs(added.added) do
+			if item.before~=nil then before[item.key]=item.before else absent[item.key]=true end
+		end
+		return self:SameTable(before,plan.before) and self:SameTable(absent,plan.absentBefore) and self:SameTable(physical,plan.physical)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -572,6 +697,17 @@ script LegacyTerminalMigrationLogic extends Logic
 			if not retained[key] and reasons[(save._T.isolatedDomains or {})[key]] then save._T.isolatedDomains[key]=nil end
 		end
 		marker.done=true
+		if selected.ActiveRun then
+			-- The bootstrap path reconciles at activation; a scoped retirement must release its member locks now.
+			local reconciled=pcall(function()
+				local blocked=_PersistenceHooksLogic:SaveCoordinatorState(owner).blockedDomains or {}
+				if blocked.Characters~=nil or blocked.ActiveRun~=nil then return end
+				local repair=owner:GetComponent("script.CharacterDataComponent"):ReconcileRunLocks(
+					owner:GetComponent("script.PlayerRunStateComponent"):GetData())
+				if repair.changed then manager:MarkDomainDirty(_PersistenceDomainRegistryLogic.CharactersKey) end
+			end)
+			if not reconciled then log_warning("DE-PERSIST LEGACY_TERMINAL_RUN_LOCK_RECONCILE_FAILED") end
+		end
 		local retired,converted={},0
 		for _,artifact in ipairs(frozen.artifacts or {}) do
 			if artifact.retired ~= true or (artifact.migratedJobs or 0) > 0 then converted+=1 end

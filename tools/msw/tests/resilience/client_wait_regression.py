@@ -86,7 +86,7 @@ class ClientWaitTests(unittest.TestCase):
           entry=_HeadquartersExplorationEntryLogic;entry._T={};entry.RequestId='';entry.Phase='IDLE';entry.TimeoutId=0
           entryReads={};entryProofReads={};entryFullReads={};entryRoutes={};entryButton={Enable=false};local serial=0
           entryBridge={RequestLoadCached=function(_,id)table.insert(entryFullReads,id)end}
-          _UtilLogic={NewGuid=function()serial=serial+1 return tostring(serial)end}
+          _UtilLogic={ElapsedSeconds=0,NewGuid=function()serial=serial+1 return tostring(serial)end}
           _TimerService={ClearTimer=function()error('NATIVE_TIMER_UNAVAILABLE')end,SetTimerOnce=function()error('NO_TIMER')end}
           _UIScreenStateLogic.CurrentScreen='PRODUCT_HOME';_UIScreenStateLogic.Navigate=function(_,action)table.insert(entryRoutes,action)end
           _GameRequestBridgeSessionLogic={RequestScreenData=function(_,bridge,scope,id)table.insert(entryReads,id)end}
@@ -178,6 +178,18 @@ class ClientWaitTests(unittest.TestCase):
           local second=entry.RequestId
           entry:ObserveEntryResult(second,'ManualCommand',original,true,false,'REQUEST_NOT_STARTED')
           assert(entry.Phase=='IDLE' and entry._T.entryPending==nil and entryButton.Enable and #entryRoutes==0)
+        ''')
+
+    def test_entry_spent_budget_without_any_proof_sends_one_now(self):
+        # A pre-proof read could spend the budget before any proof went out; nil proofAt used to mean "never".
+        self.entry_fixture()
+        self.check('''
+          _UtilLogic.ElapsedSeconds=100
+          entry:BeginRequest('ABANDON');local original=entry.RequestId
+          waiters:Advance(10);entry.RequestId='';entry.Phase='RECOVERING'
+          entry._T.entryWaitOwner.waitReads=1;entry._T.entryPending.proofAt=nil
+          entry:ScheduleEntryRecovery();assert(#entryProofReads==1 and entryProofReads[1].id==original)
+          entry.RequestId='';entry:ScheduleEntryRecovery();assert(#entryProofReads==1,'then the 30 s spacing applies')
         ''')
 
     def test_entry_late_definite_rejection_of_original_mutation_is_final(self):
@@ -923,6 +935,36 @@ class ClientWaitTests(unittest.TestCase):
           assert(shop._T.shopOrder~=nil)
           shop:OnShopObserved({RequestId='order',QueryId=proofs[1].query,Known=true,Ok=false,Code='REQUEST_NOT_STARTED'})
           assert(shop._T.shopOrder==nil and shop.PendingPurchaseId=='' and shop.StatusText.Text=='error:REQUEST_NOT_STARTED')
+        ''')
+
+    def test_shop_unknown_proof_is_requeried_and_uncertain_replies_keep_the_order(self):
+        # A post-commit exception reply used to drop the order, inviting a second purchase.
+        self.h.load_class('ShopUILogic', {'QueryShopOrder', 'OnUpdate', 'IsUncertainPurchaseCode'})
+        load_authored_handler(self.h, 'ShopUILogic', 'OnShopObserved')
+        self.check('''
+          local shop=_ShopUILogic;local serial=0;local proofs={}
+          for _,code in ipairs({'REQUEST_EXCEPTION','ATOMIC_COMMIT_UNCERTAIN','SHOP_SAVE_FAILED','SAVE_FAILED','PERSISTENCE_RECOVERING'})do
+            assert(shop:IsUncertainPurchaseCode(code),code)end
+          for _,code in ipairs({'REQUEST_FENCED','REQUEST_NOT_STARTED','INSUFFICIENT_GOLD','SOLD_OUT'})do
+            assert(not shop:IsUncertainPurchaseCode(code),code)end
+          shop._T={waitOwner={active=true},shopOrder={requestId='order',productId='item',quantity=1}}
+          shop.ScreenRoot={Enable=true};shop.StatusText={Text=''};shop.ConfirmPopup={Enable=true}
+          shop.PurchaseInFlight=true;shop.PendingGetShopId='';shop.PendingPurchaseId='order'
+          shop.Render=function()end;shop.CloseConfirmPopup=function()shop.ConfirmPopup.Enable=false end
+          shop.ErrorMessage=function(_,code)return 'error:'..code end
+          _UtilLogic={ElapsedSeconds=100,NewGuid=function()serial=serial+1 return tostring(serial)end}
+          _UserService={LocalPlayer={GetComponent=function()return {}end}}
+          _GameRequestBridgeSeasonLogic={RequestGetShop=function()end,
+            RequestPurchaseShopProduct=function()error('MUTATION_REPLAY')end}
+          _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,b,op,id,q)
+            table.insert(proofs,{operation=op,id=id,query=q})end}
+          shop:TrackShopOrder();waiters:Advance(2);waiters:Advance(8);assert(#proofs==1)
+          shop:OnShopObserved({RequestId='order',QueryId=proofs[1].query,Known=false,Ok=false})
+          shop:OnUpdate(.1);assert(#proofs==1 and shop._T.shopOrder~=nil)
+          _UtilLogic.ElapsedSeconds=130;shop:OnUpdate(.1);assert(#proofs==2 and proofs[2].id=='order')
+          shop:OnUpdate(.1);assert(#proofs==2)
+          shop:OnShopObserved({RequestId='order',QueryId=proofs[2].query,Known=true,Ok=false,Code='REQUEST_NOT_STARTED'})
+          assert(shop._T.shopOrder==nil and shop.PendingPurchaseId=='')
         ''')
 
     def test_shop_confirmation_while_closed_does_not_reopen_or_issue_read(self):

@@ -565,6 +565,8 @@ script ShopUILogic extends Logic
 			self._T.shopNeedsRefresh = false; self:Refresh(); return
 		end
 		if order == nil or order.retryReady == true then return end
+		-- An unknown or unanswered final-result query is asked again (30 s spacing); never a second purchase.
+		if order.queriedAt ~= nil and _UIRequestWaitLogic:Enabled() then self:QueryShopOrder() end
 		if order.waitArmed then return end
 		order.elapsed = (order.elapsed or 0) + delta
 		if order.elapsed >= _OperationsPolicyCatalogLogic:GetRules().UI_REQUEST_TIMEOUT_SECONDS then
@@ -658,6 +660,18 @@ script ShopUILogic extends Logic
 				if self._T.shopOrder == order then pcall(function() self:QueryShopOrder() end) end
 			end})
 		if order.waitArmed then self.PendingPurchaseId = order.requestId end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsUncertainPurchaseCode(string code)
+		-- A reply that may hide a committed purchase keeps the order and asks for its final result;
+		-- dropping it would let the next click buy again. REQUEST_FENCED is a final "never ran".
+		local uncertain = {PERSISTENCE_NOT_READY=true, RATE_LIMITED=true, LOAD_NOT_READY=true,
+			ATOMIC_COMMIT_UNCERTAIN=true, WRITE_UNCONFIRMED=true, PERSISTENCE_RECOVERING=true,
+			PERSISTENCE_DOMAIN_UNAVAILABLE=true, REQUEST_EXCEPTION=true, ACCOUNT_OPERATION_EXCEPTION=true,
+			INTERNAL_ERROR=true, UNKNOWN=true, STORAGE_WRITE_FAILED=true}
+		return uncertain[code] == true or string.find(code, "SAVE_FAILED", 1, true) ~= nil
+			or string.find(code, "UNCERTAIN", 1, true) ~= nil or string.find(code, "UNCONFIRMED", 1, true) ~= nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1589,8 +1603,7 @@ script ShopUILogic extends Logic
 		end
 		if operation == "ClaimStarterWeapon" then _StarterWeaponUILogic.Waiting = false end
 		if envelope.ok ~= true then
-			if operation == "PurchaseShop" and self._T.shopOrder ~= nil and
-				(envelope.code == "SAVE_FAILED" or envelope.code == "PERSISTENCE_NOT_READY" or envelope.code == "RATE_LIMITED" or envelope.code == "LOAD_NOT_READY") then
+			if operation == "PurchaseShop" and self._T.shopOrder ~= nil and self:IsUncertainPurchaseCode(envelope.code or "") then
 				-- This reply already resolved the deadline, so the final-result query must start here.
 				self:QueryShopOrder()
 				self:QueryPurchaseRecovery()

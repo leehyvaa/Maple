@@ -20,7 +20,9 @@ script PlayerBootstrapCommitSupportLogic extends Logic
   for key,raw in pairs(context.canonicalBefore or context.originalPayloads or {}) do pending.before[key]=raw end
   for key,missing in pairs(context.canonicalAbsent or {}) do if missing then pending.absentBefore[key]=true end end
   for _,copy in ipairs(quarantine.copies) do pending.absentBefore[copy.key]=true end
-  for _,item in ipairs(artifacts.added) do pending.absentBefore[item.key]=true end
+  for _,item in ipairs(artifacts.added) do
+   if item.before~=nil then pending.before[item.key]=item.before else pending.absentBefore[item.key]=true end
+  end
   for _,key in ipairs(_PersistenceDomainRegistryLogic:GetStorageKeys()) do
    local anchor=_PersistenceAccountLayoutLogic:Anchor(key)
    local target=physical.bundles[anchor] and anchor or key
@@ -114,6 +116,11 @@ script PlayerBootstrapCommitSupportLogic extends Logic
    if not quarantine.ok then return quarantine end
   end
   local artifacts=_PersistenceBootstrapPortLogic:TerminalArtifacts(physical,batch,context)
+  if not artifacts.ok and artifacts.retryCommit==true and batch.legacyTerminalDeferred~=true then
+   -- The legacy sources went back behind a barrier; commit the remaining account writes once without them.
+   batch.legacyTerminalDeferred=true
+   return self:Commit(manager,context,batch)
+  end
   if not artifacts.ok then return artifacts end
   local pending=self:Freeze(manager,context,batch,physical,quarantine,artifacts)
   local ran,backup=pcall(function() return _PersistenceRecoveryLogic:Preserve(context,context.originalRoots) end)

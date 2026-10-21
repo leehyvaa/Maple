@@ -225,10 +225,11 @@ script GameRequestBridgeComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void SendTrackedResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId, string forUserId)
-		-- A reply from a path without an admission record proves the request ran; never report it as not started.
+		-- A mutation reply from a path without an admission record proves the request ran; reads and loads are never queried.
 		pcall(function()
 			local book = self._T.requestAdmissions
-			if (clientActionId or "") ~= "" and (book == nil or book.values[clientActionId] == nil) then
+			if (clientActionId or "") ~= "" and operation ~= "Load" and clientActionId ~= (self._T.authorizedReadId or "")
+				and (book == nil or book.values[clientActionId] == nil) then
 				self:NoteRequestAdmission(clientActionId, "OK")
 			end
 		end)
@@ -298,6 +299,8 @@ script GameRequestBridgeComponent extends Component
 			if candidate.ok and unit.committed ~= true then return end
 			if not candidate.ok and unit.committed == true then return end
 		end
+		-- A refused recovery hold blocks saves instead of registering a recovery; that write may still have landed.
+		if not candidate.ok and candidate.context.writeUncertain then return end
 		if not candidate.ok and self:HasUnresolvedWrite(candidate.requestId) then return end
 		self:PublishObservedCandidate(candidate)
 	end
@@ -415,19 +418,38 @@ script GameRequestBridgeComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void NoteRequestAdmission(string requestId, string code)
-		-- Bounded memory of authorization outcomes; an identity admitted once is never reported as not started.
-		if requestId == "" or #requestId > 128 then return end
-		local book = self._T.requestAdmissions or {values={}, order={}}
+		-- Bounded memory of mutation authorization outcomes; an admitted identity is never reported as not started.
+		local row = self:AdmissionRow(requestId, true)
+		if row == nil then return end
+		if code == "OK" then row.admitted = true else row.code = code end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AdmissionRow(string requestId, boolean create)
+		-- After an admitted row is evicted, absent identities are no longer provably unstarted (lostAdmitted).
+		if requestId == "" or #requestId > 128 then return nil end
+		local book = self._T.requestAdmissions or {values={}, order={}, lostAdmitted=false}
 		self._T.requestAdmissions = book
 		local row = book.values[requestId]
-		if row == nil then
-			row = {admitted=false, code=""}
+		if row == nil and create then
+			row = {admitted=false, code="", fenced=false}
 			book.values[requestId] = row
 			table.insert(book.order, requestId)
-			-- Generous bound: an evicted admitted identity would later read as not started (IDs are <=128 bytes).
-			if #book.order > 1024 then book.values[table.remove(book.order, 1)] = nil end
+			if #book.order > 1024 then
+				local evictedId = table.remove(book.order, 1)
+				local evicted = book.values[evictedId]
+				if evicted ~= nil and evicted.admitted then book.lostAdmitted = true end
+				book.values[evictedId] = nil
+			end
 		end
-		if code == "OK" then row.admitted = true else row.code = code end
+		return row
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsRequestFenced(string requestId)
+		-- An identity already answered "not started" must never run later, even if its RPC arrives late.
+		local row = ((self._T.requestAdmissions or {}).values or {})[requestId]
+		return row ~= nil and row.fenced == true
 	end
 
 	@ExecSpace("ServerOnly")
@@ -457,11 +479,17 @@ script GameRequestBridgeComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table ResolveSilentRequest(string requestId)
-		-- A request that never passed admission ran no business code, so its absence of a result is final.
-		local row = ((self._T.requestAdmissions or {}).values or {})[requestId]
+		-- A request that never passed admission ran no business code; the answer fences that identity so it stays final.
+		local book = self._T.requestAdmissions or {values={}}
+		local row = book.values[requestId]
 		if row ~= nil and row.admitted then return nil end
+		-- An evicted admitted identity is indistinguishable from an absent one, so absence is no longer proof.
+		if row == nil and book.lostAdmitted == true then return nil end
 		if self:HasPendingEffect(requestId) then return nil end
-		local code = row ~= nil and row.code ~= "" and row.code or "REQUEST_NOT_STARTED"
+		row = self:AdmissionRow(requestId, true)
+		if row == nil then return nil end
+		row.fenced = true
+		local code = row.code ~= "" and row.code or "REQUEST_NOT_STARTED"
 		return {known=true, ok=false, code=code, version=0, sequence=0}
 	end
 
