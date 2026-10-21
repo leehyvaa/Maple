@@ -210,6 +210,40 @@ class ChampionsSharedWriteRecoveryTests(unittest.TestCase):
         raw=self.lua.globals().fresh.raw
         self.assertIn(('season:FIRST',raw),[(key,value) for (_name,key),value in self.db.values.items()])
 
+    def commit_first_season(self):
+        self.lua.execute("local r=_ChampionsCommandRecoveryLogic:Commit(owner,'FIRST','',_ChampionsLeagueLogic:CreateSeasonState('FIRST'),'REGISTER','first-one',nil);assert(not r.ok and r.code=='WRITE_UNCONFIRMED');record=save._T.championsPendingWrite;assert(record.write.initializerTicket==1)")
+
+    def peer_initialize_first(self):
+        peer=world(self.db,2)
+        peer.lua.execute("result=_SharedEndgameStorageLogic:CompareAndSwapSeason('FIRST','',_ChampionsLeagueLogic:CreateSeasonState('FIRST'))")
+        return peer.lua.globals().result
+
+    def test_owner_leave_after_proven_quota_rejection_releases_ticket_for_peer(self):
+        self.db.set_error=1000005
+        self.commit_first_season()
+        self.db.set_error=0
+        self.lua.execute("_ChampionsCommandRecoveryLogic:ReleaseInitializerOnLeave(owner)")
+        self.assertEqual(self.db.counters['DE_CHAMPIONS_INIT_V1','season:FIRST'],1,'release ran while the owner was still online')
+        self.lua.execute("save.Closing=true;_ChampionsCommandRecoveryLogic:ReleaseInitializerOnLeave(owner);assert(record.write.initializerStage=='RELEASED')")
+        self.assertEqual(self.db.counters['DE_CHAMPIONS_INIT_V1','season:FIRST'],0)
+        result=self.peer_initialize_first()
+        self.assertTrue(result.ok,result.code)
+
+    def test_owner_leave_never_releases_an_ambiguous_or_unreadable_initializer(self):
+        self.db.set_error=1000004
+        self.commit_first_season()
+        self.db.set_error=0
+        self.lua.execute("save.Closing=true;_ChampionsCommandRecoveryLogic:ReleaseInitializerOnLeave(owner)")
+        self.assertEqual(self.db.counters['DE_CHAMPIONS_INIT_V1','season:FIRST'],1)
+        self.assertEqual(self.peer_initialize_first().code,'SEASON_INITIALIZATION_PENDING')
+
+    def test_owner_leave_keeps_ticket_when_absence_cannot_be_read(self):
+        self.db.set_error=1000005
+        self.commit_first_season()
+        self.db.set_error=0;self.db.confirm_fault=1000006
+        self.lua.execute("save.Closing=true;_ChampionsCommandRecoveryLogic:ReleaseInitializerOnLeave(owner)")
+        self.assertEqual(self.db.counters['DE_CHAMPIONS_INIT_V1','season:FIRST'],1)
+
     def test_unknown_initializer_ticket_never_invents_ownership_or_replays_increase(self):
         self.lua.execute('''
             local original=_DataStorageService.GetSortableDataStorage;ticketCalls=0

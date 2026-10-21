@@ -89,12 +89,6 @@
       {
         "className": "ChampionsSeasonPartStorageLogic",
         "method": "InitializeSeasonManifest",
-        "api": "GetAndWait",
-        "mode": "AndWait"
-      },
-      {
-        "className": "ChampionsSeasonPartStorageLogic",
-        "method": "InitializeSeasonManifest",
         "api": "IncreaseAndWait",
         "mode": "AndWait"
       },
@@ -106,7 +100,13 @@
       },
       {
         "className": "ChampionsSeasonPartStorageLogic",
-        "method": "InitializeSeasonManifest",
+        "method": "ReadSeasonKey",
+        "api": "GetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "ChampionsSeasonPartStorageLogic",
+        "method": "ResetRejectedInitializer",
         "api": "SetAndWait",
         "mode": "AndWait"
       },
@@ -712,5 +712,5 @@
       }
     ]
   },
-  "reviewNote": "2026-10-01: actual owner/method inventory refreshed after season, Diamond and indexed snapshot changes. Four global reads and two global/user writes share SharedStorageBatchLogic; caller conditions, requests, payloads, page draining, acknowledgements and retries are unchanged. P0 ceilings unchanged. 2026-10-10: inventory refreshed to the live 110 sites (moves: LiveOpsJournal archive step/verify, PersistenceBootstrap ReadStoredAccount, SharedStorage initializer reset, market LoadState->InitializeState); request semantics unchanged. 2026-10-15: added RetiredCareerArchiveStorageLogic:EnsureLoaded (BatchGetAndWait, per-session page read); P0 BatchGetAndWait raised 10->11 (user-approved)."
+  "reviewNote": "2026-10-01: actual owner/method inventory refreshed after season, Diamond and indexed snapshot changes. Four global reads and two global/user writes share SharedStorageBatchLogic; caller conditions, requests, payloads, page draining, acknowledgements and retries are unchanged. P0 ceilings unchanged. 2026-10-10: inventory refreshed to the live 110 sites (moves: LiveOpsJournal archive step/verify, PersistenceBootstrap ReadStoredAccount, SharedStorage initializer reset, market LoadState->InitializeState); request semantics unchanged. 2026-10-15: added RetiredCareerArchiveStorageLogic:EnsureLoaded (BatchGetAndWait, per-session page read); P0 BatchGetAndWait raised 10->11 (user-approved). 2026-10-21: moves only, no new site: ChampionsSeasonPartStorageLogic reconcile GetAndWait -> ReadSeasonKey and initializer reset SetAndWait -> ResetRejectedInitializer, shared with the departed-owner ticket release; per-API totals unchanged."
 }

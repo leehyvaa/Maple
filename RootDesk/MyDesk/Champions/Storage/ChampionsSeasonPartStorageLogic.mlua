@@ -47,10 +47,8 @@ script ChampionsSeasonPartStorageLogic extends Logic
 			return { ok = true, code = "OK", token = raw, durable = true }
 		end
 		if recovery~=nil then return {ok=false,code="SEASON_INITIALIZATION_UNCONFIRMED",nativeCode=saveCode,durable=true} end
-		local reconcileObservation = nil
-		pcall(function() reconcileObservation = _DiagnosticLogLogic:BeginStorageObservation("SEASON_CAS", "GetAndWait", nil, 1, "", 1) end)
-		local readCode, current = storage:GetAndWait(key)
-		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(reconcileObservation, readCode, "") end)
+		local reconciled = self:ReadSeasonKey(storageName, key)
+		local readCode, current = reconciled.code, reconciled.value
 		if readCode == 0 and current == raw then
 			return { ok = true, code = "OK", token = raw, durable = true, reconciled = true }
 		end
@@ -59,14 +57,48 @@ script ChampionsSeasonPartStorageLogic extends Logic
 		end
 		-- A rejected quota request cannot arrive late. An ambiguous timeout must never release the seed.
 		if saveCode == 1000005 and (readCode == 1000002 or (readCode == 0 and current == nil)) then
-			local resetObservation = nil
-			pcall(function() resetObservation = _DiagnosticLogLogic:BeginStorageObservation("SEASON_CAS", "SetAndWait", { "0" }, 1, "", 1) end)
-			local resetCode = counter:SetAndWait(key, 0)
-			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(resetObservation, resetCode, "") end)
-			if resetCode ~= 0 then log_warning("DE-CHAMPIONS INIT_RESET_FAILED code=" .. tostring(resetCode)) end
+			self:ResetRejectedInitializer(key)
 		end
 		return { ok = false, code = "SEASON_INITIALIZATION_UNCONFIRMED", nativeCode = saveCode,
 			durable = true, retryable = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ResetRejectedInitializer(string key)
+		-- Return the creation ticket only after a proven quota rejection left the season key absent.
+		local counter = _DataStorageService:GetSortableDataStorage("DE_CHAMPIONS_INIT_V1")
+		local resetObservation = nil
+		pcall(function() resetObservation = _DiagnosticLogLogic:BeginStorageObservation("SEASON_CAS", "SetAndWait", { "0" }, 1, "", 1) end)
+		local resetCode = counter:SetAndWait(key, 0)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(resetObservation, resetCode, "") end)
+		if resetCode ~= 0 then log_warning("DE-CHAMPIONS INIT_RESET_FAILED code=" .. tostring(resetCode)) end
+		return resetCode
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadSeasonKey(string storageName, string key)
+		-- The one post-create confirmation read shared by the inline reconcile and the departed-owner release.
+		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("SEASON_CAS", "GetAndWait", nil, 1, "", 1) end)
+		local code, value = storage:GetAndWait(key)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		return { code = code, value = value }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReleaseRejectedInitializer(string storageName, string key)
+		-- A departed elected creator can no longer retry; apply the inline reset rule to its retained ticket.
+		local read = self:ReadSeasonKey(storageName, key)
+		local readCode, current = read.code, read.value
+		if readCode == 0 and current ~= nil then return { ok = true, code = "SEASON_PRESENT" } end
+		if readCode ~= 1000002 and readCode ~= 0 then
+			-- An unreadable key is not proof of absence; keep the ticket rather than risk a second creator.
+			log_warning("DE-CHAMPIONS INIT_RESET_SKIPPED code=" .. tostring(readCode))
+			return { ok = false, code = "SEASON_INIT_RELEASE_READ_" .. tostring(readCode) }
+		end
+		local resetCode = self:ResetRejectedInitializer(key)
+		return { ok = resetCode == 0, code = resetCode == 0 and "OK" or "SEASON_INIT_RELEASE_" .. tostring(resetCode) }
 	end
 
 	@ExecSpace("ServerOnly")

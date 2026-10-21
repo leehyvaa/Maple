@@ -135,6 +135,7 @@ script PlayerBootstrapLogic extends Logic
 	method void OnEndPlay()
 		-- Releases runtime resources owned by player bootstrap logic.
 		self.BridgeFoundationPort = nil
+		self.LeaveReleasePort = nil
 		if self.UserEnterHandler ~= nil then
 			_UserService:DisconnectEvent(UserEnterEvent, self.UserEnterHandler)
 			self.UserEnterHandler = nil
@@ -166,6 +167,12 @@ script PlayerBootstrapLogic extends Logic
 		local coordinator = playerEntity:GetComponent("script.PlayerSaveCoordinatorComponent")
 		if coordinator ~= nil then
 			coordinator:FlushOnLeave(self:BuildLeaveLeagueHooks(playerEntity))
+			-- Feature cleanup runs only after the account flush; its failure never changes the leave save.
+			local release = self.LeaveReleasePort
+			if release ~= nil then
+				local ran, err = pcall(function() release.AfterFlush(playerEntity) end)
+				if not ran then log_warning("DE-PERSIST LEAVE_RELEASE_EXCEPTION " .. tostring(err)) end
+			end
 		end
 	end
 
@@ -252,6 +259,14 @@ script PlayerBootstrapLogic extends Logic
 		-- Installing after bootstrap startup repairs every player already present.
 		self.BridgeFoundationPort = adapter
 		for _, owner in ipairs(_UserService.UserEntities.Values) do self:EnsurePlayerFoundation(owner) end
+	end
+
+	property table LeaveReleasePort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterLeaveReleasePort(table adapter)
+		-- Session-bound feature cleanup is supplied by composition so bootstrap names no feature Application.
+		self.LeaveReleasePort = adapter
 	end
 
 

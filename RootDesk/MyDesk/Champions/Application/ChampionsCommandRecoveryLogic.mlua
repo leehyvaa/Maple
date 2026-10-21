@@ -170,7 +170,22 @@ script ChampionsCommandRecoveryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table Context(Entity owner, string seasonId, string token, table season, string kind, string actionId, table input, integer now)
+	method void ReleaseInitializerOnLeave(Entity owner)
+		-- A retained season-create ticket dies with its session; a proven quota rejection must not block the week.
+		local save=isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
+		if save==nil or not save.Closing then return end
+		local record=save._T.championsPendingWrite
+		local write=record~=nil and record.write or nil
+		if write==nil or write.confirmed or write.expectedToken~="" or write.initializerStage~="SET" then return end
+		-- nativeCode is -1 while a Set is in flight, so only a settled 1000005 rejection reaches the release.
+		if write.nativeCode~=1000005 or write.initializerTicket~=1 then return end
+		write.initializerStage="RELEASED"
+		local released=_ChampionsSeasonPartStorageLogic:ReleaseRejectedInitializer(write.storageName,write.key)
+		log("DE-CHAMPIONS LEAVE_INIT_RELEASE key="..write.key.." code="..tostring(released.code))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Context(Entity owner,string seasonId, string token, table season, string kind, string actionId, table input, integer now)
 		local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		local identity=_PersistenceResiliencePortLogic:ReadRequestIdentity(owner)
 		local core=owner:GetComponent("script.PlayerCoreDataComponent")
