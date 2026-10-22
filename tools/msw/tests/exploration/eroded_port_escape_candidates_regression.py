@@ -1,7 +1,7 @@
 """An eroded port must leave auto and manual-NPC escape candidate lists.
 
 Executes the authored erosion, node projection, and escape-route methods in the
-host mLua harness. Command dispatch, persistence, and Maker are not exercised.
+host mLua harness, including landmark projection and exit validation. Persistence and Maker are not exercised.
 """
 import sys
 import unittest
@@ -19,7 +19,8 @@ class ErodedPortEscapeCandidatesRegression(unittest.TestCase):
         cls.lua = cls.h.lua
         for name, methods in {
             "AutoExplorationPathfindingLogic": {"GetKnownEscapeNodes", "FindNearestEscapeRoute"},
-            "ExplorationRunQueryLogic": {"GetNodeForRun"},
+            "ExplorationRunQueryLogic": {"GetNodeForRun", "GetBossNodeId"},
+            "PlayerRunStateClientProjectionSupportLogic": {"ProjectMapLandmarks"},
             "DimensionalInvasionDomainLogic": {"IsEroded", "ErodeNode"},
             "ManualExplorationNodeFunctionLedgerSupportLogic": {"SupportClearDeferredNodeFunction"},
             "AsyncSnapshotLogic": {"CopyValue"},
@@ -129,6 +130,34 @@ class ErodedPortEscapeCandidatesRegression(unittest.TestCase):
             npc.discoveredNodeTypes = { schemaVersion = 1 }
             local current = byId(_AutoExplorationPathfindingLogic:GetKnownEscapeNodes(run, npc, true))
             assert(current.P3 and current.P3.restOnly and current.P1 == nil)
+        """)
+
+    def test_eroded_central_gate_disappears_from_landmarks_without_resetting_its_history(self):
+        self.h.load_class('ManualExplorationCommandDomainLogic', {'ValidateApplyCommandPreconditions'})
+        self.lua.execute("""
+            _ManualExplorationRunDomainLogic={EnsureGraphSchema=function()return true end}
+            _ManualExplorationPartyDomainLogic={EnsureDiscoveredNodeTypes=function()end}
+            _ExplorationRuleCatalogLogic={GetInteger=function()return 100 end}
+            run.graph={bossNodeId='B0',nodeOrder={'S0','P1','P2','B0'}}
+            run.environment.invasionActive=true
+            local projection=_PlayerRunStateClientProjectionSupportLogic
+            local opened=byId(projection:ProjectMapLandmarks(run))
+            assert(opened.B0.kind=='PORT' and opened.B0.state=='OPEN')
+            run.environment.centralGateUsed=true
+            assert(byId(projection:ProjectMapLandmarks(run)).B0.state=='CLOSED')
+            run.environment.centralGateUsed=nil
+            assert(_DimensionalInvasionDomainLogic:ErodeNode(run,'B0',100))
+            assert(byId(projection:ProjectMapLandmarks(run) or {}).B0==nil)
+            player.nodeId='B0'
+            local denied=_ManualExplorationCommandDomainLogic:ValidateApplyCommandPreconditions(
+                run,'P01','USE_CENTRAL_GATE','',1,'','')
+            assert(not denied.ok and denied.failure.code=='INVASION_ESCAPE_BLOCKED')
+            run.elapsedTicks=200
+            run.environment.centralGateUsed=true
+            local before=_HttpService:JSONEncode(run)
+            local rows=byId(projection:ProjectMapLandmarks(run))
+            assert(rows.B0==nil and rows.P1.state=='OPEN' and rows.P2.state=='CLOSED')
+            assert(_HttpService:JSONEncode(run)==before,'projection preserves erosion and gate-use history')
         """)
 
 

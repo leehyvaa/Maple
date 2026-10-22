@@ -74,6 +74,34 @@ class TacticalSupplyCostRegression(unittest.TestCase):
             assert(camp(reserve-1)==nil,'camping must not eat the retreat reserve')
         ''')
 
+    def test_incomplete_fixed_supply_pair_fails_before_planning_and_preserves_saved_state(self):
+        self.h.load_class('ManualExplorationRivalPlunderPolicyLogic')
+        self.lua.execute('''
+            local policy=_ManualExplorationRivalPlunderPolicyLogic
+            for _,missing in ipairs({'winnerSupplyGain','loserSupplyLoss'}) do
+                local saved={seed=3,rivalPlunderPolicy=policy:CreateRivalPlunderPolicy(),
+                    rivalPlunderAppliedKeys={schemaVersion=2,previous=true},
+                    parties={W={partyId='W',supply=40,maxSupply=150},L={partyId='L',supply=90}}}
+                saved.rivalPlunderPolicy[missing]=nil
+                saved=_HttpService:JSONDecode(_HttpService:JSONEncode(saved))
+                local before=_HttpService:JSONEncode(saved)
+                local checked=policy:EnsureRivalPlunderPolicy(saved)
+                assert(not checked.ok and checked.code=='RIVAL_PLUNDER_POLICY_INVALID' and not checked.changed,missing)
+                local callOk,result=pcall(function()
+                    return policy:BuildRivalPlunderPlan(saved,saved.parties.W,saved.parties.L,'new-battle')
+                end)
+                assert(callOk and not result.ok and result.code=='RIVAL_PLUNDER_POLICY_INVALID',missing)
+                assert(_HttpService:JSONEncode(saved)==before,'invalid policy must not replace balances or receipts')
+                assert(policy:IsRivalPlunderApplied(saved,'previous'),'old receipt survives validation')
+            end
+            local legacy=policy:CreateRivalPlunderPolicy()
+            legacy.winnerSupplyGain=nil;legacy.loserSupplyLoss=nil
+            assert(policy:ValidateRivalPlunderPolicy(legacy).ok,'both absent remains a released policy')
+            local zero=policy:CreateRivalPlunderPolicy()
+            zero.winnerSupplyGain=0;zero.loserSupplyLoss=0
+            assert(policy:ValidateRivalPlunderPolicy(zero).ok,'zero is a valid explicit amount')
+        ''')
+
     def test_rival_plan_applies_fixed_gain_and_loss_and_replays_old_runs(self):
         self.h.load_class('ManualExplorationRivalPlunderPolicyLogic')
         self.h.load_class('ManualExplorationActivityDomainLogic', {'ApplyRivalPlunderPlan'})

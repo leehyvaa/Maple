@@ -108,14 +108,20 @@ class TutorialNodeGuideRegression(unittest.TestCase):
         self.lua.execute("""
             local films = _UIPresentationFeatureCatalogLogic:BuildHelpOverlayCatalog()
             assert(films ~= nil, "HelpOverlayData failed catalog validation")
+            -- A LIGHT part is only a cut-out and takes no frame/label slot (HelpOverlayLogic.OpenHelp).
+            local function slots(film)
+                local count = 0
+                for _, callout in ipairs(film.callouts) do if callout.kind ~= "LIGHT" then count = count + 1 end end
+                return count
+            end
             for key, card in pairs(_FeatureIntroCardLogic.Catalog.cardsByKey) do
                 local helpKey = _FeatureIntroCardLogic:HelpKeyOf(key)
                 if #card.pages > 0 then
                     assert(films[helpKey] ~= nil and #films[helpKey].callouts > 0, key .. " -> " .. helpKey)
-                    assert(#films[helpKey].callouts <= 8, helpKey .. " exceeds the 8 callout slots")
+                    assert(slots(films[helpKey]) <= 8, helpKey .. " exceeds the 8 callout slots")
                 end
             end
-            for key, film in pairs(films) do assert(#film.callouts <= 8, key .. " exceeds the 8 callout slots") end
+            for key, film in pairs(films) do assert(slots(film) <= 8, key .. " exceeds the 8 callout slots") end
         """)
 
     def test_grouped_and_tagged_film_parts(self):
@@ -127,8 +133,18 @@ class TutorialNodeGuideRegression(unittest.TestCase):
             local films = _UIPresentationFeatureCatalogLogic:BuildHelpOverlayCatalog()
             local kinds = {}
             for _, callout in ipairs(films["MANUAL_DUNGEON:TACTICAL"].callouts) do table.insert(kinds, callout.kind) end
-            assert(table.concat(kinds, ",") == "FRAME,FRAME,NOTE,NOTE,NOTE", table.concat(kinds, ","))
+            -- 2026-10-20: 보급하기 (only at a rest node whose supply was declined) joins the menu frame with its own note.
+            assert(table.concat(kinds, ",") == "FRAME,FRAME,NOTE,NOTE,NOTE,NOTE", table.concat(kinds, ","))
             local tactical = films["MANUAL_DUNGEON:TACTICAL"].callouts
+            assert(string.find(tactical[1].targetPath, "CommandPanel/TacticalSupplyBtn", 1, true), tactical[1].targetPath)
+            assert(string.match(tactical[6].targetPath, "CommandPanel/TacticalSupplyBtn$")
+                and tactical[6].titleKey == "ui.p2.common.help.tactical.supply.title", tactical[6].targetPath)
+            -- The map film lights the landmark toggles its copy mentions (2026-10-20), without using a slot.
+            local lit = nil
+            for _, callout in ipairs(films.MANUAL_DUNGEON.callouts) do
+                if string.match(callout.targetPath, "MapPanel/LandmarkToggles$") then lit = callout end
+            end
+            assert(lit ~= nil and lit.kind == "LIGHT", "the landmark toggles are lit in the map film")
             assert(not string.find(tactical[1].targetPath, "TacticalCampBtn", 1, true), tactical[1].targetPath)
             assert(not string.find(tactical[1].targetPath, "Action1Button", 1, true), "the camp frame is its own hole")
             assert(string.match(tactical[2].targetPath, "CommandPanel/Action1Button$"), tactical[2].targetPath)

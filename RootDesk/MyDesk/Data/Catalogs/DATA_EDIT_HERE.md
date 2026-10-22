@@ -278,7 +278,7 @@ BGMTrackData의 20개 상태는 기존 화면 상태에 NODE_DANGER, 5개 THEME_
 두 열의 역할이 다릅니다.
 
 - `store` — **물리 저장 위치**. `GOLD`(Resources의 단일 정수) / `WALLET`(Resources의 맵) / `STACKABLE`(Inventory의 맵) 셋뿐입니다. 세 통이 합쳐지지 않은 이유는 유료 재화가 2단계 결제를 쓰고, Inventory payload에는 장비 인스턴스가 같이 있어서 메소가 바뀔 때마다 다시 쓰면 안 되기 때문입니다.
-- `category` — **의미 태그**. `CURRENCY`·`CONSUMABLE`·`TICKET`·`COSMETIC`·`MATERIAL`·`GROWTH_STONE`·`ENGRAVING`. 이 표를 사람이 훑을 때 정렬·필터하는 열이고, 창고 stackable 투영이 행마다 그대로 넘겨받습니다. 화면을 이 태그로 묶는 기능은 아직 없습니다 — 태그로 조회하는 코드가 생길 때 인덱스를 추가합니다. 지금 값을 바꿔도 지급·소모 라우팅에는 영향이 없습니다(라우팅은 `store`만 봅니다).
+- `category` — **의미 태그**. `CURRENCY`·`CONSUMABLE`·`TICKET`·`COSMETIC`·`MATERIAL`·`GROWTH_STONE`·`ENGRAVING`·`LEGACY`. 이 표를 사람이 훑을 때 정렬·필터하는 열이고, 창고 stackable 투영이 행마다 그대로 넘겨받습니다. 화면을 이 태그로 묶는 기능은 아직 없습니다 — 태그로 조회하는 코드가 생길 때 인덱스를 추가합니다. 값을 바꿔도 지급·소모 라우팅에는 영향이 없습니다(라우팅은 `store`만 봅니다). 예외 하나: `LEGACY`(단종, 옛 보유분 보존용) 행은 운영자 우편 첨부 선택 목록에서 빠집니다(2026-10-20). 행을 지우지 말고 `LEGACY`로 바꾸면 기존 보유량·회수는 유지된 채 새 우편 첨부 후보에서만 사라집니다.
 
 새 아이템 하나를 추가하는 절차는 이렇습니다.
 
