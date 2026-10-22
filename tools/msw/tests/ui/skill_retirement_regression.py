@@ -18,7 +18,8 @@ class Retirement(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('SkillDefinitionCatalogLogic', only={
-            'ResolveRetiredSlotSkill', 'GetSkillIdsByGrade', 'GetSlotSkillIds', 'GetUniqueSkillIds'})
+            'ResolveRetiredSlotSkill', 'GetSkillIdsByGrade', 'GetSlotSkillIds', 'GetUniqueSkillIds',
+            'CanonicalOwnedSkillId', 'GetOwnedUniqueSkill'})
         self.h.load_class('CharacterDomainLogic', only={'MigrateRetiredSlotSkills',
             'BackfillCharacterSkills', 'ResolveDefaultUniqueSkillId'})
         self.h.load_class('CombatSkillCatalogLogic', only={'SelectUniqueSkillId'})
@@ -44,7 +45,9 @@ class Retirement(unittest.TestCase):
                 GetIds=function() return monsterIds end,
                 GetAcquisitionIds=function() return monsterIds end,
                 EnsureLoaded=function() return true end,
-                Get=function(self,id) return monsters[id] end }
+                Get=function(self,id) return monsters[id] end,
+                -- a68c9f651: migrations read the current owned catalog; production GetOwned delegates to Get.
+                GetOwned=function(self,id) return self:Get(id) end }
             _SkillCompatibilityCatalogLogic = {
                 EnsureLoaded=function() return true end,
                 IsKnownLegacySlot=function(self,id) return id~="" and definitions[id]~=nil and monsters[id]==nil end,
@@ -72,6 +75,9 @@ class Retirement(unittest.TestCase):
                 "unique_v2_frost","unique_v2_lightning","unique_v2_venom","unique_v2_shadow",
                 "unique_v2_gravity","unique_v2_resonance"}
             _UniqueSkillEvolutionCatalogLogic.GetIds=function() return families end
+            -- a68c9f651: the production GetOwned guard (loaded catalog, stage 1..max) wraps the Get port below.
+            _UniqueSkillEvolutionCatalogLogic.EnsureLoaded=function() return true end
+            _UniqueSkillEvolutionCatalogLogic.MaximumStage=5
             _UniqueSkillEvolutionCatalogLogic.Get=function(self,id,level)
                 for _,v in ipairs(families) do
                     local stage=string.match(id, "^"..v.."_s([1-5])$")

@@ -9,6 +9,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(Path(__file__).parent))
+# Direct `python <file>` runs put only this folder on sys.path; the package imports below need the repo root.
+sys.path.insert(0, str(ROOT))
 from tools.msw.tests.exploration import monster_skill_regression as legacy
 from tools.msw.tests.exploration import monster_skill_v2_effect_regression as modern
 
@@ -100,6 +102,8 @@ def capture_cases():
             mastery = list(csv.DictReader(stream))
         levels = {int(row['masteryLevel']): h.lua.table_from({key:int(row[key]) for key in ('powerBp','sensitiveBp')}) for row in mastery}
         h.lua.globals()._SkillGrowthRuleCatalogLogic.GetMasteryLevel = lambda _, level: levels.get(level)
+        # a68c9f651: mastery scaling reads the exact owned curve row (no clamp) via GetOwnedMasteryLevel.
+        h.lua.globals()._SkillGrowthRuleCatalogLogic.GetOwnedMasteryLevel = lambda _, level: levels.get(level)
         if family == 'authored_v2':
             h.lua.execute('''
                 values.STEP_MS=50

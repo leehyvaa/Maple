@@ -12,6 +12,12 @@ class AccountMigrationPipelineRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('AccountMigrationLogic')
+        # ae92273ef routes every domain through the authored load-isolation barrier. Execute the real
+        # FilterLoadWritable/IsolateForLoad; with no isolation port wired, isolation fails closed and the
+        # first failed domain still stops the whole migration (the contract below).
+        registry_port = self.h.lua.globals()._PersistenceDomainRegistryLogic
+        self.h.load_class('PersistenceDomainRegistryLogic', {'FilterLoadWritable', 'IsolateForLoad'})
+        self.h.lua.globals()._PersistenceDomainRegistryLogic.GetDescriptor = registry_port.GetDescriptor
         self.h.lua.execute('''
             Environment.IsMakerPlay=function()return false end
             _PersistenceDomainRegistryLogic.SquadsKey='Squads'

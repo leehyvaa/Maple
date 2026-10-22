@@ -161,7 +161,7 @@ class CarriedBagQueryPurityRegression(unittest.TestCase):
                 {kind='EQUIPMENT',templateId='second',quantity=2,dropKey='batch:second'}}}end
             -- Material names now resolve on the client. Fail the actual equipment read
             -- after the first item has been added to the detached reward batch.
-            _EquipmentCatalogLogic={Get=function(_,id)
+            _EquipmentCatalogLogic={GetOwned=function(_,id)
                 assert(id=='second');error('injected catalog read failure')end}
         ''')
         before = self.snapshot()
@@ -171,7 +171,7 @@ class CarriedBagQueryPurityRegression(unittest.TestCase):
         ''')
         self.assertEqual(before, self.snapshot())
         self.lua.execute('''
-            _EquipmentCatalogLogic.Get=function()return {name='second'}end
+            _EquipmentCatalogLogic.GetOwned=function()return {name='second'}end
             local result=bag:MaterializePendingRewards({manual={carriedItemRuleVersion='manual-carried-items-v1'}},party,'batch')
             assert(result.ok and result.added==5)
             assert(party.pendingSkillStoneRewards==0 and party.pendingEquipmentRewardRolls==0)
@@ -236,7 +236,7 @@ class CarriedBagQueryPurityRegression(unittest.TestCase):
     def test_empty_or_skill_only_batches_do_not_read_growth_item_catalog(self):
         self.lua.execute('''
             _GrowthItemCatalogLogic.GetSnapshot=function()error('unrelated growth catalog read')end
-            _SkillDefinitionCatalogLogic={GetSkill=function()return {name='retained skill'}end}
+            _SkillDefinitionCatalogLogic={GetOwnedSkill=function()return {name='retained skill'}end}
             assert(bag:StoreCarriedProgressionItems(party,{},'empty').added==0)
             local item={kind='SKILL_STONE',templateId='skill_stone.known',grade='RARE',quantity=2}
             local result=bag:StoreCarriedProgressionItems(party,{item},'skill-only')

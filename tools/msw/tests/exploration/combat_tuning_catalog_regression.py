@@ -107,7 +107,7 @@ class CombatTuningCatalogRegression(unittest.TestCase):
         self.h.load_class('SkillMasteryScalingLogic')
         self.h.load_class('FixedPointMathLogic')
         self.lua.execute('''
-            _SkillGrowthRuleCatalogLogic={GetMasteryLevel=function() return {powerBp=30000,sensitiveBp=40000} end}
+            _SkillGrowthRuleCatalogLogic={GetOwnedMasteryLevel=function() return {powerBp=30000,sensitiveBp=40000} end}
             local scaling=_SkillMasteryScalingLogic
             local source={op='MONSTER_PASSIVE',parameters={passive='STORE',healBp=3000,shieldBp=2000,valueBp=2000}}
             local scaled=scaling:ScaleMonsterPassive(source,2).parameters

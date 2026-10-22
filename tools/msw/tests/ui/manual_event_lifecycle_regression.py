@@ -66,7 +66,9 @@ class ManualEventLifecycleRegression(unittest.TestCase):
             nodes={N1=eventEntity(),N2=eventEntity(),N3=eventEntity()}
             handles={}
             moves={}
+            temp={}
             context={GetHandlers=function() return handles end,
+                GetTemp=function() return temp end,
                 GetPresentationNodes=function() return {{nodeId='N1'},{nodeId='N2'},{nodeId='N3'}} end,
                 GetNodeEntity=function(id) return nodes[id] end,
                 MoveToNode=function(id) table.insert(moves,id) end,

@@ -83,7 +83,9 @@ class V2MasterySnapshotJobs(unittest.TestCase):
             _CombatRuntimeCatalogLogic={GetInteger=function(self,key)
                 assert(cache.runtime[key]~=nil,'unprovided runtime rule '..key)
                 return cache.runtime[key] end}
-            _SkillDefinitionCatalogLogic={GetSkill=function(self,id) return cache.definitions[id] end}
+            -- a68c9f651: owned slot reads resolve the same current definition as GetSkill.
+            _SkillDefinitionCatalogLogic={GetSkill=function(self,id) return cache.definitions[id] end,
+                GetOwnedSkill=function(self,id) return cache.definitions[id] end}
             -- No dedicated or inherited unique is selected in this scenario.
             _UniqueSkillEvolutionCatalogLogic={GetEquipped=function() return nil end}
             function snapshotFor(promotion,level)

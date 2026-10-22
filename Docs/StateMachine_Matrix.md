@@ -308,7 +308,7 @@ Recovered resources use the shared validation and normalization boundary during 
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| `STANDARD` | 테마 채집 이벤트(`evt_luminous_bloom_*`)에서 [채집한다] 선택 | 보스 생존 (`bossDefeated == false`), 보스 미강화 (`bossTier == "STANDARD"`) | `bossTier = "EMPOWERED"`, 최대 HP ×1.5 및 잔여 HP 비례 스케일링, 공격력/마력 ×1.5, 전역 포효 알림 게시(클라이언트는 `runId`/`turn`/`localeKey` 소비 키로 1회 표시), 희귀 재료 지급 | `EMPOWERED` |
+| `STANDARD` | 테마 채집 이벤트(`evt_luminous_bloom_*`)에서 [채집하기] 선택 | 보스 생존 (`bossDefeated == false`), 보스 미강화 (`bossTier == "STANDARD"`) | `bossTier = "EMPOWERED"`, 최대 HP ×1.5 및 잔여 HP 비례 스케일링, 공격력/마력 ×1.5, 전역 포효 알림 게시(클라이언트는 `runId`/`turn`/`localeKey` 소비 키로 1회 표시), 희귀 재료 지급 | `EMPOWERED` |
 | `EMPOWERED` | 보스전 승리 | `bossTier == "EMPOWERED"` | `empoweredBossDefeated = true` 기록, 자원 배율 1.25배 및 부록 12 보스 경험치 누적, 탈출 시 보존율 적용 | `DEFEATED` |
 | `STANDARD` / `DEFEATED` | 채집 이벤트 노드 진입 | 보스 사망 또는 이미 강화됨 | 이벤트 추첨 후보에서 원샷 제외 | `STANDARD` / `DEFEATED` |
 
@@ -1002,8 +1002,8 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 | 상태 | 입력/판정 | 효과 | 다음 상태 |
 |---|---|---|---|
 | 이벤트 선택 대기 | 지나간다 | 파티 변경 없음 | 결과 확인 |
-| 이벤트 선택 대기 | 쉬었다 간다·70% | 전원 HP 100%·경상/중상 해제·이전 부상 사실 치료 표시 | 성공 결과 확인 |
-| 이벤트 선택 대기 | 쉬었다 간다·30% | 최대 HP 30% 즉시 피해 → TEMP_DAMAGE_TAKEN 2000bp, 만료=현재 던전 틱+50 | 실패 결과 확인 |
+| 이벤트 선택 대기 | 쉬었다 가기·70% | 전원 HP 100%·경상/중상 해제·이전 부상 사실 치료 표시 | 성공 결과 확인 |
+| 이벤트 선택 대기 | 쉬었다 가기·30% | 최대 HP 30% 즉시 피해 → TEMP_DAMAGE_TAKEN 2000bp, 만료=현재 던전 틱+50 | 실패 결과 확인 |
 | 저주 활성 | 현재 틱이 만료 틱에 도달 | 효과 제거·다음 전투 전달 중단 | 저주 없음 |
 
 정산은 치료한 과거 부상을 재적용하지 않고 회복 이후 새로 입은 부상만 기존 규칙에 따라 반영한다.

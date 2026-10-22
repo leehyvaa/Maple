@@ -70,6 +70,11 @@ class PresentationOverrideCompatibility(unittest.TestCase):
             with self.subTest(catalog=name):
                 old, current = selected(name, column, value, True), selected(name, column, value)
                 self.assertEqual(len(old), count)
+                if name == "MonsterDropData":
+                    # 0bf5bfa52 intentionally lowered the normal-monster mastery stone rate 1200->800 for
+                    # every monster (balance, not the art exception); every other field stays exact.
+                    old = [dict(row, chanceBp="800") if row["entryId"] == "mastery_stone" and row["chanceBp"] == "1200"
+                           else row for row in old]
                 self.assertEqual(current, old, "Required gameplay/ownership definitions cannot use the art exception")
         old_presets = {row["presetKey"]: row for row in rows("CombatVisualPresetData", True)}
         current_presets = {row["presetKey"]: row for row in rows("CombatVisualPresetData")}

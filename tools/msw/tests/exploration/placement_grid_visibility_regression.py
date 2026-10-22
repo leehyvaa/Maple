@@ -81,7 +81,9 @@ class PublishedPresentationRecovery(unittest.TestCase):
         h.lua.execute('''
             v=_ExpeditionHeaderUILogic
             Vector2=function(x,y) return {x=x,y=y} end;DataRef=function(x) return x end
-            v.LevelText={};v.ExperienceFill={};v.NameText={Entity={UITransformComponent={}},GetPreferredWidth=function() return 80 end}
+            -- ae92273ef: Apply re-enables the experience ring entity after the readable-PlayerCore gate.
+            _AccountAvailabilityPresentationLogic={IsReadable=function(_,domain) return domain=='PlayerCore' end}
+            v.LevelText={};v.ExperienceFill={Entity={}};v.NameText={Entity={UITransformComponent={}},GetPreferredWidth=function() return 80 end}
             v.ProfileButton={Entity={UITransformComponent={}}};v.Emblem={ImageRUID='authored'}
             function v:UpdateExperienceRing() end
             _DiagnosticLogLogic={ShouldLogClient=function() return false end}

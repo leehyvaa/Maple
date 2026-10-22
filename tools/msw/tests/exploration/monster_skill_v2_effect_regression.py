@@ -59,6 +59,8 @@ class V2Effects(unittest.TestCase):
             _CombatRuntimeCatalogLogic={GetInteger=function(self,key) return values[key] or 1 end}
             _CombatDefinitionRepositoryLogic={GetCombatInteger=function(self,key) return values[key] or 1 end}
             _SkillDefinitionCatalogLogic={GetSkill=function(self,id) return _MonsterSkillCatalogLogic:Get(id) end,
+                -- a68c9f651: owned slot reads resolve the same current definition as GetSkill.
+                GetOwnedSkill=function(self,id) return _MonsterSkillCatalogLogic:Get(id) end,
                 HasNormalizedTag=tagCatalog.HasNormalizedTag}
             _SkillGrowthRuleCatalogLogic={GetDefaults=function() return {active_cast_sec=.2,active_recovery_sec=.3} end}
             _HeadlessCombatResultLogic.PushCue=function(self,cues,cue) table.insert(cues,cue) end

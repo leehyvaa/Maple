@@ -194,8 +194,14 @@ class MaturePhysicalAccountRegression(unittest.TestCase):
         self.assertTrue(result['executed'])
         self.assertGreaterEqual(len(result['actions']), 3)
         self.assertTrue(any(row['operation'] == 'ResolveLevelUp' for row in result['actions']))
-        self.assertTrue(any(row['operation'] in {'ResolveSkillChoice', 'RejectSkillChoice'}
-                            for row in result['actions']))
+        # 13f36c47d: new level-ups open a skill choice only through an assigned instructor's
+        # inheritable skill. This account's roster has none, so every offer resolves directly.
+        self.assertTrue(case.lua.eval('''(function()
+            for _,row in ipairs(owner:GetComponent('script.CharacterDataComponent'):GetData().characters) do
+                if (row.instructorId or '')~='' then return false end
+            end
+            return true end)()'''))
+        self.assertEqual({'ResolveLevelUp'}, {row['operation'] for row in result['actions']})
         self.assertEqual(probe.full_flow.summarize_storage_events(result['_events']), result['storage'])
         characters = g.owner.GetComponent(g.owner, 'script.CharacterDataComponent')
         pending = g.owner.GetComponent(g.owner, 'script.PendingJobComponent')

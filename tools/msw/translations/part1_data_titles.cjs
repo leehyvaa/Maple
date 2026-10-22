@@ -81,6 +81,13 @@ const categoryTranslations = {
     "zh-tw": "探險出發",
     "es": "Iniciar exploración"
   },
+  "제작소": {
+    "en": "Workshop",
+    "ja": "工房",
+    "zh-cn": "制作所",
+    "zh-tw": "製作所",
+    "es": "Taller"
+  },
   "마법 각인": {
     "ja": "魔法刻印",
     "zh-cn": "魔法铭刻",

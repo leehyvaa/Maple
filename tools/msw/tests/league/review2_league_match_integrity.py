@@ -107,9 +107,9 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
             resources = {PayloadJson='{}', RestorePayload=function(self, raw) self.PayloadJson=raw end}
             inventory = {PayloadJson='{}', RestorePayload=function(self, raw) self.PayloadJson=raw end}
             save_ok, writes, persisted = true, {}, {}
-            coordinator = { WriteInProgress=false, MarkDomainDirty=function() end }
+            coordinator = { WriteInProgress=false, MarkDomainDirty=function() end, _T={} }
             manager = {
-                LoadComplete=true, LoadSucceeded=true, RequestReady=true,
+                LoadComplete=true, LoadSucceeded=true, RequestReady=true, _T={},
                 MarkDomainsDirty=function() end,
                 SaveDomainsAtomicAndWait=function(self, keys, reason)
                     table.insert(writes, {keys=copy(keys), reason=reason})

@@ -70,6 +70,10 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
             _SkillDefinitionCatalogLogic.GetSkill = function(self, id)
                 return _MonsterSkillCatalogLogic:Get(id)
             end
+            -- a68c9f651: owned slot reads resolve the same current definition as GetSkill.
+            _SkillDefinitionCatalogLogic.GetOwnedSkill = function(self, id)
+                return _MonsterSkillCatalogLogic:Get(id)
+            end
             _SkillGrowthRuleCatalogLogic = {GetDefaults=function()
                 return {active_cast_sec=.2, active_recovery_sec=.3}
             end}

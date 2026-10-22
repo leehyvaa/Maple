@@ -17,7 +17,7 @@ const labels = {
   ExpeditionPresentationUI:'탐험·전투·결과', FacilityManagementUI:'치료소·스카우트',
   ShopUI:'상점', SkillChoiceUI:'고유·전승 스킬 선택', SkillLoadoutUI:'스킬 교체',
   SkillMasteryUI:'숙련도 투입', SupportInquiryUI:'유저 문의', PartyStatusHudUI:'전투 상태',
-  MagicEngravingUI:'마법 각인', TransferMarketUI:'이적 시장', MailboxUI:'우편함',
+  MagicEngravingUI:'마법각인', WorkshopUI:'제작소', TransferMarketUI:'이적 시장', MailboxUI:'우편함',
   QuestAchievementUI:'임무·업적', LeagueEntryUI:'리그 참가',
   LeagueMatchSettlementUI:'리그 경기 결과', LeagueStandingsTransitionUI:'리그 순위·시즌 보상',
   IllustratedLoadingUI:'일러스트 로딩', PopupGroup:'알림·거래 영수증', ToastGroup:'토스트',

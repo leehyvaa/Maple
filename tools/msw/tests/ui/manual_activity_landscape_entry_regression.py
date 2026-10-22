@@ -311,6 +311,8 @@ console.log(JSON.stringify(b.listEntities().map(e=>({name:e.name,path:e.path,ena
             ResetSession=function() end}
         _ManualExplorationMiniGameControllerLogic={ClearPracticeCompletionHandler=function() end,
             SetPracticeCompletionHandler=function() end,OpenMiniGame=function() end}
+        -- 967b7f80f: mining practice labels the A/B layout toggle from the mining presenter.
+        _ManualExplorationMiningPresenterLogic={MiningUIVariant='A'}
         _ManualExplorationMapPresenterLogic:ApplyActivityLandscape(scene,'LAVA',false)
         _ManualExplorationMapPresenterLogic:FitActivityLandscape(activityRoot,-120)
         p:StartPractice()

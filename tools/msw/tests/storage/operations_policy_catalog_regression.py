@@ -138,18 +138,29 @@ class OperationsPolicyCatalogRegression(unittest.TestCase):
 
     def test_request_timeout_boundary_and_recovery_never_replays_mutation(self):
         self.h.load_class("UIScreenRequestSessionLogic")
+        self.h.load_class("UIRequestWaitLogic")
+        # 1fc5ce99b: an armed presentation wait shortens the screen deadline to 10s;
+        # UI_REQUEST_TIMEOUT_SECONDS=12 remains the deadline when that registration fails.
         self.lua.execute("""
             local f = _UIScreenRequestSessionLogic
-            local session = f:Begin()
-            assert(f:Track(session, "Buy", "one") and session.remaining == 12)
-            assert(not f:AdvanceTimeout(session, 11.99))
-            assert(f:AdvanceTimeout(session, 0.02) and session.recovering)
-            assert(not f:Track(session, "Buy", "two"))
-            assert(f:Track(session, "GetSnapshot", "read"))
-            assert(not f:Accept(session, "Buy", "one"))
-            assert(f:Accept(session, "GetSnapshot", "read"))
-            f:ConfirmRecovery(session)
-            assert(f:CanRequest(session))
+            local function scenario(deadline)
+                local session = f:Begin()
+                assert(f:Track(session, "Buy", "one") and session.remaining == deadline)
+                assert(not f:AdvanceTimeout(session, deadline - 0.01))
+                assert(f:AdvanceTimeout(session, 0.02) and session.recovering)
+                assert(not f:Track(session, "Buy", "two"))
+                assert(f:Track(session, "GetSnapshot", "read"))
+                assert(not f:Accept(session, "Buy", "one"))
+                assert(f:Accept(session, "GetSnapshot", "read"))
+                f:ConfirmRecovery(session)
+                assert(f:CanRequest(session))
+            end
+            local waits = _UIRequestWaitLogic
+            _UIRequestWaitLogic = nil
+            scenario(12)
+            _UIRequestWaitLogic = waits
+            waits:OnEndPlay()
+            scenario(10)
         """)
 
     def test_repeating_checks_preserve_period_and_initial_delay(self):

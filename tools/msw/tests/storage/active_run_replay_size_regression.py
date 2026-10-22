@@ -23,6 +23,10 @@ class ActiveRunReplaySizeRegression(unittest.TestCase):
     def setUpClass(cls):
         battle = bosses.BossBattleLoop()
         battle.setUp()
+        # a68c9f651: headless skills resolve through the owned-skill reader.
+        battle.lua.execute('''
+            _SkillDefinitionCatalogLogic.GetOwnedSkill=function(self,id) return _MonsterSkillCatalogLogic:Get(id) end
+        ''')
         cls.battle = json.loads(battle.lua.globals().runBoss('boss_dimensional_ruins'))
         responses.ManualCommandResponseRegression.setUpClass()
         cls.h = responses.ManualCommandResponseRegression.h

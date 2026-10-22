@@ -17,9 +17,11 @@ class DurableTests(unittest.TestCase):
             now=864000000; writes=0; sent=0; nativeCode=0; acknowledged=true
             _UtcSchedulePolicyLogic={NowUtcMs=function()return now end}
             _UtilLogic={ElapsedSeconds=0,NewGuid=function()return 'stable-guid-1234'end}
-            Environment={WorldId='world',IsPublishedPlay=function()return false end}
+            -- be2e932d6 gates Maker-only ACK fault injection on IsMakerPlay; host fixtures are not Maker play.
+            Environment={WorldId='world',IsPublishedPlay=function()return false end,IsMakerPlay=function()return false end}
             isvalid=function(v)return v~=nil end
-            _PersistenceDomainRegistryLogic={GetDescriptor=function(_,key)return {componentType=key}end}
+            -- f1142b5a6: journal reads honour the authored load-isolation check; keep it, only port descriptors.
+            _PersistenceDomainRegistryLogic.GetDescriptor=function(_,key)return {componentType=key}end
             resource={PayloadJson=_HttpService:JSONEncode({gold=100,wallet={token=3}})}
             inventory={PayloadJson=_HttpService:JSONEncode({stackables={ore=4}})}
             owner={PlayerComponent={ProfileCode='profile',UserId='user'},GetComponent=function(_,key)

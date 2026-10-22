@@ -16,7 +16,8 @@ class SharedBossServerLiveness(unittest.TestCase):
         cls.h.load_class('ExplorationRunQueryLogic', {'IsPlayerTerminalForSettlement'})
         cls.h.load_class('PlayerRunStateSupportLogic', {'SupportRecoverFinishedBossPreparation'})
         cls.lua = cls.h.lua
-        cls.h.load_class('PlayerSaveCoordinatorComponent', {'RunAccountOperation'})
+        # f1142b5a6: RunAccountOperation reads the scoped write barrier through GetBlockedDomains.
+        cls.h.load_class('PlayerSaveCoordinatorComponent', {'RunAccountOperation', 'GetBlockedDomains'})
         cls.h.load_class('PlayerRunStateComponent', {
             'OnUpdate', 'UpdateSharedBossFrame', 'ScheduleSharedBossFrame', 'RetrySharedBossRecovery', 'PrepareEphemeralAbandon', 'FinalizeEphemeralAbandon',
             'IsEphemeralHeader', 'GetEphemeralRuntimeData', 'GetAuthoritativeRunData',
@@ -54,8 +55,10 @@ class SharedBossServerLiveness(unittest.TestCase):
             rs.ReceiveSharedBossReplay=function(self,runId,raw) table.insert(notices,_HttpService:JSONDecode(raw)) end
             rs.Success=function(self,r,version,mutated) return {ok=true,code='OK',run=r,version=version,mutated=mutated} end
             save={Closing=false,OperationInProgress=false,WriteInProgress=false,_T={},
-                RunAccountOperation=_PlayerSaveCoordinatorComponent.RunAccountOperation}
-            manager={RequestReady=true,BlockUnsafeSaves=function() error('unexpected unsafe save') end}
+                RunAccountOperation=_PlayerSaveCoordinatorComponent.RunAccountOperation,
+                GetBlockedDomains=_PlayerSaveCoordinatorComponent.GetBlockedDomains}
+            -- RunAccountOperation records request context on the manager's engine _T table.
+            manager={_T={},RequestReady=true,BlockUnsafeSaves=function() error('unexpected unsafe save') end}
             characters={locked=true,injury='PREEXISTING',wallet=999}
             function characters:ClearRunLock() self.locked=false end
             owner={PlayerComponent={ProfileCode='profile',UserId='user'}}

@@ -28,6 +28,10 @@ class CombatEffectLifetime(unittest.TestCase):
                 ClearTimer=function(self,id) self.cleared[id]=true end,
                 SetTimerOnce=function(self,fn,delay) self.next=self.next+1; self.callbacks[self.next]=fn; return self.next end}
             p.RestoreLocomotion=function() end
+            -- 5cdc0d432: monster clip time scales by the authored species and shared base rates.
+            _CombatVisualPresetCatalogLogic={GetMonsterPlayRate=function() return 1 end}
+            _UIPresentationRuleCatalogLogic={GetNumber=function(_,key)
+                assert(key=='COMBAT_MONSTER_CLIP_BASE_RATE') return .5 end}
             record={entity={},hp=100,dead=false,chargeEffect={Enable=true},skillEffect={Enable=true},
                 motionKind='SKILL',motionFinished=true,motionElapsed=.4,motionOneShot=true,
                 motionSkillId='test',effectAge=.4,cueText={Enable=false,TextGUIRendererComponent={}}}

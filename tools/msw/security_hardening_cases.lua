@@ -141,7 +141,8 @@ local function resetMarket()
     savedPayload=resource.PayloadJson
     resource.Entity=owner
     resource.GetData=function(self) return _HttpService:JSONDecode(self.PayloadJson) end
-    local coordinator={WriteInProgress=false}
+    local coordinator={WriteInProgress=false,_T={},
+        QueueBusinessContinuation=function()end,ScheduleWriteRecovery=function()end}
     local pending={PayloadJson='{"jobs":"before"}',GetMarketReleaseOutbox=function() return {} end,
         GetData=function() return {jobs={schemaVersion=1}} end}
     local characters={GetData=function() return {characters={}} end,
@@ -405,7 +406,8 @@ do
             GetMarketReleaseOutbox=function(self)return _HttpService:JSONDecode(self.PayloadJson).outbox end,
             ReleaseCharacterLinks=function()return{ok=true}end,
             AckMarketRelease=function(self)self.PayloadJson='{"outbox":[]}';return{ok=true}end}
-        local characters={PayloadJson='{"characters":["character-one"]}',Hydrate=function(self,p)self.PayloadJson=p end,
+        -- Real Characters row shape: the owned-write policy checked by Commit (a68c9f651) decodes characterId rows.
+        local characters={PayloadJson='{"characters":[{"characterId":"character-one"}]}',Hydrate=function(self,p)self.PayloadJson=p end,
             RestorePayload=function(self,p)self.PayloadJson=p end,
             RemoveForMarket=function(self)self.PayloadJson='{"characters":[]}';return{ok=true,mutated=true}end,
             FindCharacter=function(self)return _HttpService:JSONDecode(self.PayloadJson).characters[1]end}
@@ -450,7 +452,7 @@ do
     local before=listingCount()
     failSaveReason='MARKET_RELEASE'
     check(not app:ReleaseCharacter_CommitLocal(owner,'character-one',1,'release-action-001',releaseId,{}).ok,'release local commit failure injected')
-    check(characters.PayloadJson=='{"characters":["character-one"]}' and money()==1000 and #pending:GetMarketReleaseOutbox()==0,'failed release leaves original character and balance')
+    check(characters.PayloadJson=='{"characters":[{"characterId":"character-one"}]}' and money()==1000 and #pending:GetMarketReleaseOutbox()==0,'failed release leaves original character and balance')
     check(app:ReleaseCharacter_CommitLocal(owner,'character-one',1,'release-action-001',releaseId,{}).ok,'release commits locally')
     check(characters.PayloadJson=='{"characters":[]}' and money()==1000+payout and #pending:GetMarketReleaseOutbox()==0,'release removes the member and pays once without an outbox')
     check(listingCount()==before,'release creates no market listing')
@@ -623,6 +625,8 @@ local projector = _PlayerClientSnapshotProjectorLogic
 _MasterDataValueLogic.CopyJsonSafe = function(self, value) return copy(value) end
 _FacilityScoutPolicyLogic = {BuildClientScoutRuleSnapshot=function() return {} end}
 _CombatDefinitionRepositoryLogic = {GetCombatInteger=function() return 0 end}
+-- Full snapshot also publishes the instructor capacity rule (ed663d9be); unrelated catalog port.
+_CharacterLifecycleCatalogLogic = _CharacterLifecycleCatalogLogic or {GetInstructorCapacity=function() return 0 end}
 projector.SupportProjectCharacterRoster = function(self, domains, data) return copy(data.characters) end
 local confidential = "CONFIDENTIAL_PERSISTENCE_MARKER"
 local privateResources = {gold=123, wallet={dimension_crystal=7},

@@ -61,7 +61,7 @@ class SettlementEvidenceTests(unittest.TestCase):
                     for _,key in ipairs(keys)do saved[key]=components['script.'..names[key]].PayloadJson end
                     return true end}
             components['script.PlayerDBManagerComponent']=manager
-            components['script.PlayerSaveCoordinatorComponent']={WriteInProgress=false}
+            components['script.PlayerSaveCoordinatorComponent']={WriteInProgress=false,_T={}}
             app.SaveManualReplayArchive=function()return {ok=true,storageKey='manual-replay:run-1'}end
             app.ApplyManualCharacterMeta=function()end
 	            _GameplayFactOutboxLogic={Drain=function()end,Stage=function()return true end,StageExplorationAttempt=function()return true end,

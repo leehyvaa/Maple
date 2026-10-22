@@ -25,6 +25,9 @@ class InspectionProjection(unittest.TestCase):
         effects.V2Effects.setUp(self)
         self.h.load_class('UniqueSkillEvolutionRuntimeDomainLogic')
         self.h.lua.execute('''
+            -- a68c9f651: headless skill reads go through the owned-catalog accessor.
+            local catalog=_SkillDefinitionCatalogLogic
+            catalog.GetOwnedSkill=catalog.GetOwnedSkill or function(self,id) return self:GetSkill(id) end
             q=_CombatInspectionProjectionLogic
             function find(rows,key)
                 for _,r in ipairs(rows) do if r.key==key then return r end end
@@ -274,6 +277,11 @@ class InspectionClient(unittest.TestCase):
 class InspectionBattleContract(unittest.TestCase):
     def setUp(self):
         bosses.BossBattleLoop.setUp(self)
+        # a68c9f651: headless skill reads go through the owned-catalog accessor.
+        self.lua.execute('''
+            local catalog=_SkillDefinitionCatalogLogic
+            catalog.GetOwnedSkill=catalog.GetOwnedSkill or function(self,id) return self:GetSkill(id) end
+        ''')
 
     def test_projection_does_not_change_battle_or_rng_and_budget_reserves_end(self):
         run=self.lua.globals().runBoss

@@ -57,6 +57,8 @@ class EarthquakeSharedClockExpiry(unittest.TestCase):
                 assert(quakeCache.rules[key]~=nil,key) return quakeCache.rules[key] end}
             _CombatRuntimeCatalogLogic = {GetInteger=function(self,key)
                 assert(quakeCache.combat[key]~=nil,key) return quakeCache.combat[key] end}
+            -- 5ee0524f0: the authority loop reads the headless frame budget; none is installed here.
+            _HeadlessCombatLogic = {SimulationBudget=nil}
             _SharedBossEncounterDomainLogic.IsEnabled=function() return true end
             _SharedBossEncounterDomainLogic.HasActiveEncounter=function() return true end
             _SharedBossEncounterDomainLogic.AdvanceActiveCombats=function(self,run,ticks) combatSteps=combatSteps+ticks end

@@ -21,7 +21,10 @@ class SettlementDraftBackupReferenceRegression(unittest.TestCase):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.inputs = {}
         sources = {
-            SOURCE: {"ReadSnapshot", "Preserve", "CollectRootReferences", "CollectReferences", "ReadSource", "Fingerprint"},
+            # f84baa32f split Preserve into a frozen, resumable plan (prepare/gather/copy/verify/publish).
+            SOURCE: {"ReadSnapshot", "Preserve", "CollectRootReferences", "CollectReferences", "ReadSource", "Fingerprint",
+                "BackupFailure", "BackupRead", "BackupWrite", "PrepareBackupPlan", "GatherBackupPlan",
+                "ContinueBackupCopies", "VerifyRetainedBackup"},
             "RootDesk/MyDesk/Exploration/State/PlayerRunStateComponent.mlua":
                 {"BuildEphemeralHeader", "IsEphemeralHeader", "PrepareRunClaim"},
             "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua":
@@ -136,6 +139,11 @@ class SettlementDraftBackupReferenceRegression(unittest.TestCase):
                 end}
                 return backup:ReadSnapshot({storage=port},manifest)
             end
+            function newLogin()
+                -- Preserve freezes one plan per bootstrap context (f84baa32f); a later login starts fresh.
+                storageContext={storage=storage,originalPayloads=roots,
+                    recoveryIsolatedDomains=storageContext.recoveryIsolatedDomains}
+            end
             function refreshRoots()
                 roots.ActiveRun=_HttpService:JSONEncode(manualHeader)
                 roots.PendingJobs=_HttpService:JSONEncode({schemaVersion=1,jobs={AUTO=autoHeader}})
@@ -172,6 +180,7 @@ class SettlementDraftBackupReferenceRegression(unittest.TestCase):
             assert(result.ok and result.requiresExternalReconciliation)
             assert(result.values[mk]==mr and result.values[ak]==ar)
             assert(result.values.ActiveRun==roots.ActiveRun)
+            newLogin()
             assert(backup:Preserve(storageContext,{'ActiveRun','PendingJobs'}).retained)
             assert(#writes==5,'retained immutable graph must not be rewritten')
             for i,entry in ipairs(manifest.entries) do
@@ -422,6 +431,7 @@ class SettlementDraftBackupReferenceRegression(unittest.TestCase):
                 db[key]=_HttpService:JSONEncode(manifest)
                 local before=_MasterDataValueLogic:CopyValue(db)
                 local count=#writes
+                newLogin()
                 local result=backup:Preserve(storageContext,{'ActiveRun','PendingJobs'})
                 assert(not result.ok and #writes==count,'invalid old backup was overwritten')
                 for stored,raw in pairs(before)do assert(db[stored]==raw)end
@@ -446,6 +456,7 @@ class SettlementDraftBackupReferenceRegression(unittest.TestCase):
             assert(restored.values.GeneralMail==roots.GeneralMail)
             assert(restored.values[mk]==db[mk] and restored.values[ak]==db[ak])
             local count=#writes
+            newLogin()
             assert(backup:Preserve(storageContext,{'ActiveRun','PendingJobs','GeneralMail'}).retained)
             assert(#writes==count,'retained raw backup must not write again')
             assert(roots.GeneralMail=='malformed mail with original bytes')

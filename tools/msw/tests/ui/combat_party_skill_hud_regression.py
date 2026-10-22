@@ -32,7 +32,9 @@ class PartySkillHud(unittest.TestCase):
             ButtonClickEvent='click'
             MapleAvatarBodyActionState={Stand=0}
             local baseEntity=entity
-            function entity() local e=baseEntity() e.UITransformComponent.anchoredPosition=Vector2(0,0) return e end
+            -- dc769dffb: the HUD layout measures the HP label's gauges through their pivot.
+            function entity() local e=baseEntity() e.UITransformComponent.anchoredPosition=Vector2(0,0)
+                e.UITransformComponent.Pivot=Vector2(.5,.5) return e end
             nodes={['']=entity(),['/Tooltip']=entity()}
             for _,side in ipairs({'Party','Enemy'}) do
                 local feed=nodes[''].children['CastFeed'..side] or nodes['']:GetChildByName('CastFeed'..side)
@@ -95,7 +97,9 @@ class PartySkillHud(unittest.TestCase):
                 return record
             end
             function enemy(id,boss,avatar,skills)
+                -- Placement records always carry vitals; the selected panel prints them on every refresh.
                 local record={team=avatar and 'ENEMY' or 'MONSTER',avatar=avatar==true,boss=boss,displayName='적 '..id,dead=false,
+                    hp=100,maxHp=100,mp=0,maxMp=3,
                     hpText=entity(),entity=entity(),visual={stand='0123456789abcdef0123456789abcdef'}}
                 p:Spawn({unitId=id,inspection={skills=skills or {},effects={}}},record)
                 return record

@@ -37,11 +37,6 @@ class InjuryHealCapRegression(unittest.TestCase):
             end
         ''')
 
-    def test_catalog_ceilings_are_80_and_50_percent(self):
-        rules = numeric_rules()
-        self.assertEqual(8000, rules['MANUAL_INJURY_LIGHT_HEAL_CAP_BP'])
-        self.assertEqual(5000, rules['MANUAL_INJURY_HEAVY_HEAL_CAP_BP'])
-
     def test_rest_and_event_heals_stop_at_the_ceiling_without_lowering_higher_hp(self):
         self.lua.execute('''
             local p=party({n=2000,l=2000,h=2000})

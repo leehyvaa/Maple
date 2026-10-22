@@ -124,7 +124,7 @@ const choiceLabelKo = {
   medical_supply: "의약품 구매",
   interpret: "해석",
   offer: "공물 바치기",
-  guard_ring: "대화를 시도한다",
+  guard_ring: "대화 시도하기",
   track: "추적",
   rest: "휴식",
   mine: "채굴",
@@ -133,7 +133,7 @@ const choiceLabelKo = {
   rescue: "구조",
   sprint: "전력 질주",
   maintain: "등반 장비 정비",
-  gather: "채집한다",
+  gather: "채집하기",
   pry: "보관함 개봉",
 };
 

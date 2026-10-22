@@ -186,6 +186,8 @@ class SharedBossDefeatFailureRegression(unittest.TestCase):
         self.h.lua.execute('''
             enc.limitTick=2400
             enc.runtime.units[2].hp=70;enc.runtime.units[2].alive=true
+            -- 650449da9 releases a finished stream nobody reads; keep a replay reader to observe its cues.
+            party.sharedBossReplayInstanceId='boss'
             local policy=run.combatDefeatPolicy
             run.combatDefeatPolicy={schemaVersion=999}
             shared:EndRound(run,enc,'TIME_LIMIT')

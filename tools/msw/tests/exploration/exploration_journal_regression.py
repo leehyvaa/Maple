@@ -525,9 +525,22 @@ class JournalResumeRegression(unittest.TestCase):
     def test_core_map_errors_are_not_swallowed_by_journal_boundary(self):
         h = resume_harness()
         h.lua.execute('''
-            _ManualExplorationMapPresenterLogic.RenderNodes=function() error('injected core map failure') end
+            _ManualExplorationMapPresenterLogic.RenderNodes=function()
+                observed.coreRaised=(observed.coreRaised or 0)+1
+                error('injected core map failure')
+            end
+            -- c57a148fc: the owned-result boundary now hands consumer exceptions to request recovery.
+            -- The journal boundary must still not swallow them as a journal failure and finish loading.
+            local deliveryFailed={}
+            local originalDeliveryFailed=_ManualRequestRecoveryLogic.DeliveryFailed
+            _ManualRequestRecoveryLogic.DeliveryFailed=function(self,c,owner,acknowledged)
+                table.insert(deliveryFailed,acknowledged)
+                return originalDeliveryFailed(self,c,owner,acknowledged)
+            end
             local ok,err=pcall(deliverResume)
-            assert(not ok and string.find(err,'injected core map failure',1,true))
+            _ManualRequestRecoveryLogic.DeliveryFailed=originalDeliveryFailed
+            assert(ok,tostring(err))
+            assert(observed.coreRaised==1 and #deliveryFailed==1 and deliveryFailed[1]==true)
             assert(observed.loading==0 and observed.pending==0 and #security_error_logs==0)
         ''')
 

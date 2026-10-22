@@ -24,12 +24,13 @@ do
     local q=component({quests={}})
     local a=component({achievements={a={state='COMPLETABLE'},b={state='COMPLETABLE'},c={state='COMPLETABLE'}}})
     local r=component({gold=0})
-    local manager={LoadComplete=true,LoadSucceeded=true}
+    -- Components own native transient tables (_T); request-unit tracking keeps its state there.
+    local manager={LoadComplete=true,LoadSucceeded=true,_T={}}
     local saves,fail=0,false
     manager.MarkDomainsDirty=function()end
     manager.SaveDomainsAtomicAndWait=function()saves=saves+1;return not fail end
     local components={PlayerQuestProgressComponent=q,PlayerAchievementProgressComponent=a,PlayerResourceComponent=r,
-        PlayerDBManagerComponent=manager,PlayerSaveCoordinatorComponent={WriteInProgress=false}}
+        PlayerDBManagerComponent=manager,PlayerSaveCoordinatorComponent={WriteInProgress=false,_T={}}}
     local owner={GetComponent=function(self,name)return components[string.sub(name,8)] end}
     local p=setmetatable({},{__index=_ObjectiveProgressLogic})
     p.ApplyCycleReset=function()end;p.RefreshMilestones=function()end;p.IsAvailable=function()return true end

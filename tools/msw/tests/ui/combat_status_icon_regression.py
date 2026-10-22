@@ -44,6 +44,12 @@ class StatusIcons(unittest.TestCase):
         lua.execute('''
             function _MonsterSkillCatalogLogic:Get(id) return skillRows[id] end
             function _UniqueSkillEvolutionCatalogLogic:Get(id) return stageRows[id] end
+            -- a68c9f651: presentation reads the exact owned stage through the production GetOwned guard.
+            function _UniqueSkillEvolutionCatalogLogic:EnsureLoaded() return true end
+            _UniqueSkillEvolutionCatalogLogic.MaximumStage=0
+            for _,row in pairs(stageRows) do
+                _UniqueSkillEvolutionCatalogLogic.MaximumStage=math.max(_UniqueSkillEvolutionCatalogLogic.MaximumStage,tonumber(row.stage))
+            end
             function _PartyStatusHudPresentationCatalogLogic:EnsureLoaded() return true end
             function _PartyStatusHudPresentationCatalogLogic:GetInteger() return 4 end
             _PresentationAssetCatalogLogic={

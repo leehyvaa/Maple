@@ -155,7 +155,9 @@ class UniqueSelectionInheritance(unittest.TestCase):
             _CharacterDomainLogic={GetUnlockedSkillSlotCount=function(self,p) return p+1 end}
             _SkillGrowthRuleCatalogLogic.GetMasteryMaxLevel=function() return 5 end
             _SkillGrowthRuleCatalogLogic.GetPowerScore=function() return 0 end
-            _SkillDefinitionCatalogLogic={GetSkill=function() return nil end}
+            _SkillGrowthRuleCatalogLogic.GetOwnedPowerScore=function() return 0 end
+            _SkillDefinitionCatalogLogic={GetSkill=function() return nil end,
+                GetOwnedSkill=function() return nil end}
             _SnapshotMatchCatalogLogic={GetRuleInteger=function() return 10000 end}
             _AppearanceCodeLogic={EnsureCode=function() return {} end}
             local ch=character(3)
@@ -208,6 +210,7 @@ class UniqueSelectionInheritance(unittest.TestCase):
             _SkillDefinitionCatalogLogic={CanonicalSkillId=function() return '' end,
                 GetUniqueSkill=function(self,id) return catalog:Get(id,1) end,
                 CanonicalUniqueSkillId=function(self,id) return id end,GetSkill=function() return nil end,
+                GetOwnedSkill=function() return nil end,
                 EnsureLoaded=function() return true end,CanonicalUniqueSkillIdAtLevel=canonicalAtLevel}
             _SkillGrowthRuleCatalogLogic.EnsureLoaded=function() return true end
             _SkillGrowthRuleCatalogLogic.GetMaximumSlotCount=function() return 5 end

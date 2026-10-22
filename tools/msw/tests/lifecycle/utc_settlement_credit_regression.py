@@ -117,6 +117,9 @@ class UtcSettlementCreditRegression(unittest.TestCase):
             _FacilityTrainingPolicyLogic.NormalizeCharacter=function(_, character) return character end
             _ClinicSlotPolicyLogic = {FirstFree=function() return 1 end}
             _PersistenceRuntimePolicyCatalogLogic.GetInteger = function() return 64 end
+            -- Resource writes consult the owner's live save-coordinator state (blocked domains);
+            -- an owner without a coordinator reports no blocked domain.
+            resource.Entity = {GetComponent=function() return nil end}
 
             function energyPayload(current, maximum, interval, nextAt)
                 return _HttpService:JSONEncode({schemaVersion=4,dataVersion=1,
@@ -241,7 +244,8 @@ class UtcSettlementCreditRegression(unittest.TestCase):
             pending:RestorePayload(_HttpService:JSONEncode({schemaVersion=1,dataVersion=1,jobs={schemaVersion=1},lifecycle=lifecycle}))
 
             manager={LoadComplete=true,LoadSucceeded=true,RequestReady=true,failSave=true,saveCalls=0,
-                MarkDomainsDirty=function()end}
+                MarkDomainsDirty=function()end,_T={}}
+            local saveCoordinator={WriteInProgress=false,_T={}}
             function manager:SaveDomainsAtomicAndWait(keys,reason)
                 self.saveCalls=self.saveCalls+1
                 return not self.failSave
@@ -250,7 +254,7 @@ class UtcSettlementCreditRegression(unittest.TestCase):
                 if name=='script.PlayerDBManagerComponent' then return manager end
                 if name=='script.PlayerResourceComponent' then return resource end
                 if name=='script.PendingJobComponent' then return pending end
-                if name=='script.PlayerSaveCoordinatorComponent' then return {WriteInProgress=false} end
+                if name=='script.PlayerSaveCoordinatorComponent' then return saveCoordinator end
             end}
             resource.Entity=owner;pending.Entity=owner
             _PersistenceDomainRegistryLogic.ResourcesKey='Resources'

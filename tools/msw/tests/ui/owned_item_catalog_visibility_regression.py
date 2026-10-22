@@ -117,6 +117,10 @@ class OwnedItemVisibility(unittest.TestCase):
         h.load_class("PlayerInventoryComponent", only={
             "GetData", "CreateWorkingCopy", "RestorePayload", "ReplaceData", "ValidatePayload"})
         h.lua.execute("""
+            -- 32926403c: payload validation resolves equipment references through the loaded current catalog.
+            -- This payload holds stackables only, so no equipment template is ever looked up.
+            _EquipmentCatalogLogic = {EnsureLoaded=function() return true end,
+                GetOwned=function(_, id) error('unexpected equipment lookup ' .. tostring(id)) end}
             local inventory = _PlayerInventoryComponent
             local original = {
                 schemaVersion=2, dataVersion=4, capacity=200,

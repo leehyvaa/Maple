@@ -743,7 +743,9 @@ class SharedBossRemainingContractRegression(unittest.TestCase):
             _GrowthItemCatalogLogic = { GetSnapshot = function() return {} end }
             _InventoryOperationCatalogLogic = {IsRetiredUnusedMaterial=function()return false end,
                 CanonicalEngravingScrollId=function(_,id)return id end}
-            _SkillDefinitionCatalogLogic = { GetSkill = function() return nil end }
+            -- a68c9f651: carried skill stones resolve through the owned-skill read (same nil fixture).
+            _SkillDefinitionCatalogLogic = { GetSkill = function() return nil end,
+                GetOwnedSkill = function() return nil end }
             _ResourceEconomyCatalogLogic = {GetSettlementGrade=function() return {normalEquipmentChanceBp=0} end,
                 GetSettlementNumber=function()return 10000 end}
             _DungeonExplorationRulesLogic = {GetRareRewardChanceBp=function() return 0 end}

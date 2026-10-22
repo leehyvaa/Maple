@@ -178,7 +178,7 @@ class EventStatProbabilityRegression(unittest.TestCase):
                 if entry.choiceId=='evt_fairy_ring__guard_ring' then fairy=entry end
             end
             assert(fairy.stat=='int' and fairy.aggregation=='HIGHEST' and fairy.difficulty=='NORMAL')
-            assert(fairy.displayName=='대화를 시도한다')
+            assert(fairy.displayName=='대화 시도하기')
             local p={snapshots={{stats={int=2,sense=999}}, {stats={int=10,sense=1}}, {stats={int=4,sense=999}}}}
             local check=_DungeonEventLogic:BuildChoiceCheckPreview(run,p,fairy)
             assert(check.effectiveStat==10 and check.successChanceBp==7000)

@@ -27,6 +27,11 @@ def main():
     with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/ShopProductData.csv').open(encoding='utf-8-sig', newline='') as rows:
         lua.globals().security_shop_rows = lua.table_from(list(csv.DictReader(rows)), recursive=True)
     lua.globals().security_resource_get_data = classes['PlayerResourceComponent'].GetData
+    # Snapshot availability (ae92273ef) enumerates the registry's storage keys; use the authored enabled domains
+    # so every core domain stays readable and the ordinary full projection is exercised.
+    with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv').open(encoding='utf-8-sig', newline='') as rows:
+        storage_keys = [row['domainKey'] for row in csv.DictReader(rows) if row['enabled'] == 'true']
+    lua.globals()._PersistenceDomainRegistryLogic.GetStorageKeys = lambda _: lua.table_from(storage_keys)
     lua.execute((ROOT / 'tools/msw/security_hardening_cases.lua').read_text(encoding='utf-8'))
     rpc_boundary_checks = 0
     payload_boundary_checks = 0

@@ -20,13 +20,20 @@ class TacticalActionAmbushRegression(unittest.TestCase):
                 resources[key] = value
         self.h.classes.pop('RivalEncounterPolicyLogic', None)
         self.h.load_class('RivalEncounterPolicyLogic',
-                          {'GetTuning', 'CanSenseAdjacentRival', 'GetKnownRivalNodeId', 'TraceIntelHasDirection'})
+                          {'GetTuning', 'CanSenseAdjacentRival', 'GetKnownRivalNodeId', 'TraceIntelHasDirection',
+                           # 497ed87bc: the encounter prompt also projects the real cooperation availability.
+                           'CanCooperateWithParty'})
         old_query = self.h.lua.globals()._ExplorationRunQueryLogic
         # Arrival intel also walks the run graph for sense-based port detection.
-        self.h.load_class('ExplorationRunQueryLogic', {'GetBestSense', 'GetRunNeighbors'})
+        real_query = self.h.load_class('ExplorationRunQueryLogic', {'GetBestSense', 'GetRunNeighbors'})
         for key, value in old_query.items():
             if key not in ('GetBestSense', 'GetRunNeighbors'):
                 self.h.lua.globals()._ExplorationRunQueryLogic[key] = value
+        # The footprint fixture now replaces the already-loaded class global with a port that stubs
+        # GetBestSense (cb478401a/67c47e99a); load_class then returns the cached class without
+        # reinstalling it, so install the authored sensing/graph methods on the active global explicitly.
+        for key in ('GetBestSense', 'GetRunNeighbors'):
+            self.h.lua.globals()._ExplorationRunQueryLogic[key] = real_query[key]
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/ExplorationNumericRuleData.csv').open(encoding='utf-8-sig', newline='') as handle:
             rows = {row['ruleId']: int(row['value']) for row in csv.DictReader(handle)
                     if row['ruleId'].startswith('TACTICAL_AMBUSH_')}
@@ -360,7 +367,8 @@ class TacticalActionAmbushRegression(unittest.TestCase):
             assert(encounter:ResolveEncounterChoice(run,p,'ATTACK')=='RIVAL_REPLAY')
             assert(run.started.ambush and run.started.attacker=='P01')
             -- Prior directional intel still counts: ambush is not guaranteed invisibility.
-            q.rivalIntelByPartyId.P01.trace={tier='EXACT_AGE_AND_DIRECTION',toNodeId='N1',
+            -- dac2f9ab1: a footprint is directional only with its observed node and both route endpoints.
+            q.rivalIntelByPartyId.P01.trace={tier='EXACT_AGE_AND_DIRECTION',nodeId='N2',fromNodeId='N2',toNodeId='N1',
                 traceCreatedTick=run.elapsedTicks or 0,expiresTick=(run.elapsedTicks or 0)+20}
             encounter:PrepareSquadEncounter(run,p,q,'NONE')
             assert(p.pendingEncounter.detectionState=='MUTUAL')

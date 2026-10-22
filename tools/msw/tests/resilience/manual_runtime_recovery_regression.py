@@ -28,7 +28,9 @@ class ManualRuntimeRecoveryTests(unittest.TestCase):
             full.ownerProfileCode=owner.PlayerComponent.ProfileCode;full.run.ownerProfileCode=owner.PlayerComponent.ProfileCode
             run:RestorePayload(_HttpService:JSONEncode({schemaVersion=1,dataVersion=1,version=3,state='NONE',run={runId='',state='NONE'}}))
             chars={_T={},PayloadJson='{"schemaVersion":2,"runLockId":""}',RestorePayload=function(self,raw)self.PayloadJson=raw end,
-                ReconcileRunLocks=function()return {ok=true,changed=false}end}
+                ReconcileRunLocks=function()return {ok=true,changed=false}end,
+                -- Saved market continuation discovery (3009d3ee0) reads clean hydrated aggregates.
+                GetData=function(self)return _HttpService:JSONDecode(self.PayloadJson)end}
             resources.PayloadJson='{"energy":100,"gold":1000,"wallet":{}}'
             resources._T={};inventory._T={}
             inventory.GetData=function()return {items={},equippedByCharacter={}}end
@@ -38,7 +40,8 @@ class ManualRuntimeRecoveryTests(unittest.TestCase):
                 if name=='script.PlayerRunStateComponent'then return run end
                 if name=='script.CharacterDataComponent'then return chars end
                 if name=='script.PlayerCoreDataComponent'then return core end
-                if name=='script.SquadDataComponent' or name=='script.PendingJobComponent'then return {}end
+                if name=='script.SquadDataComponent' then return {}end
+                if name=='script.PendingJobComponent'then return {GetData=function()return {}end}end
                 if name=='script.GameRequestBridgeComponent'then return bridge end
                 return resolve(self,name)
             end

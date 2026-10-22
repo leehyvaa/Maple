@@ -20,7 +20,8 @@ class SettlementMissingRewardRegression(unittest.TestCase):
         source = ROOT / 'RootDesk/MyDesk/Settlement/SettlementLogic.mlua'
         for name, params, body in method_bodies(source.read_text(encoding='utf-8-sig')):
             if name in {'BuildRewardCargo', 'BuildProgressionDropItems', 'BuildRecoveredWallet', 'EnsureSettlement', 'ResumeAll',
-                        'BuildLostLootRows', 'IsCarriedItemRun', 'AttachLostLootRows'}:
+                        'BuildLostLootRows', 'IsCarriedItemRun', 'AttachLostLootRows',
+                        'UsesTopSlotFailureCargo'}:  # 497ed87bc top-slot failure bag gate
                 names = [p.strip().split()[-1] for p in params.split(',') if p.strip()]
                 obj[name] = self.lua.eval('function(self' + (', ' + ', '.join(names) if names else '') + ')\n'
                     + lower_continue(lower_compound_assignments(body)) + '\nend')

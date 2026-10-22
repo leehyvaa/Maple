@@ -223,6 +223,8 @@ class EventSkillStoneGradeRegression(unittest.TestCase):
             _SettlementRewardPolicyLogic.NormalizeProgressionGrade = function(self, grade) return grade end
             _GrowthItemCatalogLogic = {GetSnapshot=function() return {} end}
             _SkillDefinitionCatalogLogic.GetSkill = function(self, id) return {name=id, grade=fixtureGrades[id]} end
+            -- Durable cargo labels resolve through the owned-skill read (current definitions only).
+            _SkillDefinitionCatalogLogic.GetOwnedSkill = _SkillDefinitionCatalogLogic.GetSkill
             gradeRoll = 0
             -- Current UP normal monsters are EPIC; a chest upgrade and event base stone stay distinct.
             local run = {seed=1, dungeonId='DUN_UP_FOREST', dungeonGrade='UP',

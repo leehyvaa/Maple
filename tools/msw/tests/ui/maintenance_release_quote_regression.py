@@ -50,7 +50,9 @@ class MaintenanceReleaseQuoteRegression(unittest.TestCase):
         h.load_class("TransferMarketApplicationLogic", {"ValidateReleasePreparationData"})
         h.load_class("PlayerInventorySupportLogic", {"OptimizedItemsFor", "HasPendingEngravingChoice", "PriceOptimizedSale"})
         h.lua.execute("""
-            _EquipmentCatalogLogic = {Get=function(_, id) return {localeKey='equip.' .. id} end}
+            -- a68c9f651: ownership reads use GetOwned, which delegates to Get in production.
+            _EquipmentCatalogLogic = {Get=function(_, id) return {localeKey='equip.' .. id} end,
+                GetOwned=function(self, id) return self:Get(id) end}
             _InventoryOperationCatalogLogic = {GetDismantleReward=function(_, level)
                 return {equipmentLevel=level, rewards={gold=10 * level}} end}
             local squads = {squads={{squadId='squad-01', memberIds={'hero', 'b', 'c'}}},
@@ -81,7 +83,7 @@ class MaintenanceReleaseQuoteRegression(unittest.TestCase):
         h.load_class("PlayerInventorySupportLogic", {"OptimizedItemsFor", "HasPendingEngravingChoice", "PriceOptimizedSale"})
         h.load_class("SquadDataComponent", crud | {"RemoveCharacterFromAllSquads"})
         h.lua.execute("""
-            _EquipmentCatalogLogic = {Get=function() return nil end}
+            _EquipmentCatalogLogic = {Get=function() return nil end, GetOwned=function(self, id) return self:Get(id) end}
             _InventoryOperationCatalogLogic = {GetDismantleReward=function(_, level)
                 return {equipmentLevel=level, rewards={gold=10 * level}} end}
             _SpecialFormationRulesLogic = {RemoveCharacter=function() return {ok=true, changed=false, clearedCount=0} end}

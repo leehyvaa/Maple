@@ -1537,12 +1537,19 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         _PersistenceUnitOfWorkLogic = {
             Begin = function(self, owner, participants) return {ok = true, participants = participants} end,
             Rollback = function() end,
-            Commit = function(self, uow, opt) return {ok = false, code = 'DB_ERROR'} end
+            Commit = function(self, uow, opt)
+                stage3_real_commit_reason = opt.reason
+                return {ok = false, code = 'DB_ERROR'}
+            end
         }
         _ExplorationSettlementServiceLogic = {ClaimManual = function() return {ok = true} end}
         ''')
-        bootstrap.RecoverEphemeralExplorationOnLogin(bootstrap, self.lua.globals().stage3_real_owner)
-        self.assertEqual(self.lua.globals().stage3_real_fail_code, "EPHEMERAL_LOGIN_CLEANUP_SAVE_FAILED")
+        result = bootstrap.RecoverEphemeralExplorationOnLogin(bootstrap, self.lua.globals().stage3_real_owner)
+        # 01953d0ef: a failed cleanup save is deferred to the account recovery tick; this owner has no
+        # save coordinator, so the deferral cannot be recorded and the load must fail closed.
+        self.assertEqual(self.lua.globals().stage3_real_commit_reason, "EPHEMERAL_LOGIN_ABANDON")
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.lua.globals().stage3_real_fail_code, "EPHEMERAL_LOGIN_PROTECTION_FAILED")
         self.assertFalse(self.lua.globals().stage3_real_manager.LoadSucceeded)
 
     def test_periodic_and_checkpoint_autosave_never_leaks_ephemeral_runtime(self):

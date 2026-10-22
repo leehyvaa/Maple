@@ -61,6 +61,9 @@ class MarketContinuationContracts(unittest.TestCase):
             owner.components['script.GameRequestBridgeComponent']={_T={}}
             for _,comp in pairs(owner.components)do comp.Entity=owner;comp._T=comp._T or {} end
             flags.RESILIENCE_FAULT_INJECTION_ENABLED=false
+            -- Recovery reads skip the Maker-only RAM fault fixture outside Maker play (be2e932d6).
+            Environment.IsMakerPlay=function()return false end
+            Environment.IsPublishedPlay=function()return true end
             accountWrites=0;accountReads=0;unexpectedNative=0;submissions={}
             nativeMode='ACK';commitNative=true;failReason='';confirmCode=0;kicks=0
             userArchive['owner-profile']={}

@@ -119,6 +119,8 @@ class SharedBossClockIntegrationRegression(unittest.TestCase):
 
     def test_auto_join_inside_native_frame_does_not_add_or_drain_time(self):
         self.harness.load_class('AutoExplorationCombatLogic', {'ResolveSharedAutoBoss'})
+        # 5ee0524f0: StartAutoReplay asks the real party-identity policy whether to capture the replay.
+        self.harness.load_class('AutoExplorationPartyIdentityLogic')
         self.lua.execute('''
             local run=makeRun();run.autoMode=true
             _ExplorationRunQueryLogic.GetBossNodeId=function() return '' end
@@ -137,6 +139,8 @@ class SharedBossClockIntegrationRegression(unittest.TestCase):
 
     def test_join_and_nested_advance_share_only_the_outer_clock(self):
         self.harness.load_class('AutoExplorationCombatLogic', {'ResolveSharedAutoBoss'})
+        # 5ee0524f0: StartAutoReplay asks the real party-identity policy whether to capture the replay.
+        self.harness.load_class('AutoExplorationPartyIdentityLogic')
         self.lua.execute('''
             local run=makeRun();run.autoMode=true
             _ExplorationRunQueryLogic.GetBossNodeId=function() return '' end
@@ -457,7 +461,8 @@ class SharedBossFrameClockRegression(unittest.TestCase):
         self.h.lua.execute('''
             r=_PlayerRunStateComponent;save=_PlayerSaveCoordinatorComponent
             save.OperationInProgress=false;save.WriteInProgress=false;save.Closing=false
-            manager={RequestReady=true,BlockUnsafeSaves=function(_,code) blockedCode=code end}
+            -- RunAccountOperation records request context on the manager's engine _T table.
+            manager={_T={},RequestReady=true,BlockUnsafeSaves=function(_,code) blockedCode=code end}
             local owner={PlayerComponent={UserId='owner'}}
             owner.GetComponent=function(_,name)
                 if name=='script.PlayerSaveCoordinatorComponent' then return save end

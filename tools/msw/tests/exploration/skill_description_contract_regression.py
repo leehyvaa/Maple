@@ -10,17 +10,20 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from monster_skill_v2_effect_regression import V2Effects, ROOT
+# Module import (not the TestCase class) so unittest does not re-run all V2Effects tests in this file;
+# they already run in monster_skill_v2_effect_regression itself.
+import monster_skill_v2_effect_regression as v2_support
+ROOT = v2_support.ROOT
 
 
 class SkillDescriptionContract(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        V2Effects.setUpClass()
-        cls.rules = V2Effects.rules
+        v2_support.V2Effects.setUpClass()
+        cls.rules = v2_support.V2Effects.rules
 
     def setUp(self):
-        V2Effects.setUp(self)
+        v2_support.V2Effects.setUp(self)
         self.h.load_class('SharedBossCombatPolicyLogic')
 
     def runlua(self, code):
@@ -192,6 +195,8 @@ class SkillDescriptionContract(unittest.TestCase):
         self.h.load_class('SkillMasteryScalingLogic')
         self.runlua('''
             _SkillGrowthRuleCatalogLogic.GetMasteryLevel=function(self,level) return {powerBp=10400,sensitiveBp=10100} end
+            -- a68c9f651: mastery scaling reads the exact owned curve row via GetOwnedMasteryLevel.
+            _SkillGrowthRuleCatalogLogic.GetOwnedMasteryLevel=_SkillGrowthRuleCatalogLogic.GetMasteryLevel
             local count=0
             for _,id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
                 local rule=_MonsterSkillCatalogLogic:Get(id)
