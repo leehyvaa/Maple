@@ -177,6 +177,13 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			return { handled = false }
 		end
 		local kind = slot.kind or ""
+		if kind == "SOUL_STONE" then
+			-- A warehouse soul stone opens the engraving screen on that stone; nothing is spent here.
+			local payloadJson = _HttpService:JSONEncode({ selectedItemId = slot.itemId or "",
+				selectedCharacterId = selectedCharacterId or "", parentScreen = "MANAGEMENT" })
+			_UIScreenStateLogic:Navigate("OPEN_MAGIC_ENGRAVING", payloadJson)
+			return { handled = true }
+		end
 		-- Fragment conversion belongs to the account wallet and has no character target.
 		if kind ~= "DIMENSION_FRAGMENT" and character == nil then return { handled = false } end
 		if kind == "DIMENSION_FRAGMENT" then
@@ -310,6 +317,36 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "EQUIPMENT_CHANGED", selectedCharacterId, "ui-unequip-")
 		self:TrackMaintenanceRequest("UnequipItem", actionId)
 		_GameRequestBridgeCharacterLogic:RequestUnequipItem(bridge, selectedCharacterId, selectedSlot,
+			snapshot.inventory.dataVersion, actionId)
+		return { handled = true }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table EquipSoulStone(any bridge, table snapshot, string characterId, string soulStoneId, TextGUIRendererComponent statusTextIn)
+		-- Sets one soul stone on a member; the server swaps it away from another wearer in the same request.
+		local statusText = statusTextIn
+		if bridge == nil or snapshot == nil or characterId == "" or soulStoneId == "" then
+			return { handled = false }
+		end
+		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.soulstone.equip_pending")
+		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "EQUIPMENT_CHANGED", characterId, "ui-soul-equip-")
+		self:TrackMaintenanceRequest("EquipSoulStone", actionId)
+		_GameRequestBridgeCharacterLogic:RequestEquipSoulStone(bridge, characterId, soulStoneId,
+			snapshot.inventory.dataVersion, actionId)
+		return { handled = true }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table UnequipSoulStone(any bridge, table snapshot, string characterId, string color, TextGUIRendererComponent statusTextIn)
+		-- Takes one color's soul stone off a member back into the warehouse.
+		local statusText = statusTextIn
+		if bridge == nil or snapshot == nil or characterId == "" or color == "" then
+			return { handled = false }
+		end
+		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.soulstone.unequip_pending")
+		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "EQUIPMENT_CHANGED", characterId, "ui-soul-unequip-")
+		self:TrackMaintenanceRequest("UnequipSoulStone", actionId)
+		_GameRequestBridgeCharacterLogic:RequestUnequipSoulStone(bridge, characterId, color,
 			snapshot.inventory.dataVersion, actionId)
 		return { handled = true }
 	end

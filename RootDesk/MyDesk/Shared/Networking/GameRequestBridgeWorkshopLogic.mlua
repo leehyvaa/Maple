@@ -35,4 +35,19 @@ script GameRequestBridgeWorkshopLogic extends Logic
 			end)
 		end)
 	end
+
+	@ExecSpace("Server")
+	method void RequestCraftSoulStone(GameRequestBridgeComponent s, string color, integer quantity, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ color, quantity, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(quantity) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestCraftSoulStone", function()
+			-- Routes one blank soul stone craft through the shared mutation authorization template.
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "CraftSoulStone", callerUserId, clientActionId, function()
+				return _WorkshopApplicationLogic:CraftSoulStone(s.Entity, color, quantity, clientActionId)
+			end)
+		end)
+	end
 end

@@ -245,7 +245,7 @@ Recovered resources use the shared validation and normalization boundary during 
 | 개요/대원 조회 | 화면 진입 또는 단계 전환 | 같은 scope·domain stamp·요청 시작 후 5초 미만 | 캐시 응답을 현재 요청 ID로 전달 | 해당 화면의 데이터 준비 완료 |
 | 같은 범위 조회 중 | 새 방문 요청 | 같은 캐시 세대·5초 미만 | 진행 중 조회에 합류; 각 ID로 결과 전달 | 응답 대기 |
 | 캐시 보유 | 도메인 변경·명시적 무효화·월드 종료 | 항상 | 캐시 폐기; 이전 세대 응답의 재저장 차단 | 다음 요청에서 재조회 |
-| 외형 적용 완료 | 재진입·동일 대원 선택 | 실제 CostumeManager 외형 일치 | 외형 재적용·추가 settle 대기 생략 | 표시 준비 완료 |
+| 외형 적용 완료 | 재진입·동일 대원 선택 | 실제 CostumeManagerComponent 외형 일치 | 외형 재적용·추가 settle 대기 생략 | 표시 준비 완료 |
 | HOME 준비 예약 | 화면 이탈 | 준비 타이머 대기 중 | 타이머 취소; 다른 화면을 열지 않음 | 취소 |
 | 정비 닫힘 | OPEN_MANAGEMENT | 등록된 화면 | 기본 패널 활성화·Load ID 기록 | 기본 패널 표시 / 조회 예약 |
 | 정비 조회 예약 | 다음 프레임 | 화면 활성 | 캐시 또는 서버 조회 시작 | 데이터 대기 |
@@ -952,7 +952,7 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 
 ### 탐험가방 명령
 
-`ACTIVE_WAITING_INPUT`에서 `BAG_SWAP`·`BAG_DISCARD`·`BAG_SORT`(등급순 1회 정렬)를 처리하고 같은 상태를 유지합니다. 가방 변경은 ActiveRun 버전만 올리며 턴·틱·행동 게이지·보급품은 유지합니다. 전투 재생·자동 관전·진행 중 활동에서는 거절합니다. 비상 탈출(2026-10-17 폐지)은 `FINISHED_ESCAPE / EMERGENCY_ESCAPE`로 종료하며 경험치 100%, 가방 위쪽 10종류 전량을 정산했습니다. 현재 서버는 `EMERGENCY_ESCAPE` 명령을 `PORT_ALREADY_USED`로 거절해 이 전이를 만들지 않으며, 이미 끝난 기록의 종료 사유 해석만 유지합니다. 사용된 탈출 포트(`environment.portsUsed[nodeId]=true`)에서는 `OPEN_REST_PORTS`도 `PORT_ALREADY_USED`로 거절되어 `ACTIVE_WAITING_INPUT`에 머뭅니다.
+`ACTIVE_WAITING_INPUT`에서 `BAG_SWAP`·`BAG_DISCARD`·`BAG_SORT`(등급순 1회 정렬)를 처리하고 같은 상태를 유지합니다. 노드 전리품 규칙 런(`nodeLootRuleVersion=1`, 2026-10-22)에서는 `LOOT_TAKE`(현재 노드 전리품 → 가방)·`EQUIP_ITEM`·`UNEQUIP_ITEM`(대원 장비 교체)도 같은 조건으로 처리하고, `BAG_DISCARD`는 종류를 현재 노드 전리품으로 옮깁니다. 몬스터 패퇴(`FORCED_ROUTED`)는 가방 첫 칸을 뺀 나머지와 착용 장비를 패퇴 노드 전리품으로 옮긴 뒤 기존 종료 전이를 그대로 탑니다. 가방 변경은 ActiveRun 버전만 올리며 턴·틱·행동 게이지·보급품은 유지합니다. 전투 재생·자동 관전·진행 중 활동에서는 거절합니다. 비상 탈출(2026-10-17 폐지)은 `FINISHED_ESCAPE / EMERGENCY_ESCAPE`로 종료하며 경험치 100%, 가방 위쪽 10종류 전량을 정산했습니다. 현재 서버는 `EMERGENCY_ESCAPE` 명령을 `PORT_ALREADY_USED`로 거절해 이 전이를 만들지 않으며, 이미 끝난 기록의 종료 사유 해석만 유지합니다. 사용된 탈출 포트(`environment.portsUsed[nodeId]=true`)에서는 `OPEN_REST_PORTS`도 `PORT_ALREADY_USED`로 거절되어 `ACTIVE_WAITING_INPUT`에 머뭅니다.
 
 히든 5종·차원 4종은 각각 신규 5개 스킬을 사용한다(신규 45종). 구형 히든 스킬·책 25종은 별칭으로 해석한다. 보스 원안과 리소스 출처는 `Docs/plan/Boss_Skill_Expansion_20260929.md`를 참조하며, 병합본의 경제·전승·보유 호환은 이 문서의 현행 계약을 따른다.
 

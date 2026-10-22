@@ -21,7 +21,7 @@ class EngravingRefineRegression(unittest.TestCase):
         self.h.load_class("SkillEquipmentApplicationLogic", {"ApplyEngravingRefine", "Result"})
         self.h.load_class("SkillProjectionDomainLogic", {"AttachMasteryRefundResult"})
         self.h.load_class("PlayerInventoryComponent", {
-            "ApplyEngravingRefine", "FindItem", "GetData", "Hydrate",
+            "ApplyEngravingRefine", "FindItem", "FindEngravable", "GetData", "Hydrate",
             "CreateWorkingCopy", "RestorePayload", "ReplaceData"})
         self.h.load_class("PlayerInventorySupportLogic", {
             "BuildApplyEngravingRefine", "EnsureItemEngravingSockets", "HasPendingEngravingChoice"})

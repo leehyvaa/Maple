@@ -23,6 +23,8 @@ class SharedBossReturnRegression(unittest.TestCase):
         cls.h.load_class("ManualExplorationSimulationDomainLogic", {"AdvanceUntilStop"})
         cls.h.load_class("ManualExplorationCommandDomainLogic", {"SupportApplyCommandCore"})
         cls.h.load_class("AutoExplorationPartyIdentityLogic")
+        # Runs without nodeLootRuleVersion keep the uncapped bag; the real gate proves that.
+        cls.h.load_class("NodeLootDomainLogic")
         cls.h.load_class("DimensionalInvasionDomainLogic", {"HasPendingPlayerBattle"})
         cls.h.load_class("PlayerRunStateComponent", {"PublishSharedBossReplay"})
         cls.h.load_class("ExplorationBattleReplayPersistenceLogic", {"Load"})

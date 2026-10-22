@@ -21,6 +21,9 @@ script ManualExplorationMapPresenterLogic extends Logic
 
 	property boolean PoolReadyLogged = false
 	property table AltarFlashTicks = {}
+	-- Pouch marks (2026-10-22): the loot window's opener port and each pooled mark's current node id.
+	property table LootMarkPort = nil
+	property table LootMarkNodeIds = {}
 	property Entity TerrainLayer = nil
 	property table TerrainTiles = {}
 	property string TerrainRuid = ""
@@ -125,6 +128,26 @@ script ManualExplorationMapPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RegisterLootMarkPort(table port)
+		-- The loot window installs its opener ({ open = function(nodeId) }); this presenter never names the window.
+		self.LootMarkPort = port
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WireLootMark(Entity lootMark, string nodeId)
+		-- One click subscription per pooled node clone; the clone's node id is re-read at click time.
+		if self.LootMarkNodeIds == nil then self.LootMarkNodeIds = {} end
+		local known = self.LootMarkNodeIds[lootMark] ~= nil
+		self.LootMarkNodeIds[lootMark] = nodeId
+		if known then return end
+		lootMark:ConnectEvent(ButtonClickEvent, function()
+			local port = self.LootMarkPort
+			local id = self.LootMarkNodeIds ~= nil and self.LootMarkNodeIds[lootMark] or nil
+			if port ~= nil and id ~= nil then port.open(id) end
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RegisterPoolTemplates(Entity nodeTemplateIn, Entity edgeTemplateIn, Entity rivalTemplateIn)
 		local nodeTemplate = nodeTemplateIn
 		local edgeTemplate = edgeTemplateIn
@@ -171,6 +194,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 			end
 		end
 		self.AltarFlashTicks = {}
+		self.LootMarkNodeIds = {}
 		self.NodeByKey = {}
 		self.EdgeByKey = {}
 		self.RivalByPartyId = {}
@@ -826,7 +850,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 			canMove = dto.canMove, isCurrent = dto.isCurrent, wasVisited = dto.wasVisited, fogTier = dto.fogTier,
 			x = dto.position ~= nil and dto.position.x or 0, y = dto.position ~= nil and dto.position.y or 0,
 			discoveredType = dto.discoveredType, typeLabel = dto.typeLabel, eroded = dto.eroded,
-			arrivalReady = dto.arrivalReady == true, restMark = dto.restMark == true,
+			arrivalReady = dto.arrivalReady == true, restMark = dto.restMark == true, lootMark = dto.lootMark == true,
 			altarFlashTick = dto.altarFlashTick, bossVisible = dto.bossVisible, bossTier = dto.bossTier,
 			bossDefeated = dto.bossDefeated, bossEngaged = dto.bossEngaged,
 			bossMonsterId = dto.bossMonsterId, bossHpPercent = dto.bossHpPercent, bossHpText = dto.bossHpText }
@@ -906,6 +930,12 @@ script ManualExplorationMapPresenterLogic extends Logic
 				local restMark = node:GetChildByName("RestMark")
 				if isvalid(restMark) then
 					restMark.Enable = dto.restMark == true
+				end
+				-- Pouch: items lie on this node (patch_node_loot_ui.cjs authors LootMark); a tap opens its loot window.
+				local lootMark = node:GetChildByName("LootMark")
+				if isvalid(lootMark) then
+					lootMark.Enable = dto.lootMark == true
+					self:WireLootMark(lootMark, dto.nodeId)
 				end
 				_DungeonUISkinLogic:ApplyNodeStates(node, dto.bossVisible == true and dto.bossTier ~= "DIMENSIONAL" and dto.bossDefeated ~= true)
 				-- Tint every state sprite so selection and movement readiness preserve erosion.

@@ -86,6 +86,19 @@ script PlayerRunStateSupportLogic extends Logic
 			-- Map gear is a free action like the bag commands: no dungeon time, supply or NPC turn.
 			return self:SupportBuildManualCommandResult(data, runStateHandle, gearResult, nil, command, clientActionId)
 		end
+		if command == "LOOT_TAKE" or (command == "BAG_DISCARD" and _NodeLootDomainLogic:IsEnabled(data.run.manual)) then
+			-- Node loot is a free action like the bag commands: no dungeon time, supply or NPC turn.
+			local lootResult = _NodeLootDomainLogic:ApplyLootCommand(data.run.manual, command, argument)
+			if not lootResult.ok then return runStateHandle:Failure(lootResult.code, data.version) end
+			return self:SupportBuildManualCommandResult(data, runStateHandle, lootResult, nil, command, clientActionId)
+		end
+		if command == "EQUIP_ITEM" or command == "UNEQUIP_ITEM" then
+			-- Dungeon equipment swap: a free action; the member's snapshot is rebuilt from the account data.
+			local equipResult = _DungeonEquipmentDomainLogic:ApplyCommand(data.run.manual, command, argument,
+				self:SupportBuildEquipmentRebuildPort(ownerEntity))
+			if not equipResult.ok then return runStateHandle:Failure(equipResult.code, data.version) end
+			return self:SupportBuildManualCommandResult(data, runStateHandle, equipResult, nil, command, clientActionId)
+		end
 		if command == "BAG_SWAP" or command == "BAG_DISCARD" or command == "BAG_SORT" then
 			local bagResult = _ManualProgressionCargoSupportLogic:ApplyBagCommand(data.run.manual, command, argument)
 			if not bagResult.ok then return runStateHandle:Failure(bagResult.code, data.version) end
@@ -195,6 +208,20 @@ script PlayerRunStateSupportLogic extends Logic
 		applied = replayResult.applied
 		self:SupportFinalizeManualCommandSettlement(data, applied, bpFull)
 		return self:SupportBuildManualCommandResult(data, runStateHandle, applied, replay, command, clientActionId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportBuildEquipmentRebuildPort(Entity ownerEntity)
+		-- Rebuilds a member snapshot from the live account rows with the dungeon pieces worn; nothing is saved.
+		return { rebuild = function(characterId, pieces)
+			if not isvalid(ownerEntity) then return nil end
+			local characters = ownerEntity:GetComponent("script.CharacterDataComponent")
+			local inventory = ownerEntity:GetComponent("script.PlayerInventoryComponent")
+			if characters == nil or inventory == nil then return nil end
+			local handle = inventory:CreateEquipmentOverrideHandle(characterId, pieces)
+			if handle == nil then return nil end
+			return characters:BuildCombatantSnapshot(characterId, handle)
+		end }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -378,6 +405,10 @@ script PlayerRunStateSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void SupportFinalizeManualCommandSettlement(table data, table applied, integer bpFull)
+		-- Every gain of this command has landed: kinds past the bag size fall onto each party's node before
+		-- a settlement could read the bag (node loot runs only).
+		local capped = _NodeLootDomainLogic:EnforceAllBags(data.run.manual)
+		if not capped.ok then log_error("DE-LOOT BAG_CAP_FAILED code=" .. tostring(capped.code)) end
 		if applied.stopReason ~= "SETTLEMENT" then
 			return
 		end
@@ -409,6 +440,11 @@ script PlayerRunStateSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportBuildManualCommandResult(table data, table runStateHandle, table applied, table replay, string command, string clientActionId)
+		-- Every manual response (command, replay ACK, terminal recovery) leaves bags within their size.
+		if data.run.manual ~= nil then
+			local capped = _NodeLootDomainLogic:EnforceAllBags(data.run.manual)
+			if not capped.ok then log_error("DE-LOOT BAG_CAP_FAILED code=" .. tostring(capped.code)) end
+		end
 		local nextVersion = data.version + 1
 		data.version = nextVersion
 		data.lastActionId = clientActionId
@@ -621,6 +657,19 @@ script PlayerRunStateSupportLogic extends Logic
 		end
 		local manualRun = _ManualExplorationLogic:CreateRunWithRivals(
 			manualSeed, snapshots, matched.parties, rivalMatch.partyCount)
+		-- Worn equipment at entry, so the dungeon can swap and drop it (node loot runs only).
+		---@type PlayerInventoryComponent
+		local entryInventory = inventory
+		local entryViews = {}
+		if entryInventory ~= nil then
+			for _, characterId in ipairs(activeMemberIds) do
+				entryViews[characterId] = entryInventory:BuildDungeonEquipmentView(characterId)
+			end
+		else
+			-- No entry record means settlement removes nothing from the account; only in-run swaps are lost.
+			log_warning("DE-DUNGEON-EQUIP ENTRY_VIEW_SKIPPED reason=INVENTORY_NOT_READY run=" .. tostring(runId))
+		end
+		_DungeonEquipmentDomainLogic:InitPartyEquipment(manualRun, (manualRun.parties or {})[manualRun.playerPartyId], entryViews)
 		manualRun.leagueMatch = matched.matchingRule == "LEAGUE_LOADOUT_V3"
 		-- Pinned at start so a settlement only applies the league score-only payout to runs begun under it.
 		local leagueRewardRule = _SquadRuleCatalogLogic:ResolveLeagueRewardRule(activeSquad.squadId, rewardMode)

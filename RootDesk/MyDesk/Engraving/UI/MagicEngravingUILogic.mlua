@@ -313,15 +313,6 @@ script MagicEngravingUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OpenInheritance()
-		-- Hands the current selection to the inheritance dialog; the dialog never reads this screen.
-		if self.Snapshot == nil or not _UIScreenRequestSessionLogic:CanRequest(self.RequestSession) then return end
-		local equipment = self:GetEquipmentList()
-		self:CloseActionView()
-		_EngravingInheritanceUILogic:Open(self.SelectedItemId, equipment)
-	end
-
-	@ExecSpace("ClientOnly")
 	method void Open(table payload)
 		-- Starts a new request lifetime before wiring controls or fetching its snapshot.
 		self:ResetSession()
@@ -358,8 +349,8 @@ script MagicEngravingUILogic extends Logic
 		end
 
 		self:ConnectEvents()
-		_EngravingInheritanceUILogic:Install(function() return self.Snapshot end, self.RequestSession,
-			function() self:OpenInheritance() end, function(itemId) self.SelectedItemId = itemId end)
+		-- Engravings live on soul stones that never drop (2026-10-22), so equipment-to-equipment inheritance is retired.
+		_EngravingInheritanceUILogic:Retire()
 		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = true end
 		self:FetchSnapshotAndRefresh()
 	end
@@ -425,32 +416,30 @@ script MagicEngravingUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table GetEquipmentList()
+		-- Engraving targets are soul stones (2026-10-22): worn first, then red/blue/green, then engraved sockets.
 		local list = {}
-		if self.Snapshot == nil or self.Snapshot.inventory == nil or self.Snapshot.inventory.items == nil then
+		if self.Snapshot == nil or self.Snapshot.inventory == nil then
 			return list
 		end
-		for itemId, item in pairs(self.Snapshot.inventory.items) do
-			if itemId ~= "schemaVersion" and type(item) == "table" and item.kind == "EQUIPMENT" then
-				local displayName = _ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item)
-				local iconRuid = _ExpeditionMaintenanceRosterPolicyLogic:EquipmentIconRuid(item)
-				table.insert(list, {
-					id = itemId,
-					item = item,
-					name = displayName,
-					iconRuid = iconRuid,
-					slot = item.slot or "WEAPON",
-					slotName = _MagicEngravingPresenterLogic:FormatItemSlotName(item.slot),
-					level = item.level or item.equipmentLevel or item.minLevel or 1,
-					equipped = (item.boundCharacterId or "") ~= ""
-				})
-			end
+		for _, stone in ipairs(_SoulStonePresentationLogic:List(self.Snapshot.inventory, "")) do
+			table.insert(list, {
+				id = stone.soulStoneId,
+				item = stone,
+				name = _SoulStonePresentationLogic:DisplayName(stone),
+				iconRuid = _SoulStonePresentationLogic:IconRuid(stone),
+				slot = stone.slot or "WEAPON",
+				slotName = _SoulStonePresentationLogic:DisplayName(stone),
+				equipped = (stone.boundCharacterId or "") ~= ""
+			})
 		end
-		table.sort(list, function(a, b)
-			if a.equipped ~= b.equipped then return a.equipped end
-			if a.level ~= b.level then return a.level > b.level end
-			return a.id < b.id
-		end)
 		return list
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FindSelectedStone()
+		-- The selected engraving target, read from the projected soul stones.
+		if self.Snapshot == nil then return nil end
+		return _SoulStonePresentationLogic:Find(self.Snapshot.inventory, self.SelectedItemId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -599,28 +588,27 @@ script MagicEngravingUILogic extends Logic
 			self.EquipmentEmptyText.Entity.Enable = (#equipList == 0)
 		end
 
-		local selectedItem = self.Snapshot.inventory ~= nil and self.Snapshot.inventory.items ~= nil and self.Snapshot.inventory.items[self.SelectedItemId] or nil
+		local selectedItem = self:FindSelectedStone()
 		local selectedSocketOccupied = false
 
 		if selectedItem ~= nil then
 			if isvalid(self.EquipmentIcon) then
-				local iconRuid = _ExpeditionMaintenanceRosterPolicyLogic:EquipmentIconRuid(selectedItem)
+				local iconRuid = _SoulStonePresentationLogic:IconRuid(selectedItem)
 				if iconRuid ~= "" then
 					self.EquipmentIcon.ImageRUID = DataRef(iconRuid)
 					self.EquipmentIcon.Color = Color(1, 1, 1, 1)
 				end
 			end
 			if isvalid(self.EquipmentName) then
-				self.EquipmentName.Text = _ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(selectedItem)
+				self.EquipmentName.Text = _SoulStonePresentationLogic:DisplayName(selectedItem)
 			end
 			if isvalid(self.EquipmentSlot) then
 				local boundText = (selectedItem.boundCharacterId or "") ~= "" and _PresentationCopyCatalogLogic:Text("ui.engraving.msg_equipped_suffix") or ""
-				local optimization = _EquipmentOptimizationPresenterLogic:Describe(self.Snapshot, selectedItem)
-				self.EquipmentSlot.Text = optimization ~= "" and (string.match(optimization, "^[^\n]+") or optimization)
-					or (_PresentationCopyCatalogLogic:Text("ui.engraving.msg_stat_slot_prefix") .. _MagicEngravingPresenterLogic:FormatItemSlotName(selectedItem.slot) .. boundText)
+				self.EquipmentSlot.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.msg_stat_slot_prefix")
+					.. _MagicEngravingPresenterLogic:FormatItemSlotName(selectedItem.slot) .. boundText
 			end
 			if isvalid(self.EquipmentStats) then
-				self.EquipmentStats.Text = _MagicEngravingPresenterLogic:FormatBaseStats(selectedItem)
+				self.EquipmentStats.Text = _PresentationCopyCatalogLogic:Text("ui.soulstone.engraving_hint")
 			end
 
 			local sockets = selectedItem.engravingSockets or {}

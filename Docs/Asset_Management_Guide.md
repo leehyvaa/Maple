@@ -103,7 +103,7 @@ UI 모션의 재생 감각(진입·닫기·팝업·배너·스킬 카드·보상
 - `avatarSlot`: 실제 avataritem 카테고리에 대응하는 대문자 슬롯
 - `iconImageRuid`: 반드시 `thumbnail://` + `avatarItemRuid`
 
-`EquipmentVisualData.csv`의 열은 `templateId,legacyAlias,avatarItemRuid,avatarSlot,iconImageRuid,rendererContract` 여섯 개뿐입니다. 과거에 있던 `attackMotionProfile` 열은 제거됐습니다 — 무기→기본공격 액션 매핑은 MSW가 소유하며 프로젝트 데이터가 중복해서 들지 않습니다.
+`EquipmentVisualData.csv`의 열은 `templateId,legacyAlias,avatarItemRuid,avatarSlot,iconImageRuid,rendererContract,equipmentLevel` 일곱 개뿐입니다. 과거에 있던 `attackMotionProfile` 열은 제거됐습니다 — 무기→기본공격 액션 매핑은 MSW가 소유하며 프로젝트 데이터가 중복해서 들지 않습니다.
 
 허용 슬롯은 `BODY`, `CAP`, `CAPE`, `COAT`, `EAR_ACCESSORY`, `EYE_ACCESSORY`, `FACE_ACCESSORY`, `FACE`, `GLOVE`, `HAIR`, `LONGCOAT`, `ONE_HANDED_WEAPON`, `PANTS`, `SHOES`, `SUB_WEAPON`, `TWO_HANDED_WEAPON`입니다.
 

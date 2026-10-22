@@ -521,25 +521,6 @@ class MapGuidanceRuntimeTargetRegression(unittest.TestCase):
             assert(#framedCenters() == 0)
         """)
 
-    def test_boss_sighting_registers_the_live_boss_node(self):
-        self.h.load_class("ManualExplorationMapPresenterLogic", {"RaiseBossSighting", "GetNodeEntity"})
-        self.lua.execute("""
-            local presenter = _ManualExplorationMapPresenterLogic
-            local boss, other = mapNode("Boss", 0), mapNode("Other", 0)
-            presenter.NodeByKey = { N05 = boss, N01 = other }
-            raised = {}
-            _FeatureIntroCardLogic = { RaiseTriggerAt = function(_, trigger, path, target)
-                table.insert(raised, { trigger = trigger, path = path, target = target }) end }
-            presenter:RaiseBossSighting({ { key = "N01", active = true }, { key = "N05", active = true, bossVisible = false } })
-            assert(#raised == 0, "a fogged boss node is not a sighting")
-            presenter:RaiseBossSighting({ { key = "N05", active = true, bossVisible = true, bossTier = "HIDDEN" } })
-            assert(#raised == 0, "the hidden boss is not the dungeon boss")
-            presenter:RaiseBossSighting({ { key = "N01", active = true },
-                { key = "N05", active = true, bossVisible = true, bossTier = "MAIN" } })
-            assert(#raised == 1 and raised[1].trigger == "MANUAL_DUNGEON:BOSS_SIGHTED" and raised[1].target == boss)
-            assert(raised[1].path == "/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip/GraphHost/NodeLayer/NodePrefab")
-        """)
-
     def test_shown_frame_follows_a_moving_target_every_frame(self):
         # 2026-10-21: the 0.1 s pass alone left the frame trailing cards that slide in with the page turn.
         self.h.load_class("TutorialFlowLogic", {"OnUpdate", "FollowBoundTarget", "TargetParameter", "SetRect"})
@@ -613,6 +594,25 @@ class MapGuidanceRuntimeTargetRegression(unittest.TestCase):
             assert(writes == 2 and transform.RectSize.x == 30 and transform.anchoredPosition.y == 20, tostring(writes))
             flow:SetRect(bar, 11, 20, 30, 5)
             assert(writes == 3 and transform.anchoredPosition.x == 11)
+        """)
+
+    def test_boss_sighting_registers_the_live_boss_node(self):
+        self.h.load_class("ManualExplorationMapPresenterLogic", {"RaiseBossSighting", "GetNodeEntity"})
+        self.lua.execute("""
+            local presenter = _ManualExplorationMapPresenterLogic
+            local boss, other = mapNode("Boss", 0), mapNode("Other", 0)
+            presenter.NodeByKey = { N05 = boss, N01 = other }
+            raised = {}
+            _FeatureIntroCardLogic = { RaiseTriggerAt = function(_, trigger, path, target)
+                table.insert(raised, { trigger = trigger, path = path, target = target }) end }
+            presenter:RaiseBossSighting({ { key = "N01", active = true }, { key = "N05", active = true, bossVisible = false } })
+            assert(#raised == 0, "a fogged boss node is not a sighting")
+            presenter:RaiseBossSighting({ { key = "N05", active = true, bossVisible = true, bossTier = "HIDDEN" } })
+            assert(#raised == 0, "the hidden boss is not the dungeon boss")
+            presenter:RaiseBossSighting({ { key = "N01", active = true },
+                { key = "N05", active = true, bossVisible = true, bossTier = "MAIN" } })
+            assert(#raised == 1 and raised[1].trigger == "MANUAL_DUNGEON:BOSS_SIGHTED" and raised[1].target == boss)
+            assert(raised[1].path == "/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip/GraphHost/NodeLayer/NodePrefab")
         """)
 
     def test_rest_notice_uses_arrival_sequence_and_live_auto_closes_without_input(self):

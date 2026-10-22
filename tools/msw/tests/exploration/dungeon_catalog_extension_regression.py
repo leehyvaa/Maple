@@ -461,7 +461,8 @@ class DungeonCatalogExtension(unittest.TestCase):
             "PendingJobComponent": {"GetData", "CreateWorkingCopy", "HasActiveJobForCharacter"},
             "PlayerInventoryComponent": {
                 "GetData", "GetEquippedStatBonuses", "GetEquippedCombatBonuses",
-                "ProjectCombatSnapshot", "BuildEquipmentExplorationModifiers", "MergeExplorationModifiers"},
+                "ProjectCombatSnapshot", "BuildEquipmentExplorationModifiers", "MergeExplorationModifiers",
+                "BuildDungeonEquipmentView"},
             "PlayerResourceComponent": {"GetData", "CreateWorkingCopy", "RestorePayload", "ReplaceData",
                 "ApplySupportPayload", "ConsumeRewardCharge", "PrepareForPersistence", "IsNonNegativeInteger"},
             "PlayerDBManagerComponent": {"SaveDomainsAtomicAndWait", "MarkDomainsDirty", "BlockUnsafeSaves"},

@@ -1,0 +1,95 @@
+@Logic
+script SoulStoneCatalogLogic extends Logic
+
+	property table Rows = nil
+
+	property table Order = nil
+
+	property boolean IsReady = false
+
+	property string LastErrorCode = ""
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Loads the blank soul stone recipes once at boot so a malformed row is reported before any craft.
+		if self:EnsureLoaded() then
+			log("DE-DATA SOUL_STONE_CATALOG_OK rows=" .. tostring(#self.Order))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Parses SoulStoneRecipeData; one malformed row fails the whole table so nothing is crafted from a guess.
+		if self.IsReady then return true end
+		local data = _GameDataRepositoryLogic:GetTable("SoulStoneRecipeData")
+		if data == nil or data:GetRowCount() < 1 then return self:FailLoad("SOUL_STONE_DATASET_MISSING") end
+		local rows, order = {}, {}
+		-- Colors are saved soul stone keys (RED weapon, BLUE armor, GREEN accessory pools).
+		local colors = { RED = true, BLUE = true, GREEN = true }
+		for row = 1, data:GetRowCount() do
+			local enabled = data:GetCell(row, "enabled")
+			if enabled ~= "true" and enabled ~= "false" then return self:FailLoad("SOUL_STONE_ENABLED_INVALID") end
+			local entry = {
+				color = data:GetCell(row, "color") or "",
+				iconRuid = data:GetCell(row, "iconImageRuid") or "",
+				sortOrder = _TacticalGearCatalogLogic:ReadRequiredInteger(data, row, "sortOrder", 0, 1000000),
+				enabled = enabled == "true",
+				cost = {
+					gold = _TacticalGearCatalogLogic:ReadRequiredInteger(data, row, "costGold", 0, 100000000),
+					low_ore = _TacticalGearCatalogLogic:ReadRequiredInteger(data, row, "costLowOre", 0, 1000000),
+					high_ore = _TacticalGearCatalogLogic:ReadRequiredInteger(data, row, "costHighOre", 0, 1000000),
+					rare_resource = _TacticalGearCatalogLogic:ReadRequiredInteger(data, row, "costRareResource", 0, 1000000)
+				}
+			}
+			if colors[entry.color] ~= true or rows[entry.color] ~= nil
+				or entry.sortOrder == nil or entry.cost.gold == nil or entry.cost.low_ore == nil
+				or entry.cost.high_ore == nil or entry.cost.rare_resource == nil
+				or #entry.iconRuid ~= 32 or string.match(entry.iconRuid, "^[0-9a-f]+$") == nil then
+				return self:FailLoad("SOUL_STONE_ROW_INVALID:" .. tostring(row))
+			end
+			rows[entry.color] = entry
+			table.insert(order, entry.color)
+		end
+		table.sort(order, function(a, b) return rows[a].sortOrder < rows[b].sortOrder end)
+		self.Rows, self.Order, self.IsReady, self.LastErrorCode = rows, order, true, ""
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailLoad(string code)
+		-- Clears partial state so a half-read table is never used for a craft.
+		self.Rows, self.Order, self.IsReady = nil, nil, false
+		self.LastErrorCode = code or "SOUL_STONE_CATALOG_INVALID"
+		log_error("DE-DATA SOUL_STONE_CATALOG_INVALID code=" .. tostring(self.LastErrorCode))
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Get(string color)
+		-- Returns a defensive copy of one recipe (disabled rows included so icons still resolve).
+		if not self:EnsureLoaded() then return nil end
+		local entry = self.Rows[color or ""]
+		return entry ~= nil and _MasterDataValueLogic:CopyValue(entry) or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table List()
+		-- Lists every recipe in authored order for the workshop projection.
+		if not self:EnsureLoaded() then return {} end
+		local result = {}
+		for _, color in ipairs(self.Order) do table.insert(result, _MasterDataValueLogic:CopyValue(self.Rows[color])) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCraftCost(string color, integer quantity)
+		-- Multiplies one recipe by the requested quantity into a flat ledger cost map (zero entries omitted).
+		local entry = self:Get(color)
+		if entry == nil or quantity < 1 then return nil end
+		local cost = {}
+		for itemId, amount in pairs(entry.cost) do
+			if amount > 0 then cost[itemId] = amount * quantity end
+		end
+		return cost
+	end
+end

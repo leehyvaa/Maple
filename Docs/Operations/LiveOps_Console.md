@@ -226,7 +226,7 @@ MARKET 범위를 선택하면 실행 직전 저장된 작업의 현재 권한을
 
 2026-10-02 첨부 운영자 작업 목록을 기준으로 기존 기능을 점검했다. 운영 조회 응답 유실의 30초 대기 해제·수동 재조회와 화면 이탈 후 감사 상세 응답 차단을 보완했다. 보상·회수·복원 등 변경 명령은 자동 재전송하지 않는다. 호스트 회귀 결과와 실제 Maker·게시 계정 검증의 남은 항목은 [점검 기록](../../Archive/Operations/20261008/Reviews/2026-10-02/Operations_Admin_Worklist_Audit.md)을 따른다.
 
-2026-09-29 운영 관리 QA의 로컬 실행·수정 결과와 Maker 미검증 항목은 [운영 관리 검증 계획](../plan/Operator_Management_QA_Plan_20260929.md)에 기록한다. 아래 과거 검증 범위를 이번 실기 결과로 간주하지 않는다.
+2026-09-29 운영 관리 QA의 로컬 실행·수정 결과와 Maker 미검증 항목은 [운영 관리 검증 계획](../../Archive/Operator_Management_QA_Plan_20260929.md)에 기록한다. 아래 과거 검증 범위를 이번 실기 결과로 간주하지 않는다.
 
 호스트: `tools/msw/tests/storage/liveops_expansion_regression.py`, `operator_account_inspection_regression.py`, `live_release_safety_regression.py`, `tools/msw/liveops/analysis.test.cjs`. 브라우저: `tools/msw/liveops/browser_test.cjs` (외부 임시 Playwright 설치 + 로컬 Edge 사용).
 

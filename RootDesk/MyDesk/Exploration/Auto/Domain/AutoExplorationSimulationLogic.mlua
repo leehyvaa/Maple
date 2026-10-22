@@ -288,6 +288,9 @@ script AutoExplorationSimulationLogic extends Logic
 			-- exploration is who chose the command, not when the authoritative bag changes.
 			local carried = _ManualProgressionCargoSupportLogic:MaterializeAutomaticRewards(run, party)
 			if not carried.ok then return "AUTO_CARGO_" .. carried.code .. "_FAILED" end
+			-- Node loot runs: kinds past the bag size fall onto the node, as after a manual command.
+			local capped = _NodeLootDomainLogic:EnforceAllBags(run)
+			if not capped.ok then return "AUTO_LOOT_" .. capped.code .. "_FAILED" end
 		end
 		if party.state == "ACTIVE" and currentStop == "NONE"
 			and (party.pendingEncounter == nil or party.pendingEncounter.kind ~= "SQUAD") then
@@ -804,6 +807,8 @@ script AutoExplorationSimulationLogic extends Logic
 		if not carried.ok then
 			return { ok = false, code = "AUTO_CARGO_" .. tostring(carried.code) .. "_FAILED", run = run }
 		end
+		local capped = _NodeLootDomainLogic:EnforceAllBags(run)
+		if not capped.ok then return { ok = false, code = "AUTO_LOOT_" .. tostring(capped.code) .. "_FAILED", run = run } end
 		local player = run.parties[run.playerPartyId]
 		local playerState = player ~= nil and (player.state or "") or ""
 		local successfulExit = playerState == "FINISHED_PORT" or playerState == "FINISHED_CENTRAL_GATE"
@@ -982,6 +987,10 @@ script AutoExplorationSimulationLogic extends Logic
 				run.runId = frozenInput.runId
 			end
 			run.autoMode = true
+		if frozenInput ~= nil and type(frozenInput.entryEquipment) == "table" then
+			-- Jobs dispatched before the dungeon equipment rule carry no entry record and keep their equipment.
+			_DungeonEquipmentDomainLogic:InitPartyEquipment(run, run.parties[run.playerPartyId], frozenInput.entryEquipment)
+		end
 		run.autoDirective = directive
 		run.dungeonId = selectedDungeonId
 		run.dungeonTheme = selectedTheme

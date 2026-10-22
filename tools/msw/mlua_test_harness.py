@@ -578,6 +578,9 @@ def create_harness():
     load_class('RandomConsumablePresentationLogic')
     for name in ['AppearancePresetPolicyLogic', 'SkillPlacementPolicyLogic', 'EquipmentOptimizationPolicyLogic', 'CharacterRosterValuePolicyLogic', 'EquipmentOptimizationPresenterLogic', 'SnapshotMatchingPolicyLogic', 'ExplorationModifierPolicyLogic', 'ExplorationMobilityPolicyLogic', 'MonsterSkillExecutionPolicyLogic', 'LiveOpsBoardProjectionLogic', 'AccountExportReadLogic', 'CombatGridGeometryLogic', 'CombatUnitLookupLogic', 'MonsterSkillImpactPolicyLogic', 'CombatDamageCalculationLogic', 'CombatSkillPrimitiveLogic', 'CombatSkillEffectStateLogic', 'CombatSkillRangePolicyLogic', 'InventoryEquipmentBindingPolicyLogic', 'InventoryCreationEquipmentPolicyLogic', 'InventoryDefaultDataDomainLogic']:
         load_class(name)
+    # Soul stones (2026-10-22); released-tree fixtures that predate the policy simply do not have it.
+    if source_inventory.matches('SoulStonePolicyLogic'):
+        load_class('SoulStonePolicyLogic')
     load_class('SkillEffectSchemaLogic')
     load_class('UniqueSkillLifecycleLogic')
     load_class('SkillInheritanceCatalogLogic')
@@ -636,6 +639,11 @@ def create_harness():
     # New memory-only contracts are real authored dependencies; old exported releases lack them.
     if source_inventory.matches('ResiliencePolicyLogic'):
         for name in ('LiveOpsCatalogLogic', 'OperationalFlagLogic', 'ResiliencePolicyLogic'):
+            load_class(name)
+    # Node loot, dungeon equipment and soul stone rules are authored dependencies of exploration,
+    # settlement and the engraving screens (2026-10-22); exported releases before them lack the sources.
+    for name in ('NodeLootDomainLogic', 'DungeonEquipmentDomainLogic', 'SoulStonePolicyLogic', 'SoulStonePresentationLogic'):
+        if source_inventory.matches(name):
             load_class(name)
     for name in ('UIRequestWaitLogic', 'ManualRequestRecoveryLogic', 'FacilityRequestRecoveryLogic', 'HeadquartersLeagueRequestLogic', 'CharacterAppearanceRequestRecoveryLogic', 'ExpeditionDispatchRequestRecoveryLogic', 'LeagueEntryRequestRecoveryLogic', 'ChampionsRequestRecoveryLogic', 'ChampionsCommandRecoveryLogic', 'ChampionsRoundRecoveryLogic', 'ChampionsFrozenWriteStorageLogic', 'ChampionsFrozenReplayStorageLogic', 'EphemeralTakeoverRecoveryLogic', 'ResilienceRequestDomainPolicyLogic', 'AccountAvailabilityPresentationLogic', 'LegacyTerminalReferenceStorageLogic', 'LegacyTerminalMigrationLogic',
                  'PersistenceRecoverySupportLogic', 'PersistenceWritePipelineLogic'):

@@ -702,6 +702,8 @@ script ManualExplorationUILogic extends Logic
 		_ManualExplorationEventPresentationSupportLogic:Install("default", context)
 		_LiveAutoExplorationUILogic:Install("default", context)
 		_ManualExplorationBagUILogic:Install("default", context)
+		_NodeLootUILogic:Install("default", context)
+		_DungeonEquipmentUILogic:Install("default", context)
 		_ManualExplorationEncounterScenePresenterLogic:Install("default", context)
 		_ManualExplorationMapGraphRequestPresenterLogic:Install("default", context)
 		_ManualExplorationMiniGameControllerLogic:Install("default", context)
@@ -1857,6 +1859,8 @@ script ManualExplorationUILogic extends Logic
 		_ExplorationJournalPresenterLogic:ResetSession()
 		_ExplorationResourceDeltaPresenterLogic:ResetSession()
 		_ManualExplorationBagUILogic:ResetSession("default")
+		_NodeLootUILogic:ResetSession("default")
+		_DungeonEquipmentUILogic:ResetSession("default")
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
@@ -1868,6 +1872,9 @@ script ManualExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RefreshInventory()
 		_ManualExplorationBagUILogic:RefreshInventory("default")
+		-- The node loot window follows the same projection as the bag it fills.
+		_NodeLootUILogic:Refresh("default")
+		_DungeonEquipmentUILogic:Refresh("default")
 	end
 
 	@ExecSpace("ClientOnly")

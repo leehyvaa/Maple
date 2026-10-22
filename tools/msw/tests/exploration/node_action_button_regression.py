@@ -20,6 +20,8 @@ from random_node_regression import server_harness
 def rest_harness():
     h = server_harness()
     h.load_class('ManualExplorationPartyDomainLogic', {'ApplyRest', 'AfterPartyRelocated'})
+    # Arrival pickup (AfterPartyRelocated) is gated on nodeLootRuleVersion; these runs predate it.
+    h.load_class('NodeLootDomainLogic')
     h.load_class('PlayerRunStateComponent', {'EncodeData'})
     h.load_class('MasterDataValueLogic', {'CopyJsonSafe'})
     h.lua.execute('''

@@ -503,6 +503,11 @@ script ManualExplorationPartyDomainLogic extends Logic
 		end
 		self:ResolveArrivalTraceIntel(run, moverParty, targetNodeId, previousNodeId)
 		self:RefreshProximityIntelAfterRelocation(run, moverParty)
+		if previousNodeId ~= targetNodeId and (moverParty.partyId ~= run.playerPartyId or run.autoMode == true) then
+			-- AI-led expeditions take what lies here; the player drags it from the node's loot window.
+			local collected = _NodeLootDomainLogic:AutoCollect(run, moverParty)
+			if not collected.ok then log_error("DE-LOOT AUTO_COLLECT_FAILED code=" .. tostring(collected.code)) end
+		end
 	end
 
 	@ExecSpace("ServerOnly")

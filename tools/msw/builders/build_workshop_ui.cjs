@@ -1,5 +1,6 @@
 "use strict";
-// Workshop (제작소) screen: Blue Sky window, 4 x 3 recipe grid on the left, recipe detail and craft on the right.
+// Workshop (제작소) screen: Blue Sky window, 5 x 3 recipe grid on the left (four tactical gear kinds plus the
+// blank soul stone row, 2026-10-22), recipe detail and craft on the right.
 // Also adds the product-home entry button to the left of 문의하기 (SupportButton). Re-running is idempotent.
 const fs = require("node:fs");
 const path = require("node:path");
@@ -70,24 +71,34 @@ b.sprite(w + "/Close/ThemeCloseIcon", { rect_size: [52, 52], image_ruid: r["icon
 text(w + "/Hint", "ui.facility.workshop.hint", { pos: [0, 286], size: [1540, 48], font: 24, color: SOFT });
 text(w + "/Status", "ui.facility.workshop.rule", { pos: [0, -384], size: [1540, 44], font: 22, color: NAVY });
 
-// Recipe grid: one ivory row per kind, three tier slots per row.
+// Recipe grid: one ivory row per kind, three tier slots per row. Row 5 holds the red/blue/green soul stones,
+// whose slot label names the engraving position, so it gets a wider label than the gear tier tag.
+const ROWS = 5, ROW_H = 108, ROW_STEP = 116;
 b.panel(w + "/GearPanel", { pos: [-375, -40], rect_size: [810, 600], image_ruid: r["panel-content"], color: "#FFFFFF", raycast: true });
-for (let row = 1; row <= 4; row++) {
+for (let row = 1; row <= ROWS; row++) {
   const rp = `${w}/GearPanel/Row${row}`;
-  b.sprite(rp, { pos: [0, 222 - (row - 1) * 148], rect_size: [770, 136], image_ruid: r["panel-row-ivory"], color: "#FFFFFF" });
-  text(rp + "/KindName", "", { pos: [-285, 20], size: [196, 44], font: 28, bold: true });
-  text(rp + "/KindUse", "", { pos: [-285, -24], size: [196, 34], font: 20, color: SOFT });
+  b.sprite(rp, { pos: [0, ROW_STEP * 2 - (row - 1) * ROW_STEP], rect_size: [770, ROW_H], image_ruid: r["panel-row-ivory"], color: "#FFFFFF" });
+  text(rp + "/KindName", "", { pos: [-285, 16], size: [196, 42], font: 28, bold: true });
+  text(rp + "/KindUse", "", { pos: [-285, -22], size: [196, 32], font: 20, color: SOFT });
   for (let tier = 1; tier <= 3; tier++) {
     const sp = `${rp}/Tier${tier}`;
-    b.button(sp, "", { pos: [-90 + (tier - 1) * 182, 0], rect_size: [168, 118], image_ruid: r["slot-empty"], bg_color: "#FFFFFF" });
+    b.button(sp, "", { pos: [-90 + (tier - 1) * 182, 0], rect_size: [168, 96], image_ruid: r["slot-empty"], bg_color: "#FFFFFF" });
     b.patchComponent(sp, T, { FontColor: { r: 1, g: 1, b: 1, a: 0 } });
-    b.sprite(sp + "/Icon", { pos: [0, 10], rect_size: [64, 64], image_ruid: HAMMER_RUID, sprite_type: 0, color: "#FFFFFF" });
+    b.sprite(sp + "/Icon", { pos: [0, 6], rect_size: [52, 52], image_ruid: HAMMER_RUID, sprite_type: 0, color: "#FFFFFF" });
     b.patchComponent(sp + "/Icon", S, { PreserveSprite: 0 });
-    text(sp + "/TierLabel", "", { pos: [-44, 42], size: [72, 28], font: 18, bold: true, color: EFFECT });
-    text(sp + "/Owned", "", { pos: [0, -40], size: [156, 30], font: 20, color: NAVY });
-    b.sprite(sp + "/SelectedRing", { rect_size: [180, 130], image_ruid: r["slot-selected-ring"], color: "#FFFFFF", enable: false });
+    if (row === ROWS) text(sp + "/TierLabel", "", { pos: [0, 34], size: [156, 24], font: 16, bold: true, color: EFFECT });
+    else text(sp + "/TierLabel", "", { pos: [-44, 34], size: [72, 24], font: 18, bold: true, color: EFFECT });
+    text(sp + "/Owned", "", { pos: [0, -32], size: [156, 26], font: 19, color: NAVY });
+    b.sprite(sp + "/SelectedRing", { rect_size: [180, 108], image_ruid: r["slot-selected-ring"], color: "#FFFFFF", enable: false });
   }
 }
+// Each soul stone slot starts with its own color's icon so the row reads before the first projection arrives.
+const soulIcons = fs.readFileSync("RootDesk/MyDesk/Data/Catalogs/SoulStoneRecipeData.csv", "utf8").replace(/^﻿/, "").split(/\r?\n/).filter(Boolean);
+const soulHeader = soulIcons[0].split(",");
+soulIcons.slice(1).forEach((line, index) => {
+  const ruid = line.split(",")[soulHeader.indexOf("iconImageRuid")];
+  b.patchComponent(`${w}/GearPanel/Row${ROWS}/Tier${index + 1}/Icon`, S, { ImageRUID: { DataId: ruid } });
+});
 
 // Detail: selected recipe, effect, materials, quantity and craft.
 const d = w + "/Detail";

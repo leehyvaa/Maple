@@ -164,6 +164,14 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 				end
 			end
 		end
+		-- The soul stone migration archive is server-side recovery data; stones carry their recipe icon (2026-10-22).
+		projected.soulStoneMigration = nil
+		for soulStoneId, stone in pairs(projected.soulStones or {}) do
+			if soulStoneId ~= "schemaVersion" and type(stone) == "table" then
+				local recipe = _SoulStoneCatalogLogic:Get(stone.color or "")
+				stone.iconRuid = recipe ~= nil and (recipe.iconRuid or "") or ""
+			end
+		end
 		return projected
 	end
 

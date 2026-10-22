@@ -29,4 +29,24 @@ script WorkshopPresentationLogic extends Logic
 			slotCount = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_GEAR_SLOT_COUNT")
 		}
 	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSoulStoneRecipeDto(table recipes, table soulStones, number capacity)
+		-- Projects the blank soul stone recipes with the account's owned count per color and the shared capacity.
+		local ownedByColor, ownedTotal = { RED = 0, BLUE = 0, GREEN = 0 }, 0
+		for stoneId, stone in pairs(soulStones or {}) do
+			if stoneId ~= "schemaVersion" and type(stone) == "table" then
+				ownedTotal += 1
+				ownedByColor[stone.color or ""] = (ownedByColor[stone.color or ""] or 0) + 1
+			end
+		end
+		local rows = {}
+		for _, entry in ipairs(recipes or {}) do
+			table.insert(rows, { color = entry.color, iconRuid = entry.iconRuid, craftable = entry.enabled,
+				owned = ownedByColor[entry.color] or 0,
+				cost = { gold = entry.cost.gold, low_ore = entry.cost.low_ore,
+					high_ore = entry.cost.high_ore, rare_resource = entry.cost.rare_resource } })
+		end
+		return { schemaVersion = 1, recipes = rows, owned = ownedTotal, capacity = math.floor(capacity or 0) }
+	end
 end

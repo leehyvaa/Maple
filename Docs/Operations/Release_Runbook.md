@@ -524,12 +524,12 @@ P3 항목 단위 부분 저장은 이번 배포 검증 대상에서 제외하고
 
 **승인된 실패 경보:** 일시 코드1000001/1000004/1000006은 연속3회 실패 시 경보한다. 디코드 실패·조각 누락, `MARKET_STORAGE_CAPACITY`, `MARKET_CATALOG_INVALID`, 1000005는 첫 발생 즉시 경보한다. CAS 충돌·접속자0명의 skip은 실패에 합산하지 않는다. 수집기는 world+environment+alert code를 기준으로30분 동안 같은 Discord 경보 한 건을 갱신하고, 발생 횟수·서로 다른 서버 수를 누적한다. server/build별로 중복 경보를 만들지 않는다. 1000005는 `SEV1 PB4 크레딧 소진`, 카탈로그 오류는 `SEV2 PB5 카탈로그 기능 차단`, 나머지 정산 실패는 `SEV2 PB7 결과 불명 쓰기 장기화`로 메시지 첫 줄에서 안내한다. 즉시 경보 조건과 SEV 등급은 별개이며, 실제 경제 이상·다수 접속 장애가 확인되면 SEV1로 올린다. 조치·경보 누적은 로컬 fake transport 검증이며 실제 채널 리허설은 미실행이다.
 
-- UI의 실패 응답만으로 환불하지 않는다. 로컬 `DEBITED` 금융 의도와 전역 operation의 매물·금액·소유권 지문, COMMITTED/COMPENSATED 결정을 대조한다. 계정 ACK 뒤 공유 처리만 실패해도 기존 background continuation이 자동 재개하며 로그인/시장/우편 복구 경로를 유지한다. 새 로그인의 발견은 clean·비격리 Resources/Characters/PendingJobs에 이미 저장된 의도·ACK 표식·수령 pin·방출 outbox만 사용하고 추가 native 조회를 하지 않는다. 미해결 상태를 추정 환불하거나 새 입찰/수령 요청으로 바꾸지 않는다.
+- UI의 실패 응답만으로 환불하지 않는다. 로컬 `DEBITED` 금융 의도와 전역 operation의 매물·금액·소유권 지문, COMMITTED/COMPENSATED 결정을 대조한다. 계정 ACK 뒤 공유 처리만 실패해도 기존 background continuation이 자동 재개하며 로그인/시장/우편 복구 경로를 유지한다. 새 로그인의 발견은 clean·비격리 Resources/Characters/PendingJobs에 이미 저장된 의도·ACK 표식·수령 pin만 사용하고(구형 방출 outbox 행은 게시 없이 로컬 ACK만 한다) 추가 native 조회를 하지 않는다. 미해결 상태를 추정 환불하거나 새 입찰/수령 요청으로 바꾸지 않는다.
 - `market_continuation_contract_regression.py`는 합성 native RAM 포트에서 실제 애플리케이션/UoW/coordinator와 스케줄러 콜백을 결합한다. 입찰·환불·낙찰·방출의 계정 UNKNOWN, 계정 ACK 후 공유 실패, 확인 읽기1000006, OFF/dirty/격리, 새 host owner hydration, 실제 a23 시장 storage writer의 CAS 경합을 검사한다. 새 host owner는 전체 Maker 로그인·계정 롤백과 다르며, 90초 주기 예산·다중 서버 실측을 대체하지 않는다. 오래된 boolean 환불 영수증의 미ACK 여부는 추정하지 않고 기존 fresh 조회로 정산한다.
-- 전역 결정을 확인하고 로컬 결과를 저장한 뒤 ACK한다. 미확정 입찰·ACK 전 기록·환불 영수증·방출 outbox는 일반 이력 정리 대상에서 제외한다. 로컬 저장이 확인되지 않은 방출은 활성화하지 않고, 다른 계정의 예약을 임의 정리하지 않는다. 방출은 실제 대원 제거를 확인해야 보상/outbox를 쓰며 공용 lastActionId를 방출 중복 증거로 사용하지 않는다.
+- 전역 결정을 확인하고 로컬 결과를 저장한 뒤 ACK한다. 미확정 입찰·ACK 전 기록·환불 영수증·방출 outbox는 일반 이력 정리 대상에서 제외한다. 방출(2026-10-21~)은 전역 시장을 쓰지 않는 계정 단독 UoW다. 실제 대원 제거를 확인한 뒤 같은 저장에서 이적 보상금(`market-release-payout:*` 영수증)을 지급하며, 새 outbox·매물을 만들지 않는다. 공용 lastActionId를 방출 중복 증거로 사용하지 않는다.
 - 용량 부족을 해결하려고 미완료 거래·미수령 권리·영수증을 삭제하지 않는다. CAS head는 일반 49,968 bytes·복구 50,000 bytes 한도를 지키며 큰 논리 상태는 `MARKET_PARTS_1` 불변 조각으로 저장한다. 최초 전환 원본 v1 백업은 남기고, 조각 누락·손상·부분 저장을 빈 시장으로 덮지 않는다. 분할 후 롤백에도 새 reader를 유지해야 한다. 원본 백업은 복구 조사용이며 이후 성립한 거래를 버리고 과거 상태로 되덮지 않는다. 장애 조사에서는 새 변경 요청을 제한하고 저장 증거를 대조하되 원문 개인 식별자·전체 저장 JSON을 콘솔에 남기지 않는다.
 - 새 입찰 의도는 대상 `listingVersion`을 비교하며 다른 매물·우편의 전역 revision 증가만으로 보상하지 않는다. 해당 필드가 없는 구형 의도는 종전 `marketVersion` 비교를 유지한다. 경쟁 입찰 환불은 우편 수령으로만 새 지급하고, 이미 지급된 영수증은 공유 ACK만 복구한다. 일괄 환불은 기존 Resources 바이트 한도 안에서 묶음별 저장/ACK하며 뒤 묶음이 실패해도 앞선 지급을 되돌리지 않는다. 확정 CAS 충돌의 미게시 새 조각은 회수하지만 불확실 결과·재사용 조각·원본 백업은 보존한다. 삭제 실패 경고 `UNPUBLISHED_PARTS_PENDING`는 거래 결과와 별도로 조사한다.
-- 미공개 방출은 타 유저의 REFRESH도 저장된 PendingJobs outbox로 복구한다. 최초 공개에서만 publishedAtUtcMs/7일 만료를 설정하고 구형 공개 매물은 그대로 둔다. 부분 staging 실패의 확인된 성공 키는 회수하되 성공 여부가 불명확한 키는 보존한다. Resources 완료 입찰 이력은 바이트 기준도 적용하고 신규 차감은 warnBytes 안에서만 시작한다. 운영자 MARKET 초기화가 미완료 입찰 정산 실패 시 보류되는지도 확인한다.
+- 구형 방출 매물은 시장 REFRESH의 `RetireLegacyUserListings`가 정리한다. `RELEASE_PENDING` 예약과 입찰 없는 `LISTED` 유저 매물은 권리 없이 `DELETED`로 닫고, 입찰이 성립한 경매는 마감까지 정상 정산한다. 계정에 남은 구형 방출 outbox 행은 `ReconcileReleaseOutbox`가 게시 없이 로컬 ACK만 한다. 부분 staging 실패의 확인된 성공 키는 회수하되 성공 여부가 불명확한 키는 보존한다. Resources 완료 입찰 이력은 바이트 기준도 적용하고 신규 차감은 warnBytes 안에서만 시작한다. 운영자 MARKET 초기화가 미완료 입찰 정산 실패 시 보류되는지도 확인한다.
 - 첫 전역 key의 동시 초기화, 서로 다른 서버의 CAS, 저장/ACK 전후 중단은 게시 환경에서 검증해야 한다. 호스트 대역의 성공을 실제 `UpdateAndWait` 동작 확정으로 쓰지 않는다. [저장 계약](../GDD_Appendices/02_DB_Table_Spec.md)과 [복구 상태 전이](../StateMachine_Matrix.md)를 함께 확인한다.
 
 ## 챔피언십·연맹 장애
@@ -569,7 +569,7 @@ P3 항목 단위 부분 저장은 이번 배포 검증 대상에서 제외하고
 | 수동 런 저장 결정 기록 | `ExplorationNumericRuleData` · `MANUAL_DECISION_TRACE_MAX_ROWS` | 256 | 수동 탐험 run에 영속하는 trace 행 상한 |
 | 자동 시뮬 스텝 | `AutoExplorationScalarRuleData` · `AUTO_MAX_STEPS` | 800 | 자동 탐험 1회 시뮬레이션 최대 스텝 |
 | 수동 명령 후 NPC 진행 | `ExplorationNumericRuleData` · `MANUAL_RUN_ADVANCE_MAX_STEPS` | 500 | 수동 탐험에서 명령 1회 후 서버가 진행하는 최대 스텝 |
-| Server RPC 함수별 제한 | `RequestRateLimitData` | 실제 선언과 동일한 행 집합의 `maxCalls`/`refillPerSecond` (현재 155행; 운영자 RPC 19개 140~158 포함) | functionName/logicName 1:1 매핑, native 및 계정별 로컬 제한에 같은 정책 적용 |
+| Server RPC 함수별 제한 | `RequestRateLimitData` | 실제 선언과 동일한 행 집합의 `maxCalls`/`refillPerSecond` (현재 179행; manifest EXACT 179) | functionName/logicName 1:1 매핑, native 및 계정별 로컬 제한에 같은 정책 적용 |
 | Server RPC 총량 제한 | `PersistenceRuntimePolicyData` · `RPC_TOTAL_MAX_CALLS`/`RPC_TOTAL_REFILL_PER_SECOND` | 용량 80 / 초당 40 충전 | 함수별 한도와 별도로 적용. 계정 요청 FIFO 대기는 최대 16개 |
 | 개인 도메인 저장 상한 | `PersistenceRuntimePolicyData` · `DATASTORAGE_SET_MAX_BYTES` | 300000 | MSW DataStorage set UTF-8 문자열 공식 상한 |
 | 수동 미확인 전투 기록 | `ExplorationBattleReplayPersistenceLogic.Prepare` | 290000 bytes | JSON-safe 정규화 후 검사. 초과 시 결과 공개 차단 |
@@ -589,7 +589,7 @@ P3 항목 단위 부분 저장은 이번 배포 검증 대상에서 제외하고
 |---|---|---|
 | 레거시 persistence 코덱 sunset | `tools/msw/codec_sunset_status.cjs` | **종결 (2026-07-28)**. `operationalGate="SUNSET_COMPLETE"`, `legacyDecoderPresent=false`가 매 게이트 실행에서 재확인된다. 이 값이 뒤집히면 게이트가 실패한다 |
 | `PlayerResource` 에너지·지갑 행위 로직 이관 | `Docs/Architecture_Audit_Report.md` §9 | **종결 (2026-07-27)**. 추가 이관 불필요로 판정 |
-| 튜닝 후보 기준선 | `tools/msw/audit_baseline.json` | 2026-09-27 실측 1,491 / 기준선 143으로 실패(표현·플랫폼 계약 분류 정정 후). 과거 종결 수치를 재사용하거나 기준선을 올려 통과시키지 않는다. 남은 후보는 [하드코딩 정리 계획](../plan/DungeonExplorers_Hardcode_Tuning_Cleanup_Plan_20260927.md) H3·H4에서 이관한다 |
+| 튜닝 후보 기준선 | `tools/msw/audit_baseline.json` | 2026-09-27 실측 1,491 / 기준선 143으로 실패(표현·플랫폼 계약 분류 정정 후). 과거 종결 수치를 재사용하거나 기준선을 올려 통과시키지 않는다. 남은 후보는 [하드코딩 정리 계획](../../Archive/DungeonExplorers_Hardcode_Tuning_Cleanup_Plan_20260927.md) H3·H4에서 이관한다 |
 
 ## 문서 보관 규칙
 

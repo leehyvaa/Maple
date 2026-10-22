@@ -175,6 +175,9 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			local carried = _ManualProgressionCargoSupportLogic:MaterializeAutomaticRewards(run, run.parties[run.playerPartyId])
 			if not carried.ok then return carried end
 		end
+		-- Same step boundary cap as a manual command (node loot runs only).
+		local capped = _NodeLootDomainLogic:EnforceAllBags(run)
+		if not capped.ok then return capped end
 		session.steps += 1
 		session.noProgressRepeat = (step.shouldContinue ~= true or step.progressChanged == true) and 0 or (session.noProgressRepeat or 0) + 1
 		if session.noProgressRepeat >= _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_NO_PROGRESS_REPEAT_LIMIT") then

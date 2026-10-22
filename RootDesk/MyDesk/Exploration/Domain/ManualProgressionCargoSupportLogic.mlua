@@ -72,6 +72,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 					local row = { bagKey = bagKey, itemKey = key, kind = item.kind,
 						templateId = item.templateId, skillId = item.skillId, grade = item.grade,
 						itemLevel = item.itemLevel, displayName = item.displayName or "", quantity = quantity,
+						sourceItemId = item.sourceItemId, optimizedCharacterId = item.optimizedCharacterId,
 						runScoped = _InventoryOperationCatalogLogic:IsDungeonOnlyItem(item.templateId or "") }
 					table.insert(rows, row); byKey[bagKey] = row
 				end
@@ -243,6 +244,10 @@ script ManualProgressionCargoSupportLogic extends Logic
 		-- Builds the stable aggregation key for progression items that can leave the dungeon.
 		if type(item) ~= "table" then return "" end
 		local templateId = item.templateId or ""
+		-- An owned account instance worn into the dungeon keeps its own bag kind (2026-10-22).
+		if item.kind == "EQUIPMENT" and templateId ~= "" and (item.sourceItemId or "") ~= "" then
+			return "EQUIPMENT_ITEM:" .. item.sourceItemId
+		end
 		if item.kind == "EQUIPMENT" and templateId ~= "" then return "EQUIPMENT:" .. templateId end
 		if item.kind == "SKILL_STONE" and templateId ~= "" then
 			return "SKILL_STONE:" .. templateId .. ":" .. tostring(item.grade or "")
@@ -347,6 +352,10 @@ script ManualProgressionCargoSupportLogic extends Logic
 				quantity = 0, displayName = item.displayName or "" }
 			if item.kind == "EQUIPMENT" then
 				target.itemLevel = math.max(1, math.floor(item.itemLevel or 1))
+				if (item.sourceItemId or "") ~= "" then
+					target.sourceItemId = item.sourceItemId
+					target.optimizedCharacterId = item.optimizedCharacterId
+				end
 			elseif item.kind == "SKILL_STONE" then
 				target.skillId = item.skillId or string.gsub(item.templateId or "", "^skill_stone%.", "")
 				target.grade = item.grade or ""

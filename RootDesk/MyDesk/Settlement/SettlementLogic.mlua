@@ -103,6 +103,9 @@ script SettlementLogic extends Logic
 			cargo.items = items
 		end
 		cargo.experienceSettlement = _DungeonExperienceLogic:BuildSettlementReceipt(party, retainedBp)
+		-- Worn equipment at the end of a node loot run; the inventory grant reconciles the account from it.
+		local dungeonEquipment = _DungeonEquipmentDomainLogic:BuildSettlementReceipt(carriedParty)
+		if dungeonEquipment ~= nil then cargo.dungeonEquipment = dungeonEquipment end
 		if emergencyBag ~= nil then cargo.emergencyBag = emergencyBag.receipt end
 		if failureBag ~= nil then cargo.failureBag = failureBag.receipt end
 		cargo.expPerCharacter = self:ComputeCargoExperience(run, cargo, party)

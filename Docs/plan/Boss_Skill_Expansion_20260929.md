@@ -77,7 +77,7 @@ boss_dimensional_underwater는 기존 예비 정의로 유지하며 이번 4종/
 
 등급·Lv1 효과·쿨다운은 2026-10-03 재조정 후 `MonsterSkillData.csv`의 현행값이며(정본은 CSV), 행 순서가 `bossSkillOrder` 슬롯 = 순환 순서다. 아레나 목표 밖으로 남은 10개를 포함해 던전 보정 후 실전 밸런스 검증은 남아 있다. 다단 공격의 '총' 계수와 개별 타격 계수를 중복 적용하지 않는다. 아래 RUID는 실제 조회한 animationclip이며 45개 모두 서로 다르고 각 클립에 고유 프레임이 3개 이상 있다. 현행 대표 144종의 주 RUID와도 중복되지 않는다. 대표 프레임을 눈으로 확인한 후보이며 전체 애니메이션·Maker 재생·타격 시점까지 검증한 결과는 아니다. 차원 20개는 보스 테마에 맞춰 재선정해 적용했고 히든 25개를 포함한 당시 151종의 주 RUID/프레임 집합 중복 검사를 통과했다. 2026-10-05 복원 정의를 포함한 현행 189종도 생성기의 중복 검사를 통과했다.
 
-[전체 RUID·원본 경로·프레임·이전/신규 skillId 매핑](Boss_Skill_Theme_RUID_20260929.json). 이 JSON은 상세 검수 기록이며 생성기가 읽는 Monster_Skill_Active_RUID_Mapping.json과 함께 실제 runtime 매핑으로 동기화했다.
+[전체 RUID·원본 경로·프레임·이전/신규 skillId 매핑](../../Archive/Boss_Skill_Theme_RUID_20260929.json). 이 JSON은 상세 검수 기록이며 생성기가 읽는 Monster_Skill_Active_RUID_Mapping.json과 함께 실제 runtime 매핑으로 동기화했다.
 
 ### 1. 스텀피 — 숲 · 고목/뿌리/독포자 · EARTH
 

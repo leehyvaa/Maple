@@ -227,6 +227,10 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			end
 		end
 		return {
+			-- Optional (node loot runs): the last bag overflow, so the map can say what fell onto the node.
+			lastBagOverflow = party.lastBagOverflow,
+			-- Optional (node loot runs): each member's worn dungeon pieces for the portrait equipment window.
+			memberEquipment = self:ProjectClientMemberEquipment(party),
 			partyId = party.partyId or "", ownerKind = party.ownerKind or "PLAYER", sourceKind = party.sourceKind or "PLAYER",
 			nodeId = party.nodeId or "", lastNodeId = party.lastNodeId or "",
 			ambushSenseBonus = (party.nodeId or "") ~= "" and (party.ambushNodeId == party.nodeId
@@ -700,6 +704,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 				end
 				-- The HP bar hatches the part above this ceiling, which an injured member cannot heal back.
 				table.insert(rows, {memberIndex=memberIndex,
+					characterId=type(snapshot)=="table" and (snapshot.characterId or "") or "",
 					displayName=type(snapshot)=="table" and (snapshot.displayName or snapshot.baseName or snapshot.name or "") or "",
 					hpBp=math.floor(hpRow.hpBp or 0), hpPercent=hpRow.hpPercent or 0,
 					currentHp=current, maxHp=maximum,
@@ -836,9 +841,49 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			combatDefeat = combatDefeat,
 			routedRivalNotices = self:ProjectRoutedRivalNotices(manual),
 			mapLandmarks = self:ProjectMapLandmarks(manual),
+			nodeLoot = self:ProjectClientNodeLoot(manual, playerParty, visitedNodes),
+			bagSlotLimit = _NodeLootDomainLogic:IsEnabled(manual) and _NodeLootDomainLogic:SlotLimit() or 0,
 			moveTargets = moveTargets,
 			currentNodeType = manual.currentNodeType or "START", stopReason = manual.stopReason or "NONE"
 		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientMemberEquipment(table party)
+		-- Worn dungeon pieces per member with their name key; nil on runs without the dungeon equipment rule.
+		if type(party.memberEquipment) ~= "table" or type(party.memberEquipment.members) ~= "table" then return nil end
+		local result = {}
+		for characterId, worn in pairs(party.memberEquipment.members) do
+			local pieces = { schemaVersion = 1 }
+			for _, slot in ipairs({ "WEAPON", "ARMOR", "ACCESSORY" }) do
+				local piece = worn[slot]
+				if piece ~= nil then
+					local definition = _EquipmentCatalogLogic:GetOwned(piece.templateId or "")
+					pieces[slot] = { templateId = piece.templateId, itemLevel = piece.itemLevel or 1,
+						owned = (piece.sourceItemId or "") ~= "",
+						localeKey = definition ~= nil and (definition.localeKey or "") or "" }
+				end
+			end
+			result[characterId] = pieces
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientNodeLoot(table manual, table playerParty, table visitedNodes)
+		-- Loot on nodes the squad can see (visited plus neighbors); fogged nodes keep their loot hidden.
+		local result = { schemaVersion = 1 }
+		if not _NodeLootDomainLogic:IsEnabled(manual) or type(manual.nodeLoot) ~= "table" or playerParty == nil then
+			return result
+		end
+		local visible = self:BuildClientVisibleNodeSet(manual, playerParty, visitedNodes)
+		for nodeId, _ in pairs(manual.nodeLoot) do
+			if nodeId ~= "schemaVersion" and visible[nodeId] == true then
+				local rows = _NodeLootDomainLogic:StoreRows(manual, nodeId)
+				if #rows > 0 then result[nodeId] = { rows = rows } end
+			end
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")

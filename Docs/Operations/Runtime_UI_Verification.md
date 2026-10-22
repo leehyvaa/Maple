@@ -630,7 +630,7 @@ _ExpeditionMaintenanceUILogic:Open()              -- 뷰 내용 구성
 
 - 부위 버튼 `Part0..9` → `SelectCategory`, 카드 `Cards/Card1..12` → `SelectOption`, 좌우 버튼 → `ChangePage` 연결을 확인하고 ButtonClickEvent로 검증했다. 10개 부위 모두 활성 버튼과 일치하는 서버 페이지 응답을 확인했다.
 - `FINAL_PAGE_UNCHANGED true`: 페이지 이동은 선택 외모를 변경하지 않았다. 얼굴 카드 선택은 요청/서버 계산/미리보기 적용 모두 인덱스 14로 일치했다.
-- 전체 초기화 직후 이전 미리보기 응답은 `APPEARANCE_PREVIEW_DROPPED`로 무시됐으며 저장된 헤어 인덱스·실제 CostumeManager RUID가 일치했다.
+- 전체 초기화 직후 이전 미리보기 응답은 `APPEARANCE_PREVIEW_DROPPED`로 무시됐으며 저장된 헤어 인덱스·실제 CostumeManagerComponent RUID가 일치했다.
 - 갤러리 → 외모 변경 → 취소는 MANAGEMENT로, 상세 RECORD → 외모 변경 → 취소는 MEMBER_DETAIL/RECORD로, 이후 뒤로가기는 MANAGEMENT로 복원됐다. `TRANSITION_DONE`과 `HISTORY_RESTORED`를 함께 확인했다.
 - 캐릭터/교관 버튼 왕복 시 `FINAL_TAB_I legacy=false`, `FINAL_TAB_C legacy=false portraits=12`를 두 차례 확인했다. 갱신할 필요 없는 GridView Refresh와 아바타 재적용을 제거했다.
 - 최종 Maker 빌드 오류 0, 기존 경고 16; 초기화한 실행 로그의 오류 0. 외모 카드 화면·갤러리 스크린샷을 확인했다. 변경권 사용·구매·교관 배정의 저장 거래는 실행하지 않았다.

@@ -1,0 +1,308 @@
+@Logic
+script NodeLootDomainLogic extends Logic
+
+	-- Node loot (2026-10-22). Runs started with nodeLootRuleVersion 1 cap the expedition bag at
+	-- MANUAL_BAG_SLOT_LIMIT kinds. A gain that overflows the bag, a discarded kind and the bag of an expedition
+	-- routed by monsters (everything but its top-left kind) lie on that node in manual.nodeLoot, where any
+	-- expedition standing on the node may take them. Each node store uses the bag's own shape
+	-- (recoveredResources / recoveredItems / cargoOrder), so the cargo support reads and merges it unchanged.
+	-- Runs started before this rule keep their uncapped bag and destroy discarded kinds as before.
+
+	@ExecSpace("ServerOnly")
+	method boolean IsEnabled(table manual)
+		-- Only runs created under the node loot rule; older checkpoints keep their original bag rules.
+		return manual ~= nil and manual.nodeLootRuleVersion == 1
+			and manual.carriedItemRuleVersion == "manual-carried-items-v1"
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer SlotLimit()
+		-- Authored bag size; the map bag UI shows the same number of cells.
+		return _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BAG_SLOT_LIMIT")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetStore(table manual, string nodeId, boolean create)
+		-- Returns the node's loot holder; creates it (with a non-empty resource map for MSW JSON) on demand.
+		if manual == nil or (nodeId or "") == "" then return nil end
+		if type(manual.nodeLoot) ~= "table" then
+			if not create then return nil end
+			manual.nodeLoot = { schemaVersion = 1 }
+		end
+		local store = manual.nodeLoot[nodeId]
+		if store == nil and create then
+			local resources = {}
+			for _, resourceId in ipairs(_ManualProgressionCargoSupportLogic:GetOrderedResourceIds()) do resources[resourceId] = 0 end
+			store = { schemaVersion = 1, nodeId = nodeId, recoveredResources = resources,
+				recoveredItems = _ManualProgressionCargoSupportLogic:CreateRecoveredItems() }
+			manual.nodeLoot[nodeId] = store
+		end
+		return store
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StoreRows(table manual, string nodeId)
+		-- Ordered loot rows on one node (empty when nothing lies there).
+		local store = self:GetStore(manual, nodeId, false)
+		if store == nil then return {} end
+		return _ManualProgressionCargoSupportLogic:BuildOrderedBagRows(store)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PruneStore(table manual, string nodeId)
+		-- An emptied node drops its entry so the map stops showing its pouch.
+		local store = self:GetStore(manual, nodeId, false)
+		if store ~= nil and #_ManualProgressionCargoSupportLogic:BuildOrderedBagRows(store) == 0 then
+			manual.nodeLoot[nodeId] = nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MoveRow(table fromHolder, table toHolder, table row)
+		-- Moves one whole bag kind between a party bag and a node store; the treasure key never leaves its party.
+		if row == nil or row.resourceId == "treasure_key" then return { ok = false, code = "LOOT_ROW_NOT_MOVABLE" } end
+		local fromItems = _ManualProgressionCargoSupportLogic:EnsureRecoveredItems(fromHolder)
+		local toItems = _ManualProgressionCargoSupportLogic:EnsureRecoveredItems(toHolder)
+		if not fromItems.ok then return fromItems end
+		if not toItems.ok then return toItems end
+		if row.resourceId ~= nil then
+			local quantity = math.max(0, math.floor((fromHolder.recoveredResources or {})[row.resourceId] or 0))
+			if quantity < 1 then return { ok = false, code = "LOOT_ITEM_STALE" } end
+			if toHolder.recoveredResources == nil then toHolder.recoveredResources = {} end
+			toHolder.recoveredResources[row.resourceId] = (toHolder.recoveredResources[row.resourceId] or 0) + quantity
+			fromHolder.recoveredResources[row.resourceId] = 0
+		else
+			local kept, moved = {}, {}
+			for _, item in ipairs(fromHolder.recoveredItems.rows or {}) do
+				if _ManualProgressionCargoSupportLogic:BuildRecoveredItemKey(item) == row.itemKey then
+					table.insert(moved, item)
+				else
+					table.insert(kept, item)
+				end
+			end
+			if #moved == 0 then return { ok = false, code = "LOOT_ITEM_STALE" } end
+			for _, item in ipairs(moved) do
+				local added = _ManualProgressionCargoSupportLogic:AddRecoveredItem(toHolder, _AsyncSnapshotLogic:CopyValue(item), "")
+				if not added.ok then return added end
+			end
+			fromHolder.recoveredItems.rows = #kept > 0 and kept or nil
+		end
+		local order = {}
+		for _, key in ipairs(fromHolder.cargoOrder or {}) do
+			if key ~= row.bagKey then table.insert(order, key) end
+		end
+		fromHolder.cargoOrder = #order > 0 and order or nil
+		local targetOrder = toHolder.cargoOrder or {}
+		local present = false
+		for _, key in ipairs(targetOrder) do if key == row.bagKey then present = true end end
+		if not present then table.insert(targetOrder, row.bagKey) end
+		toHolder.cargoOrder = targetOrder
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DropRows(table manual, table party, string nodeId, table rows, string reason)
+		-- Puts the given bag kinds on a node; one log line per drop batch.
+		if #rows == 0 then return { ok = true, code = "OK", dropped = 0 } end
+		local store = self:GetStore(manual, nodeId, true)
+		if store == nil then return { ok = false, code = "LOOT_NODE_INVALID" } end
+		for _, row in ipairs(rows) do
+			local moved = self:MoveRow(party, store, row)
+			if not moved.ok then return moved end
+		end
+		log("[VRF] DE-LOOT DROP party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId)
+			.. " kinds=" .. tostring(#rows) .. " reason=" .. reason .. " turn=" .. tostring(manual.turn or 0))
+		return { ok = true, code = "OK", dropped = #rows }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnforceBagCapacity(table manual, table party)
+		-- Kinds past the bag size (the newest ones, at the end of the bag order) fall onto the party's node.
+		if not self:IsEnabled(manual) or party == nil or party.state == "FORCED_ROUTED" then
+			return { ok = true, code = "OK", dropped = 0 }
+		end
+		local rows = _ManualProgressionCargoSupportLogic:BuildOrderedBagRows(party)
+		local limit = self:SlotLimit()
+		if #rows <= limit then return { ok = true, code = "OK", dropped = 0 } end
+		local overflow, remaining = {}, #rows
+		for index = #rows, 1, -1 do
+			if remaining <= limit then break end
+			if rows[index].resourceId ~= "treasure_key" then
+				table.insert(overflow, rows[index])
+				remaining -= 1
+			end
+		end
+		local dropped = self:DropRows(manual, party, party.nodeId or "", overflow, "BAG_FULL")
+		if not dropped.ok then return dropped end
+		party.lastBagOverflow = { schemaVersion = 1, turn = manual.turn or 0, nodeId = party.nodeId or "",
+			kinds = #overflow }
+		return dropped
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnforceAllBags(table manual)
+		-- Single cap pass at a command/step boundary, after every gain of that action has landed.
+		if not self:IsEnabled(manual) then return { ok = true, code = "OK", dropped = 0 } end
+		local total = 0
+		for _, partyId in ipairs(manual.partyOrder or {}) do
+			local party = manual.parties ~= nil and manual.parties[partyId] or nil
+			local capped = self:EnforceBagCapacity(manual, party)
+			if not capped.ok then return capped end
+			total += capped.dropped or 0
+		end
+		return { ok = true, code = "OK", dropped = total }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DropRoutedBag(table manual, table party, string nodeId)
+		-- A rout by monsters keeps only the top-left kind (the failed-exit take-home rule); the rest stays here.
+		if not self:IsEnabled(manual) or party == nil then return { ok = true, code = "OK", dropped = 0 } end
+		local rows = {}
+		for _, row in ipairs(_ManualProgressionCargoSupportLogic:BuildOrderedBagRows(party)) do
+			-- escapeRank 1 is the first kind that can leave the dungeon, the one the failed exit takes home.
+			if row.escapeRank ~= 1 and row.resourceId ~= "treasure_key" then table.insert(rows, row) end
+		end
+		return self:DropRows(manual, party, nodeId, rows, "ROUTED")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyLootCommand(table manual, string command, string argument)
+		-- LOOT_TAKE moves one node kind into the player's bag. A full bag needs a target bag kind, which is put
+		-- down on the node in exchange; a kind the bag already holds merges without a cell.
+		if not self:IsEnabled(manual) then return { ok = false, code = "COMMAND_NOT_ALLOWED" } end
+		local party = manual.parties[manual.playerPartyId]
+		if party == nil or party.state ~= "ACTIVE" or manual.autoMode == true then
+			return { ok = false, code = "BAG_STATE_INVALID" }
+		end
+		if party.bossEngaged == true or party.pendingNodeBattle ~= nil
+			or (party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD")
+			or (party.pendingActivity ~= nil and party.pendingActivity.kind ~= "NONE") then
+			return { ok = false, code = "BAG_STATE_INVALID" }
+		end
+		local request = _RequestPayloadCodecLogic:DecodeRequestJson(argument)
+		if command == "BAG_DISCARD" then return self:ApplyDiscardToNode(manual, party, request) end
+		if command ~= "LOOT_TAKE" then return { ok = false, code = "COMMAND_NOT_ALLOWED" } end
+		if type(request) ~= "table" or type(request.sourceKey) ~= "string" or type(request.nodeId) ~= "string" then
+			return { ok = false, code = "LOOT_ITEM_INVALID" }
+		end
+		if request.nodeId ~= party.nodeId then return { ok = false, code = "LOOT_NOT_HERE" } end
+		local store = self:GetStore(manual, request.nodeId, false)
+		local source = nil
+		for _, row in ipairs(store ~= nil and _ManualProgressionCargoSupportLogic:BuildOrderedBagRows(store) or {}) do
+			if row.bagKey == request.sourceKey then source = row end
+		end
+		if source == nil then return { ok = false, code = "LOOT_ITEM_STALE" } end
+		local bagRows = _ManualProgressionCargoSupportLogic:BuildOrderedBagRows(party)
+		local merges, target, targetIndex = false, nil, 0
+		for index, row in ipairs(bagRows) do
+			if row.bagKey == source.bagKey then merges = true end
+			if row.bagKey == request.targetKey then target = row; targetIndex = index end
+		end
+		local exchanged = false
+		if not merges and #bagRows >= self:SlotLimit() then
+			if target == nil or target.resourceId == "treasure_key" then return { ok = false, code = "BAG_FULL" } end
+			local putDown = self:MoveRow(party, store, target)
+			if not putDown.ok then return putDown end
+			exchanged = true
+		end
+		local taken = self:MoveRow(store, party, source)
+		if not taken.ok then return taken end
+		if exchanged then
+			-- The taken kind lands in the exchanged cell, so the rest of the bag keeps its order.
+			local order = {}
+			for index, row in ipairs(bagRows) do
+				table.insert(order, index == targetIndex and source.bagKey or row.bagKey)
+			end
+			party.cargoOrder = order
+		end
+		self:PruneStore(manual, request.nodeId)
+		log("[VRF] DE-LOOT TAKE node=" .. request.nodeId .. " key=" .. source.bagKey
+			.. " exchanged=" .. tostring(exchanged) .. " merged=" .. tostring(merges) .. " turn=" .. tostring(manual.turn or 0))
+		return { ok = true, code = "OK", stopReason = manual.stopReason or "USER_CHOICE" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyDiscardToNode(table manual, table party, table request)
+		-- Under the node loot rule a discarded kind is put down on the current node instead of destroyed.
+		if type(request) ~= "table" or type(request.sourceKey) ~= "string" then return { ok = false, code = "BAG_ITEM_INVALID" } end
+		local source = nil
+		for _, row in ipairs(_ManualProgressionCargoSupportLogic:BuildOrderedBagRows(party)) do
+			if row.bagKey == request.sourceKey then source = row end
+		end
+		if source == nil then return { ok = false, code = "BAG_ITEM_STALE" } end
+		if source.resourceId == "treasure_key" then
+			-- The key is bound to its expedition; discarding it gives it up as before.
+			party.treasureKey.held = false
+		else
+			local dropped = self:DropRows(manual, party, party.nodeId or "", { source }, "DISCARD")
+			if not dropped.ok then return dropped end
+		end
+		return { ok = true, code = "OK", stopReason = manual.stopReason or "USER_CHOICE" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer RowValue(table row)
+		-- Rarer kinds first, then skill stones, equipment, consumables, materials and resources (the bag sort rule).
+		local grade = _GrowthItemCatalogLogic:ResolveItemGrade(row.resourceId or row.templateId or "", row.kind or "", 0)
+		return _GrowthItemCatalogLogic:GradeOrder(grade) * 10 + (4 - _ManualProgressionCargoSupportLogic:BagKindPriority(row))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AutoCollect(table manual, table party)
+		-- AI-led expeditions (rivals and auto mode) take what lies on their node on arrival: kinds they already
+		-- carry merge, then the most valuable kinds of bag plus node fill the bag and the rest stays on the node.
+		if not self:IsEnabled(manual) or party == nil or party.state ~= "ACTIVE" then
+			return { ok = true, code = "OK", taken = 0 }
+		end
+		local nodeId = party.nodeId or ""
+		local store = self:GetStore(manual, nodeId, false)
+		if store == nil then return { ok = true, code = "OK", taken = 0 } end
+		local bagKeys, reserved = {}, 0
+		for _, row in ipairs(_ManualProgressionCargoSupportLogic:BuildOrderedBagRows(party)) do
+			bagKeys[row.bagKey] = true
+			if row.resourceId == "treasure_key" then reserved += 1 end
+		end
+		local taken = 0
+		for _, row in ipairs(_ManualProgressionCargoSupportLogic:BuildOrderedBagRows(store)) do
+			if bagKeys[row.bagKey] == true then
+				local merged = self:MoveRow(store, party, row)
+				if not merged.ok then return merged end
+				taken += 1
+			end
+		end
+		local candidates = {}
+		for index, row in ipairs(_ManualProgressionCargoSupportLogic:BuildOrderedBagRows(party)) do
+			if row.resourceId ~= "treasure_key" then
+				table.insert(candidates, { row = row, inBag = true, value = self:RowValue(row), order = index })
+			end
+		end
+		for index, row in ipairs(_ManualProgressionCargoSupportLogic:BuildOrderedBagRows(store)) do
+			table.insert(candidates, { row = row, inBag = false, value = self:RowValue(row), order = 1000 + index })
+		end
+		table.sort(candidates, function(a, b)
+			if a.value ~= b.value then return a.value > b.value end
+			return a.order < b.order
+		end)
+		local room = math.max(0, self:SlotLimit() - reserved)
+		local putDown, pickUp = {}, {}
+		for index, candidate in ipairs(candidates) do
+			if index <= room and not candidate.inBag then table.insert(pickUp, candidate.row) end
+			if index > room and candidate.inBag then table.insert(putDown, candidate.row) end
+		end
+		for _, row in ipairs(putDown) do
+			local moved = self:MoveRow(party, store, row)
+			if not moved.ok then return moved end
+		end
+		for _, row in ipairs(pickUp) do
+			local moved = self:MoveRow(store, party, row)
+			if not moved.ok then return moved end
+			taken += 1
+		end
+		self:PruneStore(manual, nodeId)
+		if taken > 0 or #putDown > 0 then
+			log("[VRF] DE-LOOT AUTO_COLLECT party=" .. tostring(party.partyId) .. " node=" .. nodeId
+				.. " taken=" .. tostring(taken) .. " putDown=" .. tostring(#putDown))
+		end
+		return { ok = true, code = "OK", taken = taken }
+	end
+end

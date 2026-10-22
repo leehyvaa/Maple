@@ -169,6 +169,13 @@ script OperatorAccountResetScopeLogic extends Logic
 		local data = self:CopyValue(old)
 		if set.ROSTER then
 			data.equippedByCharacter = self:CopyValue(fresh.equippedByCharacter)
+			-- Soul stones are kept but come off the removed members.
+			if type(data.equippedSoulStonesByCharacter) == "table" then
+				data.equippedSoulStonesByCharacter = { schemaVersion = 1 }
+				for stoneId, stone in pairs(type(data.soulStones) == "table" and data.soulStones or {}) do
+					if stoneId ~= "schemaVersion" and type(stone) == "table" then stone.boundCharacterId = "" end
+				end
+			end
 			if type(data.items) ~= "table" then data.items = {} end
 			for itemId, item in pairs(fresh.items or {}) do
 				if itemId ~= "schemaVersion" and data.items[itemId] == nil then data.items[itemId] = self:CopyValue(item) end

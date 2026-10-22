@@ -1,0 +1,290 @@
+@Logic
+script SoulStonePolicyLogic extends Logic
+
+	-- Soul stones (2026-10-22) carry the magic engraving sockets that used to live on equipment, so equipment can
+	-- drop in dungeons without taking paid engravings with it. Red/blue/green stones sit in the weapon/armor/
+	-- accessory engraving positions; the option pool, tiers and values are the old equipment engraving rules.
+	-- Inventory growthDataVersion 4 moves every engraved equipment's sockets onto an unequipped stone.
+
+	@ExecSpace("ServerOnly")
+	method string ColorForSlot(string slot)
+		-- Maps an equipment slot to the soul stone color that inherits its option pool.
+		if slot == "WEAPON" then return "RED" end
+		if slot == "ARMOR" then return "BLUE" end
+		if slot == "ACCESSORY" then return "GREEN" end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SlotForColor(string color)
+		-- Maps a soul stone color back to the engraving option pool slot.
+		if color == "RED" then return "WEAPON" end
+		if color == "BLUE" then return "ARMOR" end
+		if color == "GREEN" then return "ACCESSORY" end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BindingField(string color)
+		-- Maps a soul stone color to its equippedSoulStonesByCharacter field.
+		if color == "RED" then return "red" end
+		if color == "BLUE" then return "blue" end
+		if color == "GREEN" then return "green" end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EmptySockets()
+		-- Builds the canonical three empty engraving sockets.
+		local sockets = {}
+		for socketIndex = 1, 3 do
+			sockets[socketIndex] = { socketIndex = socketIndex, optionType = "", tier = "", value = 0, occupied = false }
+		end
+		return sockets
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSoulStone(string soulStoneId, string color, string origin, string sourceItemInstanceId)
+		-- Builds one unequipped soul stone with empty sockets; callers copy sockets in for migrated stones.
+		return { soulStoneId = soulStoneId, kind = "SOUL_STONE", color = color, slot = self:SlotForColor(color),
+			origin = origin, sourceItemInstanceId = sourceItemInstanceId or "", boundCharacterId = "", locked = false,
+			engravingSockets = self:EmptySockets() }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureBranches(table data)
+		-- Adds the soul stone branches with their non-empty headers; existing entries are never replaced.
+		if data == nil then return false end
+		local changed = false
+		for _, key in ipairs({ "soulStones", "equippedSoulStonesByCharacter" }) do
+			if type(data[key]) ~= "table" then
+				data[key] = { schemaVersion = 1 }
+				changed = true
+			end
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasOccupiedSocket(table sockets)
+		-- Returns whether any socket carries an engraving.
+		for _, socket in ipairs(sockets or {}) do
+			if type(socket) == "table" and socket.occupied == true and (socket.optionType or "") ~= "" and (socket.tier or "") ~= "" then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigrateEngravedEquipment(table data)
+		-- Moves each engraved equipment's sockets onto an unequipped soul stone, keeping the original sockets in
+		-- soulStoneMigration. Ids are deterministic, so a retry after a failed save never creates a second stone.
+		if data == nil or type(data.items) ~= "table" then return { ok = false, code = "INVENTORY_STATE_INVALID" } end
+		self:EnsureBranches(data)
+		local pending = type(data.pendingEngravingChoice) == "table" and data.pendingEngravingChoice or nil
+		local created, cleared = 0, 0
+		local itemIds = {}
+		for itemId, item in pairs(data.items) do
+			if itemId ~= "schemaVersion" and type(item) == "table" and item.kind == "EQUIPMENT" then
+				table.insert(itemIds, itemId)
+			end
+		end
+		table.sort(itemIds)
+		for _, itemId in ipairs(itemIds) do
+			local item = data.items[itemId]
+			_InventoryEquipmentBindingPolicyLogic:EnsureItemEngravingSockets(item)
+			local pendingTarget = pending ~= nil and pending.itemInstanceId == itemId
+				and (pending.targetKind or "EQUIPMENT") == "EQUIPMENT"
+			if self:HasOccupiedSocket(item.engravingSockets) or pendingTarget then
+				local color = self:ColorForSlot(item.slot or "")
+				if color == "" then return { ok = false, code = "SOUL_STONE_SLOT_UNKNOWN", itemInstanceId = itemId } end
+				local stoneId = "soul-migrated:" .. itemId
+				data.soulStoneMigration = type(data.soulStoneMigration) == "table" and data.soulStoneMigration
+					or { schemaVersion = 1, items = { schemaVersion = 1 } }
+				data.soulStoneMigration.items = data.soulStoneMigration.items or { schemaVersion = 1 }
+				if data.soulStoneMigration.items[itemId] == nil then
+					data.soulStoneMigration.items[itemId] = { templateId = item.templateId or "", slot = item.slot or "",
+						equipmentLevel = item.equipmentLevel or 0, soulStoneId = stoneId,
+						sockets = _MasterDataValueLogic:CopyValue(item.engravingSockets) }
+				end
+				if data.soulStones[stoneId] == nil then
+					local stone = self:BuildSoulStone(stoneId, color, "MIGRATED", itemId)
+					stone.engravingSockets = _MasterDataValueLogic:CopyValue(item.engravingSockets)
+					data.soulStones[stoneId] = stone
+					created += 1
+				end
+				item.engravingSockets = self:EmptySockets()
+				cleared += 1
+				if pendingTarget then
+					pending.sourceItemInstanceId = itemId
+					pending.itemInstanceId = stoneId
+					pending.targetKind = "SOUL_STONE"
+				end
+			end
+		end
+		return { ok = true, code = "OK", changed = cleared > 0, created = created, cleared = cleared }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindEngravable(table data, string soulStoneId)
+		-- Engraving targets soul stones only once growthDataVersion 4 has moved the equipment sockets.
+		local stones = data ~= nil and data.soulStones or nil
+		local stone = type(stones) == "table" and soulStoneId ~= "schemaVersion" and stones[soulStoneId] or nil
+		if type(stone) ~= "table" or stone.kind ~= "SOUL_STONE" then return nil end
+		return stone
+	end
+
+	@ExecSpace("ServerOnly")
+	method string FindOwner(table data, string soulStoneId)
+		-- Finds the character currently wearing a soul stone.
+		if data == nil or type(data.equippedSoulStonesByCharacter) ~= "table" or soulStoneId == "" then return "" end
+		for characterId, slots in pairs(data.equippedSoulStonesByCharacter) do
+			if characterId ~= "schemaVersion" and type(slots) == "table"
+				and (slots.red == soulStoneId or slots.blue == soulStoneId or slots.green == soulStoneId) then
+				return characterId
+			end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RepairBindings(table data)
+		-- Drops slots that point at a missing or wrong-color stone, keeps one owner per stone, then mirrors owners.
+		if data == nil or type(data.soulStones) ~= "table" or type(data.equippedSoulStonesByCharacter) ~= "table" then
+			return false
+		end
+		local changed = false
+		local ownerByStone = {}
+		for characterId, slots in pairs(data.equippedSoulStonesByCharacter) do
+			if characterId ~= "schemaVersion" and type(slots) == "table" then
+				for field, color in pairs({ red = "RED", blue = "BLUE", green = "GREEN" }) do
+					local stoneId = slots[field] or ""
+					local stone = stoneId ~= "" and self:FindEngravable(data, stoneId) or nil
+					if stoneId ~= "" and (stone == nil or stone.color ~= color or ownerByStone[stoneId] ~= nil) then
+						slots[field] = ""
+						changed = true
+					elseif stoneId ~= "" then
+						ownerByStone[stoneId] = characterId
+					end
+				end
+			end
+		end
+		for stoneId, stone in pairs(data.soulStones) do
+			if stoneId ~= "schemaVersion" and type(stone) == "table" then
+				local expected = ownerByStone[stoneId] or ""
+				if (stone.boundCharacterId or "") ~= expected then
+					stone.boundCharacterId = expected
+					changed = true
+				end
+			end
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EquippedSoulStones(table data, string characterId)
+		-- Returns the valid stones a character wears, in red/blue/green order.
+		local result = {}
+		local bindings = data ~= nil and data.equippedSoulStonesByCharacter or nil
+		local slots = type(bindings) == "table" and bindings[characterId] or nil
+		if type(slots) ~= "table" then return result end
+		for _, field in ipairs({ "red", "blue", "green" }) do
+			local stone = self:FindEngravable(data, slots[field] or "")
+			if stone ~= nil and self:BindingField(stone.color or "") == field and (stone.boundCharacterId or "") == characterId then
+				table.insert(result, stone)
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CollectEngravingSocketSets(table data, string characterId)
+		-- Returns the socket arrays that count for a character: soul stones after the move, equipment before it.
+		local sets = {}
+		if data == nil then return sets end
+		if (data.growthDataVersion or 0) >= 4 then
+			for _, stone in ipairs(self:EquippedSoulStones(data, characterId)) do
+				table.insert(sets, _InventoryEquipmentBindingPolicyLogic:BuildEngravingSocketView(stone))
+			end
+			return sets
+		end
+		local slots = type(data.equippedByCharacter) == "table" and data.equippedByCharacter[characterId] or nil
+		if type(slots) ~= "table" or type(data.items) ~= "table" then return sets end
+		for _, field in ipairs({ "weapon", "armor", "accessory" }) do
+			local itemId = slots[field] or ""
+			local item = itemId ~= "" and data.items[itemId] or nil
+			if _InventoryEquipmentBindingPolicyLogic:IsValidEquippedItem(item, characterId) then
+				table.insert(sets, _InventoryEquipmentBindingPolicyLogic:BuildEngravingSocketView(item))
+			end
+		end
+		return sets
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NewCombatAccumulator()
+		-- Zeroed totals for the combat fields an engraving socket can change.
+		return { physicalReductionBp = 0, magicReductionBp = 0, accuracyBp = 0, dodgeBp = 0, evasionBp = 0,
+			powerScore = 0, engravingPowerScore = 0,
+			elementResistBp = { FIRE = 0, ICE = 0, WIND = 0, EARTH = 0 },
+			elementAttackFlat = { FIRE = 0, ICE = 0, WIND = 0, EARTH = 0 } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AccumulateCombatSockets(table result, table sockets)
+		-- Adds the non-stat socket effects and socket power to a combat bonus table.
+		for _, socket in ipairs(sockets or {}) do
+			if socket ~= nil and socket.occupied and socket.optionType ~= "" and socket.tier ~= "" then
+				local opt = socket.optionType
+				local val = socket.value or 0
+				if opt == "PHYSICAL_REDUCTION" then
+					result.physicalReductionBp += val
+				elseif opt == "MAGIC_REDUCTION" then
+					result.magicReductionBp += val
+				elseif opt == "ELEMENT_RESIST_FIRE" then
+					result.elementResistBp.FIRE += val
+				elseif opt == "ELEMENT_RESIST_ICE" then
+					result.elementResistBp.ICE += val
+				elseif opt == "ELEMENT_RESIST_ELECTRIC" then
+					result.elementResistBp.WIND += val
+				elseif opt == "ELEMENT_RESIST_POISON" then
+					result.elementResistBp.EARTH += val
+				elseif opt == "ACCURACY" then
+					result.accuracyBp += val
+				elseif opt == "EVASION" then
+					result.dodgeBp += val
+					result.evasionBp += val
+				elseif opt == "ELEMENT_ATTACK_FIRE" then
+					result.elementAttackFlat.FIRE = (result.elementAttackFlat.FIRE or 0) + val
+				elseif opt == "ELEMENT_ATTACK_ICE" then
+					result.elementAttackFlat.ICE = (result.elementAttackFlat.ICE or 0) + val
+				elseif opt == "ELEMENT_ATTACK_ELECTRIC" then
+					result.elementAttackFlat.WIND = (result.elementAttackFlat.WIND or 0) + val
+				elseif opt == "ELEMENT_ATTACK_POISON" then
+					result.elementAttackFlat.EARTH = (result.elementAttackFlat.EARTH or 0) + val
+				end
+				local socketPower = _SkillEconomyCatalogLogic:ResolveEngravingPower(opt, socket.tier)
+				result.powerScore += socketPower
+				result.engravingPowerScore += socketPower
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AccumulateStatSockets(table result, table sockets)
+		-- Adds STAT_* socket values to a six-stat table.
+		for _, socket in ipairs(sockets or {}) do
+			if socket ~= nil and socket.occupied and socket.optionType ~= "" and socket.tier ~= "" then
+				local opt = socket.optionType
+				local val = socket.value or 0
+				if opt == "STAT_STR" or opt == "STR" then result.str += val
+				elseif opt == "STAT_AGI" or opt == "AGI" then result.agi += val
+				elseif opt == "STAT_INT" or opt == "INT" then result.int += val
+				elseif opt == "STAT_VIT" or opt == "VIT" then result.vit += val
+				elseif opt == "STAT_SENSE" or opt == "SENSE" then result.sense += val
+				elseif opt == "STAT_LUCK" or opt == "LUCK" then result.luck += val
+				end
+			end
+		end
+	end
+end

@@ -294,6 +294,39 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void AppendSoulStoneSlots(table snapshot, any pushSlot)
+		-- One tile per soul stone (2026-10-22): the detail lists its sockets and who wears it; "use" opens engraving.
+		local inventory = snapshot.inventory or {}
+		for _, stone in ipairs(_SoulStonePresentationLogic:List(inventory, "")) do
+			local ownerId = stone.boundCharacterId or ""
+			local owner = ownerId ~= "" and _PresentationCopyCatalogLogic:Format("ui.soulstone.worn_by",
+				{ _ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(snapshot, ownerId) })
+				or _PresentationCopyCatalogLogic:Text("ui.soulstone.unequipped")
+			pushSlot({ kind = "SOUL_STONE", itemId = stone.soulStoneId, color = stone.color, count = 1, hideCount = true,
+				usable = true, disabledReason = "", name = _SoulStonePresentationLogic:DisplayName(stone),
+				iconRuid = _SoulStonePresentationLogic:IconRuid(stone), engravedCount = _SoulStonePresentationLogic:EngravedCount(stone),
+				ownedCountText = owner, detail = self:SoulStoneDetailText(stone), actionPayload = {} })
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string SoulStoneDetailText(table stone)
+		-- Engraving position, then one line per occupied socket, in the engraving screen's own wording.
+		local lines = { _PresentationCopyCatalogLogic:Text("ui.soulstone.slot." .. string.lower(stone.color or "")) }
+		local engraved = 0
+		for _, socket in ipairs(stone.engravingSockets or {}) do
+			if socket.occupied == true then
+				engraved += 1
+				local formatted = _MagicEngravingPresenterLogic:FormatSocketLine(socket)
+				table.insert(lines, formatted.optionText .. "  " .. formatted.detail)
+			end
+		end
+		if engraved == 0 then table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.soulstone.no_engraving")) end
+		table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.soulstone.engraving_hint"))
+		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void DecorateGrowthSlots(table catalog, table slots)
 		-- Stamps the catalog bundle (name / icon / description) onto every owned slot and
 		-- Orders by the displayed grade (low to high), then the authored order and item ID.
@@ -407,8 +440,11 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			if character ~= nil then
 				self:AppendGrowthSkillStoneSlots(snapshot, character, skillRules, slots, pushSlot)
 			end
+		elseif storageCategory == "SOUL_STONE" then
+			self:AppendSoulStoneSlots(snapshot, pushSlot)
 		end
-		self:DecorateGrowthSlots(catalog, slots)
+		-- Soul stones carry their own name, icon and socket text; they are not growth catalog rows.
+		if storageCategory ~= "SOUL_STONE" then self:DecorateGrowthSlots(catalog, slots) end
 		for _, slot in ipairs(slots) do
 			if _PaidRandomConsumablePolicyLogic:IsPaid(slot.itemId) then
 				slot.ownedCountText = _RandomConsumablePresentationLogic:CountsText(snapshot, slot.itemId)

@@ -2,11 +2,19 @@
 script ManualExplorationBagUILogic extends Logic
 	property table InstalledContexts = nil
 	property table TacticalBagPort = nil
+	property table BagDropPort = nil
 
 	@ExecSpace("ClientOnly")
 	method void RegisterTacticalBagPort(table port)
 		-- The UI composition root installs the tactical gear row renderer; the row reads this bag, so this bag never names it.
 		self.TacticalBagPort = port
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterBagDropPort(table port)
+		-- The dungeon equipment window installs { drop = function(row, point) -> handled }; a bag drag released
+		-- over it equips the piece. This bag never names the window.
+		self.BagDropPort = port
 	end
 
 	@ExecSpace("ClientOnly")
@@ -54,6 +62,17 @@ script ManualExplorationBagUILogic extends Logic
 		local size = transform.RectSize; local pivot = transform.Pivot
 		return localPoint.x >= -size.x * pivot.x and localPoint.x <= size.x * (1 - pivot.x)
 			and localPoint.y >= -size.y * pivot.y and localPoint.y <= size.y * (1 - pivot.y)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table RowAt(string sessionKey, Vector2 point)
+		-- The bag row whose cell covers a screen point (right-click equip), or nil.
+		local c = self:GetContext(sessionKey)
+		if c == nil or not self:Contains(c.InventoryGridView.Entity, point) then return nil end
+		for entity, row in pairs(c.GetTemp().InventoryCellRows or {}) do
+			if self:Contains(entity, point) then return row end
+		end
+		return nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -324,6 +343,8 @@ script ManualExplorationBagUILogic extends Logic
 		if not drag.moved or not self:CanEdit(sessionKey) or c.GetRun().version ~= drag.version then return end
 		local trash = c.InventoryRoot:GetChildByName("Trash", false)
 		if self:Contains(trash, point) then self:AskDiscard(sessionKey, drag.row); return end
+		local dropPort = self.BagDropPort
+		if dropPort ~= nil and dropPort.drop(drag.row, point) == true then return end
 		if not self:Contains(c.InventoryGridView.Entity, point) then return end
 		for entity, row in pairs(c.GetTemp().InventoryCellRows or {}) do
 			if row.bagKey ~= drag.row.bagKey and self:Contains(entity, point) then
@@ -361,8 +382,13 @@ script ManualExplorationBagUILogic extends Logic
 			if presentation ~= nil then name = presentation.label end
 		end
 		if name == "" then name = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_item_fallback") end
-		c.AbandonConfirmTitle.Text = "ui.manual.inventory.discard_title"
-		c.AbandonConfirmBody.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_body"), { name, tostring(row.quantity or 0) })
+		-- Node loot runs (bagSlotLimit > 0) leave the kind on the node instead of destroying it.
+		local manual = c.GetManual()
+		local bodyKey = manual ~= nil and (manual.bagSlotLimit or 0) > 0 and row.resourceId ~= "treasure_key"
+			and "ui.manual.inventory.discard_body_node" or "ui.manual.inventory.discard_body"
+		c.AbandonConfirmTitle.Text = bodyKey == "ui.manual.inventory.discard_body_node"
+			and "ui.manual.inventory.discard_title_node" or "ui.manual.inventory.discard_title"
+		c.AbandonConfirmBody.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text(bodyKey), { name, tostring(row.quantity or 0) })
 		c.AbandonConfirmYesButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_yes")
 		c.AbandonConfirmNoButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.discard_no")
 		c.AbandonConfirmRoot.Enable = true; c.SetAbandonConfirmOpen(true)

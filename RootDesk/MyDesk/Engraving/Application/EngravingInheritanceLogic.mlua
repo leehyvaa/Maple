@@ -32,6 +32,8 @@ script EngravingInheritanceLogic extends Logic
 			return { ok = prior == fingerprint, code = prior == fingerprint and "OK" or "OPERATION_ID_REUSED",
 				mutated = false, duplicate = true, version = version }
 		end
+		-- Soul stones (2026-10-22) hold the engravings now; equipment has nothing left to pass on.
+		if (data.growthDataVersion or 0) >= 4 then return { ok = false, code = "ENGRAVING_INHERIT_RETIRED", version = version } end
 		if version ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", version = version } end
 		local source, destination = data.items[sourceId], data.items[destinationId]
 		if sourceId == destinationId or source == nil or destination == nil

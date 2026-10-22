@@ -62,6 +62,9 @@ class SettlementMissingRewardRegression(unittest.TestCase):
             _ManaStoneSettlementPolicyLogic={BuildConversionReceipt=function()return {totalMeso=0}end,
                 RemoveConvertedManaStones=function(_,wallet)return wallet end}
             _DungeonExperienceLogic={BuildSettlementReceipt=function()return {granted=0}end}
+            -- Parties without memberEquipment (pre node-loot runs) freeze no worn-equipment receipt.
+            _DungeonEquipmentDomainLogic={BuildSettlementReceipt=function(_,party)
+                assert(party==nil or party.memberEquipment==nil);return nil end}
             authoredProgression=_SettlementLogic.BuildProgressionDropItems
             _SettlementLogic.BuildProgressionDropItems=function()return {}end
             _SettlementLogic.ComputeCargoExperience=function()return 0 end

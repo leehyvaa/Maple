@@ -27,6 +27,11 @@ script WorkshopApplicationLogic extends Logic
 		end
 		local dto = _WorkshopPresentationLogic:BuildWorkshopDto(owned,
 			resourceData ~= nil and (resourceData.wallet or {}) or {}, resourceData ~= nil and (resourceData.gold or 0) or 0)
+		local inventoryData = inventory ~= nil and inventory:GetData() or nil
+		dto.soulStones = _WorkshopPresentationLogic:BuildSoulStoneRecipeDto(_SoulStoneCatalogLogic:List(),
+			inventoryData ~= nil and inventoryData.soulStones or nil,
+			_SkillGrowthRuleCatalogLogic:GetSystemNumber("SOUL_STONE_CAPACITY"))
+		dto.soulStones.craftMax = math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("SOUL_STONE_CRAFT_MAX_QUANTITY"))
 		dto.clientActionId = clientActionId or ""
 		return _HttpService:JSONEncode(dto)
 	end
@@ -105,5 +110,59 @@ script WorkshopApplicationLogic extends Logic
 		log("DE-WORKSHOP CRAFT_OK gear=" .. gearId .. " quantity=" .. tostring(quantity)
 			.. " owned=" .. tostring(inventory:GetStackableAmount(gearId)))
 		return self:Result(result, self:BuildPayloadJson(owner, clientActionId))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CraftSoulStone(Entity owner, string color, integer quantity, string clientActionId)
+		-- Spends one blank soul stone recipe x quantity and grants the stones in one unit of work. The grant
+		-- receipt derives from the action id, so a retry after a lost response replays instead of crafting twice.
+		local entry = _SoulStoneCatalogLogic:Get(color)
+		if entry == nil then return self:Result({ ok = false, code = "SOUL_STONE_COLOR_INVALID" }, "") end
+		---@type PlayerResourceComponent
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		---@type PlayerInventoryComponent
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		if resources == nil or inventory == nil or inventory:GetData() == nil then
+			return self:Result({ ok = false, code = "LOAD_NOT_READY" }, "")
+		end
+		local operationId = "workshop-soul:" .. tostring(clientActionId)
+		local grantReceipt = operationId .. ":grant"
+		if ((inventory:GetData().appliedOps or {})[grantReceipt]) == true then
+			log("DE-WORKSHOP SOUL_STONE_REPLAY color=" .. color .. " action=" .. tostring(clientActionId))
+			return self:Result({ ok = true, code = "OK" }, self:BuildPayloadJson(owner, clientActionId))
+		end
+		if not entry.enabled then return self:Result({ ok = false, code = "SOUL_STONE_DISABLED" }, "") end
+		local craftMax = math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("SOUL_STONE_CRAFT_MAX_QUANTITY"))
+		local capacity = math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("SOUL_STONE_CAPACITY"))
+		if quantity < 1 or quantity > craftMax then
+			return self:Result({ ok = false, code = "QUANTITY_INVALID" }, "")
+		end
+		local cost = _SoulStoneCatalogLogic:BuildCraftCost(color, quantity)
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }
+		})
+		if not unitOfWork.ok then return self:Result({ ok = false, code = unitOfWork.code }, "") end
+		local spent = _ResourceLedgerSupportLogic:Spend(resources, inventory, operationId, cost)
+		if not spent.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result({ ok = false, code = spent.code }, "")
+		end
+		if spent.mutated ~= true then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result({ ok = false, code = "ACTION_ID_REUSED" }, "")
+		end
+		local granted = inventory:GrantSoulStonesOnce(grantReceipt, color, quantity, capacity)
+		if not granted.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result({ ok = false, code = granted.code }, "")
+		end
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, { reason = "WORKSHOP_SOUL_STONE", forceSave = false })
+		if not committed.ok then
+			log_error("DE-PERSIST MUTATION_ACK_FAILED domain=Inventory")
+			return self:Result({ ok = false, code = "SAVE_FAILED" }, "")
+		end
+		log("DE-WORKSHOP SOUL_STONE_OK color=" .. color .. " quantity=" .. tostring(quantity))
+		return self:Result({ ok = true, code = "OK", mutated = true }, self:BuildPayloadJson(owner, clientActionId))
 	end
 end

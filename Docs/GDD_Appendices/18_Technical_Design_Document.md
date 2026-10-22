@@ -224,7 +224,7 @@ ServerOnly Player + Map Components
         ├─ pure mLua simulation Logic
         ├─ MSW Attack/Hit/AI/Spawn services
         ├─ UserDataSet master cache
-        └─ PlayerDBManager / DataStorage CAS
+        └─ PlayerDBManagerComponent / DataStorage CAS
         │
         ▼
 Receive* (@ExecSpace("Client")) 또는 @TargetUserSync
@@ -344,8 +344,8 @@ script GameRequestBridgeComponent extends Component
             return
         end
 
-        local result = _DungeonRunServiceLogic:ChooseNode(
-            player.ProfileCode,
+        local result = _ManualExplorationApplicationLogic:ChooseNode(
+            self.Entity,
             runId,
             targetNodeId,
             expectedVersion,
@@ -370,7 +370,7 @@ script GameRequestBridgeComponent extends Component
         string payloadJson,
         integer currentVersion)
         -- 클라이언트는 서버 결과를 cache에 반영하고 UI를 다시 그린다.
-        _DungeonUILogic:ApplyOperationResult(
+        self.ResultPort(
             operation,
             ok,
             code,
@@ -382,6 +382,8 @@ end
 ~~~
 
 대상 Client RPC의 UserId는 메서드 선언이 아니라 서버 호출의 마지막 인수로 붙인다.
+
+현재 구현에서는 `GameRequestBridgeComponent`가 기능별 `GameRequestBridge*Logic`(예: `GameRequestBridgeExplorationLogic.RequestChooseNode`)에 위임하고, 이 Logic이 호출자·요청 형식·권한을 검사한 뒤 `ManualExplorationApplicationLogic.ChooseNode`를 호출한다. 결과는 `SendApplicationResult`/`SendTrackedResult` → Client `ReceiveTrackedResult` → `DeliverResult`가 설치된 `ResultPort`로 UI 쪽(`UIScreenCoordinatorLogic` 계열)에 전달한다.
 
 ### 6.2 요청 필드
 
@@ -442,7 +444,7 @@ LiveOps는 override CAS 성공 뒤 `LiveOpsRevisionChangedEvent(PolicyKey, Revis
 ### 7.2 LocaleDataSet
 
 - 서버는 report.boss_defeated 같은 key와 값만 보낸다.
-- Default 방식의 .localedataset + .csv 8개에 Key, Source, Note, ko, en, zh-cn, zh-tw, ja, es 열을 둔다. WebSync는 사용하지 않는다. Source는 한국어 원문이며 WorldConfig.SourceLanguage=ko다. 현재 6개 언어 모두 LanguageOptionData.enabled=true이며 등록된 5462개 키의 번역값이 채워져 있다. MSW 릴리즈의 지원 언어 등록은 별도로 확인한다.
+- Default 방식의 .localedataset + .csv 8개에 Key, Source, Note, ko, en, zh-cn, zh-tw, ja, es 열을 둔다. WebSync는 사용하지 않는다. Source는 한국어 원문이며 WorldConfig.SourceLanguage=ko다. 현재 6개 언어 모두 LanguageOptionData.enabled=true이며 등록된 5946개 키(`ContentLocaleKeys`, 2026-10-22 실측)의 6개 언어 번역값이 모두 채워져 있다. MSW 릴리즈의 지원 언어 등록은 별도로 확인한다.
 - 정적 Text/PlaceHolder에는 키를 직접 연결하고 IsLocalizationKey=true, AllowAutomaticTranslation=true로 저작한다. 입력값·이름·계정 코드에는 키 플래그를 켜지 않으며 자동번역도 적용하지 않는다.
 - 인수·수치가 포함된 문구는 ClientOnly GetTextFormat/SmartFormat으로 처리한다. printf 형식의 기존 데이터는 FormatLegacy에서 정밀도를 보존하며 네이티브 포맷으로 넘긴다.
 - 언어는 MSW CurrentLocaleId가 소유한다. 활성 6개 언어의 지원 언어 등록과 미지원 언어의 자동번역 선택은 릴리즈 설정·MSW 월드 언어 메뉴에서 확인한다. 준비 중인 언어는 8개 표의 번역을 모두 작성하고 enabled=true 및 로컬라이제이션 감사를 통과한 뒤 지원 언어로 등록한다. enabled는 프로젝트 번역 검증·목록 설정이며 MSW 릴리즈 설정을 변경하지 않는다.
@@ -743,7 +745,7 @@ snapshot에 Entity, Component, 함수, DataSet row 객체를 넣지 않는다.
 ### 12.2 권위 객체
 
 - 수동 Run: Player Entity의 PlayerRunStateComponent가 소유
-- 대안/복구 registry: ServerOnly DungeonRunServiceLogic의 runsByProfileCode[profileCode][runId]
+- 별도 대안 registry는 없다. 런 조회는 PlayerRunStateComponent 상태를 순수 질의 Logic(`ExplorationRunQueryLogic`)으로 읽는다.
 - 영속 DTO: UserDataStorage의 stable key ActiveRun, payload 내부 schemaVersion
 - 동일 ProfileCode의 활성 수동 Run은 1개로 제한하고, 자동 Run은 소대별로 저장하며 서버가 runId·squadId 소유권을 매 요청 재검증
 - 공유 Static map-root는 RunHeader, PendingChoice, version, reward cargo를 보관하지 않는다.
@@ -1261,7 +1263,7 @@ CLOSED → LOADING → CONTENT
 CONTENT → SUBMITTING → CONTENT | ERROR
 ~~~
 
-- ClientOnly NavigationUILogic이 전역 화면 전환을 담당한다.
+- 전역 화면 전환은 ClientOnly `UIScreenStateLogic`(현재 layer·screen 소유, `Navigate`)·`UIScreenCoordinatorLogic`(액션 핸들러 등록)·`UITransitionLogic`(비동기 전환 연출)이 담당한다.
 - UI 표시/숨김은 Enable을 사용하고 Visible을 사용하지 않는다.
 - ButtonClickEvent handler를 저장하고 종료 시 해제한다.
 - Timer/Tween/Event를 화면 종료 때 정리한다.
@@ -1349,7 +1351,7 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 
 ### 18.2 Client playback
 
-ClientOnly ReplayDirectorLogic:
+ClientOnly CombatReplayDirectorLogic(보드 표시는 PlacementCombatPresenterLogic):
 
 - local cursor + speed
 - event type → visual cue adapter
@@ -1564,27 +1566,17 @@ stop
 | PendingJobComponent | Component | Player Entity | ServerOnly/Target | stable key PendingJobs, 소대별 자동 탐험·시설 작업 |
 | PlayerRunStateComponent | Component | Player Entity | ServerOnly/Target | ActiveRun의 계정당 수동 Run 소유 |
 | PlayerLeagueComponent | Component | Player Entity | ServerOnly/Target | stable key League, 시즌·순위·진행권·pendingMatch 소유 |
-| DungeonRunServiceLogic | Logic | World session | ServerOnly | ProfileCode + runId registry, 20Hz headless |
-| DungeonRunControllerComponent | Component | Instance map root | ServerOnly | 직접 조작형 확장 전투를 도입할 때만 사용 |
-| DungeonCombatControllerComponent | Component | Instance map root | ServerOnly | 직접 조작형 확장 combat |
-| CombatantComponent | Component | actor | ServerOnly/Sync | 직접 조작형 확장 transient |
-| DungeonAttackComponent | Attack derived | actor | native override | 직접 조작형 확장 Attack |
-| DungeonHitComponent | Hit derived | actor | native override | 직접 조작형 확장 Hit |
-| StatusEffectComponent | Component | actor | ServerOnly/Sync | 직접 조작형 확장 transient |
-| ProjectileComponent | Component | projectile | ServerOnly | 직접 조작형 확장 transient |
-| RunAiLogic | Logic | World session | ServerOnly | 자동 탐험 pure simulation |
+| ManualExplorationApplicationLogic | Logic | World session | ServerOnly | 수동 Run 명령 처리. Run 조회는 `ExplorationRunQueryLogic`, 스키마 보정은 `ManualExplorationRunDomainLogic` |
+| HeadlessCombatLogic | Logic | World session | ServerOnly | 화면 없는 전투 시뮬레이션과 cue 생성 |
+| AutoExplorationSimulationLogic / AutoExplorationDecisionLogic | Logic | World session | ServerOnly | 자동 탐험 시뮬레이션 / 행동 판단 |
 | CombatFormulaLogic | Logic | World session | ServerOnly | pure |
-| SettlementCoordinatorComponent | Component | Player Entity | ServerOnly | ActiveRun·Resources·Inventory·RunHistory 정산 |
-| NavigationUILogic | Logic | Client | ClientOnly | UI |
-| DungeonUILogic | Logic | Client | ClientOnly | node graph |
-| CombatUILogic | Logic | Client | ClientOnly | HUD/cue |
-| ReplayDirectorLogic | Logic | Client | ClientOnly | playback |
-| OperationResultData | Struct | value | n/a | RPC result |
-| RunSnapshotData | Struct/table | value | ServerOnly | stable key ActiveRun |
-| RunResultDraftData | Struct/table | value | ServerOnly | settlement input |
-| RewardCargoData | Struct/table | value | ServerOnly | transient |
-| RunStateChangedEvent | Event | runtime | ServerOnly | instance |
-| CombatCueEvent | Event/table | runtime/client | bridge | compact cue |
+| ExplorationSettlementServiceLogic | Logic | World session | ServerOnly | ActiveRun·Resources·Inventory·RunHistory 정산 |
+| UIScreenStateLogic / UIScreenCoordinatorLogic / UITransitionLogic | Logic | Client | ClientOnly | 화면 상태·액션 라우팅·전환 연출 |
+| ManualExplorationUILogic / ManualExplorationMapPresenterLogic | Logic | Client | ClientOnly | 탐험 화면·node graph |
+| ExpeditionCombatSessionOrchestratorLogic / PlacementCombatPresenterLogic | Logic | Client | ClientOnly | 전투 세션·배치 전투 HUD/cue |
+| CombatReplayDirectorLogic | Logic | Client | ClientOnly | playback |
+
+직접 조작형 확장 전투용 컴포넌트(맵 루트 컨트롤러, Attack/Hit 파생, 상태이상·투사체 컴포넌트)는 구현되어 있지 않다. 전투는 위 headless 시뮬레이션과 클라이언트 재생으로만 동작한다. RPC 결과·Run 스냅샷·정산 입력·전투 cue는 별도 Struct/Event 스크립트 없이 table로 주고받는다.
 
 ## 25. RPC catalog
 
@@ -1876,7 +1868,7 @@ package를 설치하기 전 README, component 충돌, 저장 key, authority를 �
 | 55 | §5.2·§6 result/error/delta |
 | 56 | §9 idempotency |
 | 57 | §8.5 CAS concurrency |
-| 58 | §8 PlayerDBManager, no generic repository |
+| 58 | §8 PlayerDBManagerComponent, no generic repository |
 | 59 | §8.2 key schema, no relational schema |
 | 60 | §18 compact summary, no runtime blob |
 | 61 | §6.4 durable pending action, no worker outbox |
@@ -1887,7 +1879,7 @@ package를 설치하기 전 README, component 충돌, 저장 key, authority를 �
 | 66 | §6 mLua RPC networking |
 | 67 | §7 DataSet snapshot/version |
 | 68 | §17.4 node graph |
-| 69 | §18 ReplayDirectorLogic |
+| 69 | §18 CombatReplayDirectorLogic |
 | 70 | §18.2 Entity/GridView reuse |
 | 71 | §17 popup/toast/modal |
 | 72 | §7.2·§17.5 localization/accessibility |
@@ -1986,7 +1978,7 @@ package를 설치하기 전 README, component 충돌, 저장 key, authority를 �
 | 등급·테마별 다수 몬스터 | headless encounter snapshot | 일반 후보 풀 최소 2종·복수 적 배치 |
 | 자원 채집과 함정 하위 사건 | activity state + 미니게임 token | drag·판정·채집 재개 |
 | 20Hz 전투 | pure headless engine | same seed step golden |
-| Client replay | bounded cue + VisualReplayDirector + AvatarGUIRenderer | HP·hit/death·재생 속도가 결과 불변 |
+| Client replay | bounded cue + CombatReplayDirectorLogic/PlacementCombatPresenterLogic + AvatarGUIRenderer | HP·hit/death·재생 속도가 결과 불변 |
 | 복합 정산 | Resources·Inventory·Characters·RunHistory + AppliedOps | duplicate claim no-op |
 | 사용자별 Run | PlayerRunState/ProfileCode+runId | 동시 사용자 미혼합 |
 | version concurrency | expectedVersion/UpdateAndWait | stale no mutation |
@@ -2155,9 +2147,9 @@ SpawnByModelId parent는 nil이 아니다.
 
 2026-09-08 통합 당시 보안 회귀 172개 시나리오·381개 RPC 경계 검사와 정적 검사를 통과했다. Maker에서는 이적시장 Navigate 완료, `MODAL/TRANSFER_MARKET` 소유권과 조회 RPC 응답 OK를 확인했다. 당시 우편함은 `FEATURE_DISABLED`여서 데이터 조회 성공으로 세지 않았다. 그 실행은 아래 전체 시나리오 중 빈 우편함 직렬화·방출 견적/취소·Private Release 다중 계정 거래를 증명하지 않는다. 당시 근거는 [통합 검증 기록](../../Archive/Operations/20260911/UI_Branch_Merge_Verification_20260908.md), 장애 주입 범위는 [보안 구현 기록](../../Archive/Operations/20260911/Security_Hardening_20260908.md)에 보존한다. 현행 실행 절차와 미결 관리는 [런북](../Operations/Release_Runbook.md#이적시장-미완료-거래-복구)과 [Private Release 매트릭스](../Operations/Private_Release_Verification.md)를 따른다.
 
-- pure probe: 고정 방출 보상과 시작가 분리, 첫 입찰 24시간, outbid 환불, 낙찰 acquisition/mail, 7일 무입찰 삭제, UTC 일일 5명, 무장비.
+- pure probe: 고정 방출 보상, outbid 환불, 낙찰 acquisition/mail, UTC 일일 5명, 무장비. 2026-10-21부터 방출은 매물을 만들지 않으므로 첫 입찰 24시간·7일 무입찰 삭제는 이미 게시된 구형 경매에만 해당한다.
 - Maker runtime: 홈→이적시장/우편함, 실제 RPC 결과, 빈 우편함 직렬화, 방출 견적/취소, 화면 소유권과 Error 0.
-- Private Release: 2계정 이상 동시 입찰, 재접속 환불/획득, 24시간/7일 실제 deadline, 방출자 우편 도착.
+- Private Release: 2계정 이상 동시 입찰, 재접속 환불/획득, 시스템 매물 마감 실제 deadline, 방출 보상·판매 우편 도착.
 
 ## 37. 리소스와 프레젠테이션 자산 유지보수
 
@@ -2212,7 +2204,6 @@ SpawnByModelId parent는 nil이 아니다.
 | `CombatColliderLogic` | 공격자의 rangeCells 안 후보, 안정 정렬, `maxTargets`, 칸 착탄 |
 | `HeadlessCombatActionLogic` | `alive`와 `hp > 0`을 만족하는 유닛의 기절·선딜·회복·쿨다운·이동 처리 후 새 결정, MP 고유 스킬 발동 또는 일반 스킬/공격 |
 | `HeadlessCombatEffectLogic` | 피해, i-frame, 회복·상태·도발; 배치 전투의 위치 변경·넉백 비활성화 |
-| `MonsterNodeCombatFSMLogic` | 호환 facade. 로컬 판단 없이 cue 재생 경계만 유지 |
 
 `CombatDeterminismFixtureLogic.RunDiagnostics`는 Maker 서버에서 생산 코드를 같은 시드로 두 번
 실행해 일반 속성, 임시 피해감소, 보스, 다수 난전, 라이벌, HP 0 진입의 6개 시나리오 지문을 비교한다.

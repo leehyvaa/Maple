@@ -42,6 +42,9 @@ class LiveAutoBagUIRegression(unittest.TestCase):
         cls.h.load_class("ExplorationCheckpointCodecLogic", {"PendingBattle"})
         cls.h.load_class("ExplorationResultCodecLogic")
         cls.h.load_class("ManualExplorationBagUILogic")
+        # Closed node loot / member equipment windows follow every bag refresh and return at once.
+        cls.h.load_class("NodeLootUILogic", {"Refresh"})
+        cls.h.load_class("DungeonEquipmentUILogic", {"Refresh"})
         cls.h.load_class("ManualExplorationInventoryPresentationLogic")
         cls.h.load_class("ManualExplorationApplicationLogic", {"Result", "Failure"})
         cls.server = cls.h.load_class(

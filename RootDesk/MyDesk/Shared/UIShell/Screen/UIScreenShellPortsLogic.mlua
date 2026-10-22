@@ -9,6 +9,8 @@ script UIScreenShellPortsLogic extends Logic
 		self:InstallPartyStatusHudPresenterLogicPorts()
 		self:InstallExpeditionPresentationSupportLogicPorts()
 		self:InstallManualExplorationBagUILogicPorts()
+		self:InstallManualExplorationMapPresenterLogicPorts()
+		self:InstallPartyStatusHudUILogicPorts()
 		self:InstallLiveAutoExplorationHandoffLogicPorts()
 		self:InstallAccountMaintenanceOverlayLogicPorts()
 		self:RegisterDismissBackPorts()
@@ -229,6 +231,26 @@ script UIScreenShellPortsLogic extends Logic
 		-- The carried bag refreshes the tactical gear row that reads it.
 		_ManualExplorationBagUILogic:RegisterTacticalBagPort({
 			render = function() _TacticalBagUILogic:Render() end
+		})
+		-- A bag drag released over the dungeon equipment window equips that piece (2026-10-22).
+		_ManualExplorationBagUILogic:RegisterBagDropPort({
+			drop = function(row, point) return _DungeonEquipmentUILogic:DropBagRow("default", row, point) end
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallManualExplorationMapPresenterLogicPorts()
+		-- A node's pouch mark opens that node's loot window (2026-10-22).
+		_ManualExplorationMapPresenterLogic:RegisterLootMarkPort({
+			open = function(nodeId) _NodeLootUILogic:Open("default", nodeId) end
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallPartyStatusHudUILogicPorts()
+		-- A player portrait tap on the map opens that member's dungeon equipment window (2026-10-22).
+		_PartyStatusHudUILogic:RegisterPortraitClickPort({
+			open = function(memberIndex) _DungeonEquipmentUILogic:Open("default", memberIndex) end
 		})
 	end
 

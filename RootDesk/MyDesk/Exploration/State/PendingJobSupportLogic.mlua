@@ -238,6 +238,18 @@ script PendingJobSupportLogic extends Logic
 		---@type PlayerResourceComponent
 		local invasionResources = resourcesHandle
 		_ExplorationTestOverrideLogic:ConsumeInvasion(invasionResources, frozenSnapshot.environmentSnapshot)
+		-- Worn equipment at entry (2026-10-22): the frozen run can drop and swap it like a manual run.
+		---@type PlayerInventoryComponent
+		local entryInventory = inventory
+		frozenSnapshot.entryEquipment = {}
+		if entryInventory ~= nil then
+			for _, characterId in ipairs(active.memberIds or {}) do
+				frozenSnapshot.entryEquipment[characterId] = entryInventory:BuildDungeonEquipmentView(characterId)
+			end
+		else
+			-- An empty entry record removes nothing from the account at settlement.
+			log_warning("DE-DUNGEON-EQUIP ENTRY_VIEW_SKIPPED reason=INVENTORY_NOT_READY job=" .. tostring(jobId))
+		end
 		local persisted = self:SupportPersistAutoJob(ownerEntity, pendingJobs, data, frozenSnapshot, jobId,
 			dispatchStorageKey, clientActionId, energyOperationId, nowUtcMs, squadId, active, dungeon, directive,
 			rewardMode, rivalBuild.jobSeed, rivalBuild.matchedRivals, rivalBuild.eligibleRivalCount,

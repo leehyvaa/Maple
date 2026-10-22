@@ -1,0 +1,328 @@
+@Logic
+script NodeLootUILogic extends Logic
+	-- Node loot window (2026-10-22). The map's pouch mark opens the items lying on that node in a grid over the
+	-- right side of the map. Cells are clones of the bag's ItemTemplate, so they render like bag cells. A cell
+	-- dragged onto the bag, or the take button, sends LOOT_TAKE; with a full bag the drag must land on a bag cell,
+	-- which the server puts down on the node in exchange. The window only shows what the server projected.
+	property table Contexts = nil
+	property table Sessions = nil
+	property integer PageSize = 12
+	property integer Columns = 3
+	property number CellPitch = 124
+
+	@ExecSpace("ClientOnly")
+	method void Install(string sessionKey, table context)
+		-- Stores the manual view's facade context.
+		if self.Contexts == nil then self.Contexts = {} end
+		if self.Sessions == nil then self.Sessions = {} end
+		self.Contexts[sessionKey] = context
+		-- The map's pouch marks reach Open through the UI composition root (UIScreenShellPortsLogic).
+		self.Sessions[sessionKey] = { nodeId = "", page = 1, selectedKey = "", cells = {}, connections = {}, wired = false }
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity GetPanel(table c)
+		-- The panel is a sibling of the bag inside the manual window (patch_node_loot_ui.cjs).
+		if c == nil or not isvalid(c.InventoryRoot) or not isvalid(c.InventoryRoot.Parent) then return nil end
+		return c.InventoryRoot.Parent:GetChildByName("NodeLootPanel", false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetRows(table c, string nodeId)
+		-- Loot rows the server projected for a node (visited nodes and their neighbors only).
+		local manual = c ~= nil and c.GetManual() or nil
+		local store = manual ~= nil and manual.nodeLoot ~= nil and manual.nodeLoot[nodeId] or nil
+		return type(store) == "table" and (store.rows or {}) or {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WireButtons(string sessionKey, Entity panel)
+		-- Close, page and take buttons are wired once per panel entity.
+		local session = self.Sessions[sessionKey]
+		if session.wired == panel then return end
+		session.wired = panel
+		local bind = function(name, callback)
+			local button = panel:GetChildByName(name, false)
+			if isvalid(button) then button:ConnectEvent(ButtonClickEvent, callback) end
+		end
+		bind("CloseButton", function() self:Close(sessionKey) end)
+		bind("PrevButton", function() self:TurnPage(sessionKey, -1) end)
+		bind("NextButton", function() self:TurnPage(sessionKey, 1) end)
+		bind("TakeButton", function() self:TakeSelected(sessionKey) end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open(string sessionKey, string nodeId)
+		-- Opens (or switches) the window to one node's loot.
+		local c = self.Contexts ~= nil and self.Contexts[sessionKey] or nil
+		local panel = self:GetPanel(c)
+		if not isvalid(panel) or nodeId == "" then return end
+		local session = self.Sessions[sessionKey]
+		self:WireButtons(sessionKey, panel)
+		if session.nodeId ~= nodeId then
+			session.page = 1
+			session.selectedKey = ""
+		end
+		session.nodeId = nodeId
+		panel.Enable = true
+		_UILogic:SetSiblingIndex(panel.UITransformComponent, 1000000)
+		self:Render(sessionKey)
+		log("[VRF] DE-LOOT PANEL_OPEN node=" .. nodeId .. " kinds=" .. tostring(#self:GetRows(c, nodeId)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close(string sessionKey)
+		-- Hides the window; its cells stay pooled for the next node.
+		local c = self.Contexts ~= nil and self.Contexts[sessionKey] or nil
+		local session = self.Sessions ~= nil and self.Sessions[sessionKey] or nil
+		if session == nil then return end
+		self:CancelDrag(sessionKey)
+		session.nodeId = ""
+		session.selectedKey = ""
+		local panel = self:GetPanel(c)
+		if isvalid(panel) then panel.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession(string sessionKey)
+		-- Screen reset: close and release the cloned cells and their touch subscriptions.
+		local session = self.Sessions ~= nil and self.Sessions[sessionKey] or nil
+		if session == nil then return end
+		self:Close(sessionKey)
+		self:ClearCellHandlers(session)
+		for _, cell in ipairs(session.cells) do
+			if isvalid(cell) then cell:Destroy() end
+		end
+		session.cells = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Refresh(string sessionKey)
+		-- Follows every projection: a node emptied by anyone closes the window.
+		local session = self.Sessions ~= nil and self.Sessions[sessionKey] or nil
+		if session == nil or session.nodeId == "" then return end
+		local c = self.Contexts[sessionKey]
+		if #self:GetRows(c, session.nodeId) == 0 then
+			self:Close(sessionKey)
+			return
+		end
+		self:Render(sessionKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TurnPage(string sessionKey, integer delta)
+		local session = self.Sessions[sessionKey]
+		session.page = session.page + delta
+		self:Render(sessionKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity EnsureCell(string sessionKey, Entity host, integer index)
+		-- Clones the bag's cell template under the panel's grid host on first use.
+		local session = self.Sessions[sessionKey]
+		local cell = session.cells[index]
+		if isvalid(cell) then return cell end
+		local c = self.Contexts[sessionKey]
+		if not isvalid(c.InventoryItemTemplate) then return nil end
+		cell = _SpawnService:SpawnByEntity(c.InventoryItemTemplate, "LootCell_" .. tostring(index), Vector3.zero, host)
+		if not isvalid(cell) then return nil end
+		local transform = cell.UITransformComponent
+		transform.AnchorsMin = Vector2(0.5, 1)
+		transform.AnchorsMax = Vector2(0.5, 1)
+		transform.Pivot = Vector2(0.5, 0.5)
+		local column = (index - 1) % self.Columns
+		local rowIndex = math.floor((index - 1) / self.Columns)
+		transform.anchoredPosition = Vector2((column - 1) * self.CellPitch, -62 - rowIndex * self.CellPitch)
+		session.cells[index] = cell
+		return cell
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearCellHandlers(table session)
+		for entity, list in pairs(session.connections) do
+			for _, connection in ipairs(list) do
+				if isvalid(entity) then entity:DisconnectEvent(connection.eventType, connection.callback) end
+			end
+		end
+		session.connections = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WireCell(string sessionKey, Entity cell, table row)
+		-- Tap selects; a drag carries the row toward the bag, like a bag cell's drag.
+		local session = self.Sessions[sessionKey]
+		local list = {}
+		local connect = function(eventType, callback)
+			table.insert(list, { eventType = eventType, callback = cell:ConnectEvent(eventType, callback) })
+		end
+		connect(ButtonClickEvent, function() self:Select(sessionKey, row.bagKey) end)
+		connect(UITouchDownEvent, function(event) self:BeginDrag(sessionKey, cell, row, event.TouchId, event.TouchPoint) end)
+		connect(UITouchDragEvent, function(event) self:MoveDrag(sessionKey, event.TouchId, event.TouchPoint) end)
+		connect(UITouchUpEvent, function(event) self:EndDrag(sessionKey, event.TouchId, event.TouchPoint) end)
+		connect(UITouchEndDragEvent, function(event) self:EndDrag(sessionKey, event.TouchId, event.TouchPoint) end)
+		session.connections[cell] = list
+	end
+
+	@ExecSpace("ClientOnly")
+	method string RowName(table row)
+		-- Same names as the bag detail: resource labels, growth catalog names, else the carried display name.
+		if row.resourceId ~= nil then
+			local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(row.resourceId)
+			if presentation ~= nil then return presentation.label end
+		end
+		if row.kind ~= "EQUIPMENT" then
+			local catalog = _ManualExplorationInventoryPresentationLogic:EnsureGrowthCatalog()
+			if catalog ~= nil then
+				local name = _GrowthItemCatalogLogic:ItemName(catalog, row.templateId or "")
+				if name ~= "" then return name end
+			end
+		end
+		return row.displayName or row.templateId or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render(string sessionKey)
+		local c = self.Contexts[sessionKey]
+		local session = self.Sessions[sessionKey]
+		local panel = self:GetPanel(c)
+		if not isvalid(panel) or session.nodeId == "" then return end
+		local rows = self:GetRows(c, session.nodeId)
+		local pages = math.max(1, math.ceil(#rows / self.PageSize))
+		session.page = math.max(1, math.min(pages, session.page))
+		local host = panel:GetChildByName("Cells", false)
+		self:ClearCellHandlers(session)
+		local selected = nil
+		for slot = 1, self.PageSize do
+			local row = rows[(session.page - 1) * self.PageSize + slot]
+			local cell = self:EnsureCell(sessionKey, host, slot)
+			if isvalid(cell) then
+				_ManualExplorationInventoryPresentationLogic:ApplyInventoryCell(sessionKey, cell, row)
+				_ManualExplorationInventoryPresentationLogic:ApplyKeepSlotRing(cell, row ~= nil and row.bagKey == session.selectedKey)
+				if row ~= nil then self:WireCell(sessionKey, cell, row) end
+				if row ~= nil and row.bagKey == session.selectedKey then selected = row end
+			end
+		end
+		if selected == nil then session.selectedKey = "" end
+		local party = c.GetPlayerParty()
+		local here = party ~= nil and party.nodeId == session.nodeId
+		local hint = panel:GetChildByName("Hint", false)
+		if isvalid(hint) then
+			local text = here and _PresentationCopyCatalogLogic:Text("ui.manual.loot.hint_drag")
+				or _PresentationCopyCatalogLogic:Text("ui.manual.loot.hint_away")
+			if selected ~= nil then
+				text = _PresentationCopyCatalogLogic:Format("ui.manual.loot.selected", { self:RowName(selected), tostring(selected.quantity or 0) })
+			end
+			hint.TextGUIRendererComponent.Text = text
+		end
+		local take = panel:GetChildByName("TakeButton", false)
+		if isvalid(take) then take.ButtonComponent.Enable = here and selected ~= nil and self:CanTake(sessionKey) end
+		local pageText = panel:GetChildByName("PageText", false)
+		if isvalid(pageText) then pageText.TextGUIRendererComponent.Text = tostring(session.page) .. "/" .. tostring(pages) end
+		for _, name in ipairs({ "PrevButton", "NextButton", "PageText" }) do
+			local entity = panel:GetChildByName(name, false)
+			if isvalid(entity) then entity.Enable = pages > 1 end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Select(string sessionKey, string bagKey)
+		local session = self.Sessions[sessionKey]
+		session.selectedKey = bagKey
+		self:Render(sessionKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanTake(string sessionKey)
+		-- Same edit gate as the bag (no replay, request in flight, battle or pending activity).
+		return _ManualExplorationBagUILogic:CanEdit(sessionKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean BagHasKind(table c, string bagKey)
+		for _, row in ipairs(c.GetInventoryRows() or {}) do
+			if row.bagKey == bagKey then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendTake(string sessionKey, string sourceKey, string targetKey)
+		-- The server decides the merge, the free cell or the exchange; the reply redraws bag and window.
+		local c = self.Contexts[sessionKey]
+		local session = self.Sessions[sessionKey]
+		local manual = c.GetManual()
+		local limit = manual ~= nil and (manual.bagSlotLimit or 0) or 0
+		if targetKey == "" and limit > 0 and #(c.GetInventoryRows() or {}) >= limit and not self:BagHasKind(c, sourceKey) then
+			c.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.loot.bag_full")
+			log("[VRF] DE-LOOT TAKE_BLOCKED reason=BAG_FULL key=" .. sourceKey)
+			return
+		end
+		c.SendCommand("LOOT_TAKE", _HttpService:JSONEncode({ nodeId = session.nodeId, sourceKey = sourceKey, targetKey = targetKey }))
+		log("[VRF] DE-LOOT TAKE_REQUEST node=" .. session.nodeId .. " key=" .. sourceKey .. " target=" .. targetKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TakeSelected(string sessionKey)
+		local session = self.Sessions[sessionKey]
+		if session.selectedKey == "" or not self:CanTake(sessionKey) then return end
+		self:SendTake(sessionKey, session.selectedKey, "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginDrag(string sessionKey, Entity cell, table row, integer touchId, Vector2 point)
+		local c = self.Contexts[sessionKey]
+		local session = self.Sessions[sessionKey]
+		local party = c.GetPlayerParty()
+		if session.drag ~= nil or touchId < -1 or not self:CanTake(sessionKey)
+			or party == nil or party.nodeId ~= session.nodeId then return end
+		session.drag = { row = row, cell = cell, touchId = touchId, origin = point, version = c.GetRun().version, moved = false }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void MoveDrag(string sessionKey, integer touchId, Vector2 point)
+		-- The bag's drag ghost follows the pointer, so a loot drag looks like a bag drag.
+		local c = self.Contexts[sessionKey]
+		local drag = self.Sessions[sessionKey].drag
+		if drag == nil or drag.touchId ~= touchId then return end
+		if not self:CanTake(sessionKey) or c.GetRun().version ~= drag.version then self:CancelDrag(sessionKey); return end
+		local dx = point.x - drag.origin.x; local dy = point.y - drag.origin.y
+		if not drag.moved and dx * dx + dy * dy < 64 then return end
+		drag.moved = true
+		local ghost = c.ScreenRoot:GetChildByName("BagDragGhost", false)
+		if isvalid(ghost) then
+			ghost.Enable = true
+			ghost.UITransformComponent.anchoredPosition = _UILogic:ScreenToLocalUIPosition(point, c.ScreenRoot.UITransformComponent)
+			_UILogic:SetSiblingIndex(ghost.UITransformComponent, 1000000)
+			local icon = ghost:GetChildByName("Icon", false)
+			local source = drag.cell:GetChildByName("Icon", false)
+			if isvalid(icon) and isvalid(source) then icon.SpriteGUIRendererComponent.ImageRUID = source.SpriteGUIRendererComponent.ImageRUID end
+			_SkillStoneIconPresentationLogic:Apply(icon, drag.row.templateId or "")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelDrag(string sessionKey)
+		local c = self.Contexts ~= nil and self.Contexts[sessionKey] or nil
+		local session = self.Sessions ~= nil and self.Sessions[sessionKey] or nil
+		if session == nil or session.drag == nil then return end
+		session.drag = nil
+		local ghost = c ~= nil and isvalid(c.ScreenRoot) and c.ScreenRoot:GetChildByName("BagDragGhost", false) or nil
+		if isvalid(ghost) then ghost.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EndDrag(string sessionKey, integer touchId, Vector2 point)
+		-- Dropped on a bag cell: that cell is the exchange target when the bag is full; anywhere on the bag otherwise.
+		local c = self.Contexts[sessionKey]
+		local drag = self.Sessions[sessionKey].drag
+		if drag == nil or drag.touchId ~= touchId then return end
+		self:CancelDrag(sessionKey)
+		if not drag.moved or not self:CanTake(sessionKey) or c.GetRun().version ~= drag.version then return end
+		if not _ManualExplorationBagUILogic:Contains(c.InventoryRoot, point) then return end
+		local targetKey = ""
+		for entity, row in pairs(c.GetTemp().InventoryCellRows or {}) do
+			if row ~= nil and _ManualExplorationBagUILogic:Contains(entity, point) then targetKey = row.bagKey or "" end
+		end
+		self:SendTake(sessionKey, drag.row.bagKey, targetKey)
+	end
+end

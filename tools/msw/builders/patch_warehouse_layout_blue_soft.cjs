@@ -28,12 +28,9 @@ const left = -BODY / 2 + 2, right = BODY / 2 - 2;
 const listW = right - left - DETAIL_W - GAP, listX = left + listW / 2;
 const detailX = right - DETAIL_W / 2;
 
-// Category tabs: equal widths (scale 0.4 compact art, so rect = 2.5x on-screen size).
-const tabs = ["WEAPON", "ARMOR", "ACCESSORY", "CONSUMABLE", "MATERIAL", "SKILL_STONE"];
-const tabGap = 12, tabW = (right - left - tabGap * 5) / 6;
-tabs.forEach((name, i) => {
-  compact(`${W}/WarehouseTabs/${name}`, [left + tabW / 2 + i * (tabW + tabGap), 0], [tabW, 88]);
-});
+// Category tabs (scale 0.4 compact art, so rect = 2.5x on-screen size). Seven tabs since soul stones (2026-10-22):
+// patch_soul_stone_ui.cjs owns their positions, five over the item list and two over the detail card.
+require("./patch_soul_stone_ui.cjs").applyWarehouseTabs(b);
 b.patch(`${W}/WarehouseTabs`, { rect_size: [BODY, 72] });
 
 for (const tab of ["EquipmentTab", "GrowthItemsTab"]) b.patch(`${W}/${tab}`, { rect_size: [BODY, 720] });

@@ -1219,7 +1219,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 		-- Updates client presentation state for use selected growth item.
 		local slots = self.GrowthSlotDtos ~= nil and self.GrowthSlotDtos.slots or nil
 		local slot = slots ~= nil and slots[self.SelectedGrowthSlotIndex] or nil
-		if slot ~= nil and slot.kind ~= "ENGRAVING" and slot.kind ~= "DIMENSION_FRAGMENT" and slot.kind ~= "MATERIAL" then
+		if slot ~= nil and slot.kind ~= "ENGRAVING" and slot.kind ~= "DIMENSION_FRAGMENT" and slot.kind ~= "MATERIAL"
+			and slot.kind ~= "SOUL_STONE" then
 			_WarehouseItemDialogLogic:OpenUse(slot)
 			return
 		end
@@ -1855,6 +1856,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		if operation ~= "Load" and operation ~= "MarketReleaseQuote" and operation ~= "ReleaseCharacter"
 			and not self:AcceptMaintenanceMutation(operation, tostring(envelope.clientActionId or "")) then
 			local watched = { OptimizeEquipment = true, EquipItem = true, SwapEquipment = true, UnequipItem = true,
+				EquipSoulStone = true, UnequipSoulStone = true,
 				SetGrowthPolicy = true, SetCustomGrowthPolicy = true, ResolveLevelUp = true, ResolveSkillChoice = true,
 				RejectSkillChoice = true, UseSkillStone = true, ExchangeSkillFragments = true, ApplyMagicEngraving = true,
 				ApplyChaosEngraving = true, ApplyTargetedEngraving = true, ApplyEngravingRefine = true,
@@ -1890,6 +1892,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 			end
 			local equipmentFailure = operation == "EquipItem" or operation == "SwapEquipment"
 				or operation == "UnequipItem" or operation == "OptimizeEquipment"
+				or operation == "EquipSoulStone" or operation == "UnequipSoulStone"
 			if equipmentFailure and _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL" then
 				local message = _PresentationCopyCatalogLogic:Text("ui.maintenance.001") .. tostring(envelope.code)
 				self.StatusText.Text = message
@@ -1914,6 +1917,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 			self._T.maintenancePendingPayload = envelope.payloadJson
 			self._T.maintenancePendingIsPreview = false
 		elseif operation == "OptimizeEquipment" or operation == "EquipItem" or operation == "SwapEquipment" or operation == "UnequipItem"
+			or operation == "EquipSoulStone" or operation == "UnequipSoulStone"
 			or operation == "SetGrowthPolicy" or operation == "SetCustomGrowthPolicy"
 			or operation == "ResolveLevelUp" or operation == "ResolveSkillChoice"
 			or operation == "RejectSkillChoice" or operation == "UseSkillStone"

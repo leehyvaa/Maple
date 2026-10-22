@@ -68,23 +68,24 @@
 |----|----|
 | `SCOUT_BUILDING_MAX_LEVEL` | 10 |
 | `SCOUT_SLOT_MAX` | 3 |
-| `SCOUT_SLOT_LV1_3` | 1 |
-| `SCOUT_SLOT_LV4_6` | 2 |
-| `SCOUT_SLOT_LV7_10` | 3 |
-| `SCOUT_REQUEST_TIME_LV1_3` | 6시간 |
-| `SCOUT_REQUEST_TIME_LV4_6` | 5시간 |
-| `SCOUT_REQUEST_TIME_LV7_10` | 4시간 |
 | `SCOUT_PREFERENCE_UNLOCK_LEVEL` | 7 |
-| `SCOUT_PREFERENCE_WEIGHT_LV7_9` | +20% 상대 가중치 |
-| `SCOUT_PREFERENCE_WEIGHT_LV10` | +35% 상대 가중치 |
 | `SCOUT_ABILITY_MIN` | 34 |
 
-| 건물 레벨 | 60~69 | 70~79 | 80~84 | 85~90 |
-|-----------|------:|------:|------:|------:|
-| Lv1~3 | 55% | 37% | 5.5% | 2.5% |
-| Lv4~6 | 48% | 42% | 7.0% | 3.0% |
-| Lv7~9 | 42% | 45% | 9.0% | 4.0% |
-| Lv10 | 38% | 47% | 10.5% | 4.5% |
+슬롯·스카우트 시간·잠재력 구간 가중치·성장방침 선호는 레벨마다 다르며 `LifecycleFacilityData.csv`
+(`scoutSlots`·`scoutDurationMs`·`weightLow/Mid/High/Rare`(합 1000)·`preferenceBoost`)가 소유합니다.
+
+| 건물 레벨 | 슬롯 | 스카우트 시간 | 60~69 | 70~79 | 80~84 | 85~90 | 성장방침 선호(기본 100에 더하는 상대 가중치) |
+|-----------|-----:|------|------:|------:|------:|------:|------:|
+| Lv1 | 1 | 6시간 | 55.0% | 37.0% | 5.5% | 2.5% | — |
+| Lv2 | 1 | 5시간 40분 | 53.1% | 38.1% | 6.1% | 2.7% | — |
+| Lv3 | 1 | 5시간 20분 | 51.2% | 39.2% | 6.6% | 3.0% | — |
+| Lv4 | 2 | 5시간 | 49.3% | 40.3% | 7.2% | 3.2% | — |
+| Lv5 | 2 | 4시간 50분 | 47.5% | 41.4% | 7.7% | 3.4% | — |
+| Lv6 | 2 | 4시간 40분 | 45.5% | 42.6% | 8.3% | 3.6% | — |
+| Lv7 | 3 | 4시간 30분 | 43.7% | 43.7% | 8.8% | 3.8% | +20 |
+| Lv8 | 3 | 4시간 20분 | 41.8% | 44.8% | 9.4% | 4.0% | +25 |
+| Lv9 | 3 | 4시간 10분 | 39.9% | 45.9% | 9.9% | 4.3% | +30 |
+| Lv10 | 3 | 4시간 | 38.0% | 47.0% | 10.5% | 4.5% | +35 |
 ## 스킬/장비
 
 | 키 | 값 |
@@ -97,7 +98,7 @@
 | `FINAL_DAMAGE_REDUCTION_CAP` | 80% |
 | `MAGIC_ENGRAVING_PER_EQUIPMENT` | 3 |
 | `EQUIPMENT_SOCKET_COUNT` | 3 |
-| `HP_PER_VIT` | 10 |
+| 최대 HP | `HP_BASE` 120 + VIT×15 + STR×3 (`CombatFormulaLogic.ComputeMaxHp`, 아래 전투 표) |
 | `PRACTICAL_STAT_CAP` | 80 |
 | `ENGRAVING_TIER_COUNT` | 9 |
 | `ELEMENT_TYPES` | 화염/얼음/바람/땅 |
@@ -131,7 +132,9 @@
 | 숙련의 돌 캐시 상점가 | 차원 결정 3 / 10개 (`CASH_MASTERY_STONE`) |
 | 혼돈 마법각인 주문서 캐시 상점가 | 차원 결정 2 / 1개 (`CASH_ENGRAVING_CHAOS`) |
 | 마법각인 정제석 캐시 상점가 | 차원 결정 1 / 1개 (`CASH_ENGRAVING_REFINE`) |
-| `ENGRAVING_INHERIT_GOLD_COST` | 10,000 메소 / 장비 1회 계승 |
+| `ENGRAVING_INHERIT_GOLD_COST` | 10,000 메소 / 장비 1회 계승 (2026-10-22 영혼석 도입으로 계승 종료, 값만 보존) |
+| 빈 영혼석 제작 (`SoulStoneRecipeData`) | 색마다 50,000 메소 + 하급 광석 30 + 상급 광석 20 + 희귀 자원 5 |
+| `SOUL_STONE_CAPACITY` / `SOUL_STONE_CRAFT_MAX_QUANTITY` | 계정당 영혼석 60개 / 1회 제작 최대 5개 |
 | `CASH_STARTER_WEAPON` | 유료 차원결정 60개(임시·확정 대기) / Lv.7 무기 1개 선택, 차원결정 지급 없음, 계정당 평생 1회, 현재 판매 중지·목록 숨김 |
 | `ENGRAVING_REFINE_GOLD_COST` | 10,000메소 (정제석 기본 재설정 비용) |
 | `ENGRAVING_PROTECTED_REFINE_GOLD_COST` | 총 50,000메소 (정제석 보호 재설정 비용, 기본 비용 포함) |
@@ -145,8 +148,9 @@
 
 | 키 | 값 |
 |----|---:|
-| `HP_BASE` | 80 |
-| `HP_PER_VIT` | 10 |
+| `HP_BASE` | 120 (`CombatFormulaData`) |
+| `SNAPSHOT_HP_VIT_MULTIPLIER` | 15 (`CombatRuntimeRuleData`) |
+| `SNAPSHOT_HP_STR_MULTIPLIER` | 3 (`CombatRuntimeRuleData`) |
 | `ATTACK_PER_MAIN_STAT` | 3 |
 | `HEAL_PER_INT` | 3 |
 | `RANDOM_DAMAGE_MIN` | 0.9 |
@@ -159,8 +163,6 @@
 | `FOREST_AMBUSH_BONUS` | +30% |
 | `TACTICAL_AMBUSH_HP_HEAL_BP` | 500 bp (5%) |
 | `TACTICAL_AMBUSH_SENSE_FLAT` | 감지 +10 (현재 노드 한정·중첩 불가) |
-| `REMOVE_TRACE` | 현재 노드에 연결된 자기 흔적 즉시 삭제 (양 끝 보관 기록, 먼 구간 보존) |
-| `TRACE_BASE_TICKS` | 30틱 |
 | `TACTICAL_GEAR_SLOT_COUNT` | 3 (전술장비 휴대 칸, 종류 중복 불가, 2026-10-22) |
 | `TACTICAL_GEAR_STACK_MAX` / `TACTICAL_GEAR_CRAFT_MAX_QUANTITY` | 보유 99 / 1회 제작 10 |
 | `TACTICAL_TRAP_DAMAGE_FLOOR_BP` / `TACTICAL_TRAP_AGI_REDUCTION_BP_PER_POINT` / `TACTICAL_TRAP_HP_FLOOR_BP` | 함정 피해 하한 20% / 평균 민첩 1당 −0.75% / 대원 HP 하한 1% |
@@ -168,6 +170,8 @@
 | `TACTICAL_AUTO_SMOKE_DEAD_MEMBERS` / `TACTICAL_AUTO_SMOKE_ENEMY_HP_BP` | 자동 연막: 2명 이상 쓰러짐 + 적 HP 25% 이상 |
 | `TACTICAL_AUTO_SCOUT_AVG_HP_BP` / `TACTICAL_AUTO_TRAP_MIN_LINKS` | 자동 정찰: 던전 안 평균 HP 50% 이하 / 자동 함정: 연결 3개 이상 갈림길 |
 | 전술장비 등급 효과 (`TacticalGearData`) | 힐 30/40/50%, 연막 직전 노드/무료 이동 1/2회, 정찰 반경 2/2+함정/3, 함정 30/40/50% |
+| `REMOVE_TRACE` | 현재 노드에 연결된 자기 흔적 즉시 삭제 (양 끝 보관 기록, 먼 구간 보존) |
+| `TRACE_BASE_TICKS` | 30틱 |
 | `TRACE_MIN_TICKS` | 20틱 (테마 보정 전) |
 | `EXHAUSTED_TRACE_BONUS_TICKS` | +10틱 |
 | `TRACE_RECENT_TICKS` | 20틱 이하 선명, 21틱 이상 흐릿 |
@@ -282,7 +286,7 @@
 | `MANUAL_MONSTER_ACTION_DELAY_TICKS` | 10틱 (사냥 후 획득/정비 지연) |
 | `MANUAL_RESOURCE_ACTION_DELAY_TICKS` | 10틱 (채집/채광 후 정비 지연) |
 | `MANUAL_RIVAL_COMBAT_ACTION_DELAY_TICKS` | 10틱 (승자 전열 정비/약탈 수습 지연) |
-| `MANUAL_EVENT_ACTION_DELAY_TICKS` | 0틱 (이벤트 노드는 지연 없음) |
+| 이벤트 노드 행동 지연 (데이터 키 없음) | 0틱 (`ManualExplorationPartyDomainLogic.GetNodeFunctionActionDelayTicks`가 몬스터·채집·라이벌 외에는 0을 반환. 이벤트 행동 비용은 별도 키 `MANUAL_EVENT_ACTION_GAUGE_UNIT`=100) |
 
 ### 운/보상
 
@@ -367,6 +371,7 @@
 | `SUPPLY_DEPLETION_RETIRE_COUNT` | 4 |
 | `SUPPLY_RETIRE_RESOURCE_KEEP_RATE` | 30% |
 | `MANUAL_ESCAPE_RETAINED_REWARD_BP` | 10000 (경험치·선택된 10종류 전량) |
+| `MANUAL_BAG_SLOT_LIMIT` | 12칸 (`ExplorationNumericRuleData`, 2026-10-22 이후 시작한 탐험의 탐험가방 최대 종류 수. 넘치면 노드 전리품) |
 | `ABANDON_RUN_RESOURCE_KEEP_RATE` | 0% |
 | `SUPPLY_DEPLETION_1_COMBAT_MOD` | -10% |
 | `SUPPLY_DEPLETION_2_COMBAT_MOD` | -20% |

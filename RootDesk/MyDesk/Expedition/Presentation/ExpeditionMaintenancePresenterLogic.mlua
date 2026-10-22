@@ -340,10 +340,12 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		end
 		button.Entity.Enable = true
 		local quantity = content:GetChildByName("Quantity", false)
+		-- A soul stone is one unique item, so its tile shows no stack count.
+		local countText = slot.hideCount == true and "" or tostring(slot.count or 0)
 		if isvalid(quantity) then
 			content.TextGUIRendererComponent.Text = ""
-			quantity.TextGUIRendererComponent.Text = tostring(slot.count or 0)
-		else content.TextGUIRendererComponent.Text = tostring(slot.count or 0) end
+			quantity.TextGUIRendererComponent.Text = countText
+		else content.TextGUIRendererComponent.Text = countText end
 			content.SpriteGUIRendererComponent.ImageRUID = DataRef(
 				selected and frameRuids.active or frameRuids.inactive)
 		if isvalid(icon) then
@@ -456,7 +458,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 				if not isvalid(label) then label = view.useActionButton.Entity:GetFirstChildComponentByTypeName("MOD.Core.TextGUIRendererComponent", true) end
 				if isvalid(label) then
 					label.Text = _PresentationCopyCatalogLogic:Text(slot.kind == "DIMENSION_FRAGMENT"
-						and "ui.maintenance.dimension_exchange" or "ui.maintenance.use_item")
+						and "ui.maintenance.dimension_exchange" or (slot.kind == "SOUL_STONE" and "ui.soulstone.engrave_action" or "ui.maintenance.use_item"))
 					if slot.kind == "DIMENSION_FRAGMENT" and type(slot.exchangeCost) == "number" then
 						label.Text = label.Text .. " (" .. tostring(slot.exchangeCost) .. " : 1)"
 					end
@@ -532,8 +534,9 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		local ownerLabel = content:GetChildByName("OwnerLabel", false)
 		local equippedBadge = content:GetChildByName("EquippedBadge", false)
 		local equippedBadgeLabel = isvalid(equippedBadge) and equippedBadge:GetChildByName("Label", false) or nil
+		-- Soul stone rows (noStripe) have no grade, so they draw no strip.
 		_ItemGradePresentationLogic:ApplyItemStripeTrimmed(content,
-			slot ~= nil and slot.visible == true and slot.itemId or "", "EQUIPMENT",
+			slot ~= nil and slot.visible == true and slot.noStripe ~= true and slot.itemId or "", "EQUIPMENT",
 			slot ~= nil and slot.equipmentLevel or 0, stripeSideTrim)
 		_ItemGradePresentationLogic:ApplySelectionRing(content, slot ~= nil and slot.visible == true and slot.selected == true)
 		if slot == nil or slot.visible ~= true then
@@ -547,7 +550,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			levelBadge.Enable = true
 				levelBadge.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid("UI.LEVEL_BADGE"))
 			local label = levelBadge:GetChildByName("Label")
-			label.TextGUIRendererComponent.Text = "Lv."..tostring(slot.equipmentLevel or 1)
+			label.TextGUIRendererComponent.Text = slot.badgeText or ("Lv."..tostring(slot.equipmentLevel or 1))
 		end
 		button.Entity.Enable = true
 			content.SpriteGUIRendererComponent.ImageRUID = DataRef(

@@ -1,0 +1,238 @@
+@Logic
+script DungeonEquipmentDomainLogic extends Logic
+
+	-- Dungeon equipment (2026-10-22). Node loot runs record each player member's worn weapon, armor and
+	-- accessory in party.memberEquipment at entry. In the dungeon a member can wear bag equipment
+	-- (EQUIP_ITEM) or put a piece into the bag (UNEQUIP_ITEM); the worn piece and the bag swap places. A piece
+	-- keeps its source account instance (sourceItemId), so an owned item keeps its identity in the bag and on
+	-- the node. A monster rout leaves the worn pieces on the node like the bag. Settlement reconciles the
+	-- account: final worn pieces are equipped, taken-home instances stay owned, and entry pieces that ended
+	-- neither worn nor taken home are lost. Soul stones never leave the account.
+	method table SlotList()
+		return { "WEAPON", "ARMOR", "ACCESSORY" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsEnabled(table manual, table party)
+		return _NodeLootDomainLogic:IsEnabled(manual) and party ~= nil and type(party.memberEquipment) == "table"
+			and party.memberEquipment.schemaVersion == 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InitPartyEquipment(table manual, table party, table viewsByCharacter)
+		-- Entry record; the entry instance ids are what settlement may remove when they are lost.
+		if not _NodeLootDomainLogic:IsEnabled(manual) or party == nil then return end
+		local members = {}
+		local startItemIds = {}
+		for characterId, view in pairs(viewsByCharacter or {}) do
+			local worn = {}
+			for _, slot in ipairs(self:SlotList()) do
+				local piece = view[slot]
+				if piece ~= nil and (piece.templateId or "") ~= "" then
+					worn[slot] = { templateId = piece.templateId, itemLevel = piece.itemLevel or 1,
+						sourceItemId = piece.sourceItemId or "", optimizedCharacterId = piece.optimizedCharacterId or "" }
+					if (piece.sourceItemId or "") ~= "" then table.insert(startItemIds, piece.sourceItemId) end
+				end
+			end
+			worn.schemaVersion = 1
+			members[characterId] = worn
+		end
+		party.memberEquipment = { schemaVersion = 1, members = members, startItemIds = startItemIds }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PieceToItem(table piece)
+		-- A worn piece as a bag row input; an owned instance keeps its own bag kind. The name matches the
+		-- catalog name dropped equipment carries (ManualProgressionCargoSupportLogic.BuildSettlementItems).
+		local entry = _EquipmentCatalogLogic:GetOwned(piece.templateId or "")
+		return { kind = "EQUIPMENT", templateId = piece.templateId, quantity = 1, itemLevel = piece.itemLevel or 1,
+			displayName = entry ~= nil and (entry.name or piece.templateId) or piece.templateId,
+			sourceItemId = (piece.sourceItemId or "") ~= "" and piece.sourceItemId or nil,
+			optimizedCharacterId = (piece.optimizedCharacterId or "") ~= "" and piece.optimizedCharacterId or nil }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table TakeOneFromBag(table party, table row)
+		-- Removes one unit of an equipment bag kind and returns it as a worn piece.
+		local kept = {}
+		local taken = nil
+		for _, item in ipairs(party.recoveredItems.rows or {}) do
+			if taken == nil and _ManualProgressionCargoSupportLogic:BuildRecoveredItemKey(item) == row.itemKey then
+				taken = { templateId = item.templateId, itemLevel = item.itemLevel or 1,
+					sourceItemId = item.sourceItemId or "", optimizedCharacterId = item.optimizedCharacterId or "" }
+				if (item.quantity or 0) > 1 then
+					item.quantity -= 1
+					table.insert(kept, item)
+				end
+			else
+				table.insert(kept, item)
+			end
+		end
+		if taken == nil then return nil end
+		party.recoveredItems.rows = #kept > 0 and kept or nil
+		return taken
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindSnapshot(table party, string characterId)
+		for _, snapshot in ipairs(party.snapshots or {}) do
+			if snapshot.characterId == characterId then return snapshot end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyRebuiltSnapshot(table party, string characterId, table rebuilt)
+		-- The rebuilt snapshot carries every equipment-derived value; run-owned values stay from the old one.
+		for index, snapshot in ipairs(party.snapshots or {}) do
+			if snapshot.characterId == characterId then
+				for key, value in pairs(snapshot) do
+					if rebuilt[key] == nil then rebuilt[key] = value end
+				end
+				for _, key in ipairs({ "currentHpBp", "injurySeverity", "injuryPowerBp", "displayName",
+					"placementCell", "squadId", "dungeonConvenience", "eventCombatStatuses", "ambushCombat",
+					"rivalAmbushBonusBp", "injuryHealCapBp", "slotId" }) do
+					rebuilt[key] = snapshot[key]
+				end
+				party.snapshots[index] = rebuilt
+				return
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyCommand(table manual, string command, string argument, table rebuildPort)
+		-- EQUIP_ITEM { characterId, sourceKey } wears one bag equipment (the worn piece goes to the bag);
+		-- UNEQUIP_ITEM { characterId, slot } puts a worn piece into the bag. Free actions like bag commands.
+		-- rebuildPort.rebuild(characterId, pieces) returns the member's snapshot wearing those pieces, or nil.
+		local party = manual.parties[manual.playerPartyId]
+		if not self:IsEnabled(manual, party) then return { ok = false, code = "COMMAND_NOT_ALLOWED" } end
+		if party.state ~= "ACTIVE" or manual.autoMode == true or party.bossEngaged == true or party.pendingNodeBattle ~= nil
+			or (party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD")
+			or (party.pendingActivity ~= nil and party.pendingActivity.kind ~= "NONE") then
+			return { ok = false, code = "BAG_STATE_INVALID" }
+		end
+		local request = _RequestPayloadCodecLogic:DecodeRequestJson(argument)
+		if type(request) ~= "table" or type(request.characterId) ~= "string" then return { ok = false, code = "EQUIP_REQUEST_INVALID" } end
+		local worn = party.memberEquipment.members[request.characterId]
+		local snapshot = self:FindSnapshot(party, request.characterId)
+		if worn == nil or snapshot == nil then return { ok = false, code = "EQUIP_MEMBER_INVALID" } end
+		local normalized = _ManualProgressionCargoSupportLogic:EnsureRecoveredItems(party)
+		if not normalized.ok then return normalized end
+		local bagRows = _ManualProgressionCargoSupportLogic:BuildOrderedBagRows(party)
+		local pieces = {}
+		for _, slot in ipairs(self:SlotList()) do pieces[slot] = worn[slot] end
+		local slot = ""
+		local source = nil
+		if command == "EQUIP_ITEM" then
+			for _, row in ipairs(bagRows) do
+				if row.bagKey == request.sourceKey and row.kind == "EQUIPMENT" then source = row end
+			end
+			if source == nil then return { ok = false, code = "BAG_ITEM_STALE" } end
+			local template = _EquipmentCatalogLogic:BuildInventoryItem("", source.templateId or "", false)
+			if template == nil then return { ok = false, code = "EQUIPMENT_TEMPLATE_NOT_FOUND" } end
+			if (snapshot.level or 1) < (template.minLevel or 1) then return { ok = false, code = "EQUIPMENT_LEVEL_TOO_LOW" } end
+			local optimizedFor = source.optimizedCharacterId or ""
+			if optimizedFor ~= "" and optimizedFor ~= request.characterId then
+				return { ok = false, code = "EQUIPMENT_OPTIMIZED_FOR_OTHER" }
+			end
+			slot = template.slot or ""
+			pieces[slot] = { templateId = source.templateId, itemLevel = source.itemLevel or 1,
+				sourceItemId = source.sourceItemId or "", optimizedCharacterId = optimizedFor }
+		elseif command == "UNEQUIP_ITEM" then
+			slot = request.slot or ""
+			if worn[slot] == nil then return { ok = false, code = "EQUIP_SLOT_EMPTY" } end
+			local merges = false
+			local key = "I:" .. _ManualProgressionCargoSupportLogic:BuildRecoveredItemKey(self:PieceToItem(worn[slot]))
+			for _, row in ipairs(bagRows) do if row.bagKey == key then merges = true end end
+			if not merges and #bagRows >= _NodeLootDomainLogic:SlotLimit() then return { ok = false, code = "BAG_FULL" } end
+			pieces[slot] = nil
+		else
+			return { ok = false, code = "COMMAND_NOT_ALLOWED" }
+		end
+		if slot ~= "WEAPON" and slot ~= "ARMOR" and slot ~= "ACCESSORY" then return { ok = false, code = "EQUIP_SLOT_INVALID" } end
+		-- Rebuild before any mutation, so a failed rebuild leaves the bag and the worn pieces untouched.
+		local rebuilt = rebuildPort ~= nil and rebuildPort.rebuild(request.characterId, pieces) or nil
+		if rebuilt == nil then return { ok = false, code = "EQUIP_SNAPSHOT_FAILED" } end
+		local previous = worn[slot]
+		if source ~= nil then
+			local taken = self:TakeOneFromBag(party, source)
+			if taken == nil then return { ok = false, code = "BAG_ITEM_STALE" } end
+			worn[slot] = taken
+		else
+			worn[slot] = nil
+		end
+		if previous ~= nil then
+			local added = _ManualProgressionCargoSupportLogic:AddRecoveredItem(party, self:PieceToItem(previous), "")
+			if not added.ok then return added end
+		end
+		self:ApplyRebuiltSnapshot(party, request.characterId, rebuilt)
+		log("[VRF] DE-DUNGEON-EQUIP " .. command .. " character=" .. request.characterId .. " slot=" .. slot
+			.. " wore=" .. tostring(worn[slot] ~= nil and worn[slot].templateId or "")
+			.. " bagged=" .. tostring(previous ~= nil and previous.templateId or "") .. " turn=" .. tostring(manual.turn or 0))
+		return { ok = true, code = "OK", stopReason = manual.stopReason or "USER_CHOICE" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InitFromSnapshots(table manual, table party)
+		-- NPC parties carry no account items; their worn pieces come from the combat snapshot's equipment
+		-- (<slot>TemplateId plus the slot's entry level; sourceItemId empty), so a player who picks one up
+		-- receives a new instance at settlement. Player-derived snapshots keep template ids only in those fields.
+		if not _NodeLootDomainLogic:IsEnabled(manual) or party == nil or party.memberEquipment ~= nil
+			or party.partyId == manual.playerPartyId then return end
+		local members = {}
+		for index, snapshot in ipairs(party.snapshots or {}) do
+			local worn = { schemaVersion = 1 }
+			local bonuses = snapshot.equipmentBonuses or {}
+			for _, slot in ipairs(self:SlotList()) do
+				local templateId = bonuses[string.lower(slot) .. "TemplateId"] or ""
+				local level = 1
+				for _, entry in ipairs(bonuses.equipmentEntries or {}) do
+					if entry.slot == slot then
+						level = entry.level or 1
+						if templateId == "" then templateId = entry.templateId or "" end
+					end
+				end
+				if templateId ~= "" then
+					worn[slot] = { templateId = templateId, itemLevel = level, sourceItemId = "", optimizedCharacterId = "" }
+				end
+			end
+			members[(snapshot.characterId or "") ~= "" and snapshot.characterId or ("npc-" .. tostring(index))] = worn
+		end
+		party.memberEquipment = { schemaVersion = 1, members = members, startItemIds = {} }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DropWorn(table manual, table party, string nodeId)
+		-- A monster rout leaves every worn piece on the defeat node; soul stones are not pieces.
+		self:InitFromSnapshots(manual, party)
+		if not self:IsEnabled(manual, party) then return { ok = true, code = "OK", dropped = 0 } end
+		local store = _NodeLootDomainLogic:GetStore(manual, nodeId, true)
+		if store == nil then return { ok = false, code = "LOOT_NODE_INVALID" } end
+		local dropped = 0
+		for characterId, worn in pairs(party.memberEquipment.members) do
+			for _, slot in ipairs(self:SlotList()) do
+				local piece = worn[slot]
+				if piece ~= nil then
+					local added = _ManualProgressionCargoSupportLogic:AddRecoveredItem(store, self:PieceToItem(piece), "")
+					if not added.ok then return added end
+					worn[slot] = nil
+					dropped += 1
+				end
+			end
+		end
+		if dropped > 0 then
+			log("[VRF] DE-LOOT DROP_WORN party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId)
+				.. " pieces=" .. tostring(dropped))
+		end
+		return { ok = true, code = "OK", dropped = dropped }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSettlementReceipt(table party)
+		-- Frozen into the settlement cargo; the inventory grant reconciles worn pieces from this copy only.
+		if party == nil or type(party.memberEquipment) ~= "table" or party.memberEquipment.schemaVersion ~= 1 then return nil end
+		return { schemaVersion = 1, members = _AsyncSnapshotLogic:CopyValue(party.memberEquipment.members or {}),
+			startItemIds = _AsyncSnapshotLogic:CopyValue(party.memberEquipment.startItemIds or {}) }
+	end
+end

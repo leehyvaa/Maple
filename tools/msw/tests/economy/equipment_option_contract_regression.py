@@ -730,7 +730,7 @@ class EquipmentOptionContract(unittest.TestCase):
                 assert(not direct.ok and direct.code==code)
                 assert(_HttpService:JSONEncode(data)==raw, 'failed preflight mutated detached data')
             end
-            for _,version in ipairs({4,99,'3',false,-1,0.5}) do
+            for _,version in ipairs({5,99,'3',false,-1,0.5}) do
                 local data=fixture();data.growthDataVersion=version
                 rejected(data,'INVENTORY_GROWTH_SCHEMA_UNSUPPORTED')
             end
@@ -759,7 +759,7 @@ class EquipmentOptionContract(unittest.TestCase):
                 assert(type(restored.appliedOps)=='table' and restored.appliedOps.schemaVersion==1)
                 assert(restored.itemUseBindings['old-use'].fingerprint=='held-binding')
                 assert(restored.pendingEngravingChoice.token=='held-choice' and restored.stackables.mastery_stone==17)
-                assert(restored.dataVersion==8)
+                assert(restored.dataVersion==(rootVersion==1 and 9 or 8))
                 local second=inventory:MigrateToCurrent()
                 assert(second.ok and not second.changed, 'ledger supplementation repeated')
             end
@@ -775,12 +775,19 @@ class EquipmentOptionContract(unittest.TestCase):
                     inventory:RestorePayload(saved)
                     assert(inventory:ValidatePayload())
                     local loaded=inventory:GetData()
-                    assert(loaded.items.owned.bonuses.str==99 and loaded.items.owned.engravingSockets[1].value==42)
+                    -- Soul stones (growthDataVersion 4): the engraving moves to an unequipped stone, original kept.
+                    assert(loaded.items.owned.bonuses.str==99 and loaded.items.owned.engravingSockets[1].occupied==false)
+                    assert(loaded.soulStones['soul-migrated:owned'].engravingSockets[1].value==42)
+                    assert(loaded.soulStones['soul-migrated:owned'].color=='RED')
+                    assert(loaded.soulStones['soul-migrated:owned'].boundCharacterId=='')
+                    assert(loaded.soulStoneMigration.items.owned.sockets[1].value==42)
                     assert(loaded.items.owned.optimizationActionId=='retained-item-receipt')
                     assert(loaded.items.owned.optimizedCharacterId=='hero')
                     assert(loaded.stackables.mastery_stone==17 and loaded.appliedOps['old-grant']==true)
-                    assert(loaded.unknownOwnedField.held==23 and loaded.growthDataVersion==3)
+                    assert(loaded.unknownOwnedField.held==23 and loaded.growthDataVersion==4)
                     assert(loaded.pendingEngravingChoice.token=='held-choice')
+                    assert(loaded.pendingEngravingChoice.itemInstanceId=='soul-migrated:owned')
+                    assert(loaded.pendingEngravingChoice.targetKind=='SOUL_STONE')
                     assert(loaded.pendingEngravingChoice.candidateSocket.value==19)
                     assert(loaded.pendingEngravingChoice.costSnapshot.engraving_scroll_chaos_free==1)
                     assert(loaded.itemUseBindings['old-use'].fingerprint=='held-binding')

@@ -1,0 +1,192 @@
+"""Node loot (2026-10-22): bag kind cap, monster-rout drops, discards, LOOT_TAKE and AI pickup; no Maker or DB."""
+import json
+import sys
+import unittest
+from pathlib import Path
+from lupa.lua54 import LuaRuntime, lua_type
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+from mlua_test_harness import method_bodies, lower_compound_assignments, lower_continue
+
+CARGO = {'GetOrderedResourceIds', 'GetEmergencyBagLimit', 'BuildOrderedBagRows', 'BuildCarriedBagView',
+    'EnsureRecoveredItems', 'CreateRecoveredItems', 'BuildRecoveredItemKey', 'AddRecoveredItem', 'BagKindPriority'}
+
+
+class NodeLootRegression(unittest.TestCase):
+    def load(self, relative, global_name, selected=None):
+        obj = self.lua.table()
+        self.lua.globals()[global_name] = obj
+        for name, params, body in method_bodies((ROOT / relative).read_text(encoding='utf-8-sig')):
+            if selected is None or name in selected:
+                names = [p.strip().split()[-1] for p in params.split(',') if p.strip()]
+                obj[name] = self.lua.eval('function(self' + (', ' + ', '.join(names) if names else '') + ')\n'
+                    + lower_continue(lower_compound_assignments(body)) + '\nend')
+        return obj
+
+    def setUp(self):
+        self.lua = LuaRuntime(unpack_returned_tuples=True)
+        self.load('RootDesk/MyDesk/Exploration/Domain/ManualProgressionCargoSupportLogic.mlua',
+            '_ManualProgressionCargoSupportLogic', CARGO)
+        self.load('RootDesk/MyDesk/Exploration/Domain/NodeLootDomainLogic.mlua', '_NodeLootDomainLogic')
+        self.lua.execute('''
+            function log() end
+            function copy(value)
+                if type(value)~='table' then return value end
+                local result={} for key,item in pairs(value) do result[key]=copy(item) end return result
+            end
+            bag=_ManualProgressionCargoSupportLogic; loot=_NodeLootDomainLogic
+            bag.EmergencyBagLimit=10
+            _AsyncSnapshotLogic={CopyValue=function(_,value)return copy(value)end}
+            _ExplorationRuleCatalogLogic={GetInteger=function(_,id)
+                assert(id=='MANUAL_BAG_SLOT_LIMIT', id) return 4 end}
+            grades={['EQ_RARE']='RARE',['EQ_COMMON']='COMMON'}
+            _GrowthItemCatalogLogic={ResolveItemGrade=function(_,id)return grades[id] or 'COMMON' end,
+                GradeOrder=function(_,grade)return grade=='RARE' and 3 or 1 end}
+            _InventoryOperationCatalogLogic={CanonicalEngravingScrollId=function(_,id)return id end,
+                IsRetiredUnusedMaterial=function()return false end,IsDungeonOnlyItem=function()return false end}
+            _RequestPayloadCodecLogic={DecodeRequestJson=function()return request end}
+            function makeParty(id, nodeId)
+                return {partyId=id,state='ACTIVE',nodeId=nodeId,recoveredResources={low_ore=3,mid_mana_stone=2},
+                    recoveredItems={schemaVersion=1,appliedDropKeys={schemaVersion=1,['old-drop']=true},rows={
+                        {kind='MATERIAL',templateId='M1',itemKey='MATERIAL:M1',quantity=1},
+                        {kind='EQUIPMENT',templateId='EQ_COMMON',itemKey='EQUIPMENT:EQ_COMMON',quantity=1,itemLevel=2}}}}
+            end
+            player=makeParty('P01','N1')
+            rival=makeParty('R01','N2')
+            manual={turn=5,playerPartyId='P01',partyOrder={'P01','R01'},parties={P01=player,R01=rival},
+                carriedItemRuleVersion='manual-carried-items-v1',nodeLootRuleVersion=1}
+            function keys(holder)
+                local out={} for _,row in ipairs(bag:BuildOrderedBagRows(holder)) do table.insert(out,row.bagKey) end
+                return table.concat(out,',')
+            end
+        ''')
+
+    def snapshot(self, name):
+        def decode(value):
+            if lua_type(value) != 'table':
+                return value
+            return {str(k): decode(v) for k, v in value.items()}
+        return json.dumps(decode(self.lua.globals()[name]), sort_keys=True)
+
+    def test_legacy_runs_keep_uncapped_bags(self):
+        self.lua.execute('manual.nodeLootRuleVersion=nil;player.recoveredResources.high_ore=1')
+        before = self.snapshot('manual')
+        self.lua.execute('assert(loot:EnforceAllBags(manual).dropped==0)')
+        self.lua.execute('assert(loot:DropRoutedBag(manual,player,"N1").dropped==0)')
+        self.lua.execute('assert(not loot:ApplyLootCommand(manual,"LOOT_TAKE","x").ok)')
+        self.assertEqual(before, self.snapshot('manual'))
+
+    def test_overflow_kinds_fall_on_the_node_and_rerun_is_a_no_op(self):
+        self.lua.execute('''
+            player.recoveredResources.high_ore=4
+            player.treasureKey={held=true}
+            player.cargoOrder={'R:low_ore','R:mid_mana_stone','R:treasure_key','I:MATERIAL:M1','I:EQUIPMENT:EQ_COMMON','R:high_ore'}
+            local capped=loot:EnforceAllBags(manual)
+            assert(capped.ok and capped.dropped==2+0, capped.dropped)
+            assert(keys(player)=='R:low_ore,R:mid_mana_stone,R:treasure_key,I:MATERIAL:M1', keys(player))
+            assert(keys(manual.nodeLoot.N1)=='R:high_ore,I:EQUIPMENT:EQ_COMMON', keys(manual.nodeLoot.N1))
+            assert(manual.nodeLoot.N1.recoveredResources.high_ore==4 and player.recoveredResources.high_ore==0)
+            assert(manual.nodeLoot.N1.recoveredItems.rows[1].itemLevel==2)
+            assert(player.recoveredItems.appliedDropKeys['old-drop'])
+            assert(player.lastBagOverflow.kinds==2 and player.lastBagOverflow.nodeId=='N1')
+        ''')
+        before = self.snapshot('manual')
+        self.lua.execute('assert(loot:EnforceAllBags(manual).dropped==0)')
+        self.assertEqual(before, self.snapshot('manual'))
+
+    def test_monster_rout_keeps_only_the_take_home_kind_and_merges_into_existing_loot(self):
+        self.lua.execute('''
+            player.treasureKey={held=true}
+            player.cargoOrder={'I:EQUIPMENT:EQ_COMMON','R:low_ore'}
+            local store=loot:GetStore(manual,'N1',true); store.recoveredResources.low_ore=7
+            player.state='FORCED_ROUTED'
+            local dropped=loot:DropRoutedBag(manual,player,'N1')
+            assert(dropped.ok and dropped.dropped==3, dropped.dropped)
+            assert(keys(player)=='I:EQUIPMENT:EQ_COMMON,R:treasure_key', keys(player))
+            assert(manual.nodeLoot.N1.recoveredResources.low_ore==10)
+            assert(manual.nodeLoot.N1.recoveredResources.mid_mana_stone==2)
+            -- A routed party is no longer capped (its bag is the settlement input now).
+            assert(loot:EnforceBagCapacity(manual,player).dropped==0)
+        ''')
+
+    def test_loot_take_merges_fills_and_exchanges(self):
+        self.lua.execute('''
+            local store=loot:GetStore(manual,'N1',true)
+            store.recoveredResources.low_ore=5; store.recoveredResources.high_ore=1
+            assert(bag:AddRecoveredItem(store,{kind='EQUIPMENT',templateId='EQ_RARE',quantity=1,itemLevel=9},'').ok)
+            request={nodeId='N2',sourceKey='R:high_ore'}
+            assert(loot:ApplyLootCommand(manual,'LOOT_TAKE','x').code=='LOOT_NOT_HERE')
+            request={nodeId='N1',sourceKey='R:low_ore'}
+            assert(loot:ApplyLootCommand(manual,'LOOT_TAKE','x').ok)
+            assert(player.recoveredResources.low_ore==8 and #bag:BuildOrderedBagRows(player)==4)
+            request={nodeId='N1',sourceKey='I:EQUIPMENT:EQ_RARE'}
+            assert(loot:ApplyLootCommand(manual,'LOOT_TAKE','x').code=='BAG_FULL')
+            request={nodeId='N1',sourceKey='I:EQUIPMENT:EQ_RARE',targetKey='R:mid_mana_stone'}
+            assert(loot:ApplyLootCommand(manual,'LOOT_TAKE','x').ok)
+            assert(keys(player)=='R:low_ore,I:EQUIPMENT:EQ_RARE,I:MATERIAL:M1,I:EQUIPMENT:EQ_COMMON', keys(player))
+            assert(manual.nodeLoot.N1.recoveredResources.mid_mana_stone==2)
+            request={nodeId='N1',sourceKey='I:EQUIPMENT:EQ_RARE'}
+            assert(loot:ApplyLootCommand(manual,'LOOT_TAKE','x').code=='LOOT_ITEM_STALE')
+            request={nodeId='N1',sourceKey='R:high_ore',targetKey='R:low_ore'}
+            assert(loot:ApplyLootCommand(manual,'LOOT_TAKE','x').ok)
+            request={nodeId='N1',sourceKey='R:mid_mana_stone',targetKey='R:high_ore'}
+            assert(loot:ApplyLootCommand(manual,'LOOT_TAKE','x').ok)
+            request={nodeId='N1',sourceKey='R:low_ore',targetKey='R:mid_mana_stone'}
+            assert(loot:ApplyLootCommand(manual,'LOOT_TAKE','x').ok)
+            assert(manual.nodeLoot.N1.recoveredResources.mid_mana_stone==2)
+            request={nodeId='N1',sourceKey='R:mid_mana_stone',targetKey='R:low_ore'}
+            assert(loot:ApplyLootCommand(manual,'LOOT_TAKE','x').ok)
+            request={nodeId='N1',sourceKey='R:low_ore',targetKey='R:mid_mana_stone'}
+            assert(loot:ApplyLootCommand(manual,'LOOT_TAKE','x').ok)
+            assert(player.recoveredResources.low_ore==8)
+        ''')
+
+    def test_last_kind_taken_prunes_the_node(self):
+        self.lua.execute('''
+            player.recoveredResources.mid_mana_stone=0
+            local store=loot:GetStore(manual,'N1',true); store.recoveredResources.high_ore=2
+            request={nodeId='N1',sourceKey='R:high_ore'}
+            assert(loot:ApplyLootCommand(manual,'LOOT_TAKE','x').ok)
+            assert(manual.nodeLoot.N1==nil and player.recoveredResources.high_ore==2)
+        ''')
+
+    def test_busy_or_auto_squad_cannot_take(self):
+        for change in ('manual.autoMode=true', "player.pendingActivity={kind='MINING'}", 'player.bossEngaged=true',
+                       "player.state='FORCED_ROUTED'"):
+            with self.subTest(change=change):
+                self.setUp()
+                self.lua.execute(change + '''
+                    local store=loot:GetStore(manual,'N1',true); store.recoveredResources.high_ore=2
+                    request={nodeId='N1',sourceKey='R:high_ore'}
+                    assert(loot:ApplyLootCommand(manual,'LOOT_TAKE','x').code=='BAG_STATE_INVALID')
+                ''')
+
+    def test_discard_puts_the_kind_on_the_node_and_key_is_given_up(self):
+        self.lua.execute('''
+            player.treasureKey={held=true}
+            request={sourceKey='I:MATERIAL:M1'}
+            assert(loot:ApplyLootCommand(manual,'BAG_DISCARD','x').ok)
+            assert(keys(manual.nodeLoot.N1)=='I:MATERIAL:M1')
+            request={sourceKey='R:treasure_key'}
+            assert(loot:ApplyLootCommand(manual,'BAG_DISCARD','x').ok)
+            assert(player.treasureKey.held==false and keys(manual.nodeLoot.N1)=='I:MATERIAL:M1')
+        ''')
+
+    def test_ai_pickup_keeps_the_most_valuable_kinds(self):
+        self.lua.execute('''
+            local store=loot:GetStore(manual,'N2',true)
+            store.recoveredResources.low_ore=4
+            assert(bag:AddRecoveredItem(store,{kind='EQUIPMENT',templateId='EQ_RARE',quantity=1,itemLevel=9},'').ok)
+            local collected=loot:AutoCollect(manual,rival)
+            assert(collected.ok)
+            assert(rival.recoveredResources.low_ore==7, rival.recoveredResources.low_ore)
+            local held={} for _,row in ipairs(bag:BuildOrderedBagRows(rival)) do held[row.bagKey]=true end
+            assert(held['I:EQUIPMENT:EQ_RARE'] and #bag:BuildOrderedBagRows(rival)==4)
+            -- The lowest-value kind (a plain resource) was put down for the rare equipment.
+            assert(keys(manual.nodeLoot.N2)=='R:mid_mana_stone', keys(manual.nodeLoot.N2))
+        ''')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
