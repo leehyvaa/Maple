@@ -13,6 +13,8 @@ script UIScreenShellPortsLogic extends Logic
 		self:InstallPartyStatusHudUILogicPorts()
 		self:InstallLiveAutoExplorationHandoffLogicPorts()
 		self:InstallAccountMaintenanceOverlayLogicPorts()
+		self:InstallManualExplorationMapGraphPresenterLogicPorts()
+		self:InstallManualExplorationMapGraphRequestPresenterLogicPorts()
 		self:RegisterDismissBackPorts()
 		self:RegisterDismissGuardPorts()
 		self:RegisterLayoutPorts()
@@ -276,6 +278,26 @@ script UIScreenShellPortsLogic extends Logic
 		-- Background persistence recovery defers the unconfirmed league settlement flow.
 		_AccountMaintenanceOverlayLogic:RegisterSettlementDeferralPort({
 			defer = function(settlementId) _LeagueSettlementFlowLogic:DeferUnconfirmedSettlement(settlementId) end
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallManualExplorationMapGraphPresenterLogicPorts()
+		-- The map graph presenter enters and tracks the manual request recovery without naming that screen.
+		_ManualExplorationMapGraphPresenterLogic:RegisterRequestRecoveryPort({
+			enter = function(view) return _ManualRequestRecoveryLogic:Enter(view) end,
+			track = function(view, operation, requestId) return _ManualRequestRecoveryLogic:Track(view, operation, requestId) end
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallManualExplorationMapGraphRequestPresenterLogicPorts()
+		-- The request presenter hands owned late results and delivery failures to the manual request recovery.
+		_ManualExplorationMapGraphRequestPresenterLogic:RegisterRequestRecoveryPort({
+			state = function(context) return _ManualRequestRecoveryLogic:State(context) end,
+			consume = function(operation, envelope) return _ManualRequestRecoveryLogic:Consume(operation, envelope) end,
+			deliveryFailed = function(context, owner, acknowledged) _ManualRequestRecoveryLogic:DeliveryFailed(context, owner, acknowledged) end,
+			track = function(context, operation, requestId) return _ManualRequestRecoveryLogic:Track(context, operation, requestId) end
 		})
 	end
 

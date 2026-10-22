@@ -50,7 +50,7 @@ class AwakeningStatGain(unittest.TestCase):
     def application(self):
         self.h.load_class('CharacterDataComponent', {'CreateWorkingCopy', 'ReplaceData', 'RestorePayload'})
         self.h.load_class('SkillEquipmentApplicationLogic', {'UseAwakeningStone'})
-        self.h.load_class('GrowthApplicationLogic', {'AttachEquipmentContext'})
+        self.h.load_class('SkillEquipmentContextSupportLogic')
         self.h.load_class('SkillProjectionDomainLogic', {'AttachAwakeningResult'})
         self.h.load_class('PersistenceUnitOfWorkLogic')
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/CharacterLifecycleRuleData.csv').open(

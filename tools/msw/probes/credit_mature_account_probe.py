@@ -343,7 +343,7 @@ def _normal_growth_if_needed(case: Any, context: dict[str, Any], action_index: i
     """
     for name in ("GrowthApplicationLogic", "GrowthLogic", "GrowthChoiceLogic",
                  "GrowthPolicyRulesLogic", "FacilityRandomPolicyLogic", "SkillSelectionPolicyLogic",
-                 "SkillLoadoutPolicyLogic"):
+                 "SkillLoadoutPolicyLogic", "SkillEquipmentContextSupportLogic"):
         settlement_probe._extend(case, name, None)
     settlement_probe._extend(case, "ExpeditionMaintenanceGrowthPolicyLogic", {"FindNextOffer"})
     settlement_probe._extend(case, "FacilityTrainingDomainLogic", {"NormalizeCharacter"})

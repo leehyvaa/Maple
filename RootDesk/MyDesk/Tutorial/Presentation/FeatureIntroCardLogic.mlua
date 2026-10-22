@@ -349,7 +349,7 @@ script FeatureIntroCardLogic extends Logic
 				local rejected=code=="RATE_LIMITED" or code=="ACCOUNT_BUSY" or code=="LOAD_NOT_READY" or code=="REQUEST_QUEUE_FULL"
 				if rejected and (self.SeenSendCount[entry.key] or 0)<3 and not entry.expired and _UIRequestWaitLogic:Enabled() then
 					entry.retryIn=2
-				elseif rejected or not _AutoRequestRecoveryLogic:Uncertain(code) then
+				elseif rejected or not ({SAVE_FAILED=true,ATOMIC_COMMIT_UNCERTAIN=true,PERSISTENCE_RECOVERING=true,PERSISTENCE_DOMAIN_UNAVAILABLE=true,REQUEST_EXCEPTION=true,INTERNAL_ERROR=true,INVALID_PAYLOAD=true})[code] then
 					self:FinishSeen(entry,false)
 				else entry.quiet=true;self:ObserveSeen(entry) end
 				return false

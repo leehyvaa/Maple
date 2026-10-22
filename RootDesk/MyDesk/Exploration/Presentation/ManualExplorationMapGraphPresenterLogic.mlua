@@ -1,6 +1,13 @@
 @Logic
 script ManualExplorationMapGraphPresenterLogic extends Logic
 	property table InstalledContexts = nil
+	property table RequestRecoveryPort = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterRequestRecoveryPort(table port)
+		-- The UI composition root supplies the manual request recovery screen; this presenter never names it.
+		self.RequestRecoveryPort = port
+	end
 
 	@ExecSpace("ClientOnly")
 	method void Install(string sessionKey, table context)
@@ -84,8 +91,9 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			_LiveAutoExplorationHandoffLogic:Send("default", "AUTO_LOAD", "")
 			return
 		end
-		if _ManualRequestRecoveryLogic:Enter(view) then return end
-		if not _ManualRequestRecoveryLogic:Track(view,"Load",requestId) then return end
+		local recovery = self.RequestRecoveryPort
+		if recovery ~= nil and recovery.enter(view) then return end
+		if recovery ~= nil and not recovery.track(view,"Load",requestId) then return end
 		bridge:RequestLoadCached(requestId, true)
 	end
 

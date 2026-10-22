@@ -1,6 +1,13 @@
 @Logic
 script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 	property table InstalledContexts = nil
+	property table RequestRecoveryPort = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterRequestRecoveryPort(table port)
+		-- The UI composition root supplies the manual request recovery screen; this presenter never names it.
+		self.RequestRecoveryPort = port
+	end
 
 	@ExecSpace("ClientOnly")
 	method void Install(string sessionKey, table context)
@@ -31,8 +38,9 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 		if c == nil then return end
 
 		-- Recovery consumes only late/uncertain owned results before ordinary presentation.
-		local recoveryOwner = _ManualRequestRecoveryLogic:State(c).active
-		if _ManualRequestRecoveryLogic:Consume(operation,resultEnvelope) then return end
+		local recovery = self.RequestRecoveryPort
+		local recoveryOwner = recovery ~= nil and recovery.state(c).active or nil
+		if recovery ~= nil and recovery.consume(operation,resultEnvelope) then return end
 		if _LiveAutoExplorationHandoffLogic:HandleResult(sessionKey, operation, resultEnvelope) then return end
 		-- The facade owns request identity and timeout clocks; the leaf plans only an owned result.
 		if not c.GetSessionActive() or resultEnvelope == nil then
@@ -66,7 +74,7 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 		end
 		end)
 		if not delivered then
-			_ManualRequestRecoveryLogic:DeliveryFailed(c,recoveryOwner,resultEnvelope.ok==true)
+			if recovery ~= nil then recovery.deliveryFailed(c,recoveryOwner,resultEnvelope.ok==true) end
 		end
 	end
 
@@ -253,7 +261,8 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			return
 		end
 		local operation=plan.request.kind=="LOAD" and "Load" or (plan.request.kind=="DETAIL" and "ManualRunDetail" or "StartRun")
-		if not _ManualRequestRecoveryLogic:Track(c,operation,c.GetPendingRequestId()) then return end
+		local recoveryPort = self.RequestRecoveryPort
+		if recoveryPort ~= nil and not recoveryPort.track(c,operation,c.GetPendingRequestId()) then return end
 		if plan.request.kind == "LOAD" then
 			bridge:RequestLoadCached(c.GetPendingRequestId(), true)
 		elseif plan.request.kind == "DETAIL" then

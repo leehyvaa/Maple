@@ -18,6 +18,7 @@ script PersistenceCompositionLogic extends Logic
 		self:InstallProjectionObservationPorts()
 		self:InstallOperatorAccountResetLogicPorts()
 		self:InstallOperatorTypedRepairPorts()
+		self:InstallPlayerBootstrapLogicPorts()
 		-- Storage adapters reach the Maker-only fault fixture through these hooks instead of naming the test asset.
 		-- Each call site keeps its own Published/Maker guard and pcall; the fixture still checks its operator flag.
 		self:InstallSharedStorageMakerFaultPorts()
@@ -25,6 +26,14 @@ script PersistenceCompositionLogic extends Logic
 		self:InstallJournalMakerFaultPorts()
 		self:InstallBootstrapWriteMakerFaultPorts()
 		log("DE-PERSIST PORTS_WIRED")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallPlayerBootstrapLogicPorts()
+		-- Post-flush release of a departing owner's rejected Champions season-create ticket.
+		_PlayerBootstrapLogic:RegisterLeaveReleasePort({
+			AfterFlush = function(owner) _ChampionsCommandRecoveryLogic:ReleaseInitializerOnLeave(owner) end
+		})
 	end
 
 	@ExecSpace("ServerOnly")

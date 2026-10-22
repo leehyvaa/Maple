@@ -1,0 +1,25 @@
+@Logic
+script SkillEquipmentContextSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table AttachEquipmentContext(Entity owner, table characterIn)
+		-- Skill conditions use practical stats and the currently equipped weapon. Keep the
+		-- context transient so it never becomes part of the character persistence schema.
+		local character = characterIn
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		if inventory == nil or character == nil then
+			return character ~= nil and character.equipmentBonuses or nil
+		end
+		local characterId = character.characterId or ""
+		local previousEquipmentContext = character.equipmentBonuses
+		local statBonuses = inventory:GetEquippedStatBonuses(characterId)
+		local combatBonuses = inventory:GetEquippedCombatBonuses(characterId)
+		character.equipmentBonuses = {
+			str = statBonuses.str or 0, agi = statBonuses.agi or 0, int = statBonuses.int or 0,
+			vit = statBonuses.vit or 0, sense = statBonuses.sense or 0, luck = statBonuses.luck or 0,
+			attackType = combatBonuses.attackType or "", rangeMilli = combatBonuses.rangeMilli or 0
+		}
+		return previousEquipmentContext
+	end
+
+end

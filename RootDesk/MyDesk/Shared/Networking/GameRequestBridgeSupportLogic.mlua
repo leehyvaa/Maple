@@ -587,10 +587,15 @@ script GameRequestBridgeSupportLogic extends Logic
 				if manager ~= nil then pcall(function() manager:BlockUnsafeSaves("RPC_APPLICATION_EXCEPTION") end) end
 				if not operatorReplied then self:ReplyOperatorUnconfirmed(work.bridge, work.userId, work.replyOperation, work.replyRequestId) end
 				-- Account operations report their own catch; this one covers exceptions outside them.
-				pcall(function() _ResilienceReportLogic:Record(owner, { eventType = "REQUEST_EXCEPTION",
-					code = "RPC_APPLICATION_EXCEPTION", ruleId = "RPC.APPLICATION.EXCEPTION",
-					failureLocation = "Shared/Networking/GameRequestBridgeSupportLogic.mlua:RunQueuedRequest",
-					requestOperation = work.functionName, requestKind = "USER_MUTATION", severity = "SEV2" }) end)
+				-- The bridge's installed metric port records it, so this request layer never names report storage.
+				pcall(function()
+					local port = work.bridge ~= nil and work.bridge.ResilienceMetricPort or nil
+					if port == nil or port.exception == nil then return end
+					port.exception({ eventType = "REQUEST_EXCEPTION",
+						code = "RPC_APPLICATION_EXCEPTION", ruleId = "RPC.APPLICATION.EXCEPTION",
+						failureLocation = "Shared/Networking/GameRequestBridgeSupportLogic.mlua:RunQueuedRequest",
+						requestOperation = work.functionName, requestKind = "USER_MUTATION", severity = "SEV2" })
+				end)
 				log_error("DE-SECURITY RPC_APPLICATION_EXCEPTION function=" .. work.functionName)
 			end
 		end

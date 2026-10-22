@@ -843,10 +843,9 @@ script TransferMarketApplicationLogic extends Logic
 		if type(confirmation) ~= "table" or confirmation.ok ~= true or not isvalid(owner) then return end
 		local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		if coordinator == nil or coordinator.Closing then return end
-		local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
-		local request = bridge ~= nil and bridge._T or {}
+		local request = _PersistenceResiliencePortLogic:ReadRequestIdentity(owner)
 		coordinator:QueueBusinessContinuation({ confirmed = confirmation, reason = reason,
-			requestId = request.authorizedRequestId or "", requestOperation = request.activeOperation or "" })
+			requestId = request.requestId or "", requestOperation = request.requestOperation or "" })
 		coordinator:ScheduleWriteRecovery()
 	end
 

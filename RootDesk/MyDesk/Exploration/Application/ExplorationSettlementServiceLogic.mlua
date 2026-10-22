@@ -3,8 +3,6 @@ script ExplorationSettlementServiceLogic extends Logic
 
 	property boolean CombineAutoFactsEnabled = true
 
-	property string ManualReplayCheckpointCodec = "MANUAL_REPLAY_CHECKPOINT_1"
-
 	@ExecSpace("ServerOnly")
 	method table AutoEnvelope(table result, string payloadJson)
 		-- Projects the auto-settlement response without exposing its persistence unit of work.
@@ -186,7 +184,7 @@ script ExplorationSettlementServiceLogic extends Logic
 		if previous.missing ~= true then return previous end
 		local detail = _ExplorationCheckpointStorageLogic:Save(owner, { schemaVersion = 1, archive = archive })
 		if not detail.ok then return detail end
-		local manifest = { schemaVersion = 1, storageCodec = self.ManualReplayCheckpointCodec,
+		local manifest = { schemaVersion = 1, storageCodec = _PersistenceRecordShapeCodecLogic.ManualReplayCheckpointCodecId,
 			replayKind = "MANUAL", runId = runId, detailCheckpoint = detail.reference }
 		local saved = _SharedEndgameStorageLogic:SaveUserJson(owner, key, manifest)
 		-- A timed-out owner write can still have committed. Retain these chunks on uncertainty;
@@ -197,7 +195,7 @@ script ExplorationSettlementServiceLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ExpandManualReplayArchive(Entity owner, string runId, table archive)
 		-- Old plain/packed values remain unchanged; only the explicitly versioned envelope owns checkpoints.
-		if archive.storageCodec ~= self.ManualReplayCheckpointCodec then return { ok = true, value = archive } end
+		if archive.storageCodec ~= _PersistenceRecordShapeCodecLogic.ManualReplayCheckpointCodecId then return { ok = true, value = archive } end
 		if archive.schemaVersion ~= 1 or archive.replayKind ~= "MANUAL" or archive.runId ~= runId then
 			return { ok = false, code = "MANUAL_REPLAY_MANIFEST_INVALID" }
 		end
@@ -220,7 +218,7 @@ script ExplorationSettlementServiceLogic extends Logic
 			return loaded
 		end
 		local archive = loaded.value
-		if archive.storageCodec == self.ManualReplayCheckpointCodec then
+		if archive.storageCodec == _PersistenceRecordShapeCodecLogic.ManualReplayCheckpointCodecId then
 			if archive.schemaVersion ~= 1 or archive.replayKind ~= "MANUAL" or archive.runId ~= runId
 				or type(archive.detailCheckpoint) ~= "table" then
 				return { ok = false, code = "MANUAL_REPLAY_MANIFEST_INVALID" }

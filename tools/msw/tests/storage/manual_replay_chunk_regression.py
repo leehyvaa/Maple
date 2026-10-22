@@ -93,7 +93,7 @@ class ManualReplayChunkRegression(unittest.TestCase):
     def test_half_megabyte_utf8_archive_round_trips_without_changing_gameplay_facts(self):
         self.lua.execute('''
             local manifest=saveLarge()
-            assert(manifest.storageCodec==svc.ManualReplayCheckpointCodec and manifest.runId==run.runId)
+            assert(manifest.storageCodec==_PersistenceRecordShapeCodecLogic.ManualReplayCheckpointCodecId and manifest.runId==run.runId)
             assert(manifest.detailCheckpoint.count>=2 and maxValueBytes<=280000)
             local loaded=inspect();assert(loaded.ok,loaded.code)
             assert(_ExplorationCheckpointCodecLogic:SameTableValue(loaded.replay.decisionTrace,run.manual.decisionTrace))

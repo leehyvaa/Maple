@@ -110,8 +110,9 @@ class UIShellExceptionReportTests(unittest.TestCase):
         self.assertIn('ruleId = "RPC.APPLICATION.EXCEPTION"', catch)
         self.assertIn('failureLocation = "Shared/Networking/GameRequestBridgeSupportLogic.mlua:RunQueuedRequest"', catch)
         # Reporting is isolated and cannot skip the save barrier or queue cleanup that surround it.
-        self.assertIn('pcall(function() _ResilienceReportLogic:Record(owner,', catch)
-        self.assertLess(catch.index('BlockUnsafeSaves'), catch.index('_ResilienceReportLogic'))
+        self.assertIn('port.exception({ eventType = "REQUEST_EXCEPTION",', catch)
+        self.assertNotIn('_ResilienceReportLogic', catch)
+        self.assertLess(catch.index('BlockUnsafeSaves'), catch.index('port.exception('))
         resolver = self.lua.globals()._ResilienceSourceLocationLogic
         self.assertRegex(resolver.Resolve(resolver, '', 'RPC.APPLICATION.EXCEPTION'),
                          r'^Shared/Networking/GameRequestBridgeSupportLogic\.mlua:\d+$')

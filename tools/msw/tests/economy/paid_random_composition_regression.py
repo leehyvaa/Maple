@@ -35,9 +35,6 @@ class PaidRandomCompositionRegression(unittest.TestCase):
                     and type(port.isRevoked)=='function');registrations=registrations+1 end}
             _PlayerBootstrapLogic={RegisterBridgeFoundationPort=function(_,port)
                 assert(type(port.Ensure)=='function' and type(port.Release)=='function')
-                registrations=registrations+1 end,
-                RegisterLeaveReleasePort=function(_,port)
-                assert(type(port.AfterFlush)=='function')
                 registrations=registrations+1 end}
             _AccountLoginHookRegistryLogic={RegisterOrdered=function(_,id,priority,callback)
                 assert(id=='PAID_RANDOM_POLICY' and priority==500);hooks[id]=callback end}
@@ -73,7 +70,7 @@ class PaidRandomCompositionRegression(unittest.TestCase):
                 _PaidRandomPolicyLogic:OnEndPlay()
                 _PaidRandomPolicyLogic:OnBeginPlay()
                 _ServerApplicationCompositionLogic:OnBeginPlay()
-                assert(registrations==6 and type(hooks.PAID_RANDOM_POLICY)=='function')
+                assert(registrations==5 and type(hooks.PAID_RANDOM_POLICY)=='function')
                 assert(type(_PaidRandomPolicyLogic._T.changedPort)=='function')
             end
         ''')
