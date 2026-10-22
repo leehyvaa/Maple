@@ -96,6 +96,8 @@ Git의 실제 add/add 충돌은 `domain_load_isolation_regression.py`·`league_b
 | WIP UI9개·dataset metadata·directory | WIP 원본 보존 | 후보와 내용 충돌이 없다. UI를 raw JSON으로 병합하거나 AccountResetOverlayUI를 다시 작성하지 않았다. |
 | storage 시험3개 | 양쪽 단언 통합 | 원문·영수증·단회 지급·경제 쓰기 차단을 보존한다. 정책 충돌은 승인된 후보의 영역 readonly와 전경3회 읽기 뒤300초 재확인/OFF 중단으로 정리한다. |
 
+2026-10-22 후속: 위에서 제외한 별도 실행 오류 보고의 목적(공통 화면 catch와 RPC 큐 외곽 예외 관측)은 새 큐·RPC·플래그 없이 기존 `RecoveryRules` 8개와 `ResilienceReportLogic.Record` 한 곳으로 연결했다. 예외 원문·줄 번호는 보내지 않고 catch 위치만 보낸다.
+
 `RuntimeError*`는 출시된 타입이 아니며 들어온 추가 단위만 Git에서 제외했다. `.codeblock` JSON을 손으로 작성·수정하지 않았다. WIP의 직접 Discord 호출은 현재 필터가 SCRIPT/CAPTURED를 거부하므로 실제 발송 근거가 없고, 무조건 수용하는 시험 stub을 실제 알림 성공으로 사용하지 않는다.
 
 **우편의 미확인 범위:** WIP 수기·대상 선택 우편에는 MailCompose 화면 트리·호출자·locale·서버의 audience/content 처리 메서드가 없다. 들어온 코드를 보존했지만 이 기능이 완성되거나 실제 발송된 것은 아니다. WIP의 audience6·수동 지도5·화면 복구14 시험은 원문을 보존하고 feature로 등록했으며 실행 미확인이다. 등록을 PASS로 세거나 skip/expected-failure로 숨기지 않는다. 이번 여섯 조건 밖의 신규 우편 완성과 UI 확대는 시작하지 않는다.

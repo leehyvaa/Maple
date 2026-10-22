@@ -205,6 +205,7 @@ script UITransitionLogic extends Logic
 		if not ok then
 			log_error("DE-UI TRANSITION_PREPARATION_FAILED action=" .. tostring(action)
 				.. " errorType=" .. type(failure))
+			pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.SHELL.PREPARE") end)
 			self:Recover("PREPARATION_ERROR")
 		end
 	end
@@ -478,6 +479,7 @@ script UITransitionLogic extends Logic
 			if not ok then
 				log_error("DE-UI IMMEDIATE_PRESENTATION_FAILED action=" .. tostring(action)
 					.. " errorType=" .. type(failure))
+				pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.SHELL.IMMEDIATE") end)
 			end
 			self:FinishImmediate(action)
 			return
@@ -589,6 +591,7 @@ script UITransitionLogic extends Logic
 		if not ok and generation == self.Generation and self.State ~= "IDLE" then
 			log_error("DE-UI TRANSITION_TICK_FAILED action=" .. tostring(self.PendingAction)
 				.. " errorType=" .. type(failure))
+			pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.SHELL.TICK") end)
 			self:Recover("TICK_ERROR")
 		end
 	end
@@ -627,6 +630,7 @@ script UITransitionLogic extends Logic
 		if not ok then
 			log_error("DE-UI TRANSITION_ROUTE_FAILED action=" .. tostring(self.PendingAction)
 				.. " error=" .. tostring(errorText))
+			pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.SHELL.ROUTE") end)
 			self:Recover("ROUTE_ERROR")
 		end
 	end
