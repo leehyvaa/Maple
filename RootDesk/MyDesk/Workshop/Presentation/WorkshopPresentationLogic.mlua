@@ -1,0 +1,32 @@
+@Logic
+script WorkshopPresentationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table BuildWorkshopDto(table owned, table wallet, integer gold)
+		-- Projects the workshop screen: every enabled gear definition with its recipe and owned count,
+		-- plus the ore/meso balances the recipes read. Disabled rows stay listed only while still owned.
+		local gear = {}
+		for _, entry in ipairs(_TacticalGearCatalogLogic:List()) do
+			local count = math.floor(owned[entry.gearId] or 0)
+			if entry.enabled or count > 0 then
+				table.insert(gear, {
+					gearId = entry.gearId, kind = entry.kind, tier = entry.tier, useContext = entry.useContext,
+					effectBp = entry.effectBp, radius = entry.radius, durationActions = entry.durationActions,
+					moveCredits = entry.moveCredits, revealTraps = entry.revealTraps, iconRuid = entry.iconRuid,
+					craftable = entry.enabled, owned = count,
+					cost = { gold = entry.cost.gold, low_ore = entry.cost.low_ore,
+						high_ore = entry.cost.high_ore, rare_resource = entry.cost.rare_resource }
+				})
+			end
+		end
+		return {
+			schemaVersion = 1,
+			gear = gear,
+			wallet = { gold = math.floor(gold or 0), low_ore = math.floor(wallet.low_ore or 0),
+				high_ore = math.floor(wallet.high_ore or 0), rare_resource = math.floor(wallet.rare_resource or 0) },
+			stackMax = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_GEAR_STACK_MAX"),
+			craftMax = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_GEAR_CRAFT_MAX_QUANTITY"),
+			slotCount = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_GEAR_SLOT_COUNT")
+		}
+	end
+end

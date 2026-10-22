@@ -1,0 +1,330 @@
+@Logic
+script WorkshopUILogic extends Logic
+
+	property Entity ScreenRoot = "5b86fc02-95b7-4d35-9be6-31b2ce0abe1f"
+
+	property table Bindings = {}
+
+	property table Dto = nil
+
+	property string SelectedGearId = ""
+
+	property integer Quantity = 1
+
+	property string PendingId = ""
+
+	property string PendingOperation = ""
+
+	property number PendingSince = 0
+
+	property table Kinds = { "HEAL_POTION", "SMOKE_BOMB", "SCOUT_CIRCLE", "TRAP_KIT" }
+
+	property table CostItems = { "gold", "low_ore", "high_ore", "rare_resource" }
+
+	@ExecSpace("ClientOnly")
+	method Entity Control(string path)
+		-- Resolves one control below the workshop window by its authored path.
+		return _EntityService:GetEntityByPath("/ui/WorkshopUI/ScreenRoot/Window/" .. path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetText(string path, string text)
+		-- Writes plain runtime text; a missing control only skips presentation.
+		local entity = self:Control(path)
+		if isvalid(entity) then entity.TextGUIRendererComponent.Text = text or "" end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Wire(string path, any callback)
+		-- Connects one button and remembers the connection for OnEndPlay.
+		local entity = self:Control(path)
+		if not isvalid(entity) then
+			log_warning("DE-WORKSHOP CONTROL_MISSING path=" .. path)
+			return
+		end
+		local connection = entity:ConnectEvent(ButtonClickEvent, callback)
+		table.insert(self.Bindings, { entity = entity, connection = connection })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Wires the twelve recipe slots, the quantity stepper, craft and close once per session.
+		self:Wire("Close", function() self:Close() end)
+		for row, kind in ipairs(self.Kinds) do
+			for tier = 1, 3 do
+				self:Wire("GearPanel/Row" .. tostring(row) .. "/Tier" .. tostring(tier), function() self:Select(kind, tier) end)
+			end
+		end
+		self:Wire("Detail/Minus", function() self:Step(-1) end)
+		self:Wire("Detail/Plus", function() self:Step(1) end)
+		self:Wire("Detail/Craft", function() self:Craft() end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Disconnects every workshop button at session end.
+		for _, binding in ipairs(self.Bindings or {}) do
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
+		end
+		self.Bindings = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Drops any unanswered request owner when the shell moves to another screen.
+		self.PendingId, self.PendingOperation, self.PendingSince = "", "", 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		-- Returns the local player's request bridge.
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then return nil end
+		return player:GetComponent("script.GameRequestBridgeComponent")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		-- Shows the workshop and asks the server for recipes and balances; the last projection renders meanwhile.
+		self.ScreenRoot.Enable = true
+		self.Quantity = 1
+		self:ResetSession()
+		self:SetText("Title", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.title"))
+		self:SetText("Hint", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.hint"))
+		self:SetText("Detail/MaterialsLabel", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.materials"))
+		self:SetText("Detail/QuantityLabel", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.quantity"))
+		self:SetText("Status", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.loading"))
+		self:Render()
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		local requestId = "workshop-get-" .. _UtilLogic:NewGuid()
+		self.PendingId, self.PendingOperation, self.PendingSince = requestId, "GetWorkshop", _UtilLogic.ElapsedSeconds
+		_GameRequestBridgeWorkshopLogic:RequestGetWorkshop(bridge, requestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Returns to the product home through the shell, the same path as the header back button.
+		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FindGear(string kind, integer tier)
+		-- Returns the projected recipe for one kind and tier, or nil when it is not offered.
+		for _, gear in ipairs(self.Dto ~= nil and self.Dto.gear or {}) do
+			if gear.kind == kind and gear.tier == tier then return gear end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Selected()
+		-- Returns the selected recipe, defaulting to the first offered one.
+		for _, gear in ipairs(self.Dto ~= nil and self.Dto.gear or {}) do
+			if gear.gearId == self.SelectedGearId then return gear end
+		end
+		local first = self.Dto ~= nil and self.Dto.gear ~= nil and self.Dto.gear[1] or nil
+		if first ~= nil then self.SelectedGearId = first.gearId end
+		return first
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Select(string kind, integer tier)
+		-- Selects one recipe slot and resets the quantity to one.
+		local gear = self:FindGear(kind, tier)
+		if gear == nil then return end
+		self.SelectedGearId = gear.gearId
+		self.Quantity = 1
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer MaxQuantity(table gear)
+		-- Largest craft the server would accept now: request cap, stack room and affordable materials.
+		if gear == nil or self.Dto == nil then return 0 end
+		local limit = math.min(self.Dto.craftMax or 1, (self.Dto.stackMax or 0) - (gear.owned or 0))
+		for _, itemId in ipairs(self.CostItems) do
+			local each = gear.cost[itemId] or 0
+			if each > 0 then limit = math.min(limit, math.floor((self.Dto.wallet[itemId] or 0) / each)) end
+		end
+		return math.max(limit, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Step(integer delta)
+		-- Moves the craft quantity inside one and the request cap (materials are checked on craft).
+		local gear = self:Selected()
+		if gear == nil then return end
+		local cap = math.max(1, math.min(self.Dto.craftMax or 1, (self.Dto.stackMax or 0) - (gear.owned or 0)))
+		self.Quantity = math.max(1, math.min(cap, self.Quantity + delta))
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsBusy()
+		-- A craft owner older than the request wait limit no longer blocks a retry.
+		return self.PendingOperation == "CraftTacticalGear"
+			and _UtilLogic.ElapsedSeconds - self.PendingSince < _UIPresentationRuleCatalogLogic:GetNumber("WORKSHOP_REQUEST_TIMEOUT_SECONDS")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Craft()
+		-- Sends one craft with a fresh action id; the server spends and grants in one unit of work.
+		local gear = self:Selected()
+		if gear == nil or self:IsBusy() or not gear.craftable then return end
+		if self:MaxQuantity(gear) < self.Quantity then
+			local full = (self.Dto.stackMax or 0) - (gear.owned or 0) < self.Quantity
+			self:SetText("Status", full and _PresentationCopyCatalogLogic:Format("ui.facility.workshop.full", { self.Dto.stackMax })
+				or _PresentationCopyCatalogLogic:Text("ui.facility.workshop.lack"))
+			return
+		end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		local actionId = "workshop-craft-" .. _UtilLogic:NewGuid()
+		self.PendingId, self.PendingOperation, self.PendingSince = actionId, "CraftTacticalGear", _UtilLogic.ElapsedSeconds
+		self._T.craftRequest = { gearId = gear.gearId, quantity = self.Quantity }
+		self:SetText("Status", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.crafting"))
+		self:Render()
+		_GameRequestBridgeWorkshopLogic:RequestCraftTacticalGear(bridge, gear.gearId, self.Quantity, actionId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string EffectText(table gear)
+		-- One-line effect from the recipe numbers so copy never fixes a balance value.
+		if gear.kind == "HEAL_POTION" then
+			return _PresentationCopyCatalogLogic:Format("ui.combat.tactical.effect.heal", { math.floor(gear.effectBp / 100) })
+		elseif gear.kind == "SMOKE_BOMB" then
+			if (gear.moveCredits or 0) < 1 then return _PresentationCopyCatalogLogic:Text("ui.combat.tactical.effect.smoke_back") end
+			return _PresentationCopyCatalogLogic:Format("ui.combat.tactical.effect.smoke_moves", { gear.moveCredits })
+		elseif gear.kind == "SCOUT_CIRCLE" then
+			return _PresentationCopyCatalogLogic:Format(gear.revealTraps and "ui.combat.tactical.effect.scout_traps"
+				or "ui.combat.tactical.effect.scout", { gear.radius })
+		end
+		return _PresentationCopyCatalogLogic:Format("ui.combat.tactical.effect.trap", { math.floor(gear.effectBp / 100) })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSlots(table snapshot)
+		-- Paints the 4 x 3 recipe grid: icon, tier, owned count and the selection ring.
+		for row, kind in ipairs(self.Kinds) do
+			local rowPath = "GearPanel/Row" .. tostring(row)
+			self:SetText(rowPath .. "/KindName", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.kind." .. kind))
+			local first = self:FindGear(kind, 1)
+			self:SetText(rowPath .. "/KindUse", first ~= nil and _PresentationCopyCatalogLogic:Text(first.useContext == "COMBAT"
+				and "ui.facility.workshop.use_combat" or "ui.facility.workshop.use_map") or "")
+			for tier = 1, 3 do
+				local path = rowPath .. "/Tier" .. tostring(tier)
+				local gear = self:FindGear(kind, tier)
+				local slot = self:Control(path)
+				if isvalid(slot) then
+					slot.Enable = gear ~= nil
+					if gear ~= nil then
+						local icon = self:Control(path .. "/Icon")
+						icon.SpriteGUIRendererComponent.ImageRUID = gear.iconRuid
+						icon.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1)
+						self:SetText(path .. "/TierLabel", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.tier." .. tostring(tier)))
+						self:SetText(path .. "/Owned", _PresentationCopyCatalogLogic:Format("ui.facility.workshop.owned", { gear.owned or 0 }))
+						self:Control(path .. "/SelectedRing").Enable = gear.gearId == self.SelectedGearId
+					end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderCosts(table gear)
+		-- Shows only the materials this recipe uses, centred, each as owned / needed for the quantity.
+		local used = {}
+		for index, itemId in ipairs(self.CostItems) do
+			local slot = self:Control("Detail/Cost" .. tostring(index))
+			local each = gear ~= nil and (gear.cost[itemId] or 0) or 0
+			if isvalid(slot) then
+				slot.Enable = each > 0
+				if each > 0 then
+					table.insert(used, slot)
+					local need, have = each * self.Quantity, self.Dto.wallet[itemId] or 0
+					local amount = self:Control("Detail/Cost" .. tostring(index) .. "/Amount")
+					amount.TextGUIRendererComponent.Text = tostring(have) .. "/" .. tostring(need)
+					amount.TextGUIRendererComponent.FontColor = have >= need and Color(0.17, 0.27, 0.40, 1) or Color(0.80, 0.22, 0.20, 1)
+				end
+			end
+		end
+		local spacing = 200
+		for index, slot in ipairs(used) do
+			slot.UITransformComponent.anchoredPosition = Vector2((index - (#used + 1) / 2) * spacing, slot.UITransformComponent.anchoredPosition.y)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Draws the whole workshop from the last server projection; nothing here is authoritative.
+		local gear = self:Selected()
+		self:Control("Detail").Enable = gear ~= nil
+		if self.Dto == nil then return end
+		local snapshot = _GrowthItemCatalogLogic:GetSnapshot()
+		self:RenderSlots(snapshot)
+		if gear == nil then return end
+		local icon = self:Control("Detail/IconFrame/Icon")
+		icon.SpriteGUIRendererComponent.ImageRUID = gear.iconRuid
+		icon.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1)
+		self:SetText("Detail/Name", _GrowthItemCatalogLogic:ItemName(snapshot, gear.gearId))
+		self:SetText("Detail/Meta", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.tier." .. tostring(gear.tier)) .. " · "
+			.. _PresentationCopyCatalogLogic:Text(gear.useContext == "COMBAT" and "ui.facility.workshop.use_combat" or "ui.facility.workshop.use_map")
+			.. " · " .. _PresentationCopyCatalogLogic:Format("ui.facility.workshop.owned", { gear.owned or 0 }))
+		self:SetText("Detail/Effect", self:EffectText(gear))
+		self:SetText("Detail/Desc", _GrowthItemCatalogLogic:ItemDescription(snapshot, gear.gearId))
+		self:RenderCosts(gear)
+		self:SetText("Detail/Quantity", tostring(self.Quantity))
+		local ready = gear.craftable and not self:IsBusy() and self:MaxQuantity(gear) >= self.Quantity
+		local craft = self:Control("Detail/Craft")
+		craft.SpriteGUIRendererComponent.Color = ready and Color(1, 1, 1, 1) or Color(0.62, 0.66, 0.72, 1)
+		self:SetText("Detail/Craft", _PresentationCopyCatalogLogic:Text(self:IsBusy() and "ui.facility.workshop.crafting" or "ui.facility.workshop.craft"))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FailureText(string code)
+		-- Maps craft rejections to player copy; anything unexpected keeps the generic retry line.
+		if code == "GOLD_LOW" or string.sub(code, 1, 13) == "RESOURCE_LOW_" or string.sub(code, 1, 14) == "STACKABLE_LOW_" then
+			return _PresentationCopyCatalogLogic:Text("ui.facility.workshop.lack")
+		elseif code == "TACTICAL_GEAR_STACK_FULL" then
+			return _PresentationCopyCatalogLogic:Format("ui.facility.workshop.full", { self.Dto ~= nil and self.Dto.stackMax or 0 })
+		end
+		return _PresentationCopyCatalogLogic:Text("ui.facility.workshop.failed")
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnWorkshopResult(UIPresentationEvent event)
+		-- Accepts only the workshop request this screen still owns, then renders the returned projection.
+		if event.Action ~= "GetWorkshop" and event.Action ~= "CraftTacticalGear" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or self.PendingId == "" or tostring(envelope.clientActionId or "") ~= self.PendingId then return end
+		local operation = self.PendingOperation
+		self:ResetSession()
+		if envelope.ok ~= true then
+			log("DE-WORKSHOP RESULT_REJECTED operation=" .. operation .. " code=" .. tostring(envelope.code))
+			self:SetText("Status", operation == "CraftTacticalGear" and self:FailureText(tostring(envelope.code))
+				or _PresentationCopyCatalogLogic:Text("ui.facility.workshop.failed"))
+			self:Render()
+			return
+		end
+		local decoded, payload = pcall(function() return _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation) end)
+		if not decoded or payload == nil or payload.gear == nil then
+			self:SetText("Status", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.failed"))
+			return
+		end
+		self.Dto = payload
+		local status = _PresentationCopyCatalogLogic:Text("ui.facility.workshop.rule")
+		if operation == "CraftTacticalGear" and self._T.craftRequest ~= nil then
+			local request = self._T.craftRequest
+			status = _PresentationCopyCatalogLogic:Format("ui.facility.workshop.done",
+				{ _GrowthItemCatalogLogic:ItemName(_GrowthItemCatalogLogic:GetSnapshot(), request.gearId), request.quantity })
+			self.Quantity = 1
+		end
+		self._T.craftRequest = nil
+		self:SetText("Status", status)
+		self:Render()
+		log("[VRF] WORKSHOP_RENDER operation=" .. operation .. " gear=" .. tostring(#payload.gear)
+			.. " selected=" .. self.SelectedGearId)
+	end
+end

@@ -157,6 +157,10 @@ if (fs.existsSync(path.join(root,'ui','SupportInquiryUI.ui'))) {
     owner:'/ui/SupportInquiryUI/ScreenRoot/Window',target:'/ui/SupportInquiryUI/ScreenRoot/Window/Close',
     size:'M',dim:'/ui/SupportInquiryUI/ScreenRoot/Dim'});
 }
+// The workshop owns its authored close button (2026-10-22).
+if (fs.existsSync(path.join(root,'ui','WorkshopUI.ui'))) entries.push({screen:'WORKSHOP',
+  owner:'/ui/WorkshopUI/ScreenRoot/Window',target:'/ui/WorkshopUI/ScreenRoot/Window/Close',
+  size:'M',dim:'/ui/WorkshopUI/ScreenRoot/Dim'});
 // Skill editing is a child popup: preserve the authored X callback, without adding an outside-dismiss policy.
 entries.unshift({screen:'MANAGEMENT|MEMBER_DETAIL|NODE',owner:'/ui/SkillLoadoutUI/ScreenRoot/Window',
   target:'/ui/SkillLoadoutUI/ScreenRoot/Window/Close',size:'M',dim:''});
