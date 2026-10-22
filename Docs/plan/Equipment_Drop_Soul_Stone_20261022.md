@@ -54,6 +54,12 @@ soulStoneMigration = { schemaVersion = 1, items = { [itemInstanceId] = { templat
   - `pendingEngravingChoice`의 대상이 장비면 대상을 새 영혼석으로 바꾼다. 받은 영수증·남은 주문서는 손대지 않는다.
 - 호환 게이트: `GetPayloadCompatibilityCode`의 growthDataVersion 상한을 4로 올리고 새 분기를 허용 목록에 넣는다.
   구버전 서버는 growthDataVersion 4를 거부(저장 차단)하므로 데이터가 덮어써지지 않는다. 롤백하려면 이 코드가 있는 버전으로만 가능하다.
+- 호환 회귀: `synthetic_account_corpus.json`의 저장본은 출시된 v3 형식 그대로 두고, Inventory 기대값만 v4(새 분기 2개,
+  growthDataVersion 4, 기존 계정 dataVersion +1)로 옮겼다. v3 로드 → 이전 → 정상 저장 → 콜드 재로드 일치를 확인한다.
+- 형식 수집 계약: `storage_shape_contract.json`과 `ResilienceShapeLogic.ContractJson`에 `soulStones`,
+  `equippedSoulStonesByCharacter`, `soulStoneMigration` 경로를 넣었다. 배포 시 collector 쪽 계약 JSON도 같이 바꿔야 한다
+  (`Release_Runbook.md` 수집기 절차). 코퍼스 `shapeSupport`는 v3 형식만 담으므로, 업데이트 뒤 v4 계정 형식을 B3 게이트에
+  넣으면 미지원으로 나온다. 이건 운영 게이트 보강 과제이며 게임 데이터에는 영향이 없다.
 - 전투: 장비 소켓 대신 장착 영혼석 소켓을 같은 매핑으로 합산한다(STAT_* 포함). 스냅샷에는 `soulStoneBonuses`로 따로 싣고,
   `equipmentBonuses`에서는 소켓 합산을 뺀다. 결과 수치는 이전 직후 영혼석을 다시 장착하면 이전과 같다.
 
