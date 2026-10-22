@@ -175,7 +175,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		self._T.requestUnits, self._T.requestCommittedDomains = nil, nil
 		manager._T.resilienceRequestContext = nil
 		-- Background operations finish outside the RPC queue; answer proof queries that waited on them.
-		pcall(function() local bridge = self.Entity:GetComponent("script.GameRequestBridgeComponent"); if bridge ~= nil then bridge:ResolveSilentWaiters() end end)
+		pcall(function() _PersistenceHooksLogic:ResolveRequestWaiters(self.Entity) end)
 		pcall(function() self:RecordRequestCompletion(requestContext,reason,not executed or (type(result)=="table" and result.ok==false)) end)
 		if not executed then return { ok = false, code = "ACCOUNT_OPERATION_EXCEPTION", mutated = false } end
 		return result or { ok = true, code = "OK" }

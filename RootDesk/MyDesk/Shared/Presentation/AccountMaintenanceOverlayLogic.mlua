@@ -12,6 +12,17 @@ script AccountMaintenanceOverlayLogic extends Logic
 	property number RetryCooldown = 0
 	property number RetryWatchdog = 0
 	property boolean RetryChecking = false
+	property table SettlementDeferralPort = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterSettlementDeferralPort(table port)
+		-- The UI composition root installs the league settlement deferral so this overlay never names that flow.
+		self.SettlementDeferralPort = port
+		-- A notice that arrived before composition still defers its settlement once the port exists.
+		local pending = self._T.pendingDeferrals or {}
+		self._T.pendingDeferrals = nil
+		for _, settlementId in ipairs(pending) do port.defer(settlementId) end
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -43,7 +54,12 @@ script AccountMaintenanceOverlayLogic extends Logic
 		if first then
 			_ToastPresenterLogic:ShowLocalized("ui.support.persistence_background", {}, "WARNING", "persistence:" .. incidentId)
 		end
-		_LeagueSettlementFlowLogic:DeferUnconfirmedSettlement(settlementId)
+		local deferral = self.SettlementDeferralPort
+		if deferral ~= nil then deferral.defer(settlementId)
+		else
+			self._T.pendingDeferrals = self._T.pendingDeferrals or {}
+			table.insert(self._T.pendingDeferrals, settlementId)
+		end
 		log("[VRF] PERSIST_BACKGROUND_NOTICE blocked=" .. tostring(_UIScreenStateLogic.AccountMaintenanceBlocked))
 	end
 

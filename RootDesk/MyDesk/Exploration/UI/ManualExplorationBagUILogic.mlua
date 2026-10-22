@@ -1,6 +1,13 @@
 @Logic
 script ManualExplorationBagUILogic extends Logic
 	property table InstalledContexts = nil
+	property table TacticalBagPort = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterTacticalBagPort(table port)
+		-- The UI composition root installs the tactical gear row renderer; the row reads this bag, so this bag never names it.
+		self.TacticalBagPort = port
+	end
 
 	@ExecSpace("ClientOnly")
 	method void Install(string sessionKey, table context)
@@ -145,7 +152,8 @@ script ManualExplorationBagUILogic extends Logic
 		local c = self:GetContext(sessionKey)
 		if c == nil or c.InventoryGridView == nil or not isvalid(c.InventoryItemTemplate) then return end
 		-- The tactical gear row sits under the carried grid and follows every projection, not the cargo signature.
-		_TacticalBagUILogic:Render()
+		local tacticalBag = self.TacticalBagPort
+		if tacticalBag ~= nil then tacticalBag.render() end
 		local party = c.GetPlayerParty()
 		local cargo = party ~= nil and party.cargo or nil
 		local rows = cargo ~= nil and (cargo.rows or {}) or {}

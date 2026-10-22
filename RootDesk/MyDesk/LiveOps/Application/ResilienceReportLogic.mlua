@@ -8,6 +8,12 @@ script ResilienceReportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void RegisterMakerFaultPort(table port)
+		-- The composition root installs the Maker-only fixture observer; the reporter never names the test asset.
+		self._T.makerFaultPort=port
+	end
+
+	@ExecSpace("ServerOnly")
 	method void InitializeMemory()
 		-- This reporter owns only bounded volatile diagnostics, never account state or storage handles.
 		self._T.shapes,self._T.shapeBytes,self._T.droppedShapes=self._T.shapes or {},self._T.shapeBytes or 0,self._T.droppedShapes or 0
@@ -142,8 +148,9 @@ script ResilienceReportLogic extends Logic
 			if #raw > 4096 or #self._T.events >= 256 or self._T.eventBytes + #raw > 131072 then
 				self._T.droppedEvents += 1 return
 			end
-			if Environment:IsMakerPlay() and not Environment:IsPublishedPlay() then
-				pcall(function() _ResilienceMakerFaultFixtureLogic:ObserveReport(safe) end)
+			local faultPort=self._T.makerFaultPort
+			if faultPort ~= nil and Environment:IsMakerPlay() and not Environment:IsPublishedPlay() then
+				pcall(function() faultPort.observeReport(safe) end)
 			end
 			table.insert(self._T.events, raw)
 			self._T.eventBytes += #raw

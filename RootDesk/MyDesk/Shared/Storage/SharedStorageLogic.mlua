@@ -17,6 +17,13 @@ script SharedStorageLogic extends Logic
 	property table Quarantine = {}
 	property table QuarantineOrder = {}
 	property table FailureInjection = {}
+	property table MakerFaultPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterMakerFaultPort(table port)
+		-- Persistence composition installs the Maker-only fault flag and fixture hook; absent means no injection.
+		self.MakerFaultPort = port
+	end
 
 	method integer MissingCode()
 		return 1000002
@@ -93,10 +100,9 @@ script SharedStorageLogic extends Logic
 	method boolean CanInjectFailure()
 		-- Faults require both Maker and a fresh memory-only operator flag; Published always wins.
 		if Environment:IsPublishedPlay() or not Environment:IsMakerPlay() then return false end
-		if _ResiliencePolicyLogic == nil then return false end
-		local available, enabled = pcall(function()
-			return _ResiliencePolicyLogic:IsEnabled("RESILIENCE_FAULT_INJECTION_ENABLED")
-		end)
+		local port = self.MakerFaultPort
+		if port == nil then return false end
+		local available, enabled = pcall(function() return port.enabled() end)
 		return available and enabled == true
 	end
 
@@ -124,8 +130,9 @@ script SharedStorageLogic extends Logic
 	method table Get(string storageName, string key)
 		-- Reads one opaque Priority-2 shared value through the single adapter boundary.
 		storageName = self:ResolveStorageName(storageName)
-		if Environment:IsMakerPlay() and not Environment:IsPublishedPlay() then
-			local ok,injected=pcall(function() return _ResilienceMakerFaultFixtureLogic:BeforeResetInboxRead(storageName,key) end)
+		local faultPort = self.MakerFaultPort
+		if faultPort ~= nil and Environment:IsMakerPlay() and not Environment:IsPublishedPlay() then
+			local ok,injected=pcall(function() return faultPort.beforeResetInboxRead(storageName,key) end)
 			if ok and injected~=nil then return injected end
 		end
 		if self:ShouldInjectFailure("GET") then

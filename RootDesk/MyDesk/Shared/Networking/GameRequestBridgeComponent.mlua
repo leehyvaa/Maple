@@ -58,6 +58,14 @@ script GameRequestBridgeComponent extends Component
 		self.ResilienceMetricPort = port
 	end
 
+	property table RequestQueuePort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterRequestQueuePort(table port)
+		-- Server composition supplies the serialized queue probe so this channel never names the support bridge above it.
+		self.RequestQueuePort = port
+	end
+
 	@HideFromInspector
 	property any LoadPort = nil
 	@HideFromInspector
@@ -455,7 +463,9 @@ script GameRequestBridgeComponent extends Component
 	@ExecSpace("ServerOnly")
 	method boolean HasPendingEffect(string requestId)
 		-- Queued work, a running operation or an unresolved write may still finish the original request.
-		if _GameRequestBridgeSupportLogic:HasQueuedRequests(self.Entity) then return true end
+		-- Without the installed queue probe, queued work cannot be ruled out.
+		local queue = self.RequestQueuePort
+		if queue == nil or queue.hasQueued(self.Entity) then return true end
 		-- Support inquiries serialize in their own queue and record admission only when processed.
 		if self._T.supportRequestQueue ~= nil then return true end
 		local save = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")

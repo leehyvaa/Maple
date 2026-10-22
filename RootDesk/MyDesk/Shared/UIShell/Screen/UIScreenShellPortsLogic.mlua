@@ -7,6 +7,10 @@ script UIScreenShellPortsLogic extends Logic
 		-- Every key is listed in tools/msw/ui_composition_ports.csv; the shells call only these ports.
 		self:InstallSkillMasteryUILogicPorts()
 		self:InstallPartyStatusHudPresenterLogicPorts()
+		self:InstallExpeditionPresentationSupportLogicPorts()
+		self:InstallManualExplorationBagUILogicPorts()
+		self:InstallLiveAutoExplorationHandoffLogicPorts()
+		self:InstallAccountMaintenanceOverlayLogicPorts()
 		self:RegisterDismissBackPorts()
 		self:RegisterDismissGuardPorts()
 		self:RegisterLayoutPorts()
@@ -210,6 +214,47 @@ script UIScreenShellPortsLogic extends Logic
 		_SkillMasteryUILogic:RegisterMutationRequestPort(function(operation, requestId, characterId, parentScreen)
 			return _ExpeditionMaintenanceUILogic:TrackChildSkillMutation(operation, requestId, characterId, parentScreen)
 		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallExpeditionPresentationSupportLogicPorts()
+		-- Presentation support reconciles the original manual claim without naming the recovery screen.
+		_ExpeditionPresentationSupportLogic:RegisterSettlementRecoveryPort({
+			consume = function(operation, envelope) return _ManualSettlementRequestRecoveryLogic:Consume(operation, envelope) end
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallManualExplorationBagUILogicPorts()
+		-- The carried bag refreshes the tactical gear row that reads it.
+		_ManualExplorationBagUILogic:RegisterTacticalBagPort({
+			render = function() _TacticalBagUILogic:Render() end
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallLiveAutoExplorationHandoffLogicPorts()
+		-- Manual presenters reach the live-auto screen only through this handoff capability set.
+		_LiveAutoExplorationHandoffLogic:RegisterLiveAutoPort({
+			configure = function(selection) _LiveAutoExplorationUILogic:Configure(selection) end,
+			hasLiveJob = function() return (_LiveAutoExplorationUILogic.JobId or "") ~= "" end,
+			isPresentationHeld = function() return _LiveAutoExplorationUILogic:IsPresentationHeld() end,
+			showWatchedChoice = function(button, available) _LiveAutoExplorationUILogic:ShowWatchedChoice(button, available) end,
+			watchInput = function(button) _LiveAutoExplorationUILogic:WatchInput(button) end,
+			send = function(sessionKey, command, battleId) _LiveAutoExplorationUILogic:Send(sessionKey, command, battleId) end,
+			resume = function(sessionKey) _LiveAutoExplorationUILogic:Resume(sessionKey) end,
+			handleResult = function(sessionKey, operation, resultEnvelope)
+				return _LiveAutoExplorationUILogic:HandleResult(sessionKey, operation, resultEnvelope)
+			end
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallAccountMaintenanceOverlayLogicPorts()
+		-- Background persistence recovery defers the unconfirmed league settlement flow.
+		_AccountMaintenanceOverlayLogic:RegisterSettlementDeferralPort({
+			defer = function(settlementId) _LeagueSettlementFlowLogic:DeferUnconfirmedSettlement(settlementId) end
+		})
 	end
 
 end

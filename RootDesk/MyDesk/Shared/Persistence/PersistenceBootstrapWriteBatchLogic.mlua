@@ -1,5 +1,12 @@
 @Logic
 script PersistenceBootstrapWriteBatchLogic extends Logic
+	property table MakerFaultPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterMakerFaultPort(table port)
+		-- The persistence root installs the Maker-only native-absence observer; absent means no fixture observation.
+		self.MakerFaultPort = port
+	end
 
 	@ExecSpace("ServerOnly")
 	method table WriteFrozen(table context, table values, string operation)
@@ -165,8 +172,9 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 		if not pageRead.ok then
 			return { ok = false, code = prefix .. "BATCH_GET_PAGE_" .. tostring(pageRead.code) }
 		end
-		if Environment:IsMakerPlay() and not Environment:IsPublishedPlay() then
-			pcall(function() _ResilienceMakerFaultFixtureLogic:ObserveNativeAbsence(storageContext.owner,pageRead,fromLegacyOwner) end)
+		local faultPort = self.MakerFaultPort
+		if faultPort ~= nil and Environment:IsMakerPlay() and not Environment:IsPublishedPlay() then
+			pcall(function() faultPort.observeNativeAbsence(storageContext.owner,pageRead,fromLegacyOwner) end)
 		end
 		local physical = pageRead.values
 		local expanded = _PersistenceAccountLayoutLogic:ExpandForBootstrap(storageContext.owner, physical, keys)

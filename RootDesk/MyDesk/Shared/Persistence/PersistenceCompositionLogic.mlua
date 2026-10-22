@@ -18,7 +18,43 @@ script PersistenceCompositionLogic extends Logic
 		self:InstallProjectionObservationPorts()
 		self:InstallOperatorAccountResetLogicPorts()
 		self:InstallOperatorTypedRepairPorts()
+		-- Storage adapters reach the Maker-only fault fixture through these hooks instead of naming the test asset.
+		-- Each call site keeps its own Published/Maker guard and pcall; the fixture still checks its operator flag.
+		self:InstallSharedStorageMakerFaultPorts()
+		self:InstallResilienceReportMakerFaultPorts()
+		self:InstallJournalMakerFaultPorts()
+		self:InstallBootstrapWriteMakerFaultPorts()
 		log("DE-PERSIST PORTS_WIRED")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallSharedStorageMakerFaultPorts()
+		-- Fault flag and reset-inbox read hook for the shared storage adapter.
+		_SharedStorageLogic:RegisterMakerFaultPort({
+			enabled=function() return _ResiliencePolicyLogic:IsEnabled("RESILIENCE_FAULT_INJECTION_ENABLED") end,
+			beforeResetInboxRead=function(storageName, key) return _ResilienceMakerFaultFixtureLogic:BeforeResetInboxRead(storageName, key) end})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallResilienceReportMakerFaultPorts()
+		-- Fixture observer for sanitized resilience reports.
+		_ResilienceReportLogic:RegisterMakerFaultPort({
+			observeReport=function(safe) _ResilienceMakerFaultFixtureLogic:ObserveReport(safe) end})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallJournalMakerFaultPorts()
+		-- Write ACK masking and confirmation read hooks for the account journal.
+		_LiveOpsJournalStorageLogic:RegisterMakerFaultPort({
+			maskAccountWriteAck=function(owner, reason, acknowledgement) return _ResilienceMakerFaultFixtureLogic:MaskAccountWriteAck(owner, reason, acknowledgement) end,
+			beforeAccountConfirmation=function(owner) return _ResilienceMakerFaultFixtureLogic:BeforeAccountConfirmation(owner) end})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallBootstrapWriteMakerFaultPorts()
+		-- Native absence observer for the bootstrap write batch.
+		_PersistenceBootstrapWriteBatchLogic:RegisterMakerFaultPort({
+			observeNativeAbsence=function(owner, pageRead, legacy) _ResilienceMakerFaultFixtureLogic:ObserveNativeAbsence(owner, pageRead, legacy) end})
 	end
 
 	@ExecSpace("ServerOnly")
@@ -211,6 +247,10 @@ script PersistenceCompositionLogic extends Logic
 		_PersistenceHooksLogic:RegisterAccountChangedPort(function(owner)
 			_OperatorPlayerDirectoryLogic:NoteAccountChanged(owner)
 		end)
+		_PersistenceHooksLogic:RegisterRequestWaitersPort({resolveSilent=function(owner)
+			local bridge = isvalid(owner) and owner:GetComponent("script.GameRequestBridgeComponent") or nil
+			if bridge ~= nil then bridge:ResolveSilentWaiters() end
+		end})
 		_PersistenceHooksLogic:RegisterSaveCoordinatorStatePort(function(owner)
 			local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 			local manager = owner:GetComponent("script.PlayerDBManagerComponent")

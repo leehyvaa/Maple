@@ -366,7 +366,11 @@ script OperatorCommandLogic extends Logic
 		local action = request.actionId or ""
 		local fields = request.fields or {}
 		-- Dedicated secret-bearing form. Never convert its credential into console tokens or audit text.
-		if action == "opsconnection" then return _OperatorConnectionLogic:Execute(userId, fields) end
+		if action == "opsconnection" then
+			return _OperatorConnectionLogic:Execute(userId, fields, {discord = function(forUserId, verb, token)
+				return _OperatorDiscordConnectionLogic:ExecuteBody(forUserId, verb, token)
+			end})
+		end
 		for key, value in pairs(fields) do
 			local kind = type(value)
 			if type(key) ~= "string" or (kind ~= "string" and kind ~= "number" and kind ~= "boolean") then

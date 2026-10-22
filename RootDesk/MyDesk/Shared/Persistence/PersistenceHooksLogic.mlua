@@ -146,6 +146,21 @@ script PersistenceHooksLogic extends Logic
 		self.SaveArchivePort = callback
 	end
 
+	property table RequestWaitersPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterRequestWaitersPort(table port)
+		-- Composition supplies the request bridge's waiter release so the save coordinator never names the bridge.
+		self.RequestWaitersPort = port
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResolveRequestWaiters(Entity owner)
+		-- Background operations finish outside the RPC queue; answer proof queries that waited on them.
+		local port = self.RequestWaitersPort
+		if port ~= nil then port.resolveSilent(owner) end
+	end
+
 	@ExecSpace("ServerOnly")
 	method void MarkDomainDirty(Entity owner, string key)
 		-- An aggregate advanced its payload; the save coordinator bumps the domain generation.

@@ -15,6 +15,14 @@ script LiveOpsJournalStorageLogic extends Logic
 		self.AccountExportReadPort = callback
 	end
 
+	property table MakerFaultPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterMakerFaultPort(table port)
+		-- The persistence root installs the Maker-only ACK/confirmation fixture hooks; absent means native results only.
+		self.MakerFaultPort = port
+	end
+
 
 	property table PolicyRules = nil
 
@@ -163,16 +171,18 @@ script LiveOpsJournalStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table AdjustMakerWriteAck(Entity owner, string reason, table acknowledgement)
 		-- Test-only ACK loss leaves the native transaction untouched and cannot run in Published.
-		if Environment:IsPublishedPlay() or not Environment:IsMakerPlay() then return acknowledgement end
-		local ok,result=pcall(function() return _ResilienceMakerFaultFixtureLogic:MaskAccountWriteAck(owner,reason,acknowledgement) end)
+		local faultPort = self.MakerFaultPort
+		if faultPort == nil or Environment:IsPublishedPlay() or not Environment:IsMakerPlay() then return acknowledgement end
+		local ok,result=pcall(function() return faultPort.maskAccountWriteAck(owner,reason,acknowledgement) end)
 		return ok and type(result)=="table" and result or acknowledgement
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ReadRecoveryValues(Entity owner, table keys)
 		-- One bounded BatchGet; a failed/incomplete page is never an empty account snapshot.
-		if Environment:IsMakerPlay() and not Environment:IsPublishedPlay() then
-			local ok,injected=pcall(function() return _ResilienceMakerFaultFixtureLogic:BeforeAccountConfirmation(owner) end)
+		local faultPort = self.MakerFaultPort
+		if faultPort ~= nil and Environment:IsMakerPlay() and not Environment:IsPublishedPlay() then
+			local ok,injected=pcall(function() return faultPort.beforeAccountConfirmation(owner) end)
 			if ok and injected~=nil then return injected end
 		end
 		local observation = nil

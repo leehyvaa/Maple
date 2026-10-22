@@ -40,7 +40,8 @@ script OperatorConnectionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table Execute(string userId, table fields)
+	method table Execute(string userId, table fields, table targetBodies)
+		-- The dispatcher passes the Discord body as a capability so this shared gate never names the use case reusing its checks.
 		local authCode = self:AuthorizationCode(userId)
 		if authCode ~= "OK" then return self:AuthorizationFailure(authCode) end
 		local verb = fields.verb
@@ -53,7 +54,7 @@ script OperatorConnectionLogic extends Logic
 		self._T.nextRequest = _UtilLogic.ElapsedSeconds + 2
 		self._T.busy = true
 		local executed, result = pcall(function()
-			if target == "DISCORD" then return _OperatorDiscordConnectionLogic:ExecuteBody(userId, verb, fields.token or "") end
+			if target == "DISCORD" then return targetBodies.discord(userId, verb, fields.token or "") end
 			return self:ExecuteBody(userId, verb, fields.token or "")
 		end)
 		self._T.busy = false
