@@ -941,7 +941,7 @@ class MaintenanceLifecycleResponseOwnershipRegression(unittest.TestCase):
                 TrackMutation=function(operation,id)view:TrackMaintenanceMutation(operation,id)end,
                 AcceptMutation=function(operation,id)return view:AcceptMaintenanceMutation(operation,id)end,
                 RefreshInstructorRequest=function()maintenanceRenders=maintenanceRenders+1 end,
-                TrackPromotionClaim=function()return true end}
+                TrackPromotionClaim=function()end,BeginPromotionGrowth=function()return false end}
             _ExpeditionMaintenanceLifecycleSupportLogic:Install('default',context)
             _ExpeditionMaintenanceActionControllerLogic:Install('default',context)
             function lifecycle_reply(operation,id,ok)

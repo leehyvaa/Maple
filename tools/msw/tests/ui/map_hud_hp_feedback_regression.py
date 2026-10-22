@@ -108,7 +108,7 @@ class MapHpFeedback(unittest.TestCase):
             local server=_PlayerRunStateClientProjectionSupportLogic
             function server:BuildExplorationStatusRefs()return {}end
             _AppearanceCodeLogic={EnsureCode=function()return ''end,Decode=function()return {}end}
-            _AvatarEquipmentAppearanceLogic={BuildWithWeaponTemplate=function()return {}end}
+            _AvatarEquipmentAppearanceLogic={BuildWithWeaponTemplate=function()return {}end,BuildWithEquipment=function()return {}end}
             _CombatFormulaLogic={ComputeMaxHp=function()return 100 end}
             _EquipmentOptimizationPolicyLogic={ApplyMaxHp=function(_,hp,equipment)return hp*2 end}
             _ExplorationPartyHpDomainLogic={GetInjuryHealCapBp=function(_,severity)

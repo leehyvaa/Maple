@@ -34,6 +34,13 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 			self:WithdrawChoiceTutorials()
 			return
 		end
+		-- 2026-10-21: an unavoidable ambush has nothing to answer, so it goes straight to the battle intro without
+		-- the notice. The popup returns only as a fallback when the automatic confirm could not reach the server.
+		if dto.variant == "AMBUSH" and self:ConfirmAmbushWithoutNotice(facadeView, playerParty) then
+			facadeView.GetNodeFunctionChoiceRoot().Enable = false
+			facadeView.SetNodeFunctionChoiceOpen( false)
+			return
+		end
 		self:ApplyChoiceDto(facadeView, dto)
 		self.RestNoticeOpen = restNotice
 		if facadeView.GetRequestPhase() == "IDLE" then
@@ -47,6 +54,52 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 		-- The first sight of each find explains this popup before the map behind it (2026-10-09).
 		local trigger = self:ChoiceTutorialTrigger(dto, facadeView.GetAutoReplayActive() == true)
 		if trigger ~= "" then _FeatureIntroCardLogic:RaiseTrigger(trigger) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ConfirmAmbushWithoutNotice(table facadeView, table playerParty)
+		-- Sends the ambush's only answer (USE) one frame after the arrival render, once per run version; the press
+		-- path is the popup's own ChooseNodeFunctionChoice, so the battle intro and button locks stay identical.
+		-- True keeps the notice hidden. False shows it: watched runs, or an attempt that never reached the server.
+		if _LiveAutoExplorationHandoffLogic:HasLiveJob() or facadeView.GetAutoReplayActive() == true then return false end
+		local run = facadeView.GetRun()
+		local manual = facadeView.GetManual()
+		if run == nil or manual == nil then return false end
+		local walkFrom = manual.presentationObservationNodeId or ""
+		local key = tostring(run.runId or "") .. "|" .. tostring(playerParty.nodeId or "") .. "|" .. tostring(run.version or "")
+		local attempt = self._T.ambushConfirm
+		if attempt ~= nil and attempt.key == key then
+			if attempt.state == "SENT" and facadeView.GetRequestPhase() == "IDLE" then
+				-- The answer settled but the server still holds the ambush: let the player confirm it by hand.
+				attempt.state = "FAILED"
+				log("DE-MANUAL AMBUSH_AUTO_CONFIRM_FALLBACK key=" .. key)
+			end
+			return attempt.state ~= "FAILED"
+		end
+		-- The walk to the node and any other request finish first; the arrival render after them retries.
+		if walkFrom ~= "" and walkFrom ~= playerParty.nodeId or facadeView.GetRequestPhase() ~= "IDLE" then return true end
+		attempt = { key = key, state = "SCHEDULED" }
+		self._T.ambushConfirm = attempt
+		local presenter = self
+		_TimerService:SetTimerOnce(function()
+			local view = _ManualExplorationViewRegistryLogic:GetContext("default")
+			local party = view ~= nil and view.GetPlayerParty() or nil
+			local current = view ~= nil and view.GetRun() or nil
+			if presenter._T.ambushConfirm ~= attempt then return end
+			if party == nil or current == nil
+				or tostring(current.runId or "") .. "|" .. tostring(party.nodeId or "") .. "|" .. tostring(current.version or "") ~= key
+				or _ManualExplorationMapViewPolicyLogic:BuildNodeFunctionChoice(party).variant ~= "AMBUSH" then
+				-- Nothing was sent: a later render of this same key shows the notice instead of hiding it forever.
+				attempt.state = "FAILED"
+				if party ~= nil then view.RenderNodeFunctionChoice(party) end
+				return
+			end
+			view.ChooseNodeFunctionChoice("USE")
+			attempt.state = view.GetRequestPhase() ~= "IDLE" and "SENT" or "FAILED"
+			log("[VRF] DE-MANUAL AMBUSH_AUTO_CONFIRM node=" .. tostring(party.nodeId or "") .. " state=" .. attempt.state)
+			if attempt.state == "FAILED" then view.RenderNodeFunctionChoice(party) end
+		end, 0)
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -161,6 +214,7 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 		self.RestNoticeAutoCloseRemaining = 0
 		self._T.restRunId = nil
 		self._T.restSequence = nil
+		self._T.ambushConfirm = nil
 	end
 
 	@ExecSpace("ClientOnly")

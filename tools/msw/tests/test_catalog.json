@@ -70,7 +70,7 @@
       "file": "tools/msw/tests/economy/market_system_skill_policy_regression.py",
       "group": "economy",
       "priority": "core",
-      "purpose": "시스템 매물 일반스킬 없음·1~50레벨 차수별 고유스킬 독립 추첨·방출 스킬/숙련도/전승의 낙찰 영입 재로드 보존·기존 매물 무변경"
+      "purpose": "시스템 매물 일반스킬 없음·1~50레벨 차수별 고유스킬 독립 추첨·구형 방출 매물 스킬/숙련도/전승의 낙찰 영입 재로드 보존·기존 매물 무변경"
     },
     {
       "file": "tools/msw/tests/maker/dimensional_invasion_ui_enter.lua",
@@ -142,7 +142,7 @@
       "file": "tools/msw/tests/ui/promotion_instant_complete_regression.py",
       "group": "ui",
       "priority": "core",
-      "purpose": "승급 시작 안내·진행 중 남은시간 표시와 승급 버튼 비활성·시간가속기 즉시완료 확인(무료분 포함)·확인 시 재검사·즉시 수령·만료된 RUNNING 수령·거절 시 대기 해제"
+      "purpose": "승급 시작 안내·진행 중 남은시간 표시와 승급 버튼 비활성·시간가속기 즉시완료 확인(무료분 포함)·확인 시 재검사·즉시 수령·만료된 RUNNING 수령·거절 시 대기 해제·승급 수령 뒤 레벨업 팝업과 원래 화면 복귀(성격 단계 없음)"
     },
     {
       "file": "tools/msw/tests/ui/maintenance_detail_blank_regression.py",
@@ -1264,7 +1264,7 @@
       "file": "tools/msw/tests/economy/market_outbox_credit_regression.py",
       "group": "economy",
       "priority": "core",
-      "purpose": "시장 방출 outbox의 1000005 보존·선택 ACK·계정 저장 실패 복원·중복 방출 및 서버 마감 판정; native/계정 지급 일부는 포트"
+      "purpose": "방출은 매물 없이 1회 지급·재시도 무중복(2026-10-21), 구형 방출 outbox 행은 게시 없이 ACK·저장 실패 시 보존·로드 실패 시 저장 차단, 서버 마감 판정; native/계정 지급 일부는 포트"
     },
     {
       "file": "tools/msw/tests/economy/market_review_fixes_regression.py",
@@ -1282,7 +1282,7 @@
       "file": "tools/msw/tests/economy/market_transaction_invariants_regression.py",
       "group": "economy",
       "priority": "core",
-      "purpose": "실제 입찰·UoW·재화 이력 바이트 정책 반복 실행, 저장된 방출 outbox의 타인 공개 복구·기간 멱등성·구형/압축 코덱, 미완료 입찰 정산 전 초기화 차단, 부분 조각 저장 회수·불확실 결과 보존"
+      "purpose": "실제 입찰·UoW·재화 이력 바이트 정책 반복 실행, 방출 무매물·재로드 후 재시도 무중복, REFRESH가 판매자 계정을 읽지 않고 구형 예약을 권리 없이 닫음·폐지된 방출 명령 거부, 미완료 입찰 정산 전 초기화 차단, 부분 조각 저장 회수·불확실 결과 보존"
     },
     {
       "file": "tools/msw/tests/storage/equipment_sale_proceeds_mail_regression.py",
@@ -1318,7 +1318,7 @@
       "file": "tools/msw/tests/ui/equipment_appearance_regression.py",
       "group": "ui",
       "priority": "feature",
-      "purpose": "장착 무기만 아바타 외형에 반영·영입 연출 외형은 작업 결과 사본 사용"
+      "purpose": "장착 무기·방어구·장신구를 아바타 외형에 반영(해제 시 기본 외형 복귀, 구 스냅샷 무기만)·영입 연출 외형은 작업 결과 사본 사용"
     },
     {
       "file": "tools/msw/tests/ui/release_history_return_regression.py",
@@ -1642,19 +1642,13 @@
       "file": "tools/msw/tests/lifecycle/promotion_overflow_claim_regression.py",
       "group": "lifecycle",
       "priority": "core",
-      "purpose": "승급 수령의 초과 XP 이월·숙련도 중복 방지·실패 복원"
-    },
-    {
-      "file": "tools/msw/tests/lifecycle/promotion_personality_retry_regression.py",
-      "group": "lifecycle",
-      "priority": "core",
-      "purpose": "완료 성격 선택 재전송의 후속 승급 후보 보존·실패 복원"
+      "purpose": "승급 수령의 초과 XP 이월·숙련도 중복 방지·실패 복원·성격 후보 미생성"
     },
     {
       "file": "tools/msw/tests/lifecycle/promotion_close_recovery_regression.py",
       "group": "lifecycle",
       "priority": "core",
-      "purpose": "강제종료 후 승급 미결정 후보의 기존 성격 확정·로그인 원자 저장·실패와 ACK 유실 복구"
+      "purpose": "구버전 저장의 승급 미결정 성격 후보를 로그인 시 기존 성격(KEEP)으로 확정·원자 저장·실패와 ACK 유실 복구·후속 적용 경로 부재"
     },
     {
       "file": "tools/msw/tests/lifecycle/auto_meta_receipt_lifetime_regression.py",
@@ -2242,7 +2236,7 @@
       "file": "tools/msw/tests/tooling/retired_personality_controls.test.cjs",
       "group": "tooling",
       "priority": "tool",
-      "purpose": "미사용 성격 버튼/바인딩 제거·현재 승급 선택과 다른 UI 보존"
+      "purpose": "미사용 성격 버튼/바인딩과 승급 성격 비교 팝업 제거·다른 UI 보존"
     },
     {
       "file": "tools/msw/tests/ui/bgm_growth_route_regression.py",
@@ -2411,12 +2405,6 @@
       "group": "tooling",
       "priority": "tool",
       "purpose": "기존 구조 계약 검사"
-    },
-    {
-      "file": "tools/msw/tests/ui/promotion_personality_popup_regression.py",
-      "group": "ui",
-      "priority": "core",
-      "purpose": "승급 성격 비교 팝업의 요청 소유권·중복 응답·선택 저장 재시도"
     },
     {
       "file": "tools/msw/tests/lifecycle/retired_remedy_regression.py",
@@ -4472,12 +4460,6 @@
     },
     {
       "file": "tools/msw/tests/resilience/auto_request_recovery_regression.py",
-      "group": "resilience",
-      "priority": "core",
-      "purpose": "Actual UI original request ownership and bounded proof recovery; Maker remains separate"
-    },
-    {
-      "file": "tools/msw/tests/resilience/promotion_personality_wait_regression.py",
       "group": "resilience",
       "priority": "core",
       "purpose": "Actual UI original request ownership and bounded proof recovery; Maker remains separate"

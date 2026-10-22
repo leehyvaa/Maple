@@ -486,6 +486,23 @@ script PresentationAssetCatalogLogic extends Logic
 		return self.WeaponTemplateByRuid[avatarItemRuid] or ""
 	end
 
+	method string GetPairedPantsRuid(string coatRuid)
+		-- Pants of the avatar template wearing this coat; "" when no template pairs it with pants.
+		if coatRuid == nil or coatRuid == "" or not self:EnsureLoaded() then
+			return ""
+		end
+		local templateIds = {}
+		for templateId, _ in pairs(self.AvatarVisuals or {}) do table.insert(templateIds, templateId) end
+		table.sort(templateIds)
+		for _, templateId in ipairs(templateIds) do
+			local visual = self.AvatarVisuals[templateId]
+			if visual.coatRuid == coatRuid and (visual.pantsRuid or "") ~= "" then
+				return visual.pantsRuid
+			end
+		end
+		return ""
+	end
+
 	method table GetAvatarVisual(string templateId)
 		-- Returns avatar visual for the current caller.
 		if not self:EnsureLoaded() then

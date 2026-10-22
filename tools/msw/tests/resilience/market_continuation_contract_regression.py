@@ -158,7 +158,7 @@ class MarketContinuationContracts(unittest.TestCase):
                 assert(not coordinator.OperationInProgress and not coordinator.WriteInProgress and kicks==0)
             end
             function seedBid()
-                setGlobalState(market:CreateState());seedRelease('listing:active','seller','LISTED')
+                setGlobalState(market:CreateState());seedSystem('listing:active','LISTED')
                 local data=resources:GetData();data.gold=100000
                 resources:RestorePayload(_HttpService:JSONEncode(data));stored().Resources=resources.PayloadJson
                 coordinator._T.accountLayout.confirmed.Resources=resources.PayloadJson
@@ -249,30 +249,37 @@ class MarketContinuationContracts(unittest.TestCase):
             assert(#_PlayerResourceMarketDomainLogic:PendingBids(resources:GetData())==0);assertReady()
         """)
 
-    def test_release_unknown_account_write_and_known_commit_activation_outage_keep_one_removal(self):
+    def test_release_unknown_account_write_and_shared_outage_keep_one_removal(self):
+        # 2026-10-21: a release no longer lists the member, so a shared-market outage cannot affect it and an
+        # unknown account write resumes the frozen save; a retry reports the saved release without paying again.
         for mode in ("UNKNOWN","SHARED_OUTAGE"):
             with self.subTest(mode=mode):
                 self.setUp();self.lua.globals().releaseMode=mode
                 self.lua.execute("""
                     setGlobalState(market:CreateState())
                     local before=resources:GetData().gold;local original=characters.PayloadJson
+                    local shared=globalUpdates
                     if releaseMode=='UNKNOWN' then nativeMode='1000001'
                     else onAccountWrite=function(reason)if reason=='MARKET_RELEASE'then globalUpdateCode=1000004 end end end
-                    local result=invokeRelease();assert(not result.ok)
+                    local result=invokeRelease()
                     if releaseMode=='UNKNOWN' then
+                        assert(not result.ok)
                         assert(characters.PayloadJson==original and resources:GetData().gold==before)
                         assert(coordinator._T.pendingWriteRecovery~=nil)
                         nativeMode='ACK';writeTick()
+                    else
+                        assert(result.ok,result.code)
                     end
                     assert(characters:FindCharacter('C1')==nil and resources:GetData().gold>before)
-                    local paid=resources:GetData().gold;local jobs=pending:GetMarketReleaseOutbox()
-                    assert(#jobs==1);local listingId=jobs[1].listingId
-                    assert(coordinator._T.pendingBusinessContinuations.MARKET_RELEASES~=nil)
-                    onAccountWrite=nil;globalUpdateCode=0;businessTick('MARKET_RELEASES')
-                    assert(#pending:GetMarketReleaseOutbox()==0 and readState().listings[listingId].state=='LISTED')
+                    local paid=resources:GetData().gold
+                    assert(#pending:GetMarketReleaseOutbox()==0 and globalUpdates==shared,'release never writes the market')
+                    onAccountWrite=nil;globalUpdateCode=0
+                    local continuation=coordinator._T.pendingBusinessContinuations
+                    if continuation~=nil and continuation.MARKET_RELEASES~=nil then businessTick('MARKET_RELEASES') end
                     assert(characters:FindCharacter('C1')==nil and resources:GetData().gold==paid)
                     local writes=accountWrites
-                    assert(not invokeRelease().ok and accountWrites==writes and resources:GetData().gold==paid)
+                    local retry=invokeRelease()
+                    assert(retry.ok and accountWrites==writes and resources:GetData().gold==paid)
                     assertReady()
                 """)
                 self.tearDown()
@@ -368,9 +375,12 @@ class MarketContinuationContracts(unittest.TestCase):
                         onAccountWrite=function(reason)if reason=='MARKET_ENTITLEMENTS'then globalUpdateCode=1000004 end end
                         invokeClaim('acquire:winning')
                     else
-                        setGlobalState(market:CreateState())
-                        onAccountWrite=function(reason)if reason=='MARKET_RELEASE'then globalUpdateCode=1000004 end end
-                        assert(not invokeRelease().ok)
+                        -- 2026-10-21: a row the former release flow saved; the fresh owner acks it without publishing.
+                        setGlobalState(market:CreateState());seedRelease('listing:legacy','owner-profile','RELEASE_PENDING')
+                        assert(enqueue('listing:legacy','legacy-release').ok)
+                        stored().PendingJobs=pending.PayloadJson
+                        coordinator._T.accountLayout.confirmed.PendingJobs=pending.PayloadJson
+                        coordinator._T.accountLayout.physicalConfirmed.PendingJobs=pending.PayloadJson
                     end
                     assert(coordinator._T.pendingWriteRecovery==nil);assertReady()
                 """)
@@ -392,7 +402,10 @@ class MarketContinuationContracts(unittest.TestCase):
                     elseif recoveryKind=='WIN'then
                         assert(acquisitionCount()==1 and #(readState().acquisitions['owner-profile'] or {})==0)
                         assert(characters:GetData().marketAcquisitionReceipts['acquire:winning']==nil)
-                    else assert(#pending:GetMarketReleaseOutbox()==0 and characters:FindCharacter('C1')==nil)end
+                    else
+                        assert(#pending:GetMarketReleaseOutbox()==0 and characters:FindCharacter('C1')~=nil)
+                        assert(readState().listings['listing:legacy'].state=='RELEASE_PENDING','the ack publishes nothing')
+                    end
                     assertReady()
                 """)
                 cold.tearDown();self.tearDown()

@@ -497,7 +497,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		if bridge == nil or characterId == "" then return "ui.facility.030" end
 		if mode == "CLAIM" then
 			local requestId = "lifecycle-claim-" .. _UtilLogic:NewGuid()
-			if not context.TrackPromotionClaim(characterId, requestId) then return "ui.character.009" end
+			if context.TrackPromotionClaim(characterId, requestId) == false then return "ui.facility.034" end
 			self:TrackMaintenanceRequest("ClaimLifecycleJob", requestId)
 			_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(bridge, jobId, requestId)
 			return "ui.facility.034"
@@ -546,7 +546,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table OpenInstantPromotion(string sessionKey)
-		-- The quick panel's 완료: a finished promotion is claimed at once (level-up, then the personality choice);
+		-- The quick panel's 완료: a finished promotion is claimed at once (its level-up result follows);
 		-- a running one returns the Time Accelerator quote for the confirm popup. Nothing is spent here.
 		local context = self:GetContext(sessionKey)
 		if context == nil or context.GetBridge() == nil then return nil end
@@ -649,7 +649,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		local context = self:GetContext(sessionKey)
 		if context == nil then return false end
 		-- Only a zero-length start chains its claim. A Time Accelerator leaves the job READY for 완료: claiming
-		-- behind the player let the reply land after they left, and the personality choice was kept unseen (2026-10-17).
+		-- behind the player let the reply land after they left, and its level-up result was not shown (2026-10-17).
 		if operation ~= "StartLifecycleJob" or context.GetPendingCharacterAction() ~= "START_WAIT" then return false end
 		local readyId = self:FindClaimablePromotionJobId(context.GetSnapshot(), context.GetSelectedCharacterId())
 		if readyId == "" then return false end

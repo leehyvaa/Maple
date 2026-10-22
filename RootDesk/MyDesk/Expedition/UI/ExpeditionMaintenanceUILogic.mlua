@@ -650,6 +650,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		c.HandleCustomPolicyButton = function() view:HandleCustomPolicyButton() end
 		c.CloseCustomPolicyEditor = function() view:CloseCustomPolicyEditor() end
 		c.TrackPromotionClaim = function(characterId, requestId) return view:TrackPromotionClaim(characterId, requestId) end
+		c.BeginPromotionGrowth = function(clientActionId, snapshot) return view:BeginPromotionGrowth(clientActionId, snapshot) end
 		c.SlotLabel = function(slot) return view:SlotLabel(slot) end
 		c.CharacterDisplayName = function(character) return view:CharacterDisplayName(character) end
 		c.SetTabVisual = function(button, selected) view:SetTabVisual(button, selected) end
@@ -2008,25 +2009,39 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean TrackPromotionClaim(string characterId, string requestId)
-		-- The screen coordinates its child comparison before the controller sends the claim.
-		local context = {
-			bridge = self.Bridge,
-			currentVisit = function() return self._T.maintenanceOpenedAt or 0 end,
-			-- After the promotion's level-up popups the comparison reopens on the screen the claim came from.
-			reopen = function(screen)
-				if screen == "MEMBER_DETAIL" then
+		-- Remembers the promotion claim sent from this screen visit so its level-up popups can follow it.
+		-- A second tap while the first claim is unanswered (not accepted or expired) is refused.
+		local outstanding = (self._T.maintenanceRequestIds or {}).ClaimLifecycleJob
+		local claim = self._T.promotionClaim
+		if outstanding ~= nil and claim ~= nil and claim.requestId == outstanding then return false end
+		self._T.promotionClaim = { characterId = characterId, requestId = requestId,
+			screen = _UIScreenStateLogic.CurrentScreen, visit = self._T.maintenanceOpenedAt or 0 }
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean BeginPromotionGrowth(string clientActionId, table snapshot)
+		-- 2026-10-17: a promotion also grants a level. Its stat/skill result plays through the regular level-up
+		-- queue, then the screen the claim came from reopens. Personality never changes here (2026-10-21).
+		local claim = self._T.promotionClaim
+		if claim == nil or claim.requestId == "" or claim.requestId ~= clientActionId then return false end
+		self._T.promotionClaim = nil
+		if snapshot == nil or _PostSettlementGrowthQueueLogic.Active
+			or _PostSettlementGrowthQueueLogic:CountPendingOffers(snapshot) <= 0 then return false end
+		if _UIScreenStateLogic.CurrentScreen ~= claim.screen or (self._T.maintenanceOpenedAt or 0) ~= claim.visit
+			or (claim.screen ~= "MANAGEMENT" and claim.screen ~= "MEMBER_DETAIL") then return false end
+		local characterId = claim.characterId
+		local started = _PostSettlementGrowthQueueLogic:BeginWithCompletion(snapshot, {
+			Run = function()
+				if claim.screen == "MEMBER_DETAIL" then
 					_UIScreenStateLogic:Navigate("OPEN_MEMBER_DETAIL", _HttpService:JSONEncode({ characterId = characterId, tab = "OVERVIEW" }))
 				else
 					_UIScreenStateLogic:Navigate("OPEN_MANAGEMENT", "")
 				end
 			end,
-			refresh = function()
-				self._T.maintenanceLoadId = "ui-load-" .. _UtilLogic:NewGuid()
-				self:TrackMaintenanceWait("Load", self._T.maintenanceLoadId, true)
-				self.Bridge:RequestLoadCached(self._T.maintenanceLoadId, false)
-			end
-		}
-		return _PromotionPersonalityUILogic:TrackClaim(characterId, requestId, context)
+			Cancel = function() end })
+		if started then log("DE-UI PROMOTION_GROWTH_FIRST character=" .. characterId .. " screen=" .. tostring(claim.screen)) end
+		return started
 	end
 
 end

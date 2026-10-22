@@ -168,7 +168,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - 치료소 슬롯 지정은 기존 `RequestStartLifecycleJob(bridge, kind, characterId, clientActionId)`을 사용한다. `kind=HEAL_HEAVY:1`처럼 1~5 자리 번호를 전달하며, 접미사 없는 기존 요청은 첫 빈 슬롯을 선택한다. 서버가 부상·대원 점유·비용을 재검사하고 전체 만석은 `CLINIC_FULL`, 지정 슬롯 점유는 `CLINIC_SLOT_OCCUPIED`로 거절한다. 수령·취소는 선택 슬롯의 `jobId`로 기존 `RequestClaimLifecycleJob`·`RequestCancelLifecycleJob`을 호출한다.
 - 각 시설 업그레이드는 `RequestUpgradeLifecycleFacility(bridge, facility, clientActionId)`의 `facility=scout/clinic`을 사용한다. 팝업 비용은 서버 `facilityRules.facilityUpgrades[facility][현재 레벨 문자열]`, 치료 무료 등록·기간은 `clinicRules[레벨 문자열].heavy`, 즉시완료 견적은 작업의 `instantGoldCost`를 표시한다. 서버가 비용·레벨·저장 성공을 확정한다.
 - 성장 선호는 스카우트 화면에서 `RequestSetScoutPreference`로 변경한다. `RequestAcceleratePromotionJob`은 RUNNING 승급에 시간가속기 1장을 소비해 완료 시각을 당기고 PendingJobs·Resources를 한 번에 원자 저장한다(보유 부족 시 무차감 거절). 교관 해제 API는 남아 있으나 치료소에는 해당 버튼이 없다.
-- 승급 성격 선택: `RequestCharacterMetaPersonality(bridge, characterId, applyCandidate, clientActionId)`로 저장된 승급 후보를 적용(`true`)하거나 기존 성격을 유지(`false`)한다. `CharacterMetaLogic`은 성공·실패 payload에 원래 `requestId`를 첨부한다. 팝업은 `PromotionPersonalityPopup`이 소유하며 무응답에 선택을 재발행하지 않는다. `PERSONALITY_CHOICE` 저장 확정 또는 동일 선택 `operationId`의 RESOLVED 기록으로 확인한다.
+- 승급 성격 선택 RPC(`RequestCharacterMetaPersonality`)는 2026-10-21에 제거했다. 성격은 생성 시 고정되며 승급은 후보를 만들지 않는다. 구버전 저장의 미결정 후보는 로그인 마이그레이션(`AccountMigrationLogic.CloseUnresolvedPromotionChoices`)이 기존 성격 유지로 종결한다.
 - 보유 스킬 조회 및 슬롯 변경: `OPEN_CHARACTER_SKILLS` 화면 라우트로 `SkillLoadoutUI`를 열고, 일반 슬롯 스킬석 장착은 `RequestUseSkillStone(bridge, characterId, skillId, replaceSlot, expectedInventoryVersion, expectedCharacterVersion, clientActionId)`을 호출한다. 정비하기 대원 상세의 고유 슬롯 교체(무료)는 `RequestEquipUniqueSkill(bridge, characterId, skillId, expectedVersion, clientActionId)`을 호출하며, 전투 준비 화면의 고유 슬롯은 조회만 가능하다.
 - 5번 슬롯의 보유 고유스킬 무료 장착은 `RequestEquipFifthSlotUniqueSkill(bridge, characterId, skillId, expectedVersion, clientActionId)`을 호출한다. 서버는 4차 승급·보유 여부·중복·버전·탐험/시설 작업 잠금을 검증하고 실제 교체만 숙련도를 초기화한다. 기존 환급은 Inventory와 Characters를 함께 저장하며 실패하면 함께 되돌린다.
 - 원요청 결과 조회: `GameRequestBridgeObservedResultLogic.RequestObservedResult(bridge, operation, originalRequestId, queryId)`는 인증·요청 제한을 통과한 자기 요청의 확정 메타데이터만 반환한다. 계정 DB 조회·변경·보상 재생을 실행하지 않는다. 캐시 부재는 `Known=false`이며 완료/실패 추정 근거가 아니다. `PersistenceObservedResultEvent`의 원 operation·requestId·queryId를 함께 검증한다. 저장 확정 알림은 `PersistenceWriteConfirmedEvent`의 endpoint·storage reason까지 검증하며, 공유 업무 완료 알림과 구분한다.
@@ -193,12 +193,12 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 ### 5.5 이적시장·우편함
 
 - 시장 명단 조회
-- 캐릭터 방출 등록
+- 캐릭터 방출(시장 등록 없이 로스터에서 제거·보상 지급, 2026-10-21)
 - 입찰과 escrow 처리
 - 마감 정산과 소유권 이전
 - 우편 조회와 읽음 처리
 
-방출자는 고정 방출 보상만 받고 낙찰금은 받지 않는다. 입찰·환불·낙찰은 서버 저장이 확인된 뒤 Client에 표시한다. 입찰은 clientActionId를 계정·매물·금액 지문에 결합하고 서버 발급 operationId로 전역 결정과 대조한다. 저장 응답이 불확실하면 미해결 상태를 유지해 로그인 또는 다음 시장/우편 조회에서 복구한다. 다른 매물·금액으로 같은 ID를 재사용하면 거절한다. 차감 전 용량 초과는 의도 생성 없이 MARKET_STORAGE_CAPACITY로 반환한다. 차감 후 시장 버전이 바뀌면 기존 전역 결정을 우선 대조하고, 결정이 없을 때 과거 CAS가 반영될 수 없음을 확인해 보상한다. 복구되지 않은 방출 예약은 자기 계정의 확정 outbox와 대조해 정리한다.
+방출자는 고정 방출 보상만 받고 낙찰금은 받지 않는다. 입찰·환불·낙찰은 서버 저장이 확인된 뒤 Client에 표시한다. 입찰은 clientActionId를 계정·매물·금액 지문에 결합하고 서버 발급 operationId로 전역 결정과 대조한다. 저장 응답이 불확실하면 미해결 상태를 유지해 로그인 또는 다음 시장/우편 조회에서 복구한다. 다른 매물·금액으로 같은 ID를 재사용하면 거절한다. 차감 전 용량 초과는 의도 생성 없이 MARKET_STORAGE_CAPACITY로 반환한다. 차감 후 시장 버전이 바뀌면 기존 전역 결정을 우선 대조하고, 결정이 없을 때 과거 CAS가 반영될 수 없음을 확인해 보상한다. 방출은 매물을 만들지 않는다(2026-10-21). 이전 빌드가 계정 outbox에 남긴 방출 항목은 게시하지 않고 확인 처리만 한다.
 
 ### 5.6 연맹·시즌
 

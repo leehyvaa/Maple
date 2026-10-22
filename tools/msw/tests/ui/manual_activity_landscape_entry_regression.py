@@ -204,7 +204,7 @@ console.log(JSON.stringify(b.listEntities().map(e=>({name:e.name,path:e.path,ena
             for _,r in ipairs(rivals) do assert(not r.Enable,'late rival re-enabled') end
         end
         local artwork=part('ActivityRoot/SealedChest/Artwork')
-        assert(artwork.SpriteGUIRendererComponent.ImageRUID.DataId=='85c313c19a4e46d2995d0a4bdb95f580')
+        assert(artwork.SpriteGUIRendererComponent.ImageRUID.DataId=='b6913d1e5a794c1baaa72bc6d58dd749')
         assert(artwork.SpriteGUIRendererComponent.Type==0 and not artwork.SpriteGUIRendererComponent.RaycastTarget)
         assert(not part('ActivityRoot/SealedChest/Body') and not part('ActivityRoot/SealedChest/Lid'))
         ''')

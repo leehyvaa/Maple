@@ -129,13 +129,16 @@ function addLandscapeStages(b, hosts) {
 }
 
 function patchSealedChestArtwork(b) {
-  // One neutral official treasure chest is shared by all five dungeon themes.
+  // The league reward chest (closed, 400x368 canvas) is shared by all five dungeon themes (2026-10-21).
   const root = "ScreenRoot/ActivityRoot/SealedChest";
+  const chest = require("node:fs").readFileSync(require("node:path").join(__dirname, "../../../Assets/UI/LeagueChest/manifest.json"), "utf8");
+  const closed = JSON.parse(chest).assets.find((a) => a.id === "league-chest-closed");
+  if (!/^[a-f0-9]{32}$/.test(closed?.ruid || "")) throw new Error("Missing league chest RUID");
   for (const name of ["Body", "Lid", "Band", "Lock"]) {
     if (b.find(root + "/" + name)) b.remove(root + "/" + name);
   }
   b.sprite(root + "/Artwork", {anchor:"bottom-center",pos:[0,0],pivot:[0.5,0],
-    rect_size:[252,187.2],image_ruid:"85c313c19a4e46d2995d0a4bdb95f580",
+    rect_size:[240,220.8],image_ruid:closed.ruid,
     sprite_type:0,color:"#FFFFFF",alpha:1,raycast:false,display_order:1});
   b.patchComponent(root + "/Artwork", "MOD.Core.SpriteGUIRendererComponent",
     {PreserveSprite:1,LocalPosition:{x:0,y:0},LocalScale:{x:1,y:1}});

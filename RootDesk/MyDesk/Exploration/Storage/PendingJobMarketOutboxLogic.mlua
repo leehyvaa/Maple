@@ -31,15 +31,6 @@ script PendingJobMarketOutboxLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportEnqueueMarketRelease(table owner, string listingId, string clientActionId)
-		-- Enqueues a durable market listing activation after the player job aggregate commits.
-		return _DurableOutboxPortLogic:SupportReserveRow(owner, self.BranchKey, listingId, {
-			listingId = listingId,
-			createdAtUtcMs = DateTime.UtcNow.Elapsed,
-			state = "ACTIVATE_PENDING" }, clientActionId)
-	end
-
-	@ExecSpace("ServerOnly")
 	method table SupportGetMarketReleaseOutbox(table owner)
 		-- Returns ordered durable outbox rows without exposing the aggregate payload table.
 		return _DurableOutboxPortLogic:SupportListRows(owner, self.BranchKey, "createdAtUtcMs")
@@ -47,7 +38,7 @@ script PendingJobMarketOutboxLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportAckMarketRelease(table owner, string listingId, string clientActionId)
-		-- Acknowledges a reconciled market release and removes the durable outbox row.
+		-- Acknowledges a legacy release row and removes it (2026-10-21: released members are no longer listed).
 		return _DurableOutboxPortLogic:SupportAckRow(owner, self.BranchKey, listingId, clientActionId)
 	end
 

@@ -8,9 +8,35 @@ simulate thousands of full expeditions or native persistence.
 """
 import json
 import unittest
-import promotion_personality_retry_regression as base
+import promotion_overflow_claim_regression as overflow
 
-ROOT, h, lua, g = base.ROOT, base.h, base.lua, base.g
+ROOT, h, lua, g = overflow.ROOT, overflow.h, overflow.lua, overflow.g
+
+
+class base:
+    # 2026-10-21: the promotion personality retry fixture this suite was layered on was removed with the
+    # personality choice. Its shared character-meta setup (everything except personality) now lives here.
+    base = overflow
+
+
+for name, methods in {
+    "CharacterMetaApplicationLogic": {"FindOwner", "ValidateRequest", "CommitUnitOfWork"},
+    "CharacterMetaDomainLogic": {"NormalizeMeta", "EnsureCharacterMetaEnvelope", "NormalizeCareerArchive",
+        "DeduplicateGeneratedNames", "FindCharacter", "MarkMetaOperation"},
+}.items():
+    overflow.extend(name, methods)
+relationship = {r["ruleId"]: int(r["numberValue"]) for r in overflow.rows("CharacterRelationshipRuleData.csv")
+    if r["numberValue"].lstrip("-").isdigit()}
+g._CharacterRelationshipCatalogLogic = lua.table_from({
+    "EnsureLoaded": lambda _: True, "GetInteger": lambda _, key: relationship[key]})
+lua.execute('''
+owner.PlayerComponent.UserId = "test-user"
+_UserService = {UserEntities = {Values = {owner}}}
+components["script.PlayerIdentityComponent"] = {MatchesCurrentPlayer = function() return true end}
+function _CharacterMetaApplicationLogic:BuildResponse(operation, ok, code, entity, reveal)
+    return {operation = operation, ok = ok, code = code}
+end
+''')
 selections = {
     "ExplorationSettlementServiceLogic": {"ApplyAutoCharacterMeta", "ClaimAutoFinalizeResponse", "AutoEnvelope"},
     "CharacterMetaDomainLogic": {"BuildAutoFacts", "ProcessExpedition"},

@@ -34,7 +34,6 @@ class GeneralUniqueAcquisition(unittest.TestCase):
                 GetMasteryMaxLevel=function() return 10 end}
             _FacilityTrainingPolicyLogic = {GetPotentialGain=function() return 0 end, RollPotentialGain=function() return 0 end}
             _FacilityScoutPolicyLogic = {RollPersonalityTag=function() return 'TEST' end}
-            _DeterministicRandomLogic.LegacyFacilityPersonalitySeedV1 = function() return 1 end
             _SkillInheritanceCatalogLogic = {EnsureLoaded=function() return true end,
                 IsAllowedLevel=function(_,level) return level<=4 end, GetUnlockedSlots=function() return 0 end}
             _PresentationCopyCatalogLogic = {Text=function(_,key) return key end}

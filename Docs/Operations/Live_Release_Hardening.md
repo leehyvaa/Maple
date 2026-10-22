@@ -15,7 +15,7 @@
 5. Maker build Error0 및 로그인→출정→정산→상점→시장 정상.
 6. 같은 시나리오·시간·작업량으로 측정한 Get와 Set이 변경 전보다 모두 낮음.
 
-실제 Server RPC184개를 대상으로 위 결과만 검사한다. 등록 개수는 개별 RPC 실행 증거가 아니다. 내부 callback·표시 함수의 전수 증거, 비경제 화면 예외, P3 항목별 부분 저장, P6 전체 연결 및 플레이북 확대는 이번 차단 조건에서 제외하고 다음 업데이트 목록으로 유지한다. 결함이 여섯 기준을 위반하지 않으면 제품을 고치지 않는다. 기존 전체 B3/C는 `--scope extended`의 참고 감사이며 현재 배포 게이트가 아니다.
+실제 Server RPC183개(2026-10-21 승급 성격 선택 RPC 제거 후)를 대상으로 위 결과만 검사한다. 등록 개수는 개별 RPC 실행 증거가 아니다. 내부 callback·표시 함수의 전수 증거, 비경제 화면 예외, P3 항목별 부분 저장, P6 전체 연결 및 플레이북 확대는 이번 차단 조건에서 제외하고 다음 업데이트 목록으로 유지한다. 결함이 여섯 기준을 위반하지 않으면 제품을 고치지 않는다. 기존 전체 B3/C는 `--scope extended`의 참고 감사이며 현재 배포 게이트가 아니다.
 
 순서는 1단계 게이트·위반 목록1시간, 2단계 위반만 수정2시간, 3단계 통합, 4단계 Maker·크레딧3시간이다. 사용자 정지 시간은 제외하며 단계 제한을 넘기면 연장하지 않고 PASS/FAIL/미검증을 보고하고 멈춘다. 1단계 재개 마감은 2026-10-20 12:21:46 UTC로 보수적으로 고정했다. 이전의 16~28시간 추정과 진행률65%는 현재 계획으로 사용하지 않는다.
 
@@ -1056,7 +1056,7 @@ B3는 실제 등록 목록과 manifest/test catalog를 양방향 대조한다. �
 |24| **원정대 level 알림 ACK** `PostSettlementGrowthQueueLogic.SendAcknowledgement` | 원 ACK ID·level 보존, 공통 2초 관측/10초 회수, HUD 자동 확인 최대 2회 | 실제 알림 확인 완료 후 팝업을 숨기고 ACK 발행. 알림 타이머 생성·해제·연출 예외에도 완료 한 번, ACK 전송/해독 예외에도 변경 재전송 0. OFF·늦은 응답·EndPlay를 실제 owner로 호스트 검증. 원 ACK는 정확한 level/저장 증거만 해제. Maker 미실행. |
 |25| SkillChoice/은퇴/선택거절 `SkillChoiceRequestRecoveryLogic` | 공통 2초/10초, 원 offer/job/character/ID 보존, metadata 1회+정확한 retirement snapshot 1회 | 무응답 mutation 재전송 0·선택권 자동 포기 0·같은 offer 자동 재open 0. 전용 10 호스트 PASS; Maker NOT_RUN |
 |26| SkillLoadout/stone/equip `SkillLoadoutUILogic` | 공통 2초/10초, 원 operation/character/ID 보존, metadata 1회+확정 후 snapshot 1회 | 무응답 mutation 재전송 0, 일반 snapshot을 원 소비 영수증으로 해석하지 않음. 전용 8 호스트 PASS; Maker NOT_RUN |
-|27| 승급성향결과 `PromotionPersonalityUILogic` | 공통 2초/10초, 후보·원 ResolveId 보존, metadata 1회+확정 후 조회 1회 | 닫힌 popup 재open 0·미확정 선택 재전송 0. 전용 11·기존 18 호스트 PASS; Maker NOT_RUN |
+|27| 승급성향결과 `PromotionPersonalityUILogic`(2026-10-21 승급 성격 선택 폐지로 제거) | 공통 2초/10초, 후보·원 ResolveId 보존, metadata 1회+확정 후 조회 1회 | 닫힌 popup 재open 0·미확정 선택 재전송 0. 전용 11·기존 18 호스트 PASS; Maker NOT_RUN |
 |28| 외형 snapshot/page/preview/preset `CharacterAppearanceRequestRecoveryLogic` | 실제 RPC throw·OFF에서 정확히 2초/10초, exact target/visit/generation, 읽기 최대 2회. preset 원 slot/revision/ID 보존 | 실제 payload decoder·Snapshot 소비 후 decoder/render·대원 EndPlay native clear 예외를 추가 검증. 실패한 projection은 이전 값 보존+편집 잠금, 늦은 응답·새 차감 0. 외형 전용 25 및 기존 43 호스트 PASS; asset preload/렌더의 전체 예외와 Maker는 미검증 |
 |29| 외형 토큰 구매/적용 `CharacterAppearanceSelectionSupportLogic` | BUY/APPLY 각 원 ID·선택 문자열 보존, RPC 예외·OFF에도 2초 확인창 해제/10초 표시 종료, 자동 metadata 최대 1회+확정 후 조회 | 확정 구매의 label renderer 예외에도 preallocated applyId 1회, decoder 실패 원 ID 보존, 실제 support EndPlay clear 예외 뒤 owner 종료. 숨긴 방문 자동 적용·거래 재전송 0. 외형 전용 25 호스트 PASS; 플랫폼 결제/native Maker 미검증 |
 |30| 스킬숙련·초기무기·각인상속팝업 `SkillMasteryUILogic:534–538`; `StarterWeaponUILogic:137–138`; `EngravingInheritanceUILogic:174–178` |자체대기아니고요청직후Close.숙련parentmutationport,상속은공통session Track후Close | 부모정비/각인owner가완료를받아야함.팝업닫았다고업무끝아님;부모R전달/실패유지C검증 |

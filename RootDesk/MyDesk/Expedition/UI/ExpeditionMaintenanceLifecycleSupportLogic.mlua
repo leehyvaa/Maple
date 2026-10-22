@@ -531,11 +531,11 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		self:SetReleaseRow(context, "PayoutRow", math.max(0, math.floor(tonumber(payload.releasePayout) or 0)))
 		local saleGold = math.floor(tonumber(payload.saleGold) or 0)
 		self:SetReleaseRow(context, "SaleRow", saleGold > 0 and saleGold or -1)
-		local days = math.max(1, math.floor((tonumber(payload.retentionMs) or 0) / 86400000 + 0.5))
+		-- 2026-10-21: a released member is not listed on the transfer market; the second note says they leave for good.
 		local note = isvalid(context.ReleaseConfirm) and context.ReleaseConfirm:GetChildByName("NoteText") or nil
 		if isvalid(note) then
 			note.TextGUIRendererComponent.Text = copy:Text("ui.maintenance.lifecycle.release_note_items")
-				.. "\n" .. copy:Format("ui.maintenance.lifecycle.release_note_market", { tostring(days) })
+				.. "\n" .. copy:Text("ui.maintenance.lifecycle.release_note_market")
 		end
 	end
 	@ExecSpace("ClientOnly")
@@ -703,6 +703,12 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			context.SetSnapshot(payload)
 			context.RefreshDynamicSelections()
 			context.Render()
+			if operation == "ClaimLifecycleJob"
+				and context.BeginPromotionGrowth(tostring(envelope.clientActionId or ""), payload) then
+				context.SetPendingCharacterAction("")
+				context.StatusText.Text = ""
+				return true
+			end
 			if _ExpeditionMaintenanceActionControllerLogic:TryAutoClaimPromotion(sessionKey, operation) then return true end
 			context.SetPendingCharacterAction("")
 			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.004")

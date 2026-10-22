@@ -222,7 +222,8 @@ class MonsterAmbushPopupTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('ManualExplorationMapViewPolicyLogic', {'BuildNodeFunctionChoice'})
-        self.h.load_class('ManualExplorationNodeFunctionChoicePresenterLogic', {'RenderNodeFunctionChoice', 'AcknowledgeRestNotice'})
+        self.h.load_class('ManualExplorationNodeFunctionChoicePresenterLogic', {
+            'RenderNodeFunctionChoice', 'AcknowledgeRestNotice', 'ConfirmAmbushWithoutNotice'})
         self.h.load_class('ManualExplorationUILogic', {'ChooseNodeFunctionChoice', 'SetRunInteractionEnabled'})
         self.locale = install_native_localization(self.h)
         self.h.lua.execute('''
@@ -254,8 +255,18 @@ class MonsterAmbushPopupTests(unittest.TestCase):
             view.Action1Button=nil;view.Action2Button=nil;view.AbandonButton=nil
             view.AbandonConfirmYesButton=nil;view.AbandonConfirmNoButton=nil;view.EscapeButton=nil;view.InventoryButton=nil
             _LiveAutoExplorationUILogic={JobId='',WatchInput=function()end}
-            sent=0;view.SendCommand=function(_,command,choice)sent=sent+1;lastCommand=command;lastChoice=choice end
+            sent=0;startsRequest=false
+            view.SendCommand=function(_,command,choice)sent=sent+1;lastCommand=command;lastChoice=choice
+                if startsRequest then view.RequestPhase='COMMAND' end end
+            intros={};view.BeginBattleIntro=function(_,source)table.insert(intros,source)end
+            timers={};_TimerService={SetTimerOnce=function(_,fn,delay)table.insert(timers,fn);return #timers end}
+            function flushTimers() local due=timers;timers={};for _,fn in ipairs(due) do fn() end end
+            currentRun={runId='run-ambush',version=7};manual={}
             _ManualExplorationViewRegistryLogic={GetContext=function()return {
+                GetPlayerParty=function()return party end,
+                GetManual=function()return manual end,
+                ChooseNodeFunctionChoice=function(choice)view:ChooseNodeFunctionChoice(choice)end,
+                RenderNodeFunctionChoice=function(p)_ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(p)end,
                 GetNodeFunctionChoiceRoot=function()return root end,
                 GetNodeFunctionChoiceBody=function()return body end,
                 GetNodeFunctionChoiceTitle=function()return title end,
@@ -263,13 +274,66 @@ class MonsterAmbushPopupTests(unittest.TestCase):
                 GetNodeFunctionChoiceNoButton=function()return no end,
                 SetNodeFunctionChoiceOpen=function(open)view.NodeFunctionChoiceOpen=open end,
                 GetAutoReplayActive=function()return false end,
-                GetRun=function()return {runId='run-ambush'} end,
+                GetRun=function()return currentRun end,
                 GetRequestPhase=function()return view.RequestPhase end}end}
         ''')
 
-    def test_confirm_only_popup_restores_regular_choice_and_client_skip_is_blocked(self):
+    def test_unavoidable_ambush_skips_the_notice_and_confirms_once_after_the_walk(self):
+        # 2026-10-21: no 기습 notice; the arrival render sends USE itself and the battle intro starts at once.
         self.h.lua.execute('''
-            party.nodeFunctionAmbush=true
+            party.nodeFunctionAmbush=true;startsRequest=true
+            manual.presentationObservationNodeId='N0'
+            _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
+            assert(not root.Enable and #timers==0 and sent==0, 'walking squad waits for the arrival render')
+            manual.presentationObservationNodeId=nil
+            _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
+            assert(not root.Enable and not view.NodeFunctionChoiceOpen and #timers==1 and sent==0)
+            _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
+            assert(#timers==1, 'repeated renders schedule one confirm')
+            flushTimers()
+            assert(sent==1 and lastCommand=='NODE_FUNCTION_CHOICE' and lastChoice=='USE')
+            assert(#intros==1 and intros[1]=='MONSTER_AMBUSH' and not root.Enable)
+            -- While the answer is in flight the notice stays hidden and nothing is sent again.
+            _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
+            assert(not root.Enable and #timers==0 and sent==1)
+            -- The answer settled but the server still holds the ambush: the notice returns as a manual fallback.
+            view.RequestPhase='IDLE'
+            _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
+            assert(root.Enable and yes.Entity.TextGUIRendererComponent.Text=='확인' and sent==1)
+            -- A later ambush (new run version) is confirmed automatically again; evasion still asks.
+            currentRun={runId='run-ambush',version=8};startsRequest=false
+            _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
+            assert(not root.Enable and #timers==1)
+            flushTimers()
+            assert(sent==2 and root.Enable, 'a confirm that could not start shows the notice at once')
+            party.nodeFunctionAmbush=nil;party.nodeFunctionEvade='SENSE'
+            _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
+            assert(root.Enable and no.Entity.Enable and #timers==0 and sent==2)
+            -- Watched runs never answer for the viewer.
+            party.nodeFunctionEvade=nil;party.nodeFunctionAmbush=true;currentRun={runId='run-ambush',version=9}
+            _LiveAutoExplorationHandoffLogic.HasLiveJob=function()return true end
+            _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
+            assert(root.Enable and #timers==0)
+        ''')
+
+    def test_confirm_timer_that_finds_no_party_shows_the_notice_instead_of_hiding_it(self):
+        # The deferred confirm sends nothing when the view has no party or run that frame; the attempt must not
+        # stay SCHEDULED, or every later render of the same run version kept the notice hidden with no USE sent.
+        self.h.lua.execute('''
+            party.nodeFunctionAmbush=true;startsRequest=true
+            _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
+            assert(not root.Enable and #timers==1)
+            local saved=currentRun;currentRun=nil
+            flushTimers()
+            assert(sent==0)
+            currentRun=saved
+            _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
+            assert(root.Enable and #timers==0 and sent==0, 'the same key now shows the manual notice')
+        ''')
+
+    def test_confirm_only_fallback_restores_regular_choice_and_client_skip_is_blocked(self):
+        self.h.lua.execute('''
+            party.nodeFunctionAmbush=true;currentRun=nil
             _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
             assert(root.Enable and body.Text=='몬스터의 기습입니다!' and yes.Entity.TextGUIRendererComponent.Text=='확인')
             assert(yes.Entity.UITransformComponent.anchoredPosition.x==0 and not no.Entity.Enable and not no.Enable)
@@ -313,7 +377,7 @@ class MonsterAmbushPopupTests(unittest.TestCase):
         for lang in ('ko','en','ja','zh-cn','zh-tw','es'):
             self.locale['CurrentLocaleId'] = lang
             self.h.lua.execute('''
-                party.nodeFunctionAmbush=true
+                party.nodeFunctionAmbush=true;currentRun=nil
                 _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
                 assert(body.Text~='' and body.Text~='ui.manual.monster_ambush')
                 assert(yes.Entity.TextGUIRendererComponent.Text~='ui.manual.node_function_choice_confirm')

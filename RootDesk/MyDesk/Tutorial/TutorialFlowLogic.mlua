@@ -866,7 +866,10 @@ script TutorialFlowLogic extends Logic
 		end
 		-- Tracks layout changes and hides guidance during transitions without replaying entrance motion.
 		self.LayoutElapsed += delta
-		if self.LayoutElapsed < 0.1 then return end
+		if self.LayoutElapsed < 0.1 then
+			self:FollowBoundTarget()
+			return
+		end
 		self.LayoutElapsed = 0
 		if self.CompletionNoticePending then self:UpdateClosingGuidance() end
 		if not self.Ready or self.Completed or self.Skipped then return end
@@ -885,12 +888,38 @@ script TutorialFlowLogic extends Logic
 			end
 			if (self.TargetEntities or {})[step.targetKey] ~= target then self:BindTarget(step.targetKey, target) end
 			if (target.ButtonComponent ~= nil and not target.ButtonComponent.Enable) or not self:PlaceGuidance(step, target) then
+				self._T.placedTarget = nil
 				self:Hide()
 				self:ScheduleTargetRetry()
+			else
+				self._T.placedTarget = { stepId = step.stepId, targetKey = step.targetKey, entity = target }
 			end
 		elseif self.TargetRetryTimerId == 0 then
 			self:ShowIfScreenMatches()
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FollowBoundTarget()
+		-- Re-places the shown frame every frame between the 0.1 s passes. The 0.1 s cadence alone left the frame
+		-- trailing a moving target: the member cards slide in with the dispatch page turn just as this step
+		-- opens, and a window resize re-fits the roster a beat later (2026-10-21). Only the target the last full
+		-- pass placed for this same step is followed (non-button targets such as the roster are never bound);
+		-- resolving, screen checks and hiding stay with the full pass.
+		if not self.Ready or self.Completed or self.Skipped or not isvalid(self.TutorialRoot) or not self.TutorialRoot.Enable then return end
+		local placed = self._T.placedTarget
+		local step = self:CurrentStep()
+		if placed == nil or step == nil or placed.stepId ~= step.stepId or placed.targetKey ~= step.targetKey then return end
+		if step.targetKey == "CONFIRM" or self:TargetParameter(step.targetKey, "FILM:") ~= "" then return end
+		local target = placed.entity
+		if not isvalid(target) or not target.EnabledInHierarchy or not target.VisibleInHierarchy then return end
+		-- A resting target costs one measurement per frame; the whole layout reruns only when its rect moved.
+		local rect = self:MeasureTarget(step.targetKey, target)
+		if rect == nil then return end
+		local last = placed.rect
+		if last ~= nil and math.abs(last.minX - rect.minX) <= 0.01 and math.abs(last.maxX - rect.maxX) <= 0.01
+			and math.abs(last.minY - rect.minY) <= 0.01 and math.abs(last.maxY - rect.maxY) <= 0.01 then return end
+		if self:PlaceGuidance(step, target) then placed.rect = rect end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1058,9 +1087,17 @@ script TutorialFlowLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetRect(Entity entity, number x, number y, number width, number height)
+		-- Writes only real changes: the frame is re-placed every frame while guidance is shown.
 		if not isvalid(entity) or entity.UITransformComponent == nil then return end
-		entity.UITransformComponent.anchoredPosition = Vector2(x, y)
-		entity.UITransformComponent.RectSize = Vector2(math.max(0, width), math.max(0, height))
+		local transform = entity.UITransformComponent
+		local position, size = transform.anchoredPosition, transform.RectSize
+		width, height = math.max(0, width), math.max(0, height)
+		if position == nil or math.abs(position.x - x) > 0.01 or math.abs(position.y - y) > 0.01 then
+			transform.anchoredPosition = Vector2(x, y)
+		end
+		if size == nil or math.abs(size.x - width) > 0.01 or math.abs(size.y - height) > 0.01 then
+			transform.RectSize = Vector2(width, height)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1241,6 +1278,7 @@ script TutorialFlowLogic extends Logic
 	method void Hide()
 		-- Hides only the tutorial overlay without changing persisted progress.
 		if isvalid(self.TutorialRoot) then self.TutorialRoot.Enable = false end
+		self._T.placedTarget = nil
 		self:HideMoveFrames(1)
 	end
 

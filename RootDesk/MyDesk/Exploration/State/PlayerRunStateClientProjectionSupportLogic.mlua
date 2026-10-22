@@ -649,9 +649,8 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 					injurySeverity = string.upper(snapshot.injurySeverity or "NONE")
 					local equipment = snapshot.equipmentBonuses or {}
 					local appearanceCode = _AppearanceCodeLogic:EnsureCode(snapshot)
-					appearance = _AvatarEquipmentAppearanceLogic:BuildWithWeaponTemplate(
-						_AppearanceCodeLogic:Decode(appearanceCode), snapshot.templateId or "",
-						equipment.weaponTemplateId or snapshot.weaponTemplateId or "")
+					appearance = _AvatarEquipmentAppearanceLogic:BuildWithEquipment(
+						_AppearanceCodeLogic:Decode(appearanceCode), snapshot.templateId or "", equipment, snapshot)
 				end
 				local maximum = nil
 				local current = nil
@@ -916,13 +915,6 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 					if visitedNodes[nodeId] == true and not ownRoll then
 						projectedType = "RANDOM"
 						projectedSite = "NONE"
-					end
-					-- "!" marks a known RANDOM seat right next to the player that would fire on arrival now.
-					local known = visitedNodes[nodeId] == true or (playerParty ~= nil
-						and playerParty.discoveredNodeTypes ~= nil and playerParty.discoveredNodeTypes[nodeId] == "RANDOM")
-					if known and adjacentToPlayer[nodeId] == true then
-						randomReady = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(
-							manual, playerParty, nodeId).available == true
 					end
 				end
 				local randomNode = randomSeat and visitedNodes[nodeId] == true

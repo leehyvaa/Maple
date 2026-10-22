@@ -615,20 +615,6 @@ script GameRequestBridgeCharacterLogic extends Logic
 	end
 
 	@ExecSpace("Server")
-	method void RequestCharacterMetaPersonality(GameRequestBridgeComponent s, string characterId, boolean applyCandidate, string clientActionId)
-		-- Verify the engine caller before accessing the client-supplied component reference.
-		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
-		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ characterId, applyCandidate, clientActionId }) then return end
-		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestCharacterMetaPersonality", function()
-			local userId = callerUserId
-			_GameRequestBridgeSupportLogic:DispatchMetaMutation(s, "Personality", userId, clientActionId, function()
-				_CharacterMetaLogic:HandleResolvePersonality(userId, characterId, applyCandidate, clientActionId)
-			end)
-		end)
-	end
-
-	@ExecSpace("Server")
 	method void RequestCharacterMetaInstructorTendency(GameRequestBridgeComponent s, string instructorId, string tendency, string clientActionId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end

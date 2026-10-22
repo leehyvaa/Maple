@@ -475,42 +475,6 @@ script TransferMarketStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table LoadReleaseOutbox(string profileCode)
-		-- A persisted outbox is atomic evidence of member removal and payout. Never read another account's live memory.
-		local key = _PersistenceDomainRegistryLogic.PendingJobsKey
-		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
-		if descriptor == nil or profileCode == "" then return { ok = false, code = "MARKET_RELEASE_PROOF_INVALID" } end
-		local storage = _DataStorageService:GetUserDataStorage(profileCode)
-		local observation = nil
-		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
-			"MARKET_RELEASE_PROOF_READ", "GetAndWait", nil, 1, "", 1) end)
-		local code, raw = storage:GetAndWait(key)
-		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, raw) end)
-		if code == self:DataStorageMissingCode() then return { ok = true, ids = {} } end
-		if code ~= 0 then return { ok = false, code = "MARKET_RELEASE_PROOF_LOAD_FAILED", nativeCode = code } end
-		local parsed, data = pcall(function()
-			local decoded = _PersistencePayloadCodecLogic:DecodePayload(raw, descriptor)
-			if not decoded.ok then return nil end
-			return _HttpService:JSONDecode(decoded.logicalJson)
-		end)
-		if not parsed or type(data) ~= "table" or data.schemaVersion ~= 1 then
-			return { ok = false, code = "MARKET_RELEASE_PROOF_INVALID" }
-		end
-		local outbox = _DurableOutboxPortLogic:ResolveOutbox(data, "marketReleaseOutbox")
-		if not outbox.ok then return { ok = false, code = "MARKET_RELEASE_PROOF_INVALID" } end
-		local ids = {}
-		for id, row in pairs(outbox.rows) do
-			if id ~= "schemaVersion" then
-				if type(row) ~= "table" or row.listingId ~= id or row.state ~= "ACTIVATE_PENDING" then
-					return { ok = false, code = "MARKET_RELEASE_PROOF_INVALID" }
-				end
-				ids[id] = true
-			end
-		end
-		return { ok = true, ids = ids }
-	end
-
-	@ExecSpace("ServerOnly")
 	method table ReadParts(table references)
 		-- Drain all native BatchGet pages. Missing/corrupt data never becomes a new or empty market.
 		local keys = {}

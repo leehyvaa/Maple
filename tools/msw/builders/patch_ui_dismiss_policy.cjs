@@ -93,9 +93,6 @@ popup('ManualExplorationUI','ScreenRoot/EventRoot','','ScreenRoot/EventRoot/Dim'
 popup('ManualExplorationUI','ScreenRoot/EncounterRoot','','ScreenRoot/EncounterRoot/Dim','ScreenRoot/EncounterRoot/Window','ENCOUNTER_DISMISS');
 popup('SkillChoiceUI','ScreenRoot/SkillConfirmPopup','ScreenRoot/SkillConfirmPopup/Panel/CancelButton','ScreenRoot/SkillConfirmPopup/Dimmer','ScreenRoot/SkillConfirmPopup/Panel');
 popup('MagicEngravingUI','ScreenRoot/ScrollPickerPopup','ScreenRoot/ScrollPickerPopup/Window/CloseButton','ScreenRoot/ScrollPickerPopup','ScreenRoot/ScrollPickerPopup/Window');
-if (ui('ExpeditionMaintenanceUI').find('ScreenRoot/PromotionPersonalityPopup')) {
-  popups.push({screen:'*',owner:abs('ExpeditionMaintenanceUI','ScreenRoot/PromotionPersonalityPopup'),target:abs('ExpeditionMaintenanceUI','ScreenRoot/PromotionPersonalityPopup/Window/CloseButton'),size:'S',dim:abs('ExpeditionMaintenanceUI','ScreenRoot/PromotionPersonalityPopup'),action:''});
-}
 popup('MagicEngravingUI','ScreenRoot/ChaosChoicePopup','','ScreenRoot/ChaosChoicePopup','ScreenRoot/ChaosChoicePopup/Window','CHAOS_DISMISS');
 popup('RewardSummaryUI','ScreenRoot','ScreenRoot/Window/ConfirmButton','ScreenRoot/Dim','ScreenRoot/Window');
 popup('DialogUI','ScreenRoot','ScreenRoot/SafeArea/CloseButton','ScreenRoot/Dim','ScreenRoot/SafeArea/DialogPanel');

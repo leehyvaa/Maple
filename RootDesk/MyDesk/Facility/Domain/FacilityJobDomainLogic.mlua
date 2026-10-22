@@ -456,15 +456,9 @@ script FacilityJobDomainLogic extends Logic
 				character.pendingLevelUps.count += 1
 			end
 		end
-		local candidateTag = _FacilityScoutPolicyLogic:RollPersonalityTag(
-			_DeterministicRandomLogic:LegacyFacilityPersonalitySeedV1(job.seed, 1))
-		if candidateTag == (character.personalityTag or "") then
-			candidateTag = _FacilityScoutPolicyLogic:RollPersonalityTag(
-				_DeterministicRandomLogic:LegacyFacilityPersonalitySeedV1(job.seed, 2))
-		end
-		character.pendingPersonalityChoice = { schemaVersion = 1, state = "PENDING", promotion = character.promotion,
-			currentTag = character.personalityTag or "", candidateTag = candidateTag, operationId = "" }
-		job.result = { promotion = character.promotion, personalityCandidate = candidateTag, level = promotionLevel,
+		-- 2026-10-21: personality is fixed at creation; a promotion no longer offers a personality change.
+		-- Choices saved before this change are closed as KEEP by AccountMigrationLogic at login.
+		job.result = { promotion = character.promotion, level = promotionLevel,
 			generalUniqueSkillId = acquired.skillId, generalUniqueSkillStage = math.min(maximumUniqueSkillLevel, character.promotion + 1) }
 		return { ok = true }
 	end

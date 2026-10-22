@@ -105,12 +105,12 @@ UI 모션의 재생 감각(진입·닫기·팝업·배너·스킬 카드·보상
 
 `EquipmentVisualData.csv`의 열은 `templateId,legacyAlias,avatarItemRuid,avatarSlot,iconImageRuid,rendererContract` 여섯 개뿐입니다. 과거에 있던 `attackMotionProfile` 열은 제거됐습니다 — 무기→기본공격 액션 매핑은 MSW가 소유하며 프로젝트 데이터가 중복해서 들지 않습니다.
 
-허용 슬롯은 `BODY`, `CAP`, `CAPE`, `COAT`, `EYE_ACCESSORY`, `FACE_ACCESSORY`, `FACE`, `GLOVE`, `HAIR`, `LONGCOAT`, `ONE_HANDED_WEAPON`, `PANTS`, `SHOES`, `SUB_WEAPON`, `TWO_HANDED_WEAPON`입니다.
+허용 슬롯은 `BODY`, `CAP`, `CAPE`, `COAT`, `EAR_ACCESSORY`, `EYE_ACCESSORY`, `FACE_ACCESSORY`, `FACE`, `GLOVE`, `HAIR`, `LONGCOAT`, `ONE_HANDED_WEAPON`, `PANTS`, `SHOES`, `SUB_WEAPON`, `TWO_HANDED_WEAPON`입니다.
 
 `rendererContract`의 의미는 다음과 같습니다.
 
-- `EQUIP_AND_ICON`: 인벤토리 아이콘으로 표시하고, 무기 슬롯(`ONE_HANDED_WEAPON`·`TWO_HANDED_WEAPON`·`SUB_WEAPON`)이면 장착한 대원의 아바타에도 그립니다. 무기는 반드시 이 계약입니다. 2026-10-10부터 방어구·장신구는 계약과 관계없이 대원 아바타를 바꾸지 않고 대원 고유의 기본 외형을 유지합니다(`AvatarEquipmentAppearanceLogic.Build`는 장착 무기만 덮습니다).
-- `ICON_ONLY`: 아이콘만 사용합니다. 액세서리 아이콘이 머리나 신발 외형을 덮지 않도록 아바타 합성 단계에서 제외됩니다.
+- `EQUIP_AND_ICON`: 인벤토리 아이콘으로 표시하고, 장착한 대원의 아바타에도 그립니다. 무기는 반드시 이 계약입니다. 2026-10-21부터 방어구(`COAT`/`LONGCOAT`)·장신구(`EAR_ACCESSORY`)도 이 계약이며 대원 고유 외형의 해당 슬롯을 덮어씁니다(`AvatarEquipmentAppearanceLogic.ApplyEquipmentTemplates`: 방어구→장신구→무기 순). 해제하면 저장된 기본 외형이 다시 보입니다(2026-10-10~10-20에는 무기만 덮었습니다).
+- `ICON_ONLY`: 아이콘만 사용하고 아바타 합성에서 제외합니다. 현재 이 계약을 쓰는 행은 없습니다.
 
 RUID만 보고 슬롯을 추측하면 `[LEA-3005] InvalidArgument`가 발생할 수 있습니다. Maker의 아바타 아이템 정보에서 카테고리를 확인한 후 슬롯을 입력합니다. 한손·양손 무기, 상의+하의·한벌옷은 동시에 표시할 수 없습니다.
 

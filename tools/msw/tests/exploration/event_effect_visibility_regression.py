@@ -50,7 +50,7 @@ class EventEffects(unittest.TestCase):
  def test_portrait_projection_includes_all_active_targeted_effects(self):
   self.lua.execute('''
    _AppearanceCodeLogic={EnsureCode=function() return "" end,Decode=function() return {} end}
-   _AvatarEquipmentAppearanceLogic={BuildWithWeaponTemplate=function() return {} end}
+   _AvatarEquipmentAppearanceLogic={BuildWithWeaponTemplate=function() return {} end,BuildWithEquipment=function() return {} end}
    _ExplorationPartyHpDomainLogic={GetInjuryHealCapBp=function() return 10000 end}
    local p={eventEffectTick=10,snapshots={{characterId="front"},{characterId="back"}},eventEffects={
     TEMP_DAMAGE_DONE={valueBp=-1200,expiresTick=20},

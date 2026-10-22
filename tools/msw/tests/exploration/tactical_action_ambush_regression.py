@@ -344,7 +344,7 @@ class TacticalActionAmbushRegression(unittest.TestCase):
             _RivalEncounterPolicyLogic.ChooseEncounterActionDetail=function() return {action='ATTACK'} end
             _AutoExplorationDecisionLogic={BuildEncounterSituation=function() return {} end}
             _AppearanceCodeLogic={EnsureCode=function() return '' end,Decode=function() return {} end}
-            _AvatarEquipmentAppearanceLogic={BuildWithWeaponTemplate=function() return {} end}
+            _AvatarEquipmentAppearanceLogic={BuildWithWeaponTemplate=function() return {} end,BuildWithEquipment=function() return {} end}
             _CombatSpatialCatalogLogic={ GetDeploymentRules=function() return authoredCombatDeployment end,GetInteger=function() return 100 end}
             local run,p,q=scenario()
             run.autoDirective='SAFE'; p.snapshots[1].stats.sense=10

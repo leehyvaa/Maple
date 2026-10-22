@@ -395,7 +395,7 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 | 시즌 | 등록 snapshot과 결과를 주차별 key로 분리 |
 | 이적시장 | 매물, 입찰 escrow, 마감, 낙찰, 우편 outbox를 서버 권위로 관리. GlobalDataStorage `DungeonExplorersTransferMarket`의 `market:v1` 논리 aggregate이며 Maker도 같은 경로를 쓴다. 작은 상태는 기존 v1 문서로 저장하고 한도를 넘으면 같은 key를 `MARKET_PARTS_1` CAS head와 불변 조각으로 전환한다(2026-10-13). 최초 생성은 SortableDataStorage `DE_MARKET_INIT_V1`의 `DungeonExplorersTransferMarket:market:v1` 번호 1을 받은 서버만 비어 있음을 다시 확인한 뒤 한 번 쓴다 |
 
-방출 고정 보상은 캐릭터 육성도에 따른 시스템 지급이며 낙찰금과 연결하지 않는다.
+방출 고정 보상은 캐릭터 육성도에 따른 시스템 지급이며 낙찰금과 연결하지 않는다. 2026-10-21부터 방출은 시장 매물을 만들지 않는다. 방출 저장(Characters·Squads·Inventory·Resources·GeneralMail·PendingJobs 한 unit of work)은 `Resources.appliedOps`의 `market-release-payout:release:<clientActionId>` 영수증을 함께 남기며, 같은 요청 재시도는 이 영수증과 대원 부재로 완료를 판정해 재지급하지 않는다. 새 저장 필드는 추가하지 않았다.
 
 시장 정산은 기존 화면 진입 경로에 더해 `TransferMarketPeriodicLogic`가 서버마다 기본90초 간격의 REFRESH 한 번을 수행한다. `RESILIENCE_MARKET_SLOW_POLL_ENABLED`를 운영 화면에서 켜면 카탈로그의180초를 선택한다. 서버 고정 예산은 읽기1회3크레딧 가정으로90초2 Get/분,180초1 Get/분이며 유저별 변동 비용과 분리한다. 접속자0명은 건너뛰고 무변경은 저장하지 않으며, 주기 CAS 충돌은 재시도하지 않는다. 성공 결과는 서버 메모리에만 보관해 `MARKET_ACTIVITY` 배지를 계산한다. `BuildCountsJson`은 시장 DB를 조회하지 않는다. 실제 화면·입찰·수령은 계속 fresh read를 사용하며, 이 서버의 성공 CAS 결과로 배지 snapshot을 추가 읽기 없이 갱신한다. 이 변경은 영구 키·schema를 추가하지 않는다. 구버전 서버 혼합과 중복 정산 방지는 동일 CAS 계약으로 호스트 검증했으며 Maker 검증은 최종 통합 후 수행한다.
 
@@ -410,11 +410,11 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 | Resources.financialOps | market-bid:<clientActionId>, kind=MARKET_BID, profileCode/listingId/amount 지문, debit, 차감 전 확인한 marketVersion 및 새 의도의 listingVersion, 서버 operationId, DEBITED/COMMITTED/COMPENSATED, marketAckPending | DEBITED 또는 ACK 전 상태는 개수·바이트 정리에서 제외; 완료·ACK된 이력만 최근 64건 및 Resources 바이트 예산에 맞춰 FIFO 정리 |
 | Global 시장 bidOperations | 서버 operationId별 계정·지문·성공/거절 결과 | 로컬 terminal 상태 저장 후 ACK_BID까지 유지; 매물 삭제와 독립 |
 | Resources.appliedOps | refund:<entitlementId> → amount, marketAckPending | 전역 환불 ACK 전 개수/바이트 정리에서 제외; ACK 후 pin 해제 |
-| PendingJobs.marketReleaseOutbox | 제거 저장과 함께 기록한 활성화 의도 | 전역 활성화와 로컬 정리 저장이 확인될 때까지 유지 |
+| PendingJobs.marketReleaseOutbox | 2026-10-21 이전 방출 저장이 남긴 활성화 의도(구형). 새 방출은 기록하지 않음 | 분기 형식은 계속 읽는다. 행은 게시 없이 로컬 ACK 저장이 확인되면 제거하고, 로드 실패·쓰기 진행 중에는 보존 |
 
-`publishedAtUtcMs`는 유저 매물이 처음 공개될 때 기록하는 선택 필드다. 신규/미공개 예약만 그 시점부터 `acceptUntilUtcMs` 7일을 계산한다. 이미 LISTED/BIDDING인 구형 매물의 기한·가격·입찰은 그대로 유지하며 스키마 버전을 바꾸지 않는다. 다른 유저의 REFRESH도 저장된 PendingJobs의 평문/압축 outbox 증거로 공개를 복구하지만 해당 계정 원본을 수정하지 않는다. MARKET 초기화는 미완료 입찰을 먼저 확정하여 공유 purge가 그 결과까지 처리하도록 한다.
+`publishedAtUtcMs`는 구형 유저 매물이 공개될 때 기록했던 선택 필드다. 2026-10-21부터 REFRESH(`RetireLegacyUserListings`)는 `USER_RELEASE` 매물 중 `RELEASE_PENDING`과 입찰 없는 `LISTED`를 `DELETED`(`deletedReason=RELEASE_LISTING_DISCONTINUED`, 대원 스냅샷 제거)로 닫고 기존 보관 경로(`retired:`·판매자 `mr:` 기록)로 옮긴다. 입찰이 성립한 `BIDDING` 매물의 기한·가격·입찰은 그대로 유지해 마감 시 낙찰 영입·환불·알림을 만든다. `appliedOps`·`bidOperations`·환불·영입·우편 기록은 바꾸지 않으며 스키마 버전도 바꾸지 않는다. REFRESH는 더 이상 다른 계정의 PendingJobs를 읽지 않는다. MARKET 초기화는 미완료 입찰을 먼저 확정하여 공유 purge가 그 결과까지 처리하도록 한다.
 
-구형 boolean 환불 기록은 남아 있는 항목만 재지급 없이 이관한다. fingerprint가 없는 구형 입찰 차감 기록으로 새 입찰을 실행하지 않는다. 내부 거래 원장은 공개 snapshot DTO에 추가하지 않는다. marketVersion은 구형 MARKET_BID 의도에는 없을 수 있으며 새 의도에는 양의 안전 정수로 저장한다. listingVersion도 선택 필드이며 새 의도에만 추가한다. 기존 의도는 원래 전역 버전 비교로 복구하고, 새 의도는 대상 매물 변경을 비교하되 전역 버전 역행 차단도 유지한다. 용량 부족의 환불은 확인된 CAS 버전 변경으로 과거 요청을 차단한 뒤에만 허용한다. outbox에 없는 자기 RELEASE_PENDING 예약은 저장 상태가 확정된 계정의 복구에서 매물·순서·operation 인덱스를 함께 제거한다. 공용 Characters.lastActionId는 방출 중복 증거가 아니며 실제 제거와 기존 전역 releaseFingerprint/outbox로 판정한다. 환불 일괄 수령은 기존 Resources 바이트 정책에 맞춘 여러 저장/ACK로 실행하고 새 스키마·영구 ID를 추가하지 않는다. 실패한 묶음만 되돌리고 앞서 확정된 지급은 보존한다.
+구형 boolean 환불 기록은 남아 있는 항목만 재지급 없이 이관한다. fingerprint가 없는 구형 입찰 차감 기록으로 새 입찰을 실행하지 않는다. 내부 거래 원장은 공개 snapshot DTO에 추가하지 않는다. marketVersion은 구형 MARKET_BID 의도에는 없을 수 있으며 새 의도에는 양의 안전 정수로 저장한다. listingVersion도 선택 필드이며 새 의도에만 추가한다. 기존 의도는 원래 전역 버전 비교로 복구하고, 새 의도는 대상 매물 변경을 비교하되 전역 버전 역행 차단도 유지한다. 용량 부족의 환불은 확인된 CAS 버전 변경으로 과거 요청을 차단한 뒤에만 허용한다. 구형 RELEASE_PENDING 예약은 소유 계정과 무관하게 위 REFRESH 정리로 닫는다. 공용 Characters.lastActionId는 방출 중복 증거가 아니며 실제 제거와 이적 보상금 영수증으로 판정한다. 환불 일괄 수령은 기존 Resources 바이트 정책에 맞춘 여러 저장/ACK로 실행하고 새 스키마·영구 ID를 추가하지 않는다. 실패한 묶음만 되돌리고 앞서 확정된 지급은 보존한다.
 
 ### 6.1 연맹 정적 DB 유지보수
 

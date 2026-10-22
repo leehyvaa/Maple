@@ -75,8 +75,8 @@ script AccountMigrationLogic extends Logic
 		local inventoryData = crossWritable and inventory:CreateWorkingCopy() or nil
 		-- Starter appearance/template changes apply only in first-account creation. Returning accounts
 		-- keep their saved members, including custom costumes, growth, and retired/transferred absences.
-		-- A comparison belongs to the connection that claimed the promotion. A crashed client cannot
-		-- send a close RPC, so finish its unchosen candidates before the next login becomes writable.
+		-- Personality is fixed at creation (2026-10-21); promotions no longer offer a candidate. Choices saved
+		-- by earlier builds are closed as KEEP here before the next login becomes writable.
 		if self:CloseUnresolvedPromotionChoices(characterData) > 0 then
 			characterData.dataVersion = (characterData.dataVersion or 1) + 1
 			characters:ReplaceData(characterData)

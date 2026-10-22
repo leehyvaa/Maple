@@ -2,8 +2,6 @@
 script TransferMarketApplicationLogic extends Logic
 
 	property integer MinimumActiveRoster = 0
-	property integer ReleaseRecoveryReadLimit = 8
-	property integer ReleaseRecoveryRetryMs = 30000
 
 	@ExecSpace("ServerOnly")
 	method void RegisterMarketSnapshotPort(any callback)
@@ -84,39 +82,12 @@ script TransferMarketApplicationLogic extends Logic
 		local maxAttempts = _TransferMarketStorageLogic:GetMaxCasRetries()
 		local periodic = action == "REFRESH" and args.periodic == true
 		if periodic then maxAttempts = 1 end
-		local committedReleases = nil
-		local releaseFailure = nil
 		for attempt = 1, maxAttempts do
 			local loaded = _TransferMarketStorageLogic:LoadState(_TransferMarketLogic:CreateState())
 			if not loaded.ok then
 				return loaded
 			end
 			local state = _TransferMarketLogic:NormalizeState(_TransferMarketStorageLogic:CloneJsonTable(loaded.state))
-			if action == "REFRESH" then
-				if committedReleases == nil then
-					local proof = self:FindCommittedReleaseBatch(state)
-					committedReleases, releaseFailure = proof.ids, proof.failure
-				end
-				args.committedReleases = committedReleases
-			end
-			if action == "RESERVE_RELEASE" then
-				local key = _TransferMarketStorageLogic:RetiredReleaseKey(args.sellerProfileCode, args.operationId)
-				local prior = _TransferMarketStorageLogic:ReadRetiredRecord(args.sellerProfileCode, key)
-				if not prior.ok then return prior end
-				if not prior.missing then return { ok = false, code = "OPERATION_ALREADY_TERMINAL" } end
-			end
-			if action == "RECONCILE_RELEASES" then
-				args.retiredCommittedIds = {}
-				for listingId, _ in pairs(args.committedIds or {}) do
-					if state.listings[listingId] == nil then
-						local prior = _TransferMarketStorageLogic:ReadRetiredRecord("", "retired:" .. listingId)
-						if not prior.ok then return prior end
-						if not prior.missing and prior.record.sellerProfileCode == args.profileCode then
-							args.retiredCommittedIds[listingId] = true
-						end
-					end
-				end
-			end
 			-- Archive only terminal facts already committed in the loaded CAS version.
 			local retired = _TransferMarketLogic:PlanRetiredListings(state)
 			-- A yielding storage read must not reopen an auction that closed while it was in flight.
@@ -124,8 +95,7 @@ script TransferMarketApplicationLogic extends Logic
 			local result = _TransferMarketLogic:ApplyAction(state, action, args, nowUtcMs)
 			result.state = result.state or state
 			result.durable = loaded.durable == true
-			if periodic then result.periodicFailure = releaseFailure end
-			if action ~= "BID" and action ~= "RESERVE_RELEASE" then
+			if action ~= "BID" then
 				local archived = _TransferMarketStorageLogic:ArchiveRetiredRecords(retired)
 				if not archived.ok then return archived end
 				if _TransferMarketLogic:CompactRetiredState(result.state, retired, nowUtcMs) then result.mutated = true end
@@ -136,7 +106,7 @@ script TransferMarketApplicationLogic extends Logic
 				return result
 			end
 			local saved = nil
-			if action == "RECONCILE_RELEASES" or action == "ACK_ENTITLEMENTS" or action == "ACK_BID" then
+			if action == "ACK_ENTITLEMENTS" or action == "ACK_BID" then
 				saved = _TransferMarketStorageLogic:CompareAndSwapRecovery(loaded.token, result.state)
 			else
 				-- The storage plan is the write admission check; do not serialize the aggregate again here.
@@ -175,50 +145,10 @@ script TransferMarketApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table FindCommittedReleases(table state)
-		-- Preserve the existing map-only interface for callers that do not own periodic failure reporting.
-		return self:FindCommittedReleaseBatch(state).ids
-	end
-
-	@ExecSpace("ServerOnly")
-	method table FindCommittedReleaseBatch(table state)
-		-- Other users can finish publication from saved evidence; absence never cancels another owner's reservation.
-		local now = DateTime.UtcNow.Elapsed
-		local checked = self._T.releaseRecoveryChecked or {}
-		self._T.releaseRecoveryChecked = checked
-		local profiles, due, committed = {}, {}, {}
-		local failure = nil
-		for _, listing in pairs(state.listings or {}) do
-			if type(listing) == "table" and listing.sourceType == "USER_RELEASE" and listing.state == "RELEASE_PENDING"
-				and (listing.sellerProfileCode or "") ~= "" then profiles[listing.sellerProfileCode] = true end
-		end
-		for profile, _ in pairs(checked) do if not profiles[profile] then checked[profile] = nil end end
-		for profile, _ in pairs(profiles) do
-			if checked[profile] == nil or now - checked[profile] >= self.ReleaseRecoveryRetryMs then
-				table.insert(due, profile)
-			end
-		end
-		table.sort(due, function(a, b)
-			if (checked[a] or 0) ~= (checked[b] or 0) then return (checked[a] or 0) < (checked[b] or 0) end
-			return a < b
-		end)
-		for index = 1, math.min(#due, self.ReleaseRecoveryReadLimit) do
-			local profile = due[index]
-			checked[profile] = now
-			local proof = _TransferMarketStorageLogic:LoadReleaseOutbox(profile)
-			if proof.ok then
-				for listingId, _ in pairs(proof.ids) do committed[listingId] = profile end
-			else
-				log_warning("DE-MARKET RELEASE_PROOF_DEFERRED code=" .. tostring(proof.code))
-				if failure == nil then failure = { code = proof.code, nativeCode = proof.nativeCode } end
-			end
-		end
-		return { ids = committed, failure = failure }
-	end
-
-	@ExecSpace("ServerOnly")
 	method table ReconcileReleaseOutbox(Entity owner)
-		-- Complete every yielding global activation before capturing the local rollback snapshot.
+		-- 2026-10-21: released members are no longer listed. A legacy outbox row only proves its release (member
+		-- removal and payout) was already saved, so it is acknowledged locally without publishing anything; the
+		-- shared market closes the matching reservation on its own REFRESH (RetireLegacyUserListings).
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		if pending == nil then return { ok = false, code = "LOAD_NOT_READY" } end
 		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
@@ -227,22 +157,15 @@ script TransferMarketApplicationLogic extends Logic
 			or coordinator == nil or coordinator.WriteInProgress then
 			return { ok = false, code = "LOAD_NOT_READY", reconciled = 0 }
 		end
-		local committedIds = {}
-		for _, entry in ipairs(pending:GetMarketReleaseOutbox()) do committedIds[entry.listingId] = true end
-		local recovered = self:ExecuteMarketCommand("RECONCILE_RELEASES", {
-			profileCode = owner.PlayerComponent.ProfileCode, committedIds = committedIds })
-		if not recovered.ok then return { ok = false, code = recovered.code, reconciled = 0 } end
-		local activatedIds = recovered.activatedIds or {}
-		if (recovered.cancelled or 0) > 0 then
-			log("DE-MARKET RELEASE_ORPHANS_REMOVED count=" .. tostring(recovered.cancelled))
-		end
-		if #activatedIds == 0 then return { ok = true, code = "OK", reconciled = 0 } end
+		local legacyIds = {}
+		for _, entry in ipairs(pending:GetMarketReleaseOutbox()) do table.insert(legacyIds, entry.listingId) end
+		if #legacyIds == 0 then return { ok = true, code = "OK", reconciled = 0 } end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey }
 		})
 		if not unitOfWork.ok then return { ok = false, code = unitOfWork.code, reconciled = 0 } end
-		for _, listingId in ipairs(activatedIds) do
-			local ack = pending:AckMarketRelease(listingId, "market-release-reconcile:" .. listingId)
+		for _, listingId in ipairs(legacyIds) do
+			local ack = pending:AckMarketRelease(listingId, "market-release-retired:" .. listingId)
 			if not ack.ok then
 				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 				return { ok = false, code = ack.code, reconciled = 0 }
@@ -250,7 +173,8 @@ script TransferMarketApplicationLogic extends Logic
 		end
 		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
 			{ reason = "MARKET_RELEASE_OUTBOX_RECONCILE", forceSave = false })
-		return { ok = committed.ok, code = committed.code, reconciled = committed.ok and #activatedIds or 0 }
+		if committed.ok then log("[VRF] DE-MARKET LEGACY_RELEASE_OUTBOX_ACKED count=" .. tostring(#legacyIds)) end
+		return { ok = committed.ok, code = committed.code, reconciled = committed.ok and #legacyIds or 0 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -380,21 +304,22 @@ script TransferMarketApplicationLogic extends Logic
 			return self:Result(false, readiness.code, readiness)
 		end
 		local snapshot = characters:BuildMarketSnapshot(characterId)
+		-- 2026-10-21: a released member leaves for good; the quote no longer carries market listing terms.
 		return self:Result(true,
 			"OK",
 			{ characterId = characterId,
 			characterName = _TransferMarketLogic:CharacterDisplayName(snapshot),
 			releasePayout = _TransferMarketLogic:ReleasePayout(snapshot),
-				startPrice = _TransferMarketLogic:AuctionStartPrice(snapshot),
-			characterDataVersion = readiness.characterDataVersion, retentionMs = _TransferMarketLogic:GetUserListingMs(),
-			auctionMs = _TransferMarketLogic:GetAuctionMs(),
+			characterDataVersion = readiness.characterDataVersion,
 			-- What the release clears; the quote shows the exclusive-item sale total next to the payout (2026-10-09).
 			inSquad = readiness.preparation.inSquad, returnedItemCount = readiness.preparation.returnedItemCount,
 			soldItems = readiness.preparation.soldItems, saleGold = readiness.preparation.saleGold })
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ReleaseCharacter_CommitLocal(Entity owner, string characterId, integer expectedVersion, string clientActionId, string listingId, table reserved)
+	method table ReleaseCharacter_CommitLocal(Entity owner, string characterId, integer expectedVersion, string clientActionId, string releaseId, table snapshot)
+		-- One atomic save removes the member, clears squads/gear, pays the release payout and mails the gear sale.
+		-- 2026-10-21: no market listing or release outbox is created any more.
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
@@ -414,18 +339,16 @@ script TransferMarketApplicationLogic extends Logic
 		end
 		local releaseUnitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not releaseUnitOfWork.ok then
-			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
 			return { ok = false, code = "MARKET_RELEASE_SAVE_FAILED" }
 		end
 		local function abort(code)
-			-- Every later refusal restores the participants and cancels the reserved listing.
+			-- Every later refusal restores the participants.
 			_PersistenceUnitOfWorkLogic:Rollback(releaseUnitOfWork)
-			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
 			return { ok = false, code = code }
 		end
 		-- The member leaves every squad / preset, equipped items return to the warehouse and items optimized
 		-- for this member are sold at the regular sale price, all in the same atomic save as the release (2026-10-09).
-		local cleanupId = "market-release-cleanup:" .. listingId
+		local cleanupId = "market-release-cleanup:" .. releaseId
 		local leftSquads = squads:RemoveCharacterFromAllSquads(characterId, cleanupId)
 		local detached = leftSquads.ok and inventory:DetachCharacterForMarket(characterId, cleanupId) or leftSquads
 		local sold = detached.ok and inventory:SellOptimizedForCharacter(characterId, cleanupId) or detached
@@ -435,30 +358,29 @@ script TransferMarketApplicationLogic extends Logic
 		if removed.mutated ~= true or characters:FindCharacter(characterId) ~= nil then
 			return abort("MARKET_RELEASE_NOT_REMOVED")
 		end
-		log("[VRF] DE-MARKET RELEASE_REMOVAL_CONFIRMED listing=" .. listingId)
+		log("[VRF] DE-MARKET RELEASE_REMOVAL_CONFIRMED release=" .. releaseId)
 		local releasedLinks = pending:ReleaseCharacterLinks(characterId, clientActionId)
 		if not releasedLinks.ok then return abort(releasedLinks.code) end
-		local queued = pending:EnqueueMarketRelease(listingId, clientActionId)
-		if not queued.ok then return abort(queued.code) end
-		local payout = resources:AddGoldOnce("market-release-payout:" .. listingId, reserved.listing.releasePayout)
+		local payout = resources:AddGoldOnce(self:ReleasePayoutReceiptKey(releaseId), _TransferMarketLogic:ReleasePayout(snapshot))
 		if not payout.ok then return abort(payout.code) end
+		if payout.mutated ~= true then return abort("OPERATION_FINGERPRINT_CONFLICT") end
 		-- The transfer bonus is paid now; the exclusive gear's sale total arrives as one mail (2026-10-10).
 		local saleGold = math.floor(tonumber(sold.saleGold) or 0)
-		local saleKey = "market-release-sale:" .. listingId
+		local saleKey = "market-release-sale:" .. releaseId
 		local mailed = saleGold <= 0 and { ok = true, mailed = false }
 			or (mailbox ~= nil and mailbox:DeliverEquipmentSaleProceeds(saleKey, saleGold,
-				_TransferMarketLogic:CharacterDisplayName(reserved.listing.character or {})) or resources:AddGoldOnce(saleKey, saleGold))
+				_TransferMarketLogic:CharacterDisplayName(snapshot or {})) or resources:AddGoldOnce(saleKey, saleGold))
 		if not mailed.ok then return abort(mailed.code) end
 		if saleGold > 0 and not mailed.mailed then payout = { gold = resources:GetData().gold } end
 		local releaseCommitted = _PersistenceUnitOfWorkLogic:Commit(releaseUnitOfWork,
 			{ reason = "MARKET_RELEASE", forceSave = false })
 		if not releaseCommitted.ok then
-			-- A timeout may have committed the outbox; cancelling the listing would lose the character.
+			-- An uncertain save may still have landed; the payout receipt makes a retry report it instead of paying twice.
 			return { ok = false, code = "MARKET_RELEASE_SAVE_FAILED" }
 		end
 		local soldIds = {}
 		for _, entry in ipairs(sold.sold or {}) do table.insert(soldIds, entry.itemInstanceId) end
-		log("DE-MARKET RELEASE_CLEANUP listing=" .. listingId .. " character=" .. characterId
+		log("DE-MARKET RELEASE_CLEANUP release=" .. releaseId .. " character=" .. characterId
 			.. " squads=" .. tostring(leftSquads.mutated) .. " presets=" .. tostring(leftSquads.clearedPresetCount or 0)
 			.. " detached=" .. tostring(detached.mutated) .. " sold=" .. table.concat(soldIds, ",")
 			.. " saleGold=" .. tostring(saleGold))
@@ -467,73 +389,45 @@ script TransferMarketApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ReleaseCharacter_ActivateListing(string listingId)
-		-- A committed release is irreversible here: retain its outbox across uncertain activation results.
-		local activated = self:ExecuteMarketCommand("ACTIVATE_RELEASE", { listingId = listingId })
-		if not activated.ok then return { ok = false, code = "MARKET_RELEASE_ACTIVATION_PENDING" } end
-		return { ok = true, listing = activated.listing }
+	method string ReleasePayoutReceiptKey(string releaseId)
+		-- The payout receipt saved with the release is the durable proof that this release already happened.
+		return "market-release-payout:" .. releaseId
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ReleaseCharacter(Entity owner, string characterId, integer expectedVersion, string clientActionId)
-		-- Executes release character and returns a stable operation result.
+		-- 2026-10-21: a released member leaves the expedition for good; only system members are sold on the market.
+		-- Legacy releases still waiting in this account's outbox are acknowledged first (never published).
 		self:ReconcileReleaseOutbox(owner)
+		local releaseId = "release:" .. clientActionId
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local resourceData = resources ~= nil and resources:GetData() or nil
+		if resourceData ~= nil and characters ~= nil
+			and (resourceData.appliedOps or {})[self:ReleasePayoutReceiptKey(releaseId)] ~= nil then
+			-- A retried request whose release already committed reports success without paying again. Reusing the
+			-- action id for another, still present member is refused.
+			if characters:FindCharacter(characterId) ~= nil then
+				return self:Result(false, "OPERATION_FINGERPRINT_CONFLICT", nil)
+			end
+			log("[VRF] DE-MARKET RELEASE_DUPLICATE release=" .. releaseId)
+			return self:Result(true, "OK", { duplicate = true, releasePayout = 0, saleGold = 0, saleMailed = true,
+				gold = resourceData.gold or 0 })
+		end
 		local readiness = self:ValidateReleaseEligibility(owner, characterId)
 		if not readiness.ok then
 			return self:Result(false, readiness.code, readiness)
 		end
-		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local snapshot = characters:BuildMarketSnapshot(characterId)
-		local listingId = "listing:" .. _UtilLogic:NewGuid()
-		local profileCode = owner.PlayerComponent.ProfileCode
-		local reserved = self:ExecuteMarketCommand("RESERVE_RELEASE", { listingId = listingId,
-			sellerProfileCode = profileCode, sellerExpeditionName = self:ExpeditionName(owner),
-			character = snapshot, operationId = "release:" .. profileCode .. ":" .. clientActionId,
-			releaseFingerprint = _HttpService:JSONEncode({ profileCode, characterId, expectedVersion }) })
-		if not reserved.ok then
-			return self:Result(false, reserved.code, nil)
-		end
-		listingId = reserved.listing.listingId
-		local confirmed = self:ValidateReleaseEligibility(owner, characterId)
-		if not confirmed.ok then
-			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
-			log_warning("DE-MARKET RELEASE_BLOCKED_AFTER_RESERVE character=" .. characterId .. " code=" .. confirmed.code)
-			return self:Result(false, confirmed.code, confirmed)
-		end
-		local committed = self:ReleaseCharacter_CommitLocal(owner, characterId, expectedVersion, clientActionId, listingId, reserved)
+		local committed = self:ReleaseCharacter_CommitLocal(owner, characterId, expectedVersion, clientActionId, releaseId, snapshot)
 		if not committed.ok then
 			return self:Result(false, committed.code, nil)
 		end
-		local activated = self:ReleaseCharacter_ActivateListing(listingId)
-		if not activated.ok then
-			self:DeferConfirmedMarketWork(owner, "MARKET_RELEASE", committed)
-			return self:Result(false, activated.code, nil)
-		end
-		local pending = owner:GetComponent("script.PendingJobComponent")
-		local ackUnitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey }
-		})
-		if ackUnitOfWork.ok then
-			local outboxAck = pending:AckMarketRelease(listingId, "market-release-ack:" .. listingId)
-			if outboxAck.mutated then
-				local ackCommitted = _PersistenceUnitOfWorkLogic:Commit(ackUnitOfWork,
-					{ reason = "MARKET_RELEASE_OUTBOX_ACK", forceSave = false })
-				if not ackCommitted.ok then
-					self:DeferConfirmedMarketWork(owner, "MARKET_RELEASE", committed)
-					log_warning("DE-MARKET OUTBOX_ACK_DEFERRED listing=" .. listingId)
-				end
-			end
-		else
-			self:DeferConfirmedMarketWork(owner, "MARKET_RELEASE", committed)
-			log_warning("DE-MARKET OUTBOX_ACK_DEFERRED listing=" .. listingId)
-		end
-		log("DE-MARKET RELEASED listing=" .. listingId .. " payout=" .. tostring(reserved.listing.releasePayout))
+		local releasePayout = _TransferMarketLogic:ReleasePayout(snapshot)
+		log("[VRF] DE-MARKET RELEASED release=" .. releaseId .. " payout=" .. tostring(releasePayout) .. " listed=false")
 		return self:Result(true,
 			"OK",
-			{ listing = _TransferMarketLogic:BuildPublicListing(activated.listing,
-			profileCode,
-			DateTime.UtcNow.Elapsed),
-			releasePayout = reserved.listing.releasePayout, saleGold = committed.saleGold or 0,
+			{ releasePayout = releasePayout, saleGold = committed.saleGold or 0,
 			saleMailed = committed.saleMailed == true,
 			gold = committed.payout.gold })
 	end

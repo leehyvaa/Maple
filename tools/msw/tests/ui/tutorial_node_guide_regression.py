@@ -521,6 +521,81 @@ class MapGuidanceRuntimeTargetRegression(unittest.TestCase):
             presenter:RaiseBossSighting({ { key = "N01", active = true },
                 { key = "N05", active = true, bossVisible = true, bossTier = "MAIN" } })
             assert(#raised == 1 and raised[1].trigger == "MANUAL_DUNGEON:BOSS_SIGHTED" and raised[1].target == boss)
+    def test_shown_frame_follows_a_moving_target_every_frame(self):
+        # 2026-10-21: the 0.1 s pass alone left the frame trailing cards that slide in with the page turn.
+        self.h.load_class("TutorialFlowLogic", {"OnUpdate", "FollowBoundTarget", "TargetParameter", "SetRect"})
+        self.lua.execute("""
+            local flow = _TutorialFlowLogic
+            local step = { stepId = "SELECT_MEMBERS", targetKey = "DISPATCH.MEMBER_LIST" }
+            local target = { EnabledInHierarchy = true, VisibleInHierarchy = true }
+            local placed, full = 0, 0
+            -- The roster is not a button, so it is never bound; the full pass records what it placed.
+            flow._T = { placedTarget = { stepId = "SELECT_MEMBERS", targetKey = "DISPATCH.MEMBER_LIST", entity = target } }
+            flow.Ready, flow.Completed, flow.Skipped, flow.LayoutElapsed = true, false, false, 0
+            flow.TutorialRoot = { Enable = true }
+            flow.TargetEntities = {}
+            flow.CurrentStep = function() return step end
+            -- The cards slide 10 px per frame for the first five frames, then rest.
+            local x = 0
+            flow.MeasureTarget = function(_, key, measured)
+                assert(key == step.targetKey and measured == target)
+                return { minX = x, maxX = x + 100, minY = 0, maxY = 50 }
+            end
+            flow.PlaceGuidance = function(_, placedStep, placedTarget)
+                assert(placedStep == step and placedTarget == target)
+                placed = placed + 1
+                return true
+            end
+            flow.IsPresentationBlocked = function() full = full + 1 return true end
+            flow.Hide = function() end
+            flow.CompletionNoticePending = false
+            isvalid = function(value) return value ~= nil end
+            for _ = 1, 5 do x = x + 10 flow:OnUpdate(1 / 60) end
+            assert(placed == 5 and full == 0, "every frame the target moved re-places the bound frame")
+            -- A resting target is measured but its layout is not redone.
+            flow.LayoutElapsed = 0
+            for _ = 1, 3 do flow:OnUpdate(1 / 60) end
+            assert(placed == 5, tostring(placed))
+            x = x + 0.005
+            flow:OnUpdate(1 / 60)
+            assert(placed == 5, "sub-0.01 jitter is not a move")
+            x = x + 1
+            flow:OnUpdate(1 / 60)
+            assert(placed == 6 and full == 0, tostring(placed))
+            x = x + 1
+            -- A hidden overlay, a confirm step or a film step is never placed between passes.
+            flow.LayoutElapsed = 0
+            flow.TutorialRoot.Enable = false
+            flow:OnUpdate(1 / 60)
+            flow.TutorialRoot.Enable = true
+            step.targetKey = "FILM:SCOUT:RECRUIT_INFO"
+            flow:OnUpdate(1 / 60)
+            step.targetKey = "DISPATCH.MEMBER_LIST"
+            target.VisibleInHierarchy = false
+            flow:OnUpdate(1 / 60)
+            target.VisibleInHierarchy = true
+            -- A placement recorded for another step is never followed into the next one.
+            step.stepId = "CONFIRM_MEMBERS"
+            flow:OnUpdate(1 / 60)
+            step.stepId = "SELECT_MEMBERS"
+            assert(placed == 6, tostring(placed))
+            -- The full pass still owns screen checks.
+            flow.LayoutElapsed = 0.2
+            flow:OnUpdate(0)
+            assert(full == 1)
+            -- Unchanged geometry is not rewritten every frame.
+            local writes = 0
+            local store = {}
+            local transform = setmetatable({}, { __index = store,
+                __newindex = function(_, k, v) writes = writes + 1 store[k] = v end })
+            local bar = { UITransformComponent = transform }
+            flow:SetRect(bar, 10, 20, 30, 5)
+            flow:SetRect(bar, 10, 20, 30, 5)
+            assert(writes == 2 and transform.RectSize.x == 30 and transform.anchoredPosition.y == 20, tostring(writes))
+            flow:SetRect(bar, 11, 20, 30, 5)
+            assert(writes == 3 and transform.anchoredPosition.x == 11)
+        """)
+
             assert(raised[1].path == "/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip/GraphHost/NodeLayer/NodePrefab")
         """)
 

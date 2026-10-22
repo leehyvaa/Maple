@@ -28,7 +28,7 @@ class CharacterHandlerPhaseRegression(unittest.TestCase):
         self.h.load_class("GameRequestBridgeFacilityLogic")
         requests = json.loads((ROOT / "tools/msw/fixtures/resilience/character_facility_rpc_requests.json")
                               .read_text())["requests"]
-        self.assertEqual(55, len(requests))
+        self.assertEqual(54, len(requests))
         self.lua.execute(r"""
             function forbidden()error('rejected ingress reached economic/native storage')end
             _DataStorageService=setmetatable({},{__index=forbidden})

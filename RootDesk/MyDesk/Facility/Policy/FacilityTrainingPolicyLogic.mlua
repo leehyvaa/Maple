@@ -104,33 +104,6 @@ script FacilityTrainingPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ResolvePersonalityChoice(table characterIn, boolean applyCandidate, string operationId)
-		local character = characterIn
-		-- Executes the preserved ResolvePersonalityChoice contract inside this bounded service.
-		character = self:NormalizeCharacter(character)
-		local choice = character ~= nil and character.pendingPersonalityChoice or nil
-		if choice == nil then
-			return { ok = false, code = "PERSONALITY_CHOICE_NOT_FOUND" }
-		end
-		if choice.state == "RESOLVED" then
-			return { ok = true, code = "OK", duplicate = true, personalityTag = character.personalityTag or "" }
-		end
-		if choice.state ~= "PENDING" then
-			return { ok = false, code = "PERSONALITY_CHOICE_STATE_INVALID" }
-		end
-		if applyCandidate then
-			character.personalityTag = choice.candidateTag
-			local baseName = character.baseName or character.displayName or ""
-			character.baseName = baseName
-			character.displayName = baseName
-		end
-		choice.state = "RESOLVED"
-		choice.appliedCandidate = applyCandidate
-		choice.operationId = operationId
-		return { ok = true, code = "OK", duplicate = false, personalityTag = character.personalityTag or "" }
-	end
-
-	@ExecSpace("ServerOnly")
 	method table ResolveInstructorTendency(table state, string instructorId, string tendency, string operationId)
 		-- Executes the preserved ResolveInstructorTendency contract inside this bounded service.
 		state = _FacilityStatePolicyLogic:NormalizeState(state)

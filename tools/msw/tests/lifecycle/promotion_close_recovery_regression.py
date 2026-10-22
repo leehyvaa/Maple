@@ -1,8 +1,13 @@
 """Promotion close/force-quit recovery through authored login migration and commit.
 
-Runs AccountMigration, DBManager migration staging/commit, bootstrap batch and
+Runs AccountMigration, DBManager migration staging, bootstrap batch write/outcome and
 CharacterData payload boundaries. Prevalidated domain schemas, codec/byte-limit
-checks and native atomic storage are explicit ports; this is not Maker/reconnect.
+checks, the typed bootstrap commit workflow (bridged to the batch's one native
+transaction) and native atomic storage are explicit ports; this is not Maker/reconnect.
+
+2026-10-21: personality is fixed at character creation and promotions no longer
+create a choice. This migration is the compatibility path for choices saved by
+earlier builds.
 """
 from pathlib import Path
 import sys
@@ -21,13 +26,15 @@ class PromotionCloseRecoveryRegression(unittest.TestCase):
         self.h.load_class('AccountMigrationLogic')
         self.h.load_class('CharacterDataComponent', {'Hydrate', 'RestorePayload', 'ReplaceData', 'CreateWorkingCopy'})
         self.h.load_class('PlayerDBManagerComponent', {'MigrateDomainPayloads', 'StageBootstrapWrites', 'CommitBootstrapWrites'})
-        self.h.load_class('PersistenceBootstrapWriteBatchLogic', {'NewBatch', 'Stage', 'IsEmpty', 'BuildCommitOutcome'})
+        self.h.load_class('PersistenceBootstrapWriteBatchLogic', {'NewBatch', 'Stage', 'IsEmpty', 'WriteFrozen', 'BuildCommitOutcome'})
         self.h.load_class('PersistenceAccountLayoutLogic')
         self.h.load_class('MasterDataValueLogic', {'ContainsEveryKey'})
         self.lua.execute('''
             _PersistenceAccountLayoutLogic.EnableBundleMigrations=false
             _PersistenceDomainRegistryLogic.SquadsKey='Squads'
             _PersistenceDomainRegistryLogic.ActiveRunKey='ActiveRun'
+            -- No domain is isolated in this suite; every migrated key stays writable.
+            _PersistenceDomainRegistryLogic.FilterLoadWritable=function(_,_,keys) return keys end
             codecOK=true; storageMode='OK'; writes=0
             _PersistenceDomainRegistryLogic.EncodePayloads=function(_,values,keys)
                 if not codecOK then return {ok=false,code='PROBE_REJECTED'} end
@@ -51,6 +58,13 @@ class PromotionCloseRecoveryRegression(unittest.TestCase):
             components['script.PlayerSaveCoordinatorComponent']={BuildByteReport=function() return {overLimitKey=''} end}
             manager=setmetatable({Entity=owner,LoginBootstrapWriteCalls=0},{__index=_PlayerDBManagerComponent})
             -- Recovery storage is a port here; this suite covers personality choice migration/commit.
+            -- The typed commit workflow is a port; it runs the batch's one native transaction and outcome.
+            manager.CommitBootstrapWrites=function(_,ctx,batch)
+                local writer=_PersistenceBootstrapWriteBatchLogic
+                if writer:IsEmpty(batch) then return writer:BuildCommitOutcome(batch,0,{},0) end
+                local written=writer:WriteFrozen(ctx,batch.values,'bootstrap')
+                return writer:BuildCommitOutcome(batch,written.code,written.keys,1)
+            end
             manager.GetStorageKeys=function() return {'Resources','Inventory','Squads','PendingJobs','ActiveRun','Characters'} end
             _PersistenceRecoveryLogic={Preserve=function() return {ok=true} end}
             durable={Resources='{"schemaVersion":4}',Inventory='{"schemaVersion":2}',
@@ -95,6 +109,7 @@ class PromotionCloseRecoveryRegression(unittest.TestCase):
             assert(a.personalityTag=='BOLD' and a.pendingPersonalityChoice.state=='RESOLVED')
             assert(a.pendingPersonalityChoice.appliedCandidate==false)
             assert(a.pendingPersonalityChoice.resolutionReason=='CONNECTION_CLOSED')
+            assert(a.pendingPersonalityChoice.operationId=='promotion-default-keep:A:2')
             assert(a.appearance.hairRuid==before.characters[1].appearance.hairRuid)
             assert(after.dataVersion==8)
             assert(after.characters[2].personalityTag=='KEEN')
@@ -138,16 +153,16 @@ class PromotionCloseRecoveryRegression(unittest.TestCase):
             assert(retry.ok and writes==1,tostring(retry.code)..':writes='..tostring(writes))
         ''')
 
-    def test_default_closed_choice_cannot_be_applied_by_late_request(self):
-        self.h.load_class('FacilityTrainingPolicyLogic', {'ResolvePersonalityChoice'})
+    def test_closed_choice_is_final_because_no_resolver_remains(self):
+        # 2026-10-21: personality is fixed at creation. A choice saved by an earlier build is closed as KEEP at
+        # login and nothing on the server can apply its candidate later.
+        self.assertNotIn('ResolvePersonalityChoice',
+            (ROOT / 'RootDesk/MyDesk/Facility/Policy/FacilityTrainingPolicyLogic.mlua').read_text(encoding='utf-8'))
         self.lua.execute('''
-            _FacilityTrainingPolicyLogic.NormalizeCharacter=function(_,character) return character end
             assert(migrateLogin().ok)
             local data=_HttpService:JSONDecode(durable.Characters)
-            local old=data.characters[1].pendingPersonalityChoice.operationId
-            local result=_FacilityTrainingPolicyLogic:ResolvePersonalityChoice(data.characters[1],true,'late-apply')
-            assert(result.ok and result.duplicate and data.characters[1].personalityTag=='BOLD')
-            assert(data.characters[1].pendingPersonalityChoice.operationId==old)
+            assert(data.characters[1].personalityTag=='BOLD')
+            assert(data.characters[1].pendingPersonalityChoice.appliedCandidate==false)
         ''')
 
 

@@ -134,7 +134,6 @@ class UniqueSelectionInheritance(unittest.TestCase):
             _CharacterProgressionRepositoryLogic={GetMaxLevel=function() return 50 end}
             _FacilityTrainingPolicyLogic={GetPotentialGain=function() return 0 end,RollPotentialGain=function() return 0 end}
             _FacilityScoutPolicyLogic={RollPersonalityTag=function() return 'TEST' end}
-            _DeterministicRandomLogic.LegacyFacilityPersonalitySeedV1=function() return 1 end
             local ch=character(2) ch.potential=0 ch.overflowExp=0
             ch.equippedUniqueSkillId='unique_v2_vitality_s1'
             assert(_FacilityJobDomainLogic:ClaimJob_HandlePromote({},ch,{jobId='job',seed=1}).ok)

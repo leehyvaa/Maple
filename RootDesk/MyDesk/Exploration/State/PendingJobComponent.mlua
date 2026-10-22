@@ -256,14 +256,9 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table EnqueueMarketRelease(string listingId, string clientActionId)
-		-- Delegates durable market-release outbox writes to the dedicated leaf.
-		return _PendingJobMarketOutboxLogic:SupportEnqueueMarketRelease(self:BuildSupportHandle(), listingId, clientActionId)
-	end
-
-	@ExecSpace("ServerOnly")
 	method table GetMarketReleaseOutbox()
 		-- Delegates market-release outbox reads to the dedicated leaf.
+		-- 2026-10-21: nothing enqueues any more; only rows saved by the former market release remain to be acked.
 		return _PendingJobMarketOutboxLogic:SupportGetMarketReleaseOutbox(self:BuildSupportHandle())
 	end
 

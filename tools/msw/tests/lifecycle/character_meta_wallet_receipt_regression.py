@@ -2,7 +2,7 @@
 
 Runs authored RPC bodies, Application, metadata FIFO, wallet, avatar builder,
 UoW and save coordinator in Lua 5.4. Avatar pools and limits come from the CSVs.
-Identity/legacy normalization, an already-pending personality choice, snapshot
+Identity/legacy normalization, a legacy saved personality choice, snapshot
 projection, native Entity/JSON/storage and admission timing are explicit ports.
 No Maker, native RPC, real storage/reconnect or rendered avatar is exercised.
 """
@@ -197,8 +197,6 @@ assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and wr
             if r["assetKey"].startswith("COSMETIC.") and r["slot"] == "CAPE")
         g.wing_id, g.wing_ruid = wing["ownerId"], wing["ruid"]
         cls.h.load_class("CharacterDataComponent", {"GetData", "RestorePayload", "ReplaceData", "CreateWorkingCopy"})
-        for name in ("FacilityLogic", "FacilityTrainingDomainLogic", "FacilityTrainingPolicyLogic"):
-            cls.h.load_class(name, {"ResolvePersonalityChoice"})
 
         def dataset(name):
             data = rows(name)
@@ -234,8 +232,11 @@ assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and wr
                     self.lua.globals().kind, self.lua.globals().changed = kind, changed
                     self.lua.execute(r"""
 request(kind,'original-request',kind=='Customize' and 1 or 'Original')
--- This pending choice predates the paid change; resolving it spends no resource.
-request('Personality','separate-personality',false)
+-- A meta-only receipt between the original and its replay (earlier builds saved free personality choices
+-- this way); it advances the meta FIFO without a wallet receipt.
+local metaOnly=characters:CreateWorkingCopy()
+_CharacterMetaDomainLogic:MarkMetaOperation(metaOnly.characterMeta,'separate-meta-only')
+characters:ReplaceData(metaOnly)
 for n=1,receipt_limit-1 do
  if kind=='Customize' and n==1 then request(kind,'later-appearance',2)
  else request('Rename','later-name-'..n,'Name'..string.format('%03d',n)) end
@@ -410,7 +411,6 @@ _CharacterGenerationCatalogLogic.IsReady=true
 _CharacterRelationshipCatalogLogic={EnsureLoaded=function() return true end,
  GetInteger=function(self,key) assert(relationship_rules[key],key);return relationship_rules[key] end}
 _CharacterMetaDomainLogic.NormalizeCharacter=function() return false end
-_FacilityTrainingPolicyLogic.NormalizeCharacter=function(self,character) return character end
 -- Only the success projection is substituted; BuildResponse and transport dispatch execute.
 _CharacterMetaApplicationLogic.BuildSnapshot=function()
  return {ok=true,code='OK',characters=characters:GetData().characters}
@@ -486,10 +486,9 @@ _DataStorageService.GetUserDataStorage=function(self,profile)
     journalCount=journalCount+1
    end
   end
-  -- A free personality decision changes Characters only; paid cosmetics also change Resources.
-  assert(values.Characters~=nil and journalCount==1)
-  assert((values.Resources~=nil)==(requestedKind~='Personality'))
-  assert(#infos==(requestedKind=='Personality' and 2 or 3))
+  -- Paid character-meta changes write Characters, Resources and one operation journal row.
+  assert(values.Characters~=nil and values.Resources~=nil and journalCount==1)
+  assert(#infos==3)
   writes=writes+1
   if mode=='ERROR' then return 1000001,nil end
   if mode=='EXCEPTION' then error('injected exception before commit') end
@@ -517,7 +516,7 @@ function request(kind,action,value,expectOK)
    tostring(value)..'|1|1|0|1|0|1|1|1|0|COAT_PANTS','NONE',action)
  elseif kind=='Rename' then
   _GameRequestBridgeCharacterLogic:RequestCharacterMetaRename(bridge,'C001',value,action)
- else _GameRequestBridgeCharacterLogic:RequestCharacterMetaPersonality(bridge,'C001',false,action) end
+ else error('unsupported request kind '..tostring(kind)) end
  assert(#responses==before+1,'missing or duplicate result')
  local result=responses[#responses]
  if expectOK~=false then

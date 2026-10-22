@@ -597,11 +597,8 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS"),
 			basicSkill = basicSkill,
 			appearanceCode = snapshot.appearanceCode,
-			appearance = snapshot.appearance
-				or _AvatarEquipmentAppearanceLogic:BuildWithWeaponTemplate(
-					_AvatarEquipmentAppearanceLogic:ResolveAppearance(snapshot),
-					snapshot.templateId or "",
-					equipment.weaponTemplateId or "")
+			-- ResolveAppearance already overlays snapshot.equipmentBonuses (the same table as equipment here).
+			appearance = snapshot.appearance or _AvatarEquipmentAppearanceLogic:ResolveAppearance(snapshot)
 		}
 	end
 

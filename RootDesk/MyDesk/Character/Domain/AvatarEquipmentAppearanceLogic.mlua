@@ -40,6 +40,12 @@ script AvatarEquipmentAppearanceLogic extends Logic
 		elseif slot == "COAT" then
 			appearance.coatRuid = ruid
 			appearance.longcoatRuid = ""
+			-- A long-coat costume saves no pants, so a coat armor over it borrows the pants catalogued with that coat.
+			if (appearance.pantsRuid or "") == "" then
+				appearance.pantsRuid = _PresentationAssetCatalogLogic:GetPairedPantsRuid(ruid)
+			end
+		elseif slot == "EAR_ACCESSORY" then
+			appearance.earAccessoryRuid = ruid
 		elseif slot == "EYE_ACCESSORY" then
 			appearance.eyeAccessoryRuid = ruid
 		elseif slot == "FACE_ACCESSORY" then
@@ -73,7 +79,7 @@ script AvatarEquipmentAppearanceLogic extends Logic
 	end
 
 	method void ApplyWeaponTemplate(table appearance, string weaponTemplateId)
-		-- Applies one weapon catalog visual onto an already bare-handed appearance.
+		-- Applies one equipment catalog visual (weapon, armor or accessory) onto the appearance being built.
 		if appearance == nil or weaponTemplateId == nil or weaponTemplateId == "" then
 			return
 		end
@@ -81,12 +87,20 @@ script AvatarEquipmentAppearanceLogic extends Logic
 			_PresentationAssetCatalogLogic:GetEquipmentVisual(weaponTemplateId))
 	end
 
+	method void ApplyEquipmentTemplates(table appearance, string weaponTemplateId, string armorTemplateId, string accessoryTemplateId)
+		-- Overlays the equipped armor, accessory and weapon visuals (2026-10-21). Armor and accessory draw over the
+		-- member's own costume slot they name; unequipping them shows the base costume again because every build
+		-- starts from the persisted base appearance. The weapon goes last so a long coat never clears it.
+		self:ApplyWeaponTemplate(appearance, armorTemplateId)
+		self:ApplyWeaponTemplate(appearance, accessoryTemplateId)
+		self:ApplyWeaponTemplate(appearance, weaponTemplateId)
+	end
+
 	method table Build(table baseAppearance, string characterId, table inventory, string templateId)
 		-- Template visuals are an explicit legacy/failure fallback; persisted randomized
 		-- appearance fields override them one by one. Weapon slots always start empty and
 		-- are filled only from the currently equipped weapon, including saved starter costumes
-		-- (2026-10-20). Armor and accessories never change the avatar: the member keeps its own
-		-- base costume (2026-10-10).
+		-- (2026-10-20). Since 2026-10-21 equipped armor and accessories also draw over the costume.
 		local fallback = _PresentationAssetCatalogLogic:GetAvatarVisual(templateId or "")
 		local appearance = {}
 		if fallback ~= nil then
@@ -107,10 +121,12 @@ script AvatarEquipmentAppearanceLogic extends Logic
 			return appearance
 		end
 		local equipped = inventory.equippedByCharacter[characterId or ""] or {}
-		local weapon = inventory.items[equipped.weapon or ""]
-		if type(weapon) == "table" then
-			self:ApplyWeaponTemplate(appearance, weapon.templateId or "")
+		local templates = {}
+		for _, slot in ipairs({ "weapon", "armor", "accessory" }) do
+			local item = inventory.items[equipped[slot] or ""]
+			templates[slot] = type(item) == "table" and (item.templateId or "") or ""
 		end
+		self:ApplyEquipmentTemplates(appearance, templates.weapon, templates.armor, templates.accessory)
 		return appearance
 	end
 
@@ -121,10 +137,22 @@ script AvatarEquipmentAppearanceLogic extends Logic
 		return appearance
 	end
 
+	method table BuildWithEquipment(table baseAppearance, string templateId, table equipment, table snapshot)
+		-- Snapshot / rival path: the equipped template ids carried by equipmentBonuses (or the snapshot itself).
+		-- Snapshots saved before 2026-10-21 carry only the weapon id and keep drawing the base costume.
+		local bonuses = equipment or {}
+		local source = snapshot or {}
+		local appearance = self:Build(baseAppearance, "", nil, templateId)
+		self:ApplyEquipmentTemplates(appearance, bonuses.weaponTemplateId or source.weaponTemplateId or "",
+			bonuses.armorTemplateId or source.armorTemplateId or "",
+			bonuses.accessoryTemplateId or source.accessoryTemplateId or "")
+		return appearance
+	end
+
 	method table ResolveAppearance(table snapshot)
 		-- Expands snapshot appearanceCode (or appearance) into renderable RUID slots,
-		-- then overlays any equipped weapon template carried on the snapshot.
-		-- Owns the weapon overlay, so the appearance codec stays a pure encode/decode boundary.
+		-- then overlays the equipped weapon/armor/accessory templates carried on the snapshot.
+		-- Owns the equipment overlay, so the appearance codec stays a pure encode/decode boundary.
 		if snapshot == nil then
 			return nil
 		end
@@ -134,15 +162,7 @@ script AvatarEquipmentAppearanceLogic extends Logic
 		else
 			appearance = _AppearanceCodeLogic:Decode(_AppearanceCodeLogic:EnsureCode(snapshot))
 		end
-		local equipment = snapshot.equipmentBonuses or {}
-		local weaponTemplateId = equipment.weaponTemplateId or snapshot.weaponTemplateId or ""
-		if weaponTemplateId ~= "" then
-			appearance = self:BuildWithWeaponTemplate(
-				appearance, snapshot.templateId or "", weaponTemplateId)
-		else
-			self:ClearWeaponSlots(appearance)
-		end
-		return appearance
+		return self:BuildWithEquipment(appearance, snapshot.templateId or "", snapshot.equipmentBonuses, snapshot)
 	end
 
 end

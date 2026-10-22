@@ -99,10 +99,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		for _, snapshot in ipairs(other.snapshots or {}) do
 			local equipment = snapshot.equipmentBonuses or {}
 			local appearanceCode = _AppearanceCodeLogic:EnsureCode(snapshot)
-			table.insert(memberAppearances, _AvatarEquipmentAppearanceLogic:BuildWithWeaponTemplate(
+			table.insert(memberAppearances, _AvatarEquipmentAppearanceLogic:BuildWithEquipment(
 				_AppearanceCodeLogic:Decode(appearanceCode),
-				snapshot.templateId or "",
-				equipment.weaponTemplateId or snapshot.weaponTemplateId or ""))
+				snapshot.templateId or "", equipment, snapshot))
 		end
 		local retreatPlan = _AutoExplorationPathfindingLogic:ChooseVacantRetreatNeighbor(run, party,
 			party.nodeId, party.lastNodeId or "", other.lastNodeId or "")
@@ -615,10 +614,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			local currentMaxHp = math.max(combatEntryMinHp,
 				math.floor(fullMaxHp * currentHpBp / bpFull))
 			local appearanceCode = _AppearanceCodeLogic:EnsureCode(snapshot)
-			local appearance = _AvatarEquipmentAppearanceLogic:BuildWithWeaponTemplate(
+			local appearance = _AvatarEquipmentAppearanceLogic:BuildWithEquipment(
 				_AppearanceCodeLogic:Decode(appearanceCode),
-				snapshot.templateId or "",
-				equipment.weaponTemplateId or snapshot.weaponTemplateId or "")
+				snapshot.templateId or "", equipment, snapshot)
 			table.insert(monsters, { id = "M0" .. tostring(index), monsterId = "RIVAL_CHARACTER_" .. tostring(index),
 				maxHp = currentMaxHp, fullMaxHp = fullMaxHp, currentHpBp = currentHpBp,
 				attack = math.max(rivalMinAttack,

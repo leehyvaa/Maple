@@ -93,7 +93,7 @@ def build_harness():
     end
     _RivalEncounterPolicyLogic.CanSenseAdjacentRival=function()return true end
     _AppearanceCodeLogic={EnsureCode=function()return '' end,Decode=function()return {} end}
-    _AvatarEquipmentAppearanceLogic={BuildWithWeaponTemplate=function()return {} end}
+    _AvatarEquipmentAppearanceLogic={BuildWithWeaponTemplate=function()return {} end,BuildWithEquipment=function()return {} end}
     _CombatSpatialCatalogLogic={ GetDeploymentRules=function() return authoredCombatDeployment end,GetInteger=function()return 1000 end}
     _AutoExplorationTraceLogic={AttachDecisionContext=function(_,r,p,c)return c end,AppendAutoTrace=function()end,AppendAutoDecisionTrace=function()end,
      AppendAutoEncounterTrace=function(_,r,p,o,detail,stop)r.observedDetail=detail end}

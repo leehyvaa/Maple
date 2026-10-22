@@ -146,16 +146,15 @@ Recovered resources use the shared validation and normalization boundary during 
 
 전승 고유스킬 선택은 `후보 확인 → 해금 확인 → 실제 차수 종류/액티브 개수 검사 → 중복 확인 → 교체·숙련도 환급` 순서다. 혼합 고유스킬을 패시브 전용 슬롯에 요청하면 `ACTIVE_SLOT_RESTRICTED`, 전체 액티브 상한을 넘기면 `ACTIVE_SKILL_LIMIT`로 끝나며 미결 선택·슬롯·숙련도·환급을 변경하지 않는다. 구형 계통 ID의 장착 수 계산은 저장된 `inheritedLevel`을 사용한다. 교관 후보 제외·보조제 자격·슬롯 중복·숙련도 유지 여부도 실제 차수로 비교한다. 같은 ID의 다른 차수는 교체·환급하고 같은 차수의 구형/정확한 ID는 숙련도를 보존한다. 5번 슬롯의 보유 고유스킬 재선택도 이 기준을 적용하며 같은 실제 차수에서는 변경·환급 저장을 실행하지 않는다. 후보명·기존 슬롯명·교체 확인명도 각각의 실제 차수를 사용한다. 스킬석 사용 후 ValidateLoadout 진단은 정상 INHERITED 고유스킬을 인식하고 차수 중복·슬롯 해금·종류 제한을 검사한다.
 
-## Promotion Personality Comparison Flow
+## Promotion Claim Growth Flow
+
+2026-10-21: 성격은 생성 시 고정된다. 승급 성격 비교 팝업과 선택 상태를 제거했다.
 
 | 현재 상태 | 입력 / 트리거 | 조건 / 가드 | 처리 / 부수효과 | 다음 상태 |
 |---|---|---|---|---|
-| MEMBER_DETAIL·MANAGEMENT (승급 [완료]) | 승급 성공 응답 수신 | 승급 수령 요청 ID 및 대원 ID 일치 | 대기 레벨업이 있으면 레벨업 결과(`SKILL_CHOICE`)를 먼저 거쳐 원래 화면으로 돌아온 뒤 `PromotionPersonalityPopup` 표시, 기존 성격 vs 새 후보 성격 이름·설명·효과 비교 | PROMOTION_PERSONALITY_POPUP |
-| PROMOTION_PERSONALITY_POPUP | '기존 유지' 클릭 | 저장 처리 중 아님 | 기존 성격 유지 확정 서버 저장 요청, 성공 시 팝업 닫기 및 정비 갱신 | MEMBER_DETAIL |
-| PROMOTION_PERSONALITY_POPUP | '새 성격 적용' 클릭 | 저장 처리 중 아님 | 새 후보 성격 적용 서버 저장 요청, 성공 시 팝업 닫기 및 정비 갱신 | MEMBER_DETAIL |
-| PROMOTION_PERSONALITY_POPUP | '기존 유지하고 닫기' / ESC | 명시적 선택 저장 중 아님 | 승급 성공·후보 확인 뒤 KEEP 1회, 팝업 숨김·원요청 보존·읽기로 확정 확인. timeout만으로 KEEP 생성 금지 | MEMBER_DETAIL |
-| PROMOTION_PERSONALITY_POPUP | 화면 이탈 | 항상 | 미선택이면 이전 성격 유지 요청, 이미 전송한 명시적 선택은 보존. 늦은 응답은 화면을 다시 열지 않음 | 이동한 화면 |
-| 승급 후보 PENDING | 선택 전 강제종료·재접속 | 새 로그인 저장 전 | 기존 성격 유지. 남은 후보를 RESOLVED/appliedCandidate=false로 저장한 뒤 요청 허용 | 선택 종결 |
+| MEMBER_DETAIL·MANAGEMENT (승급 [완료]) | 승급 수령 성공 응답 수신 | 수령 요청 ID 일치, 같은 화면·같은 방문, 대기 레벨업 있음, 성장 큐 비활성 | 레벨업 결과(`SKILL_CHOICE`)를 진행한 뒤 수령한 화면(정비 갤러리 또는 대원 상세 OVERVIEW)을 다시 연다 | 원래 화면 |
+| MEMBER_DETAIL·MANAGEMENT (승급 [완료]) | 승급 수령 성공 응답 수신 | 위 조건 중 하나라도 불일치 | 화면 갱신만 한다. 레벨업 제안은 저장된 채 이후 레벨업 흐름에서 진행 | 현재 화면 |
+| 구버전 저장의 승급 후보 PENDING | 업데이트 후 로그인 | 새 로그인 저장 전 | 기존 성격 유지. 남은 후보를 RESOLVED/appliedCandidate=false로 저장한 뒤 요청 허용 | 선택 종결 |
 
 ## Maker Skill Showcase
 
@@ -569,7 +568,7 @@ Recovered resources use the shared validation and normalization boundary during 
 
 ## Market Bid and Refund Recovery
 
-신규 시스템 매물은 레벨에 맞는 승급 구간에서 생성하며 고유스킬만 차수별 1개씩 보유하고 일반스킬 슬롯은 비운다. Lv10/20/30/40에서 다음 차수를 미리 지급하지 않는다. 방출 → 예약 → 공개 → 낙찰권 → 영입/재로드는 기존 고유스킬 목록·장착 선택·일반스킬 슬롯·숙련도·전승 정보를 보존한다. 기존 시스템 매물과 구형 승급 경계 보유 내역도 소급 변경하지 않는다.
+신규 시스템 매물은 레벨에 맞는 승급 구간에서 생성하며 고유스킬만 차수별 1개씩 보유하고 일반스킬 슬롯은 비운다. Lv10/20/30/40에서 다음 차수를 미리 지급하지 않는다. 2026-10-21부터 방출 대원은 매물이 되지 않는다. 이미 입찰이 성립한 구형 방출 경매의 낙찰권 → 영입/재로드는 기존 고유스킬 목록·장착 선택·일반스킬 슬롯·숙련도·전승 정보를 보존한다. 기존 시스템 매물과 구형 승급 경계 보유 내역도 소급 변경하지 않는다.
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
@@ -596,13 +595,16 @@ Recovered resources use the shared validation and normalization boundary during 
 이적시장 UI는 방문별 요청 ID와 준비 상태로 입찰을 제한한다. 조회·입찰 응답 대기 중에는 선택·다시 그리기로 버튼이 다시 활성화되지 않는다. 요청 시간이 `UI_REQUEST_TIMEOUT_SECONDS`를 넘으면 입찰을 재전송하지 않고 현재 방문에서 최대 두 번 조회하며, 계속 실패하면 새로고침으로 다시 시도한다. 현재 요청의 유효한 시장·잔액 응답을 적용한 뒤에만 입찰을 다시 허용한다. 이전 방문·중복·늦은 응답과 잘못된 성공 본문은 기존 명단·잔액을 덮어쓰지 않는다. 서버 페이지는 전체/내 최고 입찰 필터별로 조회하며 탭 전환 시 새 요청 ID로 1페이지를 요청한다. 입찰 성공 뒤 현재 페이지를 다시 조회하고, 만료로 페이지 수가 줄면 서버가 마지막 유효 페이지로 보정한다. 마감 정산은 유료 경매부터 모든 만료 건을 한 REFRESH에서 처리한다.
 
 연맹 상점 지급은 `RESERVED → 개인 GRANTED/pin → 공유 DELIVERED → 개인 pin 해제`로 복구한다. 공유 ACK가 실패하면 개인 영수증을 보존하며 새 차감/지급을 반복하지 않는다. 완료 재진입은 남아 있는 legacy/pin을 기존 Resources UoW로 정리하고, 이미 정리된 완료 영수증은 no-op이다. 원문 보존·미지원 header/표식 거절·feature gate와 과거 소실 증거/구형 writer의 미확인 경계를 유지한다.
-| Release reserved | Local removal returns success | Actual mutation and target absent from roster; shared lastActionId is insufficient | Continue payout/outbox only with removal proof; otherwise rollback and cancel reservation | Local save pending or rejected |
-| Release committed | ACTIVATE_RELEASE response fails | Local removal/reward/outbox already saved | Preserve outbox and retry; never restore old characters/jobs/resources | Activation pending |
-| RELEASE_PENDING | RECONCILE_RELEASES | Owner load succeeded, no local write, ID absent from durable outbox | Remove only own pending reservation, character snapshot and linked indexes | Removed |
-| RELEASE_PENDING | RECONCILE_RELEASES | Same owner and ID exists in durable outbox | Activate in shared CAS, then acknowledge outbox in fresh local UoW | LISTED |
-| RELEASE_PENDING | REFRESH by any user | Saved seller PendingJobs outbox proves ACTIVATE_PENDING; codec/schema and listing owner match | Publish through shared CAS; start seven-day wait once; leave seller account untouched | LISTED |
-| LISTED / BIDDING / terminal | Replayed ACTIVATE_RELEASE | Publication already completed | Keep existing deadline and version; never reopen or extend | Unchanged |
-| RELEASE_PENDING | Local save result uncertain or write in progress | LoadSucceeded=false or WriteInProgress=true | Preserve reservation until reload/confirmed save state | RELEASE_PENDING |
+| Member present | ReleaseCharacter (2026-10-21) | Eligible; payout receipt `market-release-payout:release:<clientActionId>` absent | One UoW removes the member, clears squads/gear, sells exclusive gear, pays the payout under that receipt and mails the sale; no market write, no outbox | Member released |
+| Member released | Same ReleaseCharacter retried | Payout receipt saved and member absent from roster | Return success with `duplicate=true`, payout 0; no save, no second payout | Member released |
+| Member present | ReleaseCharacter reusing a saved action ID | Payout receipt saved but this member still in roster | Reject `OPERATION_FINGERPRINT_CONFLICT`; nothing changes | Member present |
+| Release local save | Commit fails or result uncertain | UoW rolled back in memory; frozen write may still land | Return `MARKET_RELEASE_SAVE_FAILED`; write recovery resumes the frozen save and the receipt prevents a second payout | Pending write recovery |
+| Legacy outbox row (pre-2026-10-21) | ReconcileReleaseOutbox (query, quote, release, mailbox, claim, login continuation) | Load succeeded and no local write in progress | Ack the row in a PendingJobs-only UoW; publish nothing; save failure rolls back and keeps the row | Row removed |
+| Legacy outbox row | ReconcileReleaseOutbox | LoadSucceeded=false or WriteInProgress=true | Do nothing; never save an empty outbox | Row kept |
+| USER_RELEASE RELEASE_PENDING | Any REFRESH (RetireLegacyUserListings) | Legacy reservation | Mark DELETED (`RELEASE_LISTING_DISCONTINUED`), drop the character snapshot; archive by the normal retirement path; no right | DELETED then archived |
+| USER_RELEASE LISTED, no bid | Any REFRESH | currentBid 0 and no bidder | Same closure; a first bid meanwhile is refused `LISTING_NOT_AVAILABLE` (recorded, so a DEBITED intent is compensated) | DELETED then archived |
+| USER_RELEASE BIDDING | Bids / due REFRESH | Saved auction end | Accept higher bids until the fixed end, then award the winner, refund outbid escrow and notify; seller receives no bid money | AWARDED |
+| Any | RESERVE_RELEASE / ACTIVATE_RELEASE / CANCEL_RELEASE / RECONCILE_RELEASES from an old caller | Command removed | Refuse `MARKET_ACTION_INVALID` without mutation | Unchanged |
 
 The account RPC queue admits at most 16 waiting requests, captures engine caller identity before deferring work, and rechecks the owning Bridge before execution. A thrown application call blocks unsafe follow-up saves. These rows describe authored server behavior. Historical Maker coverage is recorded in the [merge verification](../Archive/Operations/20260911/Develop_UI_Merge_Verification_20260911.md); the [Private Release matrix](Operations/Private_Release_Verification.md) owns remaining native storage, cross-server and payment checks. Recovery procedures are in the [release runbook](Operations/Release_Runbook.md#이적시장-미완료-거래-복구).
 
@@ -1056,7 +1058,7 @@ BACKUP_PENDING → 대상 계정 업무 직렬화/게임 조작 차단 오버레
 
 ### 몬스터 진입 기습의 선택 대기 (2026-10-07)
 
-수동 몬스터 진입의 `NODE_FUNCTION_CHOICE` 중 선택적 `nodeFunctionAmbush=true`이면 USER_CHOICE 상태에서 [확인]만 허용하고 `NODE_FUNCTION_CHOICE/USE` 뒤 기존 REPLAY·전투배치 준비 경로로 이어진다. SKIP·이동·대기·직접 USE_NODE 우회는 거절한다. 기존 선택 대기의 스케줄러 정지·보스/상대 소대 우선순위·전투 결과/정산은 유지한다. 이전 저장 선택에는 기습 표시값을 소급 추가하지 않는다. 2026-10-19부터 기습이 기본이고 확률 판정은 없다. 회피 조건을 만족하면 같은 USER_CHOICE에서 선택적 `nodeFunctionEvade`(`SENSE`/`MOBILITY`)로 USE(전투한다)·SKIP(회피한다)을 모두 허용한다. 광맥 도착은 USER_CHOICE를 거치지 않고 바로 채광 활동(`pendingActivity=FARMING`)으로 간다. 유적·휴식은 예/아니오 선택을 유지한다.
+수동 몬스터 진입의 `NODE_FUNCTION_CHOICE` 중 선택적 `nodeFunctionAmbush=true`이면 USER_CHOICE 상태에서 [확인]만 허용하고 `NODE_FUNCTION_CHOICE/USE` 뒤 기존 REPLAY·전투배치 준비 경로로 이어진다. SKIP·이동·대기·직접 USE_NODE 우회는 거절한다. 기존 선택 대기의 스케줄러 정지·보스/상대 소대 우선순위·전투 결과/정산은 유지한다. 이전 저장 선택에는 기습 표시값을 소급 추가하지 않는다. 2026-10-19부터 기습이 기본이고 확률 판정은 없다. 회피 조건을 만족하면 같은 USER_CHOICE에서 선택적 `nodeFunctionEvade`(`SENSE`/`MOBILITY`)로 USE(전투한다)·SKIP(회피한다)을 모두 허용한다. 광맥 도착은 USER_CHOICE를 거치지 않고 바로 채광 활동(`pendingActivity=FARMING`)으로 간다. 유적·휴식은 예/아니오 선택을 유지한다. 2026-10-21부터 회피 불가 기습의 USER_CHOICE는 클라이언트가 도착 렌더 뒤 `NODE_FUNCTION_CHOICE/USE`를 자동 전송해 빠져나가며(확인창 생략), 서버 상태 전이는 동일하다. 자동 전송이 실패하면 기존 [확인]으로 같은 전이를 수동 진행한다.
 
 수동 정산 화면(구형 RESULT 제거): 성공/실패 종료 → `SHOW_MANUAL_SETTLEMENT` → 신형 정산 대기(Window 숨김·입력 비활성, 모달 소유권 유지)·coordinator에서 기존 claim 1회 시작 → ACK 성공 시 실제 cargo를 준비한 뒤 위에서 내려오는 연출로 신형 최종 정산 표시, 응답 대기 2초 뒤 가림·입력 대기 해제와 닫기·확인 허용 → 원 claim을 재전송하지 않고 서버 정산 상태를 유지한 채 `OPEN_PRODUCT_HOME`으로 본부 복귀(추가 8초 안에 자동 복귀) → 최종 정산 확인 후 기존 성장/리그 결산. 대기 중 입력과 같은 요청의 중복 ACK는 무시하고, 닫기 후 이전 요청 ACK는 화면을 다시 열지 않는다. 확정 영수증의 Decode·전달·Navigate 예외는 동일 원 요청 보호를 남기고 새 claim을 만들지 않는다. 문구·연출 취소·합계 렌더 예외에도 복귀 시계와 화면 정리를 먼저 수행하며 완료 콜백은 1회만 소비한다. 빈 cargo도 최종 화면을 거치며 서버 보상 계산은 유지한다.
 

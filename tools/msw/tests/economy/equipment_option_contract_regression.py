@@ -1369,7 +1369,8 @@ class EquipmentOptionContract(unittest.TestCase):
                 locale_key = "equipment.accessory." + item["legacyAlias"].rsplit("_", 1)[1]
                 self.assertEqual(locales[locale_key]["ko"], item["displayName"])
                 self.assertEqual(visual["avatarSlot"], "EAR_ACCESSORY")
-                self.assertEqual(visual["rendererContract"], "ICON_ONLY")
+                # 2026-10-21: equipped accessories draw their earring on the member's avatar.
+                self.assertEqual(visual["rendererContract"], "EQUIP_AND_ICON")
                 self.assertEqual(visual["avatarItemRuid"], source["avatarItemRuid"])
                 self.assertEqual(visual["iconImageRuid"], "thumbnail://" + source["avatarItemRuid"])
 

@@ -861,7 +861,7 @@ script PlayerInventorySupportLogic extends Logic
 			elementResistBp = { FIRE = 0, ICE = 0, WIND = 0, EARTH = 0 },
 			rangeMilli = 0, preferredRangeMilli = 0, speedPerTick = 0, attackIntervalMs = 0,
 			weaponType = "", attackType = "", attackElement = "", elementShareBp = 0,
-			weaponTemplateId = "", roleLabel = "", combatSkillId = ""
+			weaponTemplateId = "", armorTemplateId = "", accessoryTemplateId = "", roleLabel = "", combatSkillId = ""
 		}
 		if data == nil or data.items == nil or data.equippedByCharacter == nil then
 			return result
@@ -952,6 +952,12 @@ script PlayerInventorySupportLogic extends Logic
 					end
 				end
 
+				-- Armor and accessory templates draw over the member's costume (2026-10-21).
+				if item.slot == "ARMOR" then
+					result.armorTemplateId = item.templateId or ""
+				elseif item.slot == "ACCESSORY" then
+					result.accessoryTemplateId = item.templateId or ""
+				end
 				if item.slot == "WEAPON" then
 					result.rangeBonusCells = bonuses.rangeBonusCells or 0
 					result.rangeMilli = bonuses.rangeMilli or 0

@@ -243,7 +243,9 @@ class MarketPeriodicRegression(unittest.TestCase):
             assert(#globalState().acquisitions.winner==1 and #globalState().refunds.loser==1 and #pushes==2)
         ''')
 
-    def test_daily_and_release_publication_share_one_ownerless_refresh(self):
+    def test_daily_listings_and_legacy_release_closure_share_one_ownerless_refresh(self):
+        # 2026-10-21: released members are no longer listed; the periodic REFRESH closes a legacy
+        # reservation in the same single write that creates the daily system listings.
         source = (ROOT / 'RootDesk/MyDesk/Market/TransferMarketLogic.mlua').read_text(encoding='utf-8-sig')
         body = next(body for name, _, body in method_bodies(source) if name == 'EnsureDailyListings')
         self.lua.globals().authoredDaily = self.lua.eval('function(self,stateIn,nowUtcMs)\n' +
@@ -256,37 +258,37 @@ class MarketPeriodicRegression(unittest.TestCase):
             _UtcSchedulePolicyLogic.GetGameDayIndex=function(_,now)return math.floor(now/1000)end
             _UtcSchedulePolicyLogic.GetCycleStartInInputEpoch=function(_,cycle,now)return math.floor(now/1000)*1000 end
             seedRelease('listing:release','seller','RELEASE_PENDING')
-            storage.LoadReleaseOutbox=function(_,profile)
-                assert(profile=='seller');return {ok=true,ids={['listing:release']=true}}end
             local result=periodic:Tick();assert(result.ok,result.code)
             local state=globalState()
-            assert(state.listings['listing:release'].state=='LISTED' and state.dailyDayId==1)
+            local legacy=state.listings['listing:release']
+            assert((legacy==nil or (legacy.state=='DELETED' and legacy.character==nil)) and state.dailyDayId==1)
             assert(state.listings['daily:1:1']~=nil and state.listings['daily:1:2']~=nil)
             assert(globalReads==1 and globalUpdates==1)
-            assert(periodic:Tick().ok and globalUpdates==1)
-        ''')
-
-    def test_release_proof_read_failure_is_reported_even_if_independent_refresh_succeeds(self):
-        self.lua.execute('''
-            seedRelease('listing:release','seller','RELEASE_PENDING')
-            storage.LoadReleaseOutbox=function()return {ok=false,code='MARKET_RELEASE_PROOF_LOAD_FAILED',nativeCode=1000006}end
-            local result=periodic:Tick()
-            assert(result.ok and result.periodicFailure.nativeCode==1000006)
-            assert(alerts[#alerts].outcome=='TRANSIENT_FAILURE' and alerts[#alerts].code=='1000006')
-            assert(globalState().listings['listing:release'].state=='RELEASE_PENDING' and globalUpdates==0)
+            -- The closed row is archived by the normal retirement pass on the next write at most once.
+            assert(periodic:Tick().ok and globalUpdates<=2)
+            local writes=globalUpdates
+            assert(periodic:Tick().ok and globalUpdates==writes)
+            for key,rows in pairs(globalState().acquisitions or {}) do
+                assert(key=='schemaVersion' or #rows==0,'closing a legacy reservation grants no member')
+            end
         ''')
 
     def test_old_refresh_writer_mixed_with_periodic_produces_same_single_right(self):
         old = subprocess.check_output(['git', 'show',
             'a23a64a6:RootDesk/MyDesk/Market/Application/TransferMarketApplicationLogic.mlua'], cwd=ROOT).decode('utf-8-sig')
-        body = next(body for name, _, body in method_bodies(old) if name == 'ExecuteMarketCommand')
+        methods = {name: body for name, _, body in method_bodies(old)}
         self.lua.globals().oldRefresh = self.lua.eval('function(self,action,args)\n' +
-            lower_continue(lower_compound_assignments(body)) + '\nend')
+            lower_continue(lower_compound_assignments(methods['ExecuteMarketCommand'])) + '\nend')
+        # During a mixed deploy the old server keeps its own release lookup (removed here on 2026-10-21).
+        self.lua.globals().oldFindCommitted = self.lua.eval('function(self,state)\n' +
+            lower_continue(lower_compound_assignments(methods['FindCommittedReleases'])) + '\nend')
         self.lua.execute('''
+            oldApp=setmetatable({_T={},ReleaseRecoveryRetryMs=30000,ReleaseRecoveryReadLimit=8,
+                FindCommittedReleases=oldFindCommitted},{__index=app})
             seedAuction();DateTime.UtcNow.Elapsed=2000
-            assert(oldRefresh(app,'REFRESH',{profileCode='winner'}).ok)
+            assert(oldRefresh(oldApp,'REFRESH',{profileCode='winner'}).ok)
             assert(periodic:Tick().ok)
-            assert(oldRefresh(app,'REFRESH',{profileCode='loser'}).ok)
+            assert(oldRefresh(oldApp,'REFRESH',{profileCode='loser'}).ok)
             assert(#globalState().acquisitions.winner==1 and #globalState().refunds.loser==1)
             assert(globalUpdates==1)
         ''')
@@ -312,12 +314,19 @@ class MarketPeriodicRegression(unittest.TestCase):
                      'SyncEntitlementBatch', 'ProjectAfterEntitlements',
                      'WithAcquisitionMails', 'MailboxResult', 'Result'):
             self.assertIn(name, old_methods)
+        # 2026-10-21 removed only user-release domain paths; this workload seeds no user listing, so the
+        # settlement/projection bodies it runs must still match the released domain exactly.
         domain_path = 'RootDesk/MyDesk/Market/TransferMarketLogic.mlua'
-        self.assertEqual(
-            subprocess.check_output(['git', 'show', f'{LIVE_BASE}:{domain_path}'],
-                                    cwd=ROOT).decode('utf-8-sig').replace('\r\n', '\n'),
-            (ROOT / domain_path).read_text(encoding='utf-8-sig'))
-        self.lua.execute('releasedApp=setmetatable({_T={}},{__index=app}); releasedBadge={}')
+        old_domain = {n: b for n, _, b in method_bodies(subprocess.check_output(
+            ['git', 'show', f'{LIVE_BASE}:{domain_path}'], cwd=ROOT).decode('utf-8-sig').replace('\r\n', '\n'))}
+        new_domain = {n: b for n, _, b in method_bodies((ROOT / domain_path).read_text(encoding='utf-8-sig'))}
+        for name in ('ProcessDueListings', 'FinalizeListing', 'AddAcquisition', 'AddRefund', 'AddTransferMail',
+                     'BuildEntitlements', 'BuildMailboxView', 'BuildMarketPage', 'BuildPublicListing',
+                     'NormalizeState', 'CreateState'):
+            self.assertEqual(old_domain.get(name), new_domain.get(name), name)
+        # The released properties were removed with user listings on 2026-10-21; the old bodies still read them.
+        self.lua.execute('releasedApp=setmetatable({_T={},ReleaseRecoveryReadLimit=8,ReleaseRecoveryRetryMs=30000},'
+                         '{__index=app}); releasedBadge={}')
         for name, (parameters, body) in old_methods.items():
             arguments = ','.join(part.strip().split()[-1] for part in parameters.split(',') if part.strip())
             self.lua.globals().releasedApp[name] = self.lua.eval(
