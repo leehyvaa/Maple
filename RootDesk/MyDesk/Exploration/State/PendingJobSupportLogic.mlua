@@ -87,6 +87,13 @@ script PendingJobSupportLogic extends Logic
 		-- The live run carries the pin into its terminal draft and into a manual takeover unchanged.
 		local leagueRewardRule = _SquadRuleCatalogLogic:ResolveLeagueRewardRule(active.squadId, rewardMode)
 		if leagueRewardRule ~= "" then session.run.leagueRewardRule = leagueRewardRule end
+		if active.squadId == _SquadRuleCatalogLogic:GetLeagueSquadId() then
+			-- League matches keep the bag rules from before node loot: no cap, drops, pickups or dungeon equipment.
+			session.run.nodeLootRuleVersion = nil
+			for _, party in pairs(session.run.parties or {}) do
+				if type(party) == "table" then party.memberEquipment = nil end
+			end
+		end
 		jsonSafeJob.liveAuto = true
 		jsonSafeJob.squadId = jsonSafeJob.snapshot ~= nil and jsonSafeJob.snapshot.squadId or ""
 		jsonSafeJob.state = "RUNNING"

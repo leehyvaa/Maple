@@ -861,6 +861,14 @@ script PlayerInventoryComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method string FindPendingEngravingTargetId()
+		-- The engraving target of the unresolved chaos choice, or "".
+		local data = self:GetData()
+		local pending = data ~= nil and data.pendingEngravingChoice or nil
+		return type(pending) == "table" and (pending.itemInstanceId or "") or ""
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ApplySoulStoneEquip(string characterId, string ownerCharacterId, string soulStoneId,
 			table targetCharacter, table ownerCharacter, integer expectedVersion, string clientActionId)
 		-- Persists a soul stone equip resolved by the application against the current owner.

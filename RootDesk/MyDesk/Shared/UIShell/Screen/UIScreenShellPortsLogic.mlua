@@ -234,9 +234,11 @@ script UIScreenShellPortsLogic extends Logic
 		_ManualExplorationBagUILogic:RegisterTacticalBagPort({
 			render = function() _TacticalBagUILogic:Render() end
 		})
-		-- A bag drag released over the dungeon equipment window equips that piece (2026-10-22).
+		-- A bag drag released over the dungeon equipment window equips that piece (2026-10-22); a bag selection
+		-- re-renders the open window, whose equip button follows the selected bag kind.
 		_ManualExplorationBagUILogic:RegisterBagDropPort({
-			drop = function(row, point) return _DungeonEquipmentUILogic:DropBagRow("default", row, point) end
+			drop = function(row, point) return _DungeonEquipmentUILogic:DropBagRow("default", row, point) end,
+			selected = function() _DungeonEquipmentUILogic:Refresh("default") end
 		})
 	end
 

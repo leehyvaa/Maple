@@ -417,6 +417,12 @@ class ManaSettlementPipelineRegression(unittest.TestCase):
                 assert(cargo.gold==0 and cargo.manaSettlement.totalMeso==0 and #cargo.manaSettlement.rows==0)
                 assert(cargo.mesoBonus.baseMeso==0 and cargo.mesoBonus.bonusMeso==0 and cargo.mesoBonus.totalMeso==0)
                 assert(cargo.items==nil and cargo.lostRows==nil)
+                -- 2026-10-23: without credited items the worn-equipment receipt would delete the owned piece
+                -- carried in the bag, so score-only cargo drops the receipt and leaves account equipment alone.
+                local probe={walletRewards={},dungeonEquipment={schemaVersion=1,members={},startItemIds={'own-1'}},
+                    items={{kind='EQUIPMENT',templateId='EQ',sourceItemId='own-1',quantity=1}}}
+                _SettlementLogic:ApplyLeagueScoreOnlyRule(probe)
+                assert(probe.items==nil and probe.dungeonEquipment==nil,'score-only cargo kept the equipment receipt')
                 for id,quantity in pairs(cargo.walletRewards) do
                     if id~='schemaVersion' then assert(quantity==0,id..' still credited') end
                 end

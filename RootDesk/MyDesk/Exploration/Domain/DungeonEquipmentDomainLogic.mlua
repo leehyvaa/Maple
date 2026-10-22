@@ -12,6 +12,11 @@ script DungeonEquipmentDomainLogic extends Logic
 		return { "WEAPON", "ARMOR", "ACCESSORY" }
 	end
 
+	method boolean IsSlot(string slot)
+		-- A worn table also holds schemaVersion, so slot names from requests are checked against the list.
+		return slot == "WEAPON" or slot == "ARMOR" or slot == "ACCESSORY"
+	end
+
 	@ExecSpace("ServerOnly")
 	method boolean IsEnabled(table manual, table party)
 		return _NodeLootDomainLogic:IsEnabled(manual) and party ~= nil and type(party.memberEquipment) == "table"
@@ -114,7 +119,8 @@ script DungeonEquipmentDomainLogic extends Logic
 		end
 		local request = _RequestPayloadCodecLogic:DecodeRequestJson(argument)
 		if type(request) ~= "table" or type(request.characterId) ~= "string" then return { ok = false, code = "EQUIP_REQUEST_INVALID" } end
-		local worn = party.memberEquipment.members[request.characterId]
+		-- An entry without readable worn pieces may be saved without its empty members table.
+		local worn = (party.memberEquipment.members or {})[request.characterId]
 		local snapshot = self:FindSnapshot(party, request.characterId)
 		if worn == nil or snapshot == nil then return { ok = false, code = "EQUIP_MEMBER_INVALID" } end
 		local normalized = _ManualProgressionCargoSupportLogic:EnsureRecoveredItems(party)
@@ -137,10 +143,20 @@ script DungeonEquipmentDomainLogic extends Logic
 				return { ok = false, code = "EQUIPMENT_OPTIMIZED_FOR_OTHER" }
 			end
 			slot = template.slot or ""
+			if not self:IsSlot(slot) then return { ok = false, code = "EQUIP_SLOT_INVALID" } end
+			local previous = worn[slot]
+			if previous ~= nil and (source.quantity or 1) > 1 then
+				-- A stacked kind stays in the bag, so the piece taken off needs a cell of its own.
+				local previousKey = "I:" .. _ManualProgressionCargoSupportLogic:BuildRecoveredItemKey(self:PieceToItem(previous))
+				local merges = false
+				for _, row in ipairs(bagRows) do if row.bagKey == previousKey then merges = true end end
+				if not merges and #bagRows >= _NodeLootDomainLogic:SlotLimit() then return { ok = false, code = "BAG_FULL" } end
+			end
 			pieces[slot] = { templateId = source.templateId, itemLevel = source.itemLevel or 1,
 				sourceItemId = source.sourceItemId or "", optimizedCharacterId = optimizedFor }
 		elseif command == "UNEQUIP_ITEM" then
-			slot = request.slot or ""
+			slot = type(request.slot) == "string" and request.slot or ""
+			if not self:IsSlot(slot) then return { ok = false, code = "EQUIP_SLOT_INVALID" } end
 			if worn[slot] == nil then return { ok = false, code = "EQUIP_SLOT_EMPTY" } end
 			local merges = false
 			local key = "I:" .. _ManualProgressionCargoSupportLogic:BuildRecoveredItemKey(self:PieceToItem(worn[slot]))
@@ -150,7 +166,6 @@ script DungeonEquipmentDomainLogic extends Logic
 		else
 			return { ok = false, code = "COMMAND_NOT_ALLOWED" }
 		end
-		if slot ~= "WEAPON" and slot ~= "ARMOR" and slot ~= "ACCESSORY" then return { ok = false, code = "EQUIP_SLOT_INVALID" } end
 		-- Rebuild before any mutation, so a failed rebuild leaves the bag and the worn pieces untouched.
 		local rebuilt = rebuildPort ~= nil and rebuildPort.rebuild(request.characterId, pieces) or nil
 		if rebuilt == nil then return { ok = false, code = "EQUIP_SNAPSHOT_FAILED" } end
@@ -210,7 +225,7 @@ script DungeonEquipmentDomainLogic extends Logic
 		local store = _NodeLootDomainLogic:GetStore(manual, nodeId, true)
 		if store == nil then return { ok = false, code = "LOOT_NODE_INVALID" } end
 		local dropped = 0
-		for characterId, worn in pairs(party.memberEquipment.members) do
+		for characterId, worn in pairs(party.memberEquipment.members or {}) do
 			for _, slot in ipairs(self:SlotList()) do
 				local piece = worn[slot]
 				if piece ~= nil then

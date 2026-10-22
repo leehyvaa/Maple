@@ -45,6 +45,19 @@ class LeagueRewardRulePinTests(unittest.TestCase):
         self.assertRegex(auto, r'ResolveLeagueRewardRule\(active\.squadId,\s*rewardMode\)')
         self.assertRegex(auto, r'session\.run\.leagueRewardRule\s*=\s*leagueRewardRule')
 
+    def test_league_runs_start_without_the_node_loot_rule(self):
+        # 2026-10-23 (plan Equipment_Drop_Soul_Stone §4): league matches keep the pre-node-loot bag, with no
+        # dungeon equipment record. The manual creator clears the rule before the entry record is written.
+        manual = body('Exploration/State/PlayerRunStateSupportLogic.mlua', 'SupportStartRun')
+        cleared = re.search(r'activeSquad\.squadId == _SquadRuleCatalogLogic:GetLeagueSquadId\(\) then\s*'
+                            r'(?:--[^\n]*\n\s*)?manualRun\.nodeLootRuleVersion = nil', manual)
+        self.assertIsNotNone(cleared)
+        self.assertLess(cleared.start(), manual.index('_DungeonEquipmentDomainLogic:InitPartyEquipment'))
+        auto = body('Exploration/State/PendingJobSupportLogic.mlua', 'SupportPersistAutoJob')
+        self.assertRegex(auto, r'active\.squadId == _SquadRuleCatalogLogic:GetLeagueSquadId\(\) then\s*'
+                               r'(?:--[^\n]*\n\s*)?session\.run\.nodeLootRuleVersion = nil')
+        self.assertRegex(auto, r'party\.memberEquipment = nil')
+
     def test_cargo_transform_requires_the_exact_pinned_rule(self):
         cargo = body('Settlement/SettlementLogic.mlua', 'BuildRewardCargo')
         # The pin is read from the same run object the rest of the cargo uses (manual or auto session run).

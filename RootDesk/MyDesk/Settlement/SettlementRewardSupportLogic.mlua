@@ -297,9 +297,15 @@ script SettlementRewardSupportLogic extends Logic
 		local plan = { ok = true, created = 0, lost = 0, lostIds = {}, receipt = cargo.dungeonEquipment, keptIds = {} }
 		local receipt = cargo.dungeonEquipment
 		if receipt == nil then return plan end
-		if type(receipt) ~= "table" or receipt.schemaVersion ~= 1 or type(receipt.members) ~= "table" then
+		-- JSON-safe copies drop empty tables, so a receipt without worn pieces or entry ids may lack them.
+		if type(receipt) ~= "table" or receipt.schemaVersion ~= 1
+			or (receipt.members ~= nil and type(receipt.members) ~= "table")
+			or (receipt.startItemIds ~= nil and type(receipt.startItemIds) ~= "table") then
 			return { ok = false, code = "DUNGEON_EQUIPMENT_RECEIPT_INVALID" }
 		end
+		-- A normalized view; the frozen cargo receipt itself stays as saved.
+		receipt = { schemaVersion = 1, members = receipt.members or {}, startItemIds = receipt.startItemIds or {} }
+		plan.receipt = receipt
 		local members = {}
 		for characterId, _ in pairs(receipt.members) do members[characterId] = true end
 		for _, reward in ipairs(cargo.items or {}) do

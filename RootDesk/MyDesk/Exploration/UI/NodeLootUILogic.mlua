@@ -197,7 +197,7 @@ script NodeLootUILogic extends Logic
 			local cell = self:EnsureCell(sessionKey, host, slot)
 			if isvalid(cell) then
 				_ManualExplorationInventoryPresentationLogic:ApplyInventoryCell(sessionKey, cell, row)
-				_ManualExplorationInventoryPresentationLogic:ApplyKeepSlotRing(cell, row ~= nil and row.bagKey == session.selectedKey)
+				_ManualExplorationInventoryPresentationLogic:ApplySelectionRing(cell, row ~= nil and row.bagKey == session.selectedKey)
 				if row ~= nil then self:WireCell(sessionKey, cell, row) end
 				if row ~= nil and row.bagKey == session.selectedKey then selected = row end
 			end
@@ -252,7 +252,12 @@ script NodeLootUILogic extends Logic
 		local session = self.Sessions[sessionKey]
 		local manual = c.GetManual()
 		local limit = manual ~= nil and (manual.bagSlotLimit or 0) or 0
-		if targetKey == "" and limit > 0 and #(c.GetInventoryRows() or {}) >= limit and not self:BagHasKind(c, sourceKey) then
+		-- The treasure key cell is never an exchange target (the server answers BAG_FULL), like no target at all.
+		local noExchange = targetKey == ""
+		for _, row in ipairs(c.GetInventoryRows() or {}) do
+			if row.bagKey == targetKey and row.resourceId == "treasure_key" then noExchange = true end
+		end
+		if noExchange and limit > 0 and #(c.GetInventoryRows() or {}) >= limit and not self:BagHasKind(c, sourceKey) then
 			c.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.loot.bag_full")
 			log("[VRF] DE-LOOT TAKE_BLOCKED reason=BAG_FULL key=" .. sourceKey)
 			return

@@ -65,6 +65,11 @@ script NodeLootDomainLogic extends Logic
 		local toItems = _ManualProgressionCargoSupportLogic:EnsureRecoveredItems(toHolder)
 		if not fromItems.ok then return fromItems end
 		if not toItems.ok then return toItems end
+		-- The holder's visible order before the move; the arriving kind goes after it, never into the top-left cell.
+		local targetOrder = {}
+		for _, existing in ipairs(_ManualProgressionCargoSupportLogic:BuildOrderedBagRows(toHolder)) do
+			table.insert(targetOrder, existing.bagKey)
+		end
 		if row.resourceId ~= nil then
 			local quantity = math.max(0, math.floor((fromHolder.recoveredResources or {})[row.resourceId] or 0))
 			if quantity < 1 then return { ok = false, code = "LOOT_ITEM_STALE" } end
@@ -92,7 +97,6 @@ script NodeLootDomainLogic extends Logic
 			if key ~= row.bagKey then table.insert(order, key) end
 		end
 		fromHolder.cargoOrder = #order > 0 and order or nil
-		local targetOrder = toHolder.cargoOrder or {}
 		local present = false
 		for _, key in ipairs(targetOrder) do if key == row.bagKey then present = true end end
 		if not present then table.insert(targetOrder, row.bagKey) end
@@ -123,7 +127,10 @@ script NodeLootDomainLogic extends Logic
 		end
 		local rows = _ManualProgressionCargoSupportLogic:BuildOrderedBagRows(party)
 		local limit = self:SlotLimit()
-		if #rows <= limit then return { ok = true, code = "OK", dropped = 0 } end
+		if #rows <= limit then
+			self:PinBagOrder(party)
+			return { ok = true, code = "OK", dropped = 0 }
+		end
 		local overflow, remaining = {}, #rows
 		for index = #rows, 1, -1 do
 			if remaining <= limit then break end
@@ -134,9 +141,21 @@ script NodeLootDomainLogic extends Logic
 		end
 		local dropped = self:DropRows(manual, party, party.nodeId or "", overflow, "BAG_FULL")
 		if not dropped.ok then return dropped end
+		self:PinBagOrder(party)
 		party.lastBagOverflow = { schemaVersion = 1, turn = manual.turn or 0, nodeId = party.nodeId or "",
 			kinds = #overflow }
 		return dropped
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PinBagOrder(table party)
+		-- Freezes the visible bag order at a cap boundary. Gains never write the order, so kinds gained before the
+		-- next boundary sort after every pinned kind: they are the newest and the first to overflow.
+		local order = {}
+		for _, row in ipairs(_ManualProgressionCargoSupportLogic:BuildOrderedBagRows(party)) do
+			table.insert(order, row.bagKey)
+		end
+		party.cargoOrder = #order > 0 and order or nil
 	end
 
 	@ExecSpace("ServerOnly")
@@ -158,9 +177,10 @@ script NodeLootDomainLogic extends Logic
 		-- A rout by monsters keeps only the top-left kind (the failed-exit take-home rule); the rest stays here.
 		if not self:IsEnabled(manual) or party == nil then return { ok = true, code = "OK", dropped = 0 } end
 		local rows = {}
-		for _, row in ipairs(_ManualProgressionCargoSupportLogic:BuildOrderedBagRows(party)) do
-			-- escapeRank 1 is the first kind that can leave the dungeon, the one the failed exit takes home.
-			if row.escapeRank ~= 1 and row.resourceId ~= "treasure_key" then table.insert(rows, row) end
+		for index, row in ipairs(_ManualProgressionCargoSupportLogic:BuildOrderedBagRows(party)) do
+			-- Same cell BuildFailureBagSelection takes home: the top-left one, and none when it is dungeon-only.
+			local takenHome = index == 1 and row.runScoped ~= true
+			if not takenHome and row.resourceId ~= "treasure_key" then table.insert(rows, row) end
 		end
 		return self:DropRows(manual, party, nodeId, rows, "ROUTED")
 	end

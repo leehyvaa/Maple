@@ -110,6 +110,40 @@ class NodeLootRegression(unittest.TestCase):
             assert(loot:EnforceBagCapacity(manual,player).dropped==0)
         ''')
 
+    def test_rout_with_a_dungeon_only_top_cell_keeps_nothing_like_the_failed_exit(self):
+        self.lua.execute('''
+            _InventoryOperationCatalogLogic.IsDungeonOnlyItem=function(_,id) return id=='M1' end
+            player.cargoOrder={'I:MATERIAL:M1','R:low_ore'}
+            local dropped=loot:DropRoutedBag(manual,player,'N1')
+            assert(dropped.ok and dropped.dropped==4, dropped.dropped)
+            assert(keys(player)=='', keys(player))
+        ''')
+
+    def test_taken_kind_goes_after_the_bag_never_into_the_top_cell(self):
+        self.lua.execute('''
+            player.recoveredResources.mid_mana_stone=0
+            local store=loot:GetStore(manual,'N1',true)
+            assert(bag:AddRecoveredItem(store,{kind='EQUIPMENT',templateId='EQ_RARE',quantity=1,itemLevel=9},'').ok)
+            local before=keys(player)
+            request={nodeId='N1',sourceKey='I:EQUIPMENT:EQ_RARE'}
+            assert(loot:ApplyLootCommand(manual,'LOOT_TAKE','x').ok)
+            assert(keys(player)==before..',I:EQUIPMENT:EQ_RARE', keys(player))
+        ''')
+
+    def test_newest_gain_overflows_after_the_order_is_pinned(self):
+        self.lua.execute('''
+            player.recoveredResources.mid_mana_stone=0
+            assert(loot:EnforceAllBags(manual).dropped==0)
+            assert(keys(player)=='R:low_ore,I:MATERIAL:M1,I:EQUIPMENT:EQ_COMMON', keys(player))
+            -- A resource gain would sort ahead of the items in an unpinned bag.
+            player.recoveredResources.high_ore=1
+            assert(bag:AddRecoveredItem(player,{kind='EQUIPMENT',templateId='EQ_RARE',quantity=1,itemLevel=9},'').ok)
+            local capped=loot:EnforceAllBags(manual)
+            assert(capped.ok and capped.dropped==1, capped.dropped)
+            assert(keys(player)=='R:low_ore,I:MATERIAL:M1,I:EQUIPMENT:EQ_COMMON,R:high_ore', keys(player))
+            assert(keys(manual.nodeLoot.N1)=='I:EQUIPMENT:EQ_RARE', keys(manual.nodeLoot.N1))
+        ''')
+
     def test_loot_take_merges_fills_and_exchanges(self):
         self.lua.execute('''
             local store=loot:GetStore(manual,'N1',true)
@@ -124,7 +158,8 @@ class NodeLootRegression(unittest.TestCase):
             assert(loot:ApplyLootCommand(manual,'LOOT_TAKE','x').code=='BAG_FULL')
             request={nodeId='N1',sourceKey='I:EQUIPMENT:EQ_RARE',targetKey='R:mid_mana_stone'}
             assert(loot:ApplyLootCommand(manual,'LOOT_TAKE','x').ok)
-            assert(keys(player)=='R:low_ore,I:EQUIPMENT:EQ_RARE,I:MATERIAL:M1,I:EQUIPMENT:EQ_COMMON', keys(player))
+            -- The merge kept the bag order (mid_mana_stone sorts first); the rare piece took the exchanged cell.
+            assert(keys(player)=='I:EQUIPMENT:EQ_RARE,R:low_ore,I:MATERIAL:M1,I:EQUIPMENT:EQ_COMMON', keys(player))
             assert(manual.nodeLoot.N1.recoveredResources.mid_mana_stone==2)
             request={nodeId='N1',sourceKey='I:EQUIPMENT:EQ_RARE'}
             assert(loot:ApplyLootCommand(manual,'LOOT_TAKE','x').code=='LOOT_ITEM_STALE')
@@ -180,11 +215,12 @@ class NodeLootRegression(unittest.TestCase):
             assert(bag:AddRecoveredItem(store,{kind='EQUIPMENT',templateId='EQ_RARE',quantity=1,itemLevel=9},'').ok)
             local collected=loot:AutoCollect(manual,rival)
             assert(collected.ok)
-            assert(rival.recoveredResources.low_ore==7, rival.recoveredResources.low_ore)
             local held={} for _,row in ipairs(bag:BuildOrderedBagRows(rival)) do held[row.bagKey]=true end
             assert(held['I:EQUIPMENT:EQ_RARE'] and #bag:BuildOrderedBagRows(rival)==4)
-            -- The lowest-value kind (a plain resource) was put down for the rare equipment.
-            assert(keys(manual.nodeLoot.N2)=='R:mid_mana_stone', keys(manual.nodeLoot.N2))
+            -- A lowest-value kind (a plain resource; the later cell on a tie) was put down for the rare
+            -- equipment, as the whole stack that merged the node's ore into the bag's ore.
+            assert(keys(manual.nodeLoot.N2)=='R:low_ore', keys(manual.nodeLoot.N2))
+            assert(manual.nodeLoot.N2.recoveredResources.low_ore==7 and (rival.recoveredResources.low_ore or 0)==0)
         ''')
 
 

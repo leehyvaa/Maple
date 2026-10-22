@@ -131,6 +131,11 @@ class DungeonEquipmentRegression(unittest.TestCase):
             assert(equip:ApplyCommand(manual,'EQUIP_ITEM','x',port).code=='EQUIPMENT_OPTIMIZED_FOR_OTHER')
             request={characterId='c2',slot='WEAPON'}
             assert(equip:ApplyCommand(manual,'UNEQUIP_ITEM','x',port).code=='EQUIP_SLOT_EMPTY')
+            -- The worn table's own schemaVersion field is not a slot.
+            request={characterId='c1',slot='schemaVersion'}
+            assert(equip:ApplyCommand(manual,'UNEQUIP_ITEM','x',port).code=='EQUIP_SLOT_INVALID')
+            request={characterId='c1',slot=7}
+            assert(equip:ApplyCommand(manual,'UNEQUIP_ITEM','x',port).code=='EQUIP_SLOT_INVALID')
             request={characterId='c1',sourceKey='I:EQUIPMENT:SWORD_HIGH'}
             party.pendingActivity={kind='MINING'}
             assert(equip:ApplyCommand(manual,'EQUIP_ITEM','x',port).code=='BAG_STATE_INVALID')
@@ -152,6 +157,36 @@ class DungeonEquipmentRegression(unittest.TestCase):
             party.recoveredItems.rows[12]=nil
             assert(equip:ApplyCommand(manual,'UNEQUIP_ITEM','x',port).ok)
             assert(party.memberEquipment.members.c1.ARMOR==nil)
+        ''')
+
+    def test_equipping_from_a_stack_needs_a_cell_for_the_piece_taken_off(self):
+        self.lua.execute('''
+            assert(bag:AddRecoveredItem(party,{kind='EQUIPMENT',templateId='SWORD_B',quantity=2},'d1').ok)
+            for index=1,11 do
+                assert(bag:AddRecoveredItem(party,{kind='MATERIAL',templateId='M'..index,quantity=1},'').ok)
+            end
+            request={characterId='c1',sourceKey='I:EQUIPMENT:SWORD_B'}
+            assert(equip:ApplyCommand(manual,'EQUIP_ITEM','x',port).code=='BAG_FULL')
+            assert(party.memberEquipment.members.c1.WEAPON.sourceItemId=='item-a')
+            -- A single piece leaves its cell to the piece taken off.
+            party.recoveredItems.rows[1].quantity=1
+            assert(equip:ApplyCommand(manual,'EQUIP_ITEM','x',port).ok)
+            assert(#bag:BuildOrderedBagRows(party)==12)
+        ''')
+
+    def test_entry_saved_without_its_empty_members_table_still_works(self):
+        self.inventory()
+        self.lua.execute('''
+            party.memberEquipment.members=nil
+            request={characterId='c1',slot='ARMOR'}
+            assert(equip:ApplyCommand(manual,'UNEQUIP_ITEM','x',port).code=='EQUIP_MEMBER_INVALID')
+            local dropped=equip:DropWorn(manual,party,'N1')
+            assert(dropped.ok and dropped.dropped==0)
+            local before=copy(inv.items)
+            local result=settle:SupportGrantInventoryData(inv,{dungeonEquipment={schemaVersion=1}},'s5:inventory')
+            assert(result.ok and result.wornLost==0 and result.wornCreated==0, result.code)
+            assert(inv.items['item-a']~=nil and inv.equippedByCharacter.c1.weapon=='item-a')
+            assert(not settle:SupportGrantInventoryData(inv,{dungeonEquipment={schemaVersion=1,members=3}},'s6:inventory').ok)
         ''')
 
     def test_rout_leaves_worn_pieces_on_the_node(self):

@@ -131,6 +131,12 @@ script PartyStatusHudUILogic extends Logic
 		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self:BuildPresentationContext())
 		_PartyStatusHudPresenterLogic:HideTooltip(self:BuildPresentationContext())
 		_BossStatusCardPresenterLogic:ReleaseBindings()
+		for index, connection in pairs(self.PortraitClickHandlers or {}) do
+			local card = isvalid(self.PlayerPartyRoot) and self.PlayerPartyRoot:GetChildByName("Member" .. tostring(index)) or nil
+			if isvalid(card) and connection ~= nil then card:DisconnectEvent(ButtonClickEvent, connection) end
+		end
+		self.PortraitClickHandlers = nil
+		self.PortraitClickPort = nil
 	end
 
 	@ExecSpace("ClientOnly")

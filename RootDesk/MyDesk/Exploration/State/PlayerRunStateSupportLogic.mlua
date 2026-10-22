@@ -657,6 +657,10 @@ script PlayerRunStateSupportLogic extends Logic
 		end
 		local manualRun = _ManualExplorationLogic:CreateRunWithRivals(
 			manualSeed, snapshots, matched.parties, rivalMatch.partyCount)
+		if matched.matchingRule == "LEAGUE_LOADOUT_V3" or activeSquad.squadId == _SquadRuleCatalogLogic:GetLeagueSquadId() then
+			-- League matches keep the bag rules from before node loot: no cap, drops, pickups or dungeon equipment.
+			manualRun.nodeLootRuleVersion = nil
+		end
 		-- Worn equipment at entry, so the dungeon can swap and drop it (node loot runs only).
 		---@type PlayerInventoryComponent
 		local entryInventory = inventory

@@ -104,11 +104,23 @@ script ManualExplorationInventoryPresentationLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyKeepSlotRing(Entity entity, boolean shown)
 		-- Gold border on the top-left bag cell: the only cell a failed exit (retire, exhaustion, closure) keeps.
+		self:ApplyGoldRing(entity, shown, shown)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplySelectionRing(Entity entity, boolean shown)
+		-- The same gold border as a plain selection mark (node loot, worn pieces): no keep-slot padlock or tip.
+		self:ApplyGoldRing(entity, shown, false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyGoldRing(Entity entity, boolean shown, boolean keepLock)
+		-- Shared gold border; keepLock adds the keep-slot padlock that explains the failed-exit rule.
 		if not isvalid(entity) then return end
 		local host = self:KeepRingHost(entity)
 		if not isvalid(host) then return end
 		local ring = host:GetChildByName("KeepRing", false)
-		self:ApplyKeepSlotLock(host, shown)
+		self:ApplyKeepSlotLock(host, keepLock)
 		if not shown then
 			if isvalid(ring) then ring.Enable = false end
 			return

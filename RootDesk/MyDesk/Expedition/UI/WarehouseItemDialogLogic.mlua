@@ -197,7 +197,17 @@ script WarehouseItemDialogLogic extends Logic
 		self:Control("Picker/Window/Confirm").TextGUIRendererComponent.Text = self.Mode == "USE" and self:Copy("confirm")
 			or (self.Mode == "SOUL" and _PresentationCopyCatalogLogic:Text("ui.soulstone.equip") or self:Copy("equip"))
 		self:Control("Picker/Window/Confirm").ButtonComponent.Enable = false
-		self:Control("Picker/Window/Unequip").Enable = self:IsItemMode()
+		local unequip = self:Control("Picker/Window/Unequip")
+		unequip.Enable = self:IsItemMode()
+		if unequip.TextGUIRendererComponent ~= nil then
+			unequip.TextGUIRendererComponent.Text = self.Mode == "SOUL"
+				and _PresentationCopyCatalogLogic:Text("ui.soulstone.unequip") or self:Copy("unequip")
+		end
+		if unequip.ButtonComponent ~= nil then
+			-- A soul stone can only be taken off a member who wears one in this color.
+			unequip.ButtonComponent.Enable = self.Mode ~= "SOUL" or _SoulStonePresentationLogic:EquippedId(
+				self:GetContext("default").GetSnapshot().inventory, self.TargetCharacterId, self.Category) ~= ""
+		end
 		self:Control("Picker/Window/Status").TextGUIRendererComponent.Text = #self.Rows == 0 and self:Copy("empty") or self:Copy("select")
 		self:ApplyEquipmentLayout()
 		log("DE-WAREHOUSE PICKER mode=" .. self.Mode .. " count=" .. tostring(#self.Rows))
@@ -272,7 +282,9 @@ script WarehouseItemDialogLogic extends Logic
 			self.PendingItemId = row.itemId
 			local stone = _SoulStonePresentationLogic:Find(context.GetSnapshot().inventory, row.itemId)
 			status = _SoulStonePresentationLogic:DisplayName(stone)
-			allowed = stone ~= nil and stone.locked ~= true
+			-- The stone this member already wears in the color needs no request.
+			allowed = stone ~= nil and stone.locked ~= true and row.itemId ~= _SoulStonePresentationLogic:EquippedId(
+				context.GetSnapshot().inventory, self.TargetCharacterId, self.Category)
 		else
 			self.PendingItemId = row.itemId
 			local item = context.GetSnapshot().inventory.items[row.itemId]

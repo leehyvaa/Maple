@@ -186,7 +186,22 @@ script SkillEquipmentApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsEngravingTargetInRun(Entity owner, string targetId)
+		-- A member in a run keeps the soul stones it entered with: a dungeon equipment swap rebuilds its snapshot
+		-- from the account, so engraving that member's stone would reach the running expedition.
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		if inventory == nil or characters == nil or targetId == "" then return false end
+		local ownerId = inventory:FindSoulStoneOwner(targetId)
+		local character = ownerId ~= "" and characters:FindCharacter(ownerId) or nil
+		return character ~= nil and (character.runLockId or "") ~= ""
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ApplyChaosEngraving(Entity owner, string itemInstanceId, integer socketIndex, integer expectedInventoryVersion, string clientActionId)
+		if self:IsEngravingTargetInRun(owner, itemInstanceId) then
+			return { ok = false, code = "CHARACTER_RUN_LOCKED", payloadJson = "", version = expectedInventoryVersion }
+		end
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local itemBefore = inventory:FindItem(itemInstanceId)
@@ -220,6 +235,9 @@ script SkillEquipmentApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ApplyTargetedEngraving(Entity owner, string itemInstanceId, integer socketIndex, string scrollItemId, integer expectedInventoryVersion, string clientActionId)
+		if self:IsEngravingTargetInRun(owner, itemInstanceId) then
+			return { ok = false, code = "CHARACTER_RUN_LOCKED", payloadJson = "", version = expectedInventoryVersion }
+		end
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local itemBefore = inventory:FindItem(itemInstanceId)
@@ -254,6 +272,9 @@ script SkillEquipmentApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ApplyEngravingRefine(Entity owner, string itemInstanceId, integer socketIndex, boolean protectDowngrade, integer expectedInventoryVersion, string clientActionId)
 		-- Commits refinement and its selected total price together; completed actions never spend again.
+		if self:IsEngravingTargetInRun(owner, itemInstanceId) then
+			return { ok = false, code = "CHARACTER_RUN_LOCKED", payloadJson = "", version = expectedInventoryVersion }
+		end
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
@@ -310,6 +331,9 @@ script SkillEquipmentApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table PrepareChaosEngraving(Entity owner, string itemInstanceId, integer socketIndex, integer expectedInventoryVersion, string clientActionId)
+		if self:IsEngravingTargetInRun(owner, itemInstanceId) then
+			return { ok = false, code = "CHARACTER_RUN_LOCKED", payloadJson = "", version = expectedInventoryVersion }
+		end
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }
@@ -342,6 +366,10 @@ script SkillEquipmentApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ResolveChaosEngraving(Entity owner, string token, string choice, integer expectedInventoryVersion, string clientActionId)
+		local pendingInventory = owner:GetComponent("script.PlayerInventoryComponent")
+		if pendingInventory ~= nil and self:IsEngravingTargetInRun(owner, pendingInventory:FindPendingEngravingTargetId()) then
+			return { ok = false, code = "CHARACTER_RUN_LOCKED", payloadJson = "", version = expectedInventoryVersion }
+		end
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
