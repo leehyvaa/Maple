@@ -215,6 +215,9 @@ script AutoExplorationEncounterLogic extends Logic
 				local battleSeed = run.seed
 					+ run.turn * _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_BATTLE_TURN_SEED_WEIGHT")
 					+ partyNumber * _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_BATTLE_PARTY_SEED_WEIGHT")
+				-- The player's carried potion follows the same automatic rule as monster fights. Smoke stays out:
+				-- a rival fight has no retreat outcome in the plunder settlement.
+				encounter.tacticalAutoRules = _TacticalGearAutoLogic:BuildCombatRules(run, replayParty, { encounterKind = "RIVAL" })
 				battle = _HeadlessCombatLogic:RunBattle(prepared.snapshots, encounter, battleSeed)
 				pendingBattle.resolution = { schemaVersion = 1,
 					battle = _AsyncSnapshotLogic:CopyValue(battle),
@@ -231,6 +234,7 @@ script AutoExplorationEncounterLogic extends Logic
 		if txParty == txRival or txParty.partyId == txRival.partyId then
 			return { ok = false, code = "RIVAL_PLUNDER_PARTY_INVALID" }
 		end
+		_TacticalGearAutoLogic:ApplyCombatUses(transaction, txParty, battle)
 		-- Plunder must see the real carried bag on both sides. This runs inside the replay transaction,
 		-- so a catalog/materialization/plunder/defeat failure publishes none of these mutations.
 		local partyCargo = _ManualProgressionCargoSupportLogic:MaterializeAutomaticRewards(transaction, txParty)

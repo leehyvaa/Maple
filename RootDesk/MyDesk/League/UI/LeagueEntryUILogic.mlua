@@ -704,7 +704,7 @@ script LeagueEntryUILogic extends Logic
 		self:InstallRecovery()
 		local intent = (self.League.diamondRosterRequired == true or self.League.diamondPublicationPending == true) and "REGISTER" or "MATCH"
 		-- The carried tactical gear rides in the roster; the server charges it when the league run starts.
-		local gear = intent == "MATCH" and _TacticalLoadoutUILogic:GetLoadoutCsv("LEAGUE") or ""
+		local gear = intent == "MATCH" and _TacticalLoadoutUILogic:ConsumeLoadoutCsv("LEAGUE") or ""
 		self._T.entryTacticalGear = gear
 		local request = {actionId="league-start-".._UtilLogic:NewGuid(),visit=self._T.entryVisit or 0,autoProgress=self.AutoProgress,
 			rosterJson=_HttpService:JSONEncode({memberIds=self.Selected,entryIntent=intent,expectedEntryVersion=self.League.entryVersion,

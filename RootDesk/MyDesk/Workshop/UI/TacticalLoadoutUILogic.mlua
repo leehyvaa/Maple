@@ -118,6 +118,12 @@ script TacticalLoadoutUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsCarriable(table gear)
+		-- Owned and still enabled: the server refuses disabled gear at run start even when it is owned.
+		return gear ~= nil and (gear.owned or 0) >= 1 and gear.craftable ~= false
+	end
+
+	@ExecSpace("ClientOnly")
 	method string KindInOtherSlot(string kind)
 		-- Reports whether another slot already carries this kind (one per kind).
 		for index, gearId in ipairs(self.Slots) do
@@ -156,7 +162,7 @@ script TacticalLoadoutUILogic extends Logic
 			return
 		end
 		local gear = self:FindGear(kind, tier)
-		if gear == nil or (gear.owned or 0) < 1 then return end
+		if not self:IsCarriable(gear) then return end
 		if self:KindInOtherSlot(kind) ~= "" then
 			self:SetText("TacticalPicker/Note", _PresentationCopyCatalogLogic:Text("ui.dispatch.tactical.same_kind"))
 			return
@@ -173,9 +179,26 @@ script TacticalLoadoutUILogic extends Logic
 		if host ~= self.Host then return "" end
 		local ids = {}
 		for _, gearId in ipairs(self.Slots or {}) do
-			if gearId ~= "" and self:FindById(gearId) ~= nil then table.insert(ids, gearId) end
+			if gearId ~= "" and self:IsCarriable(self:FindById(gearId)) then table.insert(ids, gearId) end
 		end
 		return table.concat(ids, ",")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ConsumeLoadoutCsv(string host)
+		-- Returns the start request's gear and assumes the start charges it: local owned counts drop and
+		-- emptied slots clear, so coming back before the next read never resends gear that is gone.
+		-- A start that fails is corrected by the next owned-gear read.
+		local csv = self:GetLoadoutCsv(host)
+		if csv == "" then return "" end
+		for index, gearId in ipairs(self.Slots) do
+			local gear = gearId ~= "" and self:FindById(gearId) or nil
+			if self:IsCarriable(gear) then
+				gear.owned = gear.owned - 1
+				if gear.owned < 1 then self.Slots[index] = "" end
+			end
+		end
+		return csv
 	end
 
 	@ExecSpace("ClientOnly")
@@ -221,7 +244,7 @@ script TacticalLoadoutUILogic extends Logic
 					if gear ~= nil then
 						local owned = gear.owned or 0
 						anyOwned = anyOwned or owned > 0
-						local usable = owned > 0 and not blocked
+						local usable = self:IsCarriable(gear) and not blocked
 						local icon = self:Control(path .. "/Icon")
 						icon.SpriteGUIRendererComponent.ImageRUID = gear.iconRuid
 						icon.SpriteGUIRendererComponent.Color = Color(1, 1, 1, usable and 1 or 0.35)
@@ -273,7 +296,7 @@ script TacticalLoadoutUILogic extends Logic
 		self.Dto = payload
 		for index = 1, 3 do
 			local gear = self:FindById(self.Slots[index] or "")
-			if gear == nil or (gear.owned or 0) < 1 or index > self:SlotCount() then self.Slots[index] = "" end
+			if not self:IsCarriable(gear) or index > self:SlotCount() then self.Slots[index] = "" end
 		end
 		self:Render()
 		log("[VRF] DE-TACTICAL LOADOUT_READY gear=" .. tostring(#payload.gear) .. " host=" .. self.Host .. " loadout=" .. self:GetLoadoutCsv(self.Host))

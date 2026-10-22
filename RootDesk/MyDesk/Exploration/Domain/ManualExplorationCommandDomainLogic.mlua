@@ -457,6 +457,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		-- Smoke retreat moves spend no gauge, so no dungeon time passes and other expeditions stay put.
 		local freeMove = command == "MOVE_PARTY" and ((party.freeMoveCredits or 0) > 0
 			or _TacticalGearCombatDomainLogic:IsRetreatMovePending(party))
+		local retreatMove = command == "MOVE_PARTY" and _TacticalGearCombatDomainLogic:IsRetreatMovePending(party)
 		if consumesTurn and not freeMove then
 			local prepared = _ManualExplorationRunDomainLogic:PrepareActionGauge(run, party)
 			if (prepared ~= nil and prepared.ok ~= true and run.state == "TIMEOUT") or run.state == "TIMEOUT" then
@@ -488,6 +489,13 @@ script ManualExplorationCommandDomainLogic extends Logic
 			return self:Failure(actionResult.code, run)
 		end
 		local stop = actionResult.stop
+		if retreatMove and stop == "NODE_CONGESTED" then
+			-- A full node refuses the smoke step without cost: no turn, theme supply or environment tick.
+			party.commandIndex -= 1
+			run.turn -= 1
+			run.stopReason = stop
+			return { ok = true, code = "OK", run = run, stopReason = stop }
+		end
 		if consumesTurn then
 			if command ~= "REST" and command ~= "FULL_REST" then
 				local themeResult = _ExplorationResourceDeltaDomainLogic:ApplyThemeActionResult(party, _DungeonExplorationRulesLogic:ApplyThemeAction(

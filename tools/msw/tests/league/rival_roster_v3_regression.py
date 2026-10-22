@@ -570,7 +570,7 @@ class LeagueRivalV3Tests(unittest.TestCase):
             -- The tactical loadout row is presentation only; registration hides it.
             fixtureTacticalRow=nil
             _TacticalLoadoutUILogic={SetRowVisible=function(_,host,visible) fixtureTacticalRow=visible end,
-                Refresh=function() end,ClosePicker=function() end,GetLoadoutCsv=function() return '' end}
+                Refresh=function() end,ClosePicker=function() end,GetLoadoutCsv=function() return '' end,ConsumeLoadoutCsv=function() return '' end}
         ''')
         view=self.h.lua.globals()._LeagueEntryUILogic
         self.h.call('HeadquartersLeaguePresenterLogic','ApplyExpeditionLevel',2)

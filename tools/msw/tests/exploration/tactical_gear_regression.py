@@ -201,9 +201,11 @@ class TacticalGearRegression(unittest.TestCase):
                 BuildSharedBossResourceBundle=function() return {resources={low_mana_stone=10, mid_mana_stone=4}} end}
             local c = _TacticalGearCombatDomainLogic
             local party = {partyId="P"}
-            local encounter = {bossKind="MAIN", maxHp=1000, contributionLedger={P={damage=250}}}
+            local encounter = {bossKind="MAIN", maxHp=1000, contributionLedger={P={damage=250, tanking=80, healing=12}}}
             local paid = c:PaySharedBossRetreatShare({environment={}}, party, encounter)
             assert(paid.ok and paid.shareBp == 2500)
+            -- The whole participation is settled: a later kill split counts only contribution earned afterwards.
+            assert(encounter.contributionLedger.P.paidTanking == 80 and encounter.contributionLedger.P.paidHealing == 12)
             assert(recovered.low_mana_stone == 2 and recovered.mid_mana_stone == 1)
             assert(encounter.contributionLedger.P.paidDamage == 250 and encounter.retreatPaidUnits.low_mana_stone == 2)
             local again = c:PaySharedBossRetreatShare({environment={}}, party, encounter)
@@ -264,6 +266,31 @@ class TacticalGearRegression(unittest.TestCase):
         ''')
 
 
+    def test_craft_refuses_an_action_id_that_already_paid_for_another_recipe(self):
+        # Cost receipts are per action: a reused id would skip the charge yet pass a new per-gear grant receipt.
+        self.h.load_class('WorkshopApplicationLogic')
+        self.run_lua('''
+            local log = {}
+            local inventoryData = {appliedOps={}, stackables={}}
+            local inventory = {GetData=function() return inventoryData end, GetStackableAmount=function() return 0 end}
+            local resources = {GetData=function() return {gold=999999, wallet={}} end}
+            local owner = {GetComponent=function(_, name)
+                return name == "script.PlayerInventoryComponent" and inventory or resources end}
+            _TacticalGearCatalogLogic.BuildCraftCost = function() return {gold=2000, low_ore=20} end
+            _ResourceLedgerSupportLogic = {
+                BuildOperationId=function(_, op, part) return op .. ":" .. part end,
+                Spend=function() return {ok=true, code="OK", mutated=false} end,
+                Grant=function() table.insert(log, "grant") return {ok=true, code="OK", mutated=true} end}
+            _PersistenceDomainRegistryLogic = {ResourcesKey="Resources", InventoryKey="Inventory"}
+            _PersistenceUnitOfWorkLogic = {
+                Begin=function() return {ok=true} end,
+                Rollback=function() table.insert(log, "rollback") end,
+                Commit=function() table.insert(log, "commit") return {ok=true} end}
+            local result = _WorkshopApplicationLogic:CraftTacticalGear(owner, "tg_scout_circle_1", 1, "X")
+            assert(result.ok == false and result.code == "ACTION_ID_REUSED", tostring(result.code))
+            assert(#log == 1 and log[1] == "rollback", table.concat(log, ","))
+        ''')
+
     def test_loadout_picks_stay_with_their_member_step_host(self):
         # Dispatch and league entry share one loadout logic; picks never leak into the other start request.
         self.lua.execute('_TacticalLoadoutUILogic = nil')
@@ -289,6 +316,33 @@ class TacticalGearRegression(unittest.TestCase):
             l:OpenPicker(1) l:Choose("SMOKE_BOMB", 2)
             l:Refresh("LEAGUE")
             assert(l:GetLoadoutCsv("LEAGUE") == "tg_smoke_bomb_2")
+        ''')
+
+    def test_loadout_skips_disabled_gear_and_spends_carried_stock(self):
+        # Disabled gear stays owned but the server refuses it at start; a sent loadout drops local stock.
+        self.lua.execute('_TacticalLoadoutUILogic = nil')
+        self.h.load_class('TacticalLoadoutUILogic')
+        self.run_lua('''
+            _EntityService = {GetEntityByPath=function() return nil end}
+            _UserService = {LocalPlayer=nil}
+            _PresentationCopyCatalogLogic = {Text=function(_, key) return key end, Format=function(_, key) return key end}
+            local l = _TacticalLoadoutUILogic
+            l.Dto = {slotCount=3, gear={
+                {gearId="tg_heal_potion_1", kind="HEAL_POTION", tier=1, owned=2, craftable=true},
+                {gearId="tg_smoke_bomb_1", kind="SMOKE_BOMB", tier=1, owned=1, craftable=true},
+                {gearId="tg_trap_kit_1", kind="TRAP_KIT", tier=1, owned=3, craftable=false}}}
+            l.Slots = {"", "", ""}
+            l:Refresh("DISPATCH")
+            l:OpenPicker(1) l:Choose("HEAL_POTION", 1)
+            l:OpenPicker(2) l:Choose("SMOKE_BOMB", 1)
+            l:OpenPicker(3) l:Choose("TRAP_KIT", 1)
+            assert(l.Slots[3] == "", "disabled gear must not be picked")
+            l.Slots[3] = "tg_trap_kit_1"
+            assert(l:GetLoadoutCsv("DISPATCH") == "tg_heal_potion_1,tg_smoke_bomb_1", l:GetLoadoutCsv("DISPATCH"))
+            assert(l:ConsumeLoadoutCsv("DISPATCH") == "tg_heal_potion_1,tg_smoke_bomb_1")
+            -- The last smoke bomb left with the run; the potion still has one in stock.
+            assert(l:GetLoadoutCsv("DISPATCH") == "tg_heal_potion_1", l:GetLoadoutCsv("DISPATCH"))
+            assert(l:FindById("tg_trap_kit_1").owned == 3)
         ''')
 
 if __name__ == '__main__':

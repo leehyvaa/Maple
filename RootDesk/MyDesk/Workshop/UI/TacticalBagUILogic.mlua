@@ -101,12 +101,15 @@ script TacticalBagUILogic extends Logic
 			self:Control(path .. "/Used").Enable = slot ~= nil and slot.state == "USED"
 			self:SetText(path .. "/Tier", slot ~= nil and _PresentationCopyCatalogLogic:Text("ui.facility.workshop.tier." .. tostring(slot.tier)) or "")
 		end
-		if self.DetailSlot > 0 then self:RenderDetail() end
 		local runId = run ~= nil and tostring(run.runId or "") or ""
+		-- A detail panel left open belongs to the previous run's slot of the same number.
+		if runId ~= self.SeenRunId and self.DetailSlot > 0 then self:CloseDetail() end
+		if self.DetailSlot > 0 then self:RenderDetail() end
 		local sequence = party ~= nil and (party.tacticalTrapNoticeSequence or 0) or 0
-		-- A smoke retreat hands out free moves that must be spent at once; say so the moment they appear.
+		-- A smoke retreat hands out free moves that must be spent at once; say so the moment they appear
+		-- (also on the first paint after a reconnect, when the moves are already waiting).
 		local moves = party ~= nil and (party.tacticalRetreatMoves or 0) or 0
-		if moves > 0 and self.SeenRetreatMoves == 0 and runId == self.SeenRunId then
+		if moves > 0 and self.SeenRetreatMoves == 0 then
 			_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Format("ui.manual.tactical_gear.retreat_moves", { moves }),
 				"TACTICAL_RETREAT_MOVES")
 		end

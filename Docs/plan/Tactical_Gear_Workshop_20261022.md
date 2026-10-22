@@ -319,7 +319,7 @@ run.rules.manualCombatPacing = "LIVE_V1"   -- 런 시작 시에만 기록. 없�
 >   설계안의 `HeadlessCombatCommandLogic`·`TacticalGearPolicyLogic`·`TacticalHandPresenterLogic`은 만들지 않았다(명령 적용은 `ApplyToRuntime`, 손패는 `TacticalHandUILogic`).
 > - 출발 차감: 수동은 `ManualExplorationApplicationLogic.StartRun`, 자동은 계획 JSON의 `tacticalGearIds` → `PendingJobSupportLogic`에서 원장 `Spend`(영수증
 >   `tactical-loadout:<clientActionId>`). Inventory는 장비를 들고 갈 때만 UoW 참가자로 추가된다(빈 로드아웃은 이전과 같은 저장 범위).
-> - 공유 보스 연막 정산: 원장 행에 `paidDamage`·`paidShareBp`를 기록하고 `ScoreLedger`는 `damage − paidDamage`로 분배한다. 지급분은 `encounter.retreatPaidUnits`로
+> - 공유 보스 연막 정산: 원장 행에 `paidDamage`·`paidShareBp`·`paidTanking`·`paidHealing`을 기록하고 `ScoreLedger`는 `damage − paidDamage`·`tanking − paidTanking`·`healing − paidHealing`으로 분배한다. 지급분은 `encounter.retreatPaidUnits`로
 >   남겨 처치 분배 풀에서 뺀다(합계 ≤ 100%). **단순화**: 후퇴 시 지급은 자원(마석·희귀 자원·차원 결정)만이며 드롭 아이템 굴림은 하지 않는다.
 > - 자동 연막 후퇴는 이동권을 즉시 전부 쓰며(점유 없음 → 항구 거리 → 직전 노드), 마지막 도착 노드의 기능도 발동하지 않는다(수동과 다른 단순화).
 >   자동 후퇴 전투는 처치 보상·드롭 기록·노드 쿨타임 없이 노드 점유만 푼다(`TACTICAL_RETREAT`).

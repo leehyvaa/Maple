@@ -1721,9 +1721,11 @@ script SharedBossEncounterDomainLogic extends Logic
 				row.partyId = partyId
 				-- Damage already paid out by a tactical smoke retreat is not split again (no paidDamage = unchanged).
 				row.splitDamage = math.max(0, (row.damage or 0) - (row.paidDamage or 0))
+				row.splitTanking = math.max(0, (row.tanking or 0) - (row.paidTanking or 0))
+				row.splitHealing = math.max(0, (row.healing or 0) - (row.paidHealing or 0))
 				sumD += row.splitDamage
-				sumT += row.tanking or 0
-				sumH += row.healing or 0
+				sumT += row.splitTanking
+				sumH += row.splitHealing
 				table.insert(rows, row)
 			end
 		end
@@ -1740,8 +1742,8 @@ script SharedBossEncounterDomainLogic extends Logic
 		for _, row in ipairs(rows) do
 			local score = 0
 			if weightSum > 0 and sumD > 0 then score += (weightD / weightSum) * ((row.splitDamage or 0) / sumD) end
-			if weightSum > 0 and sumT > 0 then score += (weightT / weightSum) * ((row.tanking or 0) / sumT) end
-			if weightSum > 0 and sumH > 0 then score += (weightH / weightSum) * ((row.healing or 0) / sumH) end
+			if weightSum > 0 and sumT > 0 then score += (weightT / weightSum) * ((row.splitTanking or 0) / sumT) end
+			if weightSum > 0 and sumH > 0 then score += (weightH / weightSum) * ((row.splitHealing or 0) / sumH) end
 			row.score = score
 			row.eligible = weightSum > 0 and score + 1e-9 >= self:GetTuning().minimumShare
 		end

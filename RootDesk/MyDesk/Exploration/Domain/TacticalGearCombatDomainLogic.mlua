@@ -203,6 +203,9 @@ script TacticalGearCombatDomainLogic extends Logic
 		local shareBp = math.min(bpFull, math.floor(unpaid * bpFull / maxHp))
 		row.paidDamage = (row.paidDamage or 0) + unpaid
 		row.paidShareBp = math.min(bpFull, (row.paidShareBp or 0) + shareBp)
+		-- The retreat settles this participation as a whole; a later kill split counts only what is earned after it.
+		row.paidTanking = row.tanking or 0
+		row.paidHealing = row.healing or 0
 		if shareBp <= 0 then return { ok = true, code = "OK", shareBp = 0 } end
 		local rewards = self:BuildSoloBossReward(manual, encounter)
 		local scaled = {}

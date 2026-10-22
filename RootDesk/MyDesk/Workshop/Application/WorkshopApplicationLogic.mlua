@@ -85,6 +85,12 @@ script WorkshopApplicationLogic extends Logic
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 			return self:Result({ ok = false, code = spent.code }, "")
 		end
+		-- The cost receipts are per action, not per gear: an action id that already paid for another recipe
+		-- would otherwise skip the charge here and still pass the grant below.
+		if spent.mutated ~= true then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result({ ok = false, code = "ACTION_ID_REUSED" }, "")
+		end
 		local granted = _ResourceLedgerSupportLogic:Grant(resources, inventory, operationId, { [gearId] = quantity })
 		if not granted.ok then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)

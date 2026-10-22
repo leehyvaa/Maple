@@ -93,8 +93,16 @@ script PlayerRunStateSupportLogic extends Logic
 			return self:SupportBuildManualCommandResult(data, runStateHandle, bagResult, nil, command, clientActionId)
 		end
 		-- Smoke retreat moves must be spent at once: only a move, the bag or giving up the run is accepted meanwhile.
+		local retreatParty = data.run.manual.parties[data.run.manual.playerPartyId]
+		if _TacticalGearCombatDomainLogic:IsRetreatMovePending(retreatParty)
+			and retreatParty.pendingEncounter ~= nil and retreatParty.pendingEncounter.kind == "SQUAD" then
+			-- A squad that reached us first owns the next choice; the unspent moves are lost instead of locking
+			-- the run between "encounter choice required" and "retreat pending".
+			log("[VRF] DE-TACTICAL RETREAT_MOVES_LOST node=" .. tostring(retreatParty.nodeId) .. " reason=SQUAD_ENCOUNTER")
+			retreatParty.tacticalRetreat = nil
+		end
 		if command ~= "MOVE_PARTY" and command ~= "ABANDON_RUN"
-			and _TacticalGearCombatDomainLogic:IsRetreatMovePending(data.run.manual.parties[data.run.manual.playerPartyId]) then
+			and _TacticalGearCombatDomainLogic:IsRetreatMovePending(retreatParty) then
 			return runStateHandle:Failure("TACTICAL_RETREAT_PENDING", data.version)
 		end
 		if command == "ENCOUNTER_CHOICE" and argument == "COOPERATE" then
@@ -144,7 +152,10 @@ script PlayerRunStateSupportLogic extends Logic
 		local preservedRewardSummaryCandidate = applied.rewardSummaryCandidate
 		local playerPartyBeforeAdvance = data.run.manual.parties[data.run.manual.playerPartyId]
 		local rewardBeforeAdvance = playerPartyBeforeAdvance ~= nil and _ManualRewardSummaryDomainLogic:CaptureParty(playerPartyBeforeAdvance) or nil
-		if applied.stopReason == "NONE" or applied.stopReason == "BOSS_SESSION_WAITING" then
+		-- A smoke retreat waypoint spends no gauge, so other expeditions must not act before the next free move.
+		local retreatWaypoint = command == "MOVE_PARTY"
+			and _TacticalGearCombatDomainLogic:IsRetreatMovePending(data.run.manual.parties[data.run.manual.playerPartyId])
+		if (applied.stopReason == "NONE" or applied.stopReason == "BOSS_SESSION_WAITING") and not retreatWaypoint then
 			applied = _ManualExplorationLogic:AdvanceUntilStop(data.run.manual, data.run.manual.playerPartyId,
 				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_ADVANCE_MAX_STEPS"))
 			if not applied.ok then

@@ -21,6 +21,8 @@ script TacticalHandUILogic extends Logic
 
 	property string PendingActionId = ""
 
+	property number PendingSince = 0
+
 	@ExecSpace("ClientOnly")
 	method Entity Control(string path)
 		-- Resolves one control below the hand root by its authored path.
@@ -168,11 +170,16 @@ script TacticalHandUILogic extends Logic
 		-- Sends the intent for one ready card; the reply (or the next projection) settles its state.
 		local row = self.Cards[index]
 		local replay = self:GetLiveReplay()
-		if row == nil or row.spent or replay == nil or replay.terminal == true or self.PendingActionId ~= "" then return end
+		if row == nil or row.spent or replay == nil or replay.terminal == true then return end
+		-- An unanswered use (rate limit, busy queue) stops blocking both cards after the request wait limit;
+		-- the server refuses a slot that the first request did spend.
+		if self.PendingActionId ~= "" and _UtilLogic.ElapsedSeconds - self.PendingSince
+			< _UIPresentationRuleCatalogLogic:GetNumber("WORKSHOP_REQUEST_TIMEOUT_SECONDS") then return end
 		local player = _UserService.LocalPlayer
 		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
 		if bridge == nil then return end
 		self.PendingActionId = "tactical-use-" .. _UtilLogic:NewGuid()
+		self.PendingSince = _UtilLogic.ElapsedSeconds
 		log("[VRF] DE-TACTICAL CARD_USE slot=" .. tostring(row.slot.slotIndex) .. " gear=" .. tostring(row.slot.gearId)
 			.. " stream=" .. tostring(replay.bossInstanceId))
 		_GameRequestBridgeExplorationLogic:RequestUseTacticalGear(bridge, tostring(replay.runId or ""),

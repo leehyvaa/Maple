@@ -89,10 +89,7 @@ script WorkshopUILogic extends Logic
 		self.ScreenRoot.Enable = true
 		self.Quantity = 1
 		self:ResetSession()
-		self:SetText("Title", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.title"))
-		self:SetText("Hint", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.hint"))
-		self:SetText("Detail/MaterialsLabel", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.materials"))
-		self:SetText("Detail/QuantityLabel", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.quantity"))
+		self:RenderLabels()
 		self:SetText("Status", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.loading"))
 		self:Render()
 		local bridge = self:GetBridge()
@@ -100,6 +97,15 @@ script WorkshopUILogic extends Logic
 		local requestId = "workshop-get-" .. _UtilLogic:NewGuid()
 		self.PendingId, self.PendingOperation, self.PendingSince = requestId, "GetWorkshop", _UtilLogic.ElapsedSeconds
 		_GameRequestBridgeWorkshopLogic:RequestGetWorkshop(bridge, requestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderLabels()
+		-- Fixed captions; written at runtime, so a language change must write them again.
+		self:SetText("Title", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.title"))
+		self:SetText("Hint", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.hint"))
+		self:SetText("Detail/MaterialsLabel", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.materials"))
+		self:SetText("Detail/QuantityLabel", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.quantity"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -180,7 +186,14 @@ script WorkshopUILogic extends Logic
 		end
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
+		-- A re-press of the same recipe after an unanswered craft reuses its action id, so the server
+		-- replays the first craft instead of charging a second one.
+		local unconfirmed = self._T.unconfirmedCraft
 		local actionId = "workshop-craft-" .. _UtilLogic:NewGuid()
+		if unconfirmed ~= nil and unconfirmed.gearId == gear.gearId and unconfirmed.quantity == self.Quantity then
+			actionId = unconfirmed.actionId
+		end
+		self._T.unconfirmedCraft = { actionId = actionId, gearId = gear.gearId, quantity = self.Quantity }
 		self.PendingId, self.PendingOperation, self.PendingSince = actionId, "CraftTacticalGear", _UtilLogic.ElapsedSeconds
 		self._T.craftRequest = { gearId = gear.gearId, quantity = self.Quantity }
 		self:SetText("Status", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.crafting"))
@@ -297,7 +310,10 @@ script WorkshopUILogic extends Logic
 	handler OnLocalizationChanged(UIPresentationEvent event)
 		-- Repaints the open workshop's recipe names, costs and effects after a runtime language change.
 		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED" then return end
-		if isvalid(self.ScreenRoot) and self.ScreenRoot.Enable then self:Render() end
+		if isvalid(self.ScreenRoot) and self.ScreenRoot.Enable then
+			self:RenderLabels()
+			self:Render()
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -306,6 +322,10 @@ script WorkshopUILogic extends Logic
 		-- Accepts only the workshop request this screen still owns, then renders the returned projection.
 		if event.Action ~= "GetWorkshop" and event.Action ~= "CraftTacticalGear" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		local unconfirmed = self._T.unconfirmedCraft
+		if envelope ~= nil and unconfirmed ~= nil and tostring(envelope.clientActionId or "") == unconfirmed.actionId then
+			self._T.unconfirmedCraft = nil
+		end
 		if envelope == nil or self.PendingId == "" or tostring(envelope.clientActionId or "") ~= self.PendingId then return end
 		local operation = self.PendingOperation
 		self:ResetSession()
