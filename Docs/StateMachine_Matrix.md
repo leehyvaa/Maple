@@ -71,6 +71,8 @@
 
 The three characters created by account bootstrap remain intact. Since 2026-10-10 the tutorial ends by having the player send one scout from slot 1 and instant-complete it, using tickets the player already holds (the first-expedition achievement now includes one `promotion_speed_ticket_free`); it still pays no starter items/tickets, and each scout step is skipped when its button is disabled. The account reset TUTORIAL scope resets tutorialState/seenCards and increments grantGeneration without deleting characters or other progression; the first-expedition achievement reopens only when PROGRESS, CURRENCY and INVENTORY are reset in the same operation. TARGET_CLICK completion consumes one current flow/step/grantGeneration record; replacement clicks, Advance, Skip, reset and End/Begin invalidate the previous reservation through ClearAdvance. Reservation0 completes through the same path. Developer command `leagueticket` (aliases: `leagueticketrecharge`, `ticketrecharge`, `league.ticket`) grants 10 passes by default for QA testing without deducting dimension crystals.
 
+수동 탐험 상태 거절 복구(2026-10-21): `COMMAND:*` → 상태/포트 거절 → `LOADING:STATE_RECOVERY`(상세 조회 1회). 미니게임 완료·전투 재생 확인·보스 준비 거절은 각 전용 복구 상태가 먼저 받는다. 성공하면 권위에 따라 `IDLE`·대기 전투/활동·기존 정산·본부로 분기한다. 실패/손상 응답/조회 시간 초과는 `RECOVERY_REQUIRED` → 확인(상세 재조회) 또는 취소(본부, 서버 기록 보존)다. 기존 `Load → DETAIL:* → 시간 초과 → Load` 반복은 종료하며, 늦은 응답은 요청 ID가 일치하지 않아 무시한다. 소대의 확정 종료와 상위 ACTIVE_WAITING_INPUT이 어긋난 서버 상태는 다음 정상 소유 요청에서 기존 종료 결과를 한 번 `FINISHED_UNCLAIMED`로 전환한다.
+
 ## 탐험 발자국 관측·표시
 
 | 현재 상태 | 사건 | 처리 | 결과 |

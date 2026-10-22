@@ -104,9 +104,6 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		if operation == "Load" or operation == "ManualRunDetail" then
 			return self:PauseStateRecovery(state, plan, resultCode)
 		end
-		if (operation == "ManualCommand" or operation == "StartRun") and self:RequiresStateRecovery(resultCode) then
-			return self:BeginStateRecovery(state, plan, resultCode)
-		end
 		if operation == "ManualCommand" and self:GetPendingCommand(state.requestPhase) == "START_COMBAT"
 			and (resultCode == "BOSS_REMOVED_BY_INVASION" or resultCode == "COMBAT_NOT_PREPARED"
 				or resultCode == "BOSS_NOT_JOINABLE") then
@@ -133,8 +130,9 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			plan.request = { kind = "DETAIL", prefix = "manual-battle-recovery-" }
 			return plan
 		end
-		if operation == "Load" or operation == "ManualRunDetail" then
-			state.requestPhase = "IDLE"
+		-- After the command-specific recoveries above: a minigame completion keeps its own run-id check.
+		if (operation == "ManualCommand" or operation == "StartRun") and self:RequiresStateRecovery(resultCode) then
+			return self:BeginStateRecovery(state, plan, resultCode)
 		end
 		if operation == "StartRun" then
 			state.requestPhase = "IDLE"

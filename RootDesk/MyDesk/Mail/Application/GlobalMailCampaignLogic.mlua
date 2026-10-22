@@ -342,7 +342,7 @@ script GlobalMailCampaignLogic extends Logic
 				if Environment:IsPublishedPlay() then _LiveOpsOverrideSupportLogic:NotifyRevision("GLOBAL_MAIL_CAMPAIGNS", data.revision) end
 				return { ok = true, code = "OK", revision = data.revision }
 			end
-			if committed.retryable == false then return { ok = false, code = committed.code,
+			if committed.retryable == false or committed.code == "PAYLOAD_TOO_LARGE" then return { ok = false, code = committed.code,
 				nativeCode = committed.nativeCode, resourceExhausted = committed.resourceExhausted, retryable = false } end
 			if attempt < 3 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
 		end
