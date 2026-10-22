@@ -314,7 +314,7 @@ run.rules.manualCombatPacing = "LIVE_V1"   -- 런 시작 시에만 기록. 없�
 > - 런 상태: `party.tacticalGear = {schemaVersion=1, slots[{gearId,kind,tier,useContext,state=READY|USED,usedTurn,usedCommandIndex,usedBattleId}], loadoutOperationId}`.
 >   장비를 안 들고 간 런과 배포 전 런에는 필드가 없다(투영 `tacticalGear=nil`). 정찰은 `party.tacticalScoutReveal`, 함정은 `manual.tacticalTraps[nodeId]`,
 >   후퇴 이동권은 `party.tacticalRetreat`, 공유 보스 후퇴 알림은 `party.sharedBossRetreatNotice`.
-> - 도메인: `TacticalGearRunDomainLogic`(로드아웃·정찰·함정·투영), `TacticalGearCombatDomainLogic`(라이브·공유 보스 사용, 후퇴 이동권, 기여도 정산),
+> - 도메인: `TacticalGearRunDomainLogic`(로드아웃 검증·정찰·함정·투영; 인벤토리 차감·환불은 SUPPORT `TacticalGearLedgerSupportLogic`), `TacticalGearCombatDomainLogic`(라이브·공유 보스 사용, 후퇴 이동권, 기여도 정산),
 >   `TacticalGearAutoLogic`(자동 규칙), 엔진 쪽 `Combat/Domain/CombatTacticalAutoRuleLogic`(`encounter.tacticalAutoRules`; 규칙이 없으면 이 클래스를 거치지 않아 기존 결과 불변).
 >   설계안의 `HeadlessCombatCommandLogic`·`TacticalGearPolicyLogic`·`TacticalHandPresenterLogic`은 만들지 않았다(명령 적용은 `ApplyToRuntime`, 손패는 `TacticalHandUILogic`).
 > - 출발 차감: 수동은 `ManualExplorationApplicationLogic.StartRun`, 자동은 계획 JSON의 `tacticalGearIds` → `PendingJobSupportLogic`에서 원장 `Spend`(영수증

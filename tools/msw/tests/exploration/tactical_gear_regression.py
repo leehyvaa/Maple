@@ -58,7 +58,7 @@ class TacticalGearRegression(unittest.TestCase):
                 table.insert(relocations, from .. ">" .. to); party.lastNodeId = from; party.nodeId = to end}
         ''')
         for name in ('TacticalGearRunDomainLogic', 'TacticalGearCombatDomainLogic', 'CombatTacticalAutoRuleLogic',
-                     'TacticalGearAutoLogic'):
+                     'TacticalGearAutoLogic', 'TacticalGearLedgerSupportLogic'):
             self.h.load_class(name)
 
     def run_lua(self, body):
@@ -84,7 +84,7 @@ class TacticalGearRegression(unittest.TestCase):
             assert(r:ProjectClientGear(party) == nil)
             assert(r:FindReadySlot(party, 1, "COMBAT") == nil)
             assert(r:GetActiveScout(party) == nil)
-            local refund = r:RefundLoadout(party, nil, nil, "run")
+            local refund = _TacticalGearLedgerSupportLogic:RefundLoadout(party, nil, nil, "run")
             assert(refund.ok and refund.mutated == false)
             assert(r:ProjectClientOwnTraps({parties={}}, party) == nil)
         ''')

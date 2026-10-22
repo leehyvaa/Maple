@@ -653,7 +653,7 @@ script PlayerRunStateSupportLogic extends Logic
 		local gearResources = resourcesHandle
 		---@type PlayerInventoryComponent
 		local gearInventory = inventory
-		local gearCharge = _TacticalGearRunDomainLogic:ChargeLoadout(loadout, gearResources, gearInventory, clientActionId)
+		local gearCharge = _TacticalGearLedgerSupportLogic:ChargeLoadout(loadout, gearResources, gearInventory, clientActionId)
 		if not gearCharge.ok then return runStateHandle:Failure(gearCharge.code, data.version) end
 		local partyGear = _TacticalGearRunDomainLogic:BuildPartyGear(loadout, gearCharge.operationId)
 		if partyGear ~= nil then manualRun.parties[manualRun.playerPartyId].tacticalGear = partyGear end
@@ -816,7 +816,7 @@ script PlayerRunStateSupportLogic extends Logic
 			local owner = gearResources ~= nil and gearResources.Entity or nil
 			---@type PlayerInventoryComponent
 			local gearInventory = owner ~= nil and owner:GetComponent("script.PlayerInventoryComponent") or nil
-			local gearRefund = _TacticalGearRunDomainLogic:RefundLoadout(party, gearResources, gearInventory, data.run.runId)
+			local gearRefund = _TacticalGearLedgerSupportLogic:RefundLoadout(party, gearResources, gearInventory, data.run.runId)
 			if not gearRefund.ok then return runStateHandle:Failure(gearRefund.code, data.version) end
 			refundMutated = refundMutated or gearRefund.mutated == true
 		end

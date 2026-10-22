@@ -302,8 +302,8 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		if replay == nil or replay.streamMode ~= "LIVE" or replay.runId ~= envelope.runId then return end
 		local chunk = _UIPresentationEventBusLogic:DecodeObject(envelope.replayJson, "SHARED_BOSS_REPLAY")
 		if chunk ~= nil and type(chunk.tacticalGearResult) == "table" and chunk.bossInstanceId == replay.bossInstanceId then
-			-- A tactical card reply shares the live transport but is not a cue chunk.
-			_TacticalHandUILogic:OnUseResult(chunk.tacticalGearResult)
+			-- A tactical card reply shares the live transport but is not a cue chunk; the hand listens on its topic.
+			_UIPresentationEventBusLogic:Publish("TACTICAL_GEAR", "USE_RESULT", _HttpService:JSONEncode(chunk.tacticalGearResult))
 			return
 		end
 		if chunk == nil or chunk.bossInstanceId ~= replay.bossInstanceId or chunk.combatId ~= replay.combatId then return end

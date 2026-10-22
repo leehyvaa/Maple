@@ -1,0 +1,40 @@
+@Logic
+script TacticalGearLedgerSupportLogic extends Logic
+
+	-- Account-side half of the tactical gear loadout: charges and refunds the carried gear through the
+	-- resource ledger with the caller's player component handles. The run-side rules stay in
+	-- TacticalGearRunDomainLogic, which may not touch components.
+
+	@ExecSpace("ServerOnly")
+	method table ChargeLoadout(table parsed, PlayerResourceComponent resources, PlayerInventoryComponent inventory, string clientActionId)
+		-- Deducts one of each carried gear through the ledger inside the caller's dispatch unit of work.
+		if parsed == nil or #(parsed.gearIds or {}) == 0 then return { ok = true, code = "OK", mutated = false, operationId = "" } end
+		if inventory == nil then return { ok = false, code = "INVENTORY_NOT_READY" } end
+		local operationId = _TacticalGearRunDomainLogic:BuildLoadoutOperationId(clientActionId)
+		local affordable = _ResourceLedgerSupportLogic:CanAfford(resources, inventory, parsed.costs)
+		if not affordable.ok then return { ok = false, code = "TACTICAL_GEAR_NOT_OWNED" } end
+		local spent = _ResourceLedgerSupportLogic:Spend(resources, inventory, operationId, parsed.costs)
+		if not spent.ok then return { ok = false, code = spent.code or "TACTICAL_LOADOUT_CHARGE_FAILED" } end
+		if spent.mutated ~= true then return { ok = false, code = "ACTION_ID_REUSED" } end
+		return { ok = true, code = "OK", mutated = true, operationId = operationId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RefundLoadout(table party, PlayerResourceComponent resources, PlayerInventoryComponent inventory, string runId)
+		-- Returns every carried gear, used or not, when the run is cancelled before its first action.
+		local gear = party ~= nil and party.tacticalGear or nil
+		if type(gear) ~= "table" or type(gear.slots) ~= "table" then return { ok = true, code = "OK", mutated = false } end
+		local amounts = {}
+		for _, slot in ipairs(gear.slots) do
+			if type(slot) == "table" and (slot.gearId or "") ~= "" then
+				amounts[slot.gearId] = (amounts[slot.gearId] or 0) + 1
+			end
+		end
+		if next(amounts) == nil then return { ok = true, code = "OK", mutated = false } end
+		if inventory == nil then return { ok = false, code = "INVENTORY_NOT_READY" } end
+		local granted = _ResourceLedgerSupportLogic:Grant(resources, inventory,
+			"tactical-loadout-refund:" .. tostring(runId or ""), amounts)
+		if not granted.ok then return { ok = false, code = granted.code or "TACTICAL_LOADOUT_REFUND_FAILED", mutated = granted.mutated == true } end
+		return { ok = true, code = "OK", mutated = granted.mutated == true }
+	end
+end

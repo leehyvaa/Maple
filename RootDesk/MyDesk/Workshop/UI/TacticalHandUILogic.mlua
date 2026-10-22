@@ -210,6 +210,15 @@ script TacticalHandUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnTacticalGearEvent(UIPresentationEvent event)
+		-- The live combat orchestrator forwards the server's card reply on the TACTICAL_GEAR topic.
+		if event.Topic ~= "TACTICAL_GEAR" or event.Action ~= "USE_RESULT" then return end
+		local decoded, result = pcall(function() return _UIPresentationEventBusLogic:DecodeObject(event.PayloadJson, "TACTICAL_GEAR") end)
+		if decoded and type(result) == "table" then self:OnUseResult(result) end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ShowToast(string text)
 		-- One short line above the hand.
 		local toast = self:Control("/Toast")

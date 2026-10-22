@@ -450,15 +450,16 @@ def create_harness():
     -- springs, no scout reveal or retreat is active. tactical_gear_regression.py loads the authored classes.
     _TacticalGearRunDomainLogic = {
         ParseLoadout = function() return { ok = true, code = 'OK', gearIds = {}, slots = {}, costs = {} } end,
-        ChargeLoadout = function() return { ok = true, code = 'OK', mutated = false, operationId = '' } end,
         BuildPartyGear = function() return nil end,
-        RefundLoadout = function() return { ok = true, code = 'OK', mutated = false } end,
         TriggerTrapOnArrival = function() return nil end,
         GetActiveScout = function() return nil end,
         ProjectClientOwnTraps = function() return nil end,
         ProjectClientGear = function() return nil end,
         CanPlaceTrapHere = function() return false end,
         ApplyMapGear = function() return { ok = false, code = 'TACTICAL_GEAR_STATE_INVALID' } end }
+    _TacticalGearLedgerSupportLogic = {
+        ChargeLoadout = function() return { ok = true, code = 'OK', mutated = false, operationId = '' } end,
+        RefundLoadout = function() return { ok = true, code = 'OK', mutated = false } end }
     _TacticalGearCombatDomainLogic = {
         IsRetreatMovePending = function() return false end,
         ConsumeRetreatMove = function() return false end }
