@@ -1543,6 +1543,7 @@ script AutoExplorationDecisionLogic extends Logic
 		end
 		local circuit = party.autoStrategyState.circuit
 		local observed = circuit ~= nil and circuit.observedReadyTickByNode or {}
+		local altarOfferingReady = nil
 		local bestId = ""
 		local bestCost = 0
 		for nodeId, nodeType in pairs(party.discoveredNodeTypes or {}) do
@@ -1550,7 +1551,14 @@ script AutoExplorationDecisionLogic extends Logic
 				and party.visited[nodeId] == true and self:IsRevisitKind(run, plan, nodeType, nodeId) then
 				local ready = false
 				if adjacent[nodeId] == true then
-					ready = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, nodeId).available == true
+					-- Same "!" rule the manual map shows (2026-10-22); the bag is read only for an adjacent altar.
+					local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+					if node ~= nil and node.nodeType == "ALTAR" and altarOfferingReady == nil then
+						local offering = _HiddenBossAltarDomainLogic:OfferingState(run, party)
+						altarOfferingReady = offering.flowerEnabled == true or offering.crystalEnabled == true
+					end
+					ready = _ManualExplorationNodeFunctionLedgerSupportLogic:IsArrivalReady(
+						run, party, nodeId, altarOfferingReady == true)
 				else
 					local seenReadyTick = observed[nodeId]
 					ready = seenReadyTick == nil or (seenReadyTick >= 0 and seenReadyTick <= nowTick)

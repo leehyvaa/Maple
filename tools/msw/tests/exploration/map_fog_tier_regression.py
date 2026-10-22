@@ -33,7 +33,7 @@ class MapFogTierRegression(unittest.TestCase):
                     adjacency={A={'C','D','B'},C={'A','E'}},
                     activeNodes={A=true,B=true,C=true,D=true,E=true,F=true},
                     nodeLayout={A={nodeType='START'},B={nodeType='REST'},C={nodeType='FARMING'},
-                        D={nodeType='RANDOM',randomNode=true,randomReady=true},E={nodeType='ALTAR'},F={nodeType='REST'}},
+                        D={nodeType='RANDOM',randomNode=true,arrivalReady=true},E={nodeType='ALTAR'},F={nodeType='REST'}},
                     presentationNodes={{nodeId='A'},{nodeId='B'},{nodeId='C'},{nodeId='D'},{nodeId='E'},{nodeId='F'}}},
                     environment={hiddenBossHealth={summonNodeId='B',spawnFlashTick=9}}}
                 local party={nodeId='C',visited={A=true,C=true},discoveredNodeTypes={A='START',C='FARMING'}}
@@ -58,7 +58,7 @@ class MapFogTierRegression(unittest.TestCase):
     def test_remembered_node_reveals_nothing_about_its_kind(self):
         self.lua.execute('''
             local m,p=fogRun();local d=dtos(m,p)
-            assert(d.D.randomReady==false, 'RANDOM "!" leaked on a remembered node')
+            assert(d.D.arrivalReady==false, '"!" leaked on a remembered node')
             assert(d.B.altarFlashTick==0, 'altar flash leaked on a remembered node')
             assert(d.B.wasVisited==false and d.D.wasVisited==false)
             assert(d.B.discoveredType==nil and d.D.discoveredType==nil)

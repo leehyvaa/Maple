@@ -313,6 +313,7 @@ class RandomNodeArrivalTests(unittest.TestCase):
         h = server_harness()
         h.load_class('PlayerRunStateClientProjectionSupportLogic', {'BuildClientGraphProjection'})
         h.lua.execute('''
+            _HiddenBossAltarDomainLogic={OfferingState=function() return {flowerEnabled=false,crystalEnabled=false} end}
             local r=newRun();local p=r.parties.P
             r.graph.adjacency={S={'N1','N2'},N1={'S'},N2={'S','N3'},N3={'N2','N4'},N4={'N3'}}
             r.graph.edgeOrder={}
@@ -320,17 +321,67 @@ class RandomNodeArrivalTests(unittest.TestCase):
             r.nodeStates.N1={cooldownReadyTick=999}
             local support=_PlayerRunStateClientProjectionSupportLogic
             local layout=support:BuildClientGraphProjection(r,p).graph.nodeLayout
-            assert(layout.N1.nodeType=='RANDOM' and layout.N1.randomNode and not layout.N1.randomReady)
-            assert(layout.N2.nodeType=='RANDOM' and layout.N2.randomReady, 'adjacent ready seat lost its mark')
-            assert(layout.N3.nodeType=='RANDOM' and not layout.N3.randomReady, 'distant seat must not be marked')
-            assert(layout.S.nodeType=='START' and not layout.S.randomReady)
+            assert(layout.N1.nodeType=='RANDOM' and layout.N1.randomNode and not layout.N1.arrivalReady)
+            assert(layout.N2.nodeType=='RANDOM' and layout.N2.arrivalReady, 'adjacent ready seat lost its mark')
+            assert(layout.N3.nodeType=='RANDOM' and not layout.N3.arrivalReady, 'distant seat must not be marked')
+            assert(layout.S.nodeType=='START' and not layout.S.arrivalReady)
             -- The player's own live roll surfaces on its current node; another squad's roll never does.
             p.nodeId='N2';randomRoll=3;assert(arrive(r)=='MINIGAME')
             layout=support:BuildClientGraphProjection(r,p).graph.nodeLayout
             assert(layout.N2.nodeType=='FARMING' and layout.N2.randomNode)
             local q=r.parties.Q;q.nodeId='S';q.visited={S=true,N2=true}
             layout=support:BuildClientGraphProjection(r,q).graph.nodeLayout
-            assert(layout.N2.nodeType=='RANDOM' and not layout.N2.randomReady, 'foreign roll leaked or read ready')
+            assert(layout.N2.nodeType=='RANDOM' and not layout.N2.arrivalReady, 'foreign roll leaked or read ready')
+        ''')
+
+    def test_projection_marks_every_adjacent_node_that_fires_on_arrival(self):
+        # 2026-10-22: "!" covers explicit monster/ore seats, unvisited neighbors, a chest only with the key
+        # and the altar only with an offering in the bag; cooling, empty, boss and distant nodes stay unmarked.
+        h = server_harness()
+        h.load_class('PlayerRunStateClientProjectionSupportLogic', {'BuildClientGraphProjection'})
+        h.lua.execute('''
+            offering={flowerEnabled=false,crystalEnabled=false}
+            _HiddenBossAltarDomainLogic={OfferingState=function() return offering end}
+            hasKey=false
+            _TreasureChestDomainLogic={HasKey=function() return hasKey end}
+            encounters.treasure={handlerKind='TREASURE'};encounters.rest={handlerKind='REST'}
+            encounters.boss={handlerKind='BOSS'}
+            local r=newRun();local p=r.parties.P
+            local function fixed(id,nodeType,enc,site)
+                r.frozenNodeLayout[id]={nodeId=id,nodeType=nodeType,encounterId=enc,resourceSiteKind=site or 'NONE'}
+            end
+            fixed('M','MONSTER','monster');fixed('C','MONSTER','monster');fixed('F','FARMING','ore','ORE')
+            fixed('T','TREASURE','treasure');fixed('A','ALTAR','');fixed('B','BOSS','boss')
+            fixed('R','PORT','rest');fixed('X','EMPTY','');fixed('D','MONSTER','monster')
+            r.graph.nodeOrder={'S','N1','M','C','F','T','A','B','R','X','D'}
+            r.graph.adjacency={S={'N1','M','C','F','T','A','B','R','X'},M={'S','D'},D={'M'}}
+            r.graph.edgeOrder={}
+            r.nodeStates.C={cooldownReadyTick=999}
+            p.nodeId='S';p.visited={S=true,M=true}
+            local support=_PlayerRunStateClientProjectionSupportLogic
+            local function marks()
+                local layout=support:BuildClientGraphProjection(r,p).graph.nodeLayout
+                local out={}
+                for id,row in pairs(layout) do if id~='schemaVersion' then out[id]=row.arrivalReady==true end end
+                return out,layout
+            end
+            local m,layout=marks()
+            assert(m.N1 and m.M and m.F and m.R, 'ready neighbors (random, explicit monster/ore, rest) lost the mark')
+            assert(layout.F.nodeType=='UNKNOWN' and layout.R.nodeType=='UNKNOWN', 'mark must not reveal an unvisited kind')
+            assert(not m.C, 'cooling explicit monster seat marked')
+            assert(not m.T, 'chest marked without the key')
+            assert(not m.A, 'altar marked without an offering')
+            assert(not m.B and not m.X and not m.S, 'boss, empty or current node marked')
+            assert(m.D==nil or m.D==false, 'distant node marked')
+            hasKey=true;offering.flowerEnabled=true
+            m=marks()
+            assert(m.T and m.A, 'key-holding chest or offering-ready altar lost the mark')
+            r.nodeStates.T={consumed=true};r.environment.hiddenBoss={summonDueTick=40}
+            m=marks()
+            assert(not m.T and not m.A, 'spent chest or altar kept the mark')
+            p.restSupplyClaimed={R=true};r.elapsedTicks=1000
+            m=marks()
+            assert(m.C and not m.R, 'cooled seat stayed dark or supplied rest kept the mark')
         ''')
 
 if __name__ == '__main__':

@@ -75,7 +75,9 @@ class ManualCommandResponseRegression(unittest.TestCase):
             _ManualExplorationNodeFunctionLedgerSupportLogic = {
                 GetNodeFunctionStatus = function()
                     return { applicable = true, available = true, kind = "FARMING", siteKind = "MINING" }
-                end
+                end,
+                -- The graph's "!" port; this response test does not judge the mark.
+                IsArrivalReady = function() return false end
             }
             _ManualExplorationPartyDomainLogic = {
                 IsGaugeFrozen = function() return false end,

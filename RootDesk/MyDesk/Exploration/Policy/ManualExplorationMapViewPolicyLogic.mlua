@@ -469,7 +469,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			local fogTier = self:NodeFogTier(manual, party, nodeId, moveSet, discoveredType)
 			active = active and fogTier ~= "HIDDEN"
 			-- A remembered node the party never stood on shows only that it exists: the unknown token, no
-			-- kind badge, no RANDOM "!" and no altar flash.
+			-- kind badge, no "!" and no altar flash.
 			local rememberedOnly = fogTier == "DIM" and not wasVisited and not isCurrent
 			local bossHealth = self:BuildBossNodeHealth(manual, party, nodeId, discoveredType)
 			-- Seeing an adjacent boss is independent of whether its edge currently permits movement.
@@ -496,8 +496,8 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				restMark = active and not eroded and (discoveredType == "REST" or discoveredType == "PORT")
 					and restSupplied[nodeId] ~= true,
 				typeLabel = typeLabel,
-				-- Server-decided "!" (adjacent known RANDOM seat that would fire on arrival right now).
-				randomReady = active and not isCurrent and not rememberedOnly and layoutNode ~= nil and layoutNode.randomReady == true,
+				-- Server-decided "!" (adjacent node whose function would fire on arrival right now).
+				arrivalReady = active and not isCurrent and not rememberedOnly and layoutNode ~= nil and layoutNode.arrivalReady == true,
 				altarFlashTick = not rememberedOnly and manual.environment ~= nil and manual.environment.hiddenBossHealth ~= nil
 					and manual.environment.hiddenBossHealth.summonNodeId == nodeId
 					and (manual.environment.hiddenBossHealth.spawnFlashTick or 0) or 0,

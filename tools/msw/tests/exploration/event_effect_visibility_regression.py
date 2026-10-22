@@ -29,6 +29,9 @@ class EventEffects(unittest.TestCase):
    local getCombatInteger=_CombatRuntimeCatalogLogic.GetInteger
    _CombatRuntimeCatalogLogic.GetInteger=function(self,key) if key=="BASIS_POINTS" then return 10000 elseif key=="MONSTER_DEFAULT_SPEED" then return 170 end return getCombatInteger(self,key) end
    _ExplorationRuleCatalogLogic.NormalizeTheme=function(_,s) return s=="volcano" and "LAVA" or s end
+   -- The graph's "!" port; fog reveal is what these cases judge.
+   _ManualExplorationNodeFunctionLedgerSupportLogic=_ManualExplorationNodeFunctionLedgerSupportLogic or {}
+   _ManualExplorationNodeFunctionLedgerSupportLogic.IsArrivalReady=function() return false end
   ''')
  def test_reveal_and_timed_effects(self):
   self.lua.execute((ROOT/'tools/msw/fixtures/event_effect_visibility_cases.lua').read_text(encoding='utf-8'))

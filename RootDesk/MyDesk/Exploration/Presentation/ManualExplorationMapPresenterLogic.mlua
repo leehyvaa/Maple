@@ -826,7 +826,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 			canMove = dto.canMove, isCurrent = dto.isCurrent, wasVisited = dto.wasVisited, fogTier = dto.fogTier,
 			x = dto.position ~= nil and dto.position.x or 0, y = dto.position ~= nil and dto.position.y or 0,
 			discoveredType = dto.discoveredType, typeLabel = dto.typeLabel, eroded = dto.eroded,
-			randomReady = dto.randomReady == true, restMark = dto.restMark == true,
+			arrivalReady = dto.arrivalReady == true, restMark = dto.restMark == true,
 			altarFlashTick = dto.altarFlashTick, bossVisible = dto.bossVisible, bossTier = dto.bossTier,
 			bossDefeated = dto.bossDefeated, bossEngaged = dto.bossEngaged,
 			bossMonsterId = dto.bossMonsterId, bossHpPercent = dto.bossHpPercent, bossHpText = dto.bossHpText }
@@ -897,9 +897,10 @@ script ManualExplorationMapPresenterLogic extends Logic
 						typeText.TextGUIRendererComponent.Text = dto.typeLabel
 					end
 				end
+				-- The "!" child keeps its shipped RandomReadyMark name; it now marks every arrival-ready node.
 				local readyMark = node:GetChildByName("RandomReadyMark")
 				if isvalid(readyMark) then
-					readyMark.Enable = dto.randomReady == true
+					readyMark.Enable = dto.arrivalReady == true
 				end
 				-- Oasis palm: this squad can still supply here (patch_manual_map_landmarks_ui.cjs authors RestMark).
 				local restMark = node:GetChildByName("RestMark")

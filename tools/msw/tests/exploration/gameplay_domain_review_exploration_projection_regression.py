@@ -58,6 +58,8 @@ class ResourceSiteFogProjectionRegression(unittest.TestCase):
             support.ProjectClientEnvironment = function() return { schemaVersion = 1 } end
             support.ProjectClientNodeStates = function() return { schemaVersion = 1 } end
             _ManualExplorationProjectionPolicyLogic = { ProjectClientCombatDefeat = function() return nil end }
+            -- The graph's "!" port; fog disclosure is what these tests judge.
+            _ManualExplorationNodeFunctionLedgerSupportLogic = { IsArrivalReady = function() return false end }
             _ExplorationRunQueryLogic.BuildAvailableMoves = function() return {} end
             function fogRun()
                 return { playerPartyId = 'P01', partyOrder = { 'P01' }, state = 'ACTIVE',

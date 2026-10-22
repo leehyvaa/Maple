@@ -898,6 +898,8 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 		for _, neighborId in ipairs(graph.adjacency ~= nil and (graph.adjacency[playerNodeId] or {}) or {}) do
 			adjacentToPlayer[neighborId] = true
 		end
+		-- The altar's offering check reads the bag, so it runs only once an adjacent altar actually asks for it.
+		local altarOfferingReady = nil
 		for _, nodeId in ipairs(topology.nodeOrder) do
 			local previous = previousLayout ~= nil and previousLayout[nodeId] or nil
 			local source = _ExplorationRunQueryLogic:GetNodeForRun(manual, nodeId)
@@ -905,7 +907,17 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 				local projectedType = visitedNodes[nodeId] == true and (source.nodeType or "UNKNOWN") or "UNKNOWN"
 				local projectedSite = visitedNodes[nodeId] == true and (source.resourceSiteKind or "NONE") or "NONE"
 				local randomSeat = source.eroded ~= true and _ExplorationRunQueryLogic:IsRandomNode(manual, nodeId)
-				local randomReady = false
+				-- "!" (2026-10-22): any node right next to the player, known or not, whose function would fire
+				-- on arrival now. Distant nodes never carry it.
+				local arrivalReady = false
+				if playerParty ~= nil and adjacentToPlayer[nodeId] == true then
+					if source.nodeType == "ALTAR" and altarOfferingReady == nil then
+						local offering = _HiddenBossAltarDomainLogic:OfferingState(manual, playerParty)
+						altarOfferingReady = offering.flowerEnabled == true or offering.crystalEnabled == true
+					end
+					arrivalReady = _ManualExplorationNodeFunctionLedgerSupportLogic:IsArrivalReady(
+						manual, playerParty, nodeId, altarOfferingReady == true)
+				end
 				if randomSeat then
 					-- Only the player's own live roll on its current node may surface the drawn role
 					-- (it drives the action buttons and choice popup); every other RANDOM seat stays RANDOM.
@@ -922,12 +934,12 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 				local order, key = source.presentationOrder or 0, source.presentationKey or nodeId
 				if previous ~= nil and previous.nodeId == nodeId and previous.nodeType == projectedType
 					and previous.resourceSiteKind == projectedSite and previous.randomNode == randomNode
-					and previous.randomReady == randomReady and previous.x == x and previous.y == y
+					and previous.arrivalReady == arrivalReady and previous.x == x and previous.y == y
 					and previous.presentationOrder == order and previous.presentationKey == key then
 					if not reuseLayout then nodeLayout[nodeId] = previous end
 				else
 					replaceNode(nodeId, { nodeId = nodeId, nodeType = projectedType, resourceSiteKind = projectedSite,
-						randomNode = randomNode, randomReady = randomReady, x = x, y = y,
+						randomNode = randomNode, arrivalReady = arrivalReady, x = x, y = y,
 						presentationOrder = order, presentationKey = key })
 				end
 			elseif previous ~= nil then replaceNode(nodeId, nil) end

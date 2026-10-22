@@ -168,6 +168,17 @@ script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
 		return status
 	end
 
+	@ExecSpace("ServerOnly")
+	method boolean IsArrivalReady(table run, table party, string nodeId, boolean altarOfferingReady)
+		-- The map "!" fact (2026-10-22), shared by the client projection and AUTO: arriving now would fire
+		-- this node's function. A chest needs the key (the status gate checks it); the altar also needs an
+		-- offering in the bag, which the caller reads from the altar domain because this ledger never names it.
+		local status = self:GetNodeFunctionStatus(run, party, nodeId)
+		if status.applicable ~= true or status.available ~= true then return false end
+		if status.kind == "ALTAR" then return altarOfferingReady == true end
+		return true
+	end
+
 
 	@ExecSpace("ServerOnly")
 	method table ResolveRandomNodeStatus(table run, table party, string nodeId, table status, integer nowTick,

@@ -1000,6 +1000,7 @@ class FootprintContractRegression(unittest.TestCase):
             projection.BuildClientVisitedNodeSet=function() return {N1=true,N2=true} end
             projection.BuildClientVisibleNodeSet=function() return {N1=true,N2=true,N3=true} end
             _ExplorationRunQueryLogic.GetNodeForRun=function(_,manual,id) return manual.graph.nodeLayout[id] end
+            _ManualExplorationNodeFunctionLedgerSupportLogic={IsArrivalReady=function() return false end}
             local graph=projection:BuildClientGraphProjection(run,viewer).graph
             run.graph=_HttpService:JSONDecode(_HttpService:JSONEncode(graph))
             assert(run.graph.nodeLayout.schemaVersion==1 and #run.graph.nodeOrder==3)
