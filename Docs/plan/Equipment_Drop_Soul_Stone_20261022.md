@@ -60,8 +60,8 @@ soulStoneMigration = { schemaVersion = 1, items = { [itemInstanceId] = { templat
   `equippedSoulStonesByCharacter`, `soulStoneMigration` 경로를 넣었다. 2026-10-23 확인 기준 운영 collector(d9eb7a13)에는
   형식 reader(`storage_shapes.py`·계약 JSON)가 아직 배포되지 않았고 보고 문서를 검증 없이 보관하므로, 이번 업데이트로 할
   서버 작업은 없다. 나중에 reader를 배포할 때 저장소의 현재 계약 JSON을 함께 올리면 된다(`Release_Runbook.md` 수집기 절차).
-  코퍼스 `shapeSupport`는 v3 형식만 담으므로, 업데이트 뒤 수집한 v4 계정 형식을 B3 게이트에 넣으면 미지원으로 나온다.
-  이건 운영 게이트 보강 과제이며 게임 데이터에는 영향이 없다.
+  코퍼스에 `STARTER_RESAVED_CURRENT_V1`(v3 계정 → 로그인 이전 → 정상 저장 결과)을 추가해, 업데이트 뒤 수집한 v4 Inventory
+  형식도 지원 recipe에 대응한다(지원 형식 36 → 37). 이 recipe는 재로그인 때 다시 이전하지 않고 값이 그대로인지도 검증한다.
 - 전투: 장비 소켓 대신 장착 영혼석 소켓을 같은 매핑으로 합산한다(STAT_* 포함). 스냅샷에는 `soulStoneBonuses`로 따로 싣고,
   `equipmentBonuses`에서는 소켓 합산을 뺀다. 결과 수치는 이전 직후 영혼석을 다시 장착하면 이전과 같다.
 

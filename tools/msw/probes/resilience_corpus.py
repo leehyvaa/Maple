@@ -22,7 +22,10 @@ PROFILE = "host-connected-account"
 SEED = 721603
 SEED_KIND = "AUTHORED_SYNTHETIC_STARTER_V1"
 EMPTY_RECIPE = "NEW_ACCOUNT_ALL_ABSENT_V1"
-RECIPES = ("STARTER_BUNDLED_V1", "STARTER_SPLIT_V1", "STARTER_OPTIONAL_MISSING_V1", EMPTY_RECIPE)
+# STARTER_RESAVED_CURRENT_V1 is what the current build writes back after a login migrates an older stored
+# format, so accounts captured after a format-changing update still map to an exercised recipe.
+RECIPES = ("STARTER_BUNDLED_V1", "STARTER_SPLIT_V1", "STARTER_OPTIONAL_MISSING_V1", "STARTER_RESAVED_CURRENT_V1",
+           EMPTY_RECIPE)
 OPTIONAL_FIELDS = ("audioSettings", "displaySettings")
 
 
@@ -176,6 +179,27 @@ def encode_synthetic_values(case, values):
     return physical
 
 
+def resave_stores(stores):
+    """Login on the given stores, then the product's normal full save; returns the resaved stores and values."""
+    case = deterministic_case(clone(stores))
+    assert_ready(case, bootstrap.load_once(case))
+    g = case.lua.globals()
+    g.manager.MarkDomainsDirty(g.manager, case.lua.table_from([row["key"] for row in case.descriptors]))
+    g.bootPhase = "CORPUS_NORMAL_SAVE"
+    if not g.manager.SaveDirtyAndWait(g.manager, "CORPUS_COMPATIBILITY_SAVE"):
+        raise AssertionError("CORPUS_NORMAL_SAVE_FAILED")
+    values = logical(case)
+    namespace = "USER:" + PROFILE
+    written = bootstrap.plain(case, g.bootStores)[namespace]
+    if {key: json.loads(raw) for key, raw in bootstrap._decode_profile_store(case, written).items()} != values:
+        raise AssertionError("CORPUS_SAVED_PAYLOAD_MISMATCH")
+    # The written strings keep Lua pairs order, so the same values go back through the authored codecs
+    # with only outer object order normalized, exactly like the bundled recipe.
+    resaved = clone(stores)
+    resaved[namespace] = encode_synthetic_values(case, values)
+    return resaved, values
+
+
 def generate_fixture():
     case = deterministic_case()
     result = bootstrap.run_dispatch_handoff_scenario(case=case)
@@ -202,6 +226,7 @@ def generate_fixture():
     # Authored migration increments dataVersion once when it supplies these fields.
     # This metadata change is exact; no economic field or receipt is exempted.
     supplemented["Resources"]["dataVersion"] += 1
+    resaved, resaved_values = resave_stores(split)
     cases = [
         {"id": RECIPES[0], "stores": bundled, "expectedLogical": values,
          "allowedSupplementPaths": []},
@@ -209,6 +234,8 @@ def generate_fixture():
          "allowedSupplementPaths": []},
         {"id": RECIPES[2], "stores": optional, "expectedLogical": supplemented,
          "allowedSupplementPaths": ["Resources." + field for field in OPTIONAL_FIELDS] + ["Resources.dataVersion"]},
+        {"id": RECIPES[3], "stores": resaved, "expectedLogical": resaved_values,
+         "allowedSupplementPaths": []},
         {"id": EMPTY_RECIPE, "stores": {}, "expectedLogical": values,
          "allowedSupplementPaths": ["NEW_ACCOUNT_ALL_13_DOMAINS_ONLY"]},
     ]

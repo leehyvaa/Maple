@@ -139,7 +139,7 @@ python tools/msw/probes/resilience_corpus.py --shapes "<시스템-임시-폴더/
 python tools/msw/probes/resilience_corpus.py --write-fixture
 ```
 
-지문은 migration **전 입력 형식**이며 원문/값/동적 ID/계정 식별자를 포함하지 않는다. world/environment/build/domain/hash별 관측이며 고유 계정 수는 입증하지 않는다. 알려진 정상 저장3 recipe의23형식과 신규 빈 저장소1 recipe의13 ABSENT 형식을 분리한다. 빈 저장소 recipe는 입력이 정확13domain 각1개·전부ABSENT/schema0/root missing/LEGACY_KEY인 독립 집합일 때만 허용한다. 단일·부분·중복·정상 저장형식과 혼합한 ABSENT를 자동으로 새 계정으로 바꾸지 않는다. 전체 반출에 두 종류가 섞였으면 검토된 합성 입력 집합으로 명시 분리한다. 미지원/incomplete/hash 불일치/개인 필드가 있으면 nonzero 실패이며 기본 계정으로 대체하지 않는다. 코퍼스는 공개 seed로만 생성하고 실제 계정 복원 도구로 사용하지 않는다.
+지문은 migration **전 입력 형식**이며 원문/값/동적 ID/계정 식별자를 포함하지 않는다. world/environment/build/domain/hash별 관측이며 고유 계정 수는 입증하지 않는다. 알려진 정상 저장4 recipe의24형식과 신규 빈 저장소1 recipe의13 ABSENT 형식을 분리한다. 정상 저장4번째 `STARTER_RESAVED_CURRENT_V1`은 이전 형식 계정이 현재 빌드로 로그인·이전·정상 저장된 결과라, 형식을 바꾼 업데이트 뒤에 수집한 계정도 지원 recipe에 대응한다(2026-10-23 영혼석 Inventory v4). 빈 저장소 recipe는 입력이 정확13domain 각1개·전부ABSENT/schema0/root missing/LEGACY_KEY인 독립 집합일 때만 허용한다. 단일·부분·중복·정상 저장형식과 혼합한 ABSENT를 자동으로 새 계정으로 바꾸지 않는다. 전체 반출에 두 종류가 섞였으면 검토된 합성 입력 집합으로 명시 분리한다. 미지원/incomplete/hash 불일치/개인 필드가 있으면 nonzero 실패이며 기본 계정으로 대체하지 않는다. 코퍼스는 공개 seed로만 생성하고 실제 계정 복원 도구로 사용하지 않는다.
 
 게임측 수집은 기존 메모리/HTTP 예산만 사용해 추가 Get/Set0이다. 형식당8,192B·큐64건/262,144B·봉투4형식/32,768B·동일 본문3시도/300초 만료로 제한한다. 공개 합성 정상13영역은4봉투/28,337B였으며 이는 HTTP bytes이지 DB 크레딧이 아니다. 누락/만료/OFF는 관측 공백으로 남긴다. B1 actual producer·privacy·NEW 판정·온오프·예산 호스트12개와 collector7개는 PASS이며, B2·77손상·old-reader·전체 C의 실행 결과는 각 binding으로 별도 확인한다. 최종 Maker와 원격 수신 리허설은 NOT_RUN이다.
 
