@@ -346,9 +346,14 @@ class RunHistoryCodecCapacityRegression(unittest.TestCase):
             DateTime.UtcNow.Elapsed=DateTime.UtcNow.Elapsed+10000
             _GameRequestBridgeExplorationLogic:RequestClaimResult(bridge,view.CurrentRunId,view.CurrentRunVersion,
                 requestFrames[#requestFrames].requestId)
-            assert(responses[#responses].ok==false and responses[#responses].code=='PERSISTENCE_DOMAIN_UNAVAILABLE')
-            assert(manager.RequestReady and not coordinator:CanWriteDomains({'RunHistory'}))
-            assert(aggregateAttempts==0 and history.PayloadJson==before)
+            -- The byte gate rejects before any native submission, so the outcome is definite:
+            -- the same request fails again instead of being isolated as an unknown write.
+            -- (The former PERSISTENCE_DOMAIN_UNAVAILABLE came from a fixture view exception that
+            -- 9fe7aa052 now contains on the client side.)
+            assert(responses[#responses].ok==false and responses[#responses].code=='SAVE_FAILED')
+            assert(manager.RequestReady and byteReports[#byteReports].overLimitKey=='RunHistory')
+            assert(aggregateAttempts==0 and #deleteAttempts==0 and history.PayloadJson==before)
+            assert(durableStored.RunHistory==wireBefore)
         ''')
 
 

@@ -53,7 +53,8 @@ function setup(equipment)
   TRAINING={characterId='other'}},dataVersion=1}))
  chars:RestorePayload(_HttpService:JSONEncode({characters={hero={characterId='hero',runLockId='run-1'}},dataVersion=1}))
  run._T={pendingBattleReplay={token='keep'},ephemeralRuns={['run-1']={token='live'}}}
- save={Closing=false,WriteInProgress=false,OperationInProgress=false,
+ -- _T is the engine per-instance table every component has; the UoW request-unit port writes to it.
+ save={_T={},Closing=false,WriteInProgress=false,OperationInProgress=false,
   RunAccountOperation=function(s, reason, wait, fn)
    assert(not s.OperationInProgress)
    s.OperationInProgress=true

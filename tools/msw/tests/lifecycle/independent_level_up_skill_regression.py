@@ -322,7 +322,7 @@ class IndependentLevelUpSkills(unittest.TestCase):
     def test_confirmed_first_choice_reloads_and_reopens_teacher_as_new_screen(self):
         self.legacy()
         self.h.load_class('ExpeditionMaintenanceGrowthPolicyLogic', {'BuildPendingGrowthPlan'})
-        self.h.load_class('PostSettlementGrowthQueueLogic', {'ContinueQueue', 'OnSkillParentReturn'})
+        self.h.load_class('PostSettlementGrowthQueueLogic', {'ContinueQueue', 'OnSkillParentReturn', 'DecodeRecoverySnapshot', 'ApplyGrowthSnapshot'})
         self.h.load_class('SkillChoiceUILogic', {'Open', 'BeginOwnedRequest', 'OwnsRequestResult'})
         self.h.load_class('UIRequestWaitLogic')
         self.h.load_class('SkillChoiceRequestRecoveryLogic')

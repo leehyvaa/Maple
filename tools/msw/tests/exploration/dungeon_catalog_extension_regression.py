@@ -440,6 +440,8 @@ class DungeonCatalogExtension(unittest.TestCase):
                 "MigrateToCurrent", "HasCompleteFrozenManualLayout", "ValidatePayload", "ValidateRunMemberIds",
                 "IsNonNegativeInteger", "BuildClientRun",
                 "ProjectClientManual"},
+            # 43381fd4b: a committed deferred dispatch publishes its RAM runtime through this owner.
+            "ManualRuntimeRecoveryLogic": {"Publish", "Blocked"},
             "PlayerRunStateSupportLogic": {
                 "SupportStartRun", "SupportIsGuidedFirstRun", "SupportValidateStartRunSquad", "SupportChargeAndLockStartRun",
                 "SupportBuildManualRivalMatch", "SupportCreateManualRunRecord"},

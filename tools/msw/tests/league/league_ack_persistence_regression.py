@@ -26,6 +26,8 @@ class LeagueAckPersistenceRegression(unittest.TestCase):
         self.lua.execute('''
             -- Native components always have their per-instance transient table.
             manager._T={}
+            -- af7f4d996: confirmed recovery reads the owner's save-coordinator state via manager.Entity.
+            manager.Entity=owner
             setmetatable(manager,{__index=_PlayerDBManagerComponent})
             manager.EnsureAutosaveTimer=function()end
             -- Operational state is a memory-only port; the actual recovery algorithm is loaded above.

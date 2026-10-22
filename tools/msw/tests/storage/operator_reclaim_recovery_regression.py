@@ -84,7 +84,10 @@ class OperatorReclaimRecoveryTests(unittest.TestCase):
             end
             resources = component({gold=150, wallet={token=2}, dataVersion=1})
             inventory = component({items={sword={templateId='SWORD', upgrade=5, locked=false}}, dataVersion=1})
-            save = {Closing=false, WriteInProgress=false, OperationInProgress=false}
+            -- Native component state: the UoW resilience port tracks request units in save._T.
+            save = {_T={}, Closing=false, WriteInProgress=false, OperationInProgress=false}
+            -- Reclaim switches are read through the operator feature gate port.
+            _OperatorFeatureGateSupportLogic = {IsEnabled=function() return true end}
             manager = {RequestReady=false, LoadComplete=true, LoadSucceeded=true, UnsafeSession=false,
                 MarkDomainsDirty=function() end}
             local components = {
@@ -182,7 +185,12 @@ class OperatorReclaimRecoveryTests(unittest.TestCase):
                 nativeCode = code
                 local read = receipt:Read('target-profile', key)
                 local auditRead = audit:ReadKey('actor-profile', 'ops-test')
-                if code == 0 or code == 1000002 then
+                if code == 0 then
+                    -- f1142b5a6: an effect receipt that reads back as an empty success is corrupt and
+                    -- uncertain, never "missing" (missing would allow the effect to be applied again).
+                    assert(not read.ok and not read.missing and read.uncertain and read.code == 'RECEIPT_CORRUPT', read.code)
+                    assert(auditRead.ok and auditRead.missing)
+                elseif code == 1000002 then
                     assert(read.ok and read.missing)
                     assert(auditRead.ok and auditRead.missing)
                 else
@@ -190,6 +198,10 @@ class OperatorReclaimRecoveryTests(unittest.TestCase):
                     assert(not auditRead.ok and not auditRead.missing)
                 end
             end
+            -- A native success without any value is still a missing receipt.
+            nativeCode, nativeValue = 0, nil
+            local absent = receipt:Read('target-profile', key)
+            assert(absent.ok and absent.missing)
         ''')
 
     def test_resume_distinguishes_roster_failure_from_permission_denial(self):

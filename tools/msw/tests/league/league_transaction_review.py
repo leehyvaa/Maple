@@ -51,7 +51,8 @@ class LeagueTransactionReview(unittest.TestCase):
                 local names = {League='script.PlayerLeagueComponent', Resources='script.PlayerResourceComponent'}
                 return names[key] and {componentType=names[key]} or nil
             end
-            coordinator = {WriteInProgress=false,
+            -- _T is the engine per-instance table every component has; the UoW request-unit port writes to it.
+            coordinator = {_T={}, WriteInProgress=false,
                 MarkDomainDirty=function(self, key) dirty[key]=true end}
             manager = {LoadComplete=true, LoadSucceeded=true, RequestReady=true,
                 MarkDomainsDirty=function(self, keys)

@@ -60,7 +60,8 @@ class LeagueSeasonRewardOutboxRollover(unittest.TestCase):
     def setUp(self):
         catalogs = {}
         for name in ("LeagueRewardChestData", "LeagueSeasonRewardData", "LeagueTierData",
-                     "LeagueRuleData", "ResourceLedgerData", "PersistenceRuntimePolicyData"):
+                     "LeagueRuleData", "ResourceLedgerData", "PersistenceRuntimePolicyData",
+                     "EquipmentCatalogData"):
             with (ROOT / "RootDesk/MyDesk/Data/Catalogs" / (name + ".csv")).open(
                     encoding="utf-8-sig", newline="") as source:
                 catalogs[name] = list(csv.DictReader(source))
@@ -125,6 +126,14 @@ class LeagueSeasonRewardOutboxRollover(unittest.TestCase):
             _PersistenceDomainRegistryLogic.LeagueKey='League'
             _UtcSchedulePolicyLogic={NowUtcMs=function() return now end}
             _GrowthItemCatalogLogic={GetSnapshot=function() return nil end}
+            -- 32926403c: the inventory compatibility gate resolves every owned EQUIPMENT row against the current
+            -- equipment catalog. Explicit data-backed port over the authored enabled template ids.
+            local equipmentTemplates={}
+            for _,row in ipairs(catalogs.EquipmentCatalogData) do
+                if row.enabled=='true' then equipmentTemplates[row.templateId]={id=row.templateId,slot=row.slot} end
+            end
+            _EquipmentCatalogLogic={EnsureLoaded=function() return true end,
+                GetOwned=function(_,id) return equipmentTemplates[id or ''] end}
             _LeagueRewardChestDomainLogic.IsReady=false
             _LeagueSeasonRewardDomainLogic.IsReady=false
             _LeagueScheduleDomainLogic.TuningValue=0
@@ -149,7 +158,8 @@ class LeagueSeasonRewardOutboxRollover(unittest.TestCase):
                 return {seasonIndex=data.season.seasonIndex,phase=data.season.phase}
             end
             core={GetOrCreatePublicOwnerId=function() return 'outbox-fixture-owner' end}
-            coordinator={WriteInProgress=false,MarkDomainDirty=function(_,key) dirty[key]=true end}
+            -- Native components always carry the transient _T table; the UoW request-unit port (922076a5d) reads it.
+            coordinator={_T={},WriteInProgress=false,MarkDomainDirty=function(_,key) dirty[key]=true end}
             manager={LoadComplete=true,LoadSucceeded=true,RequestReady=true,
                 MarkDomainsDirty=function(_,keys)
                     for _,key in ipairs(keys) do dirty[key]=true end

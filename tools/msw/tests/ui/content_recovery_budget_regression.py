@@ -26,7 +26,7 @@ class ContentRecoveryBudgetRegression(unittest.TestCase):
             'FacilityClinicUILogic': {'OnUpdate', 'RetryRecoveryRequest'},
             'ShopUILogic': {'OnUpdate', 'QueryPurchaseRecovery'},
             'PostSettlementGrowthQueueLogic': {'OnUpdate', 'RequestRecoverySnapshot', 'StopUnconfirmedRecovery', 'FindCharacter',
-                'TrackGrowthWait','ObserveGrowthResult','FinishGrowthIntent','ApplyGrowthSnapshot'},
+                'TrackGrowthWait','ObserveGrowthResult','FinishGrowthIntent','ApplyGrowthSnapshot','DecodeRecoverySnapshot'},
             'HeadquartersLeaguePresenterLogic': {'OnUpdate', 'Install', 'GetContext', 'RefreshLeague', 'RenderLeagueResult',
                                                  'RenderButtons'},
             'FacilityManagementUILogic': {'OnUpdate', 'StartJob', 'TrackFacilityRequest'},

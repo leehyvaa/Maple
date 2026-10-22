@@ -43,7 +43,8 @@ _OperatorRosterStorageLogic.Resolve=function(_, user, profile)
   assert(user=='actor-user' and profile=='review-actor')
   return {ok=true,entry={capabilities=allowedCapabilities == nil and {ALL=true} or copy(allowedCapabilities)}}
 end
-_OperatorAccountFieldCatalogLogic.FeatureOn = function() return true end
+-- Operator feature switches moved from the field catalog to OperatorFeatureGateSupportLogic (f13b6055e).
+_OperatorFeatureGateSupportLogic = {IsEnabled=function() return true end}
 _OperatorPlayerDirectoryLogic = {ObservedUserId=function() return '' end}
 _SharedStoragePolicyCatalogLogic = {WaitBeforeCasRetry=function() end}
 _UserService = {UserEntities={Values={}}, GetUserByProfileCode=function() return nil end}

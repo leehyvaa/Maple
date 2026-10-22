@@ -69,6 +69,8 @@ class MisfiledGoldMigrationRegression(unittest.TestCase):
             -- Unrelated migration services must not run after the failed repair.
             _EntitlementStateDomainLogic={EnsureData=function()error('must stop before entitlement migration')end}
             local resource=_PlayerResourceComponent
+            -- The composed save-state port reads the owning entity; no coordinator means no blocked domain.
+            resource.Entity={GetComponent=function() return nil end}
             resource.PayloadJson='{"schemaVersion":4,"dataVersion":7,"gold":77,"wallet":{"schemaVersion":1,"gold":1.5}}'
             local before=resource.PayloadJson
             local result=resource:MigrateToCurrent(nil,nil)

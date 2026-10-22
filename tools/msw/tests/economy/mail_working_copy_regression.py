@@ -44,7 +44,8 @@ class MailWorkingCopyRegression(unittest.TestCase):
             _PersistenceDomainRegistryLogic.GeneralMailKey = "GeneralMail"
             mail = _PlayerGeneralMailComponent
             resources = _PlayerResourceComponent
-            coordinator = { WriteInProgress = false, MarkDomainDirty = function() end }
+            -- _T is the engine per-instance table every component has; the UoW request-unit port writes to it.
+            coordinator = { _T = {}, WriteInProgress = false, MarkDomainDirty = function() end }
             manager = { LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end }
             owner = { GetComponent = function(self, name)
                 if name == "script.PlayerGeneralMailComponent" then return mail end

@@ -82,6 +82,16 @@ def harness():
     catalog.StackableOrder = lua.table()
     catalog.StackablesById = lua.table_from({r['itemId']: {'initialAmount': 0} for r in rows
                                           if r['enabled'] == 'true' and r['store'] == 'STACKABLE'}, recursive=True)
+    # 32926403c: the shared compatibility gate resolves owned EQUIPMENT rows through the authored
+    # EquipmentCatalogLogic:GetOwned before any receipt judgment. Hydrate its ready cache from the
+    # authored catalog rows (ids only; these fixtures own no equipment instances).
+    equipment = load('EquipmentCatalogLogic', {'GetOwned'})
+    load('SkillCatalogCodecLogic', {'CopyValue'})
+    path = ROOT / 'RootDesk/MyDesk/Data/Catalogs/EquipmentCatalogData.csv'
+    equipment_rows = list(csv.DictReader(read(path).splitlines()))
+    equipment.IsReady = True
+    equipment.Templates = lua.table_from({r['templateId']: {'id': r['templateId'], 'slot': r['slot']}
+                                          for r in equipment_rows if r['enabled'] == 'true'}, recursive=True)
     lua.execute('''
         logic = _PlayerInventorySupportLogic
         component = _PlayerInventoryComponent

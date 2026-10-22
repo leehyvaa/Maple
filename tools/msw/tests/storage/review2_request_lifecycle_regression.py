@@ -22,7 +22,8 @@ class RequestLifecycleRegression(unittest.TestCase):
         cls.lua = cls.h.lua
         cls.h.load_class("PlayerSaveCoordinatorComponent", {"RunAccountOperation", "RunSerializedSave", "IncludeBufferedExploration"})
         cls.h.load_class("GameRequestBridgeSessionLogic", {"RequestLoad"})
-        cls.h.load_class("GameRequestBridgeComponent", {"ScheduleLoadRetry", "SendLoadRecovery", "AdvanceLoadRecovery", "CancelLoadRetry"})
+        cls.h.load_class("GameRequestBridgeComponent", {"ScheduleLoadRetry", "SendLoadRecovery", "AdvanceLoadRecovery", "CancelLoadRetry",
+                                                        "NoteRequestAdmission"})
 
     def setUp(self):
         self.lua.execute("""
@@ -30,7 +31,9 @@ class RequestLifecycleRegression(unittest.TestCase):
             support._T = {}
             destroyed, blocked, queuedCalls = false, 0, 0
             security_error_logs = {}
-            fields = {_T={}}
+            -- The queue records admission on the real bridge just before business code runs (48d8d0854).
+            fields = {_T={}, NoteRequestAdmission=_GameRequestBridgeComponent.NoteRequestAdmission,
+                AdmissionRow=_GameRequestBridgeComponent.AdmissionRow}
             bridge = setmetatable({}, {
                 __index=function(self, key)
                     assert(not destroyed, 'read after bridge destruction: '..key)

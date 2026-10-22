@@ -652,6 +652,18 @@ class EquipmentOptionContract(unittest.TestCase):
             "key": descriptor["domainKey"], "componentType": descriptor["componentType"],
             "schemaVersion": int(descriptor["schemaVersion"]), "validate": descriptor["validate"] == "true"})
         self.h.lua.globals().sameLogicalInventoryJson = lambda left, right: json.loads(left) == json.loads(right)
+        # 32926403c: the compatibility gate resolves every owned EQUIPMENT row through the authored
+        # EquipmentCatalogLogic:GetOwned (current catalog only). Hydrate its ready cache from authored rows.
+        self.h.load_class("EquipmentCatalogLogic", only={"GetOwned"})
+        self.h.load_class("SkillCatalogCodecLogic", only={"CopyValue"})
+        with (root / "RootDesk/MyDesk/Data/Catalogs/EquipmentCatalogData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            templates = {row["templateId"]: {"id": row["templateId"], "slot": row["slot"]}
+                         for row in csv.DictReader(stream) if row["enabled"] == "true"}
+        self.assertEqual("WEAPON", templates["wp_rust_sword"]["slot"])
+        catalog = self.h.lua.globals()._EquipmentCatalogLogic
+        catalog.Templates = self.h.lua.table_from(templates, recursive=True)
+        catalog.IsReady = True
         self.h.lua.execute('''
             -- Native JSON/cache and unrelated catalog/conversion work are explicit ports.
             -- The authored compatibility, migration control flow and binding repair run unchanged.
@@ -672,7 +684,13 @@ class EquipmentOptionContract(unittest.TestCase):
             registry.CachedDescriptors={inventoryDescriptor}
             registry.CachedDescriptorsByKey={Inventory=inventoryDescriptor}
             registry.CachedStorageKeys={'Inventory'}
+            -- 7e1ce194b: the registry now reads the composition-wired load-isolation state port, which asks
+            -- the live save/DB authorities. This owner carries only the inventory component, so (like a native
+            -- Entity) those lookups return nil: nothing is isolated and isolation cannot be published, so an
+            -- invalid payload must still fail closed. Every payload read must resolve the descriptor component.
+            local authorities={['script.PlayerSaveCoordinatorComponent']=true,['script.PlayerDBManagerComponent']=true}
             local owner={GetComponent=function(_,name)
+                if authorities[name] then return nil end
                 assert(name==inventoryDescriptor.componentType)
                 return inventory
             end}
@@ -683,7 +701,7 @@ class EquipmentOptionContract(unittest.TestCase):
             end}
             local function fixture()
                 return {schemaVersion=2,dataVersion=7,growthDataVersion=3,capacity=200,
-                    items={schemaVersion=1,owned={kind='EQUIPMENT',slot='WEAPON',boundCharacterId='',
+                    items={schemaVersion=1,owned={kind='EQUIPMENT',templateId='wp_rust_sword',slot='WEAPON',boundCharacterId='',
                         optimizedCharacterId='hero',optimizationActionId='retained-item-receipt',
                         bonuses={str=99},engravingSockets={{occupied=true,optionType='STAT_STR',tier='T7',value=42}}}},
                     equippedByCharacter={schemaVersion=1},stackables={schemaVersion=1,mastery_stone=17},
@@ -729,6 +747,9 @@ class EquipmentOptionContract(unittest.TestCase):
             end
             local future=fixture();future.schemaVersion=3
             rejected(future,'INVENTORY_SCHEMA_FUTURE')
+            -- An owned item whose definition left the current catalog keeps its raw bytes and blocks the save.
+            local orphan=fixture();orphan.items.owned.templateId='not-current-equipment'
+            rejected(orphan,'INVENTORY_CONTENT_REFERENCE_UNRESOLVED')
             for _,rootVersion in ipairs({1,2}) do
                 local data=fixture();data.schemaVersion=rootVersion;data.appliedOps=nil
                 inventory:RestorePayload(_HttpService:JSONEncode(data))
@@ -780,8 +801,9 @@ class EquipmentOptionContract(unittest.TestCase):
             row = next(item for item in csv.DictReader(stream) if item["templateId"] == "wp_rust_sword")
         self.h.load_class("CombatFormulaLogic", only={"NormalizeElementKey"})
         self.h.load_class("PersistencePayloadCacheLogic", only={"Resolve"})
+        # a68c9f651: owned-item reads during migration go through GetOwned (current catalog only).
         self.h.load_class("EquipmentCatalogLogic", only={
-            "Get", "BuildInventoryItem", "ApplyOption", "ElementKey"})
+            "Get", "GetOwned", "BuildInventoryItem", "ApplyOption", "ElementKey"})
         self.h.load_class("PlayerInventorySupportLogic", only={
             "BuildMigrateToCurrent", "EnsureItemEngravingSockets", "FindEquippedOwner"})
         self.h.load_class("PlayerInventoryComponent", only={

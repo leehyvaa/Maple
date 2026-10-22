@@ -168,7 +168,7 @@ for (const n of ['','/Title','/Cost','/Cost/Icon','/Cost/Name','/Cost/Amount','/
 const safe=require('./tools/msw/builders/lib/ui_nine_slice_policy.cjs').safeButtons;
 console.log(JSON.stringify({timer:t('/Timer'),instant:t('/Instant'),
   safeArt:safe.has(b.getComponent(P+'/Instant','MOD.Core.SpriteGUIRendererComponent').ImageRUID.DataId),
-  align:b.getComponent(P+'/Timer','MOD.Core.TextGUIRendererComponent').Alignment,panel,scout}));
+  align:(c=>({h:c.HorizontalAlignment,v:c.VerticalAlignment}))(b.getComponent(P+'/Timer','MOD.Core.TextGUIRendererComponent')),panel,scout}));
 '''], cwd=ROOT, check=True, capture_output=True, text=True)
         data = json.loads(result.stdout.strip().splitlines()[-1])
         timer, instant = data['timer'], data['instant']
@@ -180,7 +180,9 @@ console.log(JSON.stringify({timer:t('/Timer'),instant:t('/Instant'),
         # One row: the right-aligned countdown ends just left of the button, both on the Lv line.
         self.assertEqual(timer['anchoredPosition']['y'], instant['anchoredPosition']['y'])
         self.assertLess(timer['anchoredPosition']['x'], instant['anchoredPosition']['x'])
-        self.assertEqual(data['align'], 5)
+        # The native TextGUIRendererComponent has no legacy Alignment field (a23a64a6a dropped the stray
+        # Alignment=5 copy); right/middle lives in HorizontalAlignment=Right(4) and VerticalAlignment=Middle(512).
+        self.assertEqual(data['align'], {'h': 4, 'v': 512})
         self.assertEqual(data['panel'], data['scout'], 'the Time Accelerator popup copies the scout confirm panel')
 
 

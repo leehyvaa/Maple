@@ -53,6 +53,8 @@ class DungeonOnlyCrystalRegression(unittest.TestCase):
                 ConvertLegacyFragments=function()return false end,LegacyFragmentStoneRate=function()return 0 end}
             _PlayerInventorySupportLogic.ConsolidateEngravingScrolls=function()return {ok=true,changed=false}end
             _InventoryEquipmentBindingPolicyLogic.RepairEquipmentBindings=function()return false end
+            _EquipmentCatalogLogic={EnsureLoaded=function()return true end,
+                GetOwned=function()error('crystal fixture has no equipment to resolve')end}
             _ResourceLedgerDomainLogic.ReportMisfiledBalances=function()return 0 end
             _ResourceLedgerCatalogLogic={IsDynamicStackable=function()return false end,
                 AcceptsIntoStore=function(_,store,id)return store=='STACKABLE' and catalogRows[id]~=nil end}
@@ -155,7 +157,7 @@ class DungeonOnlyCrystalRegression(unittest.TestCase):
             self.assertNotIn(None,row)
             self.assertEqual(row['Source'],row['ko'])
             for language,phrase in {'ko':'던전 밖으로 가져갈 수 없습니다','en':'cannot be taken outside',
-                'zh-cn':'无法带出地牢','zh-tw':'無法帶出地牢','ja':'外へ持ち出すことはできません',
+                'zh-cn':'无法带出副本','zh-tw':'無法帶出地下城','ja':'外へ持ち出すことはできません',
                 'es':'no puede llevarse fuera'}.items():
                 self.assertIn(phrase,row[language])
             self.assertIn('채집하면 일반 보스가 강화',row['ko'])
@@ -399,7 +401,7 @@ class DungeonOnlyCrystalRegression(unittest.TestCase):
         self.assertNotIn(None, locale, 'CSV delimiters must preserve each language column')
         self.assertEqual(locale['Source'], locale['ko'])
         for language, phrase in {'ko': '던전 밖으로 가져갈 수 없습니다', 'en': 'cannot be taken outside',
-            'zh-cn': '无法带出地牢', 'zh-tw': '無法帶出地牢', 'ja': '外へ持ち出すことはできません',
+            'zh-cn': '无法带出副本', 'zh-tw': '無法帶出地下城', 'ja': '外へ持ち出すことはできません',
             'es': 'no puede llevarse fuera'}.items():
             self.assertIn(phrase, locale[language])
 

@@ -29,7 +29,10 @@ class OperatorDirectoryInputRegressionTests(unittest.TestCase):
         self.h.load_class("OperatorPlayerDirectoryLogic")
         self.h.lua.execute(
             r'''
-            _OperationalFlagLogic = { IsFeatureEnabled = function() return true end }
+            -- Resilience policy flags read the memory cache; a cold cache keeps the exception
+            -- restore guard OFF, so an application exception must still block unsafe saves.
+            _OperationalFlagLogic = { IsFeatureEnabled = function() return true end,
+                IsCachedFeatureEnabled = function() return false end }
             _OperatorAuthorizationLogic = { HasCapability = function() return true end,
                 ResolveCapability = function() return {ok=true,code='OK'} end }
             local loadPollPolicy = _PersistenceRuntimePolicyCatalogLogic:GetClientLoadPollPolicy()
@@ -111,6 +114,8 @@ class OperatorDirectoryInputRegressionTests(unittest.TestCase):
             }
 
             manager = {
+                -- RunAccountOperation records request context/failure snapshots on the manager's _T.
+                _T = {},
                 RequestReady = true,
                 BlockUnsafeSaves = function(_, reason)
                     blockedSaves = blockedSaves + 1

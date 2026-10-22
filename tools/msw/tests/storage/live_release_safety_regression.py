@@ -125,6 +125,11 @@ class LiveReleaseSafety(unittest.TestCase):
             assert(not backup:Preserve(context,{'Core'}).ok)
             assert(db['recovery:'..backup.ReleaseId]==nil and db.Core==root)
             failCopy=false
+            -- f84baa32f: an uncertain copy write is read back before a same-byte replay; its absence is
+            -- pending (retryable), never success, and the manifest is still not published.
+            local pending=backup:Preserve(context,{'Core'})
+            assert(not pending.ok and pending.code=='BACKUP_COPY_PENDING' and pending.retryable, tostring(pending.code))
+            assert(db['recovery:'..backup.ReleaseId]==nil and db.Core==root and writes==0)
             assert(backup:Preserve(context,{'Core'}).ok)
             local manifest=_HttpService:JSONDecode(db['recovery:'..backup.ReleaseId])
             assert(#manifest.entries==2 and writes==3)
@@ -149,8 +154,13 @@ class LiveReleaseSafety(unittest.TestCase):
             assert(not backup:ReadSnapshot(context,manifest).ok)
             context.requiredRoots={'Core'}
             assert(backup:Preserve(context,{'Core'}).ok and writes==3)
+            -- f84baa32f: one load context resumes its frozen plan; a later login (fresh context) re-reads and
+            -- verifies the retained release manifest instead of overwriting it.
+            local function relogin() return {storage=storage,originalPayloads={Core=root},requiredRoots={'Core'}} end
+            assert(backup:Preserve(relogin(),{'Core'}).ok and writes==3)
             db[manifest.entries[1].backupKey]=nil
-            assert(not backup:Preserve(context,{'Core'}).ok)
+            assert(not backup:Preserve(relogin(),{'Core'}).ok)
+            assert(writes==3,'a damaged retained backup is never replaced')
         ''')
 
     def test_flags_peer_reconcile_and_failed_reads(self):

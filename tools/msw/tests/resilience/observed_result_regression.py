@@ -330,7 +330,8 @@ class ObservedResultTests(unittest.TestCase):
                 Record=function(_,entity,event)
                   assert(entity==owner and event.exceptionType=='string')
                   exceptionCalls=exceptionCalls+1;error('report transport failure')end}
-              _PlayerBootstrapLogic={RegisterBridgeFoundationPort=function(_,port)foundation=port end}
+              _PlayerBootstrapLogic={RegisterBridgeFoundationPort=function(_,port)foundation=port end,
+                RegisterLeaveReleasePort=function(_,port)assert(type(port.AfterFlush)=='function')end}
               _PlayerRequestBridgeBootstrapSupportLogic={Ensure=function(_,entity)return entity==owner end,Release=function()end}
               _ServerApplicationCompositionLogic:InstallPlayerBootstrapLogicPorts()
               assert(foundation.Ensure(owner))

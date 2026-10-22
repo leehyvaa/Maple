@@ -206,11 +206,19 @@ class OperatorCommandWaitTests(unittest.TestCase):
                 if name=='script.PlayerSaveCoordinatorComponent' then return save end
             end}
             _UtilLogic.ElapsedSeconds=100
-            for _,code in ipairs({'CONNECTION_CONFIGURED','CONNECTION_SAVE_UNCONFIRMED','CONNECTION_FAILED','OPERATION_OUTCOME_UNKNOWN'})do
-                b:StageObservedResult('ExecuteOperatorForm',true,code,0,'original','u');b:FinalizeObservedResult(true)
+            -- 2026-10-21 contract: every completed reply is a candidate, but a failure is final only
+            -- when none of its writes committed and no write is uncertain. These are the real
+            -- (ok=false) connection/outcome failures; a committed unit means the save may have landed.
+            for _,code in ipairs({'CONNECTION_SAVE_UNCONFIRMED','CONNECTION_FAILED','OPERATION_OUTCOME_UNKNOWN'})do
+                b:StageObservedResult('ExecuteOperatorForm',false,code,0,'original','u');b:FinalizeObservedResult(true)
                 assert(not b:FindObservedResult('ExecuteOperatorForm','original').known)
             end
-            for _,code in ipairs({'CONNECTION_SAVED','CONNECTION_VERIFIED'})do
+            -- A request whose write became uncertain (save block) is never a final failure either.
+            unit.committed=false;context.writeUncertain=true
+            b:StageObservedResult('ExecuteOperatorForm',false,'CONNECTION_SAVE_UNCONFIRMED',0,'original','u');b:FinalizeObservedResult(true)
+            assert(not b:FindObservedResult('ExecuteOperatorForm','original').known)
+            context.writeUncertain=nil;unit.committed=true
+            for _,code in ipairs({'CONNECTION_SAVED','CONNECTION_VERIFIED','CONNECTION_CONFIGURED'})do
                 b._T.observedResults=nil;context.pendingCommit=true
                 b:StageObservedResult('ExecuteOperatorForm',true,code,0,'original','u');b:FinalizeObservedResult(true)
                 assert(not b:FindObservedResult('ExecuteOperatorForm','original').known)
@@ -224,6 +232,16 @@ class OperatorCommandWaitTests(unittest.TestCase):
                 local result=b:FindObservedResult('ExecuteOperatorForm','original')
                 assert(result.known and result.ok and result.code==code and result.payloadJson==nil)
             end
+            -- Server metadata may now carry a known non-success code; the connection intent still treats
+            -- an unconfirmed save or unknown outcome as uncertain and never completes on it.
+            authorize_connection();connection:Request('SAVE');local id=connection.RequestId
+            waiter:Advance(2);waiter:Advance(2);assert(#proofs==1 and proofs[1].id==id)
+            observed(connection,proofs[1],true,false,'CONNECTION_SAVE_UNCONFIRMED')
+            assert(connection.RequestId==id and _OperatorCommandWaitLogic:Current(connection.RequestWaitScope,'connection')~=nil)
+            observed(connection,proofs[1],true,true,'OPERATION_OUTCOME_UNKNOWN')
+            assert(connection.RequestId==id and _OperatorCommandWaitLogic:Current(connection.RequestWaitScope,'connection')~=nil)
+            observed(connection,proofs[1],true,true,'CONNECTION_SAVED')
+            assert(connection.RequestId=='' and _OperatorCommandWaitLogic:Current(connection.RequestWaitScope,'connection')==nil)
         ''')
 
     def test_normal_original_ack_has_no_observation_and_keeps_direct_report(self):

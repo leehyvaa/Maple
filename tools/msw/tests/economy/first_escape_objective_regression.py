@@ -64,6 +64,9 @@ class FirstEscapeObjectiveRegression(unittest.TestCase):
             "Copy", "GetBridge", "CurrentChoice", "Preview", "ClaimRow",
         })
         self.lua.execute("""
+            -- 922076a5d: UoW Begin reports its unit through PersistenceComposition.trackUnit,
+            -- which reads the native per-instance _T of the save coordinator port.
+            coordinator._T = coordinator._T or {}
             -- UI reward sorting is a display port; mixed meso/token/stone grants use the real parser.
             _GrowthItemCatalogLogic={GetSnapshot=function() return {} end,
                 ItemSortOrder=function(_,snapshot,id) return id=='expedition_token' and 1 or 2 end}

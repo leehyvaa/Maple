@@ -11,15 +11,24 @@ console.log = () => {};
 try {
   const minigame = UIBuilder.read(path.join(ROOT, "ui/ManualExplorationUI.ui"));
   function requireVisuals(b) {
-    for (const p of ["Player/Cloak", "Player/Hood", "Player/Face", "Player/Buckle"]) {
-      assert(b.getComponent(`${B}/ArrowPanel/${p}`, "MOD.Core.PolygonGUIRendererComponent").Color.a > 0);
+    // 053f0e8df/a79bfb339: the polygon cloak/hood/face/buckle and telegraph lanes were retired; the arrow-dodge
+    // player is drawn by the native avatar (account representative look) under the same Player anchor.
+    for (const type of ["MOD.Core.AvatarGUIRendererComponent", "MOD.Core.CostumeManagerComponent"]) {
+      const component = b.getComponent(`${B}/ArrowPanel/Player/Avatar`, type);
+      assert(component && component.Enable !== false, `Player/Avatar ${type}`);
     }
-    for (let i = 1; i <= 6; i++) for (const p of [`Telegraph${i}/Lane`, `Telegraph${i}/Warning`, `Arrow${i}/Head`, `Arrow${i}/Fletch`]) {
+    assert.equal(b.find(`${B}/ArrowPanel/Player/Avatar`).jsonString.enable ?? true, true, "Player/Avatar visible");
+    for (let i = 1; i <= 6; i++) for (const p of [`Telegraph${i}/Warning`, `Arrow${i}/Head`, `Arrow${i}/Fletch`]) {
       assert(b.find(`${B}/ArrowPanel/${p}`), p);
     }
     for (const p of ["SpikePanel/DragCursor/Halo", "SpikePanel/DragCursor/Core", "LockPanel/Track/Needle/Tip",
-      "MiningPanel/Gauge/Needle/Head", "MiningPanel/OreArt/Crystal1", "MiningPanel/OreArt/Crystal2", "MiningPanel/OreArt/Crystal3"]) {
+      "MiningPanel/Gauge/Needle/Head"]) {
       assert(b.find(`${B}/${p}`), p);
+    }
+    // c1fab19de: the polygon crystals became four ore break-stage sprites (patch_mining_ore_sprites.cjs).
+    for (let stage = 1; stage <= 4; stage++) {
+      const sprite = b.getComponent(`${B}/MiningPanel/OreArt/Stage${stage}`, "MOD.Core.SpriteGUIRendererComponent");
+      assert(sprite && sprite.ImageRUID && sprite.ImageRUID.DataId, `MiningPanel/OreArt/Stage${stage}`);
     }
     const { CAPTIONS } = require("../../builders/patch_manual_exploration_entity_budget.cjs");
     for (const [p, key] of Object.entries(CAPTIONS)) {
@@ -46,9 +55,11 @@ try {
   assert(!shop.find("ScreenRoot/ConfirmPopup/Panel/IconGradeSlot"),"confirmation is not an item grid");
   const home = UIBuilder.read(path.join(ROOT, "ui/HeadquartersUI.ui"));
   require("../../builders/patch_headquarters_entity_budget.cjs").apply(home);
-  for (const p of ["AdminButton", "MiniGameTestButton", "SkillShowcaseButton", "ObjectivesButton", "ContentRoot/HOME/LeagueStartButton"]) {
-    assert(home.getComponent(`ScreenRoot/Window/${p}/ThemeIcon`, "MOD.Core.SpriteGUIRendererComponent").ImageRUID.DataId);
+  // be2fbb117: the minigame/skill demo buttons moved off the home screen into the Maker-only ShowcaseMenuUI.
+  for (const p of ["AdminButton", "ObjectivesButton", "ContentRoot/HOME/LeagueStartButton"]) {
+    assert(home.getComponent(`ScreenRoot/Window/${p}/ThemeIcon`, "MOD.Core.SpriteGUIRendererComponent").ImageRUID.DataId, p);
   }
+  assert(home.find("ScreenRoot/Window/ShowcaseMenuButton"), "showcase menu entry replaces the demo buttons");
   const dispatch = UIBuilder.read(path.join(ROOT, "ui/ExpeditionDispatchUI.ui"));
   require("../../builders/patch_dispatch_entity_budget.cjs").apply(dispatch);
   for (let i = 1; i <= 6; i++) for (const suffix of ["Value", "Bar", "Bar/Fill"]) {

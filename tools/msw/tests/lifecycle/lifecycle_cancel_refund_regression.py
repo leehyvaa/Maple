@@ -64,7 +64,8 @@ class LifecycleCancelRefundRegression(unittest.TestCase):
         self.lua.execute("""
             app, pending, resources, inventory = _FacilityJobApplicationLogic,
                 _PendingJobComponent, _PlayerResourceComponent, _PlayerInventoryComponent
-            coordinator = {WriteInProgress = false, MarkDomainDirty = function() end}
+            -- _T is the engine per-instance table every component has; the UoW request-unit port writes to it.
+            coordinator = {_T = {}, WriteInProgress = false, MarkDomainDirty = function() end}
             manager = {LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end,
                 BuildClientSnapshotJson = function() return "{}" end}
             components = {["script.PendingJobComponent"] = pending, ["script.PlayerResourceComponent"] = resources,
