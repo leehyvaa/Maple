@@ -567,6 +567,10 @@ class LeagueRivalV3Tests(unittest.TestCase):
             _UIScreenStateLogic={Navigate=function() error('registration must not navigate to exploration') end}
             fixtureMakerOnly=true
             _LaunchFeatureGateLogic={IsMakerOnlyVisible=function() return fixtureMakerOnly end}
+            -- The tactical loadout row is presentation only; registration hides it.
+            fixtureTacticalRow=nil
+            _TacticalLoadoutUILogic={SetRowVisible=function(_,host,visible) fixtureTacticalRow=visible end,
+                Refresh=function() end,ClosePicker=function() end,GetLoadoutCsv=function() return '' end}
         ''')
         view=self.h.lua.globals()._LeagueEntryUILogic
         self.h.call('HeadquartersLeaguePresenterLogic','ApplyExpeditionLevel',2)
@@ -574,6 +578,7 @@ class LeagueRivalV3Tests(unittest.TestCase):
         self.h.call('LeagueEntryUILogic','ApplyEntryOptions',state)
         self.assertEqual(view.HeaderText.Text,'ui.league.diamond_roster_prompt')
         self.assertFalse(view.AutoProgressButton.Entity.Enable)
+        self.assertFalse(self.h.lua.globals().fixtureTacticalRow)
         self.assertEqual(view.StartButton.Entity.TextGUIRendererComponent.Text,'ui.league.diamond_roster_confirm')
         self.assertTrue(self.h.call('HeadquartersLeaguePresenterLogic','CanEnterFromHome',state))
         self.h.call('LeagueEntryUILogic','EnterStartedMatch',{'registrationOnly':True})

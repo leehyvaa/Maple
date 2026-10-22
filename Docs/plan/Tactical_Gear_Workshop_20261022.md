@@ -325,7 +325,7 @@ run.rules.manualCombatPacing = "LIVE_V1"   -- 런 시작 시에만 기록. 없�
 >   자동 후퇴 전투는 처치 보상·드롭 기록·노드 쿨타임 없이 노드 점유만 푼다(`TACTICAL_RETREAT`).
 > - 공유 보스 자동 전투의 힐은 파티별 피해 창이 없어 "생존 평균 HP ≤ 40%"만으로 쓴다.
 > - 첫 행동 전 취소 환불은 `SupportCancelBeforeFirstAction`에 연결돼 있으나, 이 경로를 부르는 라이브 화면·요청은 현재 없다. 연결할 때는 Inventory도 UoW에 넣어야 한다.
-> - 리그 진입 화면(`LeagueEntryUI`)의 로드아웃 칸은 아직 없다. 리그 수동 진입은 `tacticalGearIds`를 받으면 그대로 차감·장착한다.
+> - 리그 진입 화면(`LeagueEntryUI`)도 소대 분석 카드에 같은 3칸·선택 패널을 둔다(`TacticalLoadoutUILogic` 호스트 `LEAGUE`, 출발 화면과 선택 공유 안 함). `MATCH` 진입은 `rosterJson.tacticalGearIds`(CSV)로 보내 수동 진입이면 런 시작 때, 자동 진행이면 자동 출발(`strategyPlan.tacticalGearIds`) 때 차감한다. 다이아 주력 등록(`REGISTER`)은 런이 없어 칸을 숨긴다. 두 화면 모두 스탯 6줄 간격을 40px로 줄여 장비 칸이 스탯 5·6줄과 겹치지 않게 했다.
 
 ---
 
@@ -454,7 +454,7 @@ run.rules.manualCombatPacing = "LIVE_V1"   -- 런 시작 시에만 기록. 없�
 - 대원 확정(`MEMBERS`) 단계 하단에 "전술장비" 3칸 줄 추가(새 단계 추가 대신 같은 화면 → 클릭 수 증가 없음).
 - 칸 탭 → 보유 목록 팝업(종류별 그룹, 등급별 보유 수). 이미 다른 칸에 같은 종류가 있으면 해당 종류 전체 비활성 + "같은 종류는 1개만".
 - 빈 칸 허용. "제작소로 가기" 링크(보유 0일 때).
-- 리그전 입장 화면도 같은 컴포넌트 재사용, `rosterJson`에 `gearIds` 포함(길이 제한 확인 §12 V-6).
+- 리그전 입장 화면도 같은 컴포넌트 재사용, `rosterJson`에 `tacticalGearIds`(CSV) 포함(요청 문자열 상한 16 KiB 안, 2026-10-22 구현).
 
 ### 9.2 홈 진입 버튼
 

@@ -1,6 +1,6 @@
 "use strict";
 // Tactical gear UI (Docs/plan/Tactical_Gear_Workshop_20261022.md §7-§9). Re-running is idempotent.
-//  - Dispatch member step: a three-slot loadout row inside the squad analysis card and a gear picker panel.
+//  - Dispatch and league member steps: a three-slot loadout row inside the squad analysis card and a gear picker panel.
 const path = require("node:path");
 const root = path.resolve(__dirname, "../../..");
 process.chdir(root);
@@ -24,12 +24,14 @@ function textOn(b, p, value, opts = {}) {
   b.patchComponent(p, T, {
     Font: "Maple", IsRichText: false, BestFit: true, MinSize: Math.min(14, opts.font ?? 22), MaxSize: opts.font ?? 22,
     Overflow: opts.overflow ?? 2, IsLocalizationKey: String(value).startsWith("ui."),
+    // Locale keys translate through the native table (ui_localization_contract).
+    AllowAutomaticTranslation: String(value).startsWith("ui."),
   });
 }
 
 function keyButton(b, p, key, opts) {
   b.button(p, key, { pos: opts.pos, rect_size: opts.size, image_ruid: opts.image, bg_color: "#FFFFFF", font_size: opts.font ?? 24 });
-  b.patchComponent(p, T, { Font: "Maple", FontStyle: 1, BestFit: true, MinSize: 14, MaxSize: opts.font ?? 24, Overflow: 2, IsLocalizationKey: true });
+  b.patchComponent(p, T, { Font: "Maple", FontStyle: 1, BestFit: true, MinSize: 14, MaxSize: opts.font ?? 24, Overflow: 2, IsLocalizationKey: true, AllowAutomaticTranslation: true });
 }
 
 function iconOn(b, p, opts) {
@@ -43,46 +45,63 @@ function slotButton(b, p, opts) {
   b.patchComponent(p, T, { FontColor: { r: 1, g: 1, b: 1, a: 0 } });
 }
 
-// ---- Dispatch member step ----
-const DISPATCH = "ui/ExpeditionDispatchUI" + EXT;
-const d = UIBuilder.read(DISPATCH);
-const members = "ScreenRoot/Window/Content/MembersStep";
-const row = members + "/SquadAnalysis/Tactical";
-d.empty(row, { pos: [0, -88], rect_size: [420, 112] });
-textOn(d, row + "/Title", "ui.dispatch.tactical.title", { pos: [0, 42], size: [410, 26], font: 20, bold: true });
-for (let i = 1; i <= SLOT_COUNT; i++) {
-  const sp = `${row}/Slot${i}`;
-  slotButton(d, sp, { pos: [(i - 2) * 136, -14], size: [126, 80] });
-  iconOn(d, sp + "/Icon", { pos: [-26, 0], size: [52, 52], enable: false });
-  textOn(d, sp + "/Tier", "", { pos: [30, 14], size: [60, 26], font: 18, bold: true, color: EFFECT });
-  textOn(d, sp + "/Empty", "+", { pos: [0, 0], size: [110, 60], font: 40, bold: true, color: SOFT });
+// ---- Member steps (dispatch and league entry share the squad analysis card and member list frame) ----
+// The six stat rows tighten to a 40px pitch so the loadout row fits between them and the equipment button.
+function compactAnalysis(b, members) {
+  const card = members + "/SquadAnalysis";
+  for (let i = 1; i <= 6; i++) b.patch(`${card}/Stat${i}`, { pos: [0, 152 - (i - 1) * 40] });
+  b.patch(card + "/Equipment", { pos: [0, -220] });
+  b.patch(card + "/Hint", { pos: [0, -278] });
 }
 
-const picker = members + "/TacticalPicker";
-d.panel(picker, { pos: [-238, -70], rect_size: [944, 460], image_ruid: r["panel-content"], color: "#FFFFFF", raycast: true, enable: false });
-textOn(d, picker + "/Title", "ui.dispatch.tactical.picker_title", { pos: [-60, 186], size: [700, 40], font: 28, bold: true });
-d.button(picker + "/Close", "", { pos: [420, 186], rect_size: [72, 72], image_ruid: r["button-square"], bg_color: "#FFFFFF", sprite_type: 0 });
-d.patchComponent(picker + "/Close", T, { FontColor: { r: 1, g: 1, b: 1, a: 0 } });
-d.sprite(picker + "/Close/Icon", { rect_size: [44, 44], image_ruid: r["icon-close"], sprite_type: 0, color: "#FFFFFF" });
-for (let k = 1; k <= KINDS; k++) {
-  const y = 118 - (k - 1) * 84;
-  const rp = `${picker}/Row${k}`;
-  d.sprite(rp, { pos: [0, y], rect_size: [900, 78], image_ruid: r["panel-row-ivory"], color: "#FFFFFF" });
-  textOn(d, rp + "/KindName", "", { pos: [-330, 0], size: [200, 40], font: 24, bold: true });
-  for (let t = 1; t <= TIERS; t++) {
-    const op = `${rp}/Tier${t}`;
-    slotButton(d, op, { pos: [-110 + (t - 1) * 220, 0], size: [206, 70] });
-    iconOn(d, op + "/Icon", { pos: [-70, 0], size: [48, 48] });
-    textOn(d, op + "/TierLabel", "", { pos: [6, 14], size: [100, 26], font: 18, bold: true, color: EFFECT });
-    textOn(d, op + "/Owned", "", { pos: [16, -14], size: [120, 26], font: 18 });
-    d.sprite(op + "/SelectedRing", { rect_size: [218, 82], image_ruid: r["slot-selected-ring"], color: "#FFFFFF", enable: false });
+function memberLoadout(b, members) {
+  compactAnalysis(b, members);
+  const row = members + "/SquadAnalysis/Tactical";
+  b.empty(row, { pos: [0, -124], rect_size: [420, 112] });
+  textOn(b, row + "/Title", "ui.dispatch.tactical.title", { pos: [0, 42], size: [410, 26], font: 20, bold: true });
+  for (let i = 1; i <= SLOT_COUNT; i++) {
+    const sp = `${row}/Slot${i}`;
+    slotButton(b, sp, { pos: [(i - 2) * 136, -14], size: [126, 80] });
+    iconOn(b, sp + "/Icon", { pos: [-26, 0], size: [52, 52], enable: false });
+    textOn(b, sp + "/Tier", "", { pos: [30, 14], size: [60, 26], font: 18, bold: true, color: EFFECT });
+    textOn(b, sp + "/Empty", "+", { pos: [0, 0], size: [110, 60], font: 40, bold: true, color: SOFT });
   }
+  // The picker covers the member list frame (same rect) while a slot is being filled.
+  const picker = members + "/TacticalPicker";
+  b.panel(picker, { pos: [-238, -70], rect_size: [944, 460], image_ruid: r["panel-content"], color: "#FFFFFF", raycast: true, enable: false });
+  textOn(b, picker + "/Title", "ui.dispatch.tactical.picker_title", { pos: [-60, 186], size: [700, 40], font: 28, bold: true });
+  b.button(picker + "/Close", "", { pos: [420, 186], rect_size: [72, 72], image_ruid: r["button-square"], bg_color: "#FFFFFF", sprite_type: 0 });
+  b.patchComponent(picker + "/Close", T, { FontColor: { r: 1, g: 1, b: 1, a: 0 } });
+  b.sprite(picker + "/Close/Icon", { rect_size: [44, 44], image_ruid: r["icon-close"], sprite_type: 0, color: "#FFFFFF" });
+  for (let k = 1; k <= KINDS; k++) {
+    const y = 118 - (k - 1) * 84;
+    const rp = `${picker}/Row${k}`;
+    b.sprite(rp, { pos: [0, y], rect_size: [900, 78], image_ruid: r["panel-row-ivory"], color: "#FFFFFF" });
+    textOn(b, rp + "/KindName", "", { pos: [-330, 0], size: [200, 40], font: 24, bold: true });
+    for (let t = 1; t <= TIERS; t++) {
+      const op = `${rp}/Tier${t}`;
+      slotButton(b, op, { pos: [-110 + (t - 1) * 220, 0], size: [206, 70] });
+      iconOn(b, op + "/Icon", { pos: [-70, 0], size: [48, 48] });
+      textOn(b, op + "/TierLabel", "", { pos: [6, 14], size: [100, 26], font: 18, bold: true, color: EFFECT });
+      textOn(b, op + "/Owned", "", { pos: [16, -14], size: [120, 26], font: 18 });
+      b.sprite(op + "/SelectedRing", { rect_size: [218, 82], image_ruid: r["slot-selected-ring"], color: "#FFFFFF", enable: false });
+    }
+  }
+  keyButton(b, picker + "/Clear", "ui.dispatch.tactical.clear", { pos: [-300, -204], size: [220, 44], image: r["button-secondary"], font: 22 });
+  textOn(b, picker + "/Note", "ui.dispatch.tactical.hint", { pos: [120, -204], size: [620, 44], font: 18, color: SOFT });
+  migrate(b);
+  return { tactical: b.getId(row), picker: b.getId(picker) };
 }
-keyButton(d, picker + "/Clear", "ui.dispatch.tactical.clear", { pos: [-300, -204], size: [220, 44], image: r["button-secondary"], font: 22 });
-textOn(d, picker + "/Note", "ui.dispatch.tactical.hint", { pos: [120, -204], size: [620, 44], font: 18, color: SOFT });
-migrate(d);
-d.write(DISPATCH);
-console.log(JSON.stringify({ output: DISPATCH, tactical: d.getId(row), picker: d.getId(picker) }));
+
+for (const [file, members] of [
+  ["ui/ExpeditionDispatchUI" + EXT, "ScreenRoot/Window/Content/MembersStep"],
+  ["ui/LeagueEntryUI" + EXT, "ScreenRoot/Window/ContentRoot/MembersStep"],
+]) {
+  const b = UIBuilder.read(file);
+  const ids = memberLoadout(b, members);
+  b.write(file);
+  console.log(JSON.stringify({ output: file, ...ids }));
+}
 
 // ---- Manual exploration bag: tactical gear row under the carried grid + detail/use panel ----
 const MANUAL = "ui/ManualExplorationUI" + EXT;

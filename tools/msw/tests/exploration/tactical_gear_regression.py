@@ -264,5 +264,32 @@ class TacticalGearRegression(unittest.TestCase):
         ''')
 
 
+    def test_loadout_picks_stay_with_their_member_step_host(self):
+        # Dispatch and league entry share one loadout logic; picks never leak into the other start request.
+        self.lua.execute('_TacticalLoadoutUILogic = nil')
+        self.h.load_class('TacticalLoadoutUILogic')
+        self.run_lua('''
+            _EntityService = {GetEntityByPath=function() return nil end}
+            _UserService = {LocalPlayer=nil}
+            _PresentationCopyCatalogLogic = {Text=function(_, key) return key end, Format=function(_, key) return key end}
+            local l = _TacticalLoadoutUILogic
+            l.Dto = {slotCount=3, gear={
+                {gearId="tg_heal_potion_1", kind="HEAL_POTION", tier=1, owned=2},
+                {gearId="tg_smoke_bomb_1", kind="SMOKE_BOMB", tier=1, owned=1},
+                {gearId="tg_smoke_bomb_2", kind="SMOKE_BOMB", tier=2, owned=1}}}
+            l.Slots = {"", "", ""}
+            l:Refresh("DISPATCH")
+            l:OpenPicker(1) l:Choose("HEAL_POTION", 1)
+            l:OpenPicker(2) l:Choose("SMOKE_BOMB", 1)
+            l:OpenPicker(3) l:Choose("SMOKE_BOMB", 2)
+            assert(l:GetLoadoutCsv("DISPATCH") == "tg_heal_potion_1,tg_smoke_bomb_1", l:GetLoadoutCsv("DISPATCH"))
+            assert(l:GetLoadoutCsv("LEAGUE") == "")
+            l:Refresh("LEAGUE")
+            assert(l:GetLoadoutCsv("LEAGUE") == "" and l:GetLoadoutCsv("DISPATCH") == "")
+            l:OpenPicker(1) l:Choose("SMOKE_BOMB", 2)
+            l:Refresh("LEAGUE")
+            assert(l:GetLoadoutCsv("LEAGUE") == "tg_smoke_bomb_2")
+        ''')
+
 if __name__ == '__main__':
     unittest.main()

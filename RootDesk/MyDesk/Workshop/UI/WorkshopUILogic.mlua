@@ -294,6 +294,14 @@ script WorkshopUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Repaints the open workshop's recipe names, costs and effects after a runtime language change.
+		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED" then return end
+		if isvalid(self.ScreenRoot) and self.ScreenRoot.Enable then self:Render() end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
 	handler OnWorkshopResult(UIPresentationEvent event)
 		-- Accepts only the workshop request this screen still owns, then renders the returned projection.
 		if event.Action ~= "GetWorkshop" and event.Action ~= "CraftTacticalGear" then return end

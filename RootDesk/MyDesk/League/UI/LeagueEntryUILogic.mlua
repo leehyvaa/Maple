@@ -191,6 +191,7 @@ script LeagueEntryUILogic extends Logic
 		self.HeaderText.Text = _PresentationCopyCatalogLogic:Text("ui.league.020")
 		self:SetState("LOADING")
 		self:Refresh()
+		_TacticalLoadoutUILogic:Refresh("LEAGUE")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -205,6 +206,7 @@ script LeagueEntryUILogic extends Logic
 		self.RenderGeneration += 1
 		self.AppearanceReady = false
 		_LeagueRewardTablePresenterLogic:Hide()
+		_TacticalLoadoutUILogic:ClosePicker()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -674,7 +676,10 @@ script LeagueEntryUILogic extends Logic
 			self.HeaderText.Text = _PresentationCopyCatalogLogic:Text("ui.league.diamond_roster_prompt")
 			self.AutoProgressButton.Entity.Enable = false
 			self.StartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.league.diamond_roster_confirm")
+			-- Registration starts no run, so no tactical gear is carried.
+			_TacticalLoadoutUILogic:SetRowVisible("LEAGUE", false)
 		else
+			_TacticalLoadoutUILogic:SetRowVisible("LEAGUE", true)
 			self.AutoProgressButton.Entity.Enable = true
 			self.HeaderText.Text = _PresentationCopyCatalogLogic:Text("ui.league.020")
 			self.StartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.league.007")
@@ -698,8 +703,12 @@ script LeagueEntryUILogic extends Logic
 		if bridge == nil then self:SetState("ERROR");return end
 		self:InstallRecovery()
 		local intent = (self.League.diamondRosterRequired == true or self.League.diamondPublicationPending == true) and "REGISTER" or "MATCH"
+		-- The carried tactical gear rides in the roster; the server charges it when the league run starts.
+		local gear = intent == "MATCH" and _TacticalLoadoutUILogic:GetLoadoutCsv("LEAGUE") or ""
+		self._T.entryTacticalGear = gear
 		local request = {actionId="league-start-".._UtilLogic:NewGuid(),visit=self._T.entryVisit or 0,autoProgress=self.AutoProgress,
-			rosterJson=_HttpService:JSONEncode({memberIds=self.Selected,entryIntent=intent,expectedEntryVersion=self.League.entryVersion})}
+			rosterJson=_HttpService:JSONEncode({memberIds=self.Selected,entryIntent=intent,expectedEntryVersion=self.League.entryVersion,
+				tacticalGearIds=gear ~= "" and gear or nil})}
 		if not _LeagueEntryRequestRecoveryLogic:Begin("StartLeagueMatch",request) then return end
 		self._T.entryRequest=request
 		self.PendingActionId=request.actionId
@@ -745,6 +754,8 @@ script LeagueEntryUILogic extends Logic
 			themeId = tostring(payload.themeId or ""),
 			-- An automatic league entry starts at once with the fixed disposition (2026-10-16).
 			startIntent = progressMode == "AUTO",
+			-- Auto entries charge the gear with the auto start request; manual ones already did at run start.
+			tacticalGearIds = progressMode == "AUTO" and tostring(self._T.entryTacticalGear or "") or "",
 			dungeonName = _PresentationCopyCatalogLogic:ContentText("dungeon", dungeonId, dungeonId) })
 		log("DE-LEAGUE MATCH_ENTER mode=" .. progressMode .. " dungeon=" .. dungeonId
 			.. " resumed=" .. tostring(payload.resumed == true))
@@ -778,6 +789,7 @@ script LeagueEntryUILogic extends Logic
 		self:RenderInfo()
 		self:RenderCandidates()
 		self:RenderSelection()
+		_TacticalLoadoutUILogic:Render()
 	end
 
 	@ExecSpace("ClientOnly")

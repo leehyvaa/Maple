@@ -1,8 +1,8 @@
 @Logic
 script TacticalLoadoutUILogic extends Logic
 
-	-- Dispatch member step loadout: three tactical gear slots and a picker. The choice is a client
-	-- convenience only; the server re-validates ownership, kinds and slot count when the run starts.
+	-- Member step loadout (dispatch and league entry): three tactical gear slots and a picker. The choice
+	-- is a client convenience only; the server re-validates ownership, kinds and slot count at run start.
 
 	property table Bindings = {}
 
@@ -16,10 +16,16 @@ script TacticalLoadoutUILogic extends Logic
 
 	property table Kinds = { "HEAL_POTION", "SMOKE_BOMB", "SCOUT_CIRCLE", "TRAP_KIT" }
 
+	-- Both member steps author the same SquadAnalysis/Tactical row and TacticalPicker panel.
+	property table HostRoots = { DISPATCH = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/",
+		LEAGUE = "/ui/LeagueEntryUI/ScreenRoot/Window/ContentRoot/MembersStep/" }
+
+	property string Host = "DISPATCH"
+
 	@ExecSpace("ClientOnly")
 	method Entity Control(string path)
-		-- Resolves one control below the dispatch member step by its authored path.
-		return _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/" .. path)
+		-- Resolves one control below the active host's member step by its authored path.
+		return _EntityService:GetEntityByPath((self.HostRoots[self.Host] or "") .. path)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -43,19 +49,23 @@ script TacticalLoadoutUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Wires the slot row and the picker grid once per session.
+		-- Wires each host's slot row and picker grid once per session; a press always acts on the active host.
 		self.Slots = {}
-		for index = 1, self:SlotCount() do
-			self.Slots[index] = ""
-			self:Wire("SquadAnalysis/Tactical/Slot" .. tostring(index), function() self:OpenPicker(index) end)
-		end
-		self:Wire("TacticalPicker/Close", function() self:ClosePicker() end)
-		self:Wire("TacticalPicker/Clear", function() self:Choose("", 0) end)
-		for row, kind in ipairs(self.Kinds) do
-			for tier = 1, 3 do
-				self:Wire("TacticalPicker/Row" .. tostring(row) .. "/Tier" .. tostring(tier), function() self:Choose(kind, tier) end)
+		for index = 1, self:SlotCount() do self.Slots[index] = "" end
+		for _, host in ipairs({ "DISPATCH", "LEAGUE" }) do
+			self.Host = host
+			for index = 1, self:SlotCount() do
+				self:Wire("SquadAnalysis/Tactical/Slot" .. tostring(index), function() self:OpenPicker(index) end)
+			end
+			self:Wire("TacticalPicker/Close", function() self:ClosePicker() end)
+			self:Wire("TacticalPicker/Clear", function() self:Choose("", 0) end)
+			for row, kind in ipairs(self.Kinds) do
+				for tier = 1, 3 do
+					self:Wire("TacticalPicker/Row" .. tostring(row) .. "/Tier" .. tostring(tier), function() self:Choose(kind, tier) end)
+				end
 			end
 		end
+		self.Host = "DISPATCH"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -74,9 +84,13 @@ script TacticalLoadoutUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Refresh()
-		-- Re-reads owned gear when the member step opens; the last projection renders meanwhile.
+	method void Refresh(string host)
+		-- Re-reads owned gear when a member step opens; picks never carry over between dispatch and league.
 		self:ClosePicker()
+		if host ~= self.Host then
+			self.Host = host
+			for index = 1, #self.Slots do self.Slots[index] = "" end
+		end
 		self:Render()
 		local player = _UserService.LocalPlayer
 		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
@@ -154,8 +168,9 @@ script TacticalLoadoutUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string GetLoadoutCsv()
-		-- Carried gear ids in slot order for the start request; owned stock is re-checked by the server.
+	method string GetLoadoutCsv(string host)
+		-- Carried gear ids in slot order for that host's start request; owned stock is re-checked by the server.
+		if host ~= self.Host then return "" end
 		local ids = {}
 		for _, gearId in ipairs(self.Slots or {}) do
 			if gearId ~= "" and self:FindById(gearId) ~= nil then table.insert(ids, gearId) end
@@ -224,6 +239,17 @@ script TacticalLoadoutUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SetRowVisible(string host, boolean visible)
+		-- Hides the slot row where no run starts (league roster registration).
+		local active = self.Host
+		self.Host = host
+		local row = self:Control("SquadAnalysis/Tactical")
+		if isvalid(row) then row.Enable = visible end
+		if not visible then self:ClosePicker() end
+		self.Host = active
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Render()
 		-- Draws the loadout from the last projection; nothing here is authoritative.
 		self:RenderSlots()
@@ -250,6 +276,6 @@ script TacticalLoadoutUILogic extends Logic
 			if gear == nil or (gear.owned or 0) < 1 or index > self:SlotCount() then self.Slots[index] = "" end
 		end
 		self:Render()
-		log("[VRF] DE-TACTICAL LOADOUT_READY gear=" .. tostring(#payload.gear) .. " loadout=" .. self:GetLoadoutCsv())
+		log("[VRF] DE-TACTICAL LOADOUT_READY gear=" .. tostring(#payload.gear) .. " host=" .. self.Host .. " loadout=" .. self:GetLoadoutCsv(self.Host))
 	end
 end
