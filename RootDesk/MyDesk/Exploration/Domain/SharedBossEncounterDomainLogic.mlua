@@ -1171,11 +1171,16 @@ script SharedBossEncounterDomainLogic extends Logic
 				-- A retried terminal read must preserve withdrawal, including after the original END cursor.
 				local withdrawn = encounter.bossKind == "MAIN" and encounter.state == "EXPIRED"
 					and encounter.runtime.winner == "CANCELLED"
+				-- A tactical smoke retreat closes only this expedition's view, never as a defeat.
+				local notice = party.sharedBossRetreatNotice
+				local retreated = type(notice) == "table" and notice.bossInstanceId == encounter.bossInstanceId
+					and notice.combatId == replayCombatId
 				table.insert(cues,{type="END",tick=encounter.runtime.currentTick or 0,
-					winner=withdrawn and "CANCELLED" or (encounter.hp <= 0 and "PARTY" or "MONSTER"),
+					winner=withdrawn and "CANCELLED" or (retreated and "RETREAT" or (encounter.hp <= 0 and "PARTY" or "MONSTER")),
 					reason=withdrawn and "INVASION" or nil,sequence=sourceCount+1})
 			end
 			party.sharedBossReplayInstanceId = nil
+			party.sharedBossRetreatNotice = nil
 		end
 		party.sharedBossReplayCursor = deliveredCursor
 		local chunk = {combatId=replayCombatId,bossInstanceId=encounter.bossInstanceId,cues=cues,terminal=terminal}
@@ -1714,7 +1719,9 @@ script SharedBossEncounterDomainLogic extends Logic
 		for partyId, row in pairs(encounter.contributionLedger or {}) do
 			if row.exited ~= true and row.disqualified ~= true then
 				row.partyId = partyId
-				sumD += row.damage or 0
+				-- Damage already paid out by a tactical smoke retreat is not split again (no paidDamage = unchanged).
+				row.splitDamage = math.max(0, (row.damage or 0) - (row.paidDamage or 0))
+				sumD += row.splitDamage
 				sumT += row.tanking or 0
 				sumH += row.healing or 0
 				table.insert(rows, row)
@@ -1732,7 +1739,7 @@ script SharedBossEncounterDomainLogic extends Logic
 		local weightSum = weightD + weightT + weightH
 		for _, row in ipairs(rows) do
 			local score = 0
-			if weightSum > 0 and sumD > 0 then score += (weightD / weightSum) * ((row.damage or 0) / sumD) end
+			if weightSum > 0 and sumD > 0 then score += (weightD / weightSum) * ((row.splitDamage or 0) / sumD) end
 			if weightSum > 0 and sumT > 0 then score += (weightT / weightSum) * ((row.tanking or 0) / sumT) end
 			if weightSum > 0 and sumH > 0 then score += (weightH / weightSum) * ((row.healing or 0) / sumH) end
 			row.score = score
@@ -1767,6 +1774,12 @@ script SharedBossEncounterDomainLogic extends Logic
 			left -= 1
 		end
 		return rows
+	end
+
+	method integer RemainingRetreatPool(table encounter, string resourceId, integer quantity)
+		-- A kill pool minus the units smoke retreats already paid from it; encounters without retreats are unchanged.
+		local paid = encounter.retreatPaidUnits ~= nil and (encounter.retreatPaidUnits[resourceId] or 0) or 0
+		return math.max(0, quantity - paid)
 	end
 
 	method table AllocateIntegerPool(integer totalUnits, table rows)
@@ -1903,7 +1916,7 @@ script SharedBossEncounterDomainLogic extends Logic
 		local hiddenAllocations = {}
 
 		if encounter.bossKind == "DIMENSIONAL" then
-			local allocated = self:AllocateIntegerPool(1, rows)
+			local allocated = self:AllocateIntegerPool(self:RemainingRetreatPool(encounter, "dimension_crystal", 1), rows)
 			crystalAllocations = allocated.allocations or {}
 			for _, allocation in ipairs(crystalAllocations) do
 				local party = run.parties ~= nil and run.parties[allocation.key] or nil
@@ -1938,7 +1951,8 @@ script SharedBossEncounterDomainLogic extends Logic
 			local equipmentBonusBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_EQUIPMENT_BONUS_BP")
 			local itemBundle = _ManualRewardSummaryDomainLogic ~= nil and _ManualRewardSummaryDomainLogic:BuildHiddenBossResourceBundle(rareResource) or nil
 			if itemBundle ~= nil and itemBundle.resources ~= nil and _ManualRewardSummaryDomainLogic ~= nil then
-				for resId, rawQty in pairs(itemBundle.resources) do
+				for resId, bundleQty in pairs(itemBundle.resources) do
+					local rawQty = self:RemainingRetreatPool(encounter, resId, bundleQty)
 					if rawQty > 0 then
 						local allocated = self:AllocateIntegerPool(rawQty, rows)
 						if allocated ~= nil and allocated.allocations ~= nil then
@@ -1993,7 +2007,8 @@ script SharedBossEncounterDomainLogic extends Logic
 				if bundle ~= nil and bundle.resources ~= nil then
 					for _, resourceId in ipairs({ "low_mana_stone", "mid_mana_stone", "high_mana_stone" }) do
 						local rawQty = bundle.resources[resourceId] or 0
-						local scaledQty = math.floor(rawQty * bossTierMultiplierBp / bpFull)
+						local scaledQty = self:RemainingRetreatPool(encounter, resourceId,
+							math.floor(rawQty * bossTierMultiplierBp / bpFull))
 						if scaledQty > 0 then
 							local allocated = self:AllocateIntegerPool(scaledQty, rows)
 							if allocated ~= nil and allocated.allocations ~= nil then

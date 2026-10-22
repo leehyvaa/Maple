@@ -144,6 +144,8 @@ script ManualExplorationBagUILogic extends Logic
 	method void RefreshInventory(string sessionKey)
 		local c = self:GetContext(sessionKey)
 		if c == nil or c.InventoryGridView == nil or not isvalid(c.InventoryItemTemplate) then return end
+		-- The tactical gear row sits under the carried grid and follows every projection, not the cargo signature.
+		_TacticalBagUILogic:Render()
 		local party = c.GetPlayerParty()
 		local cargo = party ~= nil and party.cargo or nil
 		local rows = cargo ~= nil and (cargo.rows or {}) or {}

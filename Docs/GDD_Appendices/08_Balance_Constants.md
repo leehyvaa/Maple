@@ -161,6 +161,13 @@
 | `TACTICAL_AMBUSH_SENSE_FLAT` | 감지 +10 (현재 노드 한정·중첩 불가) |
 | `REMOVE_TRACE` | 현재 노드에 연결된 자기 흔적 즉시 삭제 (양 끝 보관 기록, 먼 구간 보존) |
 | `TRACE_BASE_TICKS` | 30틱 |
+| `TACTICAL_GEAR_SLOT_COUNT` | 3 (전술장비 휴대 칸, 종류 중복 불가, 2026-10-22) |
+| `TACTICAL_GEAR_STACK_MAX` / `TACTICAL_GEAR_CRAFT_MAX_QUANTITY` | 보유 99 / 1회 제작 10 |
+| `TACTICAL_TRAP_DAMAGE_FLOOR_BP` / `TACTICAL_TRAP_AGI_REDUCTION_BP_PER_POINT` / `TACTICAL_TRAP_HP_FLOOR_BP` | 함정 피해 하한 20% / 평균 민첩 1당 −0.75% / 대원 HP 하한 1% |
+| `TACTICAL_AUTO_HEAL_AVG_HP_BP` / `TACTICAL_AUTO_FORECAST_WINDOW_TICKS` | 자동 힐: 생존 평균 HP 40% 이하 + 최근 60틱 피해 속도로 패배 예상 |
+| `TACTICAL_AUTO_SMOKE_DEAD_MEMBERS` / `TACTICAL_AUTO_SMOKE_ENEMY_HP_BP` | 자동 연막: 2명 이상 쓰러짐 + 적 HP 25% 이상 |
+| `TACTICAL_AUTO_SCOUT_AVG_HP_BP` / `TACTICAL_AUTO_TRAP_MIN_LINKS` | 자동 정찰: 던전 안 평균 HP 50% 이하 / 자동 함정: 연결 3개 이상 갈림길 |
+| 전술장비 등급 효과 (`TacticalGearData`) | 힐 30/40/50%, 연막 직전 노드/무료 이동 1/2회, 정찰 반경 2/2+함정/3, 함정 30/40/50% |
 | `TRACE_MIN_TICKS` | 20틱 (테마 보정 전) |
 | `EXHAUSTED_TRACE_BONUS_TICKS` | +10틱 |
 | `TRACE_RECENT_TICKS` | 20틱 이하 선명, 21틱 이상 흐릿 |

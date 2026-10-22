@@ -454,7 +454,9 @@ script ManualExplorationCommandDomainLogic extends Logic
 			and command ~= "ABANDON_RUN" and command ~= "EMERGENCY_ESCAPE"
 			and (not ((isV2Boss or (run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1"))
 				and command == "RESOLVE_BOSS_TICK"))
-		local freeMove = command == "MOVE_PARTY" and (party.freeMoveCredits or 0) > 0
+		-- Smoke retreat moves spend no gauge, so no dungeon time passes and other expeditions stay put.
+		local freeMove = command == "MOVE_PARTY" and ((party.freeMoveCredits or 0) > 0
+			or _TacticalGearCombatDomainLogic:IsRetreatMovePending(party))
 		if consumesTurn and not freeMove then
 			local prepared = _ManualExplorationRunDomainLogic:PrepareActionGauge(run, party)
 			if (prepared ~= nil and prepared.ok ~= true and run.state == "TIMEOUT") or run.state == "TIMEOUT" then
@@ -543,6 +545,11 @@ script ManualExplorationCommandDomainLogic extends Logic
 				and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_NODE_CAPACITY_DEFEATED")
 				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_NODE_CAPACITY_ACTIVE"))
 			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NODE_CAPACITY_NORMAL")
+		local retreating = _TacticalGearCombatDomainLogic:IsRetreatMovePending(party)
+		if retreating and _ExplorationRunQueryLogic:CountActivePartiesAtNode(run, destinationNodeId, party.partyId) >= nodeCapacity then
+			-- A smoke retreat picks another neighbour; a full node costs nothing and keeps the move.
+			return "NODE_CONGESTED"
+		end
 		if _ExplorationRunQueryLogic:CountActivePartiesAtNode(run, destinationNodeId, party.partyId) >= nodeCapacity then
 			-- Sequential simulation uses the global gauge ordering as the documented same-tick tie breaker.
 			_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, party.supply
@@ -560,7 +567,9 @@ script ManualExplorationCommandDomainLogic extends Logic
 		local moveCost = _DungeonExplorationRulesLogic:GetMoveSupplyCost(party.snapshots or {},
 			run.dungeonTheme or "",
 			run.environment.unstable == true)
-		if (party.freeMoveCredits or 0) > 0 then
+		if retreating then
+			moveCost = 0
+		elseif (party.freeMoveCredits or 0) > 0 then
 			party.freeMoveCredits -= 1
 			moveCost = 0
 			log("DE-EVENT FREE_MOVE remaining=" .. tostring(party.freeMoveCredits))
@@ -573,6 +582,15 @@ script ManualExplorationCommandDomainLogic extends Logic
 		party.lastMoveActualNodeId = destinationNodeId
 		party.discoveredNodeTypes[destinationNodeId] = _ExplorationRunQueryLogic:GetDiscoveryNodeType(run, destinationNodeId)
 		_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, destinationNodeId, party.lastNodeId)
+		if retreating and _TacticalGearCombatDomainLogic:ConsumeRetreatMove(run, party) then
+			-- A retreat waypoint: like a pushback via-node, nothing on it fires.
+			return "NONE"
+		end
+		-- A tactical trap springs only on a real move onto its node (never a pushback or retreat waypoint).
+		local trapped = _TacticalGearRunDomainLogic:TriggerTrapOnArrival(run, party, destinationNodeId)
+		if trapped ~= nil and trapped.ok == false then
+			log_error("DE-TACTICAL TRAP_APPLY_FAILED code=" .. tostring(trapped.code))
+		end
 		local other = _ExplorationRunQueryLogic:FindOtherPartyAtNode(run, party)
 		if other ~= nil then
 			-- A squad collision always precedes the destination node function. Boss nodes are exempt.

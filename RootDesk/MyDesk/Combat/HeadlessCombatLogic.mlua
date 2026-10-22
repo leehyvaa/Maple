@@ -412,6 +412,9 @@ script HeadlessCombatLogic extends Logic
 		local winner = "TIMEOUT"
 		local endTick = maxTicks
 		local tick = 1
+		-- Auto tactical gear (auto/league runs only); nil for every other battle, which keeps its old result.
+		local tactical = encounter.tacticalAutoRules ~= nil
+			and _CombatTacticalAutoRuleLogic:Begin(encounter.tacticalAutoRules, _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")) or nil
 		while tick <= maxTicks do
 			if self.SimulationBudget ~= nil then self:YieldSimulationFrame() end
 			local budgetFrame = state.cueBudget ~= nil and _HeadlessCombatResultLogic:PushCueBudget(state.cueBudget) or nil
@@ -421,6 +424,11 @@ script HeadlessCombatLogic extends Logic
 					_HeadlessCombatEffectLogic:AdvanceTick(units, projectiles, cues, tick, rng, coverage)
 					winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick, encounter.skipInspection == true)
 					if winner ~= "TIMEOUT" then
+						endTick = tick
+						break
+					end
+					if tactical ~= nil and _CombatTacticalAutoRuleLogic:Check(tactical, units, cues, tick) == "RETREAT" then
+						winner = "RETREAT"
 						endTick = tick
 						break
 					end
@@ -453,7 +461,8 @@ script HeadlessCombatLogic extends Logic
 			_HeadlessCombatResultLogic:MirrorBudgetToSingleton(state.cueBudget)
 		end
 		if not ended then error(detail) end
-		return { winner = winner, endTick = endTick, maxTicks = maxTicks }
+		return { winner = winner, endTick = endTick, maxTicks = maxTicks,
+			tacticalUses = tactical ~= nil and tactical.uses or nil }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -491,9 +500,61 @@ script HeadlessCombatLogic extends Logic
 		self:YieldSimulationFrame()
 		-- Legacy summary accessors read singleton counters. Publish this battle only after its final wait.
 		_HeadlessCombatResultLogic:MirrorBudgetToSingleton(state.cueBudget)
-		return self:AssembleBattleResult(state.units, state.cues, state.projectiles, state.coverage, state.rng,
+		local result = self:AssembleBattleResult(state.units, state.cues, state.projectiles, state.coverage, state.rng,
 			state.encounter, state.seed, outcome.winner, outcome.endTick,
 			state.basisPoints, outcome.maxTicks)
+		-- Which carried slots the auto rules spent and when; absent when no gear rode along.
+		if outcome.tacticalUses ~= nil and #outcome.tacticalUses > 0 then result.tacticalUses = outcome.tacticalUses end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BeginLiveBattle(table combatantSnapshots, table encounter, integer seed)
+		-- RunBattle's preamble without its tick loop: the server clock advances this state through AdvanceBattleTo.
+		local previousConsts = { consts = _HeadlessCombatActionLogic.CombatConstsScratch }
+		local initialized, state = pcall(function()
+			return self:InitializeBattleState(combatantSnapshots, encounter, seed)
+		end)
+		_HeadlessCombatActionLogic:PopCombatConsts(previousConsts)
+		if not initialized then error(state) end
+		if state == nil or state.invalid == true then return nil end
+		local budgetFrame = _HeadlessCombatResultLogic:PushCueBudget(state.cueBudget)
+		local constsFrame = _HeadlessCombatActionLogic:PushCombatConsts(state.combatConsts)
+		local spawned, detail = pcall(function() self:EmitBattleSpawnCues(state.units, state.cues) end)
+		_HeadlessCombatActionLogic:PopCombatConsts(constsFrame)
+		_HeadlessCombatResultLogic:PopCueBudget(budgetFrame)
+		if not spawned then error(detail) end
+		return state
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsLiveBattleFinished(table state)
+		-- A live battle is over at its decisive tick or once the clock reached the time limit.
+		if state == nil then return true end
+		if state.terminal == true then return true end
+		return state.maxTicks ~= nil and (state.currentTick or 0) >= state.maxTicks
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FinishLiveBattle(table state)
+		-- Closes a finished live battle exactly like RunBattleTickLoop/RunBattle: timeout winner, END cue, summary.
+		local winner, endTick = state.winner or "TIMEOUT", state.endTick or 0
+		if state.terminal ~= true then
+			winner = _CombatRuntimeCatalogLogic:GetString("TIMEOUT_WINNER")
+			endTick = state.maxTicks
+		end
+		local budgetFrame = state.cueBudget ~= nil and _HeadlessCombatResultLogic:PushCueBudget(state.cueBudget) or nil
+		local ended, detail = pcall(function()
+			_HeadlessCombatResultLogic:PushCue(state.cues, { type = "END", tick = endTick, winner = winner })
+		end)
+		if budgetFrame ~= nil then
+			_HeadlessCombatResultLogic:PopCueBudget(budgetFrame)
+			_HeadlessCombatResultLogic:MirrorBudgetToSingleton(state.cueBudget)
+		end
+		if not ended then error(detail) end
+		state.liveFinished = true
+		return self:AssembleBattleResult(state.units, state.cues, state.projectiles, state.coverage, state.rng,
+			state.encounter, state.seed, winner, endTick, state.basisPoints, state.maxTicks)
 	end
 
 	@ExecSpace("ServerOnly")

@@ -38,6 +38,28 @@ script GameRequestBridgeExplorationLogic extends Logic
 		end)
 	end
 
+	@ExecSpace("Server")
+	method void RequestUseTacticalGear(GameRequestBridgeComponent bridgeIn, string runId, string battleId, integer slotIndex, string clientActionId)
+		-- Intent only: the client names a carried slot; the server picks the tick, targets and amount.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridgeIn, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ runId, battleId, slotIndex, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(slotIndex) or slotIndex < 1 or (clientActionId or "") == "" then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridgeIn, callerUserId, "RequestUseTacticalGear", function()
+			---@type PlayerRunStateComponent
+			local runState = bridgeIn.Entity:GetComponent("script.PlayerRunStateComponent")
+			if runState == nil then return end
+			local result = { ok = false, code = "AUTH_INVALID" }
+			if _GameRequestBridgeSupportLogic:AuthorizeRead(bridgeIn, callerUserId, runId) == "OK" then
+				result = runState:UseTacticalGearInBattle(runId, battleId, slotIndex, clientActionId)
+			end
+			-- The reply rides the live replay transport the battle view already listens to.
+			runState:ReceiveSharedBossReplay(runId, _HttpService:JSONEncode({ runId = runId, bossInstanceId = battleId,
+				tacticalGearResult = { ok = result.ok == true, code = result.code or "", slotIndex = slotIndex,
+					clientActionId = clientActionId, kind = result.kind or "", gearId = result.gearId or "" } }), callerUserId)
+		end)
+	end
+
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that exploration-scoped bridge routing is registered before RPC handling begins.
@@ -52,10 +74,10 @@ script GameRequestBridgeExplorationLogic extends Logic
 	-- envelope fields on the two most load-bearing gameplay RPCs or need enough extra parameters that the
 	-- helper stops being a simplification. Left as explicit code on purpose.
 	@ExecSpace("Server")
-	method void RequestStartRun(GameRequestBridgeComponent bridgeIn, integer expectedVersion, string clientActionId, string requestContext, string dungeonId, string squadId)
+	method void RequestStartRun(GameRequestBridgeComponent bridgeIn, integer expectedVersion, string clientActionId, string requestContext, string dungeonId, string squadId, string tacticalLoadout)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridgeIn, senderUserId) then return end
-		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ expectedVersion, clientActionId, requestContext, dungeonId, squadId }) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ expectedVersion, clientActionId, requestContext, dungeonId, squadId, tacticalLoadout }) then return end
 		if not _CoreSchemaLogic:IsRequestInteger(expectedVersion) then return end
 		local callerUserId = senderUserId
 		_GameRequestBridgeSupportLogic:RunRequest(bridgeIn, callerUserId, "RequestStartRun", function()
@@ -74,7 +96,7 @@ script GameRequestBridgeExplorationLogic extends Logic
 				return
 			end
 			local result = _ManualExplorationApplicationLogic:StartRun(bridge.Entity, expectedVersion,
-				clientActionId, requestContext, dungeonId, squadId)
+				clientActionId, requestContext, dungeonId, squadId, tacticalLoadout)
 			bridge:SendTrackedResult("StartRun", result.ok, result.code, result.messageKey or "",
 				result.payloadJson or "", result.version, clientActionId, userId)
 		end)

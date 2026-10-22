@@ -1179,6 +1179,8 @@ script PlacementCombatPresenterLogic extends Logic
 		_GameAudioPresentationLogic:OnCue(cue,self.Units,
 			(_CombatInspectionPresenterLogic.Records[cue.unitId or ""] or {}).data)
 		if kind == "INSPECTION" or kind == "STACK_PROC" then _CombatInspectionPresenterLogic:Apply(cue) return end
+		-- Tactical gear marker: its heal arrives as ordinary HEAL cues, a smoke as the RETREAT END.
+		if kind == "TACTICAL_GEAR" then return end
 		if kind == "SPAWN" then self:Spawn(sessionKey, cue) if cue.boss == true then _PartyStatusHudSinkLogic:PresentBossSpawn(cue) end return end
 		if kind == "OBSTACLE_ADD" then self:SpawnObstacle(cue) return end
 		if kind == "SKILL_AREA" then _PlacementCombatEffectsPresenterLogic:ShowSkillArea(cue) return end
@@ -1285,9 +1287,34 @@ script PlacementCombatPresenterLogic extends Logic
 			self:BeginDeath(unitId, record, cue.suppressAudio == true)
 			if not record.isSkillObstacle then self:PublishReplayHpCue(sessionKey, unitId, record) end
 		elseif kind == "END" then
+			self:ShowLiveDeathDrops(cue)
 			self:BeginOutro(cue)
 		end
 		_CombatInspectionPresenterLogic:Apply(cue)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowLiveDeathDrops(table cue)
+		-- A live fight decides loot only at its end; monsters that fell earlier scatter it from their corpses now.
+		if type(cue.deathDrops) ~= "table" or cue.suppressAudio == true then return end
+		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+		local shown = 0
+		for _, row in ipairs(cue.deathDrops) do
+			local record = self.Units ~= nil and self.Units[row.unitId or ""] or nil
+			if record ~= nil and record.dead == true and type(row.drops) == "table" then
+				local icons = {}
+				for _, item in ipairs(row.drops) do
+					local ruid = _PlacementCombatEffectsPresenterLogic:ResolveDropIcon(item, catalog)
+					if ruid ~= "" and (item.quantity or 0) > 0 then
+						table.insert(icons, { ruid = ruid, itemId = item.resourceId or item.templateId or "", topGrade = item.topGrade == true })
+					end
+				end
+				self.DropIcons[row.unitId] = icons
+				self:ShowDeathDrops(row.unitId, record, false)
+				shown += #icons
+			end
+		end
+		log("[VRF] DE-LIVE-COMBAT END_DROPS units=" .. tostring(#cue.deathDrops) .. " icons=" .. tostring(shown))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1337,10 +1364,13 @@ script PlacementCombatPresenterLogic extends Logic
 		_ManualCombatOutcomePresenterLogic:ResolveReplayOutcome(cue)
 		local won = cue.winner == "PARTY"
 		local lost = cue.winner == "MONSTER" or cue.winner == "RIVAL"
+		local retreated = cue.winner == "RETREAT"
 			local title = won and _PresentationCopyCatalogLogic:Text(boss and "ui.combat.placement.boss_victory" or "ui.combat.placement.victory")
-				or _PresentationCopyCatalogLogic:Text(lost and "ui.combat.placement.defeat" or "ui.combat.placement.ended")
+				or _PresentationCopyCatalogLogic:Text(lost and "ui.combat.placement.defeat"
+					or (retreated and "ui.combat.tactical.retreat_title" or "ui.combat.placement.ended"))
 			local detail = won and _PresentationCopyCatalogLogic:Text(boss and "ui.combat.placement.boss_victory_detail"
 				or "ui.combat.placement.victory_detail") or ""
+		if retreated then detail = _PresentationCopyCatalogLogic:Text("ui.combat.tactical.retreat_detail") end
 		if cue.reason == "INVASION" then
 			detail = _PresentationCopyCatalogLogic:Text("ui.manual.invasion.boss_withdrawn")
 		end
@@ -1381,7 +1411,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if cue.suppressAudio == true then self:FinishOutro() return end
 		-- A staged boss recap opens right after this outro and owns the fanfare.
 		if won and boss and _BossVictoryOverlayLogic:HasStaged() then return end
-		if cue.reason == "INVASION" then return end
+		if cue.reason == "INVASION" or retreated then return end
 		if not won or _AudioCueLogic.BattleVictorySoundEnabled then
 			_AudioCueLogic:Play(won and "BATTLE_RESULT_VICTORY" or "DEFEAT")
 		end

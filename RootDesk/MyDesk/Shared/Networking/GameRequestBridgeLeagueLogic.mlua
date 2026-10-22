@@ -150,7 +150,8 @@ script GameRequestBridgeLeagueLogic extends Logic
 			local run = nil
 			if begun.duplicate ~= true then
 				run = _ManualExplorationApplicationLogic:StartRun(s.Entity, begun.expectedVersion,
-					clientActionId .. "-run", "LEAGUE", begun.dungeonId, begun.squadId)
+					clientActionId .. "-run", "LEAGUE", begun.dungeonId, begun.squadId,
+					type(request.tacticalGearIds) == "string" and request.tacticalGearIds or "")
 				if not run.ok then
 					local cancelled = _LeagueApplicationLogic:AbortMatch(s.Entity, "RUN_START_" .. tostring(run.code))
 					s:SendTrackedResult("StartLeagueMatch", false, cancelled.ok and run.code or "LEAGUE_RESPONSE_UNCERTAIN",

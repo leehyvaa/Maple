@@ -564,6 +564,7 @@ script AutoExplorationUILogic extends Logic
 		self:ResetSession()
 		self._T.autoHandoff = nil
 		self._T.leagueEntryActionId = ""
+		self._T.tacticalGearIds = ""
 		self._T.leagueCancel = nil
 		if payloadJson ~= nil and payloadJson ~= "" then
 			local selection = _HttpService:JSONDecode(payloadJson)
@@ -574,6 +575,7 @@ script AutoExplorationUILogic extends Logic
 			self.SelectedLoadingTheme = selection.themeId or "FOREST"
 			self.MutationDifficulty = selection.mutationDifficulty
 			self._T.leagueEntryActionId = tostring(selection.leagueEntryActionId or "")
+			self._T.tacticalGearIds = tostring(selection.tacticalGearIds or "")
 			-- A dispatch-flow start (탐험 시작) goes straight out with the fixed disposition once the slot is read.
 			self._T.autoSubmitPending = not self.StrategyPickerEnabled and selection.startIntent == true
 		end
@@ -825,6 +827,12 @@ script AutoExplorationUILogic extends Logic
 			.. " dungeon=" .. tostring(self.SelectedDungeonId))
 		self:ApplyForcedDefaultStrategy()
 		local planJson = _StrategyPlanSelectionLogic:EncodePlanJson(self:EnsureStrategySelection(), self.MutationDifficulty)
+		if (self._T.tacticalGearIds or "") ~= "" then
+			-- The dispatch loadout travels with the plan; the server re-validates and charges it.
+			local plan = _HttpService:JSONDecode(planJson)
+			plan.tacticalGearIds = self._T.tacticalGearIds
+			planJson = _HttpService:JSONEncode(plan)
+		end
 		_GameRequestBridgeExplorationLogic:RequestStartAutoExploration(bridge, self.SelectedSquadId,
 			self.SelectedDungeonId,
 			planJson, _SupportDiagnosticLogic:BeginRequest("StartAuto", actionId, "DUNGEON", self.SelectedDungeonId))

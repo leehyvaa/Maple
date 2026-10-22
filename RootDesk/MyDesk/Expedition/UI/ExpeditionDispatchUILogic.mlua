@@ -1352,7 +1352,8 @@ script ExpeditionDispatchUILogic extends Logic
 		local payload = { squadId = self.SelectedSquadId, dungeonId = self.SelectedDungeon.dungeonId,
 			dungeonName = self.SelectedDungeon.dungeonName, grade = self.SelectedDungeon.grade,
 			themeId = self.SelectedDungeon.themeId, nodeCount = self.SelectedDungeon.nodeCount,
-			loadingTicket = "manual-entry-" .. _UtilLogic:NewGuid() }
+			loadingTicket = "manual-entry-" .. _UtilLogic:NewGuid(),
+			tacticalGearIds = _TacticalLoadoutUILogic:GetLoadoutCsv() }
 		if self.SelectedDungeon.grade == "MUTATION" then
 			payload.mutationDifficulty = self:GetMutationConfig(self.SelectedDungeon.dungeonId)
 		end
@@ -1400,7 +1401,7 @@ script ExpeditionDispatchUILogic extends Logic
 			dungeonName = self.SelectedDungeon.dungeonName, grade = self.SelectedDungeon.grade,
 			themeId = self.SelectedDungeon.themeId, nodeCount = self.SelectedDungeon.nodeCount,
 			-- 탐험 시작 dispatches directly while the auto disposition picker is hidden (2026-10-16).
-			startIntent = true }
+			startIntent = true, tacticalGearIds = _TacticalLoadoutUILogic:GetLoadoutCsv() }
 		if self.SelectedDungeon.grade == "MUTATION" then
 			payload.mutationDifficulty = self:GetMutationConfig(self.SelectedDungeon.dungeonId)
 		end
@@ -1464,6 +1465,9 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		if step == "MEMBERS" then
 			self:RenderMemberSelection()
+			_TacticalLoadoutUILogic:Refresh()
+		else
+			_TacticalLoadoutUILogic:ClosePicker()
 		end
 		if turning then self:PlayPageTurn(step == "MEMBERS") end
 	end

@@ -206,6 +206,8 @@ run.rules.manualCombatPacing = "LIVE_V1"   -- 런 시작 시에만 기록. 없�
 - 클라 준비 신호가 `LIVE_MANUAL_COMBAT_READY_TIMEOUT_MS` 안에 없으면 서버 시계 자동 시작(클라 없이도 전투는 끝난다).
 - 진행 중 클라 정지: 서버는 계속 진행, 끝나면 결과 커밋 → 복귀 시 기존 `RETRY`/복구 경로로 결과 표시.
 - `UserLeaveEvent`: 활성 라이브 전투를 즉시 끝까지 계산(명령 추가 없음) → 결과 커밋 → **기존 퇴장 저장 흐름 그대로**.
+
+> **P2 구현 반영 (2026-10-22)**: 상태 필드는 `manual.liveCombat`(설계안의 `liveBattle`), 규칙은 `manual.rules.manualCombatPacing`. 송신은 새 RPC 대신 공유 보스 `ReceiveSharedBossReplay`·준비·배속·`RETRY_SHARED_BOSS`를 그대로 재사용한다(스트림 id `live:<runId>:<turn>:<commandIndex>`). 수동 Run은 접속 종료 시 기존 ephemeral 포기(미정산 보상 0)로 끝나므로 퇴장 시 끝까지 계산하는 처리는 두지 않았다. 수동 전투에 스킵 버튼이 없어 '스킵=즉시 계산'도 아직 없다. `commands`·`receipts`는 P3 `RequestUseTacticalGear`에서 추가한다. Maker 실측: 몬스터 승리(endTick 110, 드롭 1)·라이벌 패배(밀려남·흩뿌림) 모두 START→READY→청크→COMPLETE→END_DROPS→ACK 무오류.
   자체 세션 잠금·lease를 만들지 않는다(MSW 책임 경계 준수).
 
 ---
@@ -298,7 +300,7 @@ run.rules.manualCombatPacing = "LIVE_V1"   -- 런 시작 시에만 기록. 없�
 | 연막탄 | 대원 2명 이상 쓰러짐 **그리고** 적 남은 HP 합 ≥ 25% (`TACTICAL_AUTO_SMOKE_ENEMY_HP_BP=2500`) | 이길 전투를 버리지 않도록 적 HP 조건 추가 |
 | 연막 후퇴지 (중급·상급) | 인접 노드 선택 우선순위: 점유 없음 → 귀환 항구에 가까운 쪽 → 직전 노드 | 이동권은 즉시 연속 사용 |
 | 정찰 마법진 | 던전 안에서 대원 평균 HP ≤ 50% (`TACTICAL_AUTO_SCOUT_AVG_HP_BP=5000`)가 된 뒤 첫 맵 행동 직전 | 2026-10-22 사용자 확정. 공개된 노드 종류를 이번 행동의 이동 선택(위험 회피)에 반영 |
-| 함정키트 | 연결 3개 이상인 갈림길 노드에 처음 도착했을 때 (START·BOSS·PORT·중앙 관문 제외) | |
+| 함정키트 | 연결 3개 이상(`TACTICAL_AUTO_TRAP_MIN_LINKS=3`)인 갈림길 노드에 처음 도착했을 때 (START·BOSS·PORT·중앙 관문 제외) | |
 
 - **패배 예측**(힐링포션 조건): 최근 `TACTICAL_AUTO_FORECAST_WINDOW_TICKS=60`(3초) 동안의 피해량으로
   `아군 전멸 예상 틱 = 아군 남은 HP 합 ÷ 적이 준 초당 피해`, `적 전멸 예상 틱 = 적 남은 HP 합 ÷ 아군이 준 초당 피해`를 구해
@@ -307,6 +309,23 @@ run.rules.manualCombatPacing = "LIVE_V1"   -- 런 시작 시에만 기록. 없�
   연막 후퇴 시 기여도 정산은 §4.2와 동일.
 - 리그 자동 진행은 라이브 오토 런이므로 별도 처리 없이 위 규칙이 적용된다.
 - 자동 탐험 중 수동 전환(`AUTO_TAKEOVER`)하면 남은 READY 칸은 그대로 수동 사용 가능.
+
+> **P3 구현 반영 (2026-10-22)**
+> - 런 상태: `party.tacticalGear = {schemaVersion=1, slots[{gearId,kind,tier,useContext,state=READY|USED,usedTurn,usedCommandIndex,usedBattleId}], loadoutOperationId}`.
+>   장비를 안 들고 간 런과 배포 전 런에는 필드가 없다(투영 `tacticalGear=nil`). 정찰은 `party.tacticalScoutReveal`, 함정은 `manual.tacticalTraps[nodeId]`,
+>   후퇴 이동권은 `party.tacticalRetreat`, 공유 보스 후퇴 알림은 `party.sharedBossRetreatNotice`.
+> - 도메인: `TacticalGearRunDomainLogic`(로드아웃·정찰·함정·투영), `TacticalGearCombatDomainLogic`(라이브·공유 보스 사용, 후퇴 이동권, 기여도 정산),
+>   `TacticalGearAutoLogic`(자동 규칙), 엔진 쪽 `Combat/Domain/CombatTacticalAutoRuleLogic`(`encounter.tacticalAutoRules`; 규칙이 없으면 이 클래스를 거치지 않아 기존 결과 불변).
+>   설계안의 `HeadlessCombatCommandLogic`·`TacticalGearPolicyLogic`·`TacticalHandPresenterLogic`은 만들지 않았다(명령 적용은 `ApplyToRuntime`, 손패는 `TacticalHandUILogic`).
+> - 출발 차감: 수동은 `ManualExplorationApplicationLogic.StartRun`, 자동은 계획 JSON의 `tacticalGearIds` → `PendingJobSupportLogic`에서 원장 `Spend`(영수증
+>   `tactical-loadout:<clientActionId>`). Inventory는 장비를 들고 갈 때만 UoW 참가자로 추가된다(빈 로드아웃은 이전과 같은 저장 범위).
+> - 공유 보스 연막 정산: 원장 행에 `paidDamage`·`paidShareBp`를 기록하고 `ScoreLedger`는 `damage − paidDamage`로 분배한다. 지급분은 `encounter.retreatPaidUnits`로
+>   남겨 처치 분배 풀에서 뺀다(합계 ≤ 100%). **단순화**: 후퇴 시 지급은 자원(마석·희귀 자원·차원 결정)만이며 드롭 아이템 굴림은 하지 않는다.
+> - 자동 연막 후퇴는 이동권을 즉시 전부 쓰며(점유 없음 → 항구 거리 → 직전 노드), 마지막 도착 노드의 기능도 발동하지 않는다(수동과 다른 단순화).
+>   자동 후퇴 전투는 처치 보상·드롭 기록·노드 쿨타임 없이 노드 점유만 푼다(`TACTICAL_RETREAT`).
+> - 공유 보스 자동 전투의 힐은 파티별 피해 창이 없어 "생존 평균 HP ≤ 40%"만으로 쓴다.
+> - 첫 행동 전 취소 환불은 `SupportCancelBeforeFirstAction`에 연결돼 있으나, 이 경로를 부르는 라이브 화면·요청은 현재 없다. 연결할 때는 Inventory도 UoW에 넣어야 한다.
+> - 리그 진입 화면(`LeagueEntryUI`)의 로드아웃 칸은 아직 없다. 리그 수동 진입은 `tacticalGearIds`를 받으면 그대로 차감·장착한다.
 
 ---
 

@@ -97,7 +97,8 @@ script AutoExplorationSimulationLogic extends Logic
 			exhaustionCount = party.exhaustionCount or 0,
 			remainingTurns = _AutoExplorationPathfindingLogic:GetRemainingTurns(run),
 			closureWarning = run.environment.closureWarning == true,
-			discoveredNodeTypes = party.discoveredNodeTypes or { schemaVersion = 1 },
+			-- An active scout circle informs this decision only; it is never written into discovery.
+			discoveredNodeTypes = _TacticalGearAutoLogic:MergeScoutTypes(party, party.discoveredNodeTypes or { schemaVersion = 1 }),
 			coarseBossBearing = run.coarseBossBearing or "CENTERWARD",
 			coarseCenterNodeId = run.coarseCenterNodeId or "" }
 	end
@@ -385,6 +386,11 @@ script AutoExplorationSimulationLogic extends Logic
 			return
 		end
 		self:ApplyFrozenDispatchParties(run)
+		local player = run.parties ~= nil and run.parties[run.playerPartyId or ""] or nil
+		if player ~= nil and type(frozenInput.tacticalGear) == "table" then
+			-- The dispatch-charged loadout; the auto rules spend it and it vanishes with the run.
+			player.tacticalGear = _AsyncSnapshotLogic:CopyValue(frozenInput.tacticalGear)
+		end
 		log("DE-AUTO FROZEN_INPUT_APPLIED graph=" .. tostring(run.graph.graphId)
 			.. " week=" .. tostring(run.weeklySeed) .. " mutation="
 			.. tostring(run.environment.weeklyMutation ~= nil and run.environment.weeklyMutation.id or "NONE"))
@@ -574,6 +580,10 @@ script AutoExplorationSimulationLogic extends Logic
 			end
 			return self:BuildAutoStepProgressResult(run, partyId, beforeSignature,
 				"ARRIVAL_WINDOW", tostring(arrivalStop or "NONE"))
+		end
+		if partyId == run.playerPartyId then
+			-- Carried map gear: scout once members are hurt, trap a junction (free actions, no turn).
+			_TacticalGearAutoLogic:BeforeAutoMapAction(run, party)
 		end
 		local choice = nil
 		if party.bossEngaged == true then

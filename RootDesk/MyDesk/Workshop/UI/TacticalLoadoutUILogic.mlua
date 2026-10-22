@@ -1,0 +1,255 @@
+@Logic
+script TacticalLoadoutUILogic extends Logic
+
+	-- Dispatch member step loadout: three tactical gear slots and a picker. The choice is a client
+	-- convenience only; the server re-validates ownership, kinds and slot count when the run starts.
+
+	property table Bindings = {}
+
+	property table Dto = nil
+
+	property table Slots = {}
+
+	property integer PickerSlot = 0
+
+	property string PendingId = ""
+
+	property table Kinds = { "HEAL_POTION", "SMOKE_BOMB", "SCOUT_CIRCLE", "TRAP_KIT" }
+
+	@ExecSpace("ClientOnly")
+	method Entity Control(string path)
+		-- Resolves one control below the dispatch member step by its authored path.
+		return _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/" .. path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetText(string path, string text)
+		-- Writes plain runtime text; a missing control only skips presentation.
+		local entity = self:Control(path)
+		if isvalid(entity) then entity.TextGUIRendererComponent.Text = text or "" end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Wire(string path, any callback)
+		-- Connects one button and remembers the connection for OnEndPlay.
+		local entity = self:Control(path)
+		if not isvalid(entity) then
+			log_warning("DE-TACTICAL LOADOUT_CONTROL_MISSING path=" .. path)
+			return
+		end
+		local connection = entity:ConnectEvent(ButtonClickEvent, callback)
+		table.insert(self.Bindings, { entity = entity, connection = connection })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Wires the slot row and the picker grid once per session.
+		self.Slots = {}
+		for index = 1, self:SlotCount() do
+			self.Slots[index] = ""
+			self:Wire("SquadAnalysis/Tactical/Slot" .. tostring(index), function() self:OpenPicker(index) end)
+		end
+		self:Wire("TacticalPicker/Close", function() self:ClosePicker() end)
+		self:Wire("TacticalPicker/Clear", function() self:Choose("", 0) end)
+		for row, kind in ipairs(self.Kinds) do
+			for tier = 1, 3 do
+				self:Wire("TacticalPicker/Row" .. tostring(row) .. "/Tier" .. tostring(tier), function() self:Choose(kind, tier) end)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Disconnects every loadout button at session end.
+		for _, binding in ipairs(self.Bindings or {}) do
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
+		end
+		self.Bindings = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer SlotCount()
+		-- Slot count from the last projection; the authored row has three slots before the first read.
+		return self.Dto ~= nil and (self.Dto.slotCount or 3) or 3
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Refresh()
+		-- Re-reads owned gear when the member step opens; the last projection renders meanwhile.
+		self:ClosePicker()
+		self:Render()
+		local player = _UserService.LocalPlayer
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge == nil then return end
+		self.PendingId = "tactical-loadout-get-" .. _UtilLogic:NewGuid()
+		_GameRequestBridgeWorkshopLogic:RequestGetWorkshop(bridge, self.PendingId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FindGear(string kind, integer tier)
+		-- Returns the projected gear for one kind and tier, or nil when it is not listed.
+		for _, gear in ipairs(self.Dto ~= nil and self.Dto.gear or {}) do
+			if gear.kind == kind and gear.tier == tier then return gear end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FindById(string gearId)
+		-- Returns the projected gear for one id, or nil.
+		for _, gear in ipairs(self.Dto ~= nil and self.Dto.gear or {}) do
+			if gear.gearId == gearId then return gear end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method string KindInOtherSlot(string kind)
+		-- Reports whether another slot already carries this kind (one per kind).
+		for index, gearId in ipairs(self.Slots) do
+			local gear = gearId ~= "" and self:FindById(gearId) or nil
+			if index ~= self.PickerSlot and gear ~= nil and gear.kind == kind then return gearId end
+		end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenPicker(integer index)
+		-- Opens the picker for one slot.
+		self.PickerSlot = index
+		local picker = self:Control("TacticalPicker")
+		if isvalid(picker) then picker.Enable = true end
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClosePicker()
+		-- Hides the picker without changing the loadout.
+		self.PickerSlot = 0
+		local picker = self:Control("TacticalPicker")
+		if isvalid(picker) then picker.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Choose(string kind, integer tier)
+		-- Puts one owned gear (or nothing) into the open slot; a kind already carried elsewhere is refused.
+		local index = self.PickerSlot
+		if index < 1 then return end
+		if kind == "" then
+			self.Slots[index] = ""
+			self:ClosePicker()
+			self:Render()
+			return
+		end
+		local gear = self:FindGear(kind, tier)
+		if gear == nil or (gear.owned or 0) < 1 then return end
+		if self:KindInOtherSlot(kind) ~= "" then
+			self:SetText("TacticalPicker/Note", _PresentationCopyCatalogLogic:Text("ui.dispatch.tactical.same_kind"))
+			return
+		end
+		self.Slots[index] = gear.gearId
+		log("[VRF] DE-TACTICAL LOADOUT_PICK slot=" .. tostring(index) .. " gear=" .. gear.gearId)
+		self:ClosePicker()
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method string GetLoadoutCsv()
+		-- Carried gear ids in slot order for the start request; owned stock is re-checked by the server.
+		local ids = {}
+		for _, gearId in ipairs(self.Slots or {}) do
+			if gearId ~= "" and self:FindById(gearId) ~= nil then table.insert(ids, gearId) end
+		end
+		return table.concat(ids, ",")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSlots()
+		-- Paints the three loadout slots: gear icon and tier, or a plus sign when empty.
+		self:SetText("SquadAnalysis/Tactical/Title", _PresentationCopyCatalogLogic:Text("ui.dispatch.tactical.title"))
+		for index = 1, 3 do
+			local path = "SquadAnalysis/Tactical/Slot" .. tostring(index)
+			local slot = self:Control(path)
+			if isvalid(slot) then
+				slot.Enable = index <= self:SlotCount()
+				local gear = self:FindById(self.Slots[index] or "")
+				local icon = self:Control(path .. "/Icon")
+				icon.Enable = gear ~= nil
+				if gear ~= nil then
+					icon.SpriteGUIRendererComponent.ImageRUID = gear.iconRuid
+					icon.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1)
+				end
+				self:Control(path .. "/Empty").Enable = gear == nil
+				self:SetText(path .. "/Tier", gear ~= nil
+					and _PresentationCopyCatalogLogic:Text("ui.facility.workshop.tier." .. tostring(gear.tier)) or "")
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderPicker()
+		-- Paints the 4 x 3 gear grid with owned counts; unowned gear and kinds carried elsewhere are dimmed.
+		local picker = self:Control("TacticalPicker")
+		if not isvalid(picker) or not picker.Enable then return end
+		local current = self.Slots[self.PickerSlot] or ""
+		local anyOwned = false
+		for row, kind in ipairs(self.Kinds) do
+			local rowPath = "TacticalPicker/Row" .. tostring(row)
+			self:SetText(rowPath .. "/KindName", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.kind." .. kind))
+			local blocked = self:KindInOtherSlot(kind) ~= ""
+			for tier = 1, 3 do
+				local path = rowPath .. "/Tier" .. tostring(tier)
+				local gear = self:FindGear(kind, tier)
+				local option = self:Control(path)
+				if isvalid(option) then
+					option.Enable = gear ~= nil
+					if gear ~= nil then
+						local owned = gear.owned or 0
+						anyOwned = anyOwned or owned > 0
+						local usable = owned > 0 and not blocked
+						local icon = self:Control(path .. "/Icon")
+						icon.SpriteGUIRendererComponent.ImageRUID = gear.iconRuid
+						icon.SpriteGUIRendererComponent.Color = Color(1, 1, 1, usable and 1 or 0.35)
+						self:SetText(path .. "/TierLabel", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.tier." .. tostring(tier)))
+						self:SetText(path .. "/Owned", _PresentationCopyCatalogLogic:Format("ui.facility.workshop.owned", { owned }))
+						self:Control(path .. "/SelectedRing").Enable = gear.gearId == current
+					end
+				end
+			end
+		end
+		self:SetText("TacticalPicker/Title", _PresentationCopyCatalogLogic:Text("ui.dispatch.tactical.picker_title"))
+		self:SetText("TacticalPicker/Clear", _PresentationCopyCatalogLogic:Text("ui.dispatch.tactical.clear"))
+		self:SetText("TacticalPicker/Note", _PresentationCopyCatalogLogic:Text(anyOwned
+			and "ui.dispatch.tactical.hint" or "ui.dispatch.tactical.none"))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Draws the loadout from the last projection; nothing here is authoritative.
+		self:RenderSlots()
+		self:RenderPicker()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnWorkshopResult(UIPresentationEvent event)
+		-- Accepts only the owned-gear read this loadout sent, then drops slots whose gear is no longer owned.
+		if event.Action ~= "GetWorkshop" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or self.PendingId == "" or tostring(envelope.clientActionId or "") ~= self.PendingId then return end
+		self.PendingId = ""
+		if envelope.ok ~= true then
+			log("DE-TACTICAL LOADOUT_READ_REJECTED code=" .. tostring(envelope.code))
+			return
+		end
+		local decoded, payload = pcall(function() return _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "GetWorkshop") end)
+		if not decoded or payload == nil or payload.gear == nil then return end
+		self.Dto = payload
+		for index = 1, 3 do
+			local gear = self:FindById(self.Slots[index] or "")
+			if gear == nil or (gear.owned or 0) < 1 or index > self:SlotCount() then self.Slots[index] = "" end
+		end
+		self:Render()
+		log("[VRF] DE-TACTICAL LOADOUT_READY gear=" .. tostring(#payload.gear) .. " loadout=" .. self:GetLoadoutCsv())
+	end
+end

@@ -257,16 +257,32 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			if payload.terminal == true and type(payload.victory) == "table" then
 				_BossVictoryOverlayLogic:StageVictory(payload.victory)
 			end
+			self:StageLiveCombatResult(payload)
 		elseif event.Action == "CHUNK" or event.Action == "APPEND_CUES" then
 			-- Only a chunk accepted by the current replay may stage a recap for its outro.
 			local accepted = _CombatReplayDirectorLogic:AppendReplayCues(event.PayloadJson)
 			if accepted and event.Action == "CHUNK" and type(payload.victory) == "table" then _BossVictoryOverlayLogic:StageVictory(payload.victory) end
+			if accepted then self:StageLiveCombatResult(payload) end
 		elseif event.Action == "INTRO" then
 			_PlacementCombatPresenterLogic:BeginIntro(payload)
 		elseif event.Action == "INTRO_END" then
 			_PlacementCombatPresenterLogic:EndIntro()
 		elseif event.Action == "CUE" then
 			self:RouteReplayCue(sessionKey, payload)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StageLiveCombatResult(table payload)
+		-- A live monster/rival END arrives with its committed defeat text and reward summary, before the outro.
+		if payload.liveCombat ~= true or payload.terminal ~= true then return end
+		if type(payload.defeatPresentation) == "table" then
+			_PlacementCombatPresenterLogic.DefeatPresentation = payload.defeatPresentation
+		end
+		if type(payload.rewardSummary) == "table" then
+			local replay = _CombatReplayDirectorLogic.ReplayData
+			_ManualRewardSummaryHandoffLogic:StageForReplay(payload.rewardSummary,
+				replay ~= nil and (replay.ownedClientActionId or "") or "")
 		end
 	end
 
@@ -285,6 +301,11 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		end
 		if replay == nil or replay.streamMode ~= "LIVE" or replay.runId ~= envelope.runId then return end
 		local chunk = _UIPresentationEventBusLogic:DecodeObject(envelope.replayJson, "SHARED_BOSS_REPLAY")
+		if chunk ~= nil and type(chunk.tacticalGearResult) == "table" and chunk.bossInstanceId == replay.bossInstanceId then
+			-- A tactical card reply shares the live transport but is not a cue chunk.
+			_TacticalHandUILogic:OnUseResult(chunk.tacticalGearResult)
+			return
+		end
 		if chunk == nil or chunk.bossInstanceId ~= replay.bossInstanceId or chunk.combatId ~= replay.combatId then return end
 		_UIPresentationEventBusLogic:Replay("CHUNK", envelope.replayJson)
 	end

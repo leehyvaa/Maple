@@ -1,0 +1,114 @@
+@Logic
+script CombatTacticalAutoRuleLogic extends Logic
+
+	-- Automatic tactical gear inside a precomputed battle (auto exploration, live auto, league auto).
+	-- encounter.tacticalAutoRules carries the carried combat slots and the thresholds; the battle checks
+	-- them at deterministic ticks, so a replay of the same seed uses the gear on the same tick. A battle
+	-- without rules never enters this class and keeps its exact old result.
+
+	@ExecSpace("ServerOnly")
+	method table Begin(table rules, integer stepMs)
+		-- Builds the per-battle checker state; nil when no combat gear rides along.
+		if type(rules) ~= "table" or (rules.heal == nil and rules.smoke == nil) then return nil end
+		local interval = math.max(1, math.floor((rules.checkIntervalMs or stepMs) / math.max(1, stepMs)))
+		return { rules = rules, interval = interval, nextTick = interval, samples = {}, uses = {} }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SumSides(table units)
+		-- Current and max HP of both sides plus the fallen party count; obstacles are not combatants.
+		local bpFull = _FixedPointMathLogic:BasisPointsFull()
+		local sides = { partyHp = 0, partyMax = 0, enemyHp = 0, enemyMax = 0, fallen = 0, livingBpSum = 0, living = 0 }
+		for _, unit in ipairs(units or {}) do
+			if unit.isSkillObstacle ~= true then
+				local hp = (unit.alive == true and unit.hp or 0) or 0
+				if unit.team == "PARTY" then
+					sides.partyHp += math.max(0, hp)
+					sides.partyMax += unit.maxHp or 0
+					if unit.alive ~= true or hp <= 0 then
+						sides.fallen += 1
+					else
+						sides.living += 1
+						sides.livingBpSum += math.floor(hp * bpFull / math.max(1, unit.maxHp or 1))
+					end
+				elseif unit.team == "MONSTER" then
+					sides.enemyHp += math.max(0, hp)
+					sides.enemyMax += unit.maxHp or 0
+				end
+			end
+		end
+		return sides
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ForecastsLoss(table checker, table sides, integer tick)
+		-- Integer forecast over the recent window: the party is wiped before the enemy at current damage rates.
+		local window = checker.rules.forecastWindowTicks or 0
+		local oldest = nil
+		for _, sample in ipairs(checker.samples) do
+			if tick - sample.tick <= window then
+				oldest = sample
+				break
+			end
+		end
+		if oldest == nil or oldest.tick >= tick then return false end
+		local partyLoss = math.max(0, oldest.partyHp - sides.partyHp)
+		local enemyLoss = math.max(0, oldest.enemyHp - sides.enemyHp)
+		-- No incoming damage: not losing. No outgoing damage: losing as soon as damage arrives.
+		if partyLoss <= 0 then return false end
+		if enemyLoss <= 0 then return true end
+		-- partyHp / partyLoss < enemyHp / enemyLoss, cross-multiplied so the comparison stays exact.
+		return sides.partyHp * enemyLoss < sides.enemyHp * partyLoss
+	end
+
+	@ExecSpace("ServerOnly")
+	method string Check(table checker, table units, table cues, integer tick)
+		-- Returns "RETREAT" when an auto smoke ends the battle, else "". Heals are applied in place.
+		if checker == nil or tick < checker.nextTick then return "" end
+		while checker.nextTick <= tick do checker.nextTick += checker.interval end
+		local sides = self:SumSides(units)
+		local window = checker.rules.forecastWindowTicks or 0
+		table.insert(checker.samples, { tick = tick, partyHp = sides.partyHp, enemyHp = sides.enemyHp })
+		while #checker.samples > 0 and tick - checker.samples[1].tick > window do table.remove(checker.samples, 1) end
+		local rules = checker.rules
+		local heal = rules.heal
+		if heal ~= nil and heal.used ~= true and sides.living > 0 then
+			local averageBp = math.floor(sides.livingBpSum / sides.living)
+			if averageBp <= (rules.healAverageHpBp or 0) and self:ForecastsLoss(checker, sides, tick) then
+				heal.used = true
+				self:ApplyHeal(units, cues, tick, heal)
+				table.insert(checker.uses, { slotIndex = heal.slotIndex, gearId = heal.gearId, tick = tick })
+				-- The heal changes the HP the forecast reads; restart its window.
+				checker.samples = {}
+			end
+		end
+		local smoke = rules.smoke
+		if smoke ~= nil and smoke.used ~= true and sides.fallen >= (rules.smokeFallenMembers or 1)
+			and sides.enemyMax > 0 and sides.enemyHp * _FixedPointMathLogic:BasisPointsFull() >= sides.enemyMax * (rules.smokeEnemyHpBp or 0) then
+			smoke.used = true
+			_HeadlessCombatResultLogic:PushCue(cues, { type = "TACTICAL_GEAR", tick = tick, gearId = smoke.gearId,
+				kind = "SMOKE_BOMB", tier = smoke.tier, slotIndex = smoke.slotIndex, auto = true })
+			table.insert(checker.uses, { slotIndex = smoke.slotIndex, gearId = smoke.gearId, tick = tick })
+			return "RETREAT"
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyHeal(table units, table cues, integer tick, table heal)
+		-- Living party members regain a max-HP share under the injury heal ceiling; the fallen stay down.
+		_HeadlessCombatResultLogic:PushCue(cues, { type = "TACTICAL_GEAR", tick = tick, gearId = heal.gearId,
+			kind = "HEAL_POTION", tier = heal.tier, slotIndex = heal.slotIndex, auto = true })
+		for _, unit in ipairs(units or {}) do
+			if unit.team == "PARTY" and unit.alive == true and (unit.hp or 0) > 0 and unit.isSkillObstacle ~= true then
+				local before = unit.hp
+				unit.hp = math.min(_HeadlessCombatVitalEffectLogic:GetHealCeilingHp(unit),
+					before + math.floor((unit.maxHp or 0) * (heal.effectBp or 0) / _FixedPointMathLogic:BasisPointsFull()))
+				if unit.hp > before then
+					_HeadlessCombatResultLogic:PushCue(cues, { type = "HEAL", tick = tick, sourceId = unit.id,
+						targetId = unit.id, amount = unit.hp - before, remainingHp = unit.hp, tacticalGearId = heal.gearId })
+				end
+			end
+		end
+	end
+end

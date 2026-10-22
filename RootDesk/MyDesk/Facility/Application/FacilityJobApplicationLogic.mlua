@@ -112,6 +112,12 @@ script FacilityJobApplicationLogic extends Logic
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		}
+		local deferKeys = { _PersistenceDomainRegistryLogic.PendingJobsKey, _PersistenceDomainRegistryLogic.ResourcesKey }
+		if strategyPlan ~= nil and type(strategyPlan.tacticalGearIds) == "string" and strategyPlan.tacticalGearIds ~= "" then
+			-- Carried tactical gear is charged from the inventory in the same unit of work.
+			table.insert(participants, { target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey })
+			table.insert(deferKeys, _PersistenceDomainRegistryLogic.InventoryKey)
+		end
 		-- Daily attempt missions count at settlement (GameplayFactOutboxLogic.StageExplorationAttempt); a cancelled
 		-- job refunds its energy and never counts.
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
@@ -125,7 +131,7 @@ script FacilityJobApplicationLogic extends Logic
 			-- Credit budget: the RAM-only job header and its entry charge ride the periodic/leave flush.
 			self:FinalizeUnitOfWork(unitOfWork, result,
 				{ reason = "AUTO_DISPATCH", failureDomain = "PendingJobs",
-					deferKeys = { _PersistenceDomainRegistryLogic.PendingJobsKey, _PersistenceDomainRegistryLogic.ResourcesKey } })
+					deferKeys = deferKeys })
 			if result.ephemeralToken ~= nil and result.job ~= nil then
 				if result.ok and result.saveOk then
 					local published=_AutoRuntimeRecoveryLogic:Publish(owner,result,publicSnapshot)

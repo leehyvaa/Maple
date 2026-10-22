@@ -6,6 +6,8 @@ const path = require("node:path");
 const root = path.resolve(__dirname, "../../..");
 process.chdir(root);
 const { UIBuilder } = require("./lib/project_ui_builder.cjs");
+// Short Sliced buttons move to the slice-safe copies (slice_safe_button_regression).
+const { migrate } = require("./migrate_slice_safe_buttons.cjs");
 const assets = require("../../../Docs/Assets/HomeBlueSoftVolumeAssets.json");
 const r = Object.fromEntries(assets.assets.map((a) => [a.id, a.ruid]));
 const S = "MOD.Core.SpriteGUIRendererComponent", T = "MOD.Core.TextGUIRendererComponent", U = "MOD.Core.UITransformComponent";
@@ -115,6 +117,7 @@ text(d + "/Quantity", "1", { pos: [150, -172], size: [120, 56], font: 32, bold: 
 button(d + "/Plus", "+", { pos: [260, -172], size: [76, 76], image: r["button-secondary"], font: 40 });
 button(d + "/Craft", "ui.facility.workshop.craft", { pos: [0, -250], size: [420, 84], image: r["button-primary"], font: 30 });
 
+migrate(b);
 b.write(FILE, { bind: { mlua: "RootDesk/MyDesk/Workshop/UI/WorkshopUILogic.mlua", props: { ScreenRoot: "ScreenRoot" } } });
 console.log(JSON.stringify({ output: FILE, entities: b.listEntities().length }));
 

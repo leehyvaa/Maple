@@ -198,6 +198,10 @@ script PendingJobSupportLogic extends Logic
 				frozenCollapseTick - _AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_ACCELERATION_TICKS"))
 		end
 		local rewardMode = requestedRewardMode == "PRACTICE" and "PRACTICE" or "STANDARD"
+		-- Carried tactical gear rides in the plan JSON; the auto rules spend it inside the simulation.
+		local loadout = _TacticalGearRunDomainLogic:ParseLoadout(type(strategyPlan) == "table"
+			and type(strategyPlan.tacticalGearIds) == "string" and strategyPlan.tacticalGearIds or "")
+		if not loadout.ok then return { ok = false, code = loadout.code, mutated = false } end
 		local energyOperationId = ""
 		if rewardMode == "STANDARD" then
 			energyOperationId = "auto-energy:" .. clientActionId
@@ -207,12 +211,19 @@ script PendingJobSupportLogic extends Logic
 				return { ok = false, code = "ACTION_ID_REUSED", mutated = false }
 			end
 		end
+		---@type PlayerResourceComponent
+		local gearResources = resourcesHandle
+		---@type PlayerInventoryComponent
+		local gearInventory = inventory
+		local gearCharge = _TacticalGearRunDomainLogic:ChargeLoadout(loadout, gearResources, gearInventory, clientActionId)
+		if not gearCharge.ok then return { ok = false, code = gearCharge.code, mutated = false } end
 		local dispatchStorageKey = "auto-dispatch:" .. jobId
 		local frozenSnapshot = self:SupportBuildAutoFrozenSnapshot(active, snapshots, rivalBuild.matchedRivals, dungeon,
 			rivalBuild.jobSeed, weeklySeed, weeklyMutation, dungeonLayout, frozenCollapseTick, dungeonConvenience,
 			rivalBuild.publicOwnerId)
 		if rivalBuild.matchedRivals.matchingRule == "LEAGUE_LOADOUT_V3" then frozenSnapshot.partyCount = 1 + #rivalBuild.matchedRivals.parties end
 		frozenSnapshot.strategyPlan = normalizedPlan
+		frozenSnapshot.tacticalGear = _TacticalGearRunDomainLogic:BuildPartyGear(loadout, gearCharge.operationId)
 		if frozenMutationConfig ~= nil then
 			frozenSnapshot.environmentSnapshot.mutationDifficulty = _AsyncSnapshotLogic:CopyValue(frozenMutationConfig)
 			frozenSnapshot.mutationDifficulty = _AsyncSnapshotLogic:CopyValue(frozenMutationConfig)

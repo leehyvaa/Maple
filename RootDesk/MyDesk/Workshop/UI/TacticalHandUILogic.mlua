@@ -1,0 +1,214 @@
+@Logic
+script TacticalHandUILogic extends Logic
+
+	-- Battle-board hand of combat tactical gear (healing potion, smoke bomb) as fanned cards with a hover
+	-- lift. Shown only on server-paced fights (live monster/rival streams and shared boss rounds); the
+	-- card sends only "use slot N" and the server decides the tick and the effect.
+
+	property table Bindings = {}
+
+	property table Cards = {}
+
+	property string StreamKey = ""
+
+	property table Spent = {}
+
+	property integer HoverCard = 0
+
+	property integer RaisedCard = 0
+
+	property number ToastRemaining = 0
+
+	property string PendingActionId = ""
+
+	@ExecSpace("ClientOnly")
+	method Entity Control(string path)
+		-- Resolves one control below the hand root by its authored path.
+		return _EntityService:GetEntityByPath("/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/TacticalHand" .. path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetText(string path, string text)
+		-- Writes plain runtime text; a missing control only skips presentation.
+		local entity = self:Control(path)
+		if isvalid(entity) then entity.TextGUIRendererComponent.Text = text or "" end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Wires click and hover on the two authored cards.
+		for index = 1, 2 do
+			local card = self:Control("/Card" .. tostring(index))
+			if isvalid(card) then
+				table.insert(self.Bindings, { entity = card, eventType = ButtonClickEvent,
+					callback = card:ConnectEvent(ButtonClickEvent, function() self:Use(index) end) })
+				table.insert(self.Bindings, { entity = card, eventType = UITouchEnterEvent,
+					callback = card:ConnectEvent(UITouchEnterEvent, function() self.HoverCard = index end) })
+				table.insert(self.Bindings, { entity = card, eventType = UITouchExitEvent,
+					callback = card:ConnectEvent(UITouchExitEvent, function()
+						if self.HoverCard == index then self.HoverCard = 0 end
+					end) })
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Disconnects every card binding at session end.
+		for _, binding in ipairs(self.Bindings or {}) do
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(binding.eventType, binding.callback) end
+		end
+		self.Bindings = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetLiveReplay()
+		-- The playing server-paced stream that accepts gear, or nil (one-shot battles never show the hand).
+		local replay = _CombatReplayDirectorLogic.ReplayData
+		if replay == nil or replay.streamMode ~= "LIVE" or replay.preparation == true then return nil end
+		if replay.liveCombat ~= true and replay.boss ~= true then return nil end
+		return replay
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CollectCards(table replay)
+		-- Combat slots of the local squad in slot order; spent this battle once the server accepted them.
+		local c = _ManualExplorationBagUILogic:GetContext("default")
+		local party = c ~= nil and c.GetPlayerParty() or nil
+		local cards = {}
+		for _, slot in ipairs(party ~= nil and party.tacticalGear or {}) do
+			if slot.useContext == "COMBAT" and #cards < 2 then
+				local spent = slot.state ~= "READY" or self.Spent[tostring(slot.slotIndex)] == true
+				table.insert(cards, { slot = slot, spent = spent })
+			end
+		end
+		return cards
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Shows the hand while a live fight plays and eases each card toward its fanned or hovered pose.
+		local root = self:Control("")
+		if not isvalid(root) then return end
+		local replay = self:GetLiveReplay()
+		local key = replay ~= nil and (tostring(replay.runId or "") .. ":" .. tostring(replay.bossInstanceId or "")
+			.. ":" .. tostring(replay.combatId or "")) or ""
+		if key ~= self.StreamKey then
+			self.StreamKey = key
+			self.Spent = {}
+			self.HoverCard = 0
+			self.RaisedCard = 0
+			self.PendingActionId = ""
+			self.Cards = replay ~= nil and self:CollectCards(replay) or {}
+			self:Render()
+		end
+		local show = replay ~= nil and #self.Cards > 0 and _CombatReplayDirectorLogic.CombatStarted == true
+		if root.Enable ~= show then root.Enable = show end
+		if not show then return end
+		local ease = math.min(1, (delta or 0) * 14)
+		local count = #self.Cards
+		for index = 1, 2 do
+			local card = self:Control("/Card" .. tostring(index))
+			if isvalid(card) and card.Enable then
+				local transform = card.UITransformComponent
+				local center = (count + 1) / 2
+				local spread = index - center
+				local hovered = self.HoverCard == index and not self.Cards[index].spent
+				local targetX = spread * 150
+				local targetY = (hovered and 46 or -math.abs(spread) * 14) - 8
+				local targetRot = hovered and 0 or -spread * 8
+				local targetScale = hovered and 1.16 or 1
+				local position = transform.anchoredPosition
+				transform.anchoredPosition = Vector2(position.x + (targetX - position.x) * ease, position.y + (targetY - position.y) * ease)
+				transform.ZRotation = transform.ZRotation + (targetRot - transform.ZRotation) * ease
+				local scale = transform.UIScale.x + (targetScale - transform.UIScale.x) * ease
+				transform.UIScale = Vector3(scale, scale, 1)
+				if hovered and self.RaisedCard ~= index then
+					-- The lifted card draws over its neighbour.
+					self.RaisedCard = index
+					_UILogic:SetSiblingIndex(transform, 1000)
+				end
+			end
+		end
+		if self.ToastRemaining > 0 then
+			self.ToastRemaining -= delta or 0
+			if self.ToastRemaining <= 0 then
+				local toast = self:Control("/Toast")
+				if isvalid(toast) then toast.Enable = false end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Paints each card: icon on the top half, name and effect on the bottom half, and the spent veil.
+		local snapshot = _GrowthItemCatalogLogic:GetSnapshot()
+		for index = 1, 2 do
+			local card = self:Control("/Card" .. tostring(index))
+			local row = self.Cards[index]
+			if isvalid(card) then
+				card.Enable = row ~= nil
+				if row ~= nil then
+					local slot = row.slot
+					local icon = self:Control("/Card" .. tostring(index) .. "/Icon")
+					icon.SpriteGUIRendererComponent.ImageRUID = slot.iconRuid or ""
+					icon.SpriteGUIRendererComponent.Color = Color(1, 1, 1, row.spent and 0.45 or 1)
+					self:SetText("/Card" .. tostring(index) .. "/TierChip/Label",
+						_PresentationCopyCatalogLogic:Text("ui.facility.workshop.tier." .. tostring(slot.tier)))
+					self:SetText("/Card" .. tostring(index) .. "/Name", _GrowthItemCatalogLogic:ItemName(snapshot, slot.gearId))
+					self:SetText("/Card" .. tostring(index) .. "/Desc", _WorkshopUILogic:EffectText(slot))
+					self:Control("/Card" .. tostring(index) .. "/UsedMask").Enable = row.spent
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Use(integer index)
+		-- Sends the intent for one ready card; the reply (or the next projection) settles its state.
+		local row = self.Cards[index]
+		local replay = self:GetLiveReplay()
+		if row == nil or row.spent or replay == nil or replay.terminal == true or self.PendingActionId ~= "" then return end
+		local player = _UserService.LocalPlayer
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge == nil then return end
+		self.PendingActionId = "tactical-use-" .. _UtilLogic:NewGuid()
+		log("[VRF] DE-TACTICAL CARD_USE slot=" .. tostring(row.slot.slotIndex) .. " gear=" .. tostring(row.slot.gearId)
+			.. " stream=" .. tostring(replay.bossInstanceId))
+		_GameRequestBridgeExplorationLogic:RequestUseTacticalGear(bridge, tostring(replay.runId or ""),
+			tostring(replay.bossInstanceId or ""), row.slot.slotIndex, self.PendingActionId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUseResult(table result)
+		-- Accepts only this hand's pending request; a success spends the card, a refusal explains itself.
+		if result == nil or tostring(result.clientActionId or "") ~= self.PendingActionId or self.PendingActionId == "" then return end
+		self.PendingActionId = ""
+		if result.ok == true then
+			self.Spent[tostring(result.slotIndex)] = true
+			for _, row in ipairs(self.Cards) do
+				if row.slot.slotIndex == result.slotIndex then row.spent = true end
+			end
+			self.HoverCard = 0
+			self:Render()
+			local name = _GrowthItemCatalogLogic:ItemName(_GrowthItemCatalogLogic:GetSnapshot(), tostring(result.gearId or ""))
+			self:ShowToast(_PresentationCopyCatalogLogic:Format(result.kind == "SMOKE_BOMB"
+				and "ui.combat.tactical.toast_smoke" or "ui.combat.tactical.toast_heal", { name }))
+		else
+			log("DE-TACTICAL CARD_REJECTED code=" .. tostring(result.code))
+			self:ShowToast(_PresentationCopyCatalogLogic:Text("ui.combat.tactical.failed"))
+		end
+		log("[VRF] DE-TACTICAL CARD_RESULT ok=" .. tostring(result.ok) .. " code=" .. tostring(result.code)
+			.. " slot=" .. tostring(result.slotIndex))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowToast(string text)
+		-- One short line above the hand.
+		local toast = self:Control("/Toast")
+		if not isvalid(toast) then return end
+		toast.TextGUIRendererComponent.Text = text
+		toast.Enable = true
+		self.ToastRemaining = _UIPresentationRuleCatalogLogic:GetNumber("BATTLE_RESULT_HOLD_SECONDS")
+	end
+end

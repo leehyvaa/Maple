@@ -373,6 +373,10 @@ script RivalEncounterPolicyLogic extends Logic
 			if intel.event ~= nil and (intel.event.expiresTick or 0) > (run.elapsedTicks or 0) then
 				return intel.event.nodeId or ""
 			end
+			-- Scout circle sighting: lasts until the viewer's own next action, not the shared clock.
+			if intel.tactical ~= nil and (intel.tactical.expiresAtCommandIndex or 0) > (party.commandIndex or 0) then
+				return intel.tactical.nodeId or ""
+			end
 			local trace = self:GetObservedTraceEvidence(run, party, other.partyId)
 			if trace ~= nil and trace.directionKnown and trace.nodeId ~= "" then
 				return trace.nodeId

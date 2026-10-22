@@ -217,6 +217,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			nodeFunction = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(manual, party, party.nodeId)
 		end
 		local memberHud = self:BuildPlayerMemberHud(party, hpSummary.members)
+		local scout = _TacticalGearRunDomainLogic:GetActiveScout(party)
 		local pendingEncounter = self:ProjectClientEncounter(party.pendingEncounter)
 		if pendingEncounter ~= nil and pendingEncounter.kind == "SQUAD"
 			and type(manual) == "table" and type(manual.parties) == "table" then
@@ -261,6 +262,8 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			pendingActivity = self:ProjectClientPendingActivity(party.pendingActivity, manual, party),
 			pendingEncounter = pendingEncounter,
 			cargo = self:ProjectClientCargo(party),
+			-- Tactical gear slots (READY/USED). Kept apart from cargo: never plundered, gone at run end.
+			tacticalGear = _TacticalGearRunDomainLogic:ProjectClientGear(party),
 			deferredNodeFunction = party.deferredNodeFunction == true, bossEngaged = party.bossEngaged == true,
 			deferredNodeId = party.deferredNodeId or "",
 			deferredNodeReason = party.deferredNodeReason or "",
@@ -289,8 +292,16 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			visited = party.visited or { schemaVersion = 1 },
 			-- Nil when empty: JSONEncode rejects nested empty tables (LEA-3001 UnknownType), which failed the
 			-- whole run-detail read once a party had no revealed traps. Client readers already treat nil as none.
-			eventRevealedNodes = _MasterDataValueLogic:CopyJsonSafe(party.eventRevealedNodes),
-			eventRevealedTraps = _MasterDataValueLogic:CopyJsonSafe(party.eventRevealedTraps),
+			-- An active scout circle rides the event-reveal fields until the player's next action; it is
+			-- never written into the stored discovery maps.
+			eventRevealedNodes = self:MergeScoutNodeSet(party.eventRevealedNodes, scout ~= nil and scout.nodeTypes or nil),
+			eventRevealedTraps = self:MergeScoutNodeSet(party.eventRevealedTraps, scout ~= nil and scout.trapNodes or nil),
+			tacticalScout = scout ~= nil and { centerNodeId = scout.centerNodeId or "", radius = scout.radius or 0,
+				expiresAtCommandIndex = scout.expiresAtCommandIndex or 0 } or nil,
+			tacticalTrapNodes = _TacticalGearRunDomainLogic:ProjectClientOwnTraps(manual, party),
+			tacticalTrapNoticeSequence = party.tacticalTrapNoticeSequence or 0,
+			canPlaceTrap = party.tacticalGear ~= nil and _TacticalGearRunDomainLogic:CanPlaceTrapHere(manual, party),
+			tacticalRetreatMoves = type(party.tacticalRetreat) == "table" and (party.tacticalRetreat.remainingMoves or 0) or 0,
 			discoveredNodeTypes = self:ProjectClientDiscoveredNodeTypes(party, visitedNodes),
 			restSuppliedNodes = self:ProjectClientRestSuppliedNodes(party),
 			traceIntel = self:ProjectClientTraceIntel(party.lastTraceIntel),
@@ -495,9 +506,31 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			result[party.nodeId] = party.discoveredNodeTypes ~= nil
 				and (party.discoveredNodeTypes[party.nodeId] or "UNKNOWN") or "UNKNOWN"
 		end
+		-- Scout circle types are disclosed only while the reveal lasts.
+		local scout = _TacticalGearRunDomainLogic:GetActiveScout(party)
+		for nodeId, nodeType in pairs(scout ~= nil and scout.nodeTypes or {}) do
+			if result[nodeId] == nil or result[nodeId] == "UNKNOWN" then result[nodeId] = nodeType end
+		end
 		-- A rest node seen from the next node (or sensed) is known before the squad stands on it (2026-10-19).
 		for nodeId, nodeType in pairs(party.discoveredNodeTypes or {}) do
 			if result[nodeId] == nil and (nodeType == "REST" or nodeType == "PORT") then result[nodeId] = nodeType end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MergeScoutNodeSet(table stored, table scouted)
+		-- Copies a stored reveal set and adds the live scout nodes; nil when both are empty (JSONEncode rejects {}).
+		local result = nil
+		for nodeId, value in pairs(stored or {}) do
+			if value == true then
+				result = result or {}
+				result[nodeId] = true
+			end
+		end
+		for nodeId, _ in pairs(scouted or {}) do
+			result = result or {}
+			result[nodeId] = true
 		end
 		return result
 	end
@@ -584,6 +617,8 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 		for nodeId, revealed in pairs(playerParty.eventRevealedNodes or {}) do
 			if revealed == true then result[nodeId] = true end
 		end
+		local scout = _TacticalGearRunDomainLogic:GetActiveScout(playerParty)
+		for nodeId, _ in pairs(scout ~= nil and scout.nodeTypes or {}) do result[nodeId] = true end
 		if playerParty.nodeId ~= nil and playerParty.nodeId ~= "" then
 			result[playerParty.nodeId] = true
 		end

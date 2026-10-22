@@ -446,6 +446,33 @@ def create_harness():
     _UtilLogic = { NewGuid = function() sequence = sequence + 1; return 'server-guid-' .. sequence end }
     _PersistenceDomainRegistryLogic = { ResourcesKey = 'Resources', PendingJobsKey = 'PendingJobs', CharactersKey = 'Characters', InventoryKey = 'Inventory', SquadsKey = 'Squads' }
     _PersistenceRuntimePolicyCatalogLogic = { GetInteger = function() return 64 end }
+    -- Tactical gear (2026-10-22) is a port for fixtures that carry no gear: nothing is carried, no trap
+    -- springs, no scout reveal or retreat is active. tactical_gear_regression.py loads the authored classes.
+    _TacticalGearRunDomainLogic = {
+        ParseLoadout = function() return { ok = true, code = 'OK', gearIds = {}, slots = {}, costs = {} } end,
+        ChargeLoadout = function() return { ok = true, code = 'OK', mutated = false, operationId = '' } end,
+        BuildPartyGear = function() return nil end,
+        RefundLoadout = function() return { ok = true, code = 'OK', mutated = false } end,
+        TriggerTrapOnArrival = function() return nil end,
+        GetActiveScout = function() return nil end,
+        ProjectClientOwnTraps = function() return nil end,
+        ProjectClientGear = function() return nil end,
+        CanPlaceTrapHere = function() return false end,
+        ApplyMapGear = function() return { ok = false, code = 'TACTICAL_GEAR_STATE_INVALID' } end }
+    _TacticalGearCombatDomainLogic = {
+        IsRetreatMovePending = function() return false end,
+        ConsumeRetreatMove = function() return false end }
+    _TacticalGearAutoLogic = {
+        BuildCombatRules = function() return nil end,
+        ApplyCombatUses = function() end,
+        MergeScoutTypes = function(_, _, discovered) return discovered end,
+        BeforeAutoMapAction = function() end,
+        CheckSharedBoss = function() end,
+        ResolveAutoRetreat = function() return 'NONE' end }
+    local tacticalUiPort = { __index = function() return function() return nil end end }
+    _TacticalLoadoutUILogic = setmetatable({}, tacticalUiPort)
+    _TacticalBagUILogic = setmetatable({}, tacticalUiPort)
+    _TacticalHandUILogic = setmetatable({}, tacticalUiPort)
     ''')
     # New isolation checks execute the authored pure read policy even in unrelated fixtures.
     # Keep this as a focused dependency port; a later full registry load still gets the full implementation.

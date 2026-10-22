@@ -871,7 +871,8 @@ script PlayerRunStateComponent extends Component
 			manualStartRequest.resources,
 			manualStartRequest.requestedRewardMode or "STANDARD",
 			manualStartRequest.rivalSnapshotCandidates or {},
-			manualStartRequest.mutationDifficulty)
+			manualStartRequest.mutationDifficulty,
+			manualStartRequest.tacticalLoadout or "")
 		if result.mutated == true and result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)
 		end
@@ -1313,6 +1314,11 @@ script PlayerRunStateComponent extends Component
 			self._T.sharedBossRecovery = nil
 			return
 		end
+		if manual.liveCombat ~= nil then
+			-- A live monster or rival fight freezes the dungeon like a replay; only its own battle clock runs.
+			if ephemeralRunId ~= "" then self:UpdateLiveCombatFrame(data, delta, ownsOperation, ephemeralRunId) end
+			return
+		end
 		if _ExplorationRunQueryLogic:GetPlayerPreparationStopReason(manual) ~= "" then
 			-- Placement freezes every dungeon clock; do not collect frame time behind its input gate.
 			if self._T.sharedBossFrameClock ~= nil then
@@ -1431,10 +1437,129 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method void UpdateLiveCombatFrame(table data, number delta, boolean ownsOperation, string ephemeralRunId)
+		-- Advances the player's live fight only up to wall time; the client never holds a future cue.
+		local live = data.run.manual.liveCombat
+		if live.completed == true or live.faulted == true then
+			self._T.sharedBossFrameClock = nil
+			return
+		end
+		local frameClock = self._T.sharedBossFrameClock
+		if frameClock == nil or frameClock.runId ~= data.run.runId or frameClock.liveStreamId ~= live.streamId then
+			frameClock = { runId = data.run.runId, pendingMs = 0, liveStreamId = live.streamId, readyWaitMs = 0 }
+			self._T.sharedBossFrameClock = frameClock
+		end
+		local playbackSpeed = self:GetSharedBossPlaybackSpeed(data)
+		if live.ready ~= true then
+			-- A client that never reports readiness cannot stall the fight; it ends without the viewer.
+			frameClock.readyWaitMs += math.max(0, delta or 0) * 1000
+			if frameClock.readyWaitMs < _ExplorationRuleCatalogLogic:GetInteger("LIVE_MANUAL_COMBAT_READY_TIMEOUT_MS") then return end
+			live.ready = true
+			log_warning("DE-LIVE-COMBAT READY_TIMEOUT run=" .. tostring(data.run.runId) .. " stream=" .. tostring(live.streamId))
+		end
+		frameClock.pendingMs += math.max(0, delta or 0) * 1000 * playbackSpeed
+		local saveState = _PersistenceHooksLogic:SaveCoordinatorState(self.Entity)
+		if (saveState.operationInProgress and not ownsOperation) or saveState.writeInProgress then return end
+		local quantumMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
+		if quantumMs <= 0 then return end
+		-- A float remainder just short of a step waits one more native frame; the clock never runs ahead.
+		local steps = math.floor(frameClock.pendingMs / quantumMs)
+		if steps <= 0 then return end
+		if not ownsOperation then
+			self:ScheduleSharedBossFrame(frameClock, playbackSpeed)
+			return
+		end
+		frameClock.pendingMs = math.max(0, frameClock.pendingMs - steps * quantumMs)
+		local runtime = live.runtime
+		local advancedOk, detail = pcall(function()
+			return _HeadlessCombatLogic:AdvanceBattleTo(runtime, (runtime.currentTick or 0) + steps)
+		end)
+		if not advancedOk then
+			self:FaultLiveCombat(data, "ADVANCE_FAILED", detail)
+			return
+		end
+		if _HeadlessCombatLogic:IsLiveBattleFinished(runtime) then
+			-- Commit on a detached copy: a failed outcome must not leave half a result in the owned run.
+			local working = self:CreateEphemeralRuntimeWorkingCopy(ephemeralRunId)
+			local completedOk, completed = pcall(function()
+				return _PlayerRunStateSupportLogic:SupportCompleteLiveCombat(working, self:BuildSupportHandle())
+			end)
+			if not completedOk or completed == nil or completed.ok ~= true then
+				self:FaultLiveCombat(data, completedOk and completed ~= nil and (completed.code or "COMPLETE_FAILED") or "COMPLETE_FAILED",
+					completedOk and "" or completed)
+				return
+			end
+			if not self:ReplaceEphemeralRuntimeData(ephemeralRunId, working) then
+				self:FaultLiveCombat(data, "EPHEMERAL_RUNTIME_INVALID", "")
+				return
+			end
+			data = self:GetEphemeralRuntimeData(ephemeralRunId)
+		end
+		self:PublishLiveCombat(data)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void FaultLiveCombat(table data, string code, any detail)
+		-- Stops the clock and sends the existing live recovery exit; the run keeps its pre-battle state.
+		local live = data.run.manual.liveCombat
+		live.faulted = true
+		self._T.sharedBossFrameClock = nil
+		log_error("DE-LIVE-COMBAT FAULT run=" .. tostring(data.run.runId) .. " code=" .. tostring(code)
+			.. " detail=" .. tostring(detail))
+		local notice = { bossInstanceId = live.streamId, combatId = live.combatId, recoveryRequired = true }
+		self:ReceiveSharedBossReplay(data.run.runId, _HttpService:JSONEncode(notice), self.Entity.PlayerComponent.UserId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PublishLiveCombat(table data)
+		-- Streams cues produced so far and keeps the retained RAM replay current for a reopened battle view.
+		local chunk = _PlayerRunStateSupportLogic:SupportTakeLiveCombatChunk(data)
+		local live = data.run.manual.liveCombat
+		if chunk == nil then
+			-- Quiet stretches still prove progress, at most once per combat second, so the stall watchdog stays calm.
+			local tick = live.runtime.currentTick or 0
+			local previous = self._T.liveCombatProgress
+			if previous == nil or previous.streamId ~= live.streamId or tick < previous.tick then
+				self._T.liveCombatProgress = { streamId = live.streamId, tick = tick }
+				return
+			end
+			local stepMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
+			if stepMs <= 0 or (tick - previous.tick) * stepMs < _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND") then return end
+			previous.tick = tick
+			local progress = { bossInstanceId = live.streamId, combatId = live.combatId, progressOnly = true, currentTick = tick }
+			self:ReceiveSharedBossReplay(data.run.runId, _HttpService:JSONEncode(progress), self.Entity.PlayerComponent.UserId)
+			return
+		end
+		self._T.liveCombatProgress = { streamId = live.streamId, tick = live.runtime.currentTick or 0 }
+		local safe = _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(chunk)
+		local retained = self._T.ephemeralBattleReplays ~= nil and self._T.ephemeralBattleReplays[data.run.runId] or nil
+		local pending = data.run.pendingBattle
+		local replay = retained ~= nil and retained.replay or nil
+		if replay ~= nil and replay.streamMode == "LIVE" and pending ~= nil and retained.battleId == pending.battleId
+			and replay.bossInstanceId == safe.bossInstanceId and replay.combatId == safe.combatId then
+			replay.cues = replay.cues or {}
+			for _, cue in ipairs(safe.cues or {}) do table.insert(replay.cues, _MasterDataValueLogic:CopyValue(cue)) end
+			if safe.terminal == true then
+				replay.terminal = true
+				replay.winner = safe.winner
+				replay.defeatPresentation = _MasterDataValueLogic:CopyValue(safe.defeatPresentation)
+				replay.rewardSummary = _MasterDataValueLogic:CopyValue(safe.rewardSummary)
+			end
+		end
+		self:ReceiveSharedBossReplay(data.run.runId, _HttpService:JSONEncode(safe), self.Entity.PlayerComponent.UserId)
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean IsSharedBossPlaybackOwner(table data, string runId, string bossInstanceId, integer combatId)
 		-- Bind transient speed to the player's active round, never an offscreen, preparing or finished fight.
 		local run = data ~= nil and data.run or nil
 		local manual = run ~= nil and run.manual or nil
+		local live = manual ~= nil and manual.liveCombat or nil
+		if run ~= nil and run.runId == runId and live ~= nil then
+			-- A live monster or rival stream owns the rate until its END is committed.
+			return live.streamId == bossInstanceId and live.combatId == combatId
+				and live.completed ~= true and live.faulted ~= true
+		end
 		if run == nil or run.runId ~= runId or manual == nil
 			or data.state == "FINISHED_UNCLAIMED" or data.state == "CLAIMED"
 			or run.state == "FINISHED_UNCLAIMED" or run.state == "CLAIMED"
@@ -1540,6 +1665,43 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table RetryLiveCombat(string runId, string streamId)
+		-- Clears a faulted live clock on the owned run; cues and committed results are never replayed twice.
+		local data = self:GetEphemeralRuntimeData(runId)
+		local live = data ~= nil and data.run ~= nil and data.run.manual ~= nil and data.run.manual.liveCombat or nil
+		if live == nil or live.streamId ~= streamId then return { ok = false, code = "BATTLE_REPLAY_ID_MISMATCH" } end
+		if live.faulted == true then
+			live.faulted = nil
+			log_warning("DE-LIVE-COMBAT RETRY run=" .. runId .. " stream=" .. streamId)
+		end
+		if self._T.sharedBossFrameClock ~= nil then self._T.sharedBossFrameClock.pendingMs = 0 end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UseTacticalGearInBattle(string runId, string battleId, integer slotIndex, string clientActionId)
+		-- One combat card on the owned ephemeral run's server-paced fight. Saved-format runs keep one-shot battles
+		-- and never accept gear. The use commits on a working copy so a failed effect leaves the fight untouched.
+		local persisted = self:GetData()
+		if persisted == nil or persisted.run == nil or persisted.run.runId ~= runId or not self:IsEphemeralHeader(persisted) then
+			return { ok = false, code = "TACTICAL_GEAR_UNAVAILABLE" }
+		end
+		local working = self:CreateEphemeralRuntimeWorkingCopy(runId)
+		local manual = working ~= nil and working.run ~= nil and working.run.manual or nil
+		if manual == nil then return { ok = false, code = "EPHEMERAL_RUN_NOT_AVAILABLE" } end
+		local result = nil
+		if manual.liveCombat ~= nil and manual.liveCombat.streamId == battleId then
+			result = _TacticalGearCombatDomainLogic:UseInLiveCombat(manual, battleId, slotIndex, clientActionId)
+		else
+			result = _TacticalGearCombatDomainLogic:UseInSharedBoss(manual, battleId, slotIndex, clientActionId)
+		end
+		if result.ok == true and result.duplicate ~= true and not self:ReplaceEphemeralRuntimeData(runId, working) then
+			return { ok = false, code = "EPHEMERAL_RUNTIME_INVALID" }
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method void PublishSharedBossReplay(table data)
 		-- A quiet/finished boss can still have its final chunk waiting for client readiness.
 		local manual = data.run.manual
@@ -1613,6 +1775,15 @@ script PlayerRunStateComponent extends Component
 		end
 		if data == nil or data.run == nil or data.run.runId ~= runId then return end
 		local manual = data ~= nil and data.run ~= nil and data.run.manual or nil
+		local live = manual ~= nil and manual.liveCombat or nil
+		if live ~= nil and live.streamId == bossInstanceId and live.combatId == combatId then
+			-- The live fight's clock starts once the battle view is ready (or after the bounded wait).
+			if live.ready ~= true then
+				live.ready = true
+				log("[VRF] DE-LIVE-COMBAT READY run=" .. runId .. " stream=" .. bossInstanceId)
+			end
+			return
+		end
 		local party = manual ~= nil and manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
 		if party == nil or party.sharedBossReplayInstanceId ~= bossInstanceId or party.sharedBossReplayCombatId ~= combatId then return end
 		if party.sharedBossReplayReady == true then return end
