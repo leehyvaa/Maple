@@ -93,13 +93,13 @@ script PlacementCombatDragLogic extends Logic
 		local facade = self:GetFacade()
 		local presenter = self:GetContext("default")
 		if facade == nil or presenter == nil then return 0 end
-		for _, name in ipairs({"/StartBattleButton", "/TowerRetreatButton", "/Inspection/Boss", "/Inspection/Selected", "/Inspection/Tooltip"}) do
+		for _, name in ipairs({"/StartBattleButton", "/TowerRetreatButton", "/DuelHand", "/Inspection/Boss", "/Inspection/Selected", "/Inspection/Tooltip"}) do
 			if self:ContainsPoint(presenter.Find(name), screenPoint) then return 0 end
 		end
 		local best, distance = 0, math.huge
-		for index = 1, 3 do
+		for index = 1, self:UnitCount() do
 			local actor = facade.GetPlacementAvatar(index)
-			if index == ignoreIndex or not self:ContainsPoint(actor, screenPoint) then continue end
+			if index == ignoreIndex or facade.GetPlacementCell(index) < 1 or not self:ContainsPoint(actor, screenPoint) then continue end
 			local transform = actor.UITransformComponent
 			local point = _UILogic:ScreenToLocalUIPosition(screenPoint, transform)
 			local x = point.x - transform.RectSize.x * (0.5 - transform.Pivot.x)
@@ -107,6 +107,13 @@ script PlacementCombatDragLogic extends Logic
 			if x * x + y * y < distance then best, distance = index, x * x + y * y end
 		end
 		return best
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer UnitCount()
+		-- Dungeon and tower boards hold three units; a league duel board up to five.
+		local facade = self:GetFacade()
+		return facade ~= nil and facade.GetPlacementUnitCount ~= nil and facade.GetPlacementUnitCount() or 3
 	end
 
 	@ExecSpace("ClientOnly")
@@ -161,7 +168,7 @@ script PlacementCombatDragLogic extends Logic
 	method void BeginDrag(integer index, integer touchId, Vector2 screenPoint)
 		-- Capture one pointer and its grip offset without changing the submitted formation.
 		if not self:CanInteract() or self.Drag ~= nil then return end
-		if index < 1 or index > 3 then return end
+		if index < 1 or index > self:UnitCount() then return end
 			local facade = self:GetFacade()
 			if facade == nil then return end
 		local actor = facade.GetPlacementAvatar(index)
@@ -245,6 +252,14 @@ script PlacementCombatDragLogic extends Logic
 		local facade = self:GetFacade()
 		-- Selection only marks the held unit; nothing stays selected after release.
 		if facade ~= nil then facade.SetSelectedPlacementUnit(0) end
+		-- A league member dropped back onto the card strip leaves the formation instead of returning to its cell.
+		local presenter = self:GetContext("default")
+		if drag.moved and presenter ~= nil and presenter.TryDropToHand ~= nil and presenter.TryDropToHand(drag.index, screenPoint) then
+			self:QueueSettle(drag.index, drag.scale, drag.order)
+			self:FinishSettle(drag.index)
+			log("DE-PLACEMENT DROP_TO_HAND unit=" .. tostring(drag.index))
+			return
+		end
 		self:QueueSettle(drag.index, drag.scale, drag.order)
 		if cell > 0 and cell ~= drag.origin then self:PlaceUnit(drag.index, cell)
 		else
@@ -270,7 +285,7 @@ script PlacementCombatDragLogic extends Logic
 	method boolean PlaceUnit(integer index, integer cell)
 		-- Swap both local cells atomically; START_COMBAT remains the only server submission.
 		if not self:CanInteract() or self.Drag ~= nil then return false end
-		if index < 1 or index > 3 or cell < 1 or cell > _PlacementCombatGridLogic.CellCount
+		if index < 1 or index > self:UnitCount() or cell < 1 or cell > _PlacementCombatGridLogic.CellCount
 			or self:IsReservedCell(cell) then return false end
 			local facade = self:GetFacade()
 			if facade == nil then return false end
@@ -284,7 +299,7 @@ script PlacementCombatDragLogic extends Logic
 		facade.SetPlacementCell(index, cell)
 		self:QueueSettle(index, nil, 0)
 		for _, record in pairs(self:GetContext("default").GetUnits() or {}) do
-			for unitIndex = 1, 3 do
+			for unitIndex = 1, self:UnitCount() do
 				if record.entity == facade.GetPlacementAvatar(unitIndex) then record.cell = facade.GetPlacementCell(unitIndex) end
 			end
 		end
@@ -349,7 +364,7 @@ script PlacementCombatDragLogic extends Logic
 			local facade = self:GetFacade()
 			if facade ~= nil then facade.SetSelectedPlacementUnit(0) end
 		end
-		for index = 1, 3 do self:FinishSettle(index) end
+		for index = 1, 5 do self:FinishSettle(index) end
 		self:HideMarkers()
 	end
 

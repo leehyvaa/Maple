@@ -69,7 +69,9 @@ function alias(n,screen,owner,target,action='') {
 }
 if(ui('ExpeditionPresentationUI').find('SafeArea/NodeScreen/DismissBackButton'))
   ui('ExpeditionPresentationUI').patch('SafeArea/NodeScreen/DismissBackButton',{enable:false});
-hide(ui('ExpeditionPresentationUI'),'SafeArea/NodeScreen/BattlePanel/ControlDock/ReplayExitButton');
+// The replay exit button was retired with the control dock; hide it only where it still exists.
+if(ui('ExpeditionPresentationUI').find('SafeArea/NodeScreen/BattlePanel/ControlDock/ReplayExitButton'))
+  hide(ui('ExpeditionPresentationUI'),'SafeArea/NodeScreen/BattlePanel/ControlDock/ReplayExitButton');
 alias('ExpeditionPresentationUI','RESULT','SafeArea/ResultScreen','', 'RESULT_BACK');
 alias('LeagueMatchSettlementUI','LEAGUE_MATCH_SETTLEMENT','ScreenRoot/Window','','LEAGUE_BACK');
 alias('LeagueStandingsTransitionUI','LEAGUE_STANDINGS_TRANSITION','ScreenRoot/Window','','LEAGUE_STAGE_BACK');
@@ -96,6 +98,8 @@ popup('MagicEngravingUI','ScreenRoot/ScrollPickerPopup','ScreenRoot/ScrollPicker
 popup('MagicEngravingUI','ScreenRoot/ChaosChoicePopup','','ScreenRoot/ChaosChoicePopup','ScreenRoot/ChaosChoicePopup/Window','CHAOS_DISMISS');
 popup('RewardSummaryUI','ScreenRoot','ScreenRoot/Window/ConfirmButton','ScreenRoot/Dim','ScreenRoot/Window');
 popup('DialogUI','ScreenRoot','ScreenRoot/SafeArea/CloseButton','ScreenRoot/Dim','ScreenRoot/SafeArea/DialogPanel');
+// League duel entry popup over the home (2026-10-23): backdrop tap / Escape -> its X.
+if (ui('LeagueEntryUI').find('DuelPopup')) popup('LeagueEntryUI','DuelPopup','DuelPopup/Panel/Close','DuelPopup/Dim','DuelPopup/Panel');
 // Four exterior rectangles add a dim without covering the panel's own renderer.
 function exterior(n,owner,target,size='S') {
   const b=ui(n),r=b.getComponent(owner,T).RectSize,w=r.x,h=r.y;

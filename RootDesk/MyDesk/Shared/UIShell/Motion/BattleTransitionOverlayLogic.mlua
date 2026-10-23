@@ -20,6 +20,17 @@ script BattleTransitionOverlayLogic extends Logic
 	property Entity VictoryBanner = "18783bff-13ee-4908-b92c-a97762e82f0c"
 	property Entity DefeatBanner = "6ff42b7b-a344-45dc-bf2e-425cc7479848"
 	property Entity ResultLabel = "9a4a6c64-400a-4127-a34a-798531617e58"
+	-- League duel versus plates (2026-10-23): each side's mark and expedition name on a translucent black band.
+	property Entity VersusLeft = "156667a7-6b79-4eed-8304-71d9205456ee"
+	property Entity VersusRight = "e7877556-641e-4537-8b1f-e8c9c53ccd68"
+	property Entity VersusLeftEmblem = "bb513a82-a04d-43d1-8616-72476c8281a2"
+	property Entity VersusRightEmblem = "e8487aec-1b9a-4c65-93f0-500d5f9f587d"
+	property Entity VersusLeftName = "4744c922-52b4-4ea6-87f8-964ab367b7a9"
+	property Entity VersusRightName = "7d9b893f-4df6-4e5b-a3e7-8584cc7dd078"
+	property Entity VersusLeftCaption = "85962866-ac54-4686-81ae-c323c014c391"
+	property Entity VersusRightCaption = "c3bb45f4-fd71-4b95-8569-21334fa00596"
+	property table Versus = nil
+	property boolean VersusSlammed = false
 	property string Mode = ""
 	property string Source = ""
 	property number Elapsed = 0
@@ -93,6 +104,7 @@ script BattleTransitionOverlayLogic extends Logic
 		if _ClientDisplaySettingsLogic:IsReducedMotion() then return false end
 		self:CancelPreparation()
 		self:ResetParts()
+		self.Versus = nil
 		self.Mode = "INTRO"
 		self.Source = source or ""
 		self.Hooks = hooks
@@ -122,10 +134,60 @@ script BattleTransitionOverlayLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean BeginVersusIntro(string source, table hooks, table versus)
+		-- The same encounter intro with both expeditions named left (own) and right (opponent): the plates slam
+		-- in beside the sword-and-shield emblem and "VS" replaces the battle title.
+		if not self:BeginIntro(source, hooks) then return false end
+		self.Versus = versus
+		self.VersusSlammed = false
+		self:ApplyVersusSide(versus ~= nil and versus.left or nil, self.VersusLeft, self.VersusLeftEmblem, self.VersusLeftName, self.VersusLeftCaption)
+		self:ApplyVersusSide(versus ~= nil and versus.right or nil, self.VersusRight, self.VersusRightEmblem, self.VersusRightName, self.VersusRightCaption)
+		if isvalid(self.Title) then self.Title.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.league.duel.vs") end
+		self:TickIntro(0)
+		log("[VRF] DE-BATTLE_FX VERSUS_BEGIN left=" .. tostring(versus ~= nil and versus.left ~= nil and versus.left.name or "")
+			.. " right=" .. tostring(versus ~= nil and versus.right ~= nil and versus.right.name or ""))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyVersusSide(table side, Entity plate, Entity emblem, Entity nameLabel, Entity caption)
+		-- Writes one plate's mark, name and caption; a missing mark keeps the plate's frame without an icon.
+		if not isvalid(plate) or side == nil then return end
+		plate.Enable = true
+		if isvalid(emblem) then
+			local ruid = tostring(side.emblemRuid or "")
+			emblem.Enable = ruid ~= ""
+			if ruid ~= "" then emblem.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+		end
+		if isvalid(nameLabel) then nameLabel.TextGUIRendererComponent.Text = tostring(side.name or "") end
+		if isvalid(caption) then caption.TextGUIRendererComponent.Text = tostring(side.caption or "") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickVersus(number t)
+		-- Plates slide in from both edges, land with the emblem at t 0.55, then drift apart under the shutters.
+		if self.Versus == nil then return end
+		local p = (t - 0.22) / 0.33
+		local land = p <= 0 and 0 or self:EaseOutBack(p)
+		local drift = t >= 0.8 and math.min(1, (t - 0.8) / 0.8) * 26 or 0
+		local shakeX = 0
+		if t >= 0.55 and t < 0.8 then shakeX = math.sin(t * 95) * 10 * (1 - (t - 0.55) / 0.25) end
+		self:Place(self.VersusLeft, -1500 + 900 * land - drift + shakeX, 40, 1, 1, 0)
+		self:Place(self.VersusRight, 1500 - 900 * land + drift + shakeX, 40, 1, 1, 0)
+		local alpha = p <= 0 and 0 or math.min(1, p * 3)
+		self:SetAlpha(self.VersusLeft, alpha)
+		self:SetAlpha(self.VersusRight, alpha)
+		if not self.VersusSlammed and t >= 0.55 then
+			self.VersusSlammed = true
+			if _AudioCueLogic.BattleIntroSoundEnabled then _AudioCueLogic:Play("BATTLE_INTRO_SLASH") end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean AcceptRoute(string action, string payloadJson)
 		-- Holds the battle route behind the intro; it is dispatched under black once the intro covers the screen.
 		if self.Mode ~= "INTRO" then return false end
-		if action ~= "START_MANUAL_REPLAY" and action ~= "START_AUTO_BATTLE_REPLAY" then return false end
+		if action ~= "START_MANUAL_REPLAY" and action ~= "START_AUTO_BATTLE_REPLAY" and action ~= "START_LEAGUE_DUEL_REPLAY" then return false end
 		self.RouteAction, self.RoutePayload = action, payloadJson or ""
 		self:PrepareQueuedRoute()
 		log("[VRF] DE-BATTLE_FX ROUTE_QUEUED action=" .. action .. " covered=" .. tostring(self.Covered)
@@ -221,6 +283,7 @@ script BattleTransitionOverlayLogic extends Logic
 		if mode == "INTRO" or mode == "ABORT" then self.RouteAction, self.RoutePayload = "", "" end
 		self.Mode = ""
 		self.Hooks = nil
+		self.Versus = nil
 		self.Covered = false
 		if isvalid(self.Root) then self.Root.Enable = false end
 		_UITransitionStatusLogic:SetBusy("BATTLE_FX", false)
@@ -247,7 +310,7 @@ script BattleTransitionOverlayLogic extends Logic
 	method void ResetParts()
 		-- Puts every part in its hidden rest pose so intro and result never inherit each other's frame.
 		for _, entity in ipairs({ self.Burst, self.SlashA, self.SlashB, self.SlashC, self.Emblem, self.Title,
-			self.ShutterL, self.ShutterR, self.Result }) do
+			self.ShutterL, self.ShutterR, self.Result, self.VersusLeft, self.VersusRight }) do
 			if isvalid(entity) then
 				entity.Enable = false
 				self:Place(entity, 0, 0, 1, 1, 0)
@@ -369,6 +432,7 @@ script BattleTransitionOverlayLogic extends Logic
 			self:Place(self.Title, 0, -250, scale, scale, 0)
 			self:SetAlpha(self.Title, p * 1.5)
 		end
+		self:TickVersus(t)
 		-- Two black shutters close diagonally over everything; the veil reaches full black under them.
 		local shut = self:EaseIn((t - 1.1) / 0.4)
 		self:Place(self.ShutterL, -2400 + 1840 * shut, 0, 1, 1, 17)

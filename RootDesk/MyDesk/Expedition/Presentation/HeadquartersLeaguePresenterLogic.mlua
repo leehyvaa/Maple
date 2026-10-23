@@ -198,6 +198,12 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	method void EnterLeagueEntry(table contextIn)
 		-- The button's navigation itself: HOME gives up ownership and the lineup screen opens.
 		local context = contextIn
+		-- Duel seasons (2026-10-23) answer with the entry popup over the home; the home stays where it is.
+		local league = context.GetLatestLeague()
+		if _LeagueDuelSessionLogic:IsDuelSeason(league) then
+			_LeagueDuelSessionLogic:OpenFromHome(league)
+			return
+		end
 		context.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_LEAGUE_ENTRY", "")
 	end

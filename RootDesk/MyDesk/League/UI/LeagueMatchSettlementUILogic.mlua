@@ -184,6 +184,13 @@ script LeagueMatchSettlementUILogic extends Logic
 			tierTextEntity.TextGUIRendererComponent.Text = tierName .. " · " .. phaseLabel .. " " .. settlementLabel
 		end
 
+		local breakdownPanel = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/BreakdownPanel")
+		if isvalid(breakdownPanel) then breakdownPanel.Enable = s.format ~= "DUEL_V1" end
+		if s.format == "DUEL_V1" and type(s.duel) == "table" then
+			self:RenderDuelSettlement(s)
+			return
+		end
+
 		-- 6 Match Rows
 		local entries = s.playerEntries or {}
 		for i = 1, 6 do
@@ -203,6 +210,78 @@ script LeagueMatchSettlementUILogic extends Logic
 
 		-- Player Summary & Breakdown
 		self:RenderPlayerSummary(s)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderDuelSettlement(table s)
+		-- Duel matchday (2026-10-23): row 1 is the player's pair, rows 2-6 the other pairs, each "A vs B" with the
+		-- series score; the summary card shows the result and the points. Dungeon score breakdown does not apply.
+		local duel = s.duel
+		local results = {}
+		if type(duel.playerResult) == "table" then table.insert(results, duel.playerResult) end
+		for _, result in ipairs(duel.otherResults or {}) do table.insert(results, result) end
+		for i = 1, 6 do
+			local rowEntity = self.RowEntities[i]
+			local result = results[i]
+			if isvalid(rowEntity) then
+				rowEntity.Enable = result ~= nil
+				if result ~= nil then self:RenderDuelRow(rowEntity, result, i == 1 and type(duel.playerResult) == "table", duel) end
+			end
+		end
+		local placementVal = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/PlacementCard/PlacementValueText")
+		if isvalid(placementVal) and placementVal.TextGUIRendererComponent ~= nil then
+			placementVal.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(duel.won == true
+				and "ui.league.duel.result_win" or "ui.league.duel.result_loss")
+		end
+		local pointsVal = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/PlacementCard/PointsValueText")
+		if isvalid(pointsVal) and pointsVal.TextGUIRendererComponent ~= nil then
+			pointsVal.Enable = true
+			local pts = duel.points or 0
+			pointsVal.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.league.045") .. " "
+				.. (pts >= 0 and "+" or "") .. tostring(pts) .. "P"
+		end
+		log("[VRF] DE-LEAGUE-DUEL SETTLEMENT_RENDERED won=" .. tostring(duel.won == true) .. " points=" .. tostring(duel.points or 0)
+			.. " pairs=" .. tostring(#results))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderDuelRow(Entity rowEntity, table result, boolean isPlayerPair, table duel)
+		-- One pair row; the player's pair reads from the player's side and carries the win/loss and points.
+		local home, away = result.home or {}, result.away or {}
+		local homeWins, awayWins = result.homeWins or 0, result.awayWins or 0
+		if away.isPlayer == true then
+			home, away = away, home
+			homeWins, awayWins = awayWins, homeWins
+		end
+		local winner = result.winnerTeamIndex == home.teamIndex and home or away
+		local rankText = rowEntity:GetChildByName("RankText")
+		if isvalid(rankText) and rankText.TextGUIRendererComponent ~= nil then
+			rankText.TextGUIRendererComponent.Text = isPlayerPair and _PresentationCopyCatalogLogic:Text(duel.won == true
+				and "ui.league.duel.win_short" or "ui.league.duel.loss_short") or ""
+		end
+		local emblem = rowEntity:GetChildByName("Emblem")
+		if isvalid(emblem) and emblem.SpriteGUIRendererComponent ~= nil then
+			local ruid = _LeagueEmblemCatalogLogic:GetEmblemRuid(tostring(winner.emblemId or ""))
+			emblem.Enable = ruid ~= ""
+			if ruid ~= "" then emblem.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+		end
+		local teamName = rowEntity:GetChildByName("TeamNameText")
+		if isvalid(teamName) and teamName.TextGUIRendererComponent ~= nil then
+			teamName.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Format("ui.league.duel.pair_names",
+				{ self:ResolveTeamName(home, 1), self:ResolveTeamName(away, 2) })
+		end
+		local scoreText = rowEntity:GetChildByName("ScoreText")
+		if isvalid(scoreText) and scoreText.TextGUIRendererComponent ~= nil then
+			scoreText.TextGUIRendererComponent.Text = tostring(homeWins) .. " : " .. tostring(awayWins)
+		end
+		local pointsText = rowEntity:GetChildByName("GainedPointsText")
+		if isvalid(pointsText) and pointsText.TextGUIRendererComponent ~= nil then
+			pointsText.Enable = isPlayerPair
+			local pts = duel.points or 0
+			pointsText.TextGUIRendererComponent.Text = (pts >= 0 and "+" or "") .. tostring(pts) .. "P"
+		end
+		local highlight = rowEntity:GetChildByName("PlayerHighlight")
+		if isvalid(highlight) then highlight.Enable = isPlayerPair end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -229,6 +308,7 @@ script LeagueMatchSettlementUILogic extends Logic
 
 		local emblem = rowEntity:GetChildByName("Emblem")
 		if isvalid(emblem) and emblem.SpriteGUIRendererComponent ~= nil then
+			emblem.Enable = true
 			local ruid = _LeagueEmblemCatalogLogic:GetEmblemRuid(tostring(entry.emblemId or ""))
 			if ruid ~= "" then
 				emblem.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)

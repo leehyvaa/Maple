@@ -238,7 +238,10 @@ script UIScreenCoordinatorLogic extends Logic
 				-- board's skill panel (playtest 2026-10-02 "좌상단 UI 사라짐").
 				_PartyStatusHudUILogic:EnterManualReplay("PLACEMENT", presentationKind)
 				_CombatReplayDirectorLogic:StopReplay()
+				-- A league duel sizes its formation before the board spawns, then fills it once the board is up.
+				if owner == "LEAGUE" then _LeagueDuelBoardUILogic:BeforePrepare() end
 				_PlacementCombatPresenterLogic:PreparePlacement("default", replay)
+				if owner == "LEAGUE" then _LeagueDuelBoardUILogic:AfterPrepare() end
 				return
 			end
 			_PartyStatusHudUILogic:EnterManualReplay("PREPARE", presentationKind)
@@ -249,6 +252,10 @@ script UIScreenCoordinatorLogic extends Logic
 		end
 		handlers.START_TOWER_REPLAY = function(payloadJson)
 			stagePlacementReplay("TOWER", "START_TOWER_REPLAY", payloadJson)
+		end
+		-- League duels (2026-10-23): the opponent preview board first, then the decided game on it.
+		handlers.START_LEAGUE_DUEL_REPLAY = function(payloadJson)
+			stagePlacementReplay("LEAGUE", "START_LEAGUE_DUEL_REPLAY", payloadJson)
 		end
 		handlers.SHOW_MANUAL_SETTLEMENT = function(payloadJson)
 			-- Completion goes directly to the same modern receipt surface for success and failure.
@@ -328,7 +335,7 @@ script UIScreenCoordinatorLogic extends Logic
 	method boolean PreservesExplorationSession(string action)
 		-- Identifies sub-navigation actions that preserve the active exploration session.
 		-- A tower battle starting on its own prepared board keeps that board (the preparation route does not).
-		if action == "START_TOWER_REPLAY" and _UIScreenStateLogic.CurrentLayer == "BASE"
+		if (action == "START_TOWER_REPLAY" or action == "START_LEAGUE_DUEL_REPLAY") and _UIScreenStateLogic.CurrentLayer == "BASE"
 			and _UIScreenStateLogic.CurrentScreen == "NODE" then return true end
 		return action == "START_MANUAL_REPLAY"
 			or action == "OPEN_CHARACTER_SKILLS"

@@ -320,12 +320,16 @@ script PartyStatusHudUILogic extends Logic
 		for index = 1, 3 do
 			_PartyStatusHudPresenterLogic:ApplyStatuses("player", index, { schemaVersion = 1 }, self:BuildPresentationContext())
 		end
-		local rivalReplay = string.upper(presentationKind or "") == "RIVAL"
+		-- 2026-10-23: a league duel shows no top-right opponent portraits either; its fighters stand on the
+		-- board with HP under them. Dungeon rival encounters keep the strip.
+		local rivalReplay = string.upper(presentationKind or "") == "RIVAL" and not _LeagueDuelSessionLogic:IsActive()
 		if isvalid(self.RivalPartyRoot) then
 			self.RivalPartyRoot.Enable = rivalReplay
 		end
 		if rivalReplay then
 			log("DE-HUD RIVAL visible=true rows=3 scope=RIVAL_REPLAY")
+		elseif string.upper(presentationKind or "") == "RIVAL" then
+			log("[VRF] DE-HUD RIVAL visible=false scope=LEAGUE_DUEL")
 		end
 		log("DE-HUD OWNER=MANUAL_REPLAY hint=" .. tostring(contextHint or "")
 			.. " kind=" .. tostring(presentationKind or ""))
@@ -454,7 +458,8 @@ script PartyStatusHudUILogic extends Logic
 			self.ScreenRoot.Enable = true
 		end
 		if isvalid(self.RivalPartyRoot) then
-			self.RivalPartyRoot.Enable = true
+			-- The rows keep receiving values while a league duel keeps the strip hidden.
+			self.RivalPartyRoot.Enable = not _LeagueDuelSessionLogic:IsActive()
 		end
 		local hpRow = _PartyStatusHudViewPolicyLogic:BuildHpRowFromCue(currentHp, maxHp)
 		_PartyStatusHudPresenterLogic:ApplyMemberRow("rival", memberIndex, {

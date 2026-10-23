@@ -67,6 +67,14 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property integer MagePlacementCell = 35
 
+	-- League duels (2026-10-23) place up to five members, and a member may sit off the board (cell 0) in the card
+	-- strip. Dungeon and tower boards keep three always-placed units.
+	property integer PlacementUnitCount = 3
+
+	property boolean OptionalPlacement = false
+
+	property table ExtraPlacementCells = nil
+
 	property integer PostCombatTransitionTimerId = 0
 
 	property integer PortraitEmotionTimerId = 0
@@ -219,6 +227,9 @@ script ExpeditionPresentationUILogic extends Logic
 		c.GetGuardianPlacementCell = function() return view.GuardianPlacementCell end
 		c.GetScoutPlacementCell = function() return view.ScoutPlacementCell end
 		c.GetMagePlacementCell = function() return view.MagePlacementCell end
+		c.GetPlacementUnitCount = function() return view.PlacementUnitCount end
+		c.IsOptionalPlacement = function() return view.OptionalPlacement end
+		c.GetPlacementCellsJson = function() return view:GetPlacementCellsJson() end
 		c.GetBattlePanel = function() return view.BattlePanel end
 		c.BindPlacementBoard = function() view:BindPlacementBoard() end
 		c.GetMainWindow = function() return view.MainWindow end
@@ -252,11 +263,52 @@ script ExpeditionPresentationUILogic extends Logic
 		self:RefreshPlacementBoard()
 		local start = _PlacementCombatPresenterLogic:Find("/StartBattleButton")
 		if isvalid(start) then self:ConnectButton(start.ButtonComponent, function() _PlacementCombatPresenterLogic:StartPreparedBattle() end) end
-		-- Shown only while an infinite tower floor owns the prepared board (PlacementCombatPresenterLogic).
+		-- Shown only while a tower floor or a league duel owns the prepared board (PlacementCombatPresenterLogic);
+		-- each session ignores the click unless its own board is the prepared one.
 		local retreat = _PlacementCombatPresenterLogic:Find("/TowerRetreatButton")
-		if isvalid(retreat) then self:ConnectButton(retreat.ButtonComponent, function() _InfiniteTowerBattleSessionLogic:Retreat() end) end
+		if isvalid(retreat) then
+			self:ConnectButton(retreat.ButtonComponent, function()
+				_InfiniteTowerBattleSessionLogic:Retreat()
+				_LeagueDuelSessionLogic:Retreat()
+			end)
+		end
 		self.PlacementBoardBound = true
 		log("DE-PLACEMENT BOARD_BOUND cells=56 input=DRAG_ONLY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfigurePlacementUnits(integer count, boolean optional, table cells)
+		-- A league board names its own unit count and starting cells (0 = in the card strip); Reset restores three.
+		self.PlacementUnitCount = math.max(1, math.min(5, count))
+		self.OptionalPlacement = optional
+		self.ExtraPlacementCells = {}
+		for unitIndex = 1, self.PlacementUnitCount do
+			self:SetPlacementCell(unitIndex, cells ~= nil and (cells[unitIndex] or 0) or 0)
+		end
+		log("DE-PLACEMENT UNITS_CONFIGURED count=" .. tostring(self.PlacementUnitCount) .. " optional=" .. tostring(optional))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetPlacementUnits()
+		-- Back to the dungeon board: three placed units on their authored default cells.
+		if self.PlacementUnitCount == 3 and not self.OptionalPlacement then return end
+		self.PlacementUnitCount = 3
+		self.OptionalPlacement = false
+		self.ExtraPlacementCells = nil
+		self.GuardianPlacementCell, self.ScoutPlacementCell, self.MagePlacementCell = 19, 27, 35
+		for unitIndex = 1, 5 do
+			local avatar = self:GetPlacementAvatar(unitIndex)
+			if isvalid(avatar) and unitIndex > 3 then avatar.Enable = false end
+		end
+		log("DE-PLACEMENT UNITS_RESET count=3")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string GetPlacementCellsJson()
+		-- The submitted formation: one cell per unit slot in slot order (0 for a league member left in the strip).
+		local cells = {}
+		for unitIndex = 1, self.PlacementUnitCount do cells[unitIndex] = self:GetPlacementCell(unitIndex) end
+		return _HttpService:JSONEncode(cells)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -264,6 +316,10 @@ script ExpeditionPresentationUILogic extends Logic
 		if unitIndex == 1 then return self.PlacementGuardianAvatar end
 		if unitIndex == 2 then return self.PlacementScoutAvatar end
 		if unitIndex == 3 then return self.PlacementMageAvatar end
+		if unitIndex == 4 or unitIndex == 5 then
+			-- The fourth and fifth members use the pooled party actors the replay also uses for them.
+			return _PlacementCombatPresenterLogic:Find("/GridSurface/PartyAvatar" .. tostring(unitIndex))
+		end
 		return nil
 	end
 
@@ -272,6 +328,7 @@ script ExpeditionPresentationUILogic extends Logic
 		if unitIndex == 1 then return self.GuardianPlacementCell end
 		if unitIndex == 2 then return self.ScoutPlacementCell end
 		if unitIndex == 3 then return self.MagePlacementCell end
+		if self.ExtraPlacementCells ~= nil then return self.ExtraPlacementCells[unitIndex] or 0 end
 		return 0
 	end
 
@@ -280,6 +337,10 @@ script ExpeditionPresentationUILogic extends Logic
 		if unitIndex == 1 then self.GuardianPlacementCell = cellIndex end
 		if unitIndex == 2 then self.ScoutPlacementCell = cellIndex end
 		if unitIndex == 3 then self.MagePlacementCell = cellIndex end
+		if unitIndex > 3 and unitIndex <= 5 then
+			if self.ExtraPlacementCells == nil then self.ExtraPlacementCells = {} end
+			self.ExtraPlacementCells[unitIndex] = cellIndex
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -300,7 +361,8 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method integer GetPlacementCellOccupant(integer cellIndex)
-		for unitIndex = 1, 3 do
+		if cellIndex < 1 then return 0 end
+		for unitIndex = 1, self.PlacementUnitCount do
 			if self:GetPlacementCell(unitIndex) == cellIndex then return unitIndex end
 		end
 		return 0
@@ -316,7 +378,8 @@ script ExpeditionPresentationUILogic extends Logic
 	method void OpenPlacementUnitSkills(integer unitIndex)
 		-- A tap on a unit (press without dragging) opens its skills; tapping never arms a move.
 		if not _PlacementCombatDragLogic:CanInteract() or _PlacementCombatDragLogic.Drag ~= nil then return end
-		if unitIndex < 1 or unitIndex > 3 then return end
+		-- League members are not a dungeon squad; their skills are not edited from the duel board.
+		if unitIndex < 1 or unitIndex > 3 or self.OptionalPlacement then return end
 		log("DE-PLACEMENT UNIT_SKILLS unit=" .. tostring(unitIndex))
 		_UIScreenStateLogic:Navigate("OPEN_CHARACTER_SKILLS", _HttpService:JSONEncode({ unitIndex = unitIndex }))
 	end
@@ -328,13 +391,17 @@ script ExpeditionPresentationUILogic extends Logic
 		local selector = _PlacementCombatPresenterLogic:Find("/UnitSelector")
 		if isvalid(selector) then selector.Enable = false end
 		local buttons = { self.PlacementGuardianButton, self.PlacementScoutButton, self.PlacementMageButton }
-		for unitIndex, button in ipairs(buttons) do
+		for unitIndex = 1, self.PlacementUnitCount do
+			local button = buttons[unitIndex]
 			if button ~= nil and isvalid(button.Entity) and button.Entity.SpriteGUIRendererComponent ~= nil then
 				button.Entity.SpriteGUIRendererComponent.Color = unitIndex == self.SelectedPlacementUnit
 					and Color(0.76, 0.92, 1.0, 1.0) or Color(1.0, 1.0, 1.0, 1.0)
 			end
 			local avatar = self:GetPlacementAvatar(unitIndex)
-			if isvalid(avatar) then
+			-- A league member still in the card strip has no board actor.
+			if isvalid(avatar) and self:GetPlacementCell(unitIndex) < 1 then
+				avatar.Enable = false
+			elseif isvalid(avatar) then
 				avatar.Enable = true
 				local presenter = _PlacementCombatPresenterLogic
 				if not _PlacementCombatDragLogic:ControlsActor(unitIndex) then

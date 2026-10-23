@@ -218,12 +218,22 @@ script UIScreenShellPortsLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void InstallInfiniteTowerBoardPorts()
 		-- The tower borrows the dungeon placement board; its start button reaches the tower session only by this port.
-		_PlacementCombatPresenterLogic:RegisterPreparedStartPort({
+		_PlacementCombatPresenterLogic:RegisterPreparedStartPort("TOWER", {
 			-- The board must also be staged for the tower; a manual board never answers to a tower session.
 			owns = function()
 				return _InfiniteTowerBattleSessionLogic:OwnsPreparation() and _ExpeditionPresentationUILogic.ReplayOwner == "TOWER"
 			end,
 			start = function(cellsJson, reopen) _InfiniteTowerBattleSessionLogic:Start(cellsJson, { run = reopen }) end
+		})
+		-- League duels (2026-10-23) borrow the same board: start needs the whole side placed, and an actor dropped
+		-- on the card strip leaves the formation.
+		_PlacementCombatPresenterLogic:RegisterPreparedStartPort("LEAGUE", {
+			owns = function()
+				return _LeagueDuelSessionLogic:OwnsPreparation() and _ExpeditionPresentationUILogic.ReplayOwner == "LEAGUE"
+			end,
+			canStart = function() return _LeagueDuelSessionLogic:CanStart() end,
+			start = function(cellsJson, reopen) _LeagueDuelSessionLogic:Start(cellsJson, { run = reopen }) end,
+			dropToHand = function(unitIndex, screenPoint) return _LeagueDuelSessionLogic:DropToHand(unitIndex, screenPoint) end
 		})
 	end
 
@@ -234,15 +244,27 @@ script UIScreenShellPortsLogic extends Logic
 			exit = function(action) _InfiniteTowerBattleSessionLogic:ReturnToDispatch(action) end,
 			release = function(reason) _InfiniteTowerBattleSessionLogic:OnBoardReleased(reason) end
 		})
+		-- A finished league game returns to the home (or its series settlement) under the same cover.
+		_ExpeditionCombatSessionOrchestratorLogic:RegisterOwnerExitPort("LEAGUE", {
+			action = "OPEN_PRODUCT_HOME",
+			exit = function(action) _LeagueDuelSessionLogic:ReturnHome(action) end,
+			release = function(reason) _LeagueDuelSessionLogic:OnBoardReleased(reason) end
+		})
 	end
 
 	@ExecSpace("ClientOnly")
 	method void InstallInfiniteTowerBackPorts()
-		-- Back while the tower board is only prepared returns to the tower tab.
+		-- Back while a tower or league board is only prepared leaves it (tower tab / home).
 		_UIScreenDismissLogic:RegisterDismissPort("back.NODE", function()
-			if not _InfiniteTowerBattleSessionLogic:CanRetreat() then return false end
-			_InfiniteTowerBattleSessionLogic:Retreat()
-			return true
+			if _InfiniteTowerBattleSessionLogic:CanRetreat() then
+				_InfiniteTowerBattleSessionLogic:Retreat()
+				return true
+			end
+			if _LeagueDuelSessionLogic:CanRetreat() then
+				_LeagueDuelSessionLogic:Retreat()
+				return true
+			end
+			return false
 		end)
 	end
 

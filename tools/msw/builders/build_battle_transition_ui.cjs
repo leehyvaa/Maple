@@ -63,9 +63,37 @@ for (const name of ['ShutterL', 'ShutterR']) {
   canvas(`${R}/${name}`, false);
   b.patch(`${R}/${name}`, { pos: [0, 0] });
 }
+// League duel versus plates (2026-10-23): own expedition left, opponent right. A translucent black band with
+// thin gold rules keeps the name readable over the burst; the mark sits on the outer side of each plate.
+function plate(side) {
+  const P = `${R}/Versus${side}`, left = side === 'Left', outer = left ? -1 : 1;
+  b.empty(P, { anchor: 'middle-center', pos: [0, 40], rect_size: [680, 200], enable: false });
+  canvas(P, false);
+  b.sprite(`${P}/Band`, { anchor: 'middle-center', pos: [0, 0], rect_size: [680, 200], color: '#000000', alpha: 0.62, raycast: false });
+  b.patchComponent(`${P}/Band`, S, { Color: { r: 0, g: 0, b: 0, a: 0.62 }, RaycastTarget: false });
+  for (const [name, y] of [['TopRule', 98], ['BottomRule', -98]]) {
+    b.sprite(`${P}/${name}`, { anchor: 'middle-center', pos: [0, y], rect_size: [680, 4], color: '#E8C46A', alpha: 0.9, raycast: false });
+    b.patchComponent(`${P}/${name}`, S, { Color: { r: 0.91, g: 0.77, b: 0.42, a: 0.9 }, RaycastTarget: false });
+  }
+  b.sprite(`${P}/Emblem`, { anchor: 'middle-center', pos: [outer * 240, 0], rect_size: [150, 150], color: '#FFFFFF',
+    sprite_type: 0, raycast: false });
+  b.patchComponent(`${P}/Emblem`, S, { Type: 0, PreserveSprite: 1, RaycastTarget: false });
+  const textX = left ? 70 : -70, align = left ? 3 : 5;
+  b.text(`${P}/Name`, '', { size: 46, color: '#FFFFFF', bold: true, alignment: align, outline: true, outline_color: '#1A0F05',
+    outline_width: 4, anchor: 'middle-center', pos: [textX, 22], rect_size: [440, 70], bestfit: true, min_size: 28, max_size: 46 });
+  b.patchComponent(`${P}/Name`, T, { Font: 'Maple', FontStyle: 1, IsLocalizationKey: false });
+  b.patch(`${P}/Name`, { localize: false });
+  b.text(`${P}/Caption`, '', { size: 26, color: '#FFD98A', bold: true, alignment: align, outline: true, outline_color: '#1A0F05',
+    outline_width: 3, anchor: 'middle-center', pos: [textX, -38], rect_size: [440, 40] });
+  b.patchComponent(`${P}/Caption`, T, { Font: 'Maple', FontStyle: 1, IsLocalizationKey: false });
+  b.patch(`${P}/Caption`, { localize: false });
+  ['Band', 'TopRule', 'BottomRule', 'Emblem', 'Name', 'Caption'].forEach((name, index) => b.patch(`${P}/${name}`, { display_order: index }));
+}
+plate('Left');
+plate('Right');
 
-// Sibling order is render order: veil, burst, emblem, title, result, slashes, shutters.
-const order = ['Shade', 'Burst', 'Emblem', 'Title', 'Result', 'SlashA', 'SlashB', 'SlashC', 'ShutterL', 'ShutterR'];
+// Sibling order is render order: veil, burst, emblem, versus plates, title, result, slashes, shutters.
+const order = ['Shade', 'Burst', 'Emblem', 'VersusLeft', 'VersusRight', 'Title', 'Result', 'SlashA', 'SlashB', 'SlashC', 'ShutterL', 'ShutterR'];
 order.forEach((name, index) => b.patch(`${R}/${name}`, { display_order: index }));
 ['VictoryBanner', 'DefeatBanner', 'Label'].forEach((name, index) => b.patch(`${R}/Result/${name}`, { display_order: index }));
 // The shared black cover must stay above the overlay; the loading art stays below it. The starvation
@@ -79,4 +107,8 @@ b.write(file, { bind: { mlua: path.join(root, 'RootDesk/MyDesk/Shared/UIShell/Mo
     SlashA: `${R}/SlashA`, SlashB: `${R}/SlashB`, SlashC: `${R}/SlashC`, ShutterL: `${R}/ShutterL`, ShutterR: `${R}/ShutterR`,
     Result: `${R}/Result`, VictoryBanner: `${R}/Result/VictoryBanner`, DefeatBanner: `${R}/Result/DefeatBanner`,
     ResultLabel: `${R}/Result/Label`,
+    VersusLeft: `${R}/VersusLeft`, VersusRight: `${R}/VersusRight`,
+    VersusLeftEmblem: `${R}/VersusLeft/Emblem`, VersusRightEmblem: `${R}/VersusRight/Emblem`,
+    VersusLeftName: `${R}/VersusLeft/Name`, VersusRightName: `${R}/VersusRight/Name`,
+    VersusLeftCaption: `${R}/VersusLeft/Caption`, VersusRightCaption: `${R}/VersusRight/Caption`,
   } } });

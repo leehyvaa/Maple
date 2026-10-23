@@ -42,8 +42,9 @@ script PlacementCombatPresenterLogic extends Logic
 	-- clone further EnemySlime/MonsterHP/MonsterCue slots on demand, up to this many.
 	property integer MonsterPoolLimit = 32
 	property integer MonsterPoolSize = 5
-	-- A non-dungeon preparation (infinite tower) installs its own start command while its board is prepared.
-	property table PreparedStartPort = nil
+	-- Non-dungeon preparations (infinite tower, league duel) install their own start command; the port whose
+	-- owns() answers true commands the prepared board.
+	property table PreparedStartPorts = nil
 
 	@ExecSpace("ClientOnly")
 	method void Install(string sessionKey, table context)
@@ -123,6 +124,7 @@ script PlacementCombatPresenterLogic extends Logic
 		p.GetPreparing = function() return presenter.Preparing end
 		p.GetStartPending = function() return presenter.StartPending end
 		p.IsReservedCell = function(cell) return presenter:IsReservedCell(cell) end
+		p.TryDropToHand = function(unitIndex, screenPoint) return presenter:TryDropToHand(unitIndex, screenPoint) end
 		p.GetActive = function() return presenter.Active end
 		p.GetDropTemplate = function() return presenter.DropTemplate end
 		p.GetCasterEffectHeightRatio = function() return presenter.CasterEffectHeightRatio end
@@ -268,7 +270,7 @@ script PlacementCombatPresenterLogic extends Logic
 				overlay.Enable = show and not self:IsReservedCell(index)
 				if overlay.Enable then
 					local occupant = ctx.GetPlacementCellOccupant(index)
-					local lifted = selected >= 1 and selected <= 3 and occupant == selected
+					local lifted = selected >= 1 and occupant == selected
 					overlay.SpriteGUIRendererComponent.Color = lifted and current or (occupant == 0 and available or occupied)
 				end
 			end
@@ -299,13 +301,15 @@ script PlacementCombatPresenterLogic extends Logic
 		-- Keep the submitted action visible while locking duplicate requests.
 		local button = self:Find("/StartBattleButton")
 		if not isvalid(button) then return end
+		local port = self:OwningPreparedPort()
 		button.Enable = self.Preparing
+		-- A league board starts only with its full side placed (port.canStart).
 		button.ButtonComponent.Enable = not self.StartPending
-		-- A prepared infinite tower floor can still be left; a sent start always finishes on the server.
+			and (port == nil or port.canStart == nil or port.canStart() == true)
+		-- A prepared tower floor or league board can still be left; a sent start always finishes on the server.
 		local retreat = self:Find("/TowerRetreatButton")
 		if isvalid(retreat) then
-			local port = self.PreparedStartPort
-			retreat.Enable = self.Preparing and not self.StartPending and port ~= nil and port.owns()
+			retreat.Enable = self.Preparing and not self.StartPending and port ~= nil
 		end
 			button.TextGUIRendererComponent.Text = self.StartPending and _PresentationCopyCatalogLogic:Text("ui.combat.placement.start_button_pending")
 				or _PresentationCopyCatalogLogic:Text("ui.combat.intro.normal")
@@ -730,10 +734,30 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RegisterPreparedStartPort(table port)
+	method void RegisterPreparedStartPort(string owner, table port)
 		-- port.owns() says whether the current preparation belongs to the port's owner; port.start(cellsJson, reopen)
 		-- sends it, and the owner calls reopen() when the start is rejected so the board becomes editable again.
-		self.PreparedStartPort = port
+		-- Optional: port.canStart() gates the start button, port.dropToHand(unitIndex, screenPoint) takes a unit off.
+		if self.PreparedStartPorts == nil then self.PreparedStartPorts = {} end
+		self.PreparedStartPorts[owner] = port
+	end
+
+	@ExecSpace("ClientOnly")
+	method table OwningPreparedPort()
+		-- The registered owner of the prepared board, or nil for a dungeon battle.
+		for _, port in pairs(self.PreparedStartPorts or {}) do
+			if port.owns() then return port end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean TryDropToHand(integer unitIndex, Vector2 screenPoint)
+		-- A drag released over the owner's card strip takes that unit off the board (league duel only).
+		if not self.Preparing or self.StartPending then return false end
+		local port = self:OwningPreparedPort()
+		if port == nil or port.dropToHand == nil then return false end
+		return port.dropToHand(unitIndex, screenPoint) == true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -750,16 +774,15 @@ script PlacementCombatPresenterLogic extends Logic
 		-- Submit final cells atomically with the versioned manual command; lock repeated clicks.
 		if not self.Preparing or self.StartPending or _PlacementCombatDragLogic.Drag ~= nil then return end
 		if _SkillLoadoutViewStateLogic:IsOpen() then return end
-		local port = self.PreparedStartPort
-		if port ~= nil and port.owns() then
-			local towerCtx = self:GetFacadeContext()
-			if towerCtx == nil then return end
+		local port = self:OwningPreparedPort()
+		if port ~= nil then
+			local ownerCtx = self:GetFacadeContext()
+			if ownerCtx == nil or (port.canStart ~= nil and port.canStart() ~= true) then return end
 			_PlacementCombatDragLogic:Reset()
 			self.StartPending = true
 			self:RefreshPlacementHighlights()
 			self:RefreshStartButton()
-			port.start(_HttpService:JSONEncode({towerCtx.GetGuardianPlacementCell(),
-				towerCtx.GetScoutPlacementCell(), towerCtx.GetMagePlacementCell()}), function() self:CancelPreparedStart() end)
+			port.start(ownerCtx.GetPlacementCellsJson(), function() self:CancelPreparedStart() end)
 			log("DE-PLACEMENT START_REQUESTED owner=PORT")
 			_FeatureIntroCardLogic:WithdrawTrigger("NODE:PLACEMENT")
 			return

@@ -26,7 +26,8 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RegisterOwnerExitPort(string owner, table port)
-		-- port.exit(action) runs under the black exit cover after the board is released; action names its route.
+		-- port.exit(action) runs under the black exit cover after the board is released; action names its route
+		-- (port.action, default OPEN_DUNGEON_EXPEDITION).
 		-- Optional port.release(reason) hears every release of that owner's board, whatever route caused it.
 		if self.OwnerExits == nil then self.OwnerExits = {} end
 		self.OwnerExits[string.upper(owner or "")] = port
@@ -64,9 +65,9 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		-- Full exploration exit leaves Release to ManualExploration SupportClose.
 		if owner == "MANUAL" then
 			_PartyStatusHudSinkLogic:ClearCombatStatuses("RELEASE_" .. tostring(reason))
-		elseif owner == "TOWER" then
-			-- The tower claims the combat HUD like a manual battle but returns to the dispatch tab, not a map.
-			_PartyStatusHudSinkLogic:ResetSession("RELEASE_TOWER_" .. tostring(reason))
+		elseif owner == "TOWER" or owner == "LEAGUE" then
+			-- The tower and league duels claim the combat HUD like a manual battle but return to a screen, not a map.
+			_PartyStatusHudSinkLogic:ResetSession("RELEASE_" .. owner .. "_" .. tostring(reason))
 		end
 		-- An owner flow that lives outside exploration (the tower) learns that its board is gone.
 		local ownerExit = self.OwnerExits ~= nil and self.OwnerExits[owner] or nil
@@ -94,7 +95,8 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			ctx.SetCombatPresentation(true)
 			ctx.GetBattlePanel().Enable = true
 		end
-		if ctx.GetReplayOwner() == "MANUAL" or ctx.GetReplayOwner() == "TOWER" then
+		local owner = ctx.GetReplayOwner()
+		if owner == "MANUAL" or owner == "TOWER" or owner == "LEAGUE" then
 			_PartyStatusHudSinkLogic:EnterManualReplay("BEGIN", ctx.GetCombatPresentationKind())
 		end
 		_PlacementCombatPresenterLogic:BeginWithCompletion(sessionKey, replay, function()
@@ -173,12 +175,14 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			end
 			local ownerExit = self.OwnerExits ~= nil and self.OwnerExits[completedOwner] or nil
 			if ownerExit ~= nil then
+				-- port.action names the screen the owner returns to (the tower tab by default).
+				local exitAction = ownerExit.action or "OPEN_DUNGEON_EXPEDITION"
 				local leave = function()
 					_BattleTransitionOverlayLogic:HideResult(completedOwner .. "_HANDOFF")
 					self:ReleaseCombatPresentation(sessionKey, "POST_COMBAT_" .. completedOwner)
-					ownerExit.exit("OPEN_DUNGEON_EXPEDITION")
+					ownerExit.exit(exitAction)
 				end
-				if not self:BeginExitCover("OPEN_DUNGEON_EXPEDITION", { covered = leave }) then leave() end
+				if not self:BeginExitCover(exitAction, { covered = leave }) then leave() end
 				return
 			end
 			if completedOwner == "AUTO" then
@@ -222,6 +226,8 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			ctx.PrepareReplayOwner("MANUAL")
 		elseif event.Action == "START_TOWER_REPLAY" then
 			ctx.PrepareReplayOwner("TOWER")
+		elseif event.Action == "START_LEAGUE_DUEL_REPLAY" then
+			ctx.PrepareReplayOwner("LEAGUE")
 		elseif event.Action == "SHOW_MANUAL_SETTLEMENT" then
 			local decodeOk, payload = pcall(function()
 				return _HttpService:JSONDecode(event.PayloadJson or "")

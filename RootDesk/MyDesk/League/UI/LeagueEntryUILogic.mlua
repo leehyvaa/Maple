@@ -659,6 +659,15 @@ script LeagueEntryUILogic extends Logic
 			self.SessionActive = true
 			self.ScreenRoot.Enable = true
 		end
+		if _LeagueDuelSessionLogic:IsDuelSeason(league) then
+			-- Duel seasons (2026-10-23) have no lineup screen: back to the home, where the duel popup opens.
+			self.SessionActive = false
+			self.ScreenRoot.Enable = false
+			_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+			_LeagueDuelSessionLogic:OpenFromHome(league)
+			log("DE-LEAGUE ENTRY_REDIRECT_DUEL")
+			return
+		end
 		self.Candidates = league ~= nil and (league.candidates or {}) or {}
 		self.Rivals = league ~= nil and (league.rivalRosters or {}) or {}
 		self.Presets = league ~= nil and type(league.dispatchPresets) == "table" and league.dispatchPresets or {}

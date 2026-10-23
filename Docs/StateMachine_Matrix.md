@@ -452,6 +452,23 @@ Recovered resources use the shared validation and normalization boundary during 
 | 마지막 라운드 결정 | 같은 요청 안 | — | 상위 2 승격 / 11~12 강등 / 나머지 잔류, 시즌 보상 대기열 추가(플레이오프 없음) | `COMPLETE` → ACK 때 이월 |
 | `DUEL` | `BeginMatch`(던전 진입) | — | `LEAGUE_FORMAT_CHANGED`, 변경 없음 | 현재 상태 유지 |
 
+클라이언트 한 번의 방문은 `LeagueDuelSessionLogic.Phase`가 소유한다(ClientOnly, 저장하지 않음). 팝업·배치판 뷰(`LeagueDuelEntryPopupUILogic`·`LeagueDuelBoardUILogic`)는 세션 값을 읽어 그리고, 배치판 시작 버튼·검은 퇴장 덮개·뒤로 키는 `UIScreenShellPortsLogic`이 등록한 포트로 세션을 부른다.
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| `""` | 본부 `리그 진행하기`(1:1 시즌) / 출전 편성 화면 우회 / 경기 후 귀환 | 브리지 있음 | 팝업 LOADING 게시, `GetLeagueEntry` 요청(15초 기한) | `ENTRY_READ` |
+| `ENTRY_READ` | entry 응답 | 같은 요청 ID | 미확인 결산이면 결산 흐름 시작 후 `""`; 아니면 팝업 MATCH(다이아 미등록이면 REGISTER) | `READY` 또는 `""` |
+| `ENTRY_READ`/`READY` | X·배경 탭·ESC / 거절·기한 초과 | — | 팝업 닫기(소모 없음) | `""` |
+| `READY` | `대전 시작` / `수비 편성 등록` | MATCH: 배치판 있음, 첫 판이면 진행권 ≥ 1 | VS 진입 연출 → `START_LEAGUE_DUEL_REPLAY`(미리 보기 또는 빈 적 진영) | `STAGING` |
+| `STAGING` | 배치판 라우트(`LeagueDuelBoardUILogic.BeforePrepare`) | — | 인원 `battleSize`(등록은 5) 확정, 지난 편성 채움, 카드 띠 표시 | `PREPARED` |
+| `PREPARED` | 시작 포트(`전투 시작`) | 전원 배치 | MATCH: `StartLeagueDuel` 요청(60초 기한)과 3초 카운트다운. REGISTER: 그 판 편성 보관, 3판째면 `RegisterLeagueDuelRoster` 요청 | `START_REQUEST` / `PREPARED`(다음 판) / `REGISTER_REQUEST` |
+| `START_REQUEST` | 응답 | — | 숨김 등급이면 상대 공개 큐 게시. 카운트다운이 끝났으면 전투 재생, 아니면 끝날 때 재생 | `BATTLE` |
+| `START_REQUEST`/`REGISTER_REQUEST` | 거절 | 기한 초과·버전 불일치 등 낡은 배치판 | 본부로 퇴장 | `LEAVING` |
+| `START_REQUEST`/`REGISTER_REQUEST` | 그 밖의 거절 | — | 배치판 돌려줌 | `PREPARED` |
+| `PREPARED` | `후퇴` / 뒤로 | — | 검은 덮개 아래 본부(소모 없음) | `LEAVING` → `""` |
+| `BATTLE` | 재생 끝(퇴장 포트) | — | 시리즈 결정이면 경기 결과 화면, 다이아 시리즈 진행이면 본부 + 다음 판 팝업 | `""` 또는 `ENTRY_READ` |
+| 아무 상태 | 전투 무대 해제(release 포트) | — | 배치판 배치 크기 원복, `PREPARED`/`STAGING`이면 방문 종료 | 그대로 또는 `""` |
+
 ### 개편 전 던전 시즌
 
 시즌 상태는 `season.phase`(`REGULAR` → `PLAYOFF` → `COMPLETE`) 하나가 소유하고, 한 경기의 진행 여부는 `data.pendingMatch.active` 하나가 소유한다. 두 값 모두 ServerOnly이며 클라이언트는 투영만 받는다.
