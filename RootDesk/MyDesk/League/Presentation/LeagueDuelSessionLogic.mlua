@@ -64,8 +64,13 @@ script LeagueDuelSessionLogic extends Logic
 
 	property integer RevealSerial = 0
 
-	-- Hidden tiers: the board spawned the opponent's preview out of sight; it steps out when the countdown starts.
+	-- Hidden tiers: the board spawned the opponent's preview out of sight under a fog; on the start the opponent
+	-- steps out, the fog clears for FogSeconds, then the countdown runs.
 	property boolean PreviewHidden = false
+
+	property number FogLeft = 0
+
+	property number FogSeconds = 0
 
 	-- Best-of-three games open with a "Round N!" banner; placement waits until the board has played it.
 	property boolean BannerActive = false
@@ -229,7 +234,7 @@ script LeagueDuelSessionLogic extends Logic
 			preview = { preparation = true, presentationKind = "RIVAL", leagueDuel = true, themeId = "",
 				dungeonId = board ~= nil and (board.dungeonId or "") or "" }
 		end
-		-- A hidden tier's preview is loaded with the board but stays out of sight until the countdown.
+		-- A hidden tier's preview is loaded with the board but stays out of sight under the fog until the start.
 		self.PreviewHidden = self.Mode == "MATCH" and board ~= nil and board.revealed ~= true and preview.cues ~= nil
 		local payloadJson = _HttpService:JSONEncode({ replay = preview })
 		local started = false
@@ -434,8 +439,10 @@ script LeagueDuelSessionLogic extends Logic
 			cells = formation.cells, expectedEntryVersion = self.Entry.entryVersion }), self.PendingId)
 		local seconds = self.Entry.duelBattle ~= nil and (self.Entry.duelBattle.countdownSeconds or 3) or 3
 		self.CountdownLeft = math.max(1, seconds)
-		self.CountdownActive = true
-		-- The hidden opponent loaded with the board steps out on "3".
+		-- The hidden opponent loaded with the board steps out under the fog; the countdown waits for it to clear.
+		self.FogSeconds = self.PreviewHidden and math.max(0, _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_DUEL_FOG_CLEAR_SECONDS")) or 0
+		self.FogLeft = self.FogSeconds
+		self.CountdownActive = self.FogLeft <= 0
 		if self.PreviewHidden then self.RevealSerial += 1 end
 		log("[VRF] DE-LEAGUE-DUEL START_REQUESTED members=" .. tostring(#formation.memberIds)
 			.. " cells=" .. _HttpService:JSONEncode(formation.cells) .. " countdown=" .. tostring(self.CountdownLeft))
@@ -471,7 +478,7 @@ script LeagueDuelSessionLogic extends Logic
 		local reopen = self.Reopen
 		self.Reopen = nil
 		if self.Phase == "START_REQUEST" or self.Phase == "REGISTER_REQUEST" then self.Phase = "PREPARED" end
-		self.CountdownActive, self.Waiting, self.RevealHoldLeft = false, false, 0
+		self.CountdownActive, self.Waiting, self.RevealHoldLeft, self.FogLeft = false, false, 0, 0
 		if reopen ~= nil and reopen.run ~= nil then reopen.run() end
 	end
 
@@ -549,8 +556,8 @@ script LeagueDuelSessionLogic extends Logic
 		end
 		log("[VRF] DE-LEAGUE-DUEL START_OK seriesDone=" .. tostring(result.seriesDone == true) .. " winner=" .. tostring(result.replay.winner)
 			.. " cues=" .. tostring(#(result.replay.cues or {})) .. " reveal=" .. tostring(self.RevealCues ~= nil and #self.RevealCues or 0)
-			.. " countdownLeft=" .. tostring(self.CountdownLeft))
-		if self.CountdownActive then return end
+			.. " countdownLeft=" .. tostring(self.CountdownLeft) .. " fogLeft=" .. tostring(self.FogLeft))
+		if self.CountdownActive or self.FogLeft > 0 then return end
 		local hold = _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_DUEL_LATE_REVEAL_HOLD_SECONDS")
 		if self.RevealCues ~= nil and #self.RevealCues > 0 and hold > 0 then
 			-- The reply missed the countdown: the hidden opponent still steps out before the battle plays.
@@ -638,7 +645,7 @@ script LeagueDuelSessionLogic extends Logic
 	method void LeaveBoard(string reason)
 		-- Leaves the board for the home under the slow black cover; leaving the battle screen releases the board.
 		self.Phase = "LEAVING"
-		self.CountdownActive, self.Waiting, self.RevealHoldLeft = false, false, 0
+		self.CountdownActive, self.Waiting, self.RevealHoldLeft, self.FogLeft = false, false, 0, 0
 		local leave = function() self:ReturnHome("OPEN_PRODUCT_HOME") end
 		local out = _UIPresentationRuleCatalogLogic:GetNumber("DUNGEON_BATTLE_EXIT_COVER_SECONDS")
 		local reveal = _UIPresentationRuleCatalogLogic:GetNumber("DUNGEON_BATTLE_EXIT_REVEAL_SECONDS")
@@ -650,7 +657,7 @@ script LeagueDuelSessionLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBoardReleased(string reason)
 		-- Exit port: any route that tears the combat stage down also ends the duel board.
-		self.CountdownActive, self.Waiting, self.RevealHoldLeft = false, false, 0
+		self.CountdownActive, self.Waiting, self.RevealHoldLeft, self.FogLeft = false, false, 0, 0
 		self.SlotMembers, self.PendingDrop, self.RevealCues = nil, nil, nil
 		self.PreviewHidden, self.BannerActive = false, false
 		self.ReleaseSerial += 1
@@ -703,10 +710,22 @@ script LeagueDuelSessionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Runs the start countdown; the battle begins when it reaches zero and the reply is in.
+		-- Runs the fog clearing, then the start countdown; the battle begins when it reaches zero and the reply is in.
 		if self.RevealHoldLeft > 0 then
 			self.RevealHoldLeft = math.max(0, self.RevealHoldLeft - delta)
 			if self.RevealHoldLeft <= 0 then self:PlayReply() end
+			return
+		end
+		if self.FogLeft > 0 then
+			if self.Phase ~= "START_REQUEST" then
+				self.FogLeft = 0
+				return
+			end
+			self.FogLeft = math.max(0, self.FogLeft - delta)
+			if self.FogLeft <= 0 then
+				self.CountdownActive = true
+				log("DE-LEAGUE-DUEL FOG_CLEARED countdown=" .. tostring(self.CountdownLeft))
+			end
 			return
 		end
 		if not self.CountdownActive then return end
@@ -720,7 +739,7 @@ script LeagueDuelSessionLogic extends Logic
 		self:ClearTimeout()
 		self.Phase, self.PendingId, self.ReadId = "", "", ""
 		self.Reopen, self.Reply = nil, nil
-		self.CountdownActive, self.RevealHoldLeft = false, 0
+		self.CountdownActive, self.RevealHoldLeft, self.FogLeft = false, 0, 0
 		self.PreviewHidden, self.BannerActive = false, false
 	end
 end

@@ -1,8 +1,9 @@
 @Logic
 script LeagueDuelBoardUILogic extends Logic
 
-	-- League duel parts of the placement board (2026-10-23): the bottom card strip of every member, the match header
-	-- and the 3-2-1 start countdown. Built by tools/msw/builders/build_league_duel_board_ui.cjs.
+	-- League duel parts of the placement board (2026-10-23): the bottom card strip of every member, the match header,
+	-- the 3-2-1 start countdown, the Round N! banner and the hidden tiers' fog over the opponent half.
+	-- Built by tools/msw/builders/build_league_duel_board_ui.cjs.
 	-- The formation (slot -> member) and the flow belong to LeagueDuelSessionLogic; this view lays the members onto
 	-- the shared board actors (ExpeditionPresentationUILogic) and follows the session's countdown, reveal and release.
 	-- UIScreenCoordinatorLogic calls BeforePrepare/AfterPrepare around the board route of a duel.
@@ -15,11 +16,15 @@ script LeagueDuelBoardUILogic extends Logic
 	property Entity Header = "a9d557ff-bf7d-43b4-9f1c-3aeeac681b4b"
 	property TextGUIRendererComponent HeaderTitle = "0de2baf9-ec7a-4ba3-b520-662029fe2b5b"
 	property Entity Countdown = "b21c9765-350f-4844-82e8-b6e409890ceb"
-	property TextGUIRendererComponent CountdownNumber = "a99eec71-5183-4465-a79a-22e7d37f1a7b"
+	property TextGUIRendererComponent CountdownNumber = "a4f050d3-13a3-49c4-b69c-d441562151cb"
 	property TextGUIRendererComponent CountdownSub = "6c039a9d-5534-4431-a232-3aa005e52624"
-	property SpriteGUIRendererComponent CountdownDigit = "6c08fb41-7d32-4647-8acf-bd202f604fab"
+	property Entity CountdownWord = "9f015744-4889-4584-8980-59722318e114"
+	property TextGUIRendererComponent CountdownShade = "928b0039-79ed-4105-b3e7-82539ed3415d"
 	property Entity RoundBanner = "aef05be3-d4b0-4e33-b4d0-d255ca20d5fb"
-	property TextGUIRendererComponent RoundBannerText = "9b0bc390-bfb5-408e-832a-784c3c958896"
+	property TextGUIRendererComponent RoundBannerText = "88f18687-b047-4005-9943-babab1528e3e"
+	property Entity RoundBannerWord = "8d9cfdc9-e66d-4068-9f1a-1703e5ae7e0e"
+	property TextGUIRendererComponent RoundBannerShade = "5bc9fbca-3af2-42bf-b08c-0d5e15370aa5"
+	property Entity Fog = "71c81f8c-e6a4-48ba-bf1a-c5000d7c14aa"
 	property ButtonComponent StartButton = "cc329348-e9e6-42de-80b9-9adbfc758482"
 	property ButtonComponent RetreatButton = "6f4f6b60-71d0-4b06-8fed-18a38da91f7b"
 	property any Recycler = nil
@@ -36,7 +41,13 @@ script LeagueDuelBoardUILogic extends Logic
 	property integer SeenReveal = 0
 	property integer ShownNumber = 0
 	property number CountdownPulse = 0
-	property boolean CountdownUsesDigit = false
+	property boolean Starting = false
+	-- The card strip was off screen: its avatars were not mounted and load when it shows again.
+	property boolean HandVisible = false
+	-- Fog layers with their authored place: { entity, position, direction }.
+	property table FogLayers = nil
+	property number FogClock = 0
+	property boolean OpponentsOut = false
 	property integer SeenBanner = 0
 	property boolean BannerPlaying = false
 	property number BannerElapsed = 0
@@ -91,6 +102,7 @@ script LeagueDuelBoardUILogic extends Logic
 		if isvalid(self.Hand) then self.Hand.Enable = enabled end
 		if isvalid(self.Header) then self.Header.Enable = enabled end
 		if isvalid(self.Countdown) and not enabled then self.Countdown.Enable = false end
+		if isvalid(self.Fog) and not enabled then self.Fog.Enable = false end
 		if isvalid(self.RoundBanner) and not enabled then
 			self.RoundBanner.Enable = false
 			self.BannerPlaying = false
@@ -188,7 +200,7 @@ script LeagueDuelBoardUILogic extends Logic
 		self:Hide()
 		if self.Configured then _ExpeditionPresentationUILogic:ResetPlacementUnits() end
 		self.Configured, self.InBattle = false, false
-		self.ShownNumber = 0
+		self.ShownNumber, self.Starting, self.HandVisible, self.OpponentsOut = 0, false, false, false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -383,11 +395,15 @@ script LeagueDuelBoardUILogic extends Logic
 			self:NextRegisterStep()
 		end
 		if session.PendingDrop ~= nil then self:HandleDrop() end
+		local handVisible = self.Hand.EnabledInHierarchy
+		if handVisible and not self.HandVisible then self:RemountStrip() end
+		self.HandVisible = handVisible
 		if session.BannerActive or self.BannerPlaying then self:RenderBanner(delta) end
 		if session.RevealSerial ~= self.SeenReveal then
 			self.SeenReveal = session.RevealSerial
 			self:ShowReveal(session.RevealCues or {})
 		end
+		self:RenderFog(delta)
 		if session.Phase == "BATTLE" or session.Phase == "LEAVING" then
 			if not self.InBattle then self:EnterBattle() end
 			return
@@ -397,36 +413,35 @@ script LeagueDuelBoardUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderCountdown(number delta)
-		-- 전투하기 pressed: the strip gives way to a big 3-2-1; each number lands big and settles in a quarter second.
+		-- 전투하기 pressed: the strip steps aside, a hidden tier's fog clears, then a big embossed 3-2-1 counts down;
+		-- each number lands big and settles in a quarter second.
 		local session = _LeagueDuelSessionLogic
-		local counting = session.Phase == "START_REQUEST" and (session.CountdownActive or session.Waiting)
-		if not counting then
-			if self.Countdown.Enable then
+		local starting = session.Phase == "START_REQUEST" and (session.CountdownActive or session.Waiting or session.FogLeft > 0)
+		if not starting then
+			if self.Starting then
+				self.Starting = false
 				self.Countdown.Enable = false
 				self.Hand.Enable = true
 				self.ShownNumber = 0
-				-- A refused start hands the board back; a preloaded hidden opponent goes out of sight again.
-				if session.Phase == "PREPARED" and session.PreviewHidden then
-					_PlacementCombatPresenterLogic:SetOpponentsHidden(true)
-				end
 			end
 			return
 		end
-		if not self.Countdown.Enable then
-			self.Countdown.Enable = true
+		if not self.Starting then
+			self.Starting = true
 			self.Hand.Enable = false
 			self.CountdownSub.Text = ""
 		end
+		self.Countdown.Enable = session.FogLeft <= 0
+		if session.FogLeft > 0 then return end
 		local number = math.max(1, math.ceil(session.CountdownLeft))
 		if not session.Waiting and number ~= self.ShownNumber then
 			self.ShownNumber = number
 			self.CountdownNumber.Text = tostring(number)
-			self.CountdownUsesDigit = self:ApplyCountdownDigit(number)
+			self.CountdownShade.Text = tostring(number)
 			self.CountdownPulse = 0
 			_AudioCueLogic:Play("UI_CLICK_PRIMARY")
 		end
-		self.CountdownDigit.Entity.Enable = not session.Waiting and self.CountdownUsesDigit
-		self.CountdownNumber.Entity.Enable = not session.Waiting and not self.CountdownUsesDigit
+		self.CountdownWord.Enable = not session.Waiting
 		if session.Waiting then
 			self.CountdownSub.Text = _PresentationCopyCatalogLogic:Text(session.RevealHoldLeft > 0
 				and "ui.league.duel.revealed" or "ui.league.duel.waiting")
@@ -438,28 +453,64 @@ script LeagueDuelBoardUILogic extends Logic
 		local scale = 1 + 0.6 * u * u * u
 		local fraction = session.CountdownLeft - math.floor(session.CountdownLeft)
 		local alpha = math.min(1, t * 2) * (fraction > 0 and math.min(1, fraction / 0.2 + 0.25) or 1)
-		if self.CountdownUsesDigit then
-			self.CountdownDigit.Entity.UITransformComponent.UIScale = Vector3(scale, scale, 1)
-			self.CountdownDigit.Color = Color(1, 1, 1, alpha)
-		else
-			self.CountdownNumber.Entity.UITransformComponent.UIScale = Vector3(scale, scale, 1)
-			self.CountdownNumber.FontColor = Color(1, 0.7, 0.12, alpha)
-		end
+		self.CountdownWord.UITransformComponent.UIScale = Vector3(scale, scale, 1)
+		self.CountdownWord.CanvasGroupComponent.GroupAlpha = alpha
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean ApplyCountdownDigit(number shown)
-		-- The 3-2-1 reads as the embossed orange normal damage-skin digit; false keeps the text number while those load.
-		local damage = _DamageNumberPresenterLogic
-		if not damage.PreloadReady or damage.DigitRuids == nil or damage.DigitMetrics == nil then return false end
-		local key = tostring(math.floor(shown))
-		local ruid = damage.DigitRuids.NORMAL[key]
-		local metrics = damage.DigitMetrics.NORMAL[key]
-		if ruid == nil or metrics == nil or metrics.height <= 0 then return false end
-		local height = _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_DUEL_COUNTDOWN_DIGIT_HEIGHT")
-		self.CountdownDigit.ImageRUID = DataRef(ruid)
-		self.CountdownDigit.Entity.UITransformComponent.RectSize = Vector2(metrics.width * height / metrics.height, height)
-		return true
+	method void RenderFog(number delta)
+		-- Hidden tiers: fog over the opponent half while the board is prepared; after the start it thins, slides
+		-- apart and is gone when the countdown begins. A refused start brings the fog and the hidden opponent back.
+		local session = _LeagueDuelSessionLogic
+		local strength = 0
+		if session.PreviewHidden and session.Phase == "PREPARED" then
+			strength = 1
+		elseif session.PreviewHidden and session.Phase == "START_REQUEST" and session.FogLeft > 0 and session.FogSeconds > 0 then
+			strength = session.FogLeft / session.FogSeconds
+		end
+		if session.Phase == "PREPARED" and session.PreviewHidden and self.OpponentsOut then
+			self.OpponentsOut = false
+			_PlacementCombatPresenterLogic:SetOpponentsHidden(true)
+		end
+		if strength <= 0 then
+			if self.Fog.Enable then self.Fog.Enable = false end
+			return
+		end
+		if self.FogLayers == nil then
+			self.FogLayers = {}
+			for _, layer in ipairs(self.Fog.Children) do
+				local position = layer.UITransformComponent.anchoredPosition
+				-- Each bank leaves outward from the middle of the fog, leaning to the right edge of the board.
+				local direction = Vector2(position.x + 120, position.y)
+				local length = math.sqrt(direction.x * direction.x + direction.y * direction.y)
+				table.insert(self.FogLayers, { entity = layer, position = position,
+					direction = length > 0 and Vector2(direction.x / length, direction.y / length) or Vector2(1, 0) })
+			end
+		end
+		self.Fog.Enable = true
+		self.FogClock += delta
+		local cleared = 1 - strength
+		local drift = _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_DUEL_FOG_DRIFT_PIXELS") * cleared * cleared
+		local scale = 1 + 0.25 * cleared
+		for index, layer in ipairs(self.FogLayers) do
+			-- A slow sway keeps the resting fog alive; banks sway out of step with each other.
+			local sway = math.sin(self.FogClock * 0.6 + index * 1.7) * 14
+			layer.entity.UITransformComponent.anchoredPosition = Vector2(layer.position.x + layer.direction.x * drift + sway,
+				layer.position.y + layer.direction.y * drift)
+			layer.entity.UITransformComponent.UIScale = Vector3(scale, scale, 1)
+		end
+		self.Fog.CanvasGroupComponent.GroupAlpha = strength * strength * (3 - 2 * strength)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RemountStrip()
+		-- The strip came on screen: cards bound while it was hidden (the round banner, the black cover) load their
+		-- avatars now. Only cards the recycler shows are touched.
+		if self.Members == nil then return end
+		for key, entity in pairs(self.CellEntities) do
+			local index = self.CellIndexes[key]
+			if index ~= nil and index <= #self.Members and isvalid(entity) and entity.Enable then self:UpdateCell(index, entity) end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -477,6 +528,7 @@ script LeagueDuelBoardUILogic extends Logic
 			self.BannerPlaying, self.BannerElapsed = true, 0
 			self.RoundBannerText.Text = _PresentationCopyCatalogLogic:Format("ui.league.duel.round_banner",
 				{ tostring(board.gameIndex or 1) })
+			self.RoundBannerShade.Text = self.RoundBannerText.Text
 			self.RoundBanner.Enable = true
 			_AudioCueLogic:Play("BATTLE_INTRO_SLASH")
 			log("[VRF] DE-LEAGUE-DUEL ROUND_BANNER game=" .. tostring(board.gameIndex or 1))
@@ -491,7 +543,7 @@ script LeagueDuelBoardUILogic extends Logic
 		local gone = elapsed <= pop + hold and 0 or (leave > 0 and math.min(1, (elapsed - pop - hold) / leave) or 1)
 		local u = 1 - landed
 		local scale = 1 + (rules:GetNumber("LEAGUE_DUEL_ROUND_BANNER_POP_SCALE") - 1) * u * u * u
-		local text = self.RoundBannerText.Entity.UITransformComponent
+		local text = self.RoundBannerWord.UITransformComponent
 		text.UIScale = Vector3(scale, scale, 1)
 		text.anchoredPosition = Vector2(0, rules:GetNumber("LEAGUE_DUEL_ROUND_BANNER_RISE_PIXELS") * gone * gone)
 		self.RoundBanner.CanvasGroupComponent.GroupAlpha = landed * (1 - gone)
@@ -510,11 +562,12 @@ script LeagueDuelBoardUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ShowReveal(table cues)
-		-- Hidden tiers: the opponent's formation steps onto the board when the countdown starts -- the preview
-		-- loaded with the board, or (a board that opened without one) the spawns of the start reply.
+		-- Hidden tiers: the opponent's formation steps onto the board under the clearing fog -- the preview loaded
+		-- with the board, or (a board that opened without one) the spawns of the start reply.
 		local shown = 0
 		if _PlacementCombatPresenterLogic.Preparing then
 			shown = _PlacementCombatPresenterLogic:SetOpponentsHidden(false)
+			self.OpponentsOut = shown > 0
 			for _, cue in ipairs(cues) do
 				_PlacementCombatPresenterLogic:Spawn("default", cue)
 				shown += 1

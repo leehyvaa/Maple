@@ -216,9 +216,35 @@ script PlacementCombatPresenterLogic extends Logic
 			if isvalid(template) then
 				for index = definition.first, definition.last do
 					local name = definition.prefix .. tostring(index)
-					if not isvalid(surface:GetChildByName(name, false)) then template:Clone(name) end
+					if not isvalid(surface:GetChildByName(name, false)) then self:CloneTemplate(template, name) end
 				end
 				template.Enable = false
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity CloneTemplate(Entity template, string name)
+		-- Entity:Clone turns every descendant on; the clone's descendants take the template's on/off back so its
+		-- authored-off parts (the skill effects under an avatar) stay off until a replay plays them.
+		local clone = template:Clone(name)
+		if isvalid(clone) then self:CopyDescendantEnable(template, clone) end
+		return clone
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CopyDescendantEnable(Entity source, Entity target)
+		-- Children pair up by name, repeated names in order. The clone can carry children the template lacks (an
+		-- avatar renderer adds its own AvatarRoot), so order alone does not line up.
+		local used = {}
+		for _, from in ipairs(source.Children) do
+			for index, to in ipairs(target.Children) do
+				if not used[index] and isvalid(from) and isvalid(to) and to.Name == from.Name then
+					used[index] = true
+					to.Enable = from.Enable
+					self:CopyDescendantEnable(from, to)
+					break
+				end
 			end
 		end
 	end
@@ -236,7 +262,7 @@ script PlacementCombatPresenterLogic extends Logic
 				local name = definition[2] .. tostring(slot)
 				if not isvalid(surface:GetChildByName(name, false)) then
 					local template = surface:GetChildByName(definition[1], false)
-					local clone = isvalid(template) and template:Clone(name) or nil
+					local clone = isvalid(template) and self:CloneTemplate(template, name) or nil
 					if isvalid(clone) then clone.Enable = false end
 				end
 			end
@@ -1084,7 +1110,7 @@ script PlacementCombatPresenterLogic extends Logic
 			and index <= (prefix == "PartyAvatar" and 5 or 6) then
 			local template = self:Find("/GridSurface/" .. prefix .. "Template")
 			if isvalid(template) then
-				entity = template:Clone(prefix .. tostring(index))
+				entity = self:CloneTemplate(template, prefix .. tostring(index))
 				if isvalid(entity) then entity.Enable = false end
 			end
 		end

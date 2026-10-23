@@ -6,6 +6,9 @@
 //   DuelHeader    top line: match title and the placed count / hint.
 //   DuelCountdown big 3-2-1 number with a sub line (opponent reveal / waiting for the result).
 //   DuelRoundBanner "Round N!" before each game of a Diamond best of three.
+//   DuelFog       hidden tiers: fog over the opponent half that clears after the start, before the 3-2-1.
+// The countdown number and the round banner share one embossed word: an amber Shade copy a few pixels under a
+// yellow-to-orange Face, so the word reads as a raised block.
 // Runtime: LeagueDuelBoardUILogic. Re-running re-copies the card and re-asserts the layout.
 const path = require("node:path");
 const { UIBuilder } = require("./lib/project_ui_builder.cjs");
@@ -23,8 +26,9 @@ const H = `${F}/DuelHand`, CARD = `${H}/Cards/ItemTemplate`;
 const SRC_CARD = "ScreenRoot/Window/ContentRoot/MembersStep/MemberScroll/ItemTemplate";
 const SCALE = 0.82;
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
-// Authoring-time image for the countdown digit (COMBAT.DAMAGE_DIGIT.NORMAL.3); runtime sets the real digit.
-const DIGIT_PLACEHOLDER = "14a9988993d445bd837d910badf098ad";
+// Fog: a dense lilac-white fog bank and a thin white haze (MSW background sprites, near-opaque cores).
+const FOG_BANK = "96d9c99896a545bf8ad984e18522ebb9", FOG_DRIFT = "a1a82d42555747f0871f6db802e24976";
+const rgba = (r, g, b, a = 1) => ({ r, g, b, a });
 
 const b = UIBuilder.read(FILE);
 const src = UIBuilder.read(SOURCE);
@@ -40,6 +44,30 @@ function label(p, opts) {
 function canvas(p, blocks) {
   const data = { GroupAlpha: 1, Interactable: blocks === true, BlocksRaycasts: blocks === true };
   if (b.getComponent(p, C)) b.patchComponent(p, C, data); else b.addComponent(p, C, data);
+}
+function emboss(p, opts) {
+  // Runtime-filled embossed word: container (scaled and faded as one) with the Shade under the Face.
+  // An older single-text node at this path is replaced by the container.
+  if (b.find(p) && b.getComponent(p, T)) b.remove(p);
+  b.empty(p, { anchor: "middle-center", pos: opts.pos, rect_size: opts.size });
+  canvas(p, false);
+  for (const [name, y] of [["Shade", -opts.depth], ["Face", 0]]) {
+    const q = `${p}/${name}`;
+    b.text(q, "", { anchor: "middle-center", pos: [0, y], rect_size: opts.size, size: opts.fs, color: "#FFFFFF", alignment: 4,
+      bold: true, outline: true, outline_color: "#3A1400", outline_width: 0.3, bestfit: true,
+      min_size: Math.round(opts.fs * 0.7), max_size: opts.fs });
+    b.patchComponent(q, T, { Font: "Maple", FontStyle: 1, IsLocalizationKey: false, AllowAutomaticTranslation: false,
+      OutlineWidth: 0.3, FaceDilate: 0.2 });
+    b.patch(q, { localize: false });
+  }
+  // Shade: the dark amber side of the block, with a soft drop shadow under it.
+  b.patchComponent(`${p}/Shade`, T, { FontColor: rgba(0.55, 0.2, 0.02), OutlineColor: rgba(0.22, 0.07, 0), ColorGradient: false,
+    Underlay: true, UnderlayColor: rgba(0, 0, 0, 0.5), UnderlayOffsetY: -0.8, UnderlaySoftness: 0.5, UnderlayDilate: 0.2 });
+  // Face: bright yellow top to deep orange bottom inside a dark brown rim.
+  const top = rgba(1, 0.97, 0.62), bottom = rgba(1, 0.58, 0.06);
+  b.patchComponent(`${p}/Face`, T, { FontColor: rgba(1, 1, 1), OutlineColor: rgba(0.3, 0.1, 0), ColorGradient: true, GradientMode: 2,
+    TopLeftColor: top, TopRightColor: top, BottomLeftColor: bottom, BottomRightColor: bottom, Underlay: false });
+  ["Shade", "Face"].forEach((name, index) => b.patch(`${p}/${name}`, { display_order: index }));
 }
 
 function copyCard() {
@@ -102,32 +130,47 @@ b.sprite(`${F}/DuelHeader/Band`, { anchor: "middle-center", pos: [0, 0], rect_si
 b.patchComponent(`${F}/DuelHeader/Band`, S, { Color: { r: 0, g: 0, b: 0, a: 0.5 }, RaycastTarget: false });
 label(`${F}/DuelHeader/Title`, { pos: [0, 0], size: [1060, 56], fs: 30, color: "#FFE7A8" });
 
-// Countdown: one big number straight over the board (no backdrop), a short sub line under it. The number is the
-// embossed damage-skin digit sprite (runtime swaps ImageRUID and sizes it); Number is the text fallback used only
-// while the digit sprites are still loading.
+// Countdown: one big embossed number straight over the board (no backdrop), a short sub line under it.
 const countEnable = b.find(`${F}/DuelCountdown`) ? b.find(`${F}/DuelCountdown`).jsonString.enable : false;
 b.empty(`${F}/DuelCountdown`, { anchor: "middle-center", pos: [0, 40], rect_size: [800, 420], enable: countEnable });
 canvas(`${F}/DuelCountdown`, false);
-if (b.find(`${F}/DuelCountdown/Glow`)) b.remove(`${F}/DuelCountdown/Glow`);
-b.sprite(`${F}/DuelCountdown/Digit`, { anchor: "middle-center", pos: [0, 30], rect_size: [200, 260], image_ruid: DIGIT_PLACEHOLDER,
-  color: "#FFFFFF", sprite_type: 0, raycast: false, enable: false });
-b.patchComponent(`${F}/DuelCountdown/Digit`, S, { Type: 0, PreserveSprite: 0, Color: { r: 1, g: 1, b: 1, a: 1 }, RaycastTarget: false });
-label(`${F}/DuelCountdown/Number`, { pos: [0, 30], size: [360, 300], fs: 240, color: "#FFB21E", outline: 8 });
-b.patchComponent(`${F}/DuelCountdown/Number`, T, { OutlineColor: { r: 0.42, g: 0.17, b: 0.02, a: 1 } });
+for (const stale of ["Glow", "Digit"]) if (b.find(`${F}/DuelCountdown/${stale}`)) b.remove(`${F}/DuelCountdown/${stale}`);
+emboss(`${F}/DuelCountdown/Number`, { pos: [0, 30], size: [360, 300], fs: 240, depth: 12 });
 label(`${F}/DuelCountdown/Sub`, { pos: [0, -170], size: [800, 60], fs: 32, color: "#FFFFFF", outline: 4 });
-["Digit", "Number", "Sub"].forEach((name, index) => b.patch(`${F}/DuelCountdown/${name}`, { display_order: index }));
+["Number", "Sub"].forEach((name, index) => b.patch(`${F}/DuelCountdown/${name}`, { display_order: index }));
 
 // Round banner: "Round N!" lands big at the top middle of the board before each game of a best of three, then
 // flies up and fades (LeagueDuelBoardUILogic animates scale, position and alpha).
 const bannerEnable = b.find(`${F}/DuelRoundBanner`) ? b.find(`${F}/DuelRoundBanner`).jsonString.enable : false;
 b.empty(`${F}/DuelRoundBanner`, { anchor: "middle-center", pos: [0, 290], rect_size: [1000, 220], enable: bannerEnable });
 canvas(`${F}/DuelRoundBanner`, false);
-label(`${F}/DuelRoundBanner/Text`, { pos: [0, 0], size: [1000, 220], fs: 160, color: "#FFE080", outline: 9 });
+emboss(`${F}/DuelRoundBanner/Text`, { pos: [0, 0], size: [1000, 220], fs: 160, depth: 9 });
 
-// The strip and the countdown draw above the board actors; the start/retreat buttons stay on top of the strip.
+// Fog over the opponent half (cells x 35..516, y -250..250 plus the actors standing on them). Four soft banks
+// overlap below the PC top-right reserved zone; LeagueDuelBoardUILogic drifts them gently, then slides them apart
+// and fades them out on the start.
+const fogEnable = b.find(`${F}/DuelFog`) ? b.find(`${F}/DuelFog`).jsonString.enable : false;
+b.empty(`${F}/DuelFog`, { anchor: "middle-center", pos: [290, 40], rect_size: [880, 740], enable: fogEnable });
+canvas(`${F}/DuelFog`, false);
+const fogLayers = [
+  ["Back", FOG_BANK, [0, 0], [1000, 700], false, 1],
+  ["Upper", FOG_DRIFT, [-30, 170], [900, 440], true, 0.95],
+  ["Lower", FOG_DRIFT, [60, -190], [980, 500], false, 0.95],
+  ["Front", FOG_BANK, [100, -30], [980, 620], true, 0.9],
+];
+for (const [name, ruid, pos, size, flip, alpha] of fogLayers) {
+  b.sprite(`${F}/DuelFog/${name}`, { anchor: "middle-center", pos, rect_size: size, image_ruid: ruid, color: "#E4ECF6", alpha,
+    sprite_type: 0, raycast: false });
+  b.patchComponent(`${F}/DuelFog/${name}`, S, { Type: 0, PreserveSprite: 0, FlipX: flip, RaycastTarget: false,
+    Color: rgba(0.894, 0.925, 0.965, alpha) });
+}
+fogLayers.forEach(([name], index) => b.patch(`${F}/DuelFog/${name}`, { display_order: index }));
+
+// The strip and the countdown draw above the board actors (the fog right over them); the start/retreat buttons
+// stay on top of the strip.
 const order = b.listEntities().filter(e => e.path.startsWith(`/ui/ExpeditionPresentationUI/${F}/`)
   && e.path.split("/").length === `/ui/ExpeditionPresentationUI/${F}`.split("/").length + 1).map(e => e.path.split("/").pop());
-const front = ["DuelHeader", "DuelHand", "DuelCountdown", "DuelRoundBanner", "StartBattleButton", "TowerRetreatButton"];
+const front = ["DuelFog", "DuelHeader", "DuelHand", "DuelCountdown", "DuelRoundBanner", "StartBattleButton", "TowerRetreatButton"];
 const rest = order.filter(name => !front.includes(name));
 rest.concat(front).forEach((name, index) => b.patch(`${F}/${name}`, { display_order: index }));
 
@@ -135,8 +178,10 @@ b.write(FILE, { bind: { mlua: path.join(root, "RootDesk/MyDesk/League/UI/LeagueD
   props: {
     Hand: H, CardScroll: `${H}/Cards`, EmptyText: `${H}/Empty`, CountText: `${H}/CountChip/Text`, HintText: `${H}/Hint`,
     Header: `${F}/DuelHeader`, HeaderTitle: `${F}/DuelHeader/Title`,
-    Countdown: `${F}/DuelCountdown`, CountdownNumber: `${F}/DuelCountdown/Number`, CountdownSub: `${F}/DuelCountdown/Sub`,
-    CountdownDigit: `${F}/DuelCountdown/Digit`,
-    RoundBanner: `${F}/DuelRoundBanner`, RoundBannerText: `${F}/DuelRoundBanner/Text`,
+    Countdown: `${F}/DuelCountdown`, CountdownSub: `${F}/DuelCountdown/Sub`, CountdownWord: `${F}/DuelCountdown/Number`,
+    CountdownNumber: `${F}/DuelCountdown/Number/Face`, CountdownShade: `${F}/DuelCountdown/Number/Shade`,
+    RoundBanner: `${F}/DuelRoundBanner`, RoundBannerWord: `${F}/DuelRoundBanner/Text`,
+    RoundBannerText: `${F}/DuelRoundBanner/Text/Face`, RoundBannerShade: `${F}/DuelRoundBanner/Text/Shade`,
+    Fog: `${F}/DuelFog`,
     StartButton: `${F}/StartBattleButton`, RetreatButton: `${F}/TowerRetreatButton`,
   } } });

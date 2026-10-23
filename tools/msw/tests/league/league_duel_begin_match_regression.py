@@ -92,8 +92,9 @@ class LeagueDuelBeginMatchRegression(unittest.TestCase):
             assert(_HttpService:JSONDecode(routes[1].payload).replay.preparation==true)
         ''')
 
-    def test_hidden_preview_rides_the_board_and_steps_out_on_three(self):
-        # 2026-10-23: the hidden opponent is loaded with the board and shown when the countdown starts.
+    def test_hidden_preview_rides_the_board_and_steps_out_under_the_fog(self):
+        # 2026-10-23: the hidden opponent is loaded with the board. 2026-10-24: on the start it steps out under a fog
+        # that clears first; the 3-2-1 countdown runs only after the fog is gone.
         cues = [{'type': 'SPAWN', 'team': 'MONSTER', 'unitId': 'E1', 'cell': 5}]
         self.begin('MATCH', {'battleSize': 5, 'revealed': False, 'dungeonId': 'D', 'gameIndex': 1,
                              'replay': {'preparation': True, 'leagueDuel': True, 'cues': cues}})
@@ -118,8 +119,11 @@ class LeagueDuelBeginMatchRegression(unittest.TestCase):
             s.Entry.tierId='PLATINUM'; s.Entry.entryVersion=4; s.Entry.duelBattle.countdownSeconds=3
             local serial=s.RevealSerial
             s:Start('[9]', nil)
-            assert(sent==1 and s.CountdownActive and s.RevealSerial==serial+1)
+            assert(sent==1 and not s.CountdownActive and s.FogLeft==1.2 and s.RevealSerial==serial+1)
             routes={}
+            s:OnUpdate(1.3)
+            -- The fog took its time; the countdown starts from the top only now.
+            assert(s.FogLeft==0 and s.CountdownActive and s.CountdownLeft==3 and not s.Waiting)
             s:OnUpdate(3.1)
             assert(s.Waiting==true)
             s:AcceptStartReply({replay={winner='PARTY', cues={{type='SPAWN', team='MONSTER', unitId='E1'}}}, seriesDone=false})
