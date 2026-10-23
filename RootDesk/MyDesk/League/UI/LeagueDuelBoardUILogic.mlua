@@ -17,6 +17,8 @@ script LeagueDuelBoardUILogic extends Logic
 	property Entity Countdown = "b21c9765-350f-4844-82e8-b6e409890ceb"
 	property TextGUIRendererComponent CountdownNumber = "a99eec71-5183-4465-a79a-22e7d37f1a7b"
 	property TextGUIRendererComponent CountdownSub = "6c039a9d-5534-4431-a232-3aa005e52624"
+	property Entity RoundBanner = "aef05be3-d4b0-4e33-b4d0-d255ca20d5fb"
+	property TextGUIRendererComponent RoundBannerText = "9b0bc390-bfb5-408e-832a-784c3c958896"
 	property ButtonComponent StartButton = "cc329348-e9e6-42de-80b9-9adbfc758482"
 	property ButtonComponent RetreatButton = "6f4f6b60-71d0-4b06-8fed-18a38da91f7b"
 	property any Recycler = nil
@@ -33,6 +35,9 @@ script LeagueDuelBoardUILogic extends Logic
 	property integer SeenReveal = 0
 	property integer ShownNumber = 0
 	property number CountdownPulse = 0
+	property integer SeenBanner = 0
+	property boolean BannerPlaying = false
+	property number BannerElapsed = 0
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -54,6 +59,8 @@ script LeagueDuelBoardUILogic extends Logic
 		-- Inside the board route, before the preview spawns: the session claims the board and the actors are sized.
 		local session = _LeagueDuelSessionLogic
 		if not session:ClaimBoard() then return end
+		-- The next game of a series is laid out under the exit cover before this view saw the last board go.
+		if self.Configured or self.Shown then self:Release() end
 		_ExpeditionPresentationUILogic:ConfigurePlacementUnits(session.SlotCount, true, {})
 		self.Configured, self.InBattle = true, false
 		self.SeenBoard, self.SeenRelease, self.SeenReveal = session.BoardSerial, session.ReleaseSerial, session.RevealSerial
@@ -66,9 +73,14 @@ script LeagueDuelBoardUILogic extends Logic
 		if not self.Configured or session.Phase ~= "PREPARED" then return end
 		self:Show()
 		self:ApplyFormation(session:InitialFormation())
+		-- A hidden tier's opponent is spawned with the board (its looks load now) but kept out of sight.
+		local hidden = session.PreviewHidden and _PlacementCombatPresenterLogic:SetOpponentsHidden(true) or 0
+		-- The round banner plays first; the card strip opens after it.
+		if session.BannerActive then self.Hand.Enable = false end
 		_FeatureIntroCardLogic:WithdrawTrigger("NODE:PLACEMENT")
 		log("[VRF] DE-LEAGUE-DUEL BOARD_READY mode=" .. session.Mode .. " slots=" .. tostring(session.SlotCount)
-			.. " placed=" .. tostring(session:PlacedCount()) .. " members=" .. tostring(#(self.Members or {})))
+			.. " placed=" .. tostring(session:PlacedCount()) .. " members=" .. tostring(#(self.Members or {}))
+			.. " hiddenOpponents=" .. tostring(hidden) .. " banner=" .. tostring(session.BannerActive))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -77,6 +89,10 @@ script LeagueDuelBoardUILogic extends Logic
 		if isvalid(self.Hand) then self.Hand.Enable = enabled end
 		if isvalid(self.Header) then self.Header.Enable = enabled end
 		if isvalid(self.Countdown) and not enabled then self.Countdown.Enable = false end
+		if isvalid(self.RoundBanner) and not enabled then
+			self.RoundBanner.Enable = false
+			self.BannerPlaying = false
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -365,6 +381,7 @@ script LeagueDuelBoardUILogic extends Logic
 			self:NextRegisterStep()
 		end
 		if session.PendingDrop ~= nil then self:HandleDrop() end
+		if session.BannerActive or self.BannerPlaying then self:RenderBanner(delta) end
 		if session.RevealSerial ~= self.SeenReveal then
 			self.SeenReveal = session.RevealSerial
 			self:ShowReveal(session.RevealCues or {})
@@ -386,6 +403,10 @@ script LeagueDuelBoardUILogic extends Logic
 				self.Countdown.Enable = false
 				self.Hand.Enable = true
 				self.ShownNumber = 0
+				-- A refused start hands the board back; a preloaded hidden opponent goes out of sight again.
+				if session.Phase == "PREPARED" and session.PreviewHidden then
+					_PlacementCombatPresenterLogic:SetOpponentsHidden(true)
+				end
 			end
 			return
 		end
@@ -396,7 +417,8 @@ script LeagueDuelBoardUILogic extends Logic
 		end
 		self.CountdownNumber.Entity.Enable = not session.Waiting
 		if session.Waiting then
-			self.CountdownSub.Text = _PresentationCopyCatalogLogic:Text("ui.league.duel.waiting")
+			self.CountdownSub.Text = _PresentationCopyCatalogLogic:Text(session.RevealHoldLeft > 0
+				and "ui.league.duel.revealed" or "ui.league.duel.waiting")
 			return
 		end
 		local number = math.max(1, math.ceil(session.CountdownLeft))
@@ -417,10 +439,58 @@ script LeagueDuelBoardUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RenderBanner(number delta)
+		-- Best of three: "Round N!" lands big at the top middle once the board is in view, rests, then flies up and
+		-- fades; the card strip and the start button open when it is gone.
+		local session = _LeagueDuelSessionLogic
+		if not self.BannerPlaying then
+			if self.SeenBanner == session.BannerSerial then return end
+			-- Wait for the versus intro or the black cover between games to clear the board.
+			if _BattleTransitionOverlayLogic:IsIntroActive() then return end
+			if _IllustratedLoadingLogic:IsCoveredRouteActive() and not _IllustratedLoadingLogic:IsCoveredRevealing() then return end
+			local board = (session.Entry or {}).duelBattle or {}
+			self.SeenBanner = session.BannerSerial
+			self.BannerPlaying, self.BannerElapsed = true, 0
+			self.RoundBannerText.Text = _PresentationCopyCatalogLogic:Format("ui.league.duel.round_banner",
+				{ tostring(board.gameIndex or 1) })
+			self.RoundBanner.Enable = true
+			_AudioCueLogic:Play("BATTLE_INTRO_SLASH")
+			log("[VRF] DE-LEAGUE-DUEL ROUND_BANNER game=" .. tostring(board.gameIndex or 1))
+		end
+		local rules = _UIPresentationRuleCatalogLogic
+		local pop = rules:GetNumber("LEAGUE_DUEL_ROUND_BANNER_POP_SECONDS")
+		local hold = rules:GetNumber("LEAGUE_DUEL_ROUND_BANNER_HOLD_SECONDS")
+		local leave = rules:GetNumber("LEAGUE_DUEL_ROUND_BANNER_EXIT_SECONDS")
+		self.BannerElapsed += delta
+		local elapsed = self.BannerElapsed
+		local landed = pop > 0 and math.min(1, elapsed / pop) or 1
+		local gone = elapsed <= pop + hold and 0 or (leave > 0 and math.min(1, (elapsed - pop - hold) / leave) or 1)
+		local u = 1 - landed
+		local scale = 1 + (rules:GetNumber("LEAGUE_DUEL_ROUND_BANNER_POP_SCALE") - 1) * u * u * u
+		local text = self.RoundBannerText.Entity.UITransformComponent
+		text.UIScale = Vector3(scale, scale, 1)
+		text.anchoredPosition = Vector2(0, rules:GetNumber("LEAGUE_DUEL_ROUND_BANNER_RISE_PIXELS") * gone * gone)
+		self.RoundBanner.CanvasGroupComponent.GroupAlpha = landed * (1 - gone)
+		if gone < 1 then return end
+		self.BannerPlaying = false
+		self.RoundBanner.Enable = false
+		text.UIScale = Vector3(1, 1, 1)
+		text.anchoredPosition = Vector2(0, 0)
+		session:FinishBanner()
+		if session.Phase == "PREPARED" then
+			self.Hand.Enable = true
+			_PlacementCombatPresenterLogic:RefreshStartButton()
+		end
+		log("[VRF] DE-LEAGUE-DUEL ROUND_BANNER_DONE placed=" .. tostring(session:PlacedCount()) .. "/" .. tostring(session.SlotCount))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ShowReveal(table cues)
-		-- Hidden tiers: the opponent's formation steps onto the board during the countdown.
+		-- Hidden tiers: the opponent's formation steps onto the board when the countdown starts -- the preview
+		-- loaded with the board, or (a board that opened without one) the spawns of the start reply.
 		local shown = 0
 		if _PlacementCombatPresenterLogic.Preparing then
+			shown = _PlacementCombatPresenterLogic:SetOpponentsHidden(false)
 			for _, cue in ipairs(cues) do
 				_PlacementCombatPresenterLogic:Spawn("default", cue)
 				shown += 1

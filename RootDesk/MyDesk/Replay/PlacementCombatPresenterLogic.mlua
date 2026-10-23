@@ -734,6 +734,22 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method integer SetOpponentsHidden(boolean hidden)
+		-- League duel hidden tiers (2026-10-23): the prepared opponent stands on the board out of sight -- actor,
+		-- HP label and bars -- until the countdown reveals it. Returns how many actors changed.
+		if not self.Preparing then return 0 end
+		local count = 0
+		for _, record in pairs(self.Units or {}) do
+			if record.team ~= "PARTY" and record.dead ~= true then
+				record.visualGone = hidden
+				self:Render(record)
+				count += 1
+			end
+		end
+		return count
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RegisterPreparedStartPort(string owner, table port)
 		-- port.owns() says whether the current preparation belongs to the port's owner; port.start(cellsJson, reopen)
 		-- sends it, and the owner calls reopen() when the start is rejected so the board becomes editable again.

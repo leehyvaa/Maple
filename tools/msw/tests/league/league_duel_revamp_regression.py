@@ -550,6 +550,50 @@ class LeagueDuelLiveGhostRosters(unittest.TestCase):
         self.lua.execute("failRead=false; fourth=_LeagueDuelBattleDomainLogic:ResolveLiveTeams(season,{2},'')")
         self.assertEqual((3, 1), (int(self.lua.eval('#reads')), int(self.lua.eval('fourth.live'))))
 
+    def test_hidden_board_previews_the_live_side_of_this_game_and_skips_a_failed_read(self):
+        # 2026-10-23: a hidden tier's board carries the opponent so it can step out on "3" without the reply.
+        self.reset()
+        self.h.load_class('LeagueApplicationLogic', {'BuildDuelBoard'})
+        self.lua.execute('''
+            _LeagueSeasonDomainLogic.IsDuelSeason=function() return true end
+            _LeagueScheduleDomainLogic={ResolveDuelPairs=function() return {opponentTeamIndex=2,playerTeamIndex=1,pairs={}} end}
+            _LeagueProjectionSupportLogic.BuildDuelSeriesView=function() return {gameIndex=2} end
+            _LeagueProjectionSupportLogic.BuildDuelPreparationReplay=function(_,cues,dungeonId)
+                return {preparation=true,leagueDuel=true,dungeonId=dungeonId,cues=cues} end
+            _LeagueDuelBattleDomainLogic.BackdropDungeonId=function() return 'DUN_X' end
+            _LeagueCatalogLogic.GetRuleInteger=(function(base) return function(self,key)
+                if key=='DUEL_COUNTDOWN_SECONDS' then return 3 end
+                if key=='BATTLE_MAX_TICKS' then return 1200 end
+                return base(self,key) end end)(_LeagueCatalogLogic.GetRuleInteger)
+            _CombatRuntimeCatalogLogic={GetInteger=function(_,key) return key=='STEP_MS' and 50 or 1000 end}
+            _ManualExplorationEncounterDomainLogic={BuildRivalCombatEncounter=function(_,members)
+                local monsters={} for i,m in ipairs(members) do monsters[i]={unitId='E'..i,characterId=m.characterId} end
+                return {monsters=monsters} end}
+            _HeadlessCombatLogic.SimRuleVersion='v'
+            _HeadlessCombatLogic.InitializeBattleState=function(_,party,encounter) return {units=encounter.monsters,cues={}} end
+            _HeadlessCombatLogic.EmitBattleSpawnCues=function(_,units,cues)
+                for _,u in ipairs(units) do table.insert(cues,{type='SPAWN',team='MONSTER',unitId=u.unitId,
+                    characterId=u.characterId,cell=u.placementCell}) end end
+            season={tierId='DIAMOND',phase='DUEL',currentRound=1,battleSize=5,revealOpponents=false,seasonSeed=7,
+                teams={{teamId='TEAM_PLAYER',isPlayer=true,members={}},team('U1')}}
+            season.teams[2].teamId='TEAM_02'
+            stored['snapshot:diamond:U1']=ghost('U1',400)
+            board=_LeagueApplicationLogic:BuildDuelBoard(season,'TOP',nil)
+        ''')
+        board = json.loads(self.lua.eval('_HttpService:JSONEncode(board)'))
+        self.assertFalse(board['revealed'])
+        self.assertEqual(2, board['gameIndex'])
+        cues = board['replay']['cues']
+        # Game 2 of the live defence: member 6 in, everyone one row down, mirrored onto the enemy half.
+        self.assertEqual(['ghost:U1:S%d' % i for i in (1, 2, 3, 4, 6)], [c['characterId'] for c in cues])
+        mirror = [int(self.lua.eval('_LeagueDuelBattleDomainLogic:MirrorCell(%d)' % c)) for c in (2, 10, 18, 26, 34)]
+        self.assertEqual(mirror, [c['cell'] for c in cues])
+        self.assertEqual(1, int(self.lua.eval('#reads')))
+        # The battle reads the same cached side; a failed read sends the board without a preview.
+        self.lua.execute("_DiamondLeagueRosterStorageLogic.LiveCache={}; failRead=true; "
+                         "failed=_LeagueApplicationLogic:BuildDuelBoard(season,'TOP',nil)")
+        self.assertTrue(self.lua.eval('failed ~= nil and failed.replay == nil and failed.battleSize == 5'))
+
     def test_maker_mode_reads_the_in_memory_registry_and_scouting_hides_stand_ins(self):
         self.reset()
         self.lua.execute('''

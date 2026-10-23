@@ -5,6 +5,7 @@
 //                 strip fits under the bottom grid row; MemberSelectionPanelPresenterLogic paints it as on that screen.
 //   DuelHeader    top line: match title and the placed count / hint.
 //   DuelCountdown big 3-2-1 number with a sub line (opponent reveal / waiting for the result).
+//   DuelRoundBanner "Round N!" before each game of a Diamond best of three.
 // Runtime: LeagueDuelBoardUILogic. Re-running re-copies the card and re-asserts the layout.
 const path = require("node:path");
 const { UIBuilder } = require("./lib/project_ui_builder.cjs");
@@ -109,10 +110,17 @@ label(`${F}/DuelCountdown/Number`, { pos: [0, 30], size: [360, 300], fs: 240, co
 label(`${F}/DuelCountdown/Sub`, { pos: [0, -170], size: [800, 60], fs: 32, color: "#FFFFFF", outline: 4 });
 ["Glow", "Number", "Sub"].forEach((name, index) => b.patch(`${F}/DuelCountdown/${name}`, { display_order: index }));
 
+// Round banner: "Round N!" lands big at the top middle of the board before each game of a best of three, then
+// flies up and fades (LeagueDuelBoardUILogic animates scale, position and alpha).
+const bannerEnable = b.find(`${F}/DuelRoundBanner`) ? b.find(`${F}/DuelRoundBanner`).jsonString.enable : false;
+b.empty(`${F}/DuelRoundBanner`, { anchor: "middle-center", pos: [0, 290], rect_size: [1000, 220], enable: bannerEnable });
+canvas(`${F}/DuelRoundBanner`, false);
+label(`${F}/DuelRoundBanner/Text`, { pos: [0, 0], size: [1000, 220], fs: 160, color: "#FFE080", outline: 9 });
+
 // The strip and the countdown draw above the board actors; the start/retreat buttons stay on top of the strip.
 const order = b.listEntities().filter(e => e.path.startsWith(`/ui/ExpeditionPresentationUI/${F}/`)
   && e.path.split("/").length === `/ui/ExpeditionPresentationUI/${F}`.split("/").length + 1).map(e => e.path.split("/").pop());
-const front = ["DuelHeader", "DuelHand", "DuelCountdown", "StartBattleButton", "TowerRetreatButton"];
+const front = ["DuelHeader", "DuelHand", "DuelCountdown", "DuelRoundBanner", "StartBattleButton", "TowerRetreatButton"];
 const rest = order.filter(name => !front.includes(name));
 rest.concat(front).forEach((name, index) => b.patch(`${F}/${name}`, { display_order: index }));
 
@@ -121,5 +129,6 @@ b.write(FILE, { bind: { mlua: path.join(root, "RootDesk/MyDesk/League/UI/LeagueD
     Hand: H, CardScroll: `${H}/Cards`, EmptyText: `${H}/Empty`, CountText: `${H}/CountChip/Text`, HintText: `${H}/Hint`,
     Header: `${F}/DuelHeader`, HeaderTitle: `${F}/DuelHeader/Title`,
     Countdown: `${F}/DuelCountdown`, CountdownNumber: `${F}/DuelCountdown/Number`, CountdownSub: `${F}/DuelCountdown/Sub`,
+    RoundBanner: `${F}/DuelRoundBanner`, RoundBannerText: `${F}/DuelRoundBanner/Text`,
     StartButton: `${F}/StartBattleButton`, RetreatButton: `${F}/TowerRetreatButton`,
   } } });

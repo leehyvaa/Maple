@@ -536,11 +536,7 @@ script LeagueApplicationLogic extends Logic
 		view.dispatchPresets = _LeagueProjectionSupportLogic:BuildDispatchPresetView(domains.squads:GetData())
 		view.recommendedPower = view.dungeonGrade ~= "" and _LeagueRivalRosterLogic:GradeAnchor(view.dungeonGrade) or 0
 		view.rewardTable = _LeagueProjectionSupportLogic:BuildRewardTableView()
-		-- Diamond pre-fills every game with the formation last used in that game (also the published defence).
-		local marker = data.diamondRoster
-		local saved = data.season ~= nil and data.season.tierId == "DIAMOND" and _LeagueRivalRosterLogic:HasDiamondMemberIds(marker)
-			and _MasterDataValueLogic:CopyValue(marker.formations) or nil
-		view.duelBattle = self:BuildDuelBoard(data.season, view.dungeonGrade, saved)
+		view.duelBattle = self:BuildEntryDuelBoard(data, view.dungeonGrade)
 		log("DE-LEAGUE ENTRY_OPTIONS candidates=" .. tostring(#candidates)
 			.. " rivals=" .. tostring(#view.rivalRosters) .. " presets=" .. tostring(view.dispatchPresets ~= nil)
 			.. " recommended=" .. tostring(view.recommendedPower)
@@ -550,9 +546,22 @@ script LeagueApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildEntryDuelBoard(table data, string dungeonGrade)
+		-- The board of the current game; Diamond pre-fills every game with the formation last used in that game
+		-- (also the published defence).
+		local marker = data.diamondRoster
+		local saved = data.season ~= nil and data.season.tierId == "DIAMOND" and _LeagueRivalRosterLogic:HasDiamondMemberIds(marker)
+			and _MasterDataValueLogic:CopyValue(marker.formations) or nil
+		return self:BuildDuelBoard(data.season, dungeonGrade, saved)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildDuelBoard(table season, string dungeonGrade, table savedFormations)
-		-- The placement board of the current duel game. A revealed tier shows the opponent's real formation for
-		-- this exact game (the same cells the battle will use); a hidden tier shows nothing until the start reply.
+		-- The placement board of the current duel game with the opponent's real formation for this exact game (the
+		-- same cells the battle will use). A revealed tier shows it at once; a hidden tier's client keeps it out of
+		-- sight until the countdown starts (2026-10-23), so the side steps out on "3" without waiting for the reply.
+		-- A referenced user team is read live as the battle reads it (cached per server); a failed read sends no
+		-- preview and the client reveals from the start reply instead.
 		if not _LeagueSeasonDomainLogic:IsDuelSeason(season) or season.phase ~= "DUEL" then return nil end
 		local round = _LeagueScheduleDomainLogic:ResolveDuelPairs(season, season.currentRound or 1)
 		if round == nil then return nil end
@@ -563,10 +572,14 @@ script LeagueApplicationLogic extends Logic
 			revealed = season.revealOpponents == true, dungeonId = dungeonId,
 			countdownSeconds = _LeagueCatalogLogic:GetRuleInteger("DUEL_COUNTDOWN_SECONDS"), timeLimitSeconds = math.floor(_LeagueCatalogLogic:GetRuleInteger("BATTLE_MAX_TICKS")
 				* _CombatRuntimeCatalogLogic:GetInteger("STEP_MS") / _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND")) }
-		if season.revealOpponents ~= true then return board end
-		local team = season.teams[round.opponentTeamIndex]
-		-- A referenced user team is read at the start; previewing its stand-in would show the wrong side.
-		if type(team) ~= "table" or team.snapshotId ~= nil then return board end
+		local resolved = _LeagueDuelBattleDomainLogic:ResolveLiveTeams(season, { round.opponentTeamIndex }, "")
+		if not resolved.ok then
+			log_warning("DE-LEAGUE DUEL_PREVIEW_READ_FAILED code=" .. tostring(resolved.detail))
+			return board
+		end
+		local team = _LeagueDuelBattleDomainLogic:GameTeam(resolved.teams[round.opponentTeamIndex], series.gameIndex,
+			season.battleSize)
+		if type(team) ~= "table" then return board end
 		local combatants = _LeagueDuelBattleDomainLogic:ExpandTeam(team, season.battleSize)
 		if combatants == nil then return board end
 		local cells = _LeagueDuelBattleDomainLogic:ResolveTeamCells(season, team, combatants, season.currentRound,
@@ -663,8 +676,8 @@ script LeagueApplicationLogic extends Logic
 		local opponent = _LeagueDuelBattleDomainLogic:GameTeam(resolved.teams[opponentIndex], gameIndex, season.battleSize)
 		local enemy = _LeagueDuelBattleDomainLogic:ExpandTeam(opponent, season.battleSize)
 		if enemy == nil then return self:Failure("LEAGUE_RIVAL_ROSTER_INVALID") end
-		local salt = season.revealOpponents == true and "" or clientActionId
-		local enemyCells = _LeagueDuelBattleDomainLogic:ResolveTeamCells(season, opponent, enemy, roundIndex, gameIndex, salt)
+		-- Every tier places the AI side by round and game only, so the board preview equals the battle.
+		local enemyCells = _LeagueDuelBattleDomainLogic:ResolveTeamCells(season, opponent, enemy, roundIndex, gameIndex, "")
 		local game = _LeagueDuelBattleDomainLogic:RunGame(party, cells, enemy, enemyCells,
 			_LeagueDuelBattleDomainLogic:GameSeed(season, roundIndex, round.playerTeamIndex, opponentIndex, gameIndex, clientActionId))
 		if not game.ok then return self:Failure(game.code) end
@@ -707,8 +720,13 @@ script LeagueApplicationLogic extends Logic
 				lastActionId = clientActionId, startedAtUtcMs = (type(season.series) == "table"
 					and season.series.roundIndex == roundIndex) and season.series.startedAtUtcMs or nowUtcMs }
 			domains.league:Store(working)
-			reply = { ok = true, code = "OK", seriesDone = false, replay = replay,
-				league = _LeagueProjectionSupportLogic:BuildLeagueView(working, nowUtcMs, self:ResolveProfile(domains)) }
+			local view = _LeagueProjectionSupportLogic:BuildLeagueView(working, nowUtcMs, self:ResolveProfile(domains))
+			-- The next game of the series is laid out on the same board (2026-10-23): its board and the version the
+			-- next start is planned against travel with this reply, so no entry read is needed in between.
+			local stored = domains.league:GetData()
+			view.entryVersion = stored ~= nil and stored.dataVersion or working.dataVersion
+			view.duelBattle = self:BuildEntryDuelBoard(working, view.dungeonGrade)
+			reply = { ok = true, code = "OK", seriesDone = false, replay = replay, league = view }
 		else
 			local settled = self:SettleDuelRound(domains, working, results, clientActionId)
 			if not settled.ok then return settled end

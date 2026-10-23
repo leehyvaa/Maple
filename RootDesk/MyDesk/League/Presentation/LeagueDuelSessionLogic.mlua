@@ -54,12 +54,23 @@ script LeagueDuelSessionLogic extends Logic
 
 	property boolean CountdownActive = false
 
+	-- Seconds the revealed opponent stands before a reply that missed the countdown plays.
+	property number RevealHoldLeft = 0
+
 	property boolean Waiting = false
 
 	-- Opponent spawn cues to show on the board during the countdown (hidden tiers), with their serial.
 	property table RevealCues = nil
 
 	property integer RevealSerial = 0
+
+	-- Hidden tiers: the board spawned the opponent's preview out of sight; it steps out when the countdown starts.
+	property boolean PreviewHidden = false
+
+	-- Best-of-three games open with a "Round N!" banner; placement waits until the board has played it.
+	property boolean BannerActive = false
+
+	property integer BannerSerial = 0
 
 	-- A board actor released while dragging: { slot, point }; the board checks it against the card strip.
 	property table PendingDrop = nil
@@ -200,27 +211,38 @@ script LeagueDuelSessionLogic extends Logic
 			return
 		end
 		self:SetPopup("", nil)
-		self.Phase = "STAGING"
-		self.Reply = nil
 		self.RegisterGame = self.Mode == "REGISTER" and 1 or 0
 		self.RegisterFormations = {}
+		self:StageBoard(self.Mode == "MATCH")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StageBoard(boolean withIntro)
+		-- Routes to the placement board of the current game, behind the versus intro or the cover already running.
+		local board = self.Entry ~= nil and self.Entry.duelBattle or nil
+		self.Phase = "STAGING"
+		self.Reply = nil
 		local preview = board ~= nil and board.replay or nil
-		if type(preview) ~= "table" or self.Mode == "REGISTER" then
-			-- Hidden tiers and the defence registration open an empty enemy half.
-			preview = { preparation = true, presentationKind = "RIVAL", leagueDuel = true, themeId = "", cues = {},
+		if type(preview) ~= "table" or type(preview.cues) ~= "table" or #preview.cues == 0 or self.Mode == "REGISTER" then
+			-- No preview (a failed live read) and the defence registration open an empty enemy half. No cues key:
+			-- JSONEncode refuses a nested empty table (LEA-3001), and every board reader takes cues as optional.
+			preview = { preparation = true, presentationKind = "RIVAL", leagueDuel = true, themeId = "",
 				dungeonId = board ~= nil and (board.dungeonId or "") or "" }
 		end
+		-- A hidden tier's preview is loaded with the board but stays out of sight until the countdown.
+		self.PreviewHidden = self.Mode == "MATCH" and board ~= nil and board.revealed ~= true and preview.cues ~= nil
 		local payloadJson = _HttpService:JSONEncode({ replay = preview })
 		local started = false
-		if self.Mode == "MATCH" then
+		if withIntro then
 			started = _BattleTransitionOverlayLogic:BeginVersusIntro("LEAGUE_DUEL", {
 				pending = function() return self.Phase == "STAGING" end,
 				aborted = function() self:OnIntroAborted() end
 			}, self:BuildVersus())
 		end
 		log("[VRF] DE-LEAGUE-DUEL BOARD_REQUESTED mode=" .. self.Mode .. " intro=" .. tostring(started)
-			.. " enemies=" .. tostring(#(preview.cues or {})))
-		-- With the intro running the route is queued behind it; otherwise the shared black cover takes it.
+			.. " game=" .. tostring(board ~= nil and board.gameIndex or 0) .. " enemies=" .. tostring(#(preview.cues or {}))
+			.. " hidden=" .. tostring(self.PreviewHidden))
+		-- With the intro running the route is queued behind it; otherwise the black cover takes it.
 		_UIScreenStateLogic:Navigate("START_LEAGUE_DUEL_REPLAY", payloadJson)
 	end
 
@@ -243,7 +265,16 @@ script LeagueDuelSessionLogic extends Logic
 		self.SlotCount = count
 		self.SlotMembers = {}
 		self.PendingDrop = nil
+		-- Every game of a best-of-three opens with its "Round N!" banner before the placement.
+		self.BannerActive = self.Mode == "MATCH" and (self.Entry ~= nil and self.Entry.roundsToWin or 1) > 1
+		if self.BannerActive then self.BannerSerial += 1 end
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishBanner()
+		-- The board played the round banner; the placement opens.
+		self.BannerActive = false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -355,7 +386,8 @@ script LeagueDuelSessionLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean CanStart()
 		-- The battle (or the next registration step) needs the whole side on the board.
-		return self.Phase == "PREPARED" and self.SlotCount > 0 and self:PlacedCount() == self.SlotCount
+		return self.Phase == "PREPARED" and not self.BannerActive and self.SlotCount > 0
+			and self:PlacedCount() == self.SlotCount
 	end
 
 	@ExecSpace("ClientOnly")
@@ -403,6 +435,8 @@ script LeagueDuelSessionLogic extends Logic
 		local seconds = self.Entry.duelBattle ~= nil and (self.Entry.duelBattle.countdownSeconds or 3) or 3
 		self.CountdownLeft = math.max(1, seconds)
 		self.CountdownActive = true
+		-- The hidden opponent loaded with the board steps out on "3".
+		if self.PreviewHidden then self.RevealSerial += 1 end
 		log("[VRF] DE-LEAGUE-DUEL START_REQUESTED members=" .. tostring(#formation.memberIds)
 			.. " cells=" .. _HttpService:JSONEncode(formation.cells) .. " countdown=" .. tostring(self.CountdownLeft))
 	end
@@ -437,7 +471,7 @@ script LeagueDuelSessionLogic extends Logic
 		local reopen = self.Reopen
 		self.Reopen = nil
 		if self.Phase == "START_REQUEST" or self.Phase == "REGISTER_REQUEST" then self.Phase = "PREPARED" end
-		self.CountdownActive, self.Waiting = false, false
+		self.CountdownActive, self.Waiting, self.RevealHoldLeft = false, false, 0
 		if reopen ~= nil and reopen.run ~= nil then reopen.run() end
 	end
 
@@ -502,9 +536,10 @@ script LeagueDuelSessionLogic extends Logic
 			return
 		end
 		self.Reply = { replay = result.replay, league = result.league, seriesDone = result.seriesDone == true, won = result.won == true }
-		-- Hidden tiers, and open tiers whose board had no preview (a real expedition opponent), show it now.
+		-- A board that opened without a preview (its live read failed) shows the opponent from the reply now.
 		local board = self.Entry ~= nil and self.Entry.duelBattle or nil
-		if board ~= nil and (board.revealed ~= true or type(board.replay) ~= "table") then
+		if board ~= nil and not self.PreviewHidden and (type(board.replay) ~= "table" or type(board.replay.cues) ~= "table"
+			or #board.replay.cues == 0) then
 			local cues = {}
 			for _, cue in ipairs(result.replay.cues or {}) do
 				if string.upper(cue.type or "") == "SPAWN" and cue.team ~= "PARTY" then table.insert(cues, cue) end
@@ -515,7 +550,15 @@ script LeagueDuelSessionLogic extends Logic
 		log("[VRF] DE-LEAGUE-DUEL START_OK seriesDone=" .. tostring(result.seriesDone == true) .. " winner=" .. tostring(result.replay.winner)
 			.. " cues=" .. tostring(#(result.replay.cues or {})) .. " reveal=" .. tostring(self.RevealCues ~= nil and #self.RevealCues or 0)
 			.. " countdownLeft=" .. tostring(self.CountdownLeft))
-		if not self.CountdownActive then self:PlayReply() end
+		if self.CountdownActive then return end
+		local hold = _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_DUEL_LATE_REVEAL_HOLD_SECONDS")
+		if self.RevealCues ~= nil and #self.RevealCues > 0 and hold > 0 then
+			-- The reply missed the countdown: the hidden opponent still steps out before the battle plays.
+			self.Waiting = true
+			self.RevealHoldLeft = hold
+			return
+		end
+		self:PlayReply()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -536,7 +579,7 @@ script LeagueDuelSessionLogic extends Logic
 		-- Plays the finished game on the prepared board.
 		if self.Phase ~= "START_REQUEST" or self.Reply == nil or self.Reply.replay == nil then return end
 		self.Phase = "BATTLE"
-		self.Waiting = false
+		self.Waiting, self.RevealHoldLeft = false, 0
 		_UIScreenStateLogic:Navigate("START_LEAGUE_DUEL_REPLAY", _HttpService:JSONEncode({ replay = self.Reply.replay }))
 		log("[VRF] DE-LEAGUE-DUEL REPLAY_START won=" .. tostring(self.Reply.won) .. " seriesDone=" .. tostring(self.Reply.seriesDone))
 	end
@@ -595,7 +638,7 @@ script LeagueDuelSessionLogic extends Logic
 	method void LeaveBoard(string reason)
 		-- Leaves the board for the home under the slow black cover; leaving the battle screen releases the board.
 		self.Phase = "LEAVING"
-		self.CountdownActive, self.Waiting = false, false
+		self.CountdownActive, self.Waiting, self.RevealHoldLeft = false, false, 0
 		local leave = function() self:ReturnHome("OPEN_PRODUCT_HOME") end
 		local out = _UIPresentationRuleCatalogLogic:GetNumber("DUNGEON_BATTLE_EXIT_COVER_SECONDS")
 		local reveal = _UIPresentationRuleCatalogLogic:GetNumber("DUNGEON_BATTLE_EXIT_REVEAL_SECONDS")
@@ -607,8 +650,9 @@ script LeagueDuelSessionLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBoardReleased(string reason)
 		-- Exit port: any route that tears the combat stage down also ends the duel board.
-		self.CountdownActive, self.Waiting = false, false
+		self.CountdownActive, self.Waiting, self.RevealHoldLeft = false, false, 0
 		self.SlotMembers, self.PendingDrop, self.RevealCues = nil, nil, nil
+		self.PreviewHidden, self.BannerActive = false, false
 		self.ReleaseSerial += 1
 		if self.Phase == "PREPARED" or self.Phase == "STAGING" then
 			self.Phase = ""
@@ -619,12 +663,14 @@ script LeagueDuelSessionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ReturnHome(string action)
-		-- Exit port, under the black cover: a decided series plays its settlement, otherwise the home opens with the
-		-- popup of the next game (Diamond best of three) or of the match after a defence registration.
+		-- Exit port, under the black cover: a decided series plays its settlement, an open one (Diamond best of three)
+		-- lays out its next game on the same board, and a defence registration reopens the popup on the home.
 		local reply = self.Reply
 		self.Reply = nil
 		self.Phase = ""
 		self.Reopen = nil
+		self.PreviewHidden, self.BannerActive = false, false
+		if reply ~= nil and reply.replay ~= nil and reply.seriesDone ~= true and self:ContinueSeries(reply.league) then return end
 		if reply ~= nil and reply.seriesDone == true and reply.league ~= nil then
 			if _LeagueSettlementFlowLogic:TryStartSettlementFlowWithReturn(reply.league, nil, "OPEN_PRODUCT_HOME") then
 				log("[VRF] DE-LEAGUE-DUEL SETTLEMENT_STARTED won=" .. tostring(reply.won))
@@ -638,8 +684,31 @@ script LeagueDuelSessionLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean ContinueSeries(table league)
+		-- The next game of an open series, routed onto a fresh board while the exit cover is still black. The reply
+		-- view carries that game's board and entry version; the entry-only parts (candidates, rosters, presets)
+		-- carry over from the board just played. False (the home and its popup instead) when no board came back.
+		if type(league) ~= "table" or type(league.duelBattle) ~= "table" or self.Entry == nil then return false end
+		for key, value in pairs(self.Entry) do
+			if league[key] == nil then league[key] = value end
+		end
+		self.Entry = league
+		self.Mode = "MATCH"
+		self:StageBoard(false)
+		log("[VRF] DE-LEAGUE-DUEL SERIES_NEXT game=" .. tostring(league.duelBattle.gameIndex)
+			.. " score=" .. tostring(league.series ~= nil and league.series.playerWins or 0) .. "-"
+			.. tostring(league.series ~= nil and league.series.opponentWins or 0))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Runs the start countdown; the battle begins when it reaches zero and the reply is in.
+		if self.RevealHoldLeft > 0 then
+			self.RevealHoldLeft = math.max(0, self.RevealHoldLeft - delta)
+			if self.RevealHoldLeft <= 0 then self:PlayReply() end
+			return
+		end
 		if not self.CountdownActive then return end
 		self.CountdownLeft = math.max(0, self.CountdownLeft - delta)
 		if self.CountdownLeft <= 0 then self:OnCountdownFinished() end
@@ -651,6 +720,7 @@ script LeagueDuelSessionLogic extends Logic
 		self:ClearTimeout()
 		self.Phase, self.PendingId, self.ReadId = "", "", ""
 		self.Reopen, self.Reply = nil, nil
-		self.CountdownActive = false
+		self.CountdownActive, self.RevealHoldLeft = false, 0
+		self.PreviewHidden, self.BannerActive = false, false
 	end
 end
