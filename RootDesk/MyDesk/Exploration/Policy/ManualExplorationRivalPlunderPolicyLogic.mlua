@@ -186,6 +186,11 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 			winnerSupplyGain = math.min(policy.winnerSupplyGain, winnerMaxSupply - winnerSupply)
 			loserSupplyLoss = math.min(policy.loserSupplyLoss, loserSupply)
 		end
+		-- Node loot runs (2026-10-23): no automatic plunder. A beaten expedition drops its cargo and supply on the
+		-- node when it falls, and others pick up what they want there; the fixed win/loss supply pair still applies.
+		-- Older runs keep their frozen plunder.
+		local nodeLootRun = run.nodeLootRuleVersion == 1 and run.carriedItemRuleVersion == "manual-carried-items-v1"
+		if nodeLootRun then supplyAmount = 0 end
 		local orderedIds = _ManualRewardSummaryDomainLogic:GetOrderedResourceIds()
 		local remaining = {}
 		local resources = _ManualRewardSummaryDomainLogic:CreateRecoveredResources()
@@ -196,7 +201,8 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 			remaining[resourceId] = quantity
 			totalItems += quantity
 		end
-		local itemUnits = math.floor(totalItems * policy.itemBp / policy.bpFull)
+		local itemBp = nodeLootRun and 0 or policy.itemBp
+		local itemUnits = math.floor(totalItems * itemBp / policy.bpFull)
 		for drawIndex = 1, itemUnits do
 			local weights = {}
 			for _, resourceId in ipairs(orderedIds) do table.insert(weights, remaining[resourceId]) end
@@ -229,7 +235,7 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 				remainingProgression[index] = row.quantity
 				progressionTotal += remainingProgression[index]
 			end
-			progressionItemUnits = math.floor(progressionTotal * policy.itemBp / policy.bpFull)
+			progressionItemUnits = math.floor(progressionTotal * itemBp / policy.bpFull)
 			local selected = {}
 			for drawIndex = 1, progressionItemUnits do
 				local pickedIndex = _DeterministicRandomLogic:WeightedIndexV1(math.floor(run.seed or 0),
@@ -248,7 +254,8 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 			table.sort(progressionItems, function(a, b) return tostring(a.itemKey or "") < tostring(b.itemKey or "") end)
 		end
 		-- The run-scoped treasure key transfers whole: it is a single session token, so there is nothing to split.
-		local treasureKey = _TreasureChestDomainLogic:HasKey(loser) and _TreasureChestDomainLogic:CanReceiveKey(winner)
+		local treasureKey = not nodeLootRun and _TreasureChestDomainLogic:HasKey(loser)
+			and _TreasureChestDomainLogic:CanReceiveKey(winner)
 		local plan = { schemaVersion = policy.schemaVersion,
 			algorithm = policy.algorithm, battleKey = battleKey,
 			winnerPartyId = winner.partyId, loserPartyId = loser.partyId,

@@ -590,13 +590,12 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			local exit = _ManualExplorationPartyDomainLogic:ApplyForcedRoutExit(run, party,
 				"FORCED_ROUT", built.policy.retainedRewardBp, "")
 			if not exit.ok then return { ok = false, code = exit.code or "FORCED_ROUT_EXIT_FAILED" } end
-			if plan.defeatKind ~= "RIVAL" then
-				-- Routed by monsters: all but the top-left kind stays on the defeat node (rival plunder is separate).
-				local dropped = _NodeLootDomainLogic:DropRoutedBag(run, party, plan.defeatNodeId or party.nodeId or "")
-				if not dropped.ok then return dropped end
-				local droppedWorn = _DungeonEquipmentDomainLogic:DropWorn(run, party, plan.defeatNodeId or party.nodeId or "")
-				if not droppedWorn.ok then return droppedWorn end
-			end
+			-- Node loot runs: a monster or rival rout leaves all but the top-left kind, worn pieces included, on the
+			-- defeat node (no item plunder since 2026-10-23); older runs drop nothing here.
+			local dropped = _NodeLootDomainLogic:DropRoutedBag(run, party, plan.defeatNodeId or party.nodeId or "")
+			if not dropped.ok then return dropped end
+			local droppedWorn = _DungeonEquipmentDomainLogic:DropWorn(run, party, plan.defeatNodeId or party.nodeId or "")
+			if not droppedWorn.ok then return droppedWorn end
 			if notice ~= nil then self:AppendRoutedRivalNotice(run, notice) end
 			if isPlayer then
 				run.stopReason = "SETTLEMENT"

@@ -41,6 +41,7 @@ class DungeonEquipmentRegression(unittest.TestCase):
                 local result={} for key,item in pairs(value) do result[key]=copy(item) end return result
             end
             bag=_ManualProgressionCargoSupportLogic; loot=_NodeLootDomainLogic; equip=_DungeonEquipmentDomainLogic
+            loot.SupplyKey='S:supply'  -- property default (the loader reads methods only)
             settle=_SettlementRewardSupportLogic
             bag.EmergencyBagLimit=10
             _AsyncSnapshotLogic={CopyValue=function(_,value)return copy(value)end}
@@ -284,6 +285,55 @@ class DungeonEquipmentRegression(unittest.TestCase):
             assert(inv.appliedOps['s4:inventory']==nil)
         ''')
 
+
+    def test_every_end_but_a_successful_exit_drops_everything_but_the_top_cell(self):
+        # 2026-10-23: rout, supply exhaustion, abandon and an eroded node all count as dying on the node.
+        cases = (("party.state='ROUTED'", True), ("party.state='FORCED_ROUTED'", True),
+                 ("party.state='DEFEATED'", True),
+                 ("party.state='FINISHED_ESCAPE';party.exitCause='ABANDON_RUN'", True),
+                 ("party.state='FINISHED_PORT'", False), ("party.state='FINISHED_CENTRAL_GATE'", False),
+                 ("party.state='ACTIVE'", False))
+        for change, dies in cases:
+            with self.subTest(change=change):
+                self.setUp()
+                self.lua.execute('''
+                    _ExplorationResourceDeltaDomainLogic={SetSupply=function(_,p,v) p.supply=v end}
+                    party.supply=25
+                    party.recoveredResources={low_ore=2,high_ore=1}
+                    party.cargoOrder={'R:high_ore','R:low_ore'}
+                    ally={partyId='R01',state='ACTIVE',nodeId='N1',supply=0,maxSupply=10,recoveredResources={}}
+                    manual.parties.R01=ally; manual.partyOrder={'P01','R01'}
+                ''' + change + '''
+                    local died=equip:DropDeadParties(manual)
+                    assert(died.ok, died.code)
+                    first=died.dropped
+                ''')
+                if dies:
+                    self.lua.execute('''
+                        assert(keys(party)=='R:high_ore', keys(party))
+                        assert(party.supply==0 and first>0)
+                        assert(party.memberEquipment.members.c1.WEAPON==nil and party.memberEquipment.members.c1.ARMOR==nil)
+                        -- The AI expedition on the node picked up at once (supply up to its gauge).
+                        assert(ally.supply==10 and ally.recoveredResources.low_ore==2)
+                        assert(manual.nodeLoot.N1.supply==15)
+                        local held={} for _,row in ipairs(bag:BuildOrderedBagRows(ally)) do held[row.bagKey]=true end
+                        assert(held['I:EQUIPMENT_ITEM:item-a'] and held['I:EQUIPMENT_ITEM:item-armor'])
+                        local again=equip:DropDeadParties(manual)
+                        assert(again.ok and again.dropped==0, 'rerun is a no-op')
+                    ''')
+                else:
+                    self.lua.execute('''
+                        assert(first==0 and manual.nodeLoot==nil and party.supply==25)
+                        assert(party.memberEquipment.members.c1.WEAPON.templateId=='SWORD_A')
+                    ''')
+
+    def test_legacy_runs_drop_nothing_at_the_end(self):
+        self.lua.execute('''
+            manual.nodeLootRuleVersion=nil
+            party.state='ROUTED'; party.supply=25
+            local died=equip:DropDeadParties(manual)
+            assert(died.ok and died.dropped==0 and manual.nodeLoot==nil and party.supply==25)
+        ''')
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

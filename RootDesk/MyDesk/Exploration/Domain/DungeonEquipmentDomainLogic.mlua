@@ -244,6 +244,51 @@ script DungeonEquipmentDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsDeathExit(table party)
+		-- Every end that is not a successful exit (2026-10-23): monster or rival rout, supply exhaustion, a boss
+		-- or collision defeat, an AI retreat and abandoning the run all count as falling on the current node.
+		if party == nil then return false end
+		local state = party.state or ""
+		return state == "ROUTED" or state == "FORCED_ROUTED" or state == "DEFEATED" or state == "RETIRED"
+			or state == "FORCED_RETIRED" or party.exitCause == "ABANDON_RUN"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DropDeadParties(table manual)
+		-- Step boundary pass before the bag cap: a fallen expedition leaves everything but its top-left cell and
+		-- the treasure key on its node, worn pieces and remaining supply included; AI expeditions already standing
+		-- there pick up at once. Re-running finds nothing left to drop, so retries and replays are no-ops.
+		if not _NodeLootDomainLogic:IsEnabled(manual) then return { ok = true, code = "OK", dropped = 0 } end
+		local total = 0
+		for _, partyId in ipairs(manual.partyOrder or {}) do
+			local party = manual.parties ~= nil and manual.parties[partyId] or nil
+			if self:IsDeathExit(party) then
+				local nodeId = party.nodeId or ""
+				local bag = _NodeLootDomainLogic:DropRoutedBag(manual, party, nodeId)
+				if not bag.ok then return bag end
+				local worn = self:DropWorn(manual, party, nodeId)
+				if not worn.ok then return worn end
+				local dropped = (bag.dropped or 0) + (bag.supplyDropped or 0) + (worn.dropped or 0)
+				if dropped > 0 then
+					total += dropped
+					log("[VRF] DE-LOOT DEATH_DROP party=" .. tostring(party.partyId) .. " node=" .. nodeId
+						.. " state=" .. tostring(party.state) .. " exit=" .. tostring(party.exitCause or "")
+						.. " kinds=" .. tostring(bag.dropped or 0) .. " pieces=" .. tostring(worn.dropped or 0))
+					for _, otherId in ipairs(manual.partyOrder or {}) do
+						local other = manual.parties[otherId]
+						if other ~= nil and other ~= party and other.nodeId == nodeId
+							and (otherId ~= manual.playerPartyId or manual.autoMode == true) then
+							local collected = _NodeLootDomainLogic:AutoCollect(manual, other)
+							if not collected.ok then return collected end
+						end
+					end
+				end
+			end
+		end
+		return { ok = true, code = "OK", dropped = total }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildSettlementReceipt(table party)
 		-- Frozen into the settlement cargo; the inventory grant reconciles worn pieces from this copy only.
 		if party == nil or type(party.memberEquipment) ~= "table" or party.memberEquipment.schemaVersion ~= 1 then return nil end

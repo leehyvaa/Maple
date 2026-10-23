@@ -152,5 +152,33 @@ class TacticalSupplyCostRegression(unittest.TestCase):
         ''')
 
 
+    def test_node_loot_runs_move_no_cargo_but_keep_the_fixed_supply_pair(self):
+        # 2026-10-23: a beaten expedition drops its cargo when it falls instead of being plundered.
+        self.h.load_class('ManualExplorationRivalPlunderPolicyLogic')
+        self.h.load_class('ManualExplorationActivityDomainLogic', {'ApplyRivalPlunderPlan'})
+        self.lua.execute('''
+            local ids={'low_mana_stone'}
+            _ManualRewardSummaryDomainLogic={GetOrderedResourceIds=function() return ids end,
+                CreateRecoveredResources=function() return {schemaVersion=2,low_mana_stone=0} end}
+            _DeterministicRandomLogic={WeightedIndexV1=function(_,_,_,w) for i,v in ipairs(w) do if v>0 then return i end end return 0 end}
+            _TreasureChestDomainLogic={HasKey=function() return true end,CanReceiveKey=function() return true end}
+            _ManualExplorationActivitySupportLogic={ValidateRivalPlunderTransfer=function() return {ok=true,orderedIds=ids} end}
+            _ManualProgressionCargoSupportLogic={AddRecoveredItem=function() return {ok=true} end,
+                BuildRecoveredItemKey=function(_,row) return row.itemKey end}
+            _ExplorationResourceDeltaDomainLogic={SetSupply=function(_,p,v) assert(v>=0) p.supply=v end}
+            local policy=_ManualExplorationRivalPlunderPolicyLogic
+            local run={seed=3,rivalPlunderPolicy=policy:CreateRivalPlunderPolicy(),nodeLootRuleVersion=1,
+                carriedItemRuleVersion='manual-carried-items-v1'}
+            local w={partyId='W',supply=40,maxSupply=150,recoveredResources={schemaVersion=2,low_mana_stone=0}}
+            local l={partyId='L',supply=90,recoveredResources={schemaVersion=2,low_mana_stone=2},
+                recoveredItems={schemaVersion=1,rows={{kind='MATERIAL',templateId='M1',itemKey='MATERIAL:M1',quantity=3}}}}
+            local plan=policy:BuildRivalPlunderPlan(run,w,l,'k1').plan
+            assert(plan.itemUnits==0 and plan.supplyAmount==0 and plan.treasureKey==false, 'no item, supply or key plunder')
+            assert((plan.progressionItemUnits or 0)==0 and plan.progressionItems==nil)
+            assert(_ManualExplorationActivityDomainLogic:ApplyRivalPlunderPlan(run,w,l,plan).ok)
+            assert(w.supply==90 and l.supply==70, 'the fixed win/loss pair still applies')
+            assert(w.recoveredResources.low_mana_stone==0 and l.recoveredResources.low_mana_stone==2)
+        ''')
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

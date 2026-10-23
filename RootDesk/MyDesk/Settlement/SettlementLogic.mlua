@@ -181,12 +181,14 @@ script SettlementLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean UsesTopSlotFailureCargo(table run, table manual, table party)
 		-- Failed exits of runs frozen with the top-slot rule; abandon and invasion loss already keep nothing.
-		if party == nil or manual == nil or party.invasionCargoLost == true or party.exitCause == "ABANDON_RUN" then return false end
+		-- Node loot runs (2026-10-23) keep the top-left cell on every end but a successful exit, abandon included.
+		if party == nil or manual == nil or party.invasionCargoLost == true then return false end
+		if party.exitCause == "ABANDON_RUN" and not _NodeLootDomainLogic:IsEnabled(manual) then return false end
 		local policy = manual.combatDefeatPolicy
 		if type(policy) ~= "table" or policy.failureCargoMode ~= "TOP_SLOT" or not self:IsCarriedItemRun(run) then return false end
 		local state = party.state or ""
 		return state == "FORCED_ROUTED" or state == "ROUTED" or state == "RETIRED"
-			or state == "FORCED_RETIRED" or state == "DEFEATED"
+			or state == "FORCED_RETIRED" or state == "DEFEATED" or party.exitCause == "ABANDON_RUN"
 	end
 
 	@ExecSpace("ServerOnly")

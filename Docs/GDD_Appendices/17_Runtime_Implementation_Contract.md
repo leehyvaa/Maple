@@ -86,7 +86,7 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - 수동·자동 탐험은 같은 `DimensionalInvasionDomainLogic`을 사용한다. 침략 시작·침식 확산·전용 몬스터 드롭·실패 손실은 서버가 결정한다.
 - `PrepareActionGauge`와 시뮬레이션 큐는 `HasPendingPlayerBattle`로 차원 침략자 보스 전투를 확인한다. 수동 전투가 열리면 대기 중 이동을 실행하거나 틱을 더 소비하지 않고 `REPLAY`에서 정지한다.
 - 침식된 노드는 조회 결과가 `MONSTER`이며 고정 그래프 원본을 바꾸지 않는다. 진행 중 채집·휴식은 중단하지만 이미 시작한 전투는 보존한다. 보스가 사망해도 침식 상태와 확산은 유지한다.
-- 침식된 현재 노드에서는 비상 탈출·탈출 포트·중앙 게이트를 사용할 수 없다. 해당 지점의 탐험 실패로 `invasionCargoLost`가 설정되면 이번 Run 전리품을 모두 잃는다.
+- 침식된 현재 노드에서는 비상 탈출·탈출 포트·중앙 게이트를 사용할 수 없다. 해당 지점의 탐험 실패로 `invasionCargoLost`가 설정되면 이번 Run 전리품을 모두 잃는다. 2026-10-22 이후 시작한 탐험(`nodeLootRuleVersion=1`)은 `ApplyFailureLoss`가 표식을 남기지 않아 일반 실패와 같다. 정상 탈출이 아닌 종료는 `DungeonEquipmentDomainLogic.DropDeadParties`가 명령·STEP 경계마다 첫 칸을 뺀 가방·보급품·착용 장비를 그 노드에 떨어뜨린다(2026-10-23).
 - Client는 `invasionActive`·`invasionStartTick`·`erosionRevision`·`erodedNodes`와 공개 `dimensionalInvader`를 받아 지도와 1회 시작 팝업을 표시한다. Client의 표시 상태가 보상·침식 판정을 변경하지 않는다.
 
 ## 5. 자동 탐험

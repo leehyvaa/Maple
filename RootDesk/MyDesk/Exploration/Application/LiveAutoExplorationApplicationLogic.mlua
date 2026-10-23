@@ -175,7 +175,9 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			local carried = _ManualProgressionCargoSupportLogic:MaterializeAutomaticRewards(run, run.parties[run.playerPartyId])
 			if not carried.ok then return carried end
 		end
-		-- Same step boundary cap as a manual command (node loot runs only).
+		-- Same step boundary death drop and cap as a manual command (node loot runs only).
+		local died = _DungeonEquipmentDomainLogic:DropDeadParties(run)
+		if not died.ok then return died end
 		local capped = _NodeLootDomainLogic:EnforceAllBags(run)
 		if not capped.ok then return capped end
 		session.steps += 1

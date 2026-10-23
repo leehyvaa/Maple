@@ -75,8 +75,11 @@ script ManualExplorationInventoryPresentationLogic extends Logic
 				itemIconRuid = _GrowthItemCatalogLogic:ItemIconRuid(catalog, row.templateId or "")
 				itemLabel = _GrowthItemCatalogLogic:ItemName(catalog, row.templateId or "")
 			end
+		elseif row.kind == "SUPPLY" then
+			-- Supply dropped by a fallen expedition (node loot window only; it never takes a bag cell).
+			itemIconRuid = _PresentationAssetCatalogLogic:GetRuid("UI.REWARD_ITEM.SUPPLY") or ""
 		end
-		if presentation == nil and row.kind ~= "EQUIPMENT" and row.kind ~= "SKILL_STONE"
+		if presentation == nil and row.kind ~= "EQUIPMENT" and row.kind ~= "SKILL_STONE" and row.kind ~= "SUPPLY"
 			and row.kind ~= "GATHERING_MATERIAL" and row.kind ~= "MATERIAL" and row.kind ~= "CONSUMABLE" then
 			entity.Enable = false
 			return

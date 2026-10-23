@@ -330,7 +330,7 @@ GeneralMail의 v1 우편 행에는 유료 전체 우편을 새로 수령할 때�
 - Client에는 미발견 노드, seed, 다른 사용자 식별자를 제거한 view만 보낸다.
 - 차원 침략은 Run의 `environment`에 `invasionActive`, `invasionStartTick`, `invasionStartNodeId`, `invasionNextSpreadTick`, `erosionRevision`, `erodedNodes`를 저장한다. `erodedNodes[nodeId]`는 최초 침식 틱이며 0도 유효한 침식이다. 선택 필드 `invasionNextSpreadTick`이 없는 구형 Run은 현재 틱+40만 보충하며 기존 침식·보상·영수증을 보존한다. 키·스키마 버전·ID를 변경하지 않고 기존 TEXT_KEYS 및 packed 코덱을 사용한다. 원본 `frozenNodeLayout`은 유지하며 조회 시 침식된 노드는 `MONSTER`, 침략 중 미침식 일반 보스 노드는 `BOSS_GATE`로 투영한다.
 - 보스 상태의 저장 키 `dimensionalBoss`와 전투 역할 `DIMENSIONAL_BOSS`는 호환을 위해 유지한다. Client projection에는 보스의 공개 상태를 `dimensionalInvader`로 전달한다. 과거 `collapseActive`·`suddenCollapseTriggered`는 침략 활성 상태로 이관하고 제거하며, 폐쇄 제한시간 `collapseTick`은 별도로 유지한다.
-- 침식 지점에서 실패한 party에는 `invasionCargoLost=true`, `retainedRewardBp=0`을 기록한다. `SettlementLogic.BuildRewardCargo`가 이번 Run에서 회수한 지갑 재화·장비·아이템 전체에 유지율 0을 적용하며, 탐험 전에 창고에 있던 재산은 차감하지 않는다.
+- 침식 지점에서 실패한 party에는 `invasionCargoLost=true`, `retainedRewardBp=0`을 기록한다. `SettlementLogic.BuildRewardCargo`가 이번 Run에서 회수한 지갑 재화·장비·아이템 전체에 유지율 0을 적용하며, 탐험 전에 창고에 있던 재산은 차감하지 않는다. 2026-10-22 이후 시작한 탐험(`nodeLootRuleVersion=1`)은 이 표식을 기록하지 않고 침식되지 않은 노드의 실패와 같이 정산한다(2026-10-23).
 
 Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션에서 `Resources.nextExplorationInvasion=false`와 해당 탐험의 `environment.testForceInvasion=true`로 옮긴다. 첫 진행 틱에 침략을 발동하며, 출발 실패·중복 재전송은 예약을 새로 소비하지 않는다. 자동 탐험도 고정 snapshot에 같은 환경 필드를 보관한다. 게시 환경은 예약·소비 경로를 차단한다.
 

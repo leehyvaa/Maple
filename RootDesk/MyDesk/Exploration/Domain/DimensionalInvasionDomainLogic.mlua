@@ -200,7 +200,9 @@ script DimensionalInvasionDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ApplyFailureLoss(table run, table party)
 		-- Marks terminal failure at an eroded location so every settlement reward uses zero retention.
+		-- Node loot runs (2026-10-23) settle an eroded failure like any other: the fall drops the cargo on the node.
 		if party == nil or party.state == "ACTIVE" then return end
+		if run ~= nil and run.nodeLootRuleVersion == 1 and run.carriedItemRuleVersion == "manual-carried-items-v1" then return end
 		local state = party.state or ""
 		local failure = state == "ROUTED" or state == "FORCED_ROUTED" or state == "RETIRED"
 			or state == "FORCED_RETIRED" or state == "DEFEATED" or party.exitCause == "ABANDON_RUN"

@@ -406,7 +406,9 @@ script PlayerRunStateSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void SupportFinalizeManualCommandSettlement(table data, table applied, integer bpFull)
 		-- Every gain of this command has landed: kinds past the bag size fall onto each party's node before
-		-- a settlement could read the bag (node loot runs only).
+		-- a settlement could read the bag (node loot runs only). A fallen expedition first drops on its node.
+		local died = _DungeonEquipmentDomainLogic:DropDeadParties(data.run.manual)
+		if not died.ok then log_error("DE-LOOT DEATH_DROP_FAILED code=" .. tostring(died.code)) end
 		local capped = _NodeLootDomainLogic:EnforceAllBags(data.run.manual)
 		if not capped.ok then log_error("DE-LOOT BAG_CAP_FAILED code=" .. tostring(capped.code)) end
 		if applied.stopReason ~= "SETTLEMENT" then
@@ -442,6 +444,8 @@ script PlayerRunStateSupportLogic extends Logic
 	method table SupportBuildManualCommandResult(table data, table runStateHandle, table applied, table replay, string command, string clientActionId)
 		-- Every manual response (command, replay ACK, terminal recovery) leaves bags within their size.
 		if data.run.manual ~= nil then
+			local died = _DungeonEquipmentDomainLogic:DropDeadParties(data.run.manual)
+			if not died.ok then log_error("DE-LOOT DEATH_DROP_FAILED code=" .. tostring(died.code)) end
 			local capped = _NodeLootDomainLogic:EnforceAllBags(data.run.manual)
 			if not capped.ok then log_error("DE-LOOT BAG_CAP_FAILED code=" .. tostring(capped.code)) end
 		end

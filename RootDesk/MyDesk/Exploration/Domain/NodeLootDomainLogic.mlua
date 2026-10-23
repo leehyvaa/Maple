@@ -40,19 +40,57 @@ script NodeLootDomainLogic extends Logic
 		return store
 	end
 
+	-- Node row key of dropped supply (2026-10-23); bag keys are R:/I: prefixed, so it never collides.
+	property string SupplyKey = "S:supply"
+
+	@ExecSpace("ServerOnly")
+	method table DropSupply(table manual, table party, string nodeId)
+		-- A fallen expedition's remaining supply lies on its node for anyone to take.
+		local amount = math.max(0, math.floor(party.supply or 0))
+		if amount < 1 then return { ok = true, code = "OK", dropped = 0 } end
+		local store = self:GetStore(manual, nodeId, true)
+		if store == nil then return { ok = false, code = "LOOT_NODE_INVALID" } end
+		store.supply = math.floor(store.supply or 0) + amount
+		_ExplorationResourceDeltaDomainLogic:SetSupply(party, 0)
+		log("[VRF] DE-LOOT DROP_SUPPLY party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId)
+			.. " amount=" .. tostring(amount))
+		return { ok = true, code = "OK", dropped = amount }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer TakeSupply(table store, table party)
+		-- Moves node supply into the party gauge up to its maximum; the rest stays on the node.
+		local available = math.max(0, math.floor(store.supply or 0))
+		if available < 1 then return 0 end
+		local current = math.max(0, math.floor(party.supply or 0))
+		local room = math.max(0, math.floor(party.maxSupply or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE")) - current)
+		local taken = math.min(available, room)
+		if taken < 1 then return 0 end
+		store.supply = available - taken
+		_ExplorationResourceDeltaDomainLogic:SetSupply(party, current + taken)
+		return taken
+	end
+
 	@ExecSpace("ServerOnly")
 	method table StoreRows(table manual, string nodeId)
 		-- Ordered loot rows on one node (empty when nothing lies there).
 		local store = self:GetStore(manual, nodeId, false)
 		if store == nil then return {} end
-		return _ManualProgressionCargoSupportLogic:BuildOrderedBagRows(store)
+		local rows = _ManualProgressionCargoSupportLogic:BuildOrderedBagRows(store)
+		local supply = math.max(0, math.floor(store.supply or 0))
+		if supply > 0 then
+			-- Dropped supply shows as one cell on the node; taking it refills the gauge, never a bag cell.
+			table.insert(rows, { bagKey = self.SupplyKey, resourceId = "supply", kind = "SUPPLY", quantity = supply })
+		end
+		return rows
 	end
 
 	@ExecSpace("ServerOnly")
 	method void PruneStore(table manual, string nodeId)
 		-- An emptied node drops its entry so the map stops showing its pouch.
 		local store = self:GetStore(manual, nodeId, false)
-		if store ~= nil and #_ManualProgressionCargoSupportLogic:BuildOrderedBagRows(store) == 0 then
+		if store ~= nil and #_ManualProgressionCargoSupportLogic:BuildOrderedBagRows(store) == 0
+			and math.floor(store.supply or 0) <= 0 then
 			manual.nodeLoot[nodeId] = nil
 		end
 	end
@@ -182,7 +220,11 @@ script NodeLootDomainLogic extends Logic
 			local takenHome = index == 1 and row.runScoped ~= true
 			if not takenHome and row.resourceId ~= "treasure_key" then table.insert(rows, row) end
 		end
-		return self:DropRows(manual, party, nodeId, rows, "ROUTED")
+		local supply = self:DropSupply(manual, party, nodeId)
+		if not supply.ok then return supply end
+		local dropped = self:DropRows(manual, party, nodeId, rows, "ROUTED")
+		dropped.supplyDropped = supply.dropped
+		return dropped
 	end
 
 	@ExecSpace("ServerOnly")
@@ -207,6 +249,15 @@ script NodeLootDomainLogic extends Logic
 		end
 		if request.nodeId ~= party.nodeId then return { ok = false, code = "LOOT_NOT_HERE" } end
 		local store = self:GetStore(manual, request.nodeId, false)
+		if request.sourceKey == self.SupplyKey then
+			if store == nil or math.floor(store.supply or 0) < 1 then return { ok = false, code = "LOOT_ITEM_STALE" } end
+			local taken = self:TakeSupply(store, party)
+			if taken < 1 then return { ok = false, code = "SUPPLY_FULL" } end
+			self:PruneStore(manual, request.nodeId)
+			log("[VRF] DE-LOOT TAKE_SUPPLY node=" .. request.nodeId .. " amount=" .. tostring(taken)
+				.. " turn=" .. tostring(manual.turn or 0))
+			return { ok = true, code = "OK", stopReason = manual.stopReason or "USER_CHOICE" }
+		end
 		local source = nil
 		for _, row in ipairs(store ~= nil and _ManualProgressionCargoSupportLogic:BuildOrderedBagRows(store) or {}) do
 			if row.bagKey == request.sourceKey then source = row end
@@ -318,6 +369,8 @@ script NodeLootDomainLogic extends Logic
 			if not moved.ok then return moved end
 			taken += 1
 		end
+		-- Supply never needs a cell: the gauge takes what fits.
+		if self:TakeSupply(store, party) > 0 then taken += 1 end
 		self:PruneStore(manual, nodeId)
 		if taken > 0 or #putDown > 0 then
 			log("[VRF] DE-LOOT AUTO_COLLECT party=" .. tostring(party.partyId) .. " node=" .. nodeId

@@ -36,10 +36,12 @@ class NodeLootRegression(unittest.TestCase):
                 local result={} for key,item in pairs(value) do result[key]=copy(item) end return result
             end
             bag=_ManualProgressionCargoSupportLogic; loot=_NodeLootDomainLogic
+            loot.SupplyKey='S:supply'  -- property default (the loader reads methods only)
             bag.EmergencyBagLimit=10
             _AsyncSnapshotLogic={CopyValue=function(_,value)return copy(value)end}
             _ExplorationRuleCatalogLogic={GetInteger=function(_,id)
                 assert(id=='MANUAL_BAG_SLOT_LIMIT', id) return 4 end}
+            _ExplorationResourceDeltaDomainLogic={SetSupply=function(_,p,v) assert(v>=0) p.supply=v end}
             grades={['EQ_RARE']='RARE',['EQ_COMMON']='COMMON'}
             _GrowthItemCatalogLogic={ResolveItemGrade=function(_,id)return grades[id] or 'COMMON' end,
                 GradeOrder=function(_,grade)return grade=='RARE' and 3 or 1 end}
@@ -223,6 +225,70 @@ class NodeLootRegression(unittest.TestCase):
             assert(manual.nodeLoot.N2.recoveredResources.low_ore==7 and (rival.recoveredResources.low_ore or 0)==0)
         ''')
 
+
+    def test_dropped_supply_is_one_node_cell_that_fills_the_gauge_not_the_bag(self):
+        self.lua.execute('''
+            rival.supply=30
+            player.supply=90; player.maxSupply=100
+            local dropped=loot:DropRoutedBag(manual,rival,'N1')
+            assert(dropped.ok and dropped.supplyDropped==30 and rival.supply==0)
+            local rows=loot:StoreRows(manual,'N1')
+            local last=rows[#rows]
+            assert(last.bagKey==loot.SupplyKey and last.kind=='SUPPLY' and last.quantity==30)
+            local cells=#bag:BuildOrderedBagRows(player)
+            request={nodeId='N1',sourceKey=loot.SupplyKey}
+            assert(loot:ApplyLootCommand(manual,'LOOT_TAKE','x').ok)
+            assert(player.supply==100 and manual.nodeLoot.N1.supply==20, 'takes only what fits')
+            assert(#bag:BuildOrderedBagRows(player)==cells, 'no bag cell used')
+            assert(loot:ApplyLootCommand(manual,'LOOT_TAKE','x').code=='SUPPLY_FULL')
+            -- With every kind taken the store stays while supply still lies there.
+            for _,row in ipairs(bag:BuildOrderedBagRows(manual.nodeLoot.N1)) do
+                assert(loot:MoveRow(manual.nodeLoot.N1,rival,row).ok)
+            end
+            loot:PruneStore(manual,'N1')
+            assert(manual.nodeLoot.N1~=nil and #loot:StoreRows(manual,'N1')==1)
+            player.supply=0
+            assert(loot:ApplyLootCommand(manual,'LOOT_TAKE','x').ok)
+            assert(player.supply==20 and manual.nodeLoot.N1==nil)
+            assert(loot:ApplyLootCommand(manual,'LOOT_TAKE','x').code=='LOOT_ITEM_STALE')
+        ''')
+
+    def test_ai_pickup_also_takes_supply_up_to_its_gauge(self):
+        self.lua.execute('''
+            local store=loot:GetStore(manual,'N2',true)
+            store.supply=50
+            rival.supply=10; rival.maxSupply=40
+            assert(loot:AutoCollect(manual,rival).ok)
+            assert(rival.supply==40 and manual.nodeLoot.N2.supply==20)
+        ''')
+
+    def test_failed_ends_keep_the_top_cell_and_erosion_no_longer_wipes_the_bag(self):
+        # 2026-10-23: abandon keeps the top-left cell too, and an eroded node settles like any other node.
+        self.load('RootDesk/MyDesk/Settlement/SettlementLogic.mlua', '_SettlementLogic',
+            {'UsesTopSlotFailureCargo', 'IsCarriedItemRun'})
+        self.load('RootDesk/MyDesk/Exploration/Domain/DimensionalInvasionDomainLogic.mlua',
+            '_DimensionalInvasionDomainLogic', {'ApplyFailureLoss', 'IsEroded'})
+        self.lua.execute('''
+            local settle=_SettlementLogic; local invasion=_DimensionalInvasionDomainLogic
+            manual.combatDefeatPolicy={failureCargoMode='TOP_SLOT'}
+            manual.environment={erodedNodes={N1=true}}
+            local run={manual=manual}
+            player.state='FINISHED_ESCAPE'; player.exitCause='ABANDON_RUN'; player.retainedRewardBp=0
+            invasion:ApplyFailureLoss(manual,player)
+            assert(player.invasionCargoLost==nil, 'erosion keeps no special loss')
+            assert(settle:UsesTopSlotFailureCargo(run,manual,player), 'abandon keeps the top-left cell')
+            player.state='ROUTED'; player.exitCause=nil
+            assert(settle:UsesTopSlotFailureCargo(run,manual,player))
+            player.state='FINISHED_PORT'
+            assert(not settle:UsesTopSlotFailureCargo(run,manual,player))
+            -- Older runs keep the erosion wipe and the empty-handed abandon.
+            manual.nodeLootRuleVersion=nil
+            player.state='FINISHED_ESCAPE'; player.exitCause='ABANDON_RUN'
+            assert(not settle:UsesTopSlotFailureCargo(run,manual,player))
+            invasion:ApplyFailureLoss(manual,player)
+            assert(player.invasionCargoLost==true and player.retainedRewardBp==0)
+            assert(not settle:UsesTopSlotFailureCargo(run,manual,player))
+        ''')
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

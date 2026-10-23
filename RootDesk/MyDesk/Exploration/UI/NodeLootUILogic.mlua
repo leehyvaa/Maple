@@ -3,7 +3,8 @@ script NodeLootUILogic extends Logic
 	-- Node loot window (2026-10-22). The map's pouch mark opens the items lying on that node in a grid over the
 	-- right side of the map. Cells are clones of the bag's ItemTemplate, so they render like bag cells. A cell
 	-- dragged onto the bag, or the take button, sends LOOT_TAKE; with a full bag the drag must land on a bag cell,
-	-- which the server puts down on the node in exchange. The window only shows what the server projected.
+	-- which the server puts down on the node in exchange. Dropped supply is one cell too (2026-10-23), but taking
+	-- it refills the gauge without a bag cell. The window only shows what the server projected.
 	property table Contexts = nil
 	property table Sessions = nil
 	property integer PageSize = 12
@@ -166,6 +167,7 @@ script NodeLootUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string RowName(table row)
 		-- Same names as the bag detail: resource labels, growth catalog names, else the carried display name.
+		if row.kind == "SUPPLY" then return _PresentationCopyCatalogLogic:Text("ui.manual.journal.supply") end
 		if row.resourceId ~= nil then
 			local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(row.resourceId)
 			if presentation ~= nil then return presentation.label end
@@ -251,6 +253,22 @@ script NodeLootUILogic extends Logic
 		local c = self.Contexts[sessionKey]
 		local session = self.Sessions[sessionKey]
 		local manual = c.GetManual()
+		local source = nil
+		for _, row in ipairs(self:GetRows(c, session.nodeId)) do
+			if row.bagKey == sourceKey then source = row end
+		end
+		if source ~= nil and source.kind == "SUPPLY" then
+			-- Supply fills the gauge instead of a bag cell; a full gauge leaves it on the node.
+			local party = c.GetPlayerParty()
+			if party ~= nil and (party.supply or 0) >= (party.maxSupply or 0) and (party.maxSupply or 0) > 0 then
+				c.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.loot.supply_full")
+				log("[VRF] DE-LOOT TAKE_BLOCKED reason=SUPPLY_FULL key=" .. sourceKey)
+				return
+			end
+			c.SendCommand("LOOT_TAKE", _HttpService:JSONEncode({ nodeId = session.nodeId, sourceKey = sourceKey, targetKey = "" }))
+			log("[VRF] DE-LOOT TAKE_REQUEST node=" .. session.nodeId .. " key=" .. sourceKey .. " target=")
+			return
+		end
 		local limit = manual ~= nil and (manual.bagSlotLimit or 0) or 0
 		-- The treasure key cell is never an exchange target (the server answers BAG_FULL), like no target at all.
 		local noExchange = targetKey == ""
