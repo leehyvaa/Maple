@@ -91,7 +91,7 @@ script LeagueDuelSessionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean IsDuelSeason(table league)
-		-- Duel seasons answer the home league button with the entry popup instead of the lineup screen.
+		-- Every season since the 2026-10-23 revamp is a duel season; only a pre-revamp entry still finishing is not.
 		return league ~= nil and league.format == "DUEL_V1"
 	end
 
@@ -139,6 +139,15 @@ script LeagueDuelSessionLogic extends Logic
 			if not _LeagueSettlementFlowLogic:TryStartSettlementFlowWithReturn(league, nil, "OPEN_PRODUCT_HOME") then
 				_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Text("ui.league.duel.settlement_pending"), {}, "WARNING", "league-duel", 3)
 			end
+			return
+		end
+		if not self:IsDuelSeason(league) then
+			-- Only a pre-revamp dungeon entry still finishing (an auto job saved before the update) keeps the old
+			-- format; its settlement migrates the season. Nothing can be played until then.
+			self.Phase = ""
+			self:SetPopup("", nil)
+			_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Text("ui.league.038"), {}, "WARNING", "league-duel", 3)
+			log("[VRF] DE-LEAGUE-DUEL LEGACY_ENTRY_OPEN pendingMatch=" .. tostring(league.pendingMatchOpen == true))
 			return
 		end
 		self.Entry = league

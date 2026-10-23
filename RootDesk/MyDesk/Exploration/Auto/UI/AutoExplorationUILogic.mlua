@@ -425,7 +425,6 @@ script AutoExplorationUILogic extends Logic
 		self._T.autoResilience=self._T.autoResilience or {}
 		local owner={operation=operation,requestId=requestId,visit=self._T.autoVisit or 0,
 			squadId=self.SelectedSquadId,dungeonId=self.SelectedDungeonId,jobId=jobId or "",ticket=self.LoadingTicket,elapsed=0}
-		if operation=="CancelLeagueEntry" then owner.entryId=self._T.leagueEntryActionId end
 		local readOwner=self._T.autoReadRecoveryOwner
 		self._T.autoReadRecoveryOwner=nil
 		if operation=="GetAuto" and readOwner~=nil then
@@ -494,11 +493,7 @@ script AutoExplorationUILogic extends Logic
 		if self._T.autoRecovery==owner then self._T.autoRecovery=nil end
 		if (self._T.autoRequests or {})[owner.operation]==owner then self._T.autoRequests[owner.operation]=nil end
 		self.StartRequestInFlight,self.AutoAckInFlight,self.SettlementHandoffInFlight=false,false,false
-		if owner.confirmed and owner.operation=="CancelLeagueEntry" then
-			if self._T.leagueEntryActionId==owner.entryId then self._T.leagueEntryActionId="" end
-			self._T.leagueCancel=nil
-			if current then self.ScreenRoot.Enable=false;_UIScreenStateLogic:Navigate("OPEN_LEAGUE_ENTRY","") end
-		elseif owner.confirmed and (owner.operation=="AcknowledgeAuto" or owner.operation=="CancelAuto") and current then
+		if owner.confirmed and (owner.operation=="AcknowledgeAuto" or owner.operation=="CancelAuto") and current then
 			self.ScreenRoot.Enable=false
 			_UIScreenStateLogic:Navigate(self.ReturnHomeAfterAutoAck and "OPEN_PRODUCT_HOME" or "OPEN_DUNGEON_EXPEDITION","")
 		end
@@ -563,9 +558,7 @@ script AutoExplorationUILogic extends Logic
 		-- Opens ordinary auto-exploration state, including an in-progress timer or settlement report.
 		self:ResetSession()
 		self._T.autoHandoff = nil
-		self._T.leagueEntryActionId = ""
 		self._T.tacticalGearIds = ""
-		self._T.leagueCancel = nil
 		if payloadJson ~= nil and payloadJson ~= "" then
 			local selection = _HttpService:JSONDecode(payloadJson)
 			self.SelectedDungeonId = selection.dungeonId or self.SelectedDungeonId
@@ -574,7 +567,6 @@ script AutoExplorationUILogic extends Logic
 			self.SelectedSquadId = selection.squadId or self.SelectedSquadId
 			self.SelectedLoadingTheme = selection.themeId or "FOREST"
 			self.MutationDifficulty = selection.mutationDifficulty
-			self._T.leagueEntryActionId = tostring(selection.leagueEntryActionId or "")
 			self._T.tacticalGearIds = tostring(selection.tacticalGearIds or "")
 			-- A dispatch-flow start (탐험 시작) goes straight out with the fixed disposition once the slot is read.
 			self._T.autoSubmitPending = not self.StrategyPickerEnabled and selection.startIntent == true
@@ -728,50 +720,12 @@ script AutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Close()
-		-- Reserved league entries cancel before leaving; started jobs retain their ordinary no-refund policy.
+		-- Leaves the auto screen; started jobs retain their ordinary no-refund policy.
 		if self.StartRequestInFlight then return end
-		if self._T.autoRecovery==nil and (self._T.leagueEntryActionId or "") ~= "" and (self.Job == nil or self.Job.state == "NONE") then
-			self:CancelReservedLeagueEntry(true) return
-		end
 		self:ClearTimer()
 		if self._T.autoResilience~=nil then _AutoRequestRecoveryLogic:Leave(self._T.autoResilience) end
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
-	end
-
-	@ExecSpace("ClientOnly")
-	method void CancelReservedLeagueEntry(boolean leaveAfter)
-		-- Send exact-entry cancellation through the existing admitted league mutation endpoint.
-		local entryId = self._T.leagueEntryActionId or ""
-		if entryId == "" or self._T.leagueCancel ~= nil then return end
-		local bridge = self:GetBridge()
-		if bridge == nil then return end
-		local actionId = "league-cancel-" .. _UtilLogic:NewGuid()
-		self._T.leagueCancel = { actionId = actionId, entryId = entryId, visit = self._T.autoVisit or 0,
-			leaveAfter = leaveAfter, squadId = self.SelectedSquadId, dungeonId = self.SelectedDungeonId, elapsed = 0, retries = 0 }
-		if not self:TrackAutoRequest("CancelLeagueEntry",actionId,"") then self._T.leagueCancel=nil;return end
-		_GameRequestBridgeLeagueLogic:RequestStartLeagueMatch(bridge,
-			_HttpService:JSONEncode({ entryIntent = "CANCEL_UNSTARTED", entryActionId = entryId }), true, actionId)
-	end
-
-	@ExecSpace("ClientOnly")
-	@EventSender("LocalPlayer")
-	handler OnReservedLeagueCancelResult(UIPresentationEvent event)
-		-- Only this visit and exact cancellation owner may release the reservation or navigate.
-		if event.Action ~= "CancelLeagueEntry" then return end
-		local owned = self._T.leagueCancel
-		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope~=nil and self._T.autoResilience~=nil and _AutoRequestRecoveryLogic:Consume(
-			self._T.autoResilience,event.Action,envelope,self:RecoveryPorts()) then return end
-		if owned == nil or envelope == nil or envelope.clientActionId ~= owned.actionId
-			or owned.visit ~= (self._T.autoVisit or 0) or owned.entryId ~= self._T.leagueEntryActionId
-			or owned.squadId ~= self.SelectedSquadId or owned.dungeonId ~= self.SelectedDungeonId or not self.ScreenRoot.Enable then return end
-		self._T.leagueCancel = nil
-		if envelope.ok ~= true then self.DirectiveText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError(envelope.code or "") self:Refresh() return end
-		self._T.leagueEntryActionId = ""
-		self:ClearTimer()
-		self.ScreenRoot.Enable = false
-		_UIScreenStateLogic:Navigate("OPEN_LEAGUE_ENTRY", "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -798,7 +752,6 @@ script AutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SubmitAutoDispatch()
 		-- Sends the authoritative dispatch; success returns immediately to the squad board.
-		if self._T.leagueCancel ~= nil then return end
 		if self._T.autoRecovery ~= nil then self:Refresh() return end
 		if not self.AutoStateReady or (self.Job ~= nil and self.Job.state ~= "NONE") then
 			self:Refresh()
@@ -817,8 +770,7 @@ script AutoExplorationUILogic extends Logic
 		if isvalid(self.DispatchButton) then
 			self.DispatchButton.Enable = false
 		end
-		local entryId = self._T.leagueEntryActionId or ""
-		local actionId = entryId ~= "" and (entryId .. "-auto") or ("auto-start-" .. _UtilLogic:NewGuid())
+		local actionId = "auto-start-" .. _UtilLogic:NewGuid()
 		self.LoadingTicket = actionId
 		if not self:TrackAutoRequest("StartAuto", actionId, "") then self.StartRequestInFlight=false;return end
 		_IllustratedLoadingLogic:Begin("AUTO", self.SelectedLoadingTheme, actionId)
@@ -1281,12 +1233,7 @@ script AutoExplorationUILogic extends Logic
 			end
 			self.DirectiveText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError(envelope.code or "")
 			self.WaitingText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError(envelope.code or "")
-			if operation == "StartAuto" and (self._T.leagueEntryActionId or "") ~= "" then
-				-- The server decides whether this failure preceded Job creation; a created Job is never refunded.
-				self:CancelReservedLeagueEntry(false)
-			end
-			if operation == "StartAuto" and envelope.code == "AUTO_CLEAR_REQUIRED" and not self.StrategyPickerEnabled
-				and (self._T.leagueEntryActionId or "") == "" then
+			if operation == "StartAuto" and envelope.code == "AUTO_CLEAR_REQUIRED" and not self.StrategyPickerEnabled then
 				-- No job exists for an uncleared dungeon: the hidden-picker window has nothing to offer, so the
 				-- rejection feedback plays over the dungeon list instead (2026-10-18).
 				log("[VRF] DE-AUTO START_GATE_RETURN code=AUTO_CLEAR_REQUIRED squad=" .. tostring(self.SelectedSquadId))
@@ -1465,7 +1412,6 @@ script AutoExplorationUILogic extends Logic
 		-- Retire display ownership while preserving the original transaction across navigation.
 		if self._T.autoResilience~=nil then _AutoRequestRecoveryLogic:Leave(self._T.autoResilience) end
 		self:ClearTimer()
-		self._T.leagueCancel = nil
 		self._T.autoSubmitPending = false
 		self._T.finalSettlementJobId = nil
 		self._T.finalSettlementGeneration = nil

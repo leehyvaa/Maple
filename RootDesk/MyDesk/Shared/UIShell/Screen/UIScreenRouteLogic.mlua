@@ -94,8 +94,10 @@ script UIScreenRouteLogic extends Logic
 				_NoticePopupLogic:Show(_HeadquartersLeaguePresenterLogic:LeagueLockedMessage(), "LEAGUE_LEVEL_LOCKED")
 				return
 			end
-			_UIScreenStateLogic:OpenExclusive("LEAGUE_ENTRY")
-			_LeagueEntryUILogic:Open()
+			-- Since the duel revamp (2026-10-23) league entry is the duel popup over the home; the old lineup
+			-- screen is gone, so every caller of this action lands on the home and the popup reads the entry.
+			handlers.OPEN_PRODUCT_HOME("")
+			_LeagueDuelSessionLogic:OpenFromHome(nil)
 		end
 		handlers.OPEN_LEAGUE_MATCH_SETTLEMENT = function(payloadJson)
 			_UIScreenStateLogic:OpenExclusive("LEAGUE_MATCH_SETTLEMENT")
@@ -108,20 +110,11 @@ script UIScreenRouteLogic extends Logic
 		handlers.OPEN_MANAGEMENT_FOR_DISPATCH = function(payloadJson)
 			local payload = _HttpService:JSONDecode(payloadJson)
 			_UIScreenStateLogic:OpenExclusive("MANAGEMENT")
-			if payload.returnRoute == "LEAGUE" then
-				_ExpeditionMaintenanceUILogic:OpenForLeague(payload.characterId)
-			else
-				_ExpeditionMaintenanceUILogic:OpenForDispatch(payload.characterId)
-			end
+			_ExpeditionMaintenanceUILogic:OpenForDispatch(payload.characterId)
 		end
 		handlers.RETURN_DUNGEON_EXPEDITION = function(payloadJson)
-			if payloadJson == "LEAGUE" then
-				_UIScreenStateLogic:OpenExclusive("LEAGUE_ENTRY")
-				_LeagueEntryUILogic:ResumeAfterEquipment()
-			else
-				_UIScreenStateLogic:OpenExclusive("DUNGEON_EXPEDITION")
-				_ExpeditionDispatchUILogic:ResumeAfterEquipment()
-			end
+			_UIScreenStateLogic:OpenExclusive("DUNGEON_EXPEDITION")
+			_ExpeditionDispatchUILogic:ResumeAfterEquipment()
 		end
 		handlers.OPEN_EXPEDITION_PROFILE = function(payloadJson)
 			_UIScreenStateLogic:OpenExclusive("EXPEDITION_PROFILE")

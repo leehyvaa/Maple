@@ -33,7 +33,6 @@ const builders = [
   "build_facility_management_ui.cjs",
   "build_headquarters_ui.cjs",
   "patch_home_league_panel.cjs",
-  "build_league_entry_ui.cjs",
   "build_mailbox_ui.cjs",
   "build_manual_exploration_ui.cjs",
   "build_party_status_hud_ui.cjs",

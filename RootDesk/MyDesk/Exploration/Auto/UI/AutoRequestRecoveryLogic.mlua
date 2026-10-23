@@ -72,7 +72,7 @@ script AutoRequestRecoveryLogic extends Logic
 		if owner==nil or state.intent~=owner then return end
 		owner.confirmed=true
 		_UIRequestWaitLogic:Resolve(owner,owner.waitToken or "")
-		if owner.operation=="AcknowledgeAuto" or owner.operation=="CancelAuto" or owner.operation=="CancelLeagueEntry" then
+		if owner.operation=="AcknowledgeAuto" or owner.operation=="CancelAuto" then
 			self:Finish(state,owner,ports)
 			return
 		end
@@ -204,8 +204,7 @@ script AutoRequestRecoveryLogic extends Logic
 		-- Account commit proof enables authoritative state reading, never a speculative completion.
 		local owner=state.intent
 		local rpc={StartAuto="RequestStartAutoExploration",ClaimAuto="RequestClaimAutoExploration",
-			CancelAuto="RequestCancelAutoExploration",AcknowledgeAuto="RequestAcknowledgeAutoExploration",
-			CancelLeagueEntry="RequestStartLeagueMatch"}
+			CancelAuto="RequestCancelAutoExploration",AcknowledgeAuto="RequestAcknowledgeAutoExploration"}
 		if owner==nil or owner.requestId~=requestId or rpc[owner.operation]~=requestOperation then return end
 		self:Confirm(state,owner,ports)
 	end

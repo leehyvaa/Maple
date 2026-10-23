@@ -124,23 +124,6 @@ class DispatchEntryBoundaryRegression(unittest.TestCase):
             local before=refreshed
             logic:ResizeTree(stray,1.0,{},false)
             assert(refreshed==before and math.abs(item.UITransformComponent.RectSize.x-card)<0.01)
-            -- 2026-10-11: the league lineup reuses the dispatch grid; its own recycler gets the same five columns.
-            local leagueItem={Name='ItemTemplate',UITransformComponent={RectSize=Vector2(178,206)}}
-            local leagueScroll
-            local leagueRecycler={Item=leagueItem,Padding={x=14,y=20,z=14,w=14},Spacing=Vector2(0,0),CrossAxisItemCount=4,
-                Refresh=function() refreshed=refreshed+1 end}
-            leagueRecycler.SetViewportRectSize=function(_,size) leagueScroll.UITransformComponent.RectSize=size end
-            leagueScroll={Id='league',Name='MemberScroll',Parent={Name='MembersStep'},RecycleScrollView=leagueRecycler,
-                UITransformComponent={anchoredPosition=Vector2(-238,-70),RectSize=Vector2(944,460),
-                    AnchorsMin=Vector2(0.5,0.5),AnchorsMax=Vector2(0.5,0.5)},
-                Children={ToTable=function() return {leagueItem} end}}
-            leagueRecycler.ViewPort=leagueScroll; leagueRecycler.Entity=leagueScroll
-            logic.Ports.leagueMemberRecycler=function() return leagueRecycler end
-            before=refreshed
-            logic:ResizeTree(leagueScroll,1.0952,{},false)
-            assert(refreshed==before+1 and leagueRecycler.CrossAxisItemCount==5)
-            assert(math.abs(leagueItem.UITransformComponent.RectSize.x-card)<0.01, 'league cards match dispatch width')
-            assert(math.abs(item.UITransformComponent.RectSize.x-card)<0.01, 'dispatch grid untouched by the league pass')
         ''')
 
     def test_locked_selected_member_can_be_removed_but_not_added(self):

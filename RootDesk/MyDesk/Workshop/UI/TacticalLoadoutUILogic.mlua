@@ -1,7 +1,8 @@
 @Logic
 script TacticalLoadoutUILogic extends Logic
 
-	-- Member step loadout (dispatch and league entry): three tactical gear slots and a picker. The choice
+	-- Dispatch member step loadout: three tactical gear slots and a picker (the league lineup host was removed with
+	-- the 2026-10-23 duel revamp, which carries no gear). The choice
 	-- is a client convenience only; the server re-validates ownership, kinds and slot count at run start.
 
 	property table Bindings = {}
@@ -16,9 +17,8 @@ script TacticalLoadoutUILogic extends Logic
 
 	property table Kinds = { "HEAL_POTION", "SMOKE_BOMB", "SCOUT_CIRCLE", "TRAP_KIT" }
 
-	-- Both member steps author the same SquadAnalysis/Tactical row and TacticalPicker panel.
-	property table HostRoots = { DISPATCH = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/",
-		LEAGUE = "/ui/LeagueEntryUI/ScreenRoot/Window/ContentRoot/MembersStep/" }
+	-- The member step authoring the SquadAnalysis/Tactical row and TacticalPicker panel.
+	property table HostRoots = { DISPATCH = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/" }
 
 	property string Host = "DISPATCH"
 
@@ -52,7 +52,7 @@ script TacticalLoadoutUILogic extends Logic
 		-- Wires each host's slot row and picker grid once per session; a press always acts on the active host.
 		self.Slots = {}
 		for index = 1, self:SlotCount() do self.Slots[index] = "" end
-		for _, host in ipairs({ "DISPATCH", "LEAGUE" }) do
+		for _, host in ipairs({ "DISPATCH" }) do
 			self.Host = host
 			for index = 1, self:SlotCount() do
 				self:Wire("SquadAnalysis/Tactical/Slot" .. tostring(index), function() self:OpenPicker(index) end)
@@ -85,7 +85,7 @@ script TacticalLoadoutUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Refresh(string host)
-		-- Re-reads owned gear when a member step opens; picks never carry over between dispatch and league.
+		-- Re-reads owned gear when the member step opens.
 		self:ClosePicker()
 		if host ~= self.Host then
 			self.Host = host
@@ -259,17 +259,6 @@ script TacticalLoadoutUILogic extends Logic
 		self:SetText("TacticalPicker/Clear", _PresentationCopyCatalogLogic:Text("ui.dispatch.tactical.clear"))
 		self:SetText("TacticalPicker/Note", _PresentationCopyCatalogLogic:Text(anyOwned
 			and "ui.dispatch.tactical.hint" or "ui.dispatch.tactical.none"))
-	end
-
-	@ExecSpace("ClientOnly")
-	method void SetRowVisible(string host, boolean visible)
-		-- Hides the slot row where no run starts (league roster registration).
-		local active = self.Host
-		self.Host = host
-		local row = self:Control("SquadAnalysis/Tactical")
-		if isvalid(row) then row.Enable = visible end
-		if not visible then self:ClosePicker() end
-		self.Host = active
 	end
 
 	@ExecSpace("ClientOnly")

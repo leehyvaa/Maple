@@ -450,14 +450,13 @@ Recovered resources use the shared validation and normalization boundary during 
 | `DUEL` + series 진행 | `StartDuelBattle` 다음 판 | 같은 라운드 series | 진행권 소모 없이 한 판 추가 | 같은 상태 또는 결정 |
 | 경기 결정 | 같은 요청 안 | 전투 후 `dataVersion` 재확인 | 같은 라운드 AI 5쌍 실제 전투 → `ApplyDuelRound`(승3/패0, series 해제, 라운드+1) → 보상 상자·`pendingSettlement(DUEL_V1)` | `DUEL` 다음 라운드 또는 `COMPLETE` |
 | 마지막 라운드 결정 | 같은 요청 안 | — | 상위 2 승격 / 11~12 강등 / 나머지 잔류, 시즌 보상 대기열 추가(플레이오프 없음) | `COMPLETE` → ACK 때 이월 |
-| `DUEL` | `BeginMatch`(던전 진입) | — | `LEAGUE_FORMAT_CHANGED`, 변경 없음 | 현재 상태 유지 |
 
 클라이언트 한 번의 방문은 `LeagueDuelSessionLogic.Phase`가 소유한다(ClientOnly, 저장하지 않음). 팝업·배치판 뷰(`LeagueDuelEntryPopupUILogic`·`LeagueDuelBoardUILogic`)는 세션 값을 읽어 그리고, 배치판 시작 버튼·검은 퇴장 덮개·뒤로 키는 `UIScreenShellPortsLogic`이 등록한 포트로 세션을 부른다.
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| `""` | 본부 `리그 진행하기`(1:1 시즌) / 출전 편성 화면 우회 / 경기 후 귀환 | 브리지 있음 | 팝업 LOADING 게시, `GetLeagueEntry` 요청(15초 기한) | `ENTRY_READ` |
-| `ENTRY_READ` | entry 응답 | 같은 요청 ID | 미확인 결산이면 결산 흐름 시작 후 `""`; 아니면 팝업 MATCH(다이아 미등록이면 REGISTER) | `READY` 또는 `""` |
+| `""` | 본부 `리그 진행하기` / `OPEN_LEAGUE_ENTRY`(본부를 열고 팝업) / 경기 후 귀환 | 브리지 있음 | 팝업 LOADING 게시, `GetLeagueEntry` 요청(15초 기한) | `ENTRY_READ` |
+| `ENTRY_READ` | entry 응답 | 같은 요청 ID | 미확인 결산이면 결산 흐름 시작(복귀 `OPEN_PRODUCT_HOME`) 후 `""`; 개편 전 경기가 아직 열려 있으면(`format ≠ DUEL_V1`) 팝업을 닫고 `ui.league.038` 토스트 후 `""`; 아니면 팝업 MATCH(다이아 미등록이면 REGISTER) | `READY` 또는 `""` |
 | `ENTRY_READ`/`READY` | X·배경 탭·ESC / 거절·기한 초과 | — | 팝업 닫기(소모 없음) | `""` |
 | `READY` | `대전 시작` / `수비 편성 등록` | MATCH: 배치판 있음, 첫 판이면 진행권 ≥ 1 | VS 진입 연출 → `START_LEAGUE_DUEL_REPLAY`(미리 보기 또는 빈 적 진영) | `STAGING` |
 | `STAGING` | 배치판 라우트(`LeagueDuelBoardUILogic.BeforePrepare`) | — | 인원 `battleSize`(등록은 5) 확정, 지난 편성 채움, 카드 띠 표시 | `PREPARED` |
@@ -470,6 +469,8 @@ Recovered resources use the shared validation and normalization boundary during 
 | 아무 상태 | 전투 무대 해제(release 포트) | — | 배치판 배치 크기 원복, `PREPARED`/`STAGING`이면 방문 종료 | 그대로 또는 `""` |
 
 ### 개편 전 던전 시즌
+
+2026-10-23 1:1 개편 정리로 던전 경기 진입(`BeginMatch`·`RequestStartLeagueMatch`·`RequestObserveLeagueEntry`), 출전 편성 화면, `자동진행`이 제거되었다. 아래 표에서 `BeginMatch`가 트리거인 행과 진입 화면(`OPEN_LEAGUE_ENTRY` → 출전 편성) 행은 당시 기록이다. 업데이트 전에 열린 pendingMatch·pendingSettlement를 마무리하는 행(정산·몰수·로그인 취소·ACK·`PreserveClaimedRunBeforeDispatch`·`GetEntryOptions` 복구)은 현재도 동작한다.
 
 시즌 상태는 `season.phase`(`REGULAR` → `PLAYOFF` → `COMPLETE`) 하나가 소유하고, 한 경기의 진행 여부는 `data.pendingMatch.active` 하나가 소유한다. 두 값 모두 ServerOnly이며 클라이언트는 투영만 받는다.
 
@@ -498,7 +499,7 @@ Recovered resources use the shared validation and normalization boundary during 
 | `COMPLETE` + pendingSettlement 활성 | `EnsureSeason` | 미확인 결산 존재 | 시즌 교체를 보류하여 결산 DTO 보존 | `COMPLETE` 유지 |
 | pendingSettlement 활성 | `AcknowledgeLeagueSettlement` | settlementId 일치 | pending 비활성화·`lastAcknowledgedSettlementId` 저장 후 `EnsureSeason` 호출(시즌 완료 시 즉시 롤오버). 실패 시 pending/이전 ACK를 복구; 같은 ID 재요청은 중복 ACK로 처리 | 결산 확인 완료 또는 새 시즌 `REGULAR` |
 | pendingSettlement 활성 + HOME | HOME 리그 snapshot 렌더 | `settlement.available == true` | HOME 순위표만 렌더하고 정산 모달은 자동으로 열지 않는다 | HOME 유지 |
-| pendingSettlement 활성 + League 명시 진입 | `OPEN_LEAGUE_ENTRY` → `GetLeagueEntry` | `settlement.available == true` | League entry root를 넘기고 `LeagueSettlementFlowLogic`이 경기 정산을 시작, 복귀 액션을 `OPEN_LEAGUE_ENTRY`로 기록 | `LEAGUE_MATCH_SETTLEMENT` |
+| pendingSettlement 활성 + League 명시 진입 | `리그 진행하기`/`OPEN_LEAGUE_ENTRY` → 대전 팝업의 `GetLeagueEntry` | `settlement.available == true` | 팝업을 닫고 `LeagueSettlementFlowLogic`이 경기 정산을 시작, 복귀 액션을 `OPEN_PRODUCT_HOME`으로 기록 | `LEAGUE_MATCH_SETTLEMENT` |
 | 결산 ACK 대기 | 5초 타임아웃 | 같은 요청 ID 대기 중 | 원래 ID로 최대 2회 자동 재전송, 상한 뒤 버튼 재활성화. 늦은 응답·명시 재시도도 같은 ID 유지 | 재시도 가능 |
 | 결산 ACK 타임아웃 | 늦은 성공 ACK | 최초 전송·재시도의 동일 요청 ID | 정상 완료 콜백·복귀 실행, 타이머 정리 | 결산 확인 완료 |
 | 미선택 리그 상자 | 닫기 또는 표시 실패 | 확정 선택 없음 | 1번 서버 선택 요청; 진행 중 선택 유지. 저장 성공 응답 뒤에만 진행 | 선택 대기 또는 2단계/ACK |
@@ -508,7 +509,7 @@ Recovered resources use the shared validation and normalization boundary during 
 | 결산 ACK 대기 | SAVE_FAILED | 저장 1000005 + 성공 키 0개 + 영수증 없음 | 서버 UoW 복원, 접속 유지, 클라이언트 확인 버튼 재활성화; 자동 재저장 없음 | 확인 재시도 가능 |
 | 결산 ACK 완료 | 같은 결산 ID 재전송 | 활성 pendingSettlement 없음 + lastAcknowledgedSettlementId 일치 + 미지급 시즌 보상 outbox 없음 | duplicate 성공 응답, seasonRewards 빈 목록; 버전 증가·저장·재지급 없음 | 결산 ACK 완료 |
 | 각성석 사용 요청 | 서버 소모 검증 | 영웅 잠재력 <80 / 전설 80 이상 90 미만 / 궁극 90 이상 100 미만 | 허용 구간에서 1개 소모·잠재력 +1·기대값 가중치로 스탯 하나 +1/어빌 +1, 구간 밖·추첨 불가면 무변경; 새 성공 응답만 성장 그래프 연출 | 원자 저장 후 완료 또는 거절 |
-| pendingSettlement 표시 중 | Stage 1 다음 / Stage 2 확인 | ACK 성공 | active flow를 비우고 시즌 보상 창 → 시즌 종료면 등급 변동 카드를 확인받은 뒤 명시된 `returnAction`으로 Navigate. 결산 화면은 확인 버튼만 잠근 채 남겨 두고 다음 route의 화면 전환이 덮으며 닫는다(먼저 닫으면 성장 큐 로딩 동안 빈 화면이 보였다). League 진입 재개는 `OPEN_LEAGUE_ENTRY`; 경기 직후 정산은 성장 큐가, 자동 탐험은 결산 화면을 그대로 둔 `ContinueAfterLeagueAck`(job ACK → 성장 큐)가 후속 route를 소유하며 결산창(`REWARD_SUMMARY`)을 다시 열지 않는다 | League entry 또는 성장 큐 목적지 |
+| pendingSettlement 표시 중 | Stage 1 다음 / Stage 2 확인 | ACK 성공 | active flow를 비우고 시즌 보상 창 → 시즌 종료면 등급 변동 카드를 확인받은 뒤 명시된 `returnAction`으로 Navigate. 결산 화면은 확인 버튼만 잠근 채 남겨 두고 다음 route의 화면 전환이 덮으며 닫는다(먼저 닫으면 성장 큐 로딩 동안 빈 화면이 보였다). 대전 팝업에서 연 정산은 `OPEN_PRODUCT_HOME`; 경기 직후 정산은 성장 큐가, 자동 탐험은 결산 화면을 그대로 둔 `ContinueAfterLeagueAck`(job ACK → 성장 큐)가 후속 route를 소유하며 결산창(`REWARD_SUMMARY`)을 다시 열지 않는다 | 본부 또는 성장 큐 목적지 |
 | `REGULAR` 라운드 30 종료 | 라운드 해소 | `PLAYOFF_ENABLED=1`이고 최종 순위 3~8위, 승격 경로 있는 등급 (현재 `PLAYOFF_ENABLED=0`이라 발생하지 않음) | 3경기 플레이오프 대진 생성 | `PLAYOFF` |
 | `REGULAR` 라운드 30 종료 | 라운드 해소 | 1~2위 / 3~10위 / 11~12위 | 승격·잔류·강등 결과 확정 (BRONZE 11~12위는 잔류, DIAMOND 1~2위는 잔류) | `COMPLETE` |
 | `PLAYOFF` | 3경기 모두 해소 | 모든 동결 경기의 참가자 일치·유일한 플레이어·완전한 유한 정수 합산 점수 | 합산 성과 1위 1팀만 승격으로 확정 (스위치를 끄기 전에 진입한 시즌도 이 규칙으로 끝냄) | `COMPLETE` |
@@ -1114,10 +1115,10 @@ BACKUP_PENDING → 대상 계정 업무 직렬화/게임 조작 차단 오버레
 
 | 현재 상태 | 입력 | 조건/처리 | 결과 |
 |---|---|---|---|
-| 성장 정보 로드 전 또는 원정대 Lv.1 | HOME 렌더 / 리그 진입 | 입장·충전 버튼 비활성, 해제 레벨 표시; 직접 Navigate도 거절 | HOME 유지 |
-| 잠금 | 성공한 Load/GetResourceHud 성장 투영 | 원정대 level >= 2 | 재진입 없이 레벨 잠금 해제; 기존 진행권·경기 조건 적용 |
-| 원정대 Lv.2 이상 | 리그 출전 편성·수동/자동 시작·충전 | 서버 PlayerCore 성장값 재검사 | 기존 처리 계속 |
-| 원정대 Lv.2 미만 | 직접 서버 편성·시작·충전 요청 | 변경 전 LEAGUE_LEVEL_LOCKED | 비용·편성 변경 없음 |
+| 원정대 레벨 < 해제 레벨(현재 1이라 기본 레벨 1에서도 발생하지 않음) | HOME 렌더 / 리그 진입 | 입장·충전 버튼 비활성, 해제 레벨 표시; 직접 Navigate도 거절 | HOME 유지 |
+| 잠금 | 성공한 Load/GetResourceHud 성장 투영 | 원정대 level >= 해제 레벨 | 재진입 없이 레벨 잠금 해제; 기존 진행권·경기 조건 적용 |
+| 원정대 레벨 ≥ 해제 레벨(현재 1) | 리그 대전·다이아 등록·충전 | 서버 PlayerCore 성장값 재검사 | 기존 처리 계속 |
+| 원정대 레벨 < 해제 레벨(현재 1이라 발생하지 않음) | 직접 서버 대전·등록·충전 요청 | 변경 전 LEAGUE_LEVEL_LOCKED | 비용·편성 변경 없음 |
 
 기존 온보딩 진행도는 이 잠금을 해제하지 않는다. 후속 튜토리얼의 자동 시작·완료 상태는 이번 구현에 포함하지 않는다.
 

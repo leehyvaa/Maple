@@ -4,7 +4,7 @@ Dungeon sessions are not resumable. This suite drives the real
 LeagueApplicationLogic / LeagueApplicationSupportLogic / PlayerLeagueComponent
 methods and asserts the four post-resume behaviours:
 
-  * BeginMatch with an active pendingMatch -> LEAGUE_MATCH_ALREADY_OPEN, no ticket spent.
+  * (BeginMatch was removed on 2026-10-23; legacy open entries only settle, forfeit or abort.)
   * ForfeitMatch scores a zero summary and clears pendingMatch without a refund.
   * ResolveEntryAfterAbandon at login forfeits a lost league run and aborts+refunds
     an entry that never started a run or job.
@@ -33,12 +33,8 @@ class LeagueEntryRecoveryRegression(unittest.TestCase):
                 "ResolveProgressMode", "ResolveSettlementTarget", "SettleMatch", "ApplyMatchSettlement",
                 "PreserveClaimedRunBeforeDispatch", "ForfeitMatch", "IsLeagueUnlocked"}),
             ("ExpeditionProgressionDomainLogic", {"IsLeagueUnlocked", "LeagueUnlockLevel"}),
-            ("LeagueApplicationLogic", {"Failure", "ResolveDomains", "ResolveProfile", "ResolveProgressMode",
-                "ResolveSettlementTarget", "SettleMatch", "SettleAutoMatch", "ApplyMatchSettlement",
-                "EnsureSeason", "AcknowledgeSettlement", "BeginMatch", "AbortMatch", "ForfeitMatch",
-                "ResolveEntryAfterAbandon",
-                "PreserveClaimedRunBeforeDispatch", "ResolveActivePhase", "ValidateRoster",
-                "AssignLeagueSquad", "IsRunSlotFree", "FailureAfterSeasonEnsure"}),
+            ("LeagueApplicationLogic", {"Failure", "ResolveDomains", "ResolveProfile", "SettleMatch", "SettleAutoMatch",
+                "EnsureSeason", "AcknowledgeSettlement", "FailureAfterSeasonEnsure"}),
             ("PlayerLeagueComponent", None),
             ("PlayerRunStateComponent", {"Hydrate", "GetData", "RestorePayload", "CreateWorkingCopy",
                 "BuildClientRun", "IsEphemeralHeader", "GetAuthoritativeRunData"}),
@@ -176,39 +172,6 @@ class LeagueEntryRecoveryRegression(unittest.TestCase):
                 '"pendingSettlement":{"active":false},"lastAcknowledgedSettlementId":"",'
                 '"seasonHistory":{"schemaVersion":1}}')
 
-    def test_begin_match_with_active_pending_returns_already_open_without_spending(self):
-        self.lua.globals().openPayload = self._open_match_payload()
-        self.lua.execute("""
-            newLeague(openPayload)
-            newRunState()
-            local result = _LeagueApplicationLogic:BeginMatch(owner, '{"entryIntent":"MATCH"}', 'stale-start', false)
-            assert(not result.ok and result.code == 'LEAGUE_MATCH_ALREADY_OPEN', tostring(result.code))
-            assert(components['script.PlayerLeagueComponent']:GetData().ticket.balance == 3, 'ticket spent on already-open entry')
-            assert(rounds == 0, 'already-open entry advanced the season')
-        """)
-
-    def test_new_match_rejects_unavailable_chest_before_ticket_or_season_change(self):
-        self.lua.globals().openPayload = self._open_match_payload()
-        self.lua.execute("""
-            local value = _HttpService:JSONDecode(openPayload)
-            value.pendingMatch = {active=false}
-            local league = newLeague(_HttpService:JSONEncode(value))
-            newRunState()
-            local before = league.PayloadJson
-            _LeagueRewardChestDomainLogic.EnsureLoaded = function() return false end
-            local missing = _LeagueApplicationLogic:BeginMatch(owner,
-                '{"entryIntent":"MATCH","expectedEntryVersion":1}', 'missing-chest', false)
-            assert(not missing.ok and missing.code == 'LEAGUE_REWARD_CHEST_UNAVAILABLE')
-            assert(league.PayloadJson == before and league:GetData().ticket.balance == 3
-                and rounds == 0, 'catalog failure consumed a ticket or changed the season')
-            _LeagueRewardChestDomainLogic.EnsureLoaded = function() return true end
-            _LeagueRewardChestDomainLogic.GetSlotCount = function() return 0 end
-            local zeroSlots = _LeagueApplicationLogic:BeginMatch(owner,
-                '{"entryIntent":"MATCH","expectedEntryVersion":1}', 'invalid-chest-count', false)
-            assert(not zeroSlots.ok and zeroSlots.code == 'LEAGUE_REWARD_CHEST_UNAVAILABLE')
-            assert(league.PayloadJson == before and league:GetData().ticket.balance == 3)
-        """)
-
     def test_forfeit_scores_zero_and_clears_pending_without_refund(self):
         self.lua.globals().openPayload = self._open_match_payload()
         self.lua.execute("""
@@ -239,7 +202,7 @@ class LeagueEntryRecoveryRegression(unittest.TestCase):
             newLeague(openPayload)
             newRunState()
             local manualCleanup = { changed = true, squadId = 'squad-league' }
-            local result = _LeagueApplicationLogic:ResolveEntryAfterAbandon(owner, manualCleanup, nil, true)
+            local result = _LeagueApplicationSupportLogic:ResolveEntryAfterAbandon(owner, manualCleanup, nil, true)
             assert(result.ok, tostring(result.code))
             local data = components['script.PlayerLeagueComponent']:GetData()
             assert(data.pendingMatch.active ~= true and rounds == 1, 'lost run was not forfeited')
@@ -252,7 +215,7 @@ class LeagueEntryRecoveryRegression(unittest.TestCase):
             newLeague(openPayload)
             newRunState('{"state":"NONE"}')
             -- No lost run/job cleanup, run slot is free, and no pending job for the league squad.
-            local result = _LeagueApplicationLogic:ResolveEntryAfterAbandon(owner, { changed = false }, { removed = {} }, true)
+            local result = _LeagueApplicationSupportLogic:ResolveEntryAfterAbandon(owner, { changed = false }, { removed = {} }, true)
             assert(result.ok, tostring(result.code))
             local data = components['script.PlayerLeagueComponent']:GetData()
             assert(data.pendingMatch.active ~= true, 'unstarted entry was not aborted')

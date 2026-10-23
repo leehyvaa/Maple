@@ -65,6 +65,8 @@ class LeagueWelcomeFilm(unittest.TestCase):
             _OnboardingPresentationGateLogic = {}
             _UIScreenStateLogic = { CurrentScreen = "PRODUCT_HOME",
                 Navigate = function(_, action) table.insert(routes, action) end }
+            -- Entry is the duel popup over HOME (2026-10-23); recorded as one route so the counts stay comparable.
+            _LeagueDuelSessionLogic = { OpenFromHome = function() table.insert(routes, "DUEL_POPUP") end }
             _PresentationCopyCatalogLogic = { Text = function(_, key) return key end }
             _UtilLogic = { NewGuid = function() return "guid-" .. tostring(#saves + 1) end }
             bridge = { InvalidateSnapshotCache = function() end }
@@ -191,14 +193,14 @@ class LeagueWelcomeFilm(unittest.TestCase):
             assert(cards:CardStatus("LEAGUE_WELCOME") == "SEEN" and #saves == 1, "one tap reads the whole film")
             assert(string.find(saves[1], "LEAGUE_WELCOME@", 1, true) == 1)
             tick()
-            assert(#routes == 1 and routes[1] == "OPEN_LEAGUE_ENTRY" and not context.ScreenRoot.Enable)
+            assert(#routes == 1 and routes[1] == "DUEL_POPUP" and context.ScreenRoot.Enable, "the popup opens over HOME")
             assert(logged("DE-LEAGUE WELCOME_DONE status=SEEN") == 1)
             tick(); tick(10)
             assert(#routes == 1, "the continuation navigates once")
             -- Back on HOME, the next press goes straight through.
             context.ScreenRoot.Enable = true
             press()
-            assert(#routes == 2 and routes[2] == "OPEN_LEAGUE_ENTRY" and cards:PendingCardKey() == "")
+            assert(#routes == 2 and routes[2] == "DUEL_POPUP" and cards:PendingCardKey() == "")
             assert(#saves == 1 and logged("DE-LEAGUE WELCOME_QUEUED") == 1)
         """)
 
@@ -272,8 +274,9 @@ class LeagueWelcomeFilm(unittest.TestCase):
             league.matchAvailable = false
             press()
             assert(toasts[#toasts] == "ui.league.010" and not p.WelcomeWaiting)
-            -- Locked by level: the lock toast, no film.
+            -- Locked by level: the lock toast, no film. Production opens at Lv.1 (2026-10-23), so the gate is raised here.
             league.matchAvailable, league.ticket.balance = true, 5
+            _ExpeditionProgressionDomainLogic.LeagueUnlockLevel = function() return 2 end
             p.ExpeditionLevel = 1
             press()
             assert(#routes == 0 and not p.WelcomeWaiting)

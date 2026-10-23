@@ -2,7 +2,8 @@
 
 Engine identity, request queue admission, loaded aggregate projections and shared
 season reads are explicit ports. Economic entry points and native writes are
-poisoned. This suite proves only these five reader paths, never their similarly
+poisoned. This suite proves only these four reader paths (the league entry observer was removed on
+2026-10-23), never their similarly
 named legacy Get endpoints or any original economic mutation.
 """
 from pathlib import Path
@@ -24,13 +25,11 @@ class ReadOnlyHandlerPhases(unittest.TestCase):
         self.h.load_class('RequestPayloadCodecLogic')
         self.h.load_class('GameRequestBridgeExplorationLogic', {
             'RequestObserveAutoExploration', 'RequestObserveLiveAuto', 'RequestObserveManualClaim'})
-        self.h.load_class('GameRequestBridgeLeagueLogic', {'RequestObserveLeagueEntry'})
         self.h.load_class('GameRequestBridgeSeasonLogic', {'RequestObserveSeason'})
         self.h.load_class('FacilityJobApplicationLogic', {'ObserveAutoExploration', 'Result'})
         self.h.load_class('LiveAutoExplorationApplicationLogic', {'Observe'})
         self.h.load_class('ExplorationResultCodecLogic')
         self.h.load_class('ExplorationSettlementObservationLogic')
-        self.h.load_class('LeagueEntryObservationLogic')
         self.h.load_class('ChampionsSeasonObservationLogic')
         self.lua.execute('''
             log=function()end;log_warning=function()end;log_error=function()end
@@ -238,23 +237,6 @@ class ReadOnlyHandlerPhases(unittest.TestCase):
             components['script.PlayerDBManagerComponent']={BuildClientSnapshotJson=function()return '{"loaded":true}'end}
         ''', "_GameRequestBridgeExplorationLogic:RequestObserveManualClaim(candidate,'run',requestId)",
             "state.run.settlement.state='PENDING'")
-
-    def test_observe_league_entry_rpc_requires_same_current_runtime_and_identity(self):
-        self.exercise('''
-            state={hasSeason=true,dataVersion=4,season={},pendingMatch={active=true,clientActionId='original',
-                squadId='squad',dungeonId='dungeon',progressMode='MANUAL'}}
-            local runtime={state='ACTIVE',run={runId='run',startActionId='original-run',squadId='squad',dungeonId='dungeon'}}
-            local domains={league={GetData=function()calls=calls+1;return state end},squads={GetData=function()return {}end},
-                runState={GetData=function()return runtime end,GetAuthoritativeRunData=function()return runtime end,
-                    BuildClientRun=function(_,run)return run end}}
-            _LeagueApplicationSupportLogic={ResolveDomains=function()return domains end,ResolveProfile=function()return {}end,
-                ResolveProgressMode=function(_,pending)return pending.progressMode end}
-            _LeagueProjectionSupportLogic={BuildLeagueView=function()return {dungeonGrade=''}end,
-                BuildCandidateList=function()return {}end,BuildRivalRosters=function()return {}end,
-                BuildDispatchPresetView=function()return {}end,BuildRewardTableView=function()return {}end}
-            bridge._T.leagueEntryContext={actionId='original',autoProgress=false}
-        ''', "_GameRequestBridgeLeagueLogic:RequestObserveLeagueEntry(candidate,'original',requestId)",
-            "bridge._T.leagueEntryContext=nil")
 
     def test_observe_season_rpc_reads_fresh_shared_state_without_creating_or_advancing_it(self):
         self.exercise('''

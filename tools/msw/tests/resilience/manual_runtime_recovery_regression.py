@@ -225,7 +225,8 @@ class ManualRuntimeRecoveryTests(unittest.TestCase):
             run.PublishEphemeralRuntime=function()return false end;assert(not start().ok)
             run.PublishEphemeralRuntime=basePublish;recover();assert_once()
             assert(league:GetData().pendingMatch.started and league:GetData().ticket.balance==3)
-            assert(bridge:FindObservedResult('StartLeagueMatch',action).ok)
+            -- The league start RPC was removed (2026-10-23); a legacy run only marks its entry, no league reply.
+            assert(not bridge:FindObservedResult('StartLeagueMatch',action).known)
             assert(not bridge:FindObservedResult('StartRun',action).known)
         ''')
 

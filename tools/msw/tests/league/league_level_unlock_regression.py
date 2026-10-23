@@ -12,7 +12,19 @@ class LeagueLevelUnlockRegression(unittest.TestCase):
         self.h = create_harness()
         self.h.load_class('ExpeditionProgressionDomainLogic', {'IsLeagueUnlocked', 'LeagueUnlockLevel'})
 
+    def raise_gate(self):
+        # Production opens the league at Lv.1 (2026-10-23); the gate mechanics stay and are exercised at Lv.2.
+        self.h.lua.execute('_ExpeditionProgressionDomainLogic.LeagueUnlockLevel=function() return 2 end')
+
+    def test_production_gate_opens_at_level_one(self):
+        self.h.lua.execute('''
+            local p=_ExpeditionProgressionDomainLogic
+            assert(p:LeagueUnlockLevel()==1)
+            assert(p:IsLeagueUnlocked(1) and p:IsLeagueUnlocked(7))
+        ''')
+
     def client(self):
+        self.raise_gate()
         self.h.load_class('HeadquartersLeaguePresenterLogic', {
             'Install', 'ApplyExpeditionLevel', 'OpenLeagueEntry', 'CheckTicketRecharge'})
         self.h.lua.execute('''
@@ -25,6 +37,9 @@ class LeagueLevelUnlockRegression(unittest.TestCase):
             _UIScreenStateLogic={Navigate=function(_,action) table.insert(routes,action) end}
             -- The league welcome film is already read here (its own flow: league_welcome_film_regression.py).
             _FeatureIntroCardLogic={IsCardUnseen=function() return false end}
+            -- The press opens the duel popup over the home (its own flow: league duel session tests).
+            popups=0
+            _LeagueDuelSessionLogic={OpenFromHome=function() popups=popups+1 end}
             function button() return {Enable=true,Entity={TextGUIRendererComponent={},
                 UITransformComponent={anchoredPosition=Vector2(0,0)}}} end
             start=button();plus=button()
@@ -42,13 +57,13 @@ class LeagueLevelUnlockRegression(unittest.TestCase):
             assert(not start.Enable and not plus.Enable)
             assert(not plus.Entity.Enable, 'locked recharge icon must be hidden')
             assert(start.Entity.TextGUIRendererComponent.Text=='원정대 Lv.2에 리그 해제')
-            p:OpenLeagueEntry('default');assert(#routes==0 and context.ScreenRoot.Enable)
+            p:OpenLeagueEntry('default');assert(#routes==0 and popups==0 and context.ScreenRoot.Enable)
             assert(p:CheckTicketRecharge(context)==nil and notices[#notices]=='LEAGUE_LEVEL_LOCKED')
             p:ApplyExpeditionLevel(1);assert(not start.Enable)
             p:ApplyExpeditionLevel(2);assert(start.Enable and plus.Enable)
             assert(plus.Entity.Enable, 'unlock must restore the recharge hit target')
             assert(not start.Entity.TextGUIRendererComponent.Text:find('해제'))
-            p:OpenLeagueEntry('default');assert(routes[1]=='OPEN_LEAGUE_ENTRY')
+            p:OpenLeagueEntry('default');assert(popups==1 and #routes==0)
             p:ApplyExpeditionLevel(9);assert(start.Enable)
             p:ApplyExpeditionLevel(1);assert(not start.Enable and not plus.Enable)
             assert(not plus.Entity.Enable, 'relocking must hide the recharge icon again')
@@ -73,15 +88,16 @@ class LeagueLevelUnlockRegression(unittest.TestCase):
         self.h.lua.execute('''
             opened=0
             _UIScreenStateLogic.OpenExclusive=function() opened=opened+1 end
-            _LeagueEntryUILogic={Open=function() opened=opened+1 end}
             handlers={};_UIScreenRouteLogic:Register(handlers)
-            handlers.OPEN_LEAGUE_ENTRY('');assert(opened==0 and notices[1]=='LEAGUE_LEVEL_LOCKED')
-            p:ApplyExpeditionLevel(2);handlers.OPEN_LEAGUE_ENTRY('');assert(opened==2)
+            handlers.OPEN_PRODUCT_HOME=function() opened=opened+1 end
+            handlers.OPEN_LEAGUE_ENTRY('');assert(opened==0 and popups==0 and notices[1]=='LEAGUE_LEVEL_LOCKED')
+            p:ApplyExpeditionLevel(2);handlers.OPEN_LEAGUE_ENTRY('');assert(opened==1 and popups==1)
         ''')
 
     def test_server_rejects_entry_and_purchase_before_any_mutation(self):
+        self.raise_gate()
         self.h.load_class('LeagueApplicationSupportLogic', {'IsLeagueUnlocked'})
-        self.h.load_class('LeagueApplicationLogic', {'BeginMatch', 'RechargeTicket', 'GetEntryOptions'})
+        self.h.load_class('LeagueApplicationLogic', {'RechargeTicket', 'GetEntryOptions', 'StartDuelBattle', 'RegisterDiamondDuelRoster'})
         self.h.lua.execute('''
             level=1;passed=0
             local domains={core={GetExpeditionProgression=function() return {level=level} end}}
@@ -90,17 +106,17 @@ class LeagueLevelUnlockRegression(unittest.TestCase):
             _LeagueCatalogLogic={EnsureLoaded=function() passed=passed+1;return false end,
                 GetLastErrorCode=function() return 'TEST_PAST_LEVEL_GATE' end}
             local app=_LeagueApplicationLogic
-            for _,auto in ipairs({false,true}) do
-                assert(app:BeginMatch({},'{}','request',auto).code=='LEAGUE_LEVEL_LOCKED')
-            end
+            app.ResolveDomains=function() return domains end
+            assert(app:StartDuelBattle({},'{}','request').code=='LEAGUE_LEVEL_LOCKED')
+            assert(app:RegisterDiamondDuelRoster({},'{}','request').code=='LEAGUE_LEVEL_LOCKED')
             assert(app:GetEntryOptions({}).code=='LEAGUE_LEVEL_LOCKED')
             assert(app:RechargeTicket({},'request').code=='LEAGUE_LEVEL_LOCKED')
             assert(passed==0)
             for _,unlockedLevel in ipairs({2,3,99}) do
                 level=unlockedLevel
-                assert(app:BeginMatch({},'{}','request',false).code=='TEST_PAST_LEVEL_GATE')
-                assert(app:BeginMatch({},'{}','request',true).code=='TEST_PAST_LEVEL_GATE')
                 assert(app:GetEntryOptions({}).code=='TEST_PAST_LEVEL_GATE')
+                assert(app:StartDuelBattle({},'{}','request').code=='TEST_PAST_LEVEL_GATE')
+                assert(app:RegisterDiamondDuelRoster({},'{}','request').code=='TEST_PAST_LEVEL_GATE')
                 assert(app:RechargeTicket({},'request').code=='TEST_PAST_LEVEL_GATE')
             end
             assert(passed==12)

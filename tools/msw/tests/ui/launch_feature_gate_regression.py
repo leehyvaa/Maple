@@ -95,13 +95,10 @@ class LaunchFeatureGate(unittest.TestCase):
         dispatch = source('Expedition/UI/ExpeditionDispatchUILogic.mlua')
         self.assertIn('self.MutationButton.Entity.Enable = _LaunchFeatureGateLogic:IsMakerOnlyVisible()', dispatch)
         self.assertRegex(dispatch, r'history\.Enable = step == "DUNGEON" and _LaunchFeatureGateLogic:IsMakerOnlyVisible\(\)')
-        # 2026-10-18: auto exploration and league auto progress are open in live play (the clear rule is server-side).
+        # 2026-10-18: auto exploration is open in live play (the clear rule is server-side); league auto progress was removed on 2026-10-23.
         toggle = dispatch[dispatch.index('method void RefreshAutoExploreToggle'):]
         toggle = toggle[:toggle.index('\n\t@ExecSpace')]
         self.assertNotIn('IsMakerOnlyVisible', toggle)
-        league = source('League/UI/LeagueEntryUILogic.mlua')
-        self.assertNotRegex(league, r'AutoProgress[^\n]*IsMakerOnlyVisible')
-        self.assertNotIn('not _LaunchFeatureGateLogic:IsMakerOnlyVisible() then return end', league)
 
     def test_notice_copy_exists_in_every_language(self):
         with open(CATALOGS / 'LocaleHeadquartersData.csv', encoding='utf-8-sig', newline='') as handle:
