@@ -80,7 +80,9 @@ script LeagueStandingsTransitionAnimatorLogic extends Logic
 					isPlayer = data.isPlayer == true,
 					matchGroup = data.matchGroup or "NONE",
 					-- A fixed label (e.g. playoff "2/3") replaces the rolling points column when supplied.
-					pointsLabel = data.pointsLabel
+					pointsLabel = data.pointsLabel,
+					-- Likewise a fixed last-column label (duel win rate / game difference) replaces the rolling score.
+					performanceLabel = data.performanceLabel
 				}
 				table.insert(self.RowBindings, binding)
 				self:ApplyInitialRowState(binding, tierConfig)
@@ -167,13 +169,15 @@ script LeagueStandingsTransitionAnimatorLogic extends Logic
 		-- Performance Score
 		local perfText = entity:GetChildByName("PerformanceText")
 		if isvalid(perfText) and perfText.TextGUIRendererComponent ~= nil then
-			perfText.TextGUIRendererComponent.Text = tostring(b.beforePerformance)
+			perfText.TextGUIRendererComponent.Text = b.performanceLabel ~= nil and tostring(b.performanceLabel)
+				or tostring(b.beforePerformance)
 		end
 
 		-- Performance Gain
 		local perfGain = entity:GetChildByName("PerformanceGainText")
 		if isvalid(perfGain) and perfGain.TextGUIRendererComponent ~= nil then
-			perfGain.TextGUIRendererComponent.Text = b.gainedPerformance > 0 and ("+" .. tostring(b.gainedPerformance)) or ""
+			perfGain.TextGUIRendererComponent.Text = b.performanceLabel == nil and b.gainedPerformance > 0
+				and ("+" .. tostring(b.gainedPerformance)) or ""
 			perfGain.Enable = false
 		end
 
@@ -231,7 +235,7 @@ script LeagueStandingsTransitionAnimatorLogic extends Logic
 					pointsGain.Enable = true
 				end
 				local perfGain = entity:GetChildByName("PerformanceGainText")
-				if isvalid(perfGain) and b.gainedPerformance > 0 then
+				if isvalid(perfGain) and b.performanceLabel == nil and b.gainedPerformance > 0 then
 					perfGain.Enable = true
 				end
 
@@ -243,7 +247,7 @@ script LeagueStandingsTransitionAnimatorLogic extends Logic
 				end
 
 				local perfText = entity:GetChildByName("PerformanceText")
-				if isvalid(perfText) and perfText.TextGUIRendererComponent ~= nil then
+				if isvalid(perfText) and perfText.TextGUIRendererComponent ~= nil and b.performanceLabel == nil then
 					_UIMotionLogic:CountUp(perfText.TextGUIRendererComponent, b.beforePerformance, b.afterPerformance, 1.2, nil)
 				end
 			end
@@ -347,7 +351,8 @@ script LeagueStandingsTransitionAnimatorLogic extends Logic
 				local perfText = entity:GetChildByName("PerformanceText")
 				if isvalid(perfText) and perfText.TextGUIRendererComponent ~= nil then
 					_UIMotionLogic:CancelCountUp(perfText.TextGUIRendererComponent)
-					perfText.TextGUIRendererComponent.Text = tostring(b.afterPerformance)
+					perfText.TextGUIRendererComponent.Text = b.performanceLabel ~= nil and tostring(b.performanceLabel)
+						or tostring(b.afterPerformance)
 				end
 
 				-- Delta Badge

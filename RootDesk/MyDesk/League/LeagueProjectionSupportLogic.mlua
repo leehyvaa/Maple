@@ -138,6 +138,14 @@ script LeagueProjectionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string StandingsMetric(boolean duel, integer roundsToWin)
+		-- What the standings' last column shows (2026-10-24): a series tier the game difference, a single-game tier
+		-- the win rate; a pre-revamp exploration season keeps its exploration score.
+		if not duel then return "PERFORMANCE" end
+		return roundsToWin > 1 and "ROUND_DIFF" or "WIN_RATE"
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildMemberView(table rosterMember)
 		-- Projects one fixed roster member for the rival roster list.
 		return { memberIndex = rosterMember.memberIndex or 0, displayName = rosterMember.displayName or "",
@@ -375,6 +383,8 @@ script LeagueProjectionSupportLogic extends Logic
 		}
 		-- Duel seasons (2026-10-23): side size, series length, opponent visibility and the next opponent header.
 		view.format = season ~= nil and (season.format or "") or ""
+		view.standingsMetric = self:StandingsMetric(_LeagueSeasonDomainLogic:IsDuelSeason(season),
+			season ~= nil and (season.roundsToWin or 1) or 1)
 		if _LeagueSeasonDomainLogic:IsDuelSeason(season) then
 			view.battleSize = season.battleSize or 0
 			view.roundsToWin = season.roundsToWin or 1

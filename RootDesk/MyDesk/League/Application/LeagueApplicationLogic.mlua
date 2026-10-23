@@ -537,6 +537,7 @@ script LeagueApplicationLogic extends Logic
 		view.recommendedPower = view.dungeonGrade ~= "" and _LeagueRivalRosterLogic:GradeAnchor(view.dungeonGrade) or 0
 		view.rewardTable = _LeagueProjectionSupportLogic:BuildRewardTableView()
 		view.duelBattle = self:BuildEntryDuelBoard(data, view.dungeonGrade)
+		if view.duelBattle ~= nil then self:WarmMatchday(owner) end
 		log("DE-LEAGUE ENTRY_OPTIONS candidates=" .. tostring(#candidates)
 			.. " rivals=" .. tostring(#view.rivalRosters) .. " presets=" .. tostring(view.dispatchPresets ~= nil)
 			.. " recommended=" .. tostring(view.recommendedPower)
@@ -688,14 +689,9 @@ script LeagueApplicationLogic extends Logic
 		local results = nil
 		if playerResult ~= nil then
 			results = { playerResult }
-			for _, pair in ipairs(round.pairs) do
-				if pair[1] ~= round.playerTeamIndex and pair[2] ~= round.playerTeamIndex then
-					local simulated = _LeagueDuelBattleDomainLogic:SimulateAiSeries(season, roundIndex, pair[1], pair[2],
-						resolved.teams)
-					if not simulated.ok then return self:Failure(simulated.code) end
-					table.insert(results, simulated.result)
-				end
-			end
+			local matchday = self:ResolveMatchdayResults(domains, season, roundIndex, round, resolved.teams)
+			if not matchday.ok then return self:Failure(matchday.code) end
+			for _, result in ipairs(matchday.results) do table.insert(results, result) end
 		end
 		-- The simulations yielded frames; commit only onto the exact version the request was planned against.
 		local current = domains.league:GetData()
@@ -727,6 +723,7 @@ script LeagueApplicationLogic extends Logic
 			view.entryVersion = stored ~= nil and stored.dataVersion or working.dataVersion
 			view.duelBattle = self:BuildEntryDuelBoard(working, view.dungeonGrade)
 			reply = { ok = true, code = "OK", seriesDone = false, replay = replay, league = view }
+			self:WarmMatchday(owner)
 		else
 			local settled = self:SettleDuelRound(domains, working, results, clientActionId)
 			if not settled.ok then return settled end
@@ -739,6 +736,119 @@ script LeagueApplicationLogic extends Logic
 			.. " standIns=" .. tostring(resolved.standIn) .. " rosterReads=" .. tostring(resolved.read or 0))
 		if domains.league._T ~= nil then domains.league._T.duelLastReply = { actionId = clientActionId, reply = reply } end
 		return reply
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MatchdayPairs(table round)
+		-- The AI pairs of one duel round (every pair without the player), in schedule order.
+		local list = {}
+		for _, pair in ipairs(round.pairs) do
+			if pair[1] ~= round.playerTeamIndex and pair[2] ~= round.playerTeamIndex then table.insert(list, pair) end
+		end
+		return list
+	end
+
+	@ExecSpace("ServerOnly")
+	method string MatchdayKey(table season, integer roundIndex, table aiPairs, table teams)
+		-- Every input of the round's AI series as sorted-key text, so equal keys simulate to equal results.
+		local function encode(value)
+			local kind = type(value)
+			if kind == "number" then
+				return value == math.floor(value) and tostring(math.floor(value)) or tostring(value)
+			end
+			if kind ~= "table" then return kind .. ":" .. tostring(value) end
+			local keys = {}
+			for key, _ in pairs(value) do table.insert(keys, key) end
+			table.sort(keys, function(left, right) return type(left) .. tostring(left) < type(right) .. tostring(right) end)
+			local parts = {}
+			for _, key in ipairs(keys) do table.insert(parts, tostring(key) .. "=" .. encode(value[key])) end
+			return "{" .. table.concat(parts, ",") .. "}"
+		end
+		local sides = {}
+		for _, pair in ipairs(aiPairs) do table.insert(sides, { pair[1], pair[2], teams[pair[1]], teams[pair[2]] }) end
+		return encode({ seed = season.seasonSeed, seasonIndex = season.seasonIndex, tierId = season.tierId,
+			roundIndex = roundIndex, battleSize = season.battleSize, roundsToWin = season.roundsToWin, sides = sides })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SimulateMatchday(table season, integer roundIndex, table aiPairs, table teams)
+		-- Plays every AI series of the round with the given resolved sides, in schedule order.
+		local results = {}
+		for _, pair in ipairs(aiPairs) do
+			local simulated = _LeagueDuelBattleDomainLogic:SimulateAiSeries(season, roundIndex, pair[1], pair[2], teams)
+			if not simulated.ok then return simulated end
+			table.insert(results, simulated.result)
+		end
+		return { ok = true, code = "OK", results = results }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveMatchdayResults(table domains, table season, integer roundIndex, table round, table teams)
+		-- The round's AI series for the deciding start (2026-10-24). A warm-up that played the very same inputs is
+		-- reused -- waited for while it still runs -- so the reply is not held behind 5-15 battles after the
+		-- countdown; any other case plays them now exactly as before.
+		local aiPairs = self:MatchdayPairs(round)
+		local key = self:MatchdayKey(season, roundIndex, aiPairs, teams)
+		local warm = domains.league._T ~= nil and domains.league._T.duelMatchday or nil
+		if warm ~= nil and warm.key == key then
+			local source = warm.running and "WAITED" or "WARM"
+			local resumeSeconds = _CombatRuntimeCatalogLogic:GetInteger("SIMULATION_RESUME_DELAY_MS")
+				/ _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND")
+			while warm.running do wait(resumeSeconds) end
+			if warm.results ~= nil then
+				log("DE-LEAGUE DUEL_MATCHDAY source=" .. source .. " round=" .. tostring(roundIndex)
+					.. " pairs=" .. tostring(#warm.results))
+				return { ok = true, code = "OK", results = _MasterDataValueLogic:CopyValue(warm.results) }
+			end
+		end
+		log("DE-LEAGUE DUEL_MATCHDAY source=LIVE round=" .. tostring(roundIndex) .. " pairs=" .. tostring(#aiPairs)
+			.. " warm=" .. tostring(warm ~= nil))
+		return self:SimulateMatchday(season, roundIndex, aiPairs, teams)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void WarmMatchday(Entity owner)
+		-- Plays the current round's AI series in the background while the board is open, so the deciding start
+		-- only plays the player's own game. Runtime cache only (PlayerLeagueComponent._T): nothing is stored.
+		_TimerService:SetTimerOnce(function()
+			local ok, err = pcall(function() self:RunMatchdayWarmup(owner) end)
+			if not ok then log_warning("DE-LEAGUE DUEL_MATCHDAY_WARM_FAILED err=" .. tostring(err)) end
+		end, 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RunMatchdayWarmup(Entity owner)
+		-- One warm-up per distinct input set; the sides are resolved the way the deciding start resolves them.
+		if not isvalid(owner) then return end
+		local domains = self:ResolveDomains(owner)
+		if domains == nil or domains.league._T == nil then return end
+		local data = domains.league:GetData()
+		if data == nil or not data.hasSeason then return end
+		local season = data.season
+		if not _LeagueSeasonDomainLogic:IsDuelSeason(season) or season.phase ~= "DUEL"
+			or not _LeagueSeasonDomainLogic:HasRemainingRound(season) then return end
+		local roundIndex = season.currentRound
+		local round = _LeagueScheduleDomainLogic:ResolveDuelPairs(season, roundIndex)
+		if round == nil then return end
+		local aiPairs = self:MatchdayPairs(round)
+		local teamIndexes = {}
+		for _, pair in ipairs(aiPairs) do
+			table.insert(teamIndexes, pair[1])
+			table.insert(teamIndexes, pair[2])
+		end
+		local resolved = _LeagueDuelBattleDomainLogic:ResolveLiveTeams(season, teamIndexes, "")
+		if not resolved.ok then return end
+		local key = self:MatchdayKey(season, roundIndex, aiPairs, resolved.teams)
+		local cache = domains.league._T
+		if cache.duelMatchday ~= nil and cache.duelMatchday.key == key then return end
+		local entry = { key = key, running = true }
+		cache.duelMatchday = entry
+		local startedMs = DateTime.UtcNow.Elapsed
+		local ok, simulated = pcall(function() return self:SimulateMatchday(season, roundIndex, aiPairs, resolved.teams) end)
+		entry.running = false
+		if ok and simulated.ok then entry.results = simulated.results end
+		log("DE-LEAGUE DUEL_MATCHDAY_WARM round=" .. tostring(roundIndex) .. " pairs=" .. tostring(#aiPairs)
+			.. " ok=" .. tostring(entry.results ~= nil) .. " ms=" .. tostring(DateTime.UtcNow.Elapsed - startedMs))
 	end
 
 	@ExecSpace("ServerOnly")

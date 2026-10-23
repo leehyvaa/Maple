@@ -558,6 +558,15 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		local rows = self:ResolveDisplayRows(league)
 		local zones = self:ResolveZones(league)
 		self:RenderZoneLegend(zones)
+		-- A duel season shows its win rate (single games) or game difference (series); the playoff race and a
+		-- pre-revamp season keep the exploration score (2026-10-24).
+		local metric = league ~= nil and rows == league.standings and tostring(league.standingsMetric or "") or ""
+		if metric ~= "WIN_RATE" and metric ~= "ROUND_DIFF" then metric = "PERFORMANCE" end
+		local scoreHeader = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/LeaguePanel/ColumnScore")
+		if isvalid(scoreHeader) and scoreHeader.TextGUIRendererComponent ~= nil then
+			scoreHeader.TextGUIRendererComponent.Text = _LeagueZonePresentationLogic:StandingsMetricHeader(metric,
+				"ui.league.column_score")
+		end
 		for index = 1, self.RowCount do
 			local zoneEntity = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index) .. "Zone")
 			local zone = rows[index] ~= nil and _LeagueZonePresentationLogic:ResolveZone(rows[index].rank or index, zones) or ""
@@ -629,7 +638,12 @@ script HeadquartersLeaguePresenterLogic extends Logic
 				pointsEntity.TextGUIRendererComponent.FontColor = textColor
 			end
 			if isvalid(scoreEntity) then
-				scoreEntity.TextGUIRendererComponent.Text = row ~= nil and self:FormatScore(row.performance or 0) or ""
+				local scoreText = ""
+				if row ~= nil then
+					scoreText = metric == "PERFORMANCE" and self:FormatScore(row.performance or 0)
+						or _LeagueZonePresentationLogic:FormatStandingsMetric(metric, row)
+				end
+				scoreEntity.TextGUIRendererComponent.Text = scoreText
 				scoreEntity.TextGUIRendererComponent.FontColor = textColor
 			end
 		end

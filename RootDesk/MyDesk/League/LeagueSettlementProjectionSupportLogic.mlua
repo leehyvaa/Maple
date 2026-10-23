@@ -212,6 +212,9 @@ script LeagueSettlementProjectionSupportLogic extends Logic
 				beforePerformance = beforePerf,
 				afterPerformance = afterPerf,
 				gainedPerformance = matchEntry ~= nil and matchEntry.score or (afterPerf - beforePerf),
+				played = afterRow.played or 0,
+				wins = afterRow.wins or 0,
+				roundDiff = afterRow.roundDiff or 0,
 				matchGroup = matchInfo ~= nil and matchInfo.group or "NONE",
 				matchPlacement = matchEntry ~= nil and matchEntry.placement or 0
 			})
@@ -271,6 +274,8 @@ script LeagueSettlementProjectionSupportLogic extends Logic
 
 		-- A duel settlement (2026-10-23) carries its own pair results instead of dungeon entries.
 		local duel = nil
+		local standingsMetric = _LeagueProjectionSupportLogic:StandingsMetric(p.format == "DUEL_V1",
+			tier ~= nil and (tier.roundsToWin or 1) or 1)
 		if p.format == "DUEL_V1" then
 			duel = { won = p.won == true, points = p.points or 0, playerResult = p.playerResult,
 				otherResults = p.otherResults or {} }
@@ -285,6 +290,7 @@ script LeagueSettlementProjectionSupportLogic extends Logic
 			schemaVersion = 1,
 			format = p.format or "",
 			duel = duel,
+			standingsMetric = standingsMetric,
 			settlementId = p.settlementId or "",
 			seasonIndex = p.seasonIndex or 1,
 			tierId = p.tierId or "",

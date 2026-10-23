@@ -186,6 +186,12 @@ script LeagueMatchSettlementUILogic extends Logic
 
 		local breakdownPanel = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/BreakdownPanel")
 		if isvalid(breakdownPanel) then breakdownPanel.Enable = s.format ~= "DUEL_V1" end
+		-- A duel row shows the series score ("0 : 2"); an exploration settlement keeps its exploration score.
+		local scoreHeader = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/MatchPanel/HeaderScore")
+		if isvalid(scoreHeader) and scoreHeader.TextGUIRendererComponent ~= nil then
+			scoreHeader.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(s.format == "DUEL_V1"
+				and "ui.league.column_series_score" or "ui.league.044")
+		end
 		if s.format == "DUEL_V1" and type(s.duel) == "table" then
 			self:RenderDuelSettlement(s)
 			return

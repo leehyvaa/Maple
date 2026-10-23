@@ -146,17 +146,19 @@ b.empty(`${F}/DuelRoundBanner`, { anchor: "middle-center", pos: [0, 290], rect_s
 canvas(`${F}/DuelRoundBanner`, false);
 emboss(`${F}/DuelRoundBanner/Text`, { pos: [0, 0], size: [1000, 220], fs: 160, depth: 9 });
 
-// Fog over the opponent half (cells x 35..516, y -250..250 plus the actors standing on them). Four soft banks
-// overlap below the PC top-right reserved zone; LeagueDuelBoardUILogic drifts them gently, then slides them apart
-// and fades them out on the start.
+// Fog over the opponent half (cells x 35..516, y -250..250 plus the actors standing on them). Five soft banks
+// overlap; LeagueDuelBoardUILogic drifts them gently, then slides them apart and fades them out on the start.
 const fogEnable = b.find(`${F}/DuelFog`) ? b.find(`${F}/DuelFog`).jsonString.enable : false;
-b.empty(`${F}/DuelFog`, { anchor: "middle-center", pos: [290, 40], rect_size: [880, 740], enable: fogEnable });
+b.empty(`${F}/DuelFog`, { anchor: "middle-center", pos: [470, 0], rect_size: [1100, 1080], enable: fogEnable });
 canvas(`${F}/DuelFog`, false);
+// The whole right half: from the board's centre line to past the right edge and from top to bottom (2026-10-24).
+// Decoration only, so it may sit under the PC top-right buttons and spill off the canvas (L012/L013 warnings).
 const fogLayers = [
-  ["Back", FOG_BANK, [0, 0], [1000, 700], false, 1],
-  ["Upper", FOG_DRIFT, [-30, 170], [900, 440], true, 0.95],
-  ["Lower", FOG_DRIFT, [60, -190], [980, 500], false, 0.95],
-  ["Front", FOG_BANK, [100, -30], [980, 620], true, 0.9],
+  ["Back", FOG_BANK, [-90, 0], [1180, 1120], false, 1],
+  ["Upper", FOG_DRIFT, [-70, 360], [1200, 560], true, 0.95],
+  ["Lower", FOG_DRIFT, [-40, -360], [1200, 560], false, 0.95],
+  ["Right", FOG_BANK, [400, 0], [800, 1150], true, 0.95],
+  ["Front", FOG_BANK, [-30, 0], [1100, 760], true, 0.9],
 ];
 for (const [name, ruid, pos, size, flip, alpha] of fogLayers) {
   b.sprite(`${F}/DuelFog/${name}`, { anchor: "middle-center", pos, rect_size: size, image_ruid: ruid, color: "#E4ECF6", alpha,

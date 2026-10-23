@@ -73,6 +73,27 @@ script LeagueZonePresentationLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string StandingsMetricHeader(string metric, string performanceKey)
+		-- Title of the standings' last column (server standingsMetric); an exploration season keeps the screen's
+		-- own exploration-score label.
+		if metric == "ROUND_DIFF" then return _PresentationCopyCatalogLogic:Text("ui.league.column_round_diff") end
+		if metric == "WIN_RATE" then return _PresentationCopyCatalogLogic:Text("ui.league.column_win_rate") end
+		return _PresentationCopyCatalogLogic:Text(performanceKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatStandingsMetric(string metric, table row)
+		-- A signed game difference ("+3", "0", "-2") or the rounded win share ("60%", "-" before the first game).
+		if metric == "ROUND_DIFF" then
+			local diff = math.floor(tonumber(row.roundDiff) or 0)
+			return diff > 0 and ("+" .. tostring(diff)) or tostring(diff)
+		end
+		local played = math.floor(tonumber(row.played) or 0)
+		if played <= 0 then return "-" end
+		return tostring(math.floor((tonumber(row.wins) or 0) * 100 / played + 0.5)) .. "%"
+	end
+
+	@ExecSpace("ClientOnly")
 	method string TierName(string tierId)
 		-- Localized league tier name, falling back to the raw id.
 		return _PresentationCopyCatalogLogic:ContentText("league_tier", tierId or "", tostring(tierId or ""))

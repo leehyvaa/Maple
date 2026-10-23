@@ -120,7 +120,8 @@ console.log(JSON.stringify(entities.map(e => ({name:e.name, pos:e.pos, size:e.si
     def test_pool_keeps_columns_and_does_not_rescale_on_refresh(self):
         h = create_harness()
         h.load_class("HeadquartersLeaguePresenterLogic", {"EnsureRows", "RenderRows", "ResolveDisplayRows", "ResolveZones", "RenderZoneLegend", "FormatTeamName", "FormatScore"})
-        h.load_class("LeagueZonePresentationLogic", {"ResolveZone", "BuildRuleText"})
+        h.load_class("LeagueZonePresentationLogic", {"ResolveZone", "BuildRuleText", "StandingsMetricHeader",
+            "FormatStandingsMetric"})
         h.load_class("UISafeContentLayoutLogic", {"ResizeTree"})
         h.load_class("SlicedButtonPresentationLogic", {"IsTransitionRetained"})
         h.lua.globals().templateJson = json.dumps(self.entities)
@@ -193,6 +194,19 @@ console.log(JSON.stringify(entities.map(e => ({name:e.name, pos:e.pos, size:e.si
                 __newindex=function(t,k,v) if k=='ImageRUID' then writes=writes+1 stored=v else rawset(t,k,v) end end})
             presenter:RenderRows({standings={{rank=1,displayName='긴 원정대 이름',played=30,points=91,performance=123456,isPlayer=true}}})
             assert(writes==0,'unchanged emblem was re-assigned on refresh')
+            assert(panel.children.ColumnScore.TextGUIRendererComponent.Text=='ui.league.column_score')
+            -- 2026-10-24: a duel season shows its win rate (single games) or game difference (series), never the
+            -- hidden HP tie-break score.
+            local duelRows={{rank=1,displayName='A',played=5,wins=3,roundDiff=4,points=9,performance=42292},
+                {rank=2,displayName='B',played=5,wins=0,roundDiff=-7,points=0,performance=0}}
+            presenter:RenderRows({standingsMetric='WIN_RATE',standings=duelRows})
+            assert(panel.children.ColumnScore.TextGUIRendererComponent.Text=='ui.league.column_win_rate')
+            assert(panel.children.Row1Score.TextGUIRendererComponent.Text=='60%')
+            assert(panel.children.Row2Score.TextGUIRendererComponent.Text=='0%')
+            presenter:RenderRows({standingsMetric='ROUND_DIFF',standings=duelRows})
+            assert(panel.children.ColumnScore.TextGUIRendererComponent.Text=='ui.league.column_round_diff')
+            assert(panel.children.Row1Score.TextGUIRendererComponent.Text=='+4')
+            assert(panel.children.Row2Score.TextGUIRendererComponent.Text=='-7')
         ''')
 
     def test_zone_bands_follow_tier_cutoffs(self):
