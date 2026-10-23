@@ -437,6 +437,23 @@ Recovered resources use the shared validation and normalization boundary during 
 계정 `displaySettings` persist는 오디오와 같이 `load-` bootstrap만 허용한다. 로컬 변경 뒤 늦은 `SERVER_LOADED`는 덮어쓰지 않는다.
 ## Expedition League Season / Match
 
+### 1:1 시즌 (2026-10-23, `season.format="DUEL_V1"`)
+
+시즌 상태는 `season.phase`(`DUEL` → `COMPLETE`)가 소유한다. 다이아의 판 사이 상태는 `season.series`가 소유하며 `pendingMatch`는 쓰지 않는다.
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| 시즌 없음 / 개편 전 시즌 완료 | `EnsureSeason` | 카탈로그 로드 성공 | 등급 `battleSize`·`roundsToWin`·`revealOpponents`로 1:1 시즌 생성, 22라운드 대진·상대 로스터 동결 | `DUEL` 라운드 1 |
+| 개편 전 `REGULAR`/`PLAYOFF` | `EnsureSeason` → `MigrateLegacySeason` | 열린 pendingMatch·미확인 결산 없음 | PLAYOFF면 정규 보상 대기열 추가 → 원본을 `legacySeasonArchive`에 1회 보관 → 같은 등급 다음 번호 1:1 시즌 생성. 진행권·보상 대기열·기록 유지 | `DUEL` 라운드 1 |
+| 개편 전, 열린 경기/결산 있음 | `EnsureSeason` | — | 이관 보류(`LEGACY_PENDING`), 기존 경로로 정산·ACK | ACK 뒤 이관 |
+| `DUEL` | `StartDuelBattle` 첫 판 | 결산 대기 없음, 다이아는 등록 완료, `expectedEntryVersion == dataVersion`, 인원·칸 유효, 진행권 ≥ 1, 다이아 상대 소대 읽기 성공(실패 시 `LEAGUE_RIVAL_READ_FAILED`, 변경 없음) | 한 판 전투, 진행권 1장 소모. 다이아는 그 판 편성을 마커 `formations[판]`에 저장(바뀐 경우 `publicationPending`). 다이아에서 아직 2선승 전이면 `series` 저장 | `DUEL` + series 진행 |
+| `DUEL` + series 진행 | `StartDuelBattle` 다음 판 | 같은 라운드 series | 진행권 소모 없이 한 판 추가 | 같은 상태 또는 결정 |
+| 경기 결정 | 같은 요청 안 | 전투 후 `dataVersion` 재확인 | 같은 라운드 AI 5쌍 실제 전투 → `ApplyDuelRound`(승3/패0, series 해제, 라운드+1) → 보상 상자·`pendingSettlement(DUEL_V1)` | `DUEL` 다음 라운드 또는 `COMPLETE` |
+| 마지막 라운드 결정 | 같은 요청 안 | — | 상위 2 승격 / 11~12 강등 / 나머지 잔류, 시즌 보상 대기열 추가(플레이오프 없음) | `COMPLETE` → ACK 때 이월 |
+| `DUEL` | `BeginMatch`(던전 진입) | — | `LEAGUE_FORMAT_CHANGED`, 변경 없음 | 현재 상태 유지 |
+
+### 개편 전 던전 시즌
+
 시즌 상태는 `season.phase`(`REGULAR` → `PLAYOFF` → `COMPLETE`) 하나가 소유하고, 한 경기의 진행 여부는 `data.pendingMatch.active` 하나가 소유한다. 두 값 모두 ServerOnly이며 클라이언트는 투영만 받는다.
 
 한 경기를 어느 진행 스택이 소유하는지는 `data.pendingMatch.progressMode`(`MANUAL` / `AUTO`)가 정하고,

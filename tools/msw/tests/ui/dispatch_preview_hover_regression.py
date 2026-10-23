@@ -36,6 +36,8 @@ class PreviewHover(unittest.TestCase):
             _SkillGrowthRuleCatalogLogic={GetMasteryLevel=function(_,level)return curve[level] end,
                 GetOwnedMasteryLevel=function(_,level)return curve[level] end}
             _CombatRuntimeCatalogLogic={GetInteger=function(_,key)assert(runtime[key]);return runtime[key]end}
+            -- The dispatch DTO also carries the infinite tower block; this preview contract does not read it.
+            _InfiniteTowerPresentationLogic={BuildDispatchTowerDto=function()return {schemaVersion=1,available=false} end}
             local c=_MonsterSkillCatalogLogic
             c.Rules=catalog_rules;c.Order={};c.EnsureLoaded=function()return true end
             for id in pairs(c.Rules) do table.insert(c.Order,id) end

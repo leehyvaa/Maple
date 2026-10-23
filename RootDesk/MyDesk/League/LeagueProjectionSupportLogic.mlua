@@ -130,7 +130,8 @@ script LeagueProjectionSupportLogic extends Logic
 				table.insert(rows, { rank = row.rank, teamId = row.teamId, teamNameId = row.teamNameId,
 					emblemId = emblemId, displayName = displayName,
 					isPlayer = row.isPlayer, source = row.source, power = row.power,
-					points = row.points, performance = row.performance, played = row.played })
+					points = row.points, performance = row.performance, played = row.played,
+					wins = row.wins or 0, losses = row.losses or 0, roundDiff = row.roundDiff or 0 })
 			end
 		end
 		return rows
@@ -181,7 +182,8 @@ script LeagueProjectionSupportLogic extends Logic
 		for teamIndex, team in ipairs(season.teams) do
 			if team.isPlayer ~= true and #rosters < limit then
 				local members = {}
-				for _, rosterMember in ipairs(team.members or {}) do
+				-- A referenced user team's stored members are only its stand-in; its real roster is read per game.
+				for _, rosterMember in ipairs(team.snapshotId == nil and team.members or {}) do
 					table.insert(members, self:BuildMemberView(rosterMember))
 				end
 				local standing = standingsByTeamId[team.teamId]
@@ -191,6 +193,7 @@ script LeagueProjectionSupportLogic extends Logic
 					power = team.power or 0,
 					rank = standing ~= nil and standing.rank or 0,
 					points = standing ~= nil and standing.points or 0,
+					liveRoster = team.snapshotId ~= nil,
 					members = members })
 			end
 		end
@@ -370,6 +373,18 @@ script LeagueProjectionSupportLogic extends Logic
 			relegateFromRank = tier ~= nil and tier.relegateFromRank or 0,
 			hasRelegation = tier ~= nil and tier.hasRelegation == true
 		}
+		-- Duel seasons (2026-10-23): side size, series length, opponent visibility and the next opponent header.
+		view.format = season ~= nil and (season.format or "") or ""
+		if _LeagueSeasonDomainLogic:IsDuelSeason(season) then
+			view.battleSize = season.battleSize or 0
+			view.roundsToWin = season.roundsToWin or 1
+			view.revealOpponents = season.revealOpponents == true
+			view.ticketRequired = true
+			local round = season.phase == "DUEL"
+				and _LeagueScheduleDomainLogic:ResolveDuelPairs(season, season.currentRound or 1) or nil
+			view.nextOpponent = round ~= nil and self:BuildDuelTeamHeader(season, round.opponentTeamIndex, profile) or nil
+			view.series = self:BuildDuelSeriesView(season)
+		end
 		if season ~= nil and season.outcome ~= nil then
 			view.outcome = { classification = season.outcome.classification or "STAYED",
 				rank = season.outcome.rank or 0, playoffRank = season.outcome.playoffRank or 0,
@@ -382,6 +397,80 @@ script LeagueProjectionSupportLogic extends Logic
 				themeId = data.pendingMatch.themeId or "" }
 		end
 		return view
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDuelTeamHeader(table season, integer teamIndex, table profile)
+		-- Name, mark, power and standing of one duel team; never its members or formation.
+		local team = season ~= nil and season.teams ~= nil and season.teams[teamIndex] or nil
+		if team == nil then return nil end
+		local standing = nil
+		for _, row in ipairs(_LeagueSeasonDomainLogic:BuildStandings(season)) do
+			if row.teamIndex == teamIndex then standing = row break end
+		end
+		local view = _LeagueSettlementProjectionSupportLogic:BuildEntryView({ teamIndex = teamIndex, teamId = team.teamId },
+			season, profile)
+		return { teamIndex = teamIndex, teamId = team.teamId, teamNameId = team.teamNameId or "",
+			displayName = view ~= nil and (view.displayName or "") or (team.displayName or ""),
+			emblemId = view ~= nil and (view.emblemId or "") or (team.emblemId or ""),
+			isPlayer = team.isPlayer == true, source = team.source or "GENERATED", power = team.power or 0,
+			rank = standing ~= nil and standing.rank or 0, points = standing ~= nil and standing.points or 0,
+			wins = standing ~= nil and standing.wins or 0, losses = standing ~= nil and standing.losses or 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDuelSeriesView(table season)
+		-- Games already played in the open series of the current round (Diamond best of three).
+		local series = season ~= nil and season.series or nil
+		local roundIndex = season ~= nil and (season.currentRound or 1) or 0
+		if type(series) ~= "table" or series.roundIndex ~= roundIndex then
+			return { gameIndex = 1, playerWins = 0, opponentWins = 0, games = {} }
+		end
+		local playerWins, opponentWins, games = 0, 0, {}
+		for _, game in ipairs(series.games or {}) do
+			local won = game.winnerTeamIndex == season.playerTeamIndex
+			if won then
+				playerWins += 1
+			else
+				opponentWins += 1
+			end
+			table.insert(games, { won = won, playerHpBp = game.homeHpBp or 0, opponentHpBp = game.awayHpBp or 0 })
+		end
+		return { gameIndex = #games + 1, playerWins = playerWins, opponentWins = opponentWins, games = games }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDuelResultView(table season, table result, table profile)
+		-- One finished pair for settlement screens: both headers, the series score and each game's HP shares.
+		if type(result) ~= "table" then return nil end
+		local games = {}
+		for _, game in ipairs(result.games or {}) do
+			table.insert(games, { winnerTeamIndex = game.winnerTeamIndex, homeHpBp = game.homeHpBp or 0,
+				awayHpBp = game.awayHpBp or 0, endTick = game.endTick or 0 })
+		end
+		return { home = self:BuildDuelTeamHeader(season, result.homeTeamIndex, profile),
+			away = self:BuildDuelTeamHeader(season, result.awayTeamIndex, profile),
+			winnerTeamIndex = result.winnerTeamIndex, homeWins = result.homeWins or 0, awayWins = result.awayWins or 0,
+			games = games }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDuelReplay(table battle, string dungeonId)
+		-- The finished duel battle through the same client-safe filter as dungeon replays (seed and snapshots removed).
+		local replay = _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(battle) or {}
+		replay.presentationKind = "RIVAL"
+		replay.dungeonId = dungeonId
+		replay.themeId = ""
+		replay.leagueDuel = true
+		return replay
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDuelPreparationReplay(table cues, string dungeonId, string simRuleVersion)
+		-- Spawn-only board of the revealed opponent; nothing is simulated yet.
+		return { preparation = true, presentationKind = "RIVAL", dungeonId = dungeonId, themeId = "",
+			simRuleVersion = simRuleVersion, leagueDuel = true,
+			cues = _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(cues) or {} }
 	end
 
 	@ExecSpace("ServerOnly")

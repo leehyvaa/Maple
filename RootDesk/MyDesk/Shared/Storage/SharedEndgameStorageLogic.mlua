@@ -216,9 +216,17 @@ script SharedEndgameStorageLogic extends Logic
 	method table PublishIndexedSnapshot(table snapshot, string storageName, table makerCache, integer indexValue, boolean retainBodyOnIndexFailure)
 		-- Stable membership bodies stay available for retry when their secondary index write fails.
 		if not self:EnsurePolicy() then return { ok = false, code = "STORAGE_POLICY_NOT_READY" } end
+		return self:PublishIndexedSnapshotWithin(snapshot, storageName, makerCache, indexValue, retainBodyOnIndexFailure,
+			self.MaxPayloadBytes)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PublishIndexedSnapshotWithin(table snapshot, string storageName, table makerCache, integer indexValue, boolean retainBodyOnIndexFailure, integer maxPayloadBytes)
+		-- PublishIndexedSnapshot with a caller-owned byte bound (Diamond duel defences carry several formations).
+		if not self:EnsurePolicy() then return { ok = false, code = "STORAGE_POLICY_NOT_READY" } end
 		-- Stores only the normalized public projection so Maker and durable paths share one schema.
 		self:EnsureMakerCaches()
-		local valid = self:ValidatePublicPayload(snapshot)
+		local valid = _SharedEndgameStorageSupportLogic:SupportValidatePublicPayload(maxPayloadBytes, self.MaxJsonDepth, snapshot)
 		if not valid.ok then
 			return valid
 		end

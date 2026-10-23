@@ -52,11 +52,21 @@ script LeagueApplicationLogic extends Logic
 		end
 		local seed = self:BuildSeasonSeed(owner, seasonIndex, tierId)
 		local ownerId = domains.core:GetOrCreatePublicOwnerId()
-		local reference = _LeagueRivalRosterLogic:ReferenceRoster(domains, nil)
-		local created = _LeagueSeasonDomainLogic:CreateSeason({ tier = tier, seasonSeed = seed,
-			seasonIndex = seasonIndex, playerPower = self:ResolveAccountPower(domains),
+		-- Every season since the 2026-10-23 revamp is a duel season sized by its tier.
+		local size = tier.battleSize
+		local reference = _LeagueRivalRosterLogic:ReferenceRosterOfSize(domains, nil, size)
+		local playerPower = 0
+		for _, snapshot in ipairs(reference) do
+			playerPower += snapshot.power
+		end
+		-- Dungeon recommended power is authored for a ROSTER_SIZE squad; a duel side scales it by its own size.
+		local authoredSize = _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE")
+		local anchor = _FixedPointMathLogic:RoundHalfUp(_LeagueRivalRosterLogic:GradeAnchor(tier.dungeonGrade) * size
+			/ math.max(1, authoredSize))
+		local created = _LeagueSeasonDomainLogic:CreateDuelSeason({ tier = tier, seasonSeed = seed,
+			seasonIndex = seasonIndex, playerPower = math.max(1, playerPower),
 			ghosts = self:CollectGhostRosters(tier, ownerId), nowUtcMs = nowUtcMs,
-			anchorPower = _LeagueRivalRosterLogic:GradeAnchor(tier.dungeonGrade), growthReference = reference, ownerId = ownerId,
+			anchorPower = anchor, growthReference = reference, ownerId = ownerId,
 			playerEmblemId = self:ResolveProfile(domains).emblemId })
 		if not created.ok then
 			return { ok = false, code = created.code }
@@ -99,6 +109,14 @@ script LeagueApplicationLogic extends Logic
 			return self:CreateNextSeason(owner, domains, data, entryTierId, 1, nowUtcMs)
 		end
 		local season = data.season
+		if not _LeagueSeasonDomainLogic:IsDuelSeason(season) and season.phase ~= "COMPLETE" then
+			-- A pre-revamp entry or settlement still open finishes on the dungeon path first; its ACK migrates.
+			if domains.league:HasPendingSettlement(data)
+				or (data.pendingMatch ~= nil and data.pendingMatch.active == true) then
+				return { ok = true, code = "LEGACY_PENDING", season = season, mutated = false }
+			end
+			return self:MigrateLegacySeason(owner, domains, data, nowUtcMs)
+		end
 		local policyChanged = false
 		if _LeagueRivalRosterLogic:NeedsRosterMigration(season) then
 			local rebuilt = _LeagueRivalRosterLogic:RebuildGeneratedTeams(season, _LeagueRivalRosterLogic:ReferenceRoster(domains, nil), domains.core:GetOrCreatePublicOwnerId())
@@ -147,6 +165,51 @@ script LeagueApplicationLogic extends Logic
 		end
 		return { ok = true, code = "OK", season = season,
 			mutated = policyChanged or emblemReconciled or regularRewardQueued or completion.code ~= "IN_PROGRESS" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigrateLegacySeason(Entity owner, table domains, table data, integer nowUtcMs)
+		-- 2026-10-23 revamp: an unfinished dungeon season is not played out. Its tier carries over to a fresh duel
+		-- season (next index); standings and schedule restart. Tickets, unclaimed rewards, history and milestones
+		-- stay untouched, a playoff season still owes its regular reward, and the original season is archived once.
+		local season = data.season
+		local tierId = tostring(season.tierId or "")
+		if _LeagueCatalogLogic:GetTier(tierId) == nil then
+			return { ok = false, code = "LEAGUE_TIER_MISSING", mutated = false }
+		end
+		local seasonIndex = tonumber(season.seasonIndex) or 1
+		if not _CoreSchemaLogic:IsFiniteInteger(seasonIndex, 1, 2147483646) then
+			return { ok = false, code = "LEAGUE_SEASON_INDEX_INVALID", mutated = false }
+		end
+		if season.phase == "PLAYOFF" then
+			_LeagueSeasonRewardDomainLogic:EnqueueRegularSeasonReward(data, season)
+			local rewardState = data.seasonRewards
+			if type(rewardState) ~= "table" or math.floor(tonumber(rewardState.lastEnqueuedSeasonIndex) or 0) < seasonIndex then
+				return { ok = false, code = "LEAGUE_SEASON_REWARD_PENDING", mutated = false }
+			end
+		end
+		-- The archive keeps the season record the player's progress lives in (tier, index, seed, phase, round,
+		-- standings, schedule, history, outcome) and each team's identity. Rival roster bodies are reset by the
+		-- revamp and are 80-120 KB of generated/public combat copies, so keeping them would push a migrated
+		-- League past its save budget; membersOmitted records that they were dropped on purpose.
+		local archived = nil
+		if data.legacySeasonArchive == nil then
+			archived = _MasterDataValueLogic:CopyValue(season)
+			for _, team in ipairs(archived.teams or {}) do
+				team.memberCount = type(team.members) == "table" and #team.members or 0
+				team.members = nil
+			end
+			archived.membersOmitted = true
+		end
+		local archive = archived ~= nil and { schemaVersion = 1, reason = "LEAGUE_DUEL_REVAMP_20261023",
+			archivedAtUtcMs = nowUtcMs, season = archived } or nil
+		local created = self:CreateNextSeason(owner, domains, data, tierId, math.floor(seasonIndex) + 1, nowUtcMs)
+		if not created.ok then return { ok = false, code = created.code, mutated = false } end
+		-- A rerun after a rollback keeps the first archive: it is the season that existed when the revamp shipped.
+		if archive ~= nil then data.legacySeasonArchive = archive end
+		log("DE-LEAGUE LEGACY_SEASON_MIGRATED tier=" .. tierId .. " from=" .. tostring(seasonIndex)
+			.. " phase=" .. tostring(season.phase) .. " archived=" .. tostring(archive ~= nil))
+		return { ok = true, code = "OK", season = created.season, mutated = true }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -307,7 +370,7 @@ script LeagueApplicationLogic extends Logic
 			if marker.setupComplete == true then
 				return { ok = true, code = "DIAMOND_ROSTER_REGISTERED", registrationOnly = true, duplicate = true }
 			end
-			return _DiamondLeagueRegistrationLogic:Register(owner, domains, data, marker.memberIds, clientActionId)
+			return _DiamondLeagueRegistrationLogic:Register(owner, domains, data, marker.memberIds, clientActionId, marker.formations)
 		end
 		if data.pendingMatch ~= nil and data.pendingMatch.active == true then
 			local pending = data.pendingMatch
@@ -338,6 +401,10 @@ script LeagueApplicationLogic extends Logic
 			return self:FailureAfterSeasonEnsure(domains, data, ensured, ensured.code)
 		end
 		local season = data.season
+		-- Duel seasons are played through StartDuelBattle; the dungeon entry stays only for pre-revamp seasons.
+		if _LeagueSeasonDomainLogic:IsDuelSeason(season) then
+			return self:FailureAfterSeasonEnsure(domains, data, ensured, "LEAGUE_FORMAT_CHANGED")
+		end
 		local active = self:ResolveActivePhase(season)
 		if not active.ok then
 			return self:FailureAfterSeasonEnsure(domains, data, ensured, "LEAGUE_SEASON_COMPLETE")
@@ -352,7 +419,7 @@ script LeagueApplicationLogic extends Logic
 					or not _DiamondLeagueRegistrationLogic:HasUsableMarker(domains, data.diamondRoster)))
 		if request.entryIntent == "REGISTER" then
 			if not registrationRequired then return self:FailureAfterSeasonEnsure(domains, data, ensured, "LEAGUE_ENTRY_STATE_CHANGED") end
-			return _DiamondLeagueRegistrationLogic:Register(owner, domains, data, roster.memberIds, clientActionId)
+			return _DiamondLeagueRegistrationLogic:Register(owner, domains, data, roster.memberIds, clientActionId, nil)
 		end
 		if registrationRequired then return self:FailureAfterSeasonEnsure(domains, data, ensured, "LEAGUE_REGISTRATION_REQUIRED") end
 		local grownSeason = nil
@@ -730,12 +797,304 @@ script LeagueApplicationLogic extends Logic
 		view.dispatchPresets = _LeagueProjectionSupportLogic:BuildDispatchPresetView(domains.squads:GetData())
 		view.recommendedPower = view.dungeonGrade ~= "" and _LeagueRivalRosterLogic:GradeAnchor(view.dungeonGrade) or 0
 		view.rewardTable = _LeagueProjectionSupportLogic:BuildRewardTableView()
+		-- Diamond pre-fills every game with the formation last used in that game (also the published defence).
+		local marker = data.diamondRoster
+		local saved = data.season ~= nil and data.season.tierId == "DIAMOND" and _LeagueRivalRosterLogic:HasDiamondMemberIds(marker)
+			and _MasterDataValueLogic:CopyValue(marker.formations) or nil
+		view.duelBattle = self:BuildDuelBoard(data.season, view.dungeonGrade, saved)
 		log("DE-LEAGUE ENTRY_OPTIONS candidates=" .. tostring(#candidates)
 			.. " rivals=" .. tostring(#view.rivalRosters) .. " presets=" .. tostring(view.dispatchPresets ~= nil)
 			.. " recommended=" .. tostring(view.recommendedPower)
 			.. " rewardMatch=" .. tostring(view.rewardTable.match.available)
 			.. " rewardSeason=" .. tostring(view.rewardTable.season.available))
 		return { ok = true, code = "OK", league = view }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDuelBoard(table season, string dungeonGrade, table savedFormations)
+		-- The placement board of the current duel game. A revealed tier shows the opponent's real formation for
+		-- this exact game (the same cells the battle will use); a hidden tier shows nothing until the start reply.
+		if not _LeagueSeasonDomainLogic:IsDuelSeason(season) or season.phase ~= "DUEL" then return nil end
+		local round = _LeagueScheduleDomainLogic:ResolveDuelPairs(season, season.currentRound or 1)
+		if round == nil then return nil end
+		local series = _LeagueProjectionSupportLogic:BuildDuelSeriesView(season)
+		local dungeonId = _LeagueDuelBattleDomainLogic:BackdropDungeonId(dungeonGrade)
+		local board = { roundIndex = season.currentRound, gameIndex = series.gameIndex, battleSize = season.battleSize,
+			savedFormations = savedFormations,
+			revealed = season.revealOpponents == true, dungeonId = dungeonId,
+			countdownSeconds = _LeagueCatalogLogic:GetRuleInteger("DUEL_COUNTDOWN_SECONDS"), timeLimitSeconds = math.floor(_LeagueCatalogLogic:GetRuleInteger("BATTLE_MAX_TICKS")
+				* _CombatRuntimeCatalogLogic:GetInteger("STEP_MS") / _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND")) }
+		if season.revealOpponents ~= true then return board end
+		local team = season.teams[round.opponentTeamIndex]
+		-- A referenced user team is read at the start; previewing its stand-in would show the wrong side.
+		if type(team) ~= "table" or team.snapshotId ~= nil then return board end
+		local combatants = _LeagueDuelBattleDomainLogic:ExpandTeam(team, season.battleSize)
+		if combatants == nil then return board end
+		local cells = _LeagueDuelBattleDomainLogic:ResolveTeamCells(season, team, combatants, season.currentRound,
+			series.gameIndex, "")
+		local state = _HeadlessCombatLogic:InitializeBattleState({},
+			_LeagueDuelBattleDomainLogic:BuildEncounter(combatants, cells), 1)
+		if state == nil or state.invalid == true then return board end
+		_HeadlessCombatLogic:EmitBattleSpawnCues(state.units, state.cues)
+		board.replay = _LeagueProjectionSupportLogic:BuildDuelPreparationReplay(state.cues, dungeonId,
+			_HeadlessCombatLogic.SimRuleVersion)
+		return board
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartDuelBattle(Entity owner, string requestJson, string clientActionId)
+		-- Plays one duel game. The first game of a round spends one pass; the game result, the pass and (when the
+		-- series is decided) the whole matchday -- the simulated AI pairs, standings, chest and settlement -- commit
+		-- in one League write. Nothing is written when the account changed while the battles were simulated.
+		local domains = self:ResolveDomains(owner)
+		if domains == nil then return self:Failure("LEAGUE_DOMAIN_MISSING") end
+		if not _LeagueApplicationSupportLogic:IsLeagueUnlocked(domains) then return self:Failure("LEAGUE_LEVEL_LOCKED") end
+		if not _LeagueCatalogLogic:EnsureLoaded() then return self:Failure(_LeagueCatalogLogic:GetLastErrorCode()) end
+		if not _CoreSchemaLogic:IsOperationId(clientActionId) then
+			return self:Failure("LEAGUE_ACTION_ID_INVALID")
+		end
+		local cached = domains.league._T ~= nil and domains.league._T.duelLastReply or nil
+		if cached ~= nil and cached.actionId == clientActionId then return cached.reply end
+		local data = domains.league:GetData()
+		if data == nil then return self:Failure("LEAGUE_PAYLOAD_INVALID") end
+		local season = data.season
+		if data.hasSeason and _LeagueSeasonDomainLogic:IsDuelSeason(season) and (data.lastSettledActionId == clientActionId
+			or (type(season.series) == "table" and season.series.lastActionId == clientActionId)) then
+			-- The game already committed in an earlier session; the replay is gone but the outcome is not.
+			return { ok = true, code = "OK", duplicate = true,
+				league = _LeagueProjectionSupportLogic:BuildLeagueView(data, _UtcSchedulePolicyLogic:NowUtcMs(), self:ResolveProfile(domains)) }
+		end
+		local decoded, request = pcall(function() return _HttpService:JSONDecode(requestJson) end)
+		if not decoded or type(request) ~= "table" then return self:Failure("LEAGUE_REQUEST_INVALID") end
+		if domains.league:HasPendingSettlement(data) then return self:Failure("LEAGUE_SETTLEMENT_PENDING") end
+		local expectedVersion = request.expectedEntryVersion
+		if not _CoreSchemaLogic:IsFiniteInteger(expectedVersion, 1, 2147483647) or expectedVersion ~= data.dataVersion then
+			return self:Failure("LEAGUE_ENTRY_VERSION_MISMATCH")
+		end
+		if not _LeagueRewardChestDomainLogic:EnsureLoaded() or _LeagueRewardChestDomainLogic:GetSlotCount() < 1 then
+			return self:Failure("LEAGUE_REWARD_CHEST_UNAVAILABLE")
+		end
+		local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+		local ensured = self:EnsureSeason(owner, domains, data, nowUtcMs)
+		if not ensured.ok then return self:FailureAfterSeasonEnsure(domains, data, ensured, ensured.code) end
+		-- The client planned against the season it was shown; a migration or rollover just now is a new board.
+		if ensured.mutated then return self:FailureAfterSeasonEnsure(domains, data, ensured, "LEAGUE_ENTRY_STATE_CHANGED") end
+		season = data.season
+		if not _LeagueSeasonDomainLogic:IsDuelSeason(season) then return self:Failure("LEAGUE_LEGACY_ENTRY_PENDING") end
+		if not _LeagueSeasonDomainLogic:HasRemainingRound(season) then return self:Failure("LEAGUE_SEASON_COMPLETE") end
+		if _DiamondLeagueRegistrationLogic:IsRequired(data) then return self:Failure("LEAGUE_REGISTRATION_REQUIRED") end
+		local roundIndex = season.currentRound
+		local round = _LeagueScheduleDomainLogic:ResolveDuelPairs(season, roundIndex)
+		if round == nil then return self:Failure("LEAGUE_ROUND_GROUPS_MISSING") end
+		local lineup = _LeagueDuelBattleDomainLogic:ValidateLineup(season, request.memberIds, request.cells)
+		if not lineup.ok then return self:Failure(lineup.code) end
+		local party, cells = {}, {}
+		for index, characterId in ipairs(request.memberIds) do
+			local eligibility = domains.characters:GetEligibility(characterId, domains.pendingJobs)
+			if not eligibility.ok then return self:Failure(eligibility.code or "LEAGUE_ROSTER_INELIGIBLE") end
+			local snapshot = domains.characters:BuildCombatantSnapshot(characterId, domains.inventory)
+			if snapshot == nil then return self:Failure("LEAGUE_ROSTER_SNAPSHOT_INVALID") end
+			table.insert(party, snapshot)
+			cells[index] = math.floor(request.cells[index])
+		end
+		local opponentIndex = round.opponentTeamIndex
+		local priorGames = (type(season.series) == "table" and season.series.roundIndex == roundIndex) and season.series.games or {}
+		local gameIndex = #priorGames + 1
+		-- Refuse an unpaid first game before spending the simulation on it; the real spend happens at commit.
+		if gameIndex == 1 and not _LeagueTicketPolicyLogic:Consume(_MasterDataValueLogic:CopyValue(data.ticket), nowUtcMs).ok then
+			return self:Failure("LEAGUE_TICKET_EMPTY")
+		end
+		-- Referenced user teams fight with their owners' current rosters. A game that may decide the series also
+		-- plays the rest of the matchday, so those sides are read in the same single batch (cached per server).
+		local teamIndexes = { opponentIndex }
+		if gameIndex >= season.roundsToWin then
+			for _, pair in ipairs(round.pairs) do
+				if pair[1] ~= round.playerTeamIndex and pair[2] ~= round.playerTeamIndex then
+					table.insert(teamIndexes, pair[1])
+					table.insert(teamIndexes, pair[2])
+				end
+			end
+		end
+		-- The stored owner id was proven foreign when the season was built; the live check only matches it again.
+		local resolved = _LeagueDuelBattleDomainLogic:ResolveLiveTeams(season, teamIndexes, "")
+		if not resolved.ok then
+			log_warning("DE-LEAGUE DUEL_GHOST_READ_FAILED code=" .. tostring(resolved.detail))
+			return self:Failure(resolved.code)
+		end
+		local opponent = _LeagueDuelBattleDomainLogic:GameTeam(resolved.teams[opponentIndex], gameIndex, season.battleSize)
+		local enemy = _LeagueDuelBattleDomainLogic:ExpandTeam(opponent, season.battleSize)
+		if enemy == nil then return self:Failure("LEAGUE_RIVAL_ROSTER_INVALID") end
+		local salt = season.revealOpponents == true and "" or clientActionId
+		local enemyCells = _LeagueDuelBattleDomainLogic:ResolveTeamCells(season, opponent, enemy, roundIndex, gameIndex, salt)
+		local game = _LeagueDuelBattleDomainLogic:RunGame(party, cells, enemy, enemyCells,
+			_LeagueDuelBattleDomainLogic:GameSeed(season, roundIndex, round.playerTeamIndex, opponentIndex, gameIndex, clientActionId))
+		if not game.ok then return self:Failure(game.code) end
+		local games = _MasterDataValueLogic:CopyValue(priorGames)
+		table.insert(games, _LeagueDuelBattleDomainLogic:GameRecord(season, round.playerTeamIndex, opponentIndex, game))
+		local playerResult = _LeagueDuelBattleDomainLogic:BuildSeriesResult(round.playerTeamIndex, opponentIndex, games,
+			season.roundsToWin)
+		local results = nil
+		if playerResult ~= nil then
+			results = { playerResult }
+			for _, pair in ipairs(round.pairs) do
+				if pair[1] ~= round.playerTeamIndex and pair[2] ~= round.playerTeamIndex then
+					local simulated = _LeagueDuelBattleDomainLogic:SimulateAiSeries(season, roundIndex, pair[1], pair[2],
+						resolved.teams)
+					if not simulated.ok then return self:Failure(simulated.code) end
+					table.insert(results, simulated.result)
+				end
+			end
+		end
+		-- The simulations yielded frames; commit only onto the exact version the request was planned against.
+		local current = domains.league:GetData()
+		if current == nil or current.dataVersion ~= expectedVersion then return self:Failure("LEAGUE_ENTRY_VERSION_MISMATCH") end
+		local working = _MasterDataValueLogic:CopyValue(current)
+		if gameIndex == 1 then
+			local ticket = _LeagueTicketPolicyLogic:Consume(working.ticket, nowUtcMs)
+			if not ticket.ok then
+				-- A refreshed daily grant is still worth keeping even though this game cannot be paid for.
+				if _LeagueTicketPolicyLogic:RefreshDailyGrant(current.ticket, nowUtcMs).changed then domains.league:Store(current) end
+				return self:Failure(ticket.code)
+			end
+		end
+		-- A Diamond game remembers its formation for that game: it pre-fills the next series and is what other
+		-- accounts meet. The changed defence is published by the existing deferred flush (ACK / entry views).
+		self:RememberDiamondFormation(working, gameIndex, request.memberIds, cells)
+		local replay = _LeagueProjectionSupportLogic:BuildDuelReplay(game.battle,
+			_LeagueDuelBattleDomainLogic:BackdropDungeonId(_LeagueCatalogLogic:GetTier(season.tierId).dungeonGrade))
+		local reply = nil
+		if playerResult == nil then
+			working.season.series = { roundIndex = roundIndex, opponentTeamIndex = opponentIndex, games = games,
+				lastActionId = clientActionId, startedAtUtcMs = (type(season.series) == "table"
+					and season.series.roundIndex == roundIndex) and season.series.startedAtUtcMs or nowUtcMs }
+			domains.league:Store(working)
+			reply = { ok = true, code = "OK", seriesDone = false, replay = replay,
+				league = _LeagueProjectionSupportLogic:BuildLeagueView(working, nowUtcMs, self:ResolveProfile(domains)) }
+		else
+			local settled = self:SettleDuelRound(domains, working, results, clientActionId)
+			if not settled.ok then return settled end
+			reply = { ok = true, code = "OK", seriesDone = true, won = settled.won, replay = replay, league = settled.league }
+		end
+		log("DE-LEAGUE DUEL_GAME tier=" .. tostring(season.tierId) .. " round=" .. tostring(roundIndex)
+			.. " game=" .. tostring(gameIndex) .. " opponent=" .. tostring(opponentIndex)
+			.. " winner=" .. tostring(game.battle.winner) .. " endTick=" .. tostring(game.endTick)
+			.. " seriesDone=" .. tostring(playerResult ~= nil) .. " liveTeams=" .. tostring(resolved.live)
+			.. " standIns=" .. tostring(resolved.standIn) .. " rosterReads=" .. tostring(resolved.read or 0))
+		if domains.league._T ~= nil then domains.league._T.duelLastReply = { actionId = clientActionId, reply = reply } end
+		return reply
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RememberDiamondFormation(table working, integer gameIndex, table memberIds, table cells)
+		-- Replaces one game's saved formation of a registered Diamond marker; unchanged formations write nothing new.
+		local marker = working.diamondRoster
+		if working.season == nil or working.season.tierId ~= "DIAMOND"
+			or not _LeagueRivalRosterLogic:HasDiamondMemberIds(marker) or marker.formations[gameIndex] == nil then return end
+		local formation = { memberIds = _MasterDataValueLogic:CopyValue(memberIds), cells = _MasterDataValueLogic:CopyValue(cells) }
+		if _HttpService:JSONEncode(marker.formations[gameIndex]) == _HttpService:JSONEncode(formation) then return end
+		marker.formations[gameIndex] = formation
+		marker.memberIds = _LeagueRivalRosterLogic:UnionMemberIds(marker.formations)
+		marker.version = (marker.version or 1) + 1
+		marker.publicationPending = true
+		log("DE-LEAGUE DIAMOND_FORMATION_SAVED game=" .. tostring(gameIndex) .. " version=" .. tostring(marker.version)
+			.. " members=" .. tostring(#marker.memberIds))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RegisterDiamondDuelRoster(Entity owner, string requestJson, string clientActionId)
+		-- Registers the Diamond defence other accounts meet: one formation per game (battleSize owned members and
+		-- their party-half cells). requestJson = { formations = [ { memberIds, cells } x games ] }.
+		local domains = self:ResolveDomains(owner)
+		if domains == nil then return self:Failure("LEAGUE_DOMAIN_MISSING") end
+		if not _LeagueApplicationSupportLogic:IsLeagueUnlocked(domains) then return self:Failure("LEAGUE_LEVEL_LOCKED") end
+		if not _LeagueCatalogLogic:EnsureLoaded() then return self:Failure(_LeagueCatalogLogic:GetLastErrorCode()) end
+		local data = domains.league:GetData()
+		if data == nil then return self:Failure("LEAGUE_PAYLOAD_INVALID") end
+		local marker = data.diamondRoster
+		if marker ~= nil and marker.registeredActionId == clientActionId and marker.setupComplete == true then
+			return { ok = true, code = "DIAMOND_ROSTER_REGISTERED", registrationOnly = true, duplicate = true }
+		end
+		local decoded, request = pcall(function() return _HttpService:JSONDecode(requestJson) end)
+		if not decoded or type(request) ~= "table" then return self:Failure("LEAGUE_REQUEST_INVALID") end
+		local season = data.season
+		if not data.hasSeason or not _LeagueSeasonDomainLogic:IsDuelSeason(season) or season.tierId ~= "DIAMOND" then
+			return self:Failure("LEAGUE_ENTRY_STATE_CHANGED")
+		end
+		local games = _LeagueRivalRosterLogic:DiamondGameCount()
+		if type(request.formations) ~= "table" or not _CoreSchemaLogic:IsDenseArray(request.formations, games)
+			or #request.formations ~= games then
+			return self:Failure("LEAGUE_ROSTER_COUNT")
+		end
+		local formations = {}
+		for game, formation in ipairs(request.formations) do
+			if type(formation) ~= "table" then return self:Failure("LEAGUE_ROSTER_COUNT") end
+			local lineup = _LeagueDuelBattleDomainLogic:ValidateLineup(season, formation.memberIds, formation.cells)
+			if not lineup.ok then return self:Failure(lineup.code) end
+			local ids, cells = {}, {}
+			for index, characterId in ipairs(formation.memberIds) do
+				local character = domains.characters:FindCharacter(characterId)
+				if character == nil or character.retired == true then return self:Failure("LEAGUE_ROSTER_MEMBER_MISSING") end
+				ids[index] = characterId
+				cells[index] = math.floor(formation.cells[index])
+			end
+			formations[game] = { memberIds = ids, cells = cells }
+		end
+		return _DiamondLeagueRegistrationLogic:Register(owner, domains, data, _LeagueRivalRosterLogic:UnionMemberIds(formations),
+			clientActionId, formations)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SettleDuelRound(table domains, table working, table results, string clientActionId)
+		-- Applies a decided matchday to the working copy, freezes its chest and settlement, and stores it.
+		local rewardChest = _LeagueRewardChestDomainLogic:Roll()
+		if rewardChest == nil then return self:Failure("LEAGUE_REWARD_CHEST_UNAVAILABLE") end
+		local season = working.season
+		local applied = _LeagueSeasonDomainLogic:ApplyDuelRound(season, results)
+		if not applied.ok then return self:Failure(applied.code) end
+		local completion = _LeaguePromotionDomainLogic:ResolveCompletionIfDue(season)
+		if not completion.ok then return self:Failure(completion.code) end
+		if season.phase ~= "DUEL" then
+			_LeagueSeasonRewardDomainLogic:EnqueueRegularSeasonReward(working, season)
+		end
+		working.lastSettledRunId = ""
+		working.lastSettledActionId = clientActionId
+		local profile = self:ResolveProfile(domains)
+		local otherResults = {}
+		for _, result in ipairs(applied.otherResults) do
+			table.insert(otherResults, _LeagueProjectionSupportLogic:BuildDuelResultView(season, result, profile))
+		end
+		local settlement = {
+			active = true,
+			schemaVersion = 1,
+			format = "DUEL_V1",
+			settlementId = "S" .. tostring(season.seasonIndex or 1) .. ":DUEL:R" .. tostring(applied.roundIndex),
+			seasonIndex = season.seasonIndex or 1,
+			tierId = season.tierId or "",
+			phase = "DUEL",
+			roundIndex = applied.roundIndex,
+			playerTeamIndex = season.playerTeamIndex or 1,
+			won = applied.won,
+			points = applied.points,
+			playerResult = _LeagueProjectionSupportLogic:BuildDuelResultView(season, applied.playerResult, profile),
+			otherResults = otherResults,
+			beforeStandings = applied.beforeStandings,
+			afterStandings = applied.afterStandings,
+			postSettlementPhase = season.phase or "DUEL",
+			regularFinalRank = season.finalRank or 0,
+			rewardChest = rewardChest,
+			outcome = season.outcome ~= nil and {
+				classification = season.outcome.classification or "STAYED",
+				rank = season.outcome.rank or 0,
+				playoffRank = 0,
+				nextTierId = season.outcome.nextTierId or ""
+			} or nil
+		}
+		domains.league:SetPendingSettlement(working, settlement)
+		domains.league:Store(working)
+		log("DE-LEAGUE DUEL_SETTLED id=" .. settlement.settlementId .. " won=" .. tostring(applied.won)
+			.. " points=" .. tostring(applied.points) .. " phase=" .. tostring(season.phase))
+		return { ok = true, code = "OK", won = applied.won,
+			league = _LeagueProjectionSupportLogic:BuildLeagueView(working, _UtcSchedulePolicyLogic:NowUtcMs(), profile) }
 	end
 
 end

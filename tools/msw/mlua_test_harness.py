@@ -645,6 +645,11 @@ def create_harness():
     for name in ('NodeLootDomainLogic', 'DungeonEquipmentDomainLogic', 'SoulStonePolicyLogic', 'SoulStonePresentationLogic'):
         if source_inventory.matches(name):
             load_class(name)
+    # The infinite tower's saved-progress check and combat reinforcements (2026-10-23) are authored dependencies of
+    # the Resources load validation and the combat engine; exported releases before them lack the sources.
+    for name in ('InfiniteTowerProgressDomainLogic', 'CombatReinforcementLogic'):
+        if source_inventory.matches(name):
+            load_class(name)
     for name in ('UIRequestWaitLogic', 'ManualRequestRecoveryLogic', 'FacilityRequestRecoveryLogic', 'HeadquartersLeagueRequestLogic', 'CharacterAppearanceRequestRecoveryLogic', 'ExpeditionDispatchRequestRecoveryLogic', 'LeagueEntryRequestRecoveryLogic', 'ChampionsRequestRecoveryLogic', 'ChampionsCommandRecoveryLogic', 'ChampionsRoundRecoveryLogic', 'ChampionsFrozenWriteStorageLogic', 'ChampionsFrozenReplayStorageLogic', 'EphemeralTakeoverRecoveryLogic', 'ResilienceRequestDomainPolicyLogic', 'AccountAvailabilityPresentationLogic', 'LegacyTerminalReferenceStorageLogic', 'LegacyTerminalMigrationLogic',
                  'PersistenceRecoverySupportLogic', 'PersistenceWritePipelineLogic'):
         if source_inventory.matches(name):

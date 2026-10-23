@@ -34,7 +34,7 @@ class LeagueSeasonRewardOutboxRollover(unittest.TestCase):
         ):
             cls.harness.load_class(name)
         cls.harness.load_class("LeagueSeasonDomainLogic", {
-            "CreateSeason", "HasRemainingRound", "HasRemainingPlayoffMatch"})
+            "CreateSeason", "CreateDuelSeason", "IsDuelSeason", "HasRemainingRound", "HasRemainingPlayoffMatch"})
         cls.harness.load_class("LeagueApplicationSupportLogic", {"Deliver"})
         cls.harness.load_class("LeagueApplicationLogic", {
             "AcknowledgeSettlement", "EnsureSeason", "CreateNextSeason"})
@@ -50,7 +50,7 @@ class LeagueSeasonRewardOutboxRollover(unittest.TestCase):
             production_core={ack=_LeagueApplicationLogic.AcknowledgeSettlement,
                 ensure=_LeagueApplicationLogic.EnsureSeason,
                 rollover=_LeagueApplicationLogic.CreateNextSeason,
-                create=_LeagueSeasonDomainLogic.CreateSeason,
+                create=_LeagueSeasonDomainLogic.CreateDuelSeason,
                 enqueue=_LeagueSeasonRewardDomainLogic.EnqueueRegularSeasonReward,
                 deliver=_LeagueApplicationSupportLogic.Deliver,
                 grant=_ResourceLedgerSupportLogic.Grant,
@@ -102,6 +102,9 @@ class LeagueSeasonRewardOutboxRollover(unittest.TestCase):
                 if row.enabled=='true' then
                     local tier=copy(row)
                     tier.tierOrder=tonumber(row.tierOrder)
+                    -- Duel side size and series length (2026-10-23) are integers like the production loader.
+                    tier.battleSize=tonumber(row.battleSize); tier.roundsToWin=tonumber(row.roundsToWin)
+                    tier.revealOpponents=row.revealOpponents=='true'
                     table.insert(tiers,tier); tiersById[tier.tierId]=tier
                 end
             end
@@ -143,6 +146,12 @@ class LeagueSeasonRewardOutboxRollover(unittest.TestCase):
             -- Unrelated AI roster generation is fixed; season and schedule are authored methods.
             _LeagueRivalRosterLogic={NeedsRosterMigration=function() return false end,
                 ReferenceRoster=function() return {{power=10},{power=20},{power=30}} end,
+                -- Every rollover since the 2026-10-23 revamp creates a tier-sized duel season.
+                ReferenceRosterOfSize=function(_,_,_,size)
+                    local roster={}
+                    for index=1,size do roster[index]={power=10*index} end
+                    return roster
+                end,
                 GradeAnchor=function() return 60 end}
             _LeagueTeamDomainLogic={ReconcileEmblems=function() return false end,
                 BuildSeasonTeams=function(_,request)
@@ -223,7 +232,7 @@ class LeagueSeasonRewardOutboxRollover(unittest.TestCase):
             assert(_LeagueApplicationLogic.AcknowledgeSettlement==production_core.ack)
             assert(_LeagueApplicationLogic.EnsureSeason==production_core.ensure)
             assert(_LeagueApplicationLogic.CreateNextSeason==production_core.rollover)
-            assert(_LeagueSeasonDomainLogic.CreateSeason==production_core.create)
+            assert(_LeagueSeasonDomainLogic.CreateDuelSeason==production_core.create)
             assert(_LeagueSeasonRewardDomainLogic.EnqueueRegularSeasonReward==production_core.enqueue)
             assert(_LeagueApplicationSupportLogic.Deliver==production_core.deliver)
             assert(_ResourceLedgerSupportLogic.Grant==production_core.grant)
@@ -253,7 +262,7 @@ class LeagueSeasonRewardOutboxRollover(unittest.TestCase):
             assert(resources:GetData().wallet.expedition_token==expected.BRONZE.expedition_token)
             assert(resources:GetData().appliedOps[operationId..':wallet']==true)
             assert(inventory:GetStackableAmount('engraving_refine_stone_free')==0)
-            assert(saw('code=VERSION_CONFLICT') and saw('DE-LEAGUE SEASON_CREATED'))
+            assert(saw('code=VERSION_CONFLICT') and saw('DE-LEAGUE DUEL_SEASON_CREATED'))
             assert(#writes==1 and writes[1].reason=='LEAGUE_SETTLEMENT_ACK')
             assert(#writes[1].keys==2 and persisted.League and persisted.Resources)
             reload()

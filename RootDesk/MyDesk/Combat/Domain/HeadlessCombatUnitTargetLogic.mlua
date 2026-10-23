@@ -216,6 +216,8 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				unit.stableIndex = offset + index
 				unit.positionMilli = spec.positionMilli or (standoffHalfGap
 					+ math.floor((2 * index - #rivalUnits - 1) * standoffSpacing / 2))
+				-- League duels place rival characters on chosen enemy-half cells (nil keeps the default rows).
+				unit.placementCell = spec.placementCell
 				table.insert(units, unit)
 			end
 		elseif not self:AppendMonsterUnits(units, encounter, encounterKind, standoffHalfGap, standoffSpacing, basisPoints) then
@@ -397,7 +399,9 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				skill = bookLoadout.skill, skills = monsterSkills, skillSources = monsterSkillSources, cooldownUntil = {},
 				attackIntervalMs = spec.attackIntervalMs or defaultAttackIntervalMs,
 				basicSkill = monsterBasicSkill, boss = spec.boss == true, elite = spec.elite == true,
-				appearanceCode = spec.appearanceCode, appearance = spec.appearance
+				appearanceCode = spec.appearanceCode, appearance = spec.appearance,
+				-- Infinite tower: an authored monster-side cell and a mid-battle entry tick (nil elsewhere).
+				placementCell = spec.placementCell, spawnAtTick = spec.spawnAtTick
 			})
 		end
 		for _, monster in ipairs(stagedMonsters) do table.insert(units, monster) end

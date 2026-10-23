@@ -132,6 +132,13 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 					_FeatureIntroCardLogic:RaiseTrigger("DUNGEON_EXPEDITION:MUTATION")
 				end)
 		end
+		if isvalid(context.TowerButton) then
+			handlers.tower = _UIScreenStateLogic:BindClick(handlers, context.TowerButton.Entity,
+				function()
+					-- Invokes SelectGrade with the infinite tower tab captured for this button.
+					context.SelectGrade("TOWER")
+				end)
+		end
 		if isvalid(context.EditDifficultyButton) then
 			handlers.editDifficulty = _UIScreenStateLogic:BindClick(handlers, context.EditDifficultyButton.Entity,
 				function()
@@ -274,6 +281,9 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 					and (_PresentationCopyCatalogLogic:Text("ui.dispatch.094")
 					.. pageSuffix)
 					or _PresentationCopyCatalogLogic:Text("ui.dispatch.094"))
+		end
+		if isvalid(context.TowerButton) then
+			context.SetButtonText(context.TowerButton, _PresentationCopyCatalogLogic:Text("ui.dispatch.tower.tab"))
 		end
 		for index, button in ipairs(dungeonButtons) do
 			context.RenderDungeonButton(button, index)
@@ -605,7 +615,10 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.088")
 			return
 		end
-		if context.GetSelectedGrade() == "" then
+		local preferredGrade = context.TakePreferredGrade()
+		if preferredGrade ~= nil and context.GetCatalogByGrade()[preferredGrade] ~= nil then
+			context.SelectGrade(preferredGrade)
+		elseif context.GetSelectedGrade() == "" then
 			context.SelectGrade("LOWER")
 		end
 		if ownsSetSquad then
@@ -658,6 +671,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		local squadRules = snapshot.squadRules or {}
 		log("DE-DUNGEON-UI MEMBER_SELECTION_SAVED squad=" .. context.GetSelectedSquadId()
 			.. " count=" .. tostring(squadRules.regularMemberRequired or 0))
+		local selected = context.GetSelectedDungeon()
+		if selected ~= nil and selected.grade == "TOWER" then context.StartTower() return end
 		if context.GetAutomaticExploration() then context.StartAuto() else context.StartManual() end
 	end
 

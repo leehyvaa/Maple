@@ -98,9 +98,21 @@ script PlacementCombatGridLogic extends Logic
 	method void InitializeUnits(table units, table snapshots)
 		-- Keep loadouts/stats intact and replace only the old continuous spatial state.
 		local occupied, partyIndex, enemyIndex = {}, 0, 0
+		-- Authored monster cells (infinite tower) are claimed first so no default slot can take them.
+		local authored = {}
+		for _, unit in ipairs(units) do
+			local wanted = unit.team ~= "PARTY" and unit.placementCell or nil
+			if type(wanted) == "number" and wanted == math.floor(wanted) and wanted >= 1 and wanted <= self.CellCount
+				and self:IsReserved(wanted) and authored[wanted] == nil then
+				authored[wanted] = unit
+			end
+		end
 		for _, unit in ipairs(units) do
 			local cell = 0
-			if unit.team == "PARTY" then
+			if unit.team ~= "PARTY" and unit.placementCell ~= nil and authored[unit.placementCell] == unit then
+				enemyIndex += 1
+				cell = unit.placementCell
+			elseif unit.team == "PARTY" then
 				partyIndex += 1
 				cell = (snapshots[partyIndex] or {}).placementCell or self:DefaultCell("PARTY", partyIndex)
 				if cell < 1 or cell > self.CellCount or cell ~= math.floor(cell) or self:IsReserved(cell) or occupied[cell] then
@@ -109,10 +121,12 @@ script PlacementCombatGridLogic extends Logic
 			else
 				enemyIndex += 1
 				cell = self:DefaultCell("MONSTER", enemyIndex)
+				if authored[cell] ~= nil then cell = 0 end
 			end
 			if cell == 0 or occupied[cell] then
 				for fallback = 1, self.CellCount do
-					if not occupied[fallback] and self:IsReserved(fallback) == (unit.team ~= "PARTY") then cell = fallback break end
+					if not occupied[fallback] and authored[fallback] == nil
+						and self:IsReserved(fallback) == (unit.team ~= "PARTY") then cell = fallback break end
 				end
 			end
 			occupied[cell] = true

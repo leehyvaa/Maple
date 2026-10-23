@@ -229,9 +229,11 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 ### 5.9 원정대 리그
 
 - `RequestGetLeague(requestId)`: 현재 리그 순위표 12팀 스냅샷, 진행권 잔액, 보유 상한, 남은 일일 충전 횟수, 경기 가능 여부, 미확인 정산 유무를 조회합니다.
-- `RequestGetLeagueEntry(requestId)`: 출전 대원 3명 선택을 위한 후보 대원 목록과 상대 11팀의 고정 출전 로스터 정보를 조회합니다. 열린 수동 경기와 일치하는 CLAIMED run·COMPLETE settlement cargo가 저장돼 있으면 시즌 처리 전에 리그 결산 대기를 복구하여 기존 정산 화면으로 연결합니다. 보상·진행권·run을 다시 만들지 않으며 HOME의 `RequestGetLeague`에는 이 복구가 없습니다.
+- `RequestGetLeagueEntry(requestId)`: 1:1 시즌에는 배치판 준비 데이터 `duelBattle`(공개 등급은 상대 배치 재생, 카운트다운 3초, 제한 60초, 다이아는 판별 지난 편성 `savedFormations`)을 함께 돌려준다. 개편 전 시즌에는 출전 대원 3명 선택을 위한 후보 대원 목록과 상대 11팀의 고정 출전 로스터 정보를 조회합니다. `rivalRosters`의 다이아 유저 팀은 `liveRoster=true`이며 대원 목록이 비어 있습니다(실제 소대는 판마다 읽음). 열린 수동 경기와 일치하는 CLAIMED run·COMPLETE settlement cargo가 저장돼 있으면 시즌 처리 전에 리그 결산 대기를 복구하여 기존 정산 화면으로 연결합니다. 보상·진행권·run을 다시 만들지 않으며 HOME의 `RequestGetLeague`에는 이 복구가 없습니다.
 - `RequestRechargeLeagueTicket(clientActionId)`: 보유 상한(10장, 충전 후 보유량 기준) 및 일일 충전 한도(3회)를 검증하고 그날 충전 횟수에 따른 차원 결정(1·2·3개)을 지갑에서 원자적으로 차감한 뒤 리그 진행권 5장을 추가 지급합니다.
-- `RequestStartLeagueMatch(rosterJson, autoProgress, clientActionId)`: 출전 대원 3명과 진행 스택(수동/자동)을 검증하고 새 경기일 때만 진행권 1장을 소모하며, `progressMode`를 포함한 `pendingMatch`를 저장합니다. 수동은 후속 `StartRun`으로 ActiveRun을 생성하고, 자동은 ActiveRun 없이 자동 파견 화면 계약을 반환합니다. 이미 열린 경기의 시작 재요청은 `LEAGUE_MATCH_ALREADY_OPEN`으로 거부하며 완료 정산의 복구·확인은 유지합니다.
+- `RequestStartLeagueMatch(rosterJson, autoProgress, clientActionId)`: 개편 전 던전 시즌 전용이며 1:1 시즌에는 `LEAGUE_FORMAT_CHANGED`로 거절한다. 출전 대원 3명과 진행 스택(수동/자동)을 검증하고 새 경기일 때만 진행권 1장을 소모하며, `progressMode`를 포함한 `pendingMatch`를 저장합니다. 수동은 후속 `StartRun`으로 ActiveRun을 생성하고, 자동은 ActiveRun 없이 자동 파견 화면 계약을 반환합니다. 이미 열린 경기의 시작 재요청은 `LEAGUE_MATCH_ALREADY_OPEN`으로 거부하며 완료 정산의 복구·확인은 유지합니다.
+- `RequestStartLeagueDuel(requestJson, clientActionId)` (2026-10-23): 1:1 시즌의 한 판을 치른다. `requestJson={memberIds, cells, expectedEntryVersion}`이며 인원은 시즌 `battleSize`, 칸은 내 진영의 서로 다른 칸이어야 한다. 첫 판에서만 진행권 1장을 쓰고, 경기가 결정되면 같은 라운드의 AI 경기·승점·결산·보상 상자를 League 도메인에 한 번에 반영한다(지연 저장). 응답은 전투 재생(`replay`)과 리그 화면 데이터를 담는다. 같은 action ID 재요청은 진행권·승점을 다시 반영하지 않는다. 다이아에서는 그 판에 쓴 편성을 같은 판 번호의 수비 편성으로 저장한다(바뀐 경우만, 발행은 지연). 다이아 유저 팀은 판마다 공유 저장소의 현재 기록에서 그 판의 편성을 읽으며(서버 캐시 600초), 읽기 실패는 `LEAGUE_RIVAL_READ_FAILED`로 아무것도 쓰지 않는다. 쓸 수 없는 소대는 시즌의 대체 AI가 싸운다.
+- `RequestRegisterLeagueDuelRoster(requestJson, clientActionId)` (2026-10-23): 다이아 1:1 시즌의 수비 편성을 등록·공개한다. `requestJson={formations:[{memberIds[5], cells[5]} x 3판]}`이며 판마다 대원 5명·배치 칸이다. 진행권을 쓰지 않으며 저장·발행·재시도 경계는 기존 다이아 등록과 같다.
 - `RequestPickLeagueRewardChest(settlementId, slotIndex, clientActionId)`: CoreSchema 정수 검증 후 동결 상자 하나를 원자 지급한다. 확정 선택의 재요청은 재지급하지 않는다.
 - `RequestClaimResult(runId, expectedVersion, clientActionId)`: 성공·거절 모두 원래 ID로 응답한다.
 - `RequestAcknowledgeLeagueSettlement(settlementId, clientActionId)`: 같은 settlement의 중복 ACK는 Store/commit 없이 현재 상태를 반환하며 빈 seasonRewards는 안전 JSON 변환을 거친다. 경기 완료 후 2단계 연출(매치 결산 → 12팀 순위 변동)이 끝난 정산 결과를 클라이언트가 확인(ACK)하고, `pendingSettlement`를 해제하며 시즌 종료 라운드일 경우 롤오버를 진행합니다.
@@ -272,6 +274,14 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
   - `RequestSubmitSupportInquiry(category, content, incidentDetails, consentIntegration, clientActionId)`: 서버 유효성 및 호출 제한(계정당 30초, 분당 2회)을 검증하고 문의를 접수한다.
   - `RequestListSupportInquiries(requestId)`: 내 접수 문의 목록을 조회한다.
   - `RequestReadSupportInquiry(inquiryId, requestId)`: 특정 문의 상세 및 처리 상태를 조회한다.
+
+### 5.11 무한의탑 (2026-10-23)
+
+모두 `GameRequestBridgeInfiniteTowerLogic`의 서버 요청이며 결과는 `REQUEST_RESULT`(clientActionId 왕복, `payloadJson.data`)로 돌아온다.
+
+- `RequestPrepareInfiniteTower(floor, squadId, requestId)`: 조회. `squadId`는 대원 선택에서 확정한 소대다(빈 값이면 활성 소대). 지금 깨야 할 층인지 확인하고 몬스터 배치만 담은 준비 리플레이를 돌려준다. 저장하지 않는다.
+- `RequestStartInfiniteTower(floor, squadId, cellsJson, clientActionId)`: 변경. 지정 소대와 배치 칸(왼쪽 칸만, 중복 불가)을 검증하고 서버에서 전투를 시뮬레이션한다. 승리면 진행 기록과 층 보상을 한 UoW로 저장(`INFINITE_TOWER_CLEAR`)한다. 응답의 `rewards`는 실제로 지급한 보상만 담는다(진행 초기화 뒤 다시 깬 층은 빈 목록). 패배·시간 초과는 저장하지 않는다. 대표 거절 코드: `TOWER_FLOOR_ALREADY_CLEARED`·`TOWER_FLOOR_NOT_CURRENT`·`TOWER_FLOOR_NOT_OPEN`·`SQUAD_INVALID`.
+- `RequestInfiniteTowerEditor(action LOAD|SAVE, payloadJson, requestId)`: Maker 플레이 전용 층 편집. 공개 플레이는 `EDITOR_MAKER_ONLY`로 거절하며 계정 데이터를 건드리지 않는다.
 
 
 ## 6. 오류와 복구

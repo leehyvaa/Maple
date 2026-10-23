@@ -1,0 +1,122 @@
+@Logic
+script CombatReinforcementLogic extends Logic
+
+	-- Monsters whose spec carries spawnAtTick (infinite tower reinforcements, 2026-10-23) stay off the opening
+	-- roster and enter the running battle one by one. Encounters without the field never reach this class, so
+	-- every existing battle keeps its byte-identical simulation.
+
+	@ExecSpace("ServerOnly")
+	method table SplitReinforcements(table units)
+		-- Removes the late monsters from the opening roster and returns them in entry order.
+		local pending, index = {}, 1
+		while index <= #units do
+			local unit = units[index]
+			if unit.team == "MONSTER" and type(unit.spawnAtTick) == "number" and unit.spawnAtTick > 0 then
+				table.insert(pending, table.remove(units, index))
+			else
+				index += 1
+			end
+		end
+		table.sort(pending, function(a, b)
+			if a.spawnAtTick ~= b.spawnAtTick then return a.spawnAtTick < b.spawnAtTick end
+			return (a.stableIndex or 0) < (b.stableIndex or 0)
+		end)
+		return pending
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildBarrierTicks(table pending)
+		-- Each entry tick wakes the scheduler even while every unit idles (the party may be waiting for it).
+		local ticks, seen = {}, {}
+		for _, unit in ipairs(pending or {}) do
+			if not seen[unit.spawnAtTick] then
+				seen[unit.spawnAtTick] = true
+				table.insert(ticks, unit.spawnAtTick)
+			end
+		end
+		return ticks
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasPending(table state)
+		-- True while at least one reinforcement has not entered yet; the party cannot win before that.
+		return state ~= nil and state.reinforcements ~= nil and #state.reinforcements > 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SpawnDue(table state, integer tick)
+		-- Places every reinforcement due by this tick on a random free monster-side cell and returns the entered
+		-- units (the caller emits their SPAWN cues). A full monster side defers the queue by one tick.
+		local entered = {}
+		local pending = state.reinforcements
+		if pending == nil then return entered end
+		while #pending > 0 and pending[1].spawnAtTick <= tick do
+			local unit = pending[1]
+			local cell = self:PickCell(state, unit, tick)
+			if cell == 0 then
+				for _, waiting in ipairs(pending) do
+					if waiting.spawnAtTick <= tick then waiting.spawnAtTick = tick + 1 end
+				end
+				-- Only future barriers wake the scheduler; drop passed ones so a long deferral stays one entry.
+				local barriers = state.barrierTicks
+				for index = #barriers, 1, -1 do
+					if barriers[index] <= tick then table.remove(barriers, index) end
+				end
+				table.insert(barriers, tick + 1)
+				break
+			end
+			table.remove(pending, 1)
+			self:Enter(state, unit, cell, tick)
+			table.insert(entered, unit)
+		end
+		return entered
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer PickCell(table state, table unit, integer tick)
+		-- Deterministic per battle seed, unit and tick so a replayed simulation lands on the same cell.
+		local occupied = {}
+		for _, other in ipairs(state.units or {}) do
+			if other.alive and (other.hp or 0) > 0 then occupied[other.cell or 0] = true end
+		end
+		local free = {}
+		for cell = 1, _PlacementCombatGridLogic.CellCount do
+			if _PlacementCombatGridLogic:IsReserved(cell) and not occupied[cell] then table.insert(free, cell) end
+		end
+		if #free == 0 then return 0 end
+		local roll = _DeterministicRandomLogic:HashV1(state.seed or 1,
+			"REINFORCEMENT:" .. tostring(unit.id) .. ":" .. tostring(tick))
+		return free[roll % #free + 1]
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Enter(table state, table unit, integer cell, integer tick)
+		-- Mirrors PlacementCombatGridLogic.InitializeUnits for one unit, then shifts its opening deadlines to the
+		-- entry tick (the same rule as a shared-boss late join) so it does not act before it appears.
+		local point = _CombatGridGeometryLogic:Cell(cell)
+		unit.cell = cell
+		unit.gridQ, unit.gridR = point.q, point.r
+		unit.positionMilli = math.floor(point.x * 10)
+		unit.knockbackMilli = 0
+		unit.spawnTick = tick
+		unit.spawnAtTick = nil
+		unit.nextActionTick = (unit.nextActionTick or 1) + tick
+		unit.nextDecisionTick = (unit.nextDecisionTick or 1) + tick
+		unit.nextCellMoveTick = (unit.nextCellMoveTick or 1) + tick
+		if unit.nextNaturalManaTick ~= nil then unit.nextNaturalManaTick += tick end
+		if unit.naturalManaLastTick ~= nil then unit.naturalManaLastTick = tick end
+		if unit.nextPassiveHealTick ~= nil then unit.nextPassiveHealTick += tick end
+		if unit.v2LastTick ~= nil then unit.v2LastTick = tick end
+		for _, status in pairs(unit.statuses or {}) do
+			if type(status) == "table" and status.eventSource == true then
+				status.expireTick = (status.expireTick or 0) + tick
+				status.nextTick = (status.nextTick or 0) + tick
+			end
+		end
+		table.insert(state.units, unit)
+		if _DiagnosticLogLogic:ShouldLogServer("COMBAT") then
+			log("DE-COMBAT REINFORCEMENT_ENTER unit=" .. tostring(unit.id) .. " monster=" .. tostring(unit.monsterId)
+				.. " cell=" .. tostring(cell) .. " tick=" .. tostring(tick))
+		end
+	end
+end

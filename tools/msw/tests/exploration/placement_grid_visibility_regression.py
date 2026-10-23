@@ -72,7 +72,8 @@ class PublishedPresentationRecovery(unittest.TestCase):
             assert(not pcall(function() v:BindPlacementBoard() end))
             assert(not v.PlacementBoardBound and connected==0)
             ready=true;v:BindPlacementBoard();v:BindPlacementBoard()
-            assert(v.PlacementBoardBound and connected==1)
+            -- Start and the infinite tower retreat button (2026-10-23) are each wired once.
+            assert(v.PlacementBoardBound and connected==2)
         ''')
 
     def test_header_uses_server_mark_and_never_blanks_existing_art(self):

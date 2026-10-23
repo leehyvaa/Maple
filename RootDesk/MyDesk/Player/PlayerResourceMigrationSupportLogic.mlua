@@ -225,6 +225,9 @@ script PlayerResourceMigrationSupportLogic extends Logic
 				end
 			end
 		end
+		-- Infinite tower progress (2026-10-23) is created by the first clear; a present value must stay readable.
+		local towerCode = _InfiniteTowerProgressDomainLogic:ValidateStored(data)
+		if towerCode ~= "" then return { ok = false, code = towerCode } end
 		-- Stored per-theme headers must be readable before the runtime DTO normalizer can interpret them.
 		if type(data.mutationConfigs) == "table" then
 			for key, config in pairs(data.mutationConfigs) do

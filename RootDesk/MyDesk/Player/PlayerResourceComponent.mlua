@@ -339,6 +339,15 @@ script PlayerResourceComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table RecordInfiniteTowerClear(integer floor)
+		-- Advances the infinite tower clear marker inside the caller's unit of work.
+		local data = self:CreateWorkingCopy()
+		local result = _InfiniteTowerProgressDomainLogic:RecordClear(data, floor, DateTime.UtcNow.Elapsed)
+		self:ApplySupportPayload(result)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method void RestorePayload(string payloadJson)
 		-- Restores exact persisted bytes and invalidates every decoded reference, even for identical bytes.
 		if self._T ~= nil and self._T.loadIsolation then error("PERSISTENCE_DOMAIN_UNAVAILABLE") end

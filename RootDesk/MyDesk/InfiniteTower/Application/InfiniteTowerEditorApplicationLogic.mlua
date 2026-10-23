@@ -1,0 +1,143 @@
+@Logic
+script InfiniteTowerEditorApplicationLogic extends Logic
+
+	-- One loopback write at a time; the editor is a single-author Maker tool.
+	property boolean Busy = false
+
+	property string StoreUrl = "http://127.0.0.1:27841/v1/tower-floors"
+
+	@ExecSpace("ServerOnly")
+	method table Result(boolean ok, string code, table payload)
+		-- One editor outcome; the bridge's tracked JSON dispatch encodes it whole, so the client reads `data`.
+		return { ok = ok, code = code, data = payload, version = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table HandleEditor(Entity owner, string action, string payloadJson)
+		-- Maker-only authoring (2026-10-23): LOAD reads the floor CSV through the local save service, SAVE validates
+		-- one floor with the battle's own rules and writes it there. Either way the confirmed file contents replace
+		-- this session's floors so the next tower battle uses them. Published worlds never reach the service.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return self:Result(false, "EDITOR_MAKER_ONLY", nil) end
+		if action ~= "LOAD" and action ~= "SAVE" then return self:Result(false, "EDITOR_ACTION_INVALID", nil) end
+		if not _InfiniteTowerCatalogLogic:EnsureLoaded() then return self:Result(false, "INFINITE_TOWER_CATALOG_INVALID", nil) end
+		if self.Busy then return self:Result(false, "EDITOR_BUSY", nil) end
+		local body = ""
+		if action == "SAVE" then
+			local built = self:BuildSaveBody(payloadJson)
+			if not built.ok then return self:Result(false, built.code, nil) end
+			body = built.body
+		end
+		self.Busy = true
+		local called, response = pcall(function()
+			_HttpService.httpEnabled = true
+			local headers = { ["X-DE-Art-Editor"] = "1" }
+			if action == "LOAD" then return _HttpService:GetAndWait(self.StoreUrl, headers) end
+			return _HttpService:PostAndWait(self.StoreUrl, body, HttpContentType.ApplicationJson, headers)
+		end)
+		self.Busy = false
+		if not called then return self:Result(false, "EDITOR_SERVICE_UNREACHABLE", nil) end
+		return self:ApplyStoreReply(response)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyStoreReply(string response)
+		-- The service answers with the whole file; it becomes this session's floors only if every row parses.
+		local decoded, reply = pcall(function() return _HttpService:JSONDecode(response or "") end)
+		if not decoded or type(reply) ~= "table" then return self:Result(false, "EDITOR_SERVICE_REPLY_INVALID", nil) end
+		if reply.ok ~= true then return self:Result(false, "EDITOR_" .. tostring(reply.error or "SERVICE_FAILED"), nil) end
+		if reply.schema ~= 1 or type(reply.revision) ~= "string" or type(reply.rows) ~= "table" then
+			return self:Result(false, "EDITOR_SERVICE_REPLY_INVALID", nil)
+		end
+		local records = {}
+		for _, row in ipairs(reply.rows) do
+			local record = type(row) == "table" and _InfiniteTowerCatalogLogic:ParseRecordFields(row) or nil
+			if record == nil then return self:Result(false, "EDITOR_FILE_INVALID", nil) end
+			table.insert(records, record)
+		end
+		if not _InfiniteTowerCatalogLogic:ApplyMakerFloors(records) then return self:Result(false, "EDITOR_FILE_INVALID", nil) end
+		return self:Result(true, "OK", self:BuildView(reply.revision))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSaveBody(string payloadJson)
+		-- Rebuilds one floor from the editor's cells and reinforcement; stats and rewards stay authored in the CSV
+		-- (a new floor copies them from the latest floor of the same kind). The battle's validator decides.
+		local request = _RequestPayloadCodecLogic:DecodeRequestJson(payloadJson)
+		if type(request) ~= "table" or type(request.revision) ~= "string" or type(request.floor) ~= "number"
+			or type(request.placements) ~= "table" or type(request.reinforcementMonsterId) ~= "string"
+			or type(request.reinforcementCount) ~= "number" then
+			return { ok = false, code = "EDITOR_REQUEST_INVALID" }
+		end
+		local floorCount = _InfiniteTowerCatalogLogic:GetFloorCount()
+		local floor = math.floor(request.floor)
+		if floor ~= request.floor or floor < 1 or floor > floorCount + 1 then return { ok = false, code = "EDITOR_FLOOR_INVALID" } end
+		local record = _InfiniteTowerCatalogLogic:GetFloor(floor) or self:BuildNewFloor(floor)
+		if record == nil then return { ok = false, code = "EDITOR_FLOOR_INVALID" } end
+		record.placements = {}
+		for _, placement in ipairs(request.placements) do
+			if type(placement) ~= "table" or type(placement.cell) ~= "number" or type(placement.monsterId) ~= "string" then
+				return { ok = false, code = "EDITOR_REQUEST_INVALID" }
+			end
+			table.insert(record.placements, { cell = math.floor(placement.cell), monsterId = placement.monsterId })
+		end
+		record.reinforcementCount = math.floor(request.reinforcementCount)
+		record.reinforcementMonsterId = record.reinforcementCount > 0 and request.reinforcementMonsterId or ""
+		local code = _InfiniteTowerEncounterDomainLogic:ValidateFloor(record)
+		if code ~= "" then return { ok = false, code = code } end
+		return { ok = true, body = _HttpService:JSONEncode({ schema = 1, revision = request.revision,
+			floor = _InfiniteTowerCatalogLogic:FormatRecordFields(record) }) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildNewFloor(integer floor)
+		-- The next floor copies stat scaling and reward from the latest authored floor of the same kind.
+		local bossFloor = _InfiniteTowerEncounterDomainLogic:IsBossFloorNumber(floor)
+		local template = nil
+		for candidate = floor - 1, 1, -1 do
+			local entry = _InfiniteTowerCatalogLogic:GetFloor(candidate)
+			if entry ~= nil and entry.bossFloor == bossFloor then template = entry break end
+		end
+		template = template or _InfiniteTowerCatalogLogic:GetFloor(floor - 1)
+		if template == nil then return nil end
+		return { floor = floor, enabled = true, bossFloor = bossFloor, statGradeOrder = template.statGradeOrder,
+			statBp = template.statBp, placements = {}, reinforcementMonsterId = "", reinforcementCount = 0,
+			rewards = template.rewards }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildView(string revision)
+		-- Everything the editor screen draws: the floors, the monster palette, the counting rules and the free cells.
+		local floors = {}
+		for floor = 1, _InfiniteTowerCatalogLogic:GetFloorCount() do
+			local entry = _InfiniteTowerCatalogLogic:GetFloor(floor)
+			table.insert(floors, { floor = entry.floor, bossFloor = entry.bossFloor, enabled = entry.enabled,
+				placements = entry.placements, reinforcementMonsterId = entry.reinforcementMonsterId,
+				reinforcementCount = entry.reinforcementCount, rewards = entry.rewards,
+				valid = _InfiniteTowerEncounterDomainLogic:ValidateFloor(entry) })
+		end
+		local rules = {}
+		for _, key in ipairs({ "BOSS_FLOOR_INTERVAL", "MIN_MONSTERS_PER_FLOOR", "MAX_SPECIES_PER_FLOOR",
+			"MAX_TOTAL_MONSTERS", "MAX_REINFORCEMENT_COUNT" }) do
+			rules[key] = _InfiniteTowerCatalogLogic:GetRule(key)
+		end
+		return { schemaVersion = 1, revision = revision, floors = floors, palette = self:BuildPalette(), rules = rules }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPalette()
+		-- Monsters the battle accepts (a definition with its skill book), normals first, then by grade and id.
+		local palette = {}
+		for monsterId, definition in pairs(_DungeonContentRepositoryLogic:GetMonsterDefinitions()) do
+			if type(definition) == "table" and _InfiniteTowerEncounterDomainLogic:HasMonsterBook(monsterId) then
+				table.insert(palette, { monsterId = monsterId, displayName = definition.displayName or monsterId,
+					boss = definition.monsterKind == "BOSS", gradeOrder = definition.sourceGradeOrder or 0 })
+			end
+		end
+		table.sort(palette, function(left, right)
+			if left.boss ~= right.boss then return not left.boss end
+			if left.gradeOrder ~= right.gradeOrder then return left.gradeOrder < right.gradeOrder end
+			return left.monsterId < right.monsterId
+		end)
+		return palette
+	end
+end

@@ -1,0 +1,235 @@
+@Logic
+script InfiniteTowerCatalogLogic extends Logic
+
+	property table Floors = nil
+
+	property table Rules = nil
+
+	property integer FloorCount = 0
+
+	property boolean IsReady = false
+
+	property string LastErrorCode = ""
+
+	-- Maker-only: the tower editor publishes its saved floors into this session so the next battle uses them.
+	property boolean MakerOverride = false
+
+	-- Bumped whenever the floor table is replaced, so derived per-floor caches know they are stale.
+	property integer Revision = 0
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Loads the floor and rule tables once at boot so a malformed row is reported before any battle.
+		if self:EnsureLoaded() then
+			log("DE-DATA INFINITE_TOWER_CATALOG_OK floors=" .. tostring(self.FloorCount))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Parses InfiniteTowerRuleData then InfiniteTowerFloorData; one malformed row fails the whole tower.
+		if self.IsReady then return true end
+		local ruleData = _GameDataRepositoryLogic:GetTable("InfiniteTowerRuleData")
+		if ruleData == nil or ruleData:GetRowCount() < 1 then return self:FailLoad("INFINITE_TOWER_RULES_MISSING") end
+		local rules = {}
+		for row = 1, ruleData:GetRowCount() do
+			local key = ruleData:GetCell(row, "ruleKey") or ""
+			local minimum = tonumber(ruleData:GetCell(row, "minValue") or "")
+			local maximum = tonumber(ruleData:GetCell(row, "maxValue") or "")
+			if key == "" or rules[key] ~= nil or minimum == nil or maximum == nil then
+				return self:FailLoad("INFINITE_TOWER_RULE_INVALID:" .. tostring(row))
+			end
+			local value = _TacticalGearCatalogLogic:ReadRequiredInteger(ruleData, row, "value", math.floor(minimum), math.floor(maximum))
+			if value == nil then return self:FailLoad("INFINITE_TOWER_RULE_RANGE:" .. key) end
+			rules[key] = value
+		end
+		for _, key in ipairs(self:RequiredRuleKeys()) do
+			if rules[key] == nil then return self:FailLoad("INFINITE_TOWER_RULE_MISSING:" .. key) end
+		end
+		self.Rules = rules
+		local floorData = _GameDataRepositoryLogic:GetTable("InfiniteTowerFloorData")
+		if floorData == nil or floorData:GetRowCount() < 1 then return self:FailLoad("INFINITE_TOWER_FLOORS_MISSING") end
+		local records = {}
+		for row = 1, floorData:GetRowCount() do
+			local fields = {}
+			for _, column in ipairs(self:FloorColumns()) do fields[column] = floorData:GetCell(row, column) or "" end
+			local record = self:ParseRecordFields(fields)
+			if record == nil then return self:FailLoad("INFINITE_TOWER_FLOOR_FLAG_INVALID:" .. tostring(row)) end
+			table.insert(records, record)
+		end
+		local floors = self:NormalizeFloors(records)
+		if floors == nil then return false end
+		self.Floors, self.FloorCount, self.IsReady, self.LastErrorCode = floors, #floors, true, ""
+		self.MakerOverride = false
+		self.Revision += 1
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RequiredRuleKeys()
+		-- Every rule the editor, the encounter builder and the battle read; a missing one fails the load.
+		return { "BOSS_FLOOR_INTERVAL", "MIN_MONSTERS_PER_FLOOR", "MAX_SPECIES_PER_FLOOR", "MAX_TOTAL_MONSTERS",
+			"MAX_REINFORCEMENT_COUNT", "REINFORCEMENT_DELAY_TICKS", "REINFORCEMENT_INTERVAL_TICKS",
+			"NORMAL_FLOOR_MAX_TICKS", "BOSS_FLOOR_MAX_TICKS", "MAX_CUES" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FloorColumns()
+		-- The floor table's parsed columns; maintainerNote is authoring-only.
+		return { "floor", "enabled", "bossFloor", "statGradeOrder", "statBp", "placements", "reinforcementMonsterId",
+			"reinforcementCount", "rewards" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ParseRecordFields(table fields)
+		-- One floor row as plain strings (the dataset row or the editor store's reply) into a record. Flags must be
+		-- literal true/false (nil then); a malformed number or list stays nil so NormalizeFloors rejects the row.
+		local function integer(text, minimum, maximum)
+			local value = tonumber(text or "")
+			if value == nil or value ~= math.floor(value) or value < minimum or value > maximum then return nil end
+			return math.floor(value)
+		end
+		local enabled, bossFloor = fields.enabled or "", fields.bossFloor or ""
+		if (enabled ~= "true" and enabled ~= "false") or (bossFloor ~= "true" and bossFloor ~= "false") then return nil end
+		return { floor = integer(fields.floor, 1, 1000000), enabled = enabled == "true", bossFloor = bossFloor == "true",
+			statGradeOrder = integer(fields.statGradeOrder, 1, 4), statBp = integer(fields.statBp, 1000, 1000000),
+			placements = self:ParsePlacements(fields.placements or ""),
+			reinforcementMonsterId = fields.reinforcementMonsterId or "",
+			reinforcementCount = integer(fields.reinforcementCount, 0, 1000),
+			rewards = self:ParseRewards(fields.rewards or "") }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FormatRecordFields(table record)
+		-- The inverse of ParseRecordFields: the strings the editor store writes into the CSV row.
+		local placements, rewards = {}, {}
+		for _, placement in ipairs(record.placements or {}) do
+			table.insert(placements, tostring(placement.cell) .. ":" .. placement.monsterId)
+		end
+		for _, reward in ipairs(record.rewards or {}) do
+			table.insert(rewards, reward.itemId .. ":" .. tostring(reward.amount))
+		end
+		return { floor = tostring(record.floor), enabled = record.enabled and "true" or "false",
+			bossFloor = record.bossFloor and "true" or "false", statGradeOrder = tostring(record.statGradeOrder),
+			statBp = tostring(record.statBp), placements = table.concat(placements, "|"),
+			reinforcementMonsterId = record.reinforcementMonsterId or "",
+			reinforcementCount = tostring(record.reinforcementCount or 0), rewards = table.concat(rewards, "|") }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ParsePlacements(string text)
+		-- "cell:monsterId|cell:monsterId"; a malformed token yields nil so the row is rejected.
+		local placements = {}
+		if text == "" then return placements end
+		for token in string.gmatch(text, "[^|]+") do
+			local cellText, monsterId = string.match(token, "^%s*(%d+)%s*:%s*([%w_]+)%s*$")
+			if cellText == nil then return nil end
+			table.insert(placements, { cell = math.floor(tonumber(cellText)), monsterId = monsterId })
+		end
+		return placements
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ParseRewards(string text)
+		-- "itemId:amount|itemId:amount" in authored order; a malformed token yields nil so the row is rejected.
+		local rewards = {}
+		for token in string.gmatch(text, "[^|]+") do
+			local itemId, amountText = string.match(token, "^%s*([%w_]+)%s*:%s*(%d+)%s*$")
+			if itemId == nil then return nil end
+			table.insert(rewards, { itemId = itemId, amount = math.floor(tonumber(amountText)) })
+		end
+		return rewards
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NormalizeFloors(table records)
+		-- Shape checks shared by the CSV and the Maker editor: floors run 1..N without gaps and every field is
+		-- present. Monster, cell and count rules are judged by InfiniteTowerEncounterDomainLogic per battle.
+		local byFloor = {}
+		for index, record in ipairs(records or {}) do
+			if type(record) ~= "table" or type(record.floor) ~= "number" or record.floor ~= math.floor(record.floor)
+				or record.floor < 1 or byFloor[record.floor] ~= nil
+				or type(record.enabled) ~= "boolean" or type(record.bossFloor) ~= "boolean"
+				or type(record.statGradeOrder) ~= "number" or type(record.statBp) ~= "number"
+				or type(record.placements) ~= "table" or type(record.rewards) ~= "table" or #record.rewards < 1
+				or type(record.reinforcementMonsterId) ~= "string" or type(record.reinforcementCount) ~= "number" then
+				self:FailLoad("INFINITE_TOWER_FLOOR_INVALID:" .. tostring(index))
+				return nil
+			end
+			for _, placement in ipairs(record.placements) do
+				if type(placement) ~= "table" or type(placement.cell) ~= "number" or type(placement.monsterId) ~= "string"
+					or placement.monsterId == "" then
+					self:FailLoad("INFINITE_TOWER_PLACEMENT_INVALID:" .. tostring(record.floor))
+					return nil
+				end
+			end
+			for _, reward in ipairs(record.rewards) do
+				if type(reward) ~= "table" or type(reward.itemId) ~= "string" or reward.itemId == ""
+					or type(reward.amount) ~= "number" or reward.amount < 1 or reward.amount ~= math.floor(reward.amount) then
+					self:FailLoad("INFINITE_TOWER_REWARD_INVALID:" .. tostring(record.floor))
+					return nil
+				end
+			end
+			byFloor[record.floor] = _MasterDataValueLogic:CopyValue(record)
+		end
+		local floors = {}
+		for floor = 1, #records do
+			if byFloor[floor] == nil then
+				self:FailLoad("INFINITE_TOWER_FLOOR_GAP:" .. tostring(floor))
+				return nil
+			end
+			table.insert(floors, byFloor[floor])
+		end
+		return floors
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailLoad(string code)
+		-- Clears partial state so a half-read table never seeds a battle or a reward.
+		self.Floors, self.Rules, self.FloorCount, self.IsReady = nil, nil, 0, false
+		self.LastErrorCode = code or "INFINITE_TOWER_CATALOG_INVALID"
+		log_error("DE-DATA INFINITE_TOWER_CATALOG_INVALID code=" .. tostring(self.LastErrorCode))
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetRule(string key)
+		-- One integer rule; 0 when the catalog is not loaded (callers check EnsureLoaded first).
+		if not self:EnsureLoaded() then return 0 end
+		return self.Rules[key] or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetFloor(integer floor)
+		-- A defensive copy of one authored floor, or nil when it does not exist.
+		if not self:EnsureLoaded() then return nil end
+		local entry = self.Floors[floor or 0]
+		return entry ~= nil and _MasterDataValueLogic:CopyValue(entry) or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetFloorCount()
+		-- Number of authored floors (live ops append rows; existing floor numbers never move).
+		if not self:EnsureLoaded() then return 0 end
+		return self.FloorCount
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ApplyMakerFloors(table records)
+		-- Maker play only: after the editor confirmed its CSV write, the same floors replace this session's
+		-- copy so the very next battle uses them. Published worlds always read the shipped CSV.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return false end
+		if not self:EnsureLoaded() then return false end
+		local rules = self.Rules
+		local floors = self:NormalizeFloors(records)
+		if floors == nil then
+			-- FailLoad cleared the session copy; reload the shipped table rather than leave the tower empty.
+			self:EnsureLoaded()
+			return false
+		end
+		self.Floors, self.FloorCount, self.Rules, self.IsReady, self.MakerOverride = floors, #floors, rules, true, true
+		self.Revision += 1
+		log("[VRF] DE-TOWER MAKER_FLOORS_APPLIED floors=" .. tostring(#floors))
+		return true
+	end
+end

@@ -1,0 +1,163 @@
+@Logic
+script InfiniteTowerApplicationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that the infinite tower application-service boundary is registered on the server.
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH INFINITE_TOWER_APPLICATION_READY pattern=ApplicationService") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Result(boolean ok, string code, table payload)
+		-- One tower outcome; the bridge's tracked JSON dispatch encodes it whole, so the client reads `data`.
+		return { ok = ok, code = code, data = payload, version = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveCurrentFloor(Entity owner, integer floor)
+		-- The only fightable floor is the one right above the saved clear marker.
+		if not _InfiniteTowerCatalogLogic:EnsureLoaded() then return { ok = false, code = "INFINITE_TOWER_CATALOG_INVALID" } end
+		---@type PlayerResourceComponent
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local resourceData = resources ~= nil and resources:GetData() or nil
+		if resourceData == nil then return { ok = false, code = "LOAD_NOT_READY" } end
+		local stored = _InfiniteTowerProgressDomainLogic:ValidateStored(resourceData)
+		if stored ~= "" then return { ok = false, code = stored } end
+		local highest = _InfiniteTowerProgressDomainLogic:GetHighestCleared(resourceData)
+		if floor <= highest then return { ok = false, code = "TOWER_FLOOR_ALREADY_CLEARED" } end
+		if floor ~= highest + 1 then return { ok = false, code = "TOWER_FLOOR_NOT_CURRENT" } end
+		local entry = _InfiniteTowerCatalogLogic:GetFloor(floor)
+		if entry == nil then return { ok = false, code = "TOWER_FLOOR_NOT_OPEN" } end
+		local built = _InfiniteTowerEncounterDomainLogic:BuildEncounter(entry)
+		if not built.ok then
+			log_warning("DE-TOWER FLOOR_REJECTED floor=" .. tostring(floor) .. " code=" .. tostring(built.code))
+			return { ok = false, code = built.code }
+		end
+		return { ok = true, code = "OK", floor = entry, encounter = built.encounter, highest = highest }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPartySnapshots(Entity owner, string squadId, table cells)
+		-- The squad the player confirmed fights at full strength; members away on an expedition or a job cannot
+		-- enter. Saving an unchanged formation does not switch the active squad, so the request names it.
+		local squads = owner:GetComponent("script.SquadDataComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local pendingJobs = owner:GetComponent("script.PendingJobComponent")
+		local squadData = squads ~= nil and squads:GetData() or nil
+		if squadData == nil or characters == nil or inventory == nil or pendingJobs == nil then
+			return { ok = false, code = "LOAD_NOT_READY" }
+		end
+		local targetId = squadId ~= "" and squadId or squadData.activeSquadId
+		local active = nil
+		for _, squad in ipairs(squadData.squads or {}) do
+			if squad.squadId == targetId then active = squad break end
+		end
+		local required = _SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_REQUIRED")
+		if active == nil or active.memberIds == nil or #active.memberIds ~= required then
+			return { ok = false, code = "SQUAD_INVALID" }
+		end
+		local snapshots = {}
+		for index, characterId in ipairs(active.memberIds) do
+			local eligibility = characters:GetEligibility(characterId, pendingJobs)
+			if not eligibility.ok then return { ok = false, code = eligibility.code or "CHARACTER_NOT_ELIGIBLE" } end
+			local snapshot = characters:BuildCombatantSnapshot(characterId, inventory)
+			if snapshot == nil then return { ok = false, code = "SQUAD_INVALID" } end
+			snapshot.placementCell = cells ~= nil and cells[index] or nil
+			table.insert(snapshots, snapshot)
+		end
+		return { ok = true, code = "OK", snapshots = snapshots }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateCells(string cellsJson)
+		-- Three distinct whole cells on the party half, in squad member order.
+		local decoded, cells = pcall(function() return _HttpService:JSONDecode(cellsJson) end)
+		if not decoded or type(cells) ~= "table" or not _CoreSchemaLogic:IsDenseArray(cells, 3) or #cells ~= 3 then return nil end
+		local seen = {}
+		for _, cell in ipairs(cells) do
+			if type(cell) ~= "number" or cell ~= math.floor(cell) or cell < 1 or cell > _PlacementCombatGridLogic.CellCount
+				or _PlacementCombatGridLogic:IsReserved(cell) or seen[cell] then return nil end
+			seen[cell] = true
+		end
+		return cells
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareTowerBattle(Entity owner, integer floor, string squadId)
+		-- Read-only: the placement board shows the party and the floor's fixed monsters before any simulation.
+		local current = self:ResolveCurrentFloor(owner, floor)
+		if not current.ok then return self:Result(false, current.code, nil) end
+		local party = self:BuildPartySnapshots(owner, squadId, nil)
+		if not party.ok then return self:Result(false, party.code, nil) end
+		local state = _HeadlessCombatLogic:InitializeBattleState(party.snapshots, current.encounter, floor)
+		if state == nil or state.invalid == true then return self:Result(false, "COMBAT_PREVIEW_INVALID", nil) end
+		_HeadlessCombatLogic:EmitBattleSpawnCues(state.units, state.cues)
+		local preview = _InfiniteTowerPresentationLogic:BuildPreparationReplay(current.floor, state.cues,
+			_HeadlessCombatLogic.SimRuleVersion)
+		log("[VRF] DE-TOWER PREPARED floor=" .. tostring(floor) .. " placed=" .. tostring(#current.floor.placements)
+			.. " reinforcements=" .. tostring(current.floor.reinforcementCount))
+		return self:Result(true, "OK", _InfiniteTowerPresentationLogic:BuildPrepareDto(current.floor, preview))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartTowerBattle(Entity owner, integer floor, string squadId, string cellsJson, string clientActionId)
+		-- Simulates the whole floor once. A win records the clear and pays the floor reward in one unit of work;
+		-- the monotonic clear marker and the paid high-water mark make a retried or duplicated start, or a floor
+		-- cleared again after a progress reset, unable to pay the same floor twice. The reply lists only paid rewards.
+		local cells = self:ValidateCells(cellsJson)
+		if cells == nil then return self:Result(false, "PLACEMENT_INVALID", nil) end
+		local current = self:ResolveCurrentFloor(owner, floor)
+		if not current.ok then return self:Result(false, current.code, nil) end
+		local party = self:BuildPartySnapshots(owner, squadId, cells)
+		if not party.ok then return self:Result(false, party.code, nil) end
+		local seed = math.max(1, _DeterministicRandomLogic:HashV1(floor, "INFINITE_TOWER:" .. tostring(clientActionId)))
+		local battle = _HeadlessCombatLogic:RunBattle(party.snapshots, current.encounter, seed)
+		if battle == nil or battle.winner == "INVALID" then return self:Result(false, "COMBAT_INVALID", nil) end
+		local cleared = battle.winner == "PARTY"
+		local rewards = {}
+		local highest = current.highest
+		if cleared then
+			---@type PlayerResourceComponent
+			local resources = owner:GetComponent("script.PlayerResourceComponent")
+			---@type PlayerInventoryComponent
+			local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+			if resources == nil or inventory == nil or inventory:GetData() == nil then
+				return self:Result(false, "LOAD_NOT_READY", nil)
+			end
+			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+				{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+				{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }
+			})
+			if not unitOfWork.ok then return self:Result(false, unitOfWork.code, nil) end
+			-- The marker moves first: the simulation yielded frames, so a concurrent start may have won meanwhile.
+			local recorded = resources:RecordInfiniteTowerClear(floor)
+			if not recorded.ok or recorded.mutated ~= true then
+				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				return self:Result(false, recorded.ok and "TOWER_FLOOR_ALREADY_CLEARED" or recorded.code, nil)
+			end
+			-- A floor cleared again after an operator progress reset was already paid; it only moves the marker.
+			if recorded.rewardDue == true then
+				local granted = _ResourceLedgerSupportLogic:Grant(resources, inventory, "tower-clear:" .. tostring(floor),
+					_InfiniteTowerEncounterDomainLogic:BuildRewardMap(current.floor))
+				if not granted.ok then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+					return self:Result(false, granted.code, nil)
+				end
+				rewards = current.floor.rewards
+			end
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, { reason = "INFINITE_TOWER_CLEAR", forceSave = false })
+			if not committed.ok then
+				log_error("DE-PERSIST MUTATION_ACK_FAILED domain=Resources reason=INFINITE_TOWER_CLEAR")
+				return self:Result(false, "SAVE_FAILED", nil)
+			end
+			highest = floor
+		end
+		log("[VRF] DE-TOWER BATTLE_DONE floor=" .. tostring(floor) .. " winner=" .. tostring(battle.winner)
+			.. " endTick=" .. tostring(battle.endTick) .. " cues=" .. tostring(#(battle.cues or {}))
+			.. " cleared=" .. tostring(cleared))
+		local replay = _InfiniteTowerPresentationLogic:BuildBattleReplay(current.floor, battle)
+		return self:Result(true, "OK", _InfiniteTowerPresentationLogic:BuildBattleDto(current.floor, replay, cleared,
+			rewards, highest, _InfiniteTowerCatalogLogic:GetFloorCount(), clientActionId))
+	end
+end

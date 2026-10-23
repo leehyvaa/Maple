@@ -2,20 +2,27 @@
 script DiamondLeagueRosterStorageLogic extends Logic
 	property string StorageName = "DE_DiamondLeagueRoster_V1"
 	property table MakerRosters = {}
+	-- snapshotId -> { snapshot = table|false, atUtcMs }; server memory only, never written anywhere.
+	property table LiveCache = {}
 
 	@ExecSpace("ServerOnly")
 	method table Publish(table snapshot)
 		-- One public roster record per account; membership is gameplay state, never an account-session lock.
 		-- Membership index 1 excludes demoted accounts (0) before the bounded roster query.
 		local membership = snapshot.active == true and snapshot.leagueTierId == "DIAMOND" and 1 or 0
-		return _SharedEndgameStorageLogic:PublishIndexedSnapshot(snapshot, self.StorageName, self.MakerRosters, membership, true)
+		-- Diamond records use their own byte bound: a per-game defence holds up to games x battleSize members.
+		return _SharedEndgameStorageLogic:PublishIndexedSnapshotWithin(snapshot, self.StorageName, self.MakerRosters, membership, true,
+			_LeagueCatalogLogic:GetRuleInteger("DIAMOND_ROSTER_MAX_BYTES"))
 	end
 
 	@ExecSpace("ServerOnly")
 	method table PreparePublication(table snapshot)
 		-- Freeze the validated public bytes once, before the private registration can yield.
 		if not _SharedEndgameStorageLogic:EnsurePolicy() then return {ok=false,code="STORAGE_POLICY_NOT_READY"} end
-		local valid=_SharedEndgameStorageLogic:ValidatePublicPayload(snapshot)
+		-- A per-game duel defence stores up to games x battleSize distinct members, so Diamond records have their
+		-- own byte bound (LeagueRuleData DIAMOND_ROSTER_MAX_BYTES) instead of the generic shared payload limit.
+		local valid=_SharedEndgameStorageSupportLogic:SupportValidatePublicPayload(
+			_LeagueCatalogLogic:GetRuleInteger("DIAMOND_ROSTER_MAX_BYTES"),_SharedEndgameStorageLogic.MaxJsonDepth,snapshot)
 		if not valid.ok then return valid end
 		local frozen=valid.snapshot
 		if frozen.snapshotId~="snapshot:diamond:" .. tostring(frozen.publicOwnerId or "") then
@@ -109,6 +116,8 @@ script DiamondLeagueRosterStorageLogic extends Logic
 	method table CompletePublicationIndex(table attempt)
 		-- The secondary index is a discoverability hint; it never authorizes a grant or changes the body.
 		if attempt.alive~=nil and not attempt.alive() then return {ok=false,code="DIAMOND_OWNER_LEFT"} end
+		-- The body just changed; this server's duel reads must not keep serving the old roster.
+		self.LiveCache[attempt.snapshot.snapshotId]=nil
 		local ran,indexed=pcall(function()return _EndgameSnapshotStorageLogic:CommitPowerIndex(
 			self.StorageName,attempt.snapshot.snapshotId,attempt.indexValue,1)end)
 		if not ran or type(indexed)~="table" then return {ok=false,code="DIAMOND_INDEX_EXCEPTION"} end
@@ -120,11 +129,9 @@ script DiamondLeagueRosterStorageLogic extends Logic
 	method table Query(string ownerId)
 		-- Queries only the dedicated Diamond membership index, then batch-loads its public rosters.
 		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
-		local invocationRules1 = {}
-		local function readInvocationRule1(key)
-			if invocationRules1[key] == nil then invocationRules1[key] = _LeagueCatalogLogic:GetRuleInteger(key) end
-			return invocationRules1[key]
-		end
+		-- Duel Diamond defences (2026-10-23) hold one formation per game; older three-member records are skipped.
+		local diamondTier = _LeagueCatalogLogic:GetTier("DIAMOND")
+		local rosterSize = diamondTier ~= nil and diamondTier.battleSize or 0
 		if ownerId == "" then return { ok = true, code = "OWNER_UNAVAILABLE", snapshots = {} } end
 		local rows = {}
 		if not _SharedEndgameStorageLogic:IsDurableRelease() then
@@ -161,18 +168,85 @@ script DiamondLeagueRosterStorageLogic extends Logic
 		end
 		local result = {}
 		local seen = {}
+		local nowUtcMs = _SharedEndgameStorageLogic:IsDurableRelease() and _UtcSchedulePolicyLogic:NowUtcMs() or nil
 		for _, snapshot in ipairs(rows) do
 			local publicOwnerId = snapshot.publicOwnerId
+			-- The rows just read also answer the next duel's live-roster read for free.
+			if nowUtcMs ~= nil and type(snapshot.snapshotId) == "string" then
+				self.LiveCache[snapshot.snapshotId] = { snapshot = snapshot, atUtcMs = nowUtcMs }
+			end
 			-- One typed identity is used for admission, deduplication, and ordering; do not validate a coerced copy.
-			if type(publicOwnerId) == "string" and publicOwnerId ~= "" and publicOwnerId ~= ownerId
-				and snapshot.leagueTierId == "DIAMOND" and snapshot.active == true and (snapshot.privateUserId or "") == ""
-				and type(snapshot.combatants) == "table" and #snapshot.combatants == readInvocationRule1("ROSTER_SIZE")
-				and not seen[publicOwnerId] then
+			if self:IsUsableRoster(snapshot, ownerId, rosterSize) and not seen[publicOwnerId] then
 				seen[publicOwnerId] = true
 				table.insert(result, snapshot)
 			end
 		end
 		table.sort(result, function(a, b) return a.publicOwnerId < b.publicOwnerId end)
 		return { ok = true, code = "OK", snapshots = result }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsUsableRoster(table snapshot, string ownerId, integer rosterSize)
+		-- A foreign, public, currently marked Diamond defence: one rosterSize formation per Diamond game.
+		local publicOwnerId = snapshot.publicOwnerId
+		return type(publicOwnerId) == "string" and publicOwnerId ~= "" and publicOwnerId ~= ownerId
+			and snapshot.leagueTierId == "DIAMOND" and snapshot.active == true and (snapshot.privateUserId or "") == ""
+			and rosterSize > 0 and rosterSize == _LeagueRivalRosterLogic:DiamondSideSize()
+			and _LeagueRivalRosterLogic:IsDiamondDefence(snapshot)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadLiveRosters(table snapshotIds)
+		-- Reads the current public rosters a duel season references by id. A key with no record maps to nothing;
+		-- only a failed native read fails the call. Results are cached for DUEL_GHOST_CACHE_SECONDS per server.
+		local snapshots = {}
+		if not _SharedEndgameStorageLogic:IsDurableRelease() then
+			for _, snapshotId in ipairs(snapshotIds) do
+				local snapshot = self.MakerRosters[snapshotId]
+				if type(snapshot) == "table" then snapshots[snapshotId] = _MasterDataValueLogic:CopyValue(snapshot) end
+			end
+			return { ok = true, code = "OK", snapshots = snapshots, read = 0 }
+		end
+		local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+		local ttlMs = math.max(0, _LeagueCatalogLogic:GetRuleInteger("DUEL_GHOST_CACHE_SECONDS")) * 1000
+		for snapshotId, entry in pairs(self.LiveCache) do
+			if nowUtcMs - entry.atUtcMs > ttlMs or entry.atUtcMs > nowUtcMs then self.LiveCache[snapshotId] = nil end
+		end
+		local keys, queued = {}, {}
+		for _, snapshotId in ipairs(snapshotIds) do
+			local entry = self.LiveCache[snapshotId]
+			if entry ~= nil then
+				if entry.snapshot ~= false then snapshots[snapshotId] = _MasterDataValueLogic:CopyValue(entry.snapshot) end
+			elseif not queued[snapshotId] then
+				queued[snapshotId] = true
+				table.insert(keys, snapshotId)
+			end
+		end
+		if #keys == 0 then return { ok = true, code = "OK", snapshots = snapshots, read = 0 } end
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"DIAMOND_LIVE_ROSTER_READ", "BatchGetAndWait", nil, #keys, "", 1) end)
+		local ran, response = pcall(function() return _SharedStorageBatchLogic:ReadGlobal(self.StorageName, keys) end)
+		local code = ran and type(response) == "table" and response.code or -1
+		local pages = ran and type(response) == "table" and response.pages or nil
+		pcall(function()
+			_DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "")
+			_DiagnosticLogLogic:TrackStorageReadPages(storageObservation, pages)
+		end)
+		if code ~= 0 or pages == nil then return { ok = false, code = "DIAMOND_LIVE_READ_" .. tostring(code) } end
+		local read = _MasterDataValueLogic:ReadStoragePages(pages, storageObservation)
+		if not read.ok then return { ok = false, code = "DIAMOND_LIVE_PAGE_" .. tostring(read.code) } end
+		for _, snapshotId in ipairs(keys) do
+			local raw = read.values[snapshotId]
+			local snapshot = false
+			if type(raw) == "string" then
+				local parsed, decoded = pcall(function() return _HttpService:JSONDecode(raw) end)
+				-- An unreadable body is as good as absent: the season's stand-in roster plays instead.
+				if parsed and type(decoded) == "table" then snapshot = decoded end
+			end
+			self.LiveCache[snapshotId] = { snapshot = snapshot, atUtcMs = nowUtcMs }
+			if snapshot ~= false then snapshots[snapshotId] = _MasterDataValueLogic:CopyValue(snapshot) end
+		end
+		return { ok = true, code = "OK", snapshots = snapshots, read = #keys }
 	end
 end

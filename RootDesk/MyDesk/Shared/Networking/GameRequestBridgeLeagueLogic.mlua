@@ -174,6 +174,34 @@ script GameRequestBridgeLeagueLogic extends Logic
 		end)
 	end
 
+	@ExecSpace("Server")
+	method void RequestStartLeagueDuel(GameRequestBridgeComponent s, string requestJson, string clientActionId)
+		-- Plays one league duel game from the placement board; the reply carries the replay and the league view.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestJson, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestStartLeagueDuel", function()
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "StartLeagueDuel", callerUserId, clientActionId,
+				function()
+					return _LeagueApplicationLogic:StartDuelBattle(s.Entity, requestJson, clientActionId)
+				end)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestRegisterLeagueDuelRoster(GameRequestBridgeComponent s, string requestJson, string clientActionId)
+		-- Registers the Diamond defence formation (members and cells) other accounts will face.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestJson, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestRegisterLeagueDuelRoster", function()
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "RegisterLeagueDuelRoster", callerUserId, clientActionId,
+				function()
+					return _LeagueApplicationLogic:RegisterDiamondDuelRoster(s.Entity, requestJson, clientActionId)
+				end)
+		end)
+	end
+
 	@ExecSpace("ServerOnly")
 	method table ReadStartedEntryRun(Entity owner, string clientActionId, table entry)
 		-- Read current same-connection authority; an old saved header never restores a dungeon session.

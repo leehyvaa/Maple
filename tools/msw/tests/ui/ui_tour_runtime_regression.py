@@ -98,7 +98,7 @@ class UITourRegression(unittest.TestCase):
             for _,path in ipairs({'PreviewHost','Toolbar','Toolbar/Title','Toolbar/Source','Toolbar/Previous','Toolbar/Next','Toolbar/Close'})do
                 local e=newEntity(path,nil);e.TextGUIRendererComponent={Text=''};e.CanvasGroupComponent={Interactable=false,GroupAlpha=1};world[shell..path]=e
             end
-            for _,name in ipairs({'Skill','Sound','Background','MiniGame','UITour','Close'})do
+            for _,name in ipairs({'Skill','Sound','Background','MiniGame','UITour','TowerEditor','Close'})do
                 world['/ui/ShowcaseMenuUI/ScreenRoot/Window/'..name]=newEntity(name,nil)
             end
             _FeatureClientLogic={IsEnabled=function()error('Maker demos must not require operator flags')end}
@@ -150,11 +150,11 @@ class UITourRegression(unittest.TestCase):
 
     def test_entry_close_and_cleanup_use_real_button_callbacks(self):
         self.lua.execute('''
-            assert(menu:CanAccess() and #menu.Bindings==6)
+            assert(menu:CanAccess() and #menu.Bindings==7)
             for _,choice in ipairs({
                 {'Skill','OPEN_SKILL_SHOWCASE'},{'Sound','OPEN_SOUND_SHOWCASE'},
                 {'Background','OPEN_BACKGROUND_SHOWCASE'},{'MiniGame','OPEN_MINIGAME_TEST'},
-                {'UITour','OPEN_UI_TOUR'},{'Close','OPEN_PRODUCT_HOME'}
+                {'UITour','OPEN_UI_TOUR'},{'TowerEditor','OPEN_TOWER_EDITOR'},{'Close','OPEN_PRODUCT_HOME'}
             })do
                 world['/ui/ShowcaseMenuUI/ScreenRoot/Window/'..choice[1]]:SendEvent(ButtonClickEvent)
                 assert(routes[#routes]==choice[2])
@@ -164,7 +164,7 @@ class UITourRegression(unittest.TestCase):
             local old=tour.Roots[1];tour:OnEndPlay()
             assert(old.destroyed and #tour.Roots==0 and #tour.Bindings==0 and not tour.IsOpen)
             menu:OnEndPlay();assert(#menu.Bindings==0)
-            for _,name in ipairs({'Skill','Sound','Background','MiniGame','UITour','Close'})do
+            for _,name in ipairs({'Skill','Sound','Background','MiniGame','UITour','TowerEditor','Close'})do
                 assert(#world['/ui/ShowcaseMenuUI/ScreenRoot/Window/'..name].connections==0)
             end
             assert(before==originalFingerprint())

@@ -50,6 +50,10 @@ script LeaguePromotionDomainLogic extends Logic
 		local playerRank = _LeagueSeasonDomainLogic:FindPlayerRank(standings)
 		local teamCount = #standings
 		local classification = self:ClassifyRank(tier, playerRank, teamCount)
+		-- A duel season has no dungeon playoff to send a mid-table team to; that band simply stays.
+		if classification == "PLAYOFF" and _LeagueSeasonDomainLogic:IsDuelSeason(season) then
+			classification = "STAYED"
+		end
 		local playoffState = nil
 		if classification == "PLAYOFF" then
 			local matchCount = _LeagueCatalogLogic:GetRuleInteger("PLAYOFF_MATCH_COUNT")
@@ -152,7 +156,7 @@ script LeaguePromotionDomainLogic extends Logic
 		local progress = _LeagueSeasonDomainLogic:GetMatchProgress(season)
 		if not progress.ok then return progress end
 		if progress.hasRemaining then return { ok = true, code = "IN_PROGRESS" } end
-		if progress.phase == "REGULAR" then
+		if progress.phase == "REGULAR" or progress.phase == "DUEL" then
 			return self:ResolveRegularSeasonEnd(season)
 		end
 		if progress.phase == "PLAYOFF" then

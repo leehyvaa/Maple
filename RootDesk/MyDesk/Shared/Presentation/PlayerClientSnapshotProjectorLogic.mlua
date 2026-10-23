@@ -347,6 +347,9 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		local unlockResources = owner:GetComponent("script.PlayerResourceComponent")
 		result.dungeonUnlocks = _DungeonUnlockPolicyLogic:BuildClientUnlockSnapshot(
 			unlockResources ~= nil and unlockResources:GetData() or nil)
+		-- The infinite tower tab shows only the next floor to clear (2026-10-23).
+		result.infiniteTower = _InfiniteTowerPresentationLogic:BuildDispatchTowerDto(
+			unlockResources ~= nil and unlockResources:GetData() or nil)
 		if result.lifecycle ~= nil then result.lifecycle.appliedOps = nil end
 		if members then result.inventory = self:ProjectInventory(inventory:GetData()) result.combatDetails = details end
 		local json = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(result))

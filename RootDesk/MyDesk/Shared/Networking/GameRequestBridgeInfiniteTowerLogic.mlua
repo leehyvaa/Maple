@@ -1,0 +1,55 @@
+@Logic
+script GameRequestBridgeInfiniteTowerLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that infinite-tower-scoped bridge routing is registered before RPC handling begins.
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH GAME_REQUEST_BRIDGE_INFINITE_TOWER_READY") end
+	end
+
+	@ExecSpace("Server")
+	method void RequestPrepareInfiniteTower(GameRequestBridgeComponent s, integer floor, string squadId, string requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ floor, squadId, requestId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(floor) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestPrepareInfiniteTower", function()
+			-- Routes the read-only placement preview through the shared authorization template.
+			-- The tracked variant returns the request id, so a late or foreign reply is never applied.
+			_GameRequestBridgeSupportLogic:DispatchJsonRead(s, "PrepareInfiniteTower", callerUserId, requestId, function()
+				return _InfiniteTowerApplicationLogic:PrepareTowerBattle(s.Entity, floor, squadId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestStartInfiniteTower(GameRequestBridgeComponent s, integer floor, string squadId, string cellsJson,
+		string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ floor, squadId, cellsJson, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(floor) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestStartInfiniteTower", function()
+			-- Routes one tower battle through the shared mutation authorization template.
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "StartInfiniteTower", callerUserId, clientActionId, function()
+				return _InfiniteTowerApplicationLogic:StartTowerBattle(s.Entity, floor, squadId, cellsJson, clientActionId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestInfiniteTowerEditor(GameRequestBridgeComponent s, string action, string payloadJson, string requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ action, payloadJson, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestInfiniteTowerEditor", function()
+			-- Maker-only floor authoring; the application refuses it outside Maker play. No player data is touched.
+			_GameRequestBridgeSupportLogic:DispatchJsonRead(s, "InfiniteTowerEditor", callerUserId, requestId, function()
+				return _InfiniteTowerEditorApplicationLogic:HandleEditor(s.Entity, action, payloadJson)
+			end)
+		end)
+	end
+end

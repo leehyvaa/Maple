@@ -501,7 +501,11 @@ script IllustratedLoadingLogic extends Logic
 			end
 			return
 		end
+		-- A covered hook or route may yield (a screen open waits a frame); later ticks must not route again.
+		if phase == "ROUTING" then return end
 		if phase == "COVERED" then
+			self._T.returnPhase = "ROUTING"
+			local generation = self.Generation
 			self.RoutePending = true
 			self.RoutedAction = self.QueuedAction
 			self.QueuedAction = ""
@@ -511,7 +515,7 @@ script IllustratedLoadingLogic extends Logic
 			else
 				_UIScreenStateLogic:Navigate(self.RoutedAction, self.QueuedPayload)
 			end
-			if self.Mode ~= "RETURN" then return end
+			if self.Mode ~= "RETURN" or self.Generation ~= generation then return end
 			self:RaiseReturnCover()
 			self.FadeElapsed = 0
 			self._T.returnFrames = 0

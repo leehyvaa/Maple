@@ -1154,7 +1154,9 @@ class DispatchBackgroundOwnershipRegression(unittest.TestCase):
         self.assertNotIn('ExpeditionDispatchUILogic', owner)
         self.assertNotIn('property boolean DispatchBackgroundCaptured', view)
         self.assertNotIn('RestoreDefaultBackground(self)', view)
-        self.assertIn('ApplyDungeonSelectionBackground(self.SelectedDungeon', view)
+        # The view passes the selected row's backdrop id (a tower row borrows its floor arena), never itself.
+        self.assertIn('ApplyDungeonSelectionBackground(backdropId)', view)
+        self.assertNotIn('ApplyDungeonSelectionBackground(self)', view)
 
 
 if __name__ == '__main__':

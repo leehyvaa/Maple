@@ -3,13 +3,88 @@ script LeagueRivalRosterLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean HasDiamondMemberIds(table marker)
 		-- The persisted marker has one exact, dense, distinct member-ID contract across readiness and publication.
-		if type(marker) ~= "table" or type(marker.memberIds) ~= "table" then return false end
-		local rosterSize = _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE")
-		if #marker.memberIds ~= rosterSize or not _CoreSchemaLogic:IsDenseArray(marker.memberIds, rosterSize) then return false end
-		local seen = {}
-		for _, id in ipairs(marker.memberIds) do
+		-- Since the 2026-10-23 duel revamp a marker holds one formation per Diamond game (battleSize members and
+		-- their party-half cells each) and memberIds is their distinct union in first-use order. A pre-revamp
+		-- three-member marker has no formations, is no longer usable and must be registered again.
+		if type(marker) ~= "table" or type(marker.memberIds) ~= "table" or type(marker.formations) ~= "table" then return false end
+		local size, games = self:DiamondSideSize(), self:DiamondGameCount()
+		if size < 1 or games < 1 or not _CoreSchemaLogic:IsDenseArray(marker.formations, games) or #marker.formations ~= games then
+			return false
+		end
+		for _, formation in ipairs(marker.formations) do
+			if type(formation) ~= "table" or not self:IsFormation(formation.memberIds, formation.cells, size) then return false end
+		end
+		local union = self:UnionMemberIds(marker.formations)
+		if not _CoreSchemaLogic:IsDenseArray(marker.memberIds, #union) or #marker.memberIds ~= #union then return false end
+		for index, id in ipairs(union) do
+			if marker.memberIds[index] ~= id then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer DiamondSideSize()
+		-- Members per Diamond duel side.
+		local tier = _LeagueCatalogLogic:GetTier("DIAMOND")
+		return tier ~= nil and (tier.battleSize or 0) or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer DiamondGameCount()
+		-- Games a Diamond series can take: first to roundsToWin.
+		local tier = _LeagueCatalogLogic:GetTier("DIAMOND")
+		return tier ~= nil and math.max(0, (tier.roundsToWin or 0) * 2 - 1) or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsFormation(table memberIds, table cells, integer size)
+		-- size distinct member ids on size distinct, non-reserved party-half cells, paired by index.
+		if type(memberIds) ~= "table" or type(cells) ~= "table" or not _CoreSchemaLogic:IsDenseArray(memberIds, size)
+			or not _CoreSchemaLogic:IsDenseArray(cells, size) or #memberIds ~= size or #cells ~= size then return false end
+		local seen, seenCells = {}, {}
+		for index, id in ipairs(memberIds) do
+			local cell = cells[index]
 			if type(id) ~= "string" or id == "" or seen[id] then return false end
-			seen[id] = true
+			if not _CoreSchemaLogic:IsFiniteInteger(cell, 1, _PlacementCombatGridLogic.CellCount)
+				or _PlacementCombatGridLogic:IsReserved(cell) or seenCells[cell] then return false end
+			seen[id], seenCells[cell] = true, true
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UnionMemberIds(table formations)
+		-- Distinct member ids of all formations in first-use order.
+		local union, seen = {}, {}
+		for _, formation in ipairs(formations) do
+			for _, id in ipairs(formation.memberIds or {}) do
+				if not seen[id] then
+					seen[id] = true
+					table.insert(union, id)
+				end
+			end
+		end
+		return union
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsDiamondDefence(table snapshot)
+		-- A published Diamond defence: distinct combatants plus, per game, battleSize distinct combatant slots and
+		-- their party-half cells. Records without formations (pre-revamp three-member rosters) are not usable.
+		local size, games = self:DiamondSideSize(), self:DiamondGameCount()
+		local combatants, formations = snapshot.combatants, snapshot.formations
+		if size < 1 or games < 1 or type(combatants) ~= "table" or type(formations) ~= "table" then return false end
+		if #combatants < size or #combatants > size * games
+			or not _RivalSquadGenerationLogic:IsValidCombatRosterOfSize(combatants, #combatants) then return false end
+		if not _CoreSchemaLogic:IsDenseArray(formations, games) or #formations ~= games then return false end
+		for _, formation in ipairs(formations) do
+			if type(formation) ~= "table" or type(formation.slots) ~= "table" then return false end
+			local ids = {}
+			for index, slot in ipairs(formation.slots) do
+				if not _CoreSchemaLogic:IsFiniteInteger(slot, 1, #combatants) then return false end
+				ids[index] = "S" .. tostring(slot)
+			end
+			if #ids ~= #formation.slots or not self:IsFormation(ids, formation.cells, size) then return false end
 		end
 		return true
 	end
@@ -52,13 +127,19 @@ script LeagueRivalRosterLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ReferenceRoster(table domains, table ids)
-		-- Uses selected league members, falling back to the three strongest owned available growth profiles.
+		-- Pre-revamp contract: ROSTER_SIZE members.
+		return self:ReferenceRosterOfSize(domains, ids, _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE"))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReferenceRosterOfSize(table domains, table ids, integer size)
+		-- Uses selected league members, falling back to the size strongest owned available growth profiles.
 		local result = {}
 		for _, id in ipairs(ids or {}) do
 			local snapshot = domains.characters:BuildCombatantSnapshot(id, domains.inventory)
 			if snapshot ~= nil then table.insert(result, snapshot) end
 		end
-		if #result == _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE") then return result end
+		if #result == size then return result end
 		result = {}
 		for _, character in ipairs(domains.characters:GetData().characters or {}) do
 			if character.retired ~= true then
@@ -67,7 +148,7 @@ script LeagueRivalRosterLogic extends Logic
 			end
 		end
 		table.sort(result, function(a, b) if a.power ~= b.power then return a.power > b.power end return a.characterId < b.characterId end)
-		while #result > _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE") do table.remove(result) end
+		while #result > size do table.remove(result) end
 		return result
 	end
 

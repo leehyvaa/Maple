@@ -257,6 +257,10 @@ class OptimizationTests(unittest.TestCase):
             _AutoExplorationPartyIdentityLogic={TreatAsPlayerParty=function() return true end}
             _ManualExplorationPartyDomainLogic={ApplyForcedRoutExit=function() return {ok=true} end,
                 AfterPartyRelocated=function(_,run,party,node) party.nodeId=node end}
+            -- 8fbf4c3ed: a rout drops the bag and worn gear on the node; this run predates node loot (drops nothing).
+            _NodeLootDomainLogic={DropRoutedBag=function() return {ok=true,code="OK"} end}
+            _DungeonEquipmentDomainLogic=_DungeonEquipmentDomainLogic or {}
+            _DungeonEquipmentDomainLogic.DropWorn=function() return {ok=true,code="OK"} end
             local policy={schemaVersion=2,algorithm="player-combat-injury-v2",bpFull=10000,
                 hpFloorBp=3000,retainedRewardBp=3000,vitBaseline=10,vitPointResistBp=200,
                 vitResistCapBp=4000,luckBaseline=10,luckPointResistBp=100,luckResistCapBp=2000,

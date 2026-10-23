@@ -248,14 +248,38 @@ script RivalLoadoutFixtureLogic extends Logic
 		local previous = _DiamondLeagueRosterStorageLogic.MakerRosters
 		_DiamondLeagueRosterStorageLogic.MakerRosters = {}
 		local ok, reason = pcall(function()
+			-- Diamond defences (2026-10-23 duel revamp) field one DIAMOND battleSize formation per game; pad each
+			-- dungeon candidate to that size and give every game the same formation.
+			local diamondSize = _LeagueRivalRosterLogic:DiamondSideSize()
+			local diamondGames = _LeagueRivalRosterLogic:DiamondGameCount()
+			local markerIds, markerCells, slots = {}, {}, {}
+			for slot = 1, diamondSize do
+				markerIds[slot] = "fixture:C" .. tostring(slot)
+				markerCells[slot] = slot * _PlacementCombatGridLogic.Columns - _PlacementCombatGridLogic.Columns + 1
+				slots[slot] = slot
+			end
 			for _, snapshot in ipairs(candidates) do
-				local published = _DiamondLeagueRosterStorageLogic:Publish(snapshot)
+				local defence = _MasterDataValueLogic:CopyValue(snapshot)
+				while #defence.combatants < diamondSize do
+					table.insert(defence.combatants, _MasterDataValueLogic:CopyValue(defence.combatants[1]))
+				end
+				defence.formations = {}
+				for game = 1, diamondGames do
+					defence.formations[game] = { slots = _MasterDataValueLogic:CopyValue(slots),
+						cells = _MasterDataValueLogic:CopyValue(markerCells) }
+				end
+				local published = _DiamondLeagueRosterStorageLogic:Publish(defence)
 				if not published.ok then error("RIVAL_FIXTURE_PUBLIC " .. tostring(published.code)) end
 			end
 			local query = _DiamondLeagueRosterStorageLogic:Query("fixture:self")
 			if not query.ok or #query.snapshots ~= 2 then error("RIVAL_FIXTURE_DIAMOND_QUERY") end
 			checks += 1
-			local marker = { memberIds = { "fixture:C1", "fixture:C2", "fixture:C3" }, setupComplete = true, version = 1 }
+			local formations = {}
+			for game = 1, diamondGames do
+				formations[game] = { memberIds = _MasterDataValueLogic:CopyValue(markerIds),
+					cells = _MasterDataValueLogic:CopyValue(markerCells) }
+			end
+			local marker = { memberIds = markerIds, formations = formations, setupComplete = true, version = 1 }
 			local retired = false
 			local missing = false
 			local domains = { characters = { FindCharacter = function(component, id)

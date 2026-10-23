@@ -15,6 +15,9 @@ script UIScreenShellPortsLogic extends Logic
 		self:InstallAccountMaintenanceOverlayLogicPorts()
 		self:InstallManualExplorationMapGraphPresenterLogicPorts()
 		self:InstallManualExplorationMapGraphRequestPresenterLogicPorts()
+		self:InstallInfiniteTowerBoardPorts()
+		self:InstallInfiniteTowerExitPorts()
+		self:InstallInfiniteTowerBackPorts()
 		self:RegisterDismissBackPorts()
 		self:RegisterDismissGuardPorts()
 		self:RegisterLayoutPorts()
@@ -210,6 +213,37 @@ script UIScreenShellPortsLogic extends Logic
 				gauge.UseAnimation, gauge.UseWidthResize = false, false
 				if isvalid(gauge.Img_BackValue) then gauge.Img_BackValue.Entity.Enable = false end
 			end })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallInfiniteTowerBoardPorts()
+		-- The tower borrows the dungeon placement board; its start button reaches the tower session only by this port.
+		_PlacementCombatPresenterLogic:RegisterPreparedStartPort({
+			-- The board must also be staged for the tower; a manual board never answers to a tower session.
+			owns = function()
+				return _InfiniteTowerBattleSessionLogic:OwnsPreparation() and _ExpeditionPresentationUILogic.ReplayOwner == "TOWER"
+			end,
+			start = function(cellsJson, reopen) _InfiniteTowerBattleSessionLogic:Start(cellsJson, { run = reopen }) end
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallInfiniteTowerExitPorts()
+		-- After a tower battle the black exit cover hands back to the tower session instead of an exploration map.
+		_ExpeditionCombatSessionOrchestratorLogic:RegisterOwnerExitPort("TOWER", {
+			exit = function(action) _InfiniteTowerBattleSessionLogic:ReturnToDispatch(action) end,
+			release = function(reason) _InfiniteTowerBattleSessionLogic:OnBoardReleased(reason) end
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallInfiniteTowerBackPorts()
+		-- Back while the tower board is only prepared returns to the tower tab.
+		_UIScreenDismissLogic:RegisterDismissPort("back.NODE", function()
+			if not _InfiniteTowerBattleSessionLogic:CanRetreat() then return false end
+			_InfiniteTowerBattleSessionLogic:Retreat()
+			return true
+		end)
 	end
 
 	@ExecSpace("ClientOnly")

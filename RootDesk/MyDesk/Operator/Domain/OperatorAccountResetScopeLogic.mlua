@@ -140,6 +140,9 @@ script OperatorAccountResetScopeLogic extends Logic
 			local freshProgress = type(fresh.dungeonProgress) == "table" and self:CopyValue(fresh.dungeonProgress)
 				or { schemaVersion = 1, bossClears = { schemaVersion = 1 } }
 			data.dungeonProgress = freshProgress
+			-- Infinite tower clears (2026-10-23) are progress too; the paid high-water mark stays, so a floor
+			-- cleared again after the reset never pays twice.
+			_InfiniteTowerProgressDomainLogic:ResetProgress(data)
 		end
 		if set.PROGRESS and set.CURRENCY and set.INVENTORY and set.ROSTER then
 			-- The first-expedition achievement is re-projected as CLAIMED from this resource-owned receipt, so a

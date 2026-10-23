@@ -237,6 +237,71 @@ script LeagueScheduleDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildDuelSchedule(integer seasonSeed)
+		-- Single round robin by the circle method over a seeded team order; each matchday is played
+		-- DUEL_MATCH_REPEAT times back to back, so every pair meets that many times in a row.
+		local teamCount = _LeagueCatalogLogic:GetRuleInteger("TEAM_COUNT")
+		local repeatCount = _LeagueCatalogLogic:GetRuleInteger("DUEL_MATCH_REPEAT")
+		if teamCount < 2 or teamCount % 2 ~= 0 or repeatCount < 1 then
+			return { ok = false, code = "LEAGUE_SCHEDULE_RULE_INVALID", rounds = {} }
+		end
+		local order = self:BuildCandidateOrder(_DeterministicRandomLogic:HashV1(seasonSeed, "DUEL_ORDER"), teamCount)
+		local rounds = {}
+		for _ = 1, teamCount - 1 do
+			local pairs = {}
+			for slot = 1, teamCount // 2 do
+				local first, second = order[slot], order[teamCount + 1 - slot]
+				table.insert(pairs, { math.min(first, second), math.max(first, second) })
+			end
+			table.sort(pairs, function(left, right) return left[1] < right[1] end)
+			local parts = {}
+			for _, pair in ipairs(pairs) do table.insert(parts, tostring(pair[1]) .. "-" .. tostring(pair[2])) end
+			for _ = 1, repeatCount do
+				table.insert(rounds, { roundIndex = #rounds + 1, pairs = table.concat(parts, ",") })
+			end
+			-- Rotate every slot but the first one step clockwise.
+			table.insert(order, 2, table.remove(order))
+		end
+		return { ok = true, code = "OK", rounds = rounds }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveDuelPairs(table season, integer roundIndex)
+		-- Decodes one frozen duel round; every team must appear exactly once or the round is rejected whole.
+		if type(season) ~= "table" or type(season.teams) ~= "table"
+			or not _CoreSchemaLogic:IsDenseArray(season.teams, #season.teams) then return nil end
+		local round = self:GetRound(season.schedule, roundIndex)
+		if type(round) ~= "table" or type(round.pairs) ~= "string" or round.pairs == "" then return nil end
+		local teamCount = #season.teams
+		local playerTeamIndex = season.playerTeamIndex
+		if not _CoreSchemaLogic:IsFiniteInteger(playerTeamIndex, 1, teamCount) then return nil end
+		local pairs, seen, opponent = {}, {}, 0
+		local cursor = 1
+		while cursor <= #round.pairs do
+			local comma, _ = string.find(round.pairs, ",", cursor, true)
+			local token = string.sub(round.pairs, cursor, comma ~= nil and comma - 1 or #round.pairs)
+			local dash, _ = string.find(token, "-", 1, true)
+			local first = dash ~= nil and tonumber(string.sub(token, 1, dash - 1)) or nil
+			local second = dash ~= nil and tonumber(string.sub(token, dash + 1)) or nil
+			-- The canonical text must round-trip, so "01-2" or "1.0-2" can never alias another pair.
+			if not _CoreSchemaLogic:IsFiniteInteger(first, 1, teamCount)
+				or not _CoreSchemaLogic:IsFiniteInteger(second, 1, teamCount)
+				or token ~= tostring(math.floor(first)) .. "-" .. tostring(math.floor(second)) then return nil end
+			first, second = math.floor(first), math.floor(second)
+			if not _CoreSchemaLogic:IsFiniteInteger(first, 1, teamCount)
+				or not _CoreSchemaLogic:IsFiniteInteger(second, 1, teamCount)
+				or first == second or seen[first] or seen[second] then return nil end
+			seen[first], seen[second] = true, true
+			table.insert(pairs, { first, second })
+			if first == playerTeamIndex then opponent = second elseif second == playerTeamIndex then opponent = first end
+			if comma == nil then break end
+			cursor = comma + 1
+		end
+		if #pairs * 2 ~= teamCount or opponent == 0 then return nil end
+		return { pairs = pairs, playerTeamIndex = playerTeamIndex, opponentTeamIndex = opponent }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetRound(table schedule, integer roundIndex)
 		-- Returns one persisted round record, or nil when the round is outside the season.
 		if type(schedule) ~= "table" or type(schedule.rounds) ~= "table" then

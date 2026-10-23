@@ -3,16 +3,19 @@ const http = require("node:http");
 const path = require("node:path");
 const { PresetStore } = require("./preset-store.cjs");
 const { SoundVolumeStore } = require("./sound-volume-store.cjs");
+const { TowerFloorStore } = require("./tower-floor-store.cjs");
 
 function createService(root) {
   const store = new PresetStore(root);
   const soundVolumes = new SoundVolumeStore(root);
+  const towerFloors = new TowerFloorStore(root);
   return http.createServer(async (req, res) => {
     const reply = (status, value) => { res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify(value)); };
     // No CORS, no arbitrary paths, no external listener. Browser requests cannot write files.
     if (req.headers.origin || !/^127\.0\.0\.1(?::\d+)?$/.test(req.headers.host || "") ||
         req.headers["x-de-art-editor"] !== "1") return reply(403, { ok: false, error: "LOCAL_EDITOR_ONLY" });
-    const selected = req.url === "/v1/presets" ? store : req.url === "/v1/sound-volumes" ? soundVolumes : null;
+    const selected = req.url === "/v1/presets" ? store : req.url === "/v1/sound-volumes" ? soundVolumes
+      : req.url === "/v1/tower-floors" ? towerFloors : null;
     if (!selected) return reply(404, { ok: false, error: "NOT_FOUND" });
     try {
       if (req.method === "GET") return reply(200, selected.read());

@@ -9,6 +9,7 @@ const excluded = {
   ReferenceUI: '사용되지 않는 스타일 예제', MiniGameTestUI: '개발용 설정 도구',
   SkillShowcaseUI: '개발용 스킬 도구', SoundShowcaseUI: '개발용 사운드 도구',
   ShowcaseMenuUI: 'Maker 전용 시연 메뉴', UITourUI: '둘러보기 도구 자체',
+  InfiniteTowerEditorUI: '개발용 무한의탑 층 편집 도구',
   NotificationBadgeGroup: '빈 배지 호스트; 배지는 본부 화면에서 표시',
 };
 const labels = {

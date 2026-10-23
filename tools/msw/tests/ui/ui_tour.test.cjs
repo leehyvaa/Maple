@@ -40,11 +40,11 @@ test('preview serialization preserves scale and leaves the whole canvas above th
   assert.ok(p.anchoredPosition.y+p.RectSize.y*p.UIScale.y/2<=540);
   assert.ok(p.anchoredPosition.y-p.RectSize.y*p.UIScale.y/2>=toolbar.anchoredPosition.y+toolbar.RectSize.y/2);
 });
-test('Maker-only showcase menu owns the five demos and tour return; preview blocks input',()=>{
+test('Maker-only showcase menu owns the six demos and tour return; preview blocks input',()=>{
   const ops=UIBuilder.read('ui/OperationsAdminUI.ui'),ui=UIBuilder.read('ui/UITourUI.ui');
   assert.equal(ops.find('ScreenRoot/SafeArea/Window/OpsHeader/UITourButton'),null);
   const menu=UIBuilder.read('ui/ShowcaseMenuUI.ui');
-  for(const name of ['Skill','Sound','Background','MiniGame','UITour'])
+  for(const name of ['Skill','Sound','Background','MiniGame','UITour','TowerEditor'])
     assert.ok(menu.hasComponent('ScreenRoot/Window/'+name,'MOD.Core.ButtonComponent'),name);
   assert.ok(excluded.ShowcaseMenuUI);
   const menuRuntime=fs.readFileSync('RootDesk/MyDesk/Shared/UIShell/Testing/ShowcaseMenuUILogic.mlua','utf8');
@@ -63,7 +63,7 @@ test('Maker-only showcase menu owns the five demos and tour return; preview bloc
   assert.match(runtime,/DisconnectEvent/);
   const route=fs.readFileSync('RootDesk/MyDesk/Shared/UIShell/Screen/UIScreenRouteLogic.mlua','utf8');
   for(const action of ['OPEN_SHOWCASE_MENU','OPEN_SKILL_SHOWCASE','OPEN_SOUND_SHOWCASE',
-    'OPEN_BACKGROUND_SHOWCASE','OPEN_MINIGAME_TEST','OPEN_UI_TOUR'])
+    'OPEN_BACKGROUND_SHOWCASE','OPEN_MINIGAME_TEST','OPEN_UI_TOUR','OPEN_TOWER_EDITOR'])
     assert.ok(route.includes('handlers.'+action+' = function(payloadJson)\n\t\t\tif not _ShowcaseMenuUILogic:CanAccess() then return end'),action);
 });
 

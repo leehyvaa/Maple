@@ -1,0 +1,148 @@
+@Logic
+script InfiniteTowerEncounterDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms the tower encounter rules are registered on the server.
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH INFINITE_TOWER_ENCOUNTER_READY") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsMonsterCell(integer cell)
+		-- Editor and CSV cells must stay on the engine's reserved monster half of the placement board.
+		return _PlacementCombatGridLogic:IsReserved(cell)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string StatDungeonId(integer gradeOrder)
+		-- The ruins dungeon of a stat grade: the tower's stat reference and its borrowed board backdrop.
+		return "DUN_" .. ({ "LOW", "MID", "UP", "TOP" })[math.max(1, math.min(4, gradeOrder or 1))] .. "_RUINS"
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer LastReinforcementTick(table floor)
+		-- Tick at which the floor's last reinforcement enters; 0 without reinforcements.
+		local count = floor ~= nil and floor.reinforcementCount or 0
+		if count < 1 then return 0 end
+		return _InfiniteTowerCatalogLogic:GetRule("REINFORCEMENT_DELAY_TICKS")
+			+ (count - 1) * _InfiniteTowerCatalogLogic:GetRule("REINFORCEMENT_INTERVAL_TICKS")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsBossFloorNumber(integer floor)
+		-- Every BOSS_FLOOR_INTERVAL-th floor carries a boss (5, 10, 15, ...).
+		local interval = _InfiniteTowerCatalogLogic:GetRule("BOSS_FLOOR_INTERVAL")
+		return interval > 0 and floor % interval == 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ValidateFloor(table floor)
+		-- Judges one floor against the tower rules; "" when it may be fought. Shared by battles and the editor.
+		if floor == nil then return "TOWER_FLOOR_MISSING" end
+		if floor.enabled ~= true then return "TOWER_FLOOR_DISABLED" end
+		if floor.bossFloor ~= self:IsBossFloorNumber(floor.floor) then return "TOWER_BOSS_FLOOR_MISMATCH" end
+		local maxTotal = _InfiniteTowerCatalogLogic:GetRule("MAX_TOTAL_MONSTERS")
+		local reinforcementCount = floor.reinforcementCount or 0
+		if reinforcementCount < 0 or reinforcementCount > _InfiniteTowerCatalogLogic:GetRule("MAX_REINFORCEMENT_COUNT") then
+			return "TOWER_REINFORCEMENT_COUNT_INVALID"
+		end
+		local total = #(floor.placements or {}) + reinforcementCount
+		if total < _InfiniteTowerCatalogLogic:GetRule("MIN_MONSTERS_PER_FLOOR") then return "TOWER_TOO_FEW_MONSTERS" end
+		if total > maxTotal then return "TOWER_TOO_MANY_MONSTERS" end
+		local cells, species, speciesCount, bosses = {}, {}, 0, 0
+		for _, placement in ipairs(floor.placements or {}) do
+			if not self:IsMonsterCell(placement.cell) or cells[placement.cell] then return "TOWER_CELL_INVALID" end
+			cells[placement.cell] = true
+			local definition = _DungeonCombatCatalogLogic:MonsterDefinition(placement.monsterId)
+			if definition == nil or not self:HasMonsterBook(placement.monsterId) then return "TOWER_MONSTER_INVALID" end
+			if definition.monsterKind == "BOSS" then
+				bosses += 1
+			elseif species[placement.monsterId] == nil then
+				species[placement.monsterId] = true
+				speciesCount += 1
+			end
+		end
+		if reinforcementCount > 0 then
+			local monsterId = floor.reinforcementMonsterId or ""
+			local definition = monsterId ~= "" and _DungeonCombatCatalogLogic:MonsterDefinition(monsterId) or nil
+			if definition == nil or definition.monsterKind == "BOSS" or not self:HasMonsterBook(monsterId) then
+				return "TOWER_REINFORCEMENT_INVALID"
+			end
+			if species[monsterId] == nil then speciesCount += 1 end
+			-- A party cannot win while a reinforcement is pending, so the last one must enter before the time limit.
+			local maxTicks = _InfiniteTowerCatalogLogic:GetRule(floor.bossFloor and "BOSS_FLOOR_MAX_TICKS" or "NORMAL_FLOOR_MAX_TICKS")
+			if self:LastReinforcementTick(floor) >= maxTicks then return "TOWER_REINFORCEMENT_TOO_LATE" end
+		end
+		if speciesCount > _InfiniteTowerCatalogLogic:GetRule("MAX_SPECIES_PER_FLOOR") then return "TOWER_TOO_MANY_SPECIES" end
+		if floor.bossFloor and bosses < 1 then return "TOWER_BOSS_MISSING" end
+		if not floor.bossFloor and bosses > 0 then return "TOWER_BOSS_NOT_ALLOWED" end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasMonsterBook(string monsterId)
+		-- The combat engine refuses a monster whose skill book row is missing; reject it before the battle.
+		local book = _SkillDefinitionCatalogLogic:GetOwnedSkill("skill_monster_" .. monsterId)
+		return book ~= nil and book.monsterId == monsterId
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMonster(string monsterId, integer index, table floor)
+		-- One monster built by the dungeon catalog at the floor's stat grade, then scaled by the floor's statBp.
+		-- No dungeon theme: every element is neutral so no party weapon is favoured by the tower.
+		local definition = _DungeonCombatCatalogLogic:MonsterDefinition(monsterId)
+		if definition == nil then return nil end
+		local role = definition.monsterKind == "BOSS" and "BOSS" or (definition.monsterKind == "ELITE" and "ELITE" or "NORMAL")
+		local monster = _DungeonCombatCatalogLogic:BuildDungeonMonsterFromDefinition(definition,
+			{ monsterId = monsterId, monsterRole = role }, index, floor.statGradeOrder, "")
+		-- The grade's ruins dungeon is the stat reference, so a tower floor of grade N fights like that grade's
+		-- dungeon (same per-dungeon and per-role tuning); statBp then sets the floor's own step.
+		local statDungeonId = self:StatDungeonId(floor.statGradeOrder)
+		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		_DungeonCombatCatalogLogic:ScaleMonsterByBp(monster,
+			_DungeonCombatCatalogLogic:GetDungeonBp("DUNGEON_MONSTER_STAT_BP_JSON", statDungeonId, basisPoints))
+		_DungeonCombatCatalogLogic:ApplyDungeonRoleStats(monster, statDungeonId, role == "ELITE" and "NORMAL" or role)
+		_DungeonCombatCatalogLogic:ScaleMonsterByBp(monster, floor.statBp)
+		monster.elementDefense = { FIRE = "NEUTRAL", ICE = "NEUTRAL", WIND = "NEUTRAL", EARTH = "NEUTRAL" }
+		monster.elementResistBp = {}
+		monster.element = ""
+		return monster
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEncounter(table floor)
+		-- Placed monsters keep their authored cells; reinforcements carry their spawn tick and enter the battle
+		-- one by one from REINFORCEMENT_DELAY_TICKS, one every REINFORCEMENT_INTERVAL_TICKS.
+		local code = self:ValidateFloor(floor)
+		if code ~= "" then return { ok = false, code = code } end
+		local monsters = {}
+		for _, placement in ipairs(floor.placements) do
+			local monster = self:BuildMonster(placement.monsterId, #monsters + 1, floor)
+			if monster == nil then return { ok = false, code = "TOWER_MONSTER_INVALID" } end
+			monster.placementCell = placement.cell
+			table.insert(monsters, monster)
+		end
+		local delay = _InfiniteTowerCatalogLogic:GetRule("REINFORCEMENT_DELAY_TICKS")
+		local interval = _InfiniteTowerCatalogLogic:GetRule("REINFORCEMENT_INTERVAL_TICKS")
+		for order = 1, floor.reinforcementCount or 0 do
+			local monster = self:BuildMonster(floor.reinforcementMonsterId, #monsters + 1, floor)
+			if monster == nil then return { ok = false, code = "TOWER_REINFORCEMENT_INVALID" } end
+			monster.spawnAtTick = delay + (order - 1) * interval
+			table.insert(monsters, monster)
+		end
+		local maxTicks = _InfiniteTowerCatalogLogic:GetRule(floor.bossFloor and "BOSS_FLOOR_MAX_TICKS" or "NORMAL_FLOOR_MAX_TICKS")
+		return { ok = true, code = "OK", encounter = { kind = floor.bossFloor and "BOSS" or "NORMAL",
+			dungeonId = "", themeId = "", monsters = monsters, towerFloor = floor.floor,
+			maxTicksOverride = maxTicks, maxCuesOverride = _InfiniteTowerCatalogLogic:GetRule("MAX_CUES") } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRewardMap(table floor)
+		-- The floor's authored rewards as one flat ledger grant map.
+		local amounts = {}
+		for _, reward in ipairs(floor ~= nil and floor.rewards or {}) do
+			amounts[reward.itemId] = (amounts[reward.itemId] or 0) + reward.amount
+		end
+		return amounts
+	end
+end

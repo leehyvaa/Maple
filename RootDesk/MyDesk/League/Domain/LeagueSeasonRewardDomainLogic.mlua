@@ -208,8 +208,10 @@ script LeagueSeasonRewardDomainLogic extends Logic
 	method table BuildPreview(table settlement)
 		-- Previews the regular-season rank reward on the settlement that ends the regular rounds (whether the
 		-- season completes or moves on to the playoff); every other settlement carries none.
-		local endsRegular = settlement ~= nil and tostring(settlement.phase or "REGULAR") == "REGULAR"
-			and tostring(settlement.postSettlementPhase or "REGULAR") ~= "REGULAR"
+		local phase = settlement ~= nil and tostring(settlement.phase or "REGULAR") or ""
+		local postPhase = settlement ~= nil and tostring(settlement.postSettlementPhase or "REGULAR") or ""
+		-- A duel season plays its regular rounds in phase DUEL.
+		local endsRegular = (phase == "REGULAR" or phase == "DUEL") and postPhase ~= "REGULAR" and postPhase ~= "DUEL"
 		if not endsRegular or not self:EnsureLoaded() then
 			return { available = false, tierId = "", rank = 0, classification = "", items = {} }
 		end
@@ -246,7 +248,7 @@ script LeagueSeasonRewardDomainLogic extends Logic
 		-- Queues the regular-season rank reward once the regular rounds are over, even when a playoff follows.
 		-- Operation ids are derived from the season identity (not random), so even if a League write were lost
 		-- and the season re-enqueued, the ledger receipts turn the second payout into a no-op.
-		if season == nil or season.phase == "REGULAR" then
+		if season == nil or season.phase == "REGULAR" or season.phase == "DUEL" then
 			return 0
 		end
 		local rank = math.floor(tonumber(season.finalRank) or 0)

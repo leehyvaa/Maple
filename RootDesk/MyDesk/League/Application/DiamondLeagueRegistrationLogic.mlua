@@ -2,13 +2,13 @@
 script DiamondLeagueRegistrationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean IsRequired(table data)
-		-- A Diamond account must explicitly mark three owned members before its first match.
+		-- A Diamond account must register one formation per game (owned members and cells) before its first match.
 		return _LeagueRivalRosterLogic:NeedsDiamondRegistration(data)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean HasUsableMarker(table domains, table marker)
-		-- Requires three distinct, still-owned active members before exposing a Diamond roster.
+		-- Requires the marker's formations and every distinct member still owned and active before exposing it.
 		if not _LeagueRivalRosterLogic:HasDiamondMemberIds(marker) then return false end
 		for _, id in ipairs(marker.memberIds) do
 			local character = domains.characters:FindCharacter(id)
@@ -114,8 +114,17 @@ script DiamondLeagueRegistrationLogic extends Logic
 				table.insert(reference, snapshot)
 			end
 		end
+		-- Matching power is the strongest single game's side, not the sum of every distinct member.
 		local power = 0
-		for _, snapshot in ipairs(reference) do power += snapshot.power end
+		if active then
+			local slotById = {}
+			for index, id in ipairs(marker.memberIds) do slotById[id] = index end
+			for _, formation in ipairs(marker.formations) do
+				local side = 0
+				for _, id in ipairs(formation.memberIds) do side += reference[slotById[id]].power end
+				power = math.max(power, side)
+			end
+		end
 		local ownerId = domains.core:GetOrCreatePublicOwnerId()
 		if ownerId == "" then return { ok = false, code = "DIAMOND_OWNER_MISSING" } end
 		local now = DateTime.UtcNow.Elapsed
@@ -124,13 +133,31 @@ script DiamondLeagueRegistrationLogic extends Logic
 			power = power, expeditionName = profile.name, emblemId = profile.emblemId }, now,
 			253402300799000 - now, marker.version or 1)
 		published.snapshotId = "snapshot:diamond:" .. ownerId
+		-- One formation per Diamond game: slots into the distinct combatants (memberIds order) and party-half
+		-- cells that the opponent's board mirrors onto its enemy half. Left nil when inactive: an empty table
+		-- does not encode as JSON.
+		published.formations = active and self:BuildPublishedFormations(marker) or nil
 		published.active = active
 		published.leagueTierId = active and "DIAMOND" or ""
 		return {ok=true,snapshot=published,reference=reference}
 	end
 
 	@ExecSpace("ServerOnly")
-	method table Register(Entity owner, table domains, table data, table rosterIds, string clientActionId)
+	method table BuildPublishedFormations(table marker)
+		-- Rewrites each private formation's member ids as 1-based slots into marker.memberIds (the combatants order).
+		local slotById = {}
+		for index, id in ipairs(marker.memberIds) do slotById[id] = index end
+		local formations = {}
+		for game, formation in ipairs(marker.formations) do
+			local slots = {}
+			for index, id in ipairs(formation.memberIds) do slots[index] = slotById[id] end
+			formations[game] = { slots = slots, cells = _MasterDataValueLogic:CopyValue(formation.cells) }
+		end
+		return formations
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Register(Entity owner, table domains, table data, table rosterIds, string clientActionId, table formations)
 		-- Freeze one registration before the first account write; continuations never repeat the original request.
 		local previous=domains.league._T.diamondRegistrationRecovery
 		if previous~=nil and not previous.done then return {ok=false,code="PERSISTENCE_RECOVERING"} end
@@ -140,8 +167,13 @@ script DiamondLeagueRegistrationLogic extends Logic
 		end
 		local draft = _MasterDataValueLogic:CopyValue(data)
 		local marker = draft.diamondRoster
-		if not self:HasUsableMarker(domains, marker) then
+		-- A changed duel formation is a new registration too, so the published defence follows the latest choice.
+		local same = self:HasUsableMarker(domains, marker) and formations ~= nil
+			and _HttpService:JSONEncode(marker.memberIds) == _HttpService:JSONEncode(rosterIds)
+			and _HttpService:JSONEncode(marker.formations) == _HttpService:JSONEncode(formations)
+		if not same then
 			draft.diamondRoster = { schemaVersion = 1, memberIds = _MasterDataValueLogic:CopyValue(rosterIds),
+				formations = formations ~= nil and _MasterDataValueLogic:CopyValue(formations) or nil,
 				version = marker ~= nil and (marker.version or 1) + 1 or 1,
 				registeredActionId = clientActionId, publicationPending = true, publishedTier = "", setupComplete = false }
 		end
@@ -202,6 +234,7 @@ script DiamondLeagueRegistrationLogic extends Logic
 			local query=_DiamondLeagueRosterStorageLogic:Query(marker.snapshot.publicOwnerId)
 			local ghosts = query.ok and (query.snapshots or {}) or {}
 			local build = _LeagueTeamDomainLogic:BuildSeasonTeams({ tier = _LeagueCatalogLogic:GetTier("DIAMOND"),
+				rosterSize=completion.season.battleSize,
 				seasonSeed=completion.season.seasonSeed,growthReference=marker.reference,
 				anchorPower=completion.season.rivalAnchorPower or _LeagueRivalRosterLogic:GradeAnchor("HIGHEST"),ghosts=ghosts,
 				ownerId=marker.snapshot.publicOwnerId,playerEmblemId=marker.snapshot.emblemId,

@@ -65,13 +65,16 @@ script PlayerLeagueComponent extends Component
 		if type(data) ~= "table" or (data.schemaVersion ~= nil and data.schemaVersion ~= 1)
 			or (data.hasSeason ~= nil and type(data.hasSeason) ~= "boolean") then return false end
 		for _, field in ipairs({ "season", "ticket", "pendingMatch", "pendingSettlement", "seasonHistory",
-			"seasonRewards", "leagueMilestones", "diamondRoster" }) do
+			"seasonRewards", "leagueMilestones", "diamondRoster", "legacySeasonArchive" }) do
 			local record = data[field]
 			if record ~= nil then
 				if type(record) ~= "table" or (record.schemaVersion ~= nil and record.schemaVersion ~= 1) then return false end
 			end
 		end
 		if data.hasSeason == true and type(data.season) ~= "table" then return false end
+		-- The 2026-10-23 archive keeps the pre-revamp season it replaced; it must stay a readable season record.
+		local archive = data.legacySeasonArchive
+		if archive ~= nil and type(archive.season) ~= "table" then return false end
 		for _, field in ipairs({ "pendingMatch", "pendingSettlement" }) do
 			local pending = data[field]
 			if pending ~= nil and pending.active ~= nil and type(pending.active) ~= "boolean" then return false end
@@ -104,6 +107,20 @@ script PlayerLeagueComponent extends Component
 				if not _CoreSchemaLogic:IsDenseArray(marker.memberIds, 64) then return false end
 				for _, id in ipairs(marker.memberIds) do
 					if type(id) ~= "string" then return false end
+				end
+			end
+			-- Duel formations (2026-10-23): one { memberIds, cells } per Diamond game, paired by index.
+			if marker.formations ~= nil then
+				if not _CoreSchemaLogic:IsDenseArray(marker.formations, 8) then return false end
+				for _, formation in ipairs(marker.formations) do
+					if type(formation) ~= "table" or not _CoreSchemaLogic:IsDenseArray(formation.memberIds, 64)
+						or not _CoreSchemaLogic:IsDenseArray(formation.cells, 64) then return false end
+					for _, id in ipairs(formation.memberIds) do
+						if type(id) ~= "string" then return false end
+					end
+					for _, cell in ipairs(formation.cells) do
+						if not _CoreSchemaLogic:IsFiniteInteger(cell, 1, 9007199254740991) then return false end
+					end
 				end
 			end
 		end
