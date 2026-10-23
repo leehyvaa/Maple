@@ -23,6 +23,8 @@ const H = `${F}/DuelHand`, CARD = `${H}/Cards/ItemTemplate`;
 const SRC_CARD = "ScreenRoot/Window/ContentRoot/MembersStep/MemberScroll/ItemTemplate";
 const SCALE = 0.82;
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+// Authoring-time image for the countdown digit (COMBAT.DAMAGE_DIGIT.NORMAL.3); runtime sets the real digit.
+const DIGIT_PLACEHOLDER = "14a9988993d445bd837d910badf098ad";
 
 const b = UIBuilder.read(FILE);
 const src = UIBuilder.read(SOURCE);
@@ -100,15 +102,20 @@ b.sprite(`${F}/DuelHeader/Band`, { anchor: "middle-center", pos: [0, 0], rect_si
 b.patchComponent(`${F}/DuelHeader/Band`, S, { Color: { r: 0, g: 0, b: 0, a: 0.5 }, RaycastTarget: false });
 label(`${F}/DuelHeader/Title`, { pos: [0, 0], size: [1060, 56], fs: 30, color: "#FFE7A8" });
 
-// Countdown: one big number over the board, a short sub line under it.
+// Countdown: one big number straight over the board (no backdrop), a short sub line under it. The number is the
+// embossed damage-skin digit sprite (runtime swaps ImageRUID and sizes it); Number is the text fallback used only
+// while the digit sprites are still loading.
 const countEnable = b.find(`${F}/DuelCountdown`) ? b.find(`${F}/DuelCountdown`).jsonString.enable : false;
 b.empty(`${F}/DuelCountdown`, { anchor: "middle-center", pos: [0, 40], rect_size: [800, 420], enable: countEnable });
 canvas(`${F}/DuelCountdown`, false);
-b.sprite(`${F}/DuelCountdown/Glow`, { anchor: "middle-center", pos: [0, 20], rect_size: [360, 360], color: "#000000", alpha: 0.45, raycast: false });
-b.patchComponent(`${F}/DuelCountdown/Glow`, S, { Color: { r: 0, g: 0, b: 0, a: 0.45 }, RaycastTarget: false });
-label(`${F}/DuelCountdown/Number`, { pos: [0, 30], size: [360, 300], fs: 240, color: "#FFE080", outline: 8 });
+if (b.find(`${F}/DuelCountdown/Glow`)) b.remove(`${F}/DuelCountdown/Glow`);
+b.sprite(`${F}/DuelCountdown/Digit`, { anchor: "middle-center", pos: [0, 30], rect_size: [200, 260], image_ruid: DIGIT_PLACEHOLDER,
+  color: "#FFFFFF", sprite_type: 0, raycast: false, enable: false });
+b.patchComponent(`${F}/DuelCountdown/Digit`, S, { Type: 0, PreserveSprite: 0, Color: { r: 1, g: 1, b: 1, a: 1 }, RaycastTarget: false });
+label(`${F}/DuelCountdown/Number`, { pos: [0, 30], size: [360, 300], fs: 240, color: "#FFB21E", outline: 8 });
+b.patchComponent(`${F}/DuelCountdown/Number`, T, { OutlineColor: { r: 0.42, g: 0.17, b: 0.02, a: 1 } });
 label(`${F}/DuelCountdown/Sub`, { pos: [0, -170], size: [800, 60], fs: 32, color: "#FFFFFF", outline: 4 });
-["Glow", "Number", "Sub"].forEach((name, index) => b.patch(`${F}/DuelCountdown/${name}`, { display_order: index }));
+["Digit", "Number", "Sub"].forEach((name, index) => b.patch(`${F}/DuelCountdown/${name}`, { display_order: index }));
 
 // Round banner: "Round N!" lands big at the top middle of the board before each game of a best of three, then
 // flies up and fades (LeagueDuelBoardUILogic animates scale, position and alpha).
@@ -129,6 +136,7 @@ b.write(FILE, { bind: { mlua: path.join(root, "RootDesk/MyDesk/League/UI/LeagueD
     Hand: H, CardScroll: `${H}/Cards`, EmptyText: `${H}/Empty`, CountText: `${H}/CountChip/Text`, HintText: `${H}/Hint`,
     Header: `${F}/DuelHeader`, HeaderTitle: `${F}/DuelHeader/Title`,
     Countdown: `${F}/DuelCountdown`, CountdownNumber: `${F}/DuelCountdown/Number`, CountdownSub: `${F}/DuelCountdown/Sub`,
+    CountdownDigit: `${F}/DuelCountdown/Digit`,
     RoundBanner: `${F}/DuelRoundBanner`, RoundBannerText: `${F}/DuelRoundBanner/Text`,
     StartButton: `${F}/StartBattleButton`, RetreatButton: `${F}/TowerRetreatButton`,
   } } });

@@ -17,6 +17,7 @@ script LeagueDuelBoardUILogic extends Logic
 	property Entity Countdown = "b21c9765-350f-4844-82e8-b6e409890ceb"
 	property TextGUIRendererComponent CountdownNumber = "a99eec71-5183-4465-a79a-22e7d37f1a7b"
 	property TextGUIRendererComponent CountdownSub = "6c039a9d-5534-4431-a232-3aa005e52624"
+	property SpriteGUIRendererComponent CountdownDigit = "6c08fb41-7d32-4647-8acf-bd202f604fab"
 	property Entity RoundBanner = "aef05be3-d4b0-4e33-b4d0-d255ca20d5fb"
 	property TextGUIRendererComponent RoundBannerText = "9b0bc390-bfb5-408e-832a-784c3c958896"
 	property ButtonComponent StartButton = "cc329348-e9e6-42de-80b9-9adbfc758482"
@@ -35,6 +36,7 @@ script LeagueDuelBoardUILogic extends Logic
 	property integer SeenReveal = 0
 	property integer ShownNumber = 0
 	property number CountdownPulse = 0
+	property boolean CountdownUsesDigit = false
 	property integer SeenBanner = 0
 	property boolean BannerPlaying = false
 	property number BannerElapsed = 0
@@ -415,18 +417,20 @@ script LeagueDuelBoardUILogic extends Logic
 			self.Hand.Enable = false
 			self.CountdownSub.Text = ""
 		end
-		self.CountdownNumber.Entity.Enable = not session.Waiting
+		local number = math.max(1, math.ceil(session.CountdownLeft))
+		if not session.Waiting and number ~= self.ShownNumber then
+			self.ShownNumber = number
+			self.CountdownNumber.Text = tostring(number)
+			self.CountdownUsesDigit = self:ApplyCountdownDigit(number)
+			self.CountdownPulse = 0
+			_AudioCueLogic:Play("UI_CLICK_PRIMARY")
+		end
+		self.CountdownDigit.Entity.Enable = not session.Waiting and self.CountdownUsesDigit
+		self.CountdownNumber.Entity.Enable = not session.Waiting and not self.CountdownUsesDigit
 		if session.Waiting then
 			self.CountdownSub.Text = _PresentationCopyCatalogLogic:Text(session.RevealHoldLeft > 0
 				and "ui.league.duel.revealed" or "ui.league.duel.waiting")
 			return
-		end
-		local number = math.max(1, math.ceil(session.CountdownLeft))
-		if number ~= self.ShownNumber then
-			self.ShownNumber = number
-			self.CountdownNumber.Text = tostring(number)
-			self.CountdownPulse = 0
-			_AudioCueLogic:Play("UI_CLICK_PRIMARY")
 		end
 		self.CountdownPulse += delta
 		local t = math.min(1, self.CountdownPulse / 0.25)
@@ -434,8 +438,28 @@ script LeagueDuelBoardUILogic extends Logic
 		local scale = 1 + 0.6 * u * u * u
 		local fraction = session.CountdownLeft - math.floor(session.CountdownLeft)
 		local alpha = math.min(1, t * 2) * (fraction > 0 and math.min(1, fraction / 0.2 + 0.25) or 1)
-		self.CountdownNumber.Entity.UITransformComponent.UIScale = Vector3(scale, scale, 1)
-		self.CountdownNumber.FontColor = Color(1, 0.88, 0.5, alpha)
+		if self.CountdownUsesDigit then
+			self.CountdownDigit.Entity.UITransformComponent.UIScale = Vector3(scale, scale, 1)
+			self.CountdownDigit.Color = Color(1, 1, 1, alpha)
+		else
+			self.CountdownNumber.Entity.UITransformComponent.UIScale = Vector3(scale, scale, 1)
+			self.CountdownNumber.FontColor = Color(1, 0.7, 0.12, alpha)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ApplyCountdownDigit(number shown)
+		-- The 3-2-1 reads as the embossed orange normal damage-skin digit; false keeps the text number while those load.
+		local damage = _DamageNumberPresenterLogic
+		if not damage.PreloadReady or damage.DigitRuids == nil or damage.DigitMetrics == nil then return false end
+		local key = tostring(math.floor(shown))
+		local ruid = damage.DigitRuids.NORMAL[key]
+		local metrics = damage.DigitMetrics.NORMAL[key]
+		if ruid == nil or metrics == nil or metrics.height <= 0 then return false end
+		local height = _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_DUEL_COUNTDOWN_DIGIT_HEIGHT")
+		self.CountdownDigit.ImageRUID = DataRef(ruid)
+		self.CountdownDigit.Entity.UITransformComponent.RectSize = Vector2(metrics.width * height / metrics.height, height)
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
