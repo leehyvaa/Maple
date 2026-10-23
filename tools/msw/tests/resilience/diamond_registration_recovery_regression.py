@@ -30,11 +30,14 @@ class DiamondRegistrationRecoveryTests(unittest.TestCase):
                 GetExpeditionProfile=function()return {name='synthetic',emblemId='E1'}end}
             domains={league=league,characters=characters,inventory=inventory,core=core}
             _LeagueApplicationSupportLogic.ResolveDomains=function()return domains end
-            _LeagueRivalRosterLogic={HasDiamondMemberIds=function(_,m)return type(m)=='table' and #m.memberIds==3 end,
+            _LeagueRivalRosterLogic={HasDiamondMemberIds=function(_,m)return type(m)=='table' and type(m.formations)=='table' and #m.memberIds==3 end,
                 ReferenceRoster=function(_,d,ids)local rows={};for _,id in ipairs(ids)do table.insert(rows,d.characters:BuildCombatantSnapshot(id,d.inventory))end;return rows end,
                 GradeAnchor=function()return 100 end}
             _ExpeditionProfileDomainLogic={ResolveDisplay=function(_,p)return p end}
             _LeagueCatalogLogic.GetTier=function()return {tierId='DIAMOND'}end
+            -- The Diamond roster body has its own byte rule since the 2026-10-23 duel revamp.
+            local catalogRule=_LeagueCatalogLogic.GetRuleInteger
+            _LeagueCatalogLogic.GetRuleInteger=function(c,key)if key=='DIAMOND_ROSTER_MAX_BYTES' then return 50000 end;return catalogRule(c,key)end
             _LeagueTeamDomainLogic={BuildSeasonTeams=function(_,request)
                 builds=builds+1;return {ok=true,teams={{power=request.growthReference[1].power,isPlayer=true}}}end}
             _AsyncSnapshotLogic={Publish=function(_,request,now,ttl,version)
@@ -72,9 +75,11 @@ class DiamondRegistrationRecoveryTests(unittest.TestCase):
             ports.identity=function()return {requestId=action,requestOperation='RequestStartLeagueMatch'}end
             ports.business=function(entity,family)assert(family=='DIAMOND_REGISTRATION');return _DiamondLeagueRegistrationLogic:Finalize(entity)end
             ports.notify=function(_,kind,detail)table.insert(notices,{kind=kind,detail=detail})end
+            -- 2026-10-23 duel revamp: a marker carries one formation per Diamond game.
+            formations={{memberIds={'C1','C2','C3'},cells={1,2,3}}}
             function register()
                 return coordinator:RunAccountOperation('RequestStartLeagueMatch',false,function()
-                    return _DiamondLeagueRegistrationLogic:Register(owner,domains,league:GetData(),{'C1','C2','C3'},action)
+                    return _DiamondLeagueRegistrationLogic:Register(owner,domains,league:GetData(),{'C1','C2','C3'},action,formations)
                 end)
             end
             function recover()coordinator:OnUpdate(1);fire()end
