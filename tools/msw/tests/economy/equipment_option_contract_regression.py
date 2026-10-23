@@ -775,7 +775,7 @@ class EquipmentOptionContract(unittest.TestCase):
                     inventory:RestorePayload(saved)
                     assert(inventory:ValidatePayload())
                     local loaded=inventory:GetData()
-                    -- Soul stones (growthDataVersion 4): the engraving moves to an unequipped stone, original kept.
+                    -- Soul stones (soulStoneDataVersion 1): the engraving moves to an unequipped stone, original kept.
                     assert(loaded.items.owned.bonuses.str==99 and loaded.items.owned.engravingSockets[1].occupied==false)
                     assert(loaded.soulStones['soul-migrated:owned'].engravingSockets[1].value==42)
                     assert(loaded.soulStones['soul-migrated:owned'].color=='RED')
@@ -784,7 +784,8 @@ class EquipmentOptionContract(unittest.TestCase):
                     assert(loaded.items.owned.optimizationActionId=='retained-item-receipt')
                     assert(loaded.items.owned.optimizedCharacterId=='hero')
                     assert(loaded.stackables.mastery_stone==17 and loaded.appliedOps['old-grant']==true)
-                    assert(loaded.unknownOwnedField.held==23 and loaded.growthDataVersion==4)
+                    -- growthDataVersion stays 3 so live 24652947a still loads the account (2026-10-23).
+                    assert(loaded.unknownOwnedField.held==23 and loaded.growthDataVersion==3 and loaded.soulStoneDataVersion==1)
                     assert(loaded.pendingEngravingChoice.token=='held-choice')
                     assert(loaded.pendingEngravingChoice.itemInstanceId=='soul-migrated:owned')
                     assert(loaded.pendingEngravingChoice.targetKind=='SOUL_STONE')

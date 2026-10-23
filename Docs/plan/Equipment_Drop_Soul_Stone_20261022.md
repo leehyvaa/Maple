@@ -36,7 +36,7 @@
 
 ## 2. 데이터 설계
 
-### 2.1 영혼석 (Inventory, growthDataVersion 4)
+### 2.1 영혼석 (Inventory, soulStoneDataVersion 1)
 
 ```
 soulStones = { schemaVersion = 1,
@@ -47,20 +47,29 @@ soulStoneMigration = { schemaVersion = 1, items = { [itemInstanceId] = { templat
 ```
 
 - 색 ↔ 슬롯: RED=WEAPON, BLUE=ARMOR, GREEN=ACCESSORY. 옵션 풀은 기존 `EngravingOptionPoolData`의 slot을 그대로 쓴다.
-- 이전 규칙(`growthDataVersion` 3 → 4, 계정 로드 시 1회, 재실행 안전):
+- 이전 규칙(`growthDataVersion` 3 유지 + `soulStoneDataVersion = 1` 표식, 계정 로드 시 1회, 재실행 안전):
   - 점유 소켓이 하나라도 있는 장비마다 영혼석 1개를 만든다. id는 결정적 `soul-migrated:<itemInstanceId>`라 재실행해도 중복되지 않는다.
   - 장비의 소켓은 빈 3칸으로 비우고, 원본 소켓은 `soulStoneMigration.items`에 보관한다.
   - 영혼석은 장착 해제 상태로 만든다.
   - `pendingEngravingChoice`의 대상이 장비면 대상을 새 영혼석으로 바꾼다. 받은 영수증·남은 주문서는 손대지 않는다.
-- 호환 게이트: `GetPayloadCompatibilityCode`의 growthDataVersion 상한을 4로 올리고 새 분기를 허용 목록에 넣는다.
-  구버전 서버는 growthDataVersion 4를 거부(저장 차단)하므로 데이터가 덮어써지지 않는다. 롤백하려면 이 코드가 있는 버전으로만 가능하다.
-- 호환 회귀: `synthetic_account_corpus.json`의 저장본은 출시된 v3 형식 그대로 두고, Inventory 기대값만 v4(새 분기 2개,
-  growthDataVersion 4, 기존 계정 dataVersion +1)로 옮겼다. v3 로드 → 이전 → 정상 저장 → 콜드 재로드 일치를 확인한다.
+- 호환 게이트(2026-10-23 개정): 이전 표식은 `growthDataVersion`이 아니라 별도 루트 필드 `soulStoneDataVersion = 1`이다.
+  라이브 24652947a는 growthDataVersion 0~3만 읽으므로 3을 유지해야 롤백 서버가 계정을 연다. `SoulStonePolicyLogic:IsMigrated`는
+  표식 1 또는 구 growthDataVersion 4를 이전 완료로 본다. 10-23 이전 빌드가 growthDataVersion 4로 저장한 계정은 이전을 다시
+  돌리지 않고 3 + 표식으로 1회 정규화한다. `GetPayloadCompatibilityCode`는 growth 4를 정규화용으로만 받고, 표식이 1이 아니면
+  `INVENTORY_SOUL_STONE_SCHEMA_UNSUPPORTED`로 저장을 막는다.
+- 롤백(후보 → 24652947a → 후보): 라이브는 루트 표식·`soulStones`·`equippedSoulStonesByCharacter`·`soulStoneMigration`·`tg_*`
+  stackable을 모르지만 거부하지 않고, 전체 payload를 디코드해 다시 인코드하므로 저장 때 그대로 남는다. 후보로 돌아오면 이전은
+  재실행되지 않는다(`storage/soul_stone_live_rollback_regression.py`가 라이브 커밋의 실제 인벤토리 코드로 검증).
+  롤백 기간의 의미 차이(데이터 손실 아님): 라이브 전투력에 영혼석 각인이 빠진다. `tg_*`는 라이브 원장에 없어 보이지 않는다.
+  보류 중인 영혼석 각인 선택은 라이브에서 적용할 수 없고, 유지(KEEP_PREVIOUS)를 고르면 후보 하나가 사라진다.
+  라이브에서 장비에 새로 각인하면 후보 복귀 뒤 그 장비 소켓은 집계되지 않는다(데이터는 장비에 남음, 미해결).
+- 호환 회귀: `synthetic_account_corpus.json`의 저장본은 출시된 v3 형식 그대로 두고, Inventory 기대값만 이전 후 형식(새 분기 2개,
+  growthDataVersion 3 + `soulStoneDataVersion` 1, 기존 계정 dataVersion +1)으로 옮겼다. v3 로드 → 이전 → 정상 저장 → 콜드 재로드 일치를 확인한다.
 - 형식 수집 계약: `storage_shape_contract.json`과 `ResilienceShapeLogic.ContractJson`에 `soulStones`,
-  `equippedSoulStonesByCharacter`, `soulStoneMigration` 경로를 넣었다. 2026-10-23 확인 기준 운영 collector(d9eb7a13)에는
+  `equippedSoulStonesByCharacter`, `soulStoneMigration`, `soulStoneDataVersion` 경로를 넣었다. 2026-10-23 확인 기준 운영 collector(d9eb7a13)에는
   형식 reader(`storage_shapes.py`·계약 JSON)가 아직 배포되지 않았고 보고 문서를 검증 없이 보관하므로, 이번 업데이트로 할
   서버 작업은 없다. 나중에 reader를 배포할 때 저장소의 현재 계약 JSON을 함께 올리면 된다(`Release_Runbook.md` 수집기 절차).
-  코퍼스에 `STARTER_RESAVED_CURRENT_V1`(v3 계정 → 로그인 이전 → 정상 저장 결과)을 추가해, 업데이트 뒤 수집한 v4 Inventory
+  코퍼스에 `STARTER_RESAVED_CURRENT_V1`(v3 계정 → 로그인 이전 → 정상 저장 결과)을 추가해, 업데이트 뒤 수집한 이전 후 Inventory
   형식도 지원 recipe에 대응한다(지원 형식 36 → 37). 이 recipe는 재로그인 때 다시 이전하지 않고 값이 그대로인지도 검증한다.
 - 전투: 장비 소켓 대신 장착 영혼석 소켓을 같은 매핑으로 합산한다(STAT_* 포함). 스냅샷에는 `soulStoneBonuses`로 따로 싣고,
   `equipmentBonuses`에서는 소켓 합산을 뺀다. 결과 수치는 이전 직후 영혼석을 다시 장착하면 이전과 같다.
@@ -98,7 +107,7 @@ party.memberEquipment = { schemaVersion = 1, startItemIds = { 출발 계정 장�
 
 | 단계 | 내용 | 검증 |
 |---|---|---|
-| P1 | 영혼석 데이터·이전(growthDataVersion 4)·전투 합산·각인 서버 경로를 영혼석으로 전환. 계승 기능은 종료(`ENGRAVING_INHERIT_RETIRED`). | 각인 장비 계정 사본 이전·재실행·저장 후 재로드·보류 선택 대상 전환 회귀 |
+| P1 | 영혼석 데이터·이전(`soulStoneDataVersion` 1)·전투 합산·각인 서버 경로를 영혼석으로 전환. 계승 기능은 종료(`ENGRAVING_INHERIT_RETIRED`). | 각인 장비 계정 사본 이전·재실행·저장 후 재로드·보류 선택 대상 전환 회귀 |
 | P2 | 정비하기 영혼석 장착·교체, 창고 7탭, 각인 탭 영혼석 대상, 제작소 빈 영혼석 레시피, 스타터 패키지 판매 중지 | Navigate 진입·로그, 제작 영수증 회귀 |
 | P3 | 가방 12칸 상한·노드 전리품·패퇴 드롭·NPC 줍기/드롭(수동·자동 탐험, 리그 제외) | 상한·드롭·중복 키·약탈 회귀 |
 | P4 | 런 장비(`memberEquipment`)·던전 내 장착/해제 명령·스냅샷 재계산·정산 장비 정리 | 장착 교체·패퇴 손실·정산 영수증 재실행 회귀 |

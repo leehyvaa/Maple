@@ -4,7 +4,16 @@ script SoulStonePolicyLogic extends Logic
 	-- Soul stones (2026-10-22) carry the magic engraving sockets that used to live on equipment, so equipment can
 	-- drop in dungeons without taking paid engravings with it. Red/blue/green stones sit in the weapon/armor/
 	-- accessory engraving positions; the option pool, tiers and values are the old equipment engraving rules.
-	-- Inventory growthDataVersion 4 moves every engraved equipment's sockets onto an unequipped stone.
+	-- The inventory move puts every engraved equipment's sockets onto an unequipped stone. It is marked by
+	-- soulStoneDataVersion 1 next to growthDataVersion 3, so live 24652947a (growth <= 3 only) still loads the
+	-- account; inventories saved at growthDataVersion 4 before 2026-10-23 carry the same moved state.
+
+	@ExecSpace("ServerOnly")
+	method boolean IsMigrated(table data)
+		-- Whether the equipment sockets have already moved onto soul stones.
+		if data == nil then return false end
+		return (data.soulStoneDataVersion or 0) >= 1 or (data.growthDataVersion or 0) >= 4
+	end
 
 	@ExecSpace("ServerOnly")
 	method string ColorForSlot(string slot)
@@ -128,7 +137,7 @@ script SoulStonePolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table FindEngravable(table data, string soulStoneId)
-		-- Engraving targets soul stones only once growthDataVersion 4 has moved the equipment sockets.
+		-- Engraving targets soul stones only once the equipment sockets have moved (IsMigrated).
 		local stones = data ~= nil and data.soulStones or nil
 		local stone = type(stones) == "table" and soulStoneId ~= "schemaVersion" and stones[soulStoneId] or nil
 		if type(stone) ~= "table" or stone.kind ~= "SOUL_STONE" then return nil end
@@ -203,7 +212,7 @@ script SoulStonePolicyLogic extends Logic
 		-- Returns the socket arrays that count for a character: soul stones after the move, equipment before it.
 		local sets = {}
 		if data == nil then return sets end
-		if (data.growthDataVersion or 0) >= 4 then
+		if self:IsMigrated(data) then
 			for _, stone in ipairs(self:EquippedSoulStones(data, characterId)) do
 				table.insert(sets, _InventoryEquipmentBindingPolicyLogic:BuildEngravingSocketView(stone))
 			end

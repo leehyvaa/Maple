@@ -73,7 +73,7 @@ class InventoryLoadRows(unittest.TestCase):
 
     def test_row_52_root_growth_and_nested_future_formats_keep_original_inventory(self):
         self.run_faults(["data.schemaVersion=nil", "data.schemaVersion=3", "data.schemaVersion=0",
-                        "data.growthDataVersion=4", "data.growthDataVersion='3'",
+                        "data.growthDataVersion=5", "data.growthDataVersion='3'", "data.soulStoneDataVersion=2",
                         "data.appliedOps.schemaVersion=2", "data.pendingEngravingChoice={schemaVersion=2}"])
 
     def test_row_53_dungeon_cleanup_scroll_and_backup_conflict_never_partially_publish(self):

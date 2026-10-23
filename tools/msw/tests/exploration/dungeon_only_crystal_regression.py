@@ -217,7 +217,7 @@ class DungeonOnlyCrystalRegression(unittest.TestCase):
             assert(d.dungeonOnlyItemCleanup.items.oldCrystal.quantity==3)
             assert(d.dungeonOnlyItemCleanup.items.oldCrystal.locked and
                 d.dungeonOnlyItemCleanup.items.oldCrystal.extra.original=='keep')
-            assert(d.stackables.mastery_stone==6 and d.growthDataVersion==4)
+            assert(d.stackables.mastery_stone==6 and d.growthDataVersion==3 and d.soulStoneDataVersion==1)
             assert(not inventory:MigrateToCurrent().changed)
         ''')
 

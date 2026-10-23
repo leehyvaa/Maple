@@ -451,7 +451,7 @@ script PlayerInventorySupportLogic extends Logic
 		if data.dataVersion ~= expectedVersion then
 			return { ok = false, code = "VERSION_CONFLICT", version = data.dataVersion, mutated = false }
 		end
-		if (data.growthDataVersion or 0) < 4 then return { ok = false, code = "LOAD_NOT_READY", version = data.dataVersion, mutated = false } end
+		if not _SoulStonePolicyLogic:IsMigrated(data) then return { ok = false, code = "LOAD_NOT_READY", version = data.dataVersion, mutated = false } end
 		local stone = _SoulStonePolicyLogic:FindEngravable(data, soulStoneId)
 		if stone == nil then return { ok = false, code = "ITEM_NOT_FOUND", version = data.dataVersion, mutated = false } end
 		if targetCharacter == nil or (ownerCharacterId ~= "" and ownerCharacter == nil) then
@@ -523,7 +523,7 @@ script PlayerInventorySupportLogic extends Logic
 	method table SupportGrantSoulStonesOnce(table data, string operationId, string color, integer quantity, integer capacity)
 		-- Grants blank soul stones under one receipt; the ids derive from the receipt so a replay finds them.
 		if data == nil or type(data.items) ~= "table" then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
-		if (data.growthDataVersion or 0) < 4 then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		if not _SoulStonePolicyLogic:IsMigrated(data) then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
 		local receipt = self:ReadStackableReceipt(data, operationId)
 		if not receipt.ok then return receipt end
 		if receipt.completed then return { ok = true, code = "OK", mutated = false } end
@@ -670,9 +670,9 @@ script PlayerInventorySupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table FindEngravingTarget(table data, string targetId)
-		-- Soul stones are the engraving target once growthDataVersion 4 has moved the equipment sockets.
+		-- Soul stones are the engraving target once the equipment sockets have moved (IsMigrated).
 		if data == nil then return nil end
-		if (data.growthDataVersion or 0) >= 4 then return _SoulStonePolicyLogic:FindEngravable(data, targetId) end
+		if _SoulStonePolicyLogic:IsMigrated(data) then return _SoulStonePolicyLogic:FindEngravable(data, targetId) end
 		local item = data.items ~= nil and data.items[targetId] or nil
 		if item == nil or item.kind ~= "EQUIPMENT" then return nil end
 		return item
@@ -1034,8 +1034,8 @@ script PlayerInventorySupportLogic extends Logic
 				result.elementResistBp.WIND += elementResists.WIND or elementResists.ELECTRIC or bonuses.windResistBp or bonuses.electricResistBp or 0
 				result.elementResistBp.EARTH += elementResists.EARTH or elementResists.POISON or bonuses.earthResistBp or bonuses.poisonResistBp or 0
 
-				-- Socket engravings count here only before the soul stone move (growthDataVersion < 4).
-				if (data.growthDataVersion or 0) < 4 then
+				-- Socket engravings count here only before the soul stone move.
+				if not _SoulStonePolicyLogic:IsMigrated(data) then
 					self:EnsureItemEngravingSockets(item)
 					_SoulStonePolicyLogic:AccumulateCombatSockets(result, item.engravingSockets)
 				end
@@ -1062,7 +1062,7 @@ script PlayerInventorySupportLogic extends Logic
 				end
 			end
 		end
-		if (data.growthDataVersion or 0) >= 4 then
+		if _SoulStonePolicyLogic:IsMigrated(data) then
 			-- Worn soul stones; the separate copy lets a dungeon equipment swap rebuild the item part alone.
 			local soulStoneBonuses = _SoulStonePolicyLogic:NewCombatAccumulator()
 			for _, stone in ipairs(_SoulStonePolicyLogic:EquippedSoulStones(data, characterId)) do
@@ -1087,6 +1087,9 @@ script PlayerInventorySupportLogic extends Logic
 			or growthVersion > 4 or growthVersion ~= math.floor(growthVersion)) then
 			return "INVENTORY_GROWTH_SCHEMA_UNSUPPORTED"
 		end
+		-- growthDataVersion 4 is read only to normalize saves from before 2026-10-23; new saves write 3 + this marker.
+		local soulStoneVersion = data.soulStoneDataVersion
+		if soulStoneVersion ~= nil and soulStoneVersion ~= 1 then return "INVENTORY_SOUL_STONE_SCHEMA_UNSUPPORTED" end
 		for _, key in ipairs({ "items", "equippedByCharacter", "stackables", "appliedOps", "pendingEngravingChoice",
 			"itemUseBindings", "legacyEngravingScrolls", "retiredUnusedMaterials", "dungeonOnlyItemCleanup",
 			"soulStones", "equippedSoulStonesByCharacter", "soulStoneMigration" }) do
@@ -1217,14 +1220,22 @@ script PlayerInventorySupportLogic extends Logic
 				schemaTwoChanged = true
 				log("DE-GDD09 INVENTORY_ENGRAVING_3SOCKET_MIGRATION_OK migratedItems=" .. tostring(migratedCount))
 			end
-			if (data.growthDataVersion or 0) < 4 then
+			if not _SoulStonePolicyLogic:IsMigrated(data) then
 				-- Soul stones (2026-10-22): equipment can drop in dungeons, so its engravings move to permanent stones.
 				local moved = _SoulStonePolicyLogic:MigrateEngravedEquipment(data)
 				if not moved.ok then return moved end
-				data.growthDataVersion = 4
+				data.soulStoneDataVersion = 1
 				schemaTwoChanged = true
 				log("DE-GDD09 INVENTORY_SOUL_STONE_MIGRATION_OK created=" .. tostring(moved.created)
 					.. " cleared=" .. tostring(moved.cleared))
+			end
+			if (data.growthDataVersion or 0) > 3 then
+				-- Saved at growthDataVersion 4 before 2026-10-23: already moved. The separate marker keeps the
+				-- account readable by live 24652947a, which refuses growth versions above 3.
+				data.growthDataVersion = 3
+				data.soulStoneDataVersion = 1
+				schemaTwoChanged = true
+				log("DE-GDD09 INVENTORY_SOUL_STONE_MARKER_NORMALIZED")
 			end
 			if _SoulStonePolicyLogic:EnsureBranches(data) then schemaTwoChanged = true end
 			if self:ArchiveRetiredUnusedMaterials(data) then schemaTwoChanged = true end

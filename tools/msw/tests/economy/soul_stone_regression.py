@@ -57,7 +57,7 @@ class SoulStoneRegression(unittest.TestCase):
             function migrate(data)
                 local moved = policy:MigrateEngravedEquipment(data)
                 assert(moved.ok, moved.code)
-                data.growthDataVersion = 4
+                data.soulStoneDataVersion = 1
                 policy:RepairBindings(data)
                 return moved
             end
