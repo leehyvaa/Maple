@@ -1,4 +1,7 @@
-"""Transfer-market release outbox recovery over authored mLua and bounded native ports.
+"""Transfer-market release and legacy release-outbox handling over authored mLua and bounded native ports.
+
+2026-10-21: released members are no longer listed. Rows saved by the former release flow are
+acknowledged locally and never published; a new release pays once and creates no listing.
 
 The release/outbox/application/storage/domain methods are production bodies. JSON,
 DataStorage, entity components outside the market boundary, catalog delivery and wall
@@ -24,7 +27,7 @@ class MarketOutboxCreditRegression(unittest.TestCase):
         self.h.load_class("PendingJobMarketOutboxLogic")
         self.h.load_class("PendingJobComponent", {
             "RestorePayload", "ReplaceData", "CreateWorkingCopy",
-            "EnqueueMarketRelease", "GetMarketReleaseOutbox", "AckMarketRelease",
+            "GetMarketReleaseOutbox", "AckMarketRelease",
             "HasActiveJobForCharacter",
         })
         self.h.load_class("PlayerInventorySupportLogic", {"OptimizedItemsFor", "HasPendingEngravingChoice", "PriceOptimizedSale"})
@@ -124,10 +127,12 @@ class MarketOutboxCreditRegression(unittest.TestCase):
                 marketReleaseOutbox={schemaVersion=1},
             }))
             manager = {
+                _T={},
                 LoadComplete=true, LoadSucceeded=true, RequestReady=true,
                 MarkDomainsDirty=function() end,
             }
-            coordinator = {WriteInProgress=false, OperationInProgress=false, Closing=false}
+            coordinator = {_T={},WriteInProgress=false, OperationInProgress=false, Closing=false,
+                QueueBusinessContinuation=function()end,ScheduleWriteRecovery=function()end}
             localSaveOk, localSaveCalls = true, 0
             function manager:SaveDomainsAtomicAndWait(keys, reason)
                 localSaveCalls = localSaveCalls + 1
@@ -148,8 +153,11 @@ class MarketOutboxCreditRegression(unittest.TestCase):
                 for _, row in ipairs(pending:GetMarketReleaseOutbox()) do result[row.listingId] = true end
                 return result
             end
+            -- Writes a row exactly as the former release flow saved it (state ACTIVATE_PENDING).
             function enqueue(id, action)
-                return pending:EnqueueMarketRelease(id, action or ('enqueue:'..id))
+                return _DurableOutboxPortLogic:SupportReserveRow(pending, 'marketReleaseOutbox', id,
+                    {listingId=id, createdAtUtcMs=DateTime.UtcNow.Elapsed, state='ACTIVATE_PENDING'},
+                    action or ('enqueue:'..id))
             end
             function globalState()
                 return _HttpService:JSONDecode(globalRaw)
@@ -172,6 +180,15 @@ class MarketOutboxCreditRegression(unittest.TestCase):
                 local data = globalState()
                 data.listings[id] = releaseListing(id, seller, state)
                 table.insert(data.listingOrder, id)
+                setGlobalState(data)
+            end
+            -- 2026-10-21: only system listings are sold; bid tests use this generated (sellerless) row.
+            function seedSystem(id, state)
+                seedRelease(id, '', state)
+                local data = globalState()
+                data.listings[id].sourceType = 'SYSTEM_DAILY'; data.listings[id].releasePayout = nil
+                -- Generated rows open with a fixed end, like EnsureDailyListings.
+                data.listings[id].auctionEndsAtUtcMs = data.listings[id].acceptUntilUtcMs
                 setGlobalState(data)
             end
             function countListings()
@@ -258,7 +275,7 @@ class MarketOutboxCreditRegression(unittest.TestCase):
             assert(sent == nil, 'failed market read must stop before upload')
         ''')
 
-    def test_outbox_enqueue_and_ack_are_targeted_and_idempotent(self):
+    def test_legacy_outbox_ack_is_targeted_and_idempotent(self):
         self.lua.execute(r'''
             local first = enqueue('listing:a', 'enqueue:a')
             local duplicate = enqueue('listing:a', 'enqueue:a-again')
@@ -272,64 +289,56 @@ class MarketOutboxCreditRegression(unittest.TestCase):
             assert(repeatAck.ok and not repeatAck.mutated and outboxIds()['listing:b'])
         ''')
 
-    def test_shared_read_exhaustion_retains_durable_outbox(self):
+    def test_legacy_outbox_rows_are_acked_without_publishing(self):
+        # A row the former flow saved proves its release already paid; nothing reaches the shared market.
         self.lua.execute(r'''
-            enqueue('listing:exhausted')
-            local before = pending.PayloadJson
-            globalReadCode = 1000005
+            enqueue('listing:own')
+            enqueue('listing:retired')
+            seedRelease('listing:own', 'owner-profile', 'RELEASE_PENDING')
+            local before = globalRaw
+            globalReads, globalUpdates = 0, 0
             local result = app:ReconcileReleaseOutbox(owner)
-            assert(not result.ok and result.code == 'MARKET_STORAGE_LOAD_1000005')
-            assert(pending.PayloadJson == before and outboxIds()['listing:exhausted'])
-            assert(globalReads == 1 and globalUpdates == 0 and localSaveCalls == 0)
+            assert(result.ok and result.reconciled == 2)
+            assert(next(outboxIds()) == nil and localSaveCalls == 1)
+            assert(globalReads == 0 and globalUpdates == 0 and globalRaw == before)
+            assert(globalState().listings['listing:own'].state == 'RELEASE_PENDING', 'REFRESH closes it, not the ack')
+            local again = app:ReconcileReleaseOutbox(owner)
+            assert(again.ok and again.reconciled == 0 and localSaveCalls == 1)
         ''')
 
-    def test_foreign_pending_release_is_not_acknowledged(self):
-        self.lua.execute(r'''
-            enqueue('listing:foreign')
-            seedRelease('listing:foreign', 'other-profile', 'RELEASE_PENDING')
-            local result = app:ReconcileReleaseOutbox(owner)
-            assert(result.ok and result.reconciled == 0)
-            assert(outboxIds()['listing:foreign'])
-            assert(globalState().listings['listing:foreign'].state == 'RELEASE_PENDING')
-            assert(localSaveCalls == 0)
-        ''')
-
-    def test_shared_activation_survives_failed_local_ack_save(self):
+    def test_failed_legacy_ack_save_retains_rows(self):
         self.lua.execute(r'''
             enqueue('listing:save-fail')
-            seedRelease('listing:save-fail', 'owner-profile', 'RELEASE_PENDING')
             local before = pending.PayloadJson
             localSaveOk = false
             local result = app:ReconcileReleaseOutbox(owner)
-            assert(not result.ok and result.code == 'SAVE_FAILED' and result.reconciled == 0)
-            assert(globalState().listings['listing:save-fail'].state == 'LISTED')
+            assert(not result.ok and result.reconciled == 0)
             assert(pending.PayloadJson == before and outboxIds()['listing:save-fail'])
-            assert(globalUpdates == 1 and localSaveCalls == 1)
-        ''')
-
-    def test_retry_clears_only_release_proven_acknowledged(self):
-        self.lua.execute(r'''
-            enqueue('listing:activated')
-            enqueue('listing:unknown')
-            seedRelease('listing:activated', 'owner-profile', 'LISTED')
-            local result = app:ReconcileReleaseOutbox(owner)
-            assert(result.ok and result.reconciled == 1)
-            local ids = outboxIds()
-            assert(not ids['listing:activated'] and ids['listing:unknown'])
             assert(globalUpdates == 0 and localSaveCalls == 1)
+            localSaveOk = true
+            assert(app:ReconcileReleaseOutbox(owner).ok and next(outboxIds()) == nil)
         ''')
 
-    def test_retired_release_receipt_allows_local_outbox_ack(self):
+    def test_legacy_ack_waits_for_load_and_active_writes(self):
         self.lua.execute(r'''
-            enqueue('listing:retired')
-            globalArchive['retired:listing:retired'] = _HttpService:JSONEncode({
-                listingId='listing:retired', sellerProfileCode='owner-profile',
-                state='DELETED', operations={},
-            })
-            local result = app:ReconcileReleaseOutbox(owner)
-            assert(result.ok and result.reconciled == 1)
-            assert(not outboxIds()['listing:retired'] and localSaveCalls == 1)
-            assert(globalUpdates == 0)
+            enqueue('listing:wait')
+            coordinator.WriteInProgress = true
+            assert(not app:ReconcileReleaseOutbox(owner).ok and outboxIds()['listing:wait'])
+            coordinator.WriteInProgress = false
+            manager.LoadSucceeded = false
+            assert(not app:ReconcileReleaseOutbox(owner).ok and outboxIds()['listing:wait'])
+            assert(localSaveCalls == 0, 'a failed load must never save an empty outbox')
+        ''')
+
+    def test_legacy_outbox_branch_still_parses(self):
+        # Saves written before 2026-10-21 keep the marketReleaseOutbox branch; the reader must accept it.
+        self.lua.execute(r'''
+            pending:RestorePayload(_HttpService:JSONEncode({schemaVersion=1, dataVersion=7, jobs={schemaVersion=1},
+                marketReleaseOutbox={schemaVersion=1, ['listing:old']={listingId='listing:old',
+                    createdAtUtcMs=500, state='ACTIVATE_PENDING'}}}))
+            local rows = pending:GetMarketReleaseOutbox()
+            assert(#rows == 1 and rows[1].listingId == 'listing:old')
+            assert(app:ReconcileReleaseOutbox(owner).ok and #pending:GetMarketReleaseOutbox() == 0)
         ''')
 
     def install_release_ports(self):
@@ -367,13 +376,14 @@ class MarketOutboxCreditRegression(unittest.TestCase):
             function inventory:SellOptimizedForCharacter()
                 return {ok=true,code='OK',mutated=saleGoldFake>0,sold={},saleGold=saleGoldFake}
             end
-            resources={PayloadJson=_HttpService:JSONEncode({gold=0,applied={}})}
+            resources={PayloadJson=_HttpService:JSONEncode({gold=0,appliedOps={schemaVersion=1}})}
             function resources:RestorePayload(raw) self.PayloadJson=raw end
+            function resources:GetData() return _HttpService:JSONDecode(self.PayloadJson) end
             payoutCalls=0
             function resources:AddGoldOnce(operationId, amount)
                 local data=_HttpService:JSONDecode(self.PayloadJson)
-                if data.applied[operationId] then return {ok=true,mutated=false,gold=data.gold} end
-                payoutCalls=payoutCalls+1;data.gold=data.gold+amount;data.applied[operationId]=true
+                if data.appliedOps[operationId] then return {ok=true,mutated=false,gold=data.gold} end
+                payoutCalls=payoutCalls+1;data.gold=data.gold+amount;data.appliedOps[operationId]=true
                 self.PayloadJson=_HttpService:JSONEncode(data)
                 return {ok=true,mutated=true,gold=data.gold}
             end
@@ -402,13 +412,20 @@ class MarketOutboxCreditRegression(unittest.TestCase):
     def test_duplicate_release_request_never_pays_twice(self):
         self.install_release_ports()
         self.lua.execute(r'''
+            -- 2026-10-21: the release pays once and lists nothing; a retry reports the saved release.
             local first=app:ReleaseCharacter(owner,'C1',1,'release-action')
-            assert(first.ok and payoutCalls==1 and countListings()==1)
+            assert(first.ok and payoutCalls==1 and countListings()==0 and globalUpdates==0)
+            local payload=_HttpService:JSONDecode(first.payloadJson)
+            assert(payload.listing==nil and payload.releasePayout>0)
             local gold=_HttpService:JSONDecode(resources.PayloadJson).gold
+            assert(gold==payload.releasePayout)
             local second=app:ReleaseCharacter(owner,'C1',1,'release-action')
-            assert(not second.ok and second.code=='CHARACTER_NOT_FOUND')
+            assert(second.ok and _HttpService:JSONDecode(second.payloadJson).duplicate==true)
             assert(payoutCalls==1 and _HttpService:JSONDecode(resources.PayloadJson).gold==gold)
-            assert(countListings()==1 and #pending:GetMarketReleaseOutbox()==0)
+            assert(countListings()==0 and #pending:GetMarketReleaseOutbox()==0)
+            -- Reusing the same action id for another, present member is refused instead of skipped.
+            local reused=app:ReleaseCharacter(owner,'C2',1,'release-action')
+            assert(not reused.ok and reused.code=='OPERATION_FINGERPRINT_CONFLICT' and characters:FindCharacter('C2')~=nil)
         ''')
 
     def test_release_pays_the_bonus_now_and_mails_the_bound_gear_sale_once(self):
@@ -424,9 +441,9 @@ class MarketOutboxCreditRegression(unittest.TestCase):
             local data=_HttpService:JSONDecode(resources.PayloadJson)
             assert(data.gold==before+payload.releasePayout)
             assert(#mailedSales==1 and mailedSales[1].gold==120 and mailedSales[1].name=='Release One'
-                and string.sub(mailedSales[1].deliveryId,1,20)=='market-release-sale:', 'one mail keyed by listing')
+                and string.sub(mailedSales[1].deliveryId,1,20)=='market-release-sale:', 'one mail keyed by release')
             local second=app:ReleaseCharacter(owner,'C1',1,'release-sale')
-            assert(not second.ok and payoutCalls==1 and #mailedSales==1
+            assert(second.ok and payoutCalls==1 and #mailedSales==1
                 and _HttpService:JSONDecode(resources.PayloadJson).gold==data.gold)
         ''')
 

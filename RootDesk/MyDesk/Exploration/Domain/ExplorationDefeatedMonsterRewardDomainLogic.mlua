@@ -34,29 +34,38 @@ script ExplorationDefeatedMonsterRewardDomainLogic extends Logic
 		local rewardBp = pending.repeatRewardBp or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local eventDropBonusBp = self:ResolveEventDropBonusBp(run, party, pending)
 		local extraSkillRecorded = false
+		-- Merged runs freeze the source grade on each drop source (absent on classic runs, which read the run row).
+		local mergedGradeOrder = _MergedDungeonPolicyLogic:ResolveCombatGradeOrder(run,
+			pending.nodeId or party.nodeId or "", pending.encounterKind or "")
+		local sourceGradeOrder = mergedGradeOrder > 0 and mergedGradeOrder or nil
 		for index, monsterId in ipairs(defeatedMonsterIds) do
 			if _DimensionalInvasionDomainLogic:IsInvadingMonster(monsterId) then
 				_DimensionalInvasionDomainLogic:RecordMonsterDrop(run, party, battleKey, index, monsterId)
 				table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
 					encounterKind = pending.encounterKind or "MONSTER", battleKey = battleKey, sourceIndex = index,
+					dungeonGradeOrder = sourceGradeOrder,
 					rewardBp = rewardBp, skillBooksOnly = true })
 			elseif pending.encounterKind == "DIMENSIONAL_BOSS" and battle.winner == "PARTY" then
 				-- Crystal currency is paid by ResolveDimensionalBossBattle; skill stones come from the tier table.
 				table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
 					encounterKind = "DIMENSIONAL_BOSS", battleKey = battleKey, sourceIndex = index,
+					dungeonGradeOrder = sourceGradeOrder,
 					rewardBp = rewardBp, skillBooksOnly = true, tierRole = "DIMENSIONAL_BOSS" })
 			elseif pending.encounterKind ~= "DIMENSIONAL_BOSS" and battle.winner == "PARTY" then
 				table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = context,
 					encounterKind = pending.encounterKind or "", battleKey = battleKey, sourceIndex = index,
+					dungeonGradeOrder = sourceGradeOrder,
 					rewardBp = rewardBp, eventDropBonusBp = eventDropBonusBp })
 				-- Hidden boss rewards add the ordinary table rather than replacing it; its skill stones
 				-- come from the tier table (one roll per carried skill), not from the authored rows.
 				if isHiddenBoss then
 					table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
 						encounterKind = pending.encounterKind or "", battleKey = battleKey, sourceIndex = index,
+						dungeonGradeOrder = sourceGradeOrder,
 						rewardBp = rewardBp })
 					table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
 						encounterKind = "HIDDEN_BOSS", battleKey = battleKey, sourceIndex = index,
+						dungeonGradeOrder = sourceGradeOrder,
 						rewardBp = rewardBp, tierRole = "HIDDEN_BOSS" })
 				end
 				-- A normal boss also rolls the stone of its run-rolled extra skill (synthesized entry, not in MonsterDropData).
@@ -65,13 +74,15 @@ script ExplorationDefeatedMonsterRewardDomainLogic extends Logic
 					if extraSkillId ~= "" then
 						table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
 							encounterKind = "BOSS", battleKey = battleKey, sourceIndex = index,
+							dungeonGradeOrder = sourceGradeOrder,
 							rewardBp = rewardBp, extraSkillId = extraSkillId })
 					end
 					extraSkillRecorded = true
 				end
 				if run ~= nil then
 					local drops = _ManaStoneGradeUpDropPolicyLogic:RollForDefeatedMonster(
-						run, party, battleKey, index, monsterId, rewardBp, pending.resolvedEncounterKind or pending.encounterKind or "")
+						run, party, battleKey, index, monsterId, rewardBp, pending.resolvedEncounterKind or pending.encounterKind or "",
+							mergedGradeOrder)
 					if drops ~= nil then
 						party.recoveredResources = party.recoveredResources or { schemaVersion = 2 }
 						if drops.resourceId ~= nil then

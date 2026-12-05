@@ -22,6 +22,8 @@ class ManualPartyProjectionJsonRegression(unittest.TestCase):
         self.h.load_class("PlayerRunStateClientProjectionSupportLogic", only={"ProjectClientPlayerParty"})
         self.h.load_class("ExplorationJournalDomainLogic", only={"ProjectFootprints", "ProjectOwnFootprints"})
         self.lua = self.h.lua
+        # The magnifier chip readout is covered by exploration_danger_sense_regression.py.
+        self.lua.execute("_ExplorationDangerSensePolicyLogic = {BuildSenseReadout = function() return nil end}")
         http = self.lua.globals()._HttpService
         original_encode = http.JSONEncode
 

@@ -13,6 +13,7 @@ from mlua_test_harness import create_harness
 class PostSettlementGrowthResponseRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class("UIRequestWaitLogic")
         self.h.load_class(
             "PostSettlementGrowthQueueLogic",
             {
@@ -23,7 +24,8 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
                 "ContinueQueue",
                 "FindCharacter",
                 "CountPendingOffers",
-                "OnSkillParentReturn",
+                "OnSkillParentReturn", "TrackGrowthWait", "ObserveGrowthResult", "FinishGrowthIntent",
+                "ApplyGrowthSnapshot", "RequestRecoverySnapshot", "StopUnconfirmedRecovery", "DecodeRecoverySnapshot",
             },
         )
         source = (
@@ -113,7 +115,8 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
         )
 
     def test_level_notice_acknowledgement_retains_a_newer_confirmed_target(self):
-        self.h.load_class('PostSettlementGrowthQueueLogic', {'ShowLevelUp', 'SendAcknowledgement', 'OnEndPlay'})
+        self.h.load_class('UIRequestWaitLogic')
+        self.h.load_class('PostSettlementGrowthQueueLogic', {'ShowLevelUp', 'SendAcknowledgement', 'ConfirmAcknowledgement', 'ScheduleAcknowledgementRead', 'OnEndPlay'})
         source = (ROOT / 'RootDesk/MyDesk/Expedition/Presentation/PostSettlementGrowthQueueLogic.mlua').read_text(encoding='utf-8')
         body = re.search(r'\thandler OnExpeditionLevelAcknowledged\([^\n]+\)\n(.*?)^\tend', source, re.M | re.S).group(1)
         self.g._PostSettlementGrowthQueueLogic.OnExpeditionLevelAcknowledged = self.lua.eval(
@@ -150,16 +153,17 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
             queue:ShowLevelUp({level=3});confirms[3]()
             assert(queue.PendingAckLevel==4,'a lower late confirmation must not lower the queued target')
             response(newerId,false)
-            assert(queue.PendingAckRequest=='' and queue.PendingAckLevel==4 and #requests==2,
-                'failure must retain target without recursively retrying')
+            assert(queue.PendingAckRequest==newerId and queue.PendingAckLevel==4 and #requests==2,
+                'unknown failure must retain target and original identity without replaying')
             queue:OnExpeditionLevelAcknowledged({Topic='REQUEST_RESULT',Action='GetResourceHud',PayloadJson={ok=true}})
-            assert(#requests==3 and requests[3].level==4)
-            response(requests[3].id,true)
-            assert(queue.PendingAckLevel==0 and queue.PendingAckRequest=='' and #requests==3)
+            assert(#requests==2 and queue.PendingAckRequest==newerId)
+            queue:OnExpeditionLevelAcknowledged({Topic='REQUEST_RESULT',Action='GetResourceHud',
+                PayloadJson={ok=true,payloadJson={expedition={progression={acknowledgedLevel=4}}}}})
+            assert(queue.PendingAckLevel==0 and queue.PendingAckRequest=='' and #requests==2)
             response('',true)
-            assert(queue.PendingAckLevel==0 and #requests==3)
+            assert(queue.PendingAckLevel==0 and #requests==2)
             queue:ShowLevelUp({level=5});confirms[4]()
-            local endedId=requests[4].id
+            local endedId=requests[3].id
             queue:OnEndPlay()
             assert(queue.PendingAckRequest=='','engine session end must invalidate its acknowledgement reply')
             response(endedId,true)
@@ -186,6 +190,7 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
             "GetContext", "IsHome", "OfferSettlementRecovery"})
         self.h.load_class("PostSettlementGrowthQueueLogic", {"BeginWithSnapshot"})
         self.h.load_class("ExpeditionPresentationSupportLogic", {"SupportApplyExpeditionRequestEnvelope"})
+        self.h.load_class("ManualSettlementRequestRecoveryLogic")
         self.h.load_class("UITransitionLogic", {
             "Request", "RequestPopup", "DispatchPendingRoute", "DispatchRoute", "HasRoute"})
         self.h.load_class("UIScreenCoordinatorLogic", {"SupportRegisterHubScreenHandlers"})
@@ -333,6 +338,8 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
             q.WaitingResolve = true
             q.WaitingLoad = false
             q.PendingResolveRequest = "resolve-owned"
+            q._T.resolveRecovery={requestId="resolve-owned",characterId="char-B",offerId="offer-B"}
+            q:TrackGrowthWait("ResolveLevelUp","resolve-owned")
             q.CurrentCharacterId = "char-B"
             q.CurrentOfferId = "offer-B"
             q.LastResolvedOffer = nil
@@ -421,6 +428,8 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
             q.WaitingResolve = true
             q.WaitingLoad = false
             q.PendingResolveRequest = "resolve-owned"
+            q._T.resolveRecovery={requestId="resolve-owned",characterId="char-B",offerId="offer-B"}
+            q:TrackGrowthWait("ResolveLevelUp","resolve-owned")
             q.CurrentCharacterId = "char-B"
             q.CurrentOfferId = "offer-B"
             q.LastResolvedOffer = {offerId="offer-B", state="RESOLVED"}
@@ -475,10 +484,13 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
             q.WaitingResolve = true
             q.PendingResolveRequest = "resolve-in-flight"
             q:OnSkillParentReturn()
+            assert(loadCalls==1,"child return cannot start a conflicting load while resolve is outstanding")
+            q.WaitingResolve=false;q.PendingResolveRequest=""
+            q:OnSkillParentReturn()
             assert(loadCalls == 2)
             assert(string.find(loadRequestHistory[2], "growth-q-reload-", 1, true) == 1)
             assert(q.PendingLoadRequest == "" and not q.WaitingLoad)
-            assert(q.WaitingResolve and q.PendingResolveRequest == "resolve-in-flight")
+            assert(not q.WaitingResolve and q.PendingResolveRequest == "")
             assert(q.Snapshot.marker == "reload" and continueCalls == 2)
             """
         )
@@ -516,6 +528,8 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
             q.Active = true
             q.WaitingResolve = true
             q.PendingResolveRequest = "failure-owned"
+            q._T.resolveRecovery={requestId="failure-owned",characterId="char-B",offerId="offer-B"}
+            q:TrackGrowthWait("ResolveLevelUp","failure-owned")
             q.FinishQueue = function(self)
                 finishCalls = finishCalls + 1
                 self.Active = false
@@ -535,6 +549,7 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
         self.assertEqual(self.g._PostSettlementGrowthQueueLogic.Phase, "ERROR")
         self.assertEqual(self.g._PostSettlementGrowthQueueLogic.PendingResolveRequest, "")
         self.assertFalse(self.g._PostSettlementGrowthQueueLogic.WaitingResolve)
+        self.assertEqual(self.g._PostSettlementGrowthQueueLogic._T.resolveRecovery.requestId,"failure-owned")
 
 
 if __name__ == "__main__":

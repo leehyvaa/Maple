@@ -7,6 +7,7 @@ Fixtures are supported legacy/current format copies, never live account data.
 from pathlib import Path
 import csv
 import json
+import re
 import sys
 import unittest
 
@@ -37,7 +38,17 @@ class CharacterLevelVersionRegression(unittest.TestCase):
             g["_" + name] = obj
             for field, expression in property_initializers(source):
                 obj[field] = self.lua.eval(expression)
-            for method, params, body in method_bodies(source):
+            definitions = list(method_bodies(source))
+            if selected is not None:
+                selected = set(selected)
+                bodies = {method: body for method, _, body in definitions}
+                pending_methods = list(selected)
+                while pending_methods:
+                    for helper in re.findall(r'\bself\s*:\s*(\w+)\s*\(', bodies.get(pending_methods.pop(), '')):
+                        if helper in bodies and helper not in selected:
+                            selected.add(helper); pending_methods.append(helper)
+            obj['_T'] = self.lua.table()
+            for method, params, body in definitions:
                 if method in selected:
                     names = [p.strip().split()[-1] for p in params.split(",") if p.strip()]
                     lowered = lower_continue(lower_compound_assignments(body))

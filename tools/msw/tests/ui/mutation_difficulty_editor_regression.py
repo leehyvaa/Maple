@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tools" / "msw"))
 
 from mlua_test_harness import create_harness  # noqa: E402
+from ui_request_ownership_regression import load_authored_handler
 
 
 class MutationDifficultyEditorRegression(unittest.TestCase):
@@ -52,6 +53,9 @@ class MutationDifficultyEditorRegression(unittest.TestCase):
                 "SupportApplySetSquadSuccess",
             },
         )
+        self.h.load_class("ExpeditionDispatchRequestRecoveryLogic")
+        self.h.load_class("UIRequestWaitLogic")
+        load_authored_handler(self.h,"ExpeditionDispatchRequestRecoveryLogic","OnWriteConfirmed")
         self.session = self.h.load_class("UIScreenRequestSessionLogic")
         self.editor = self.h.load_class(
             "MutationDifficultyEditUILogic", {"Close", "UnwireEvents", "OnEndPlay"}
@@ -66,6 +70,9 @@ class MutationDifficultyEditorRegression(unittest.TestCase):
             """
             _test_rpc_calls=0
             _test_read_calls=0
+            _test_metadata_calls=0
+            _UIRequestWaitLogic:RegisterPolicyPort({enabled=function()return true end})
+            _GameRequestBridgeObservedResultLogic={RequestObservedResult=function()_test_metadata_calls=_test_metadata_calls+1 end}
             _test_refresh_calls=0
             _test_disconnects=0
             _test_action_id=''
@@ -99,6 +106,7 @@ class MutationDifficultyEditorRegression(unittest.TestCase):
             view.SelectedDungeon={dungeonId='DUN_MUT_FOREST',grade='MUTATION'}
             view.StatusText={Text=''}
             view.ScreenRoot={Enable=true}
+            view.ManualEmergencyConfirmRoot={Enable=false}
             view.ConfirmMembersEntity={ButtonComponent={Enable=true}}
             view.EditDifficultyButton={Entity={Enable=true}}
             view.AvatarRevealTimerId=0
@@ -116,6 +124,8 @@ class MutationDifficultyEditorRegression(unittest.TestCase):
             _MutationDifficultyEditUILogic.OnApplyCallback=nil
             _MutationDifficultyEditUILogic.Handlers={}
             local context={ StatusText=view.StatusText,
+                GetCurrentStep=function()return view.CurrentStep end,
+                RequestDispatchSnapshot=function()_test_read_calls=_test_read_calls+1 end,
                 GetTemp=function() return view._T end,
                 GetSessionActive=function() return view.SessionActive end,
                 SetSessionActive=function(value) view.SessionActive=value end,
@@ -156,6 +166,7 @@ class MutationDifficultyEditorRegression(unittest.TestCase):
                 SelectGrade=function() end, SelectEntryStep=function() end,
                 StartAuto=function() end, StartManual=function() end }
             _ExpeditionDispatchLifecycleSupportLogic:Install('default', context)
+            _ExpeditionDispatchRequestRecoveryLogic:Install(context)
             """
         )
 
@@ -247,25 +258,22 @@ class MutationDifficultyEditorRegression(unittest.TestCase):
         )
         self.assertEqual(self.view.RequestPhase, "IDLE")
         self.assertEqual(self.view.MutationConfigs.FOREST.monsterAtk, before.monsterAtk)
-        self.assertIn("SAVE_FAILED", self.view.StatusText.Text)
+        self.assertEqual("ui.support.domain_unavailable", self.view.StatusText.Text)
 
-        # A second attempt that times out must issue an authoritative read, never replay the mutation.
-        self.view.SaveMutationConfig(
-            self.view, "DUN_MUT_FOREST", self.lua.table_from({"monsterAtk": 3})
-        )
-        self.lua.execute(
-            """
-            _ExpeditionDispatchLifecycleSupportLogic.RequestDispatchData=function(_,view,bridge,scope)
-                _test_read_calls=_test_read_calls+1
-            end
-            """
-        )
-        self.view.OnUpdate(self.view, 13)
-        self.assertEqual(self.lua.globals()._test_rpc_calls, 2)
+        # An uncertain first attempt never becomes a new mutation. Only exact proof permits the final read.
+        self.view.SaveMutationConfig(self.view, "DUN_MUT_FOREST", self.lua.table_from({"monsterAtk": 3}))
+        self.lua.execute("""
+            _UIRequestWaitLogic:Advance(2);_ExpeditionDispatchUILogic:OnUpdate(2)
+            _UIRequestWaitLogic:Advance(2)
+            _ExpeditionDispatchRequestRecoveryLogic:OnWriteConfirmed({RequestId=_test_action_id,
+                RequestOperation='RequestSetMutationConfig',StorageOperation='MUTATION_CONFIG'})
+            _UIRequestWaitLogic:Advance(2)
+        """)
+        self.assertEqual(self.lua.globals()._test_rpc_calls, 1)
+        self.assertEqual(self.lua.globals()._test_metadata_calls, 1)
         self.assertEqual(self.lua.globals()._test_read_calls, 1)
-        self.assertEqual(self.view.RequestPhase, "LOADING:INITIAL")
-        self.assertTrue(self.view._T.dispatchSession.recovering)
-        self.assertEqual(self.view._T.pendingMutationTheme, "")
+        self.assertEqual(self.view.RequestPhase, "IDLE")
+        self.assertEqual(self.view.MutationConfigs.FOREST.monsterAtk, before.monsterAtk)
 
     def test_empty_authoritative_map_replaces_stale_client_themes(self):
         self.view.ApplyMutationConfigs(self.view, self.lua.table_from({"schemaVersion": 1}))
@@ -330,7 +338,12 @@ class MutationDifficultyEditorRegression(unittest.TestCase):
         node_script = r"""
 const path=require('path');
 const root=process.cwd();
-const {UIBuilder}=require(path.join(root,'.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs'));
+let skillRoot=path.join(root,'.agents/skills');
+if(!require('fs').existsSync(skillRoot)) {
+  const common=require('node:child_process').execFileSync('git',['rev-parse','--git-common-dir'],{encoding:'utf8'}).trim();
+  skillRoot=path.join(path.dirname(path.resolve(root,common)),'.agents/skills');
+}
+const {UIBuilder}=require(path.join(skillRoot,'msw-ui-system/scripts/msw_ui_builder.cjs'));
 const b=UIBuilder.read(path.join(root,'ui','MutationDifficultyEditUI.ui'));
 const S='MOD.Core.SpriteGUIRendererComponent', B='MOD.Core.ButtonComponent';
 const result={

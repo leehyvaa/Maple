@@ -7,6 +7,7 @@ script NotificationBadgeLogic extends Logic
 	property Entity QuestBadgeRoot = "832fd057-2e50-446e-b122-6bb74f131069"
 	property Entity EventBadgeRoot = "ad882cac-2258-49b0-acb9-2c71cad2275c"
 	property integer MailRevision = -1
+	property integer MarketRevision = -1
 	property integer BoardRevision = -1
 	property table BoardRows = {}
 	property table SeenBoardEntries = {}
@@ -18,13 +19,17 @@ script NotificationBadgeLogic extends Logic
 	property string LatestSummaryRequestId = ""
 	property boolean Ready = false
 	property boolean PlayerDataReady = false
+	property table SummaryWaitOwner = nil
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Bind button-owned dots; their parent tree owns visibility, fades and render order.
 		self.PlayerDataReady = false
+		if self.SummaryWaitOwner ~= nil then _UIRequestWaitLogic:Close(self.SummaryWaitOwner) end
+		self.SummaryWaitOwner = nil
 		self.LatestSummaryRequestId = ""
 		self.MailRevision, self.BoardRevision = -1, -1
+		self.MarketRevision = -1
 		self.BoardRows, self.SeenBoardEntries = {}, {}
 		self.Definitions = {}
 		self.SourceCounts = {}
@@ -104,6 +109,14 @@ script NotificationBadgeLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyMarketCount(integer revision, integer count)
+		-- An older summary must not clear a market badge pushed after a confirmed settlement.
+		if not self.Ready or revision < self.MarketRevision then return end
+		self.MarketRevision = revision
+		self:SetSourceCount("SERVER_SUMMARY", "MARKET_ACTIVITY", count)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ObserveBoard(integer revision, table rows)
 		-- Session-only seen fingerprints distinguish new/edited items from repeated cache notifications.
 		if not self.Ready or revision < self.BoardRevision then return end
@@ -140,6 +153,8 @@ script NotificationBadgeLogic extends Logic
 		local revision = math.floor(payload.revision)
 		if event.Action == "MAIL" and type(payload.data) == "number" then
 			self:ApplyMailCount(revision, math.floor(payload.data))
+		elseif event.Action == "MARKET" and type(payload.data) == "number" then
+			self:ApplyMarketCount(revision, math.floor(payload.data))
 		elseif event.Action == "BOARD" and type(payload.data) == "table" then
 			self:ObserveBoard(revision, payload.data)
 		elseif event.Action == "BOARD_VIEWED" and type(payload.data) == "table" then
@@ -149,14 +164,26 @@ script NotificationBadgeLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestRefresh(string reason)
-		-- Initial home navigation can precede the successful player Load response.
+		-- Counts are a nonblocking projection; coalesce a live request and recover with two bounded reads.
 		if not self.Ready or not self.PlayerDataReady then return end
+		if self.LatestSummaryRequestId ~= "" then return end
 		local player = _UserService.LocalPlayer
 		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
 		if bridge == nil then return end
+		if reason ~= "WAIT_RECOVERY" or self.SummaryWaitOwner == nil then
+			if self.SummaryWaitOwner ~= nil then _UIRequestWaitLogic:Close(self.SummaryWaitOwner) end
+			self.SummaryWaitOwner = {active=true}
+		end
+		local waitOwner = self.SummaryWaitOwner
 		self.RequestGeneration += 1
 		local requestId = "badge-summary-" .. tostring(self.RequestGeneration) .. ":" .. _UtilLogic:NewGuid()
 		self.LatestSummaryRequestId = requestId
+		_UIRequestWaitLogic:Track(waitOwner, "NotificationBadgeSummary", requestId, {expired=function()
+			if self.SummaryWaitOwner ~= waitOwner or self.LatestSummaryRequestId ~= requestId then return end
+			self.LatestSummaryRequestId = ""
+			_UIRequestWaitLogic:DeferRead(waitOwner, {current=function() return self.PlayerDataReady and self.SummaryWaitOwner == waitOwner end,
+				read=function() self:RequestRefresh("WAIT_RECOVERY") end})
+		end})
 		_GameRequestBridgeNotificationLogic:RequestSummary(bridge, requestId)
 		if not Environment:IsPublishedPlay() then log("DE-UI BADGE_REFRESH reason=" .. tostring(reason)) end
 	end
@@ -179,16 +206,22 @@ script NotificationBadgeLogic extends Logic
 			event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if event.Action == "NotificationBadgeSummary" then
 			if envelope == nil or envelope.clientActionId ~= self.LatestSummaryRequestId then return end
+			if self.SummaryWaitOwner ~= nil then _UIRequestWaitLogic:Resolve(self.SummaryWaitOwner, self.LatestSummaryRequestId) end
 			self.LatestSummaryRequestId = ""
 			if not envelope.ok then log_warning("DE-UI BADGE_SUMMARY_FAILED code=" .. tostring(envelope.code)) return end
-			local counts = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
-			if counts == nil then return end
-			for badgeKey, count in pairs(counts) do
-				if badgeKey ~= "MAIL_UNCLAIMED" and self.Definitions[badgeKey] ~= nil then
-					self:SetSourceCount("SERVER_SUMMARY", badgeKey, math.floor(tonumber(count) or 0))
+			-- Request ownership is already released; one display consumer cannot abort the event boundary.
+			local applied = pcall(function()
+				local counts = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+				if type(counts) ~= "table" then return end
+				for badgeKey, count in pairs(counts) do
+					if badgeKey ~= "MAIL_UNCLAIMED" and badgeKey ~= "MARKET_ACTIVITY" and self.Definitions[badgeKey] ~= nil then
+						self:SetSourceCount("SERVER_SUMMARY", badgeKey, math.floor(tonumber(count) or 0))
+					end
 				end
-			end
-			self:ApplyMailCount(math.floor(tonumber(counts.mailRevision) or 0), math.floor(tonumber(counts.MAIL_UNCLAIMED) or 0))
+				self:ApplyMailCount(math.floor(tonumber(counts.mailRevision) or 0), math.floor(tonumber(counts.MAIL_UNCLAIMED) or 0))
+				self:ApplyMarketCount(math.floor(tonumber(counts.marketRevision) or 0), math.floor(tonumber(counts.MARKET_ACTIVITY) or 0))
+			end)
+			if not applied then log_warning("DE-UI BADGE_SUMMARY_PRESENTATION_FAILED") return end
 			if not Environment:IsPublishedPlay() then log("DE-UI BADGE_SUMMARY_OK request=" .. tostring(envelope.clientActionId)) end
 			return
 		end
@@ -204,6 +237,15 @@ script NotificationBadgeLogic extends Logic
 			or string.find(event.Action, "Bid", 1, true) ~= nil
 			or string.find(event.Action, "Read", 1, true) ~= nil
 		if mutation then self:RequestRefresh("RESULT:" .. event.Action) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Teardown owns presentation memory only; counts never authorize economic operations.
+		if self.SummaryWaitOwner ~= nil then _UIRequestWaitLogic:Close(self.SummaryWaitOwner) end
+		self.SummaryWaitOwner = nil
+		self.LatestSummaryRequestId = ""
+		self.PlayerDataReady, self.Ready = false, false
 	end
 
 end

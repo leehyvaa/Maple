@@ -40,18 +40,23 @@ class IdentityCompatibility(unittest.TestCase):
         self.h.load_class("SkillCompatibilityCatalogLogic")
         self.h.load_class("UniqueSkillEvolutionCatalogLogic")
         self.h.load_class("CharacterDomainLogic", only={"PreflightCharacterSkills", "ResolveDefaultUniqueSkillId"})
+        # a68c9f651/32926403c: preflight reads through the authored owned readers and
+        # checks retained growth ceilings first; only their base catalogs are stubbed.
+        self.h.load_class("MonsterSkillCatalogLogic", only={"GetOwned"})
+        self.h.load_class("SkillDefinitionCatalogLogic", only={
+            "CanonicalOwnedSkillId", "GetOwnedUniqueSkill", "CanonicalOwnedUniqueSkillId"})
         self.h.lua.execute("""
-            _MonsterSkillCatalogLogic = {
-                EnsureLoaded=function() return true end,
-                Get=function(self,id)
-                    if string.sub(id or "",1,14)=="skill_monster_" then return {id=id} end
-                end
-            }
-            _SkillDefinitionCatalogLogic = {
-                EnsureLoaded=function() return true end,
-                CanonicalUniqueSkillId=function() return "" end,
-                CanonicalSkillId=function() return "" end,
-                GetUniqueSkill=function() return nil end
+            _MonsterSkillCatalogLogic.EnsureLoaded=function() return true end
+            _MonsterSkillCatalogLogic.Get=function(self,id)
+                if string.sub(id or "",1,14)=="skill_monster_" then return {id=id} end
+            end
+            _SkillDefinitionCatalogLogic.EnsureLoaded=function() return true end
+            _SkillDefinitionCatalogLogic.CanonicalUniqueSkillId=function() return "" end
+            _SkillDefinitionCatalogLogic.CanonicalSkillId=function() return "" end
+            _SkillDefinitionCatalogLogic.GetUniqueSkill=function() return nil end
+            _SkillGrowthRuleCatalogLogic = {
+                GetMaximumPowerScoreLevel=function(self,kind) assert(kind=="UNIQUE_LEVEL") return 5 end,
+                GetMasteryMaxLevel=function() return 10 end
             }
         """)
 

@@ -3,8 +3,8 @@ discarded EXP. Until 2026-10-17 the claim kept the level; the user asked for Lv1
 level-up popups.
 
 Reuses the promotion-start fixture ports; adds actual XP/mastery, claim, fact
-routing and six-domain UoW methods. CSV hydration, JSON/Entity/clock, personality
-selection, fact storage/Drain and atomic storage are explicit local ports.
+routing and six-domain UoW methods. CSV hydration, JSON/Entity/clock,
+fact storage/Drain and atomic storage are explicit local ports.
 Jobs are produced by the real domain start (cost debit was tested separately).
 No Maker, native persistence, real-time wait or full growth-choice flow runs.
 """
@@ -45,7 +45,7 @@ selections = {
         "IsKnownLegacyUnique", "IsKnownLegacySlot", "GetLegacyUniqueCandidates",
         "GetLegacySlotCandidates", "ResolveLegacyUnique"},
     "MasterDataValueLogic": {"CopyValue"},
-    "MonsterSkillCatalogLogic": {"EnsureLoaded", "ParseSkillIdentity", "Get", "GetIds"},
+    "MonsterSkillCatalogLogic": {"EnsureLoaded", "ParseSkillIdentity", "Get", "GetOwned", "GetIds"},
     "CharacterGenerationCatalogLogic": {"IsValidRuid", "ParseGenerationRulesFromData", "ValidateGenerationRulePolicy",
         "LoadGenerationRules", "LoadReservedNameRules", "LoadScoutBandCatalog", "LoadNamePoolCatalog",
         "LoadAvatarCategoryPolicies", "LoadAvatarPartPools", "LoadAvatarPoolCatalog", "EnsureLoaded",
@@ -58,7 +58,7 @@ selections = {
     "CharacterLifecycleCatalogLogic": {"GetLifecycleRule", "GetPromotionRule", "GetLevelCap", "CopyValue"},
     "SkillGrowthRuleCatalogLogic": {"GetMaximumPowerScoreLevel", "GetSystemNumber", "GetMasteryLevel"},
     "SkillCatalogCodecLogic": {"DecodeOptionalJsonCell", "CopyValue"},
-    "DeterministicRandomLogic": {"LegacyFacilityPersonalitySeedV1", "GetLegacyCharacterGenerationVersion",
+    "DeterministicRandomLogic": {"GetLegacyCharacterGenerationVersion",
         "GetLegacyCharacterGenerationPolicyFingerprintV1", "Djb2HashFromSeedV1", "Djb2HashV1", "LegacyCharacterHashV1", "LegacyCharacterRollV1"},
     "FacilityScoutPolicyLogic": {"RollPersonalityTag"},
     "SettlementRewardPolicyLogic": {"ApplyExperienceToCharacter", "RequiredExpForLevel"},
@@ -131,6 +131,8 @@ _PersistenceDomainRegistryLogic.SquadsKey = "Squads"
 _PersistenceDomainRegistryLogic.GameplayFactOutboxKey = "GameplayFactOutbox"
 _PersistenceDomainRegistryLogic.QuestProgressKey = "QuestProgress"
 _PersistenceDomainRegistryLogic.AchievementProgressKey = "AchievementProgress"
+-- The composition request-unit tracker reads the coordinator runtime table; this port has no units.
+coordinator._T = coordinator._T or {}
 _PersonalityPolicyLogic = {SelectTag = function() return "fixture-personality" end}
 function _GameplayFactOutboxLogic:Stage(owner, factId, factType, amount, payload)
     if stageFails then return false end
@@ -260,7 +262,10 @@ function assertPromoted()
     assert(potentialGain <= _FacilityTrainingPolicyLogic:GetPotentialGain(beforeCharacter.potential))
     assert(character.potential == math.min(lifeCap, beforeCharacter.potential + potentialGain))
     assert(character.uniqueSkillLevel == beforeCharacter.uniqueSkillLevel + 1)
-    assert(character.pendingPersonalityChoice.state == "PENDING")
+    -- 2026-10-21: personality is fixed at creation; a promotion never offers or applies another one.
+    assert(character.pendingPersonalityChoice == nil, "promotion created a personality choice")
+    assert(character.personalityTag == beforeCharacter.personalityTag, "promotion changed personality")
+    assert(pending:GetData().lifecycle.jobs[claimJobId].result.personalityCandidate == nil)
     assert(pending:GetData().lifecycle.jobs[claimJobId].state == "CLAIMED")
     assert(resources.PayloadJson == saved.Resources and inventory.PayloadJson == saved.Inventory
         and squads.PayloadJson == saved.Squads)

@@ -163,7 +163,7 @@ class SimulationTimeSlicingTests(unittest.TestCase):
         h=make_host()
         coordinator=h.load('PlayerSaveCoordinatorComponent')
         h.lua.execute("""
-            local manager={RequestReady=true,BlockUnsafeSaves=function() error('unexpected block') end}
+            local manager={_T={},RequestReady=true,BlockUnsafeSaves=function() error('unexpected block') end}
             _PlayerSaveCoordinatorComponent.Entity={GetComponent=function(_,name)
                 if name=='script.PlayerDBManagerComponent' then return manager end
             end}

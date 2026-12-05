@@ -332,11 +332,150 @@ script MailboxUILogic extends Logic
 		self._T.mailRequests = self._T.mailRequests or {}
 		self._T.mailRequests[operation] = { requestId = requestId, visit = self._T.mailVisit or 0,
 			source = self.CurrentSource, serial = self._T.mailSerial, elapsed = 0 }
+		if operation ~= "GetGeneralMail" and operation ~= "GetMarketMailbox" and self._T.mailWaitOwner ~= nil then self._T.mailWaitOwner.waitReads = 0 end
+		if operation == "ClaimMarketAcquisition" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" then
+			self._T.mailPendingIntents = self._T.mailPendingIntents or {}
+			self._T.mailPendingIntents[self.CurrentSource] = {requestId=requestId,operation=operation,source=self.CurrentSource}
+			if self._T.mailWaitOwner ~= nil then self._T.mailWaitOwner.waitReads = 0 end
+		end
+		self:TrackMailboxWait(operation, requestId)
 		self:Render()
 	end
 
 	@ExecSpace("ClientOnly")
+	method void TrackMailboxWait(string operation, string requestId)
+		local owner = self._T.mailWaitOwner
+		if owner == nil then owner = {active=true} self._T.mailWaitOwner = owner end
+		local visit, source = self._T.mailVisit or 0, self.CurrentSource
+		local current = function() return self._T.mailWaitOwner == owner and owner.active and self.ScreenRoot.Enable
+			and (self._T.mailVisit or 0) == visit and self.CurrentSource == source end
+		_UIRequestWaitLogic:Track(owner, operation, requestId, {
+			visual=function() if current() then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.loading") end end,
+			expired=function()
+				-- A claim with no reply (dropped before admission) gets one final-result query, even after the tab closed.
+				for _, intent in pairs(self._T.mailPendingIntents or {}) do
+					if intent.requestId == requestId then pcall(function() self:QueryMailboxIntent(intent) end) end
+				end
+				local pending = (self._T.mailRequests or {})[operation]
+				if not current() or pending == nil or pending.requestId ~= requestId then return end
+				self._T.mailRequests[operation] = nil
+				if self.PendingRequestId == requestId then self.PendingRequestId = "" end
+				self._T.mailListReady = false
+				pcall(function() self:Render() end)
+				self:ScheduleMailboxRead()
+			end,
+			late=function() if current() then self:ScheduleMailboxRead() end end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleMailboxRead()
+		local owner = self._T.mailWaitOwner
+		if owner == nil or not owner.active or not self.ScreenRoot.Enable then return end
+		local query = self.CurrentSource == "MARKET" and "GetMarketMailbox" or "GetGeneralMail"
+		if (self._T.mailRequests or {})[query] ~= nil then return end
+		if (self._T.mailPendingIntents or {})[self.CurrentSource] ~= nil and (owner.waitReads or 0) >= 1 then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable")
+			return
+		end
+		local visit, source = self._T.mailVisit or 0, self.CurrentSource
+		local current = function() return self._T.mailWaitOwner == owner and owner.active and self.ScreenRoot.Enable
+			and (self._T.mailVisit or 0) == visit and self.CurrentSource == source end
+		if _UIRequestWaitLogic:DeferRead(owner, {current=current,read=function() self:Refresh() end}) then
+			owner.confirmedRefresh = false
+		else
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable")
+			if (owner.waitReads or 0) >= 2 then owner.confirmedRefresh = false end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveMailboxConfirmation(string requestId, string storageOperation, string family)
+		local source = family == "MARKET_ENTITLEMENTS" and "MARKET" or "GENERAL"
+		local pending = (self._T.mailPendingIntents or {})[source]
+		if pending == nil or pending.requestId ~= requestId then return end
+		local valid = source == "MARKET" and pending.operation == "ClaimMarketAcquisition"
+			or source == "GENERAL" and family == "ACCOUNT"
+			and ((pending.operation == "ClaimGeneralMail" and storageOperation == "GENERAL_MAIL_CLAIM")
+				or (pending.operation == "ClaimAllGeneralMail" and storageOperation == "GENERAL_MAIL_CLAIM_ALL"))
+		if not valid then return end
+		self._T.mailPendingIntents[source] = nil
+		if source ~= self.CurrentSource or not self.ScreenRoot.Enable then return end
+		local requests = self._T.mailRequests or {}
+		if requests[pending.operation] ~= nil and requests[pending.operation].requestId == requestId then requests[pending.operation] = nil end
+		requests[source == "MARKET" and "GetMarketMailbox" or "GetGeneralMail"] = nil
+		self.PendingRequestId = ""
+		if self._T.mailWaitOwner ~= nil then self._T.mailWaitOwner.confirmedRefresh = true end
+		if self._T.mailWaitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.mailWaitOwner, requestId) end
+		self:ScheduleMailboxRead()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsUncertainMailCode(string code)
+		-- Only these replies may hide a committed claim; every other reply is the server's final answer.
+		local uncertain = {SAVE_FAILED=true, ATOMIC_COMMIT_UNCERTAIN=true, WRITE_UNCONFIRMED=true, PERSISTENCE_RECOVERING=true,
+			REQUEST_EXCEPTION=true, ACCOUNT_OPERATION_EXCEPTION=true, INTERNAL_ERROR=true, UNKNOWN=true,
+			STORAGE_WRITE_FAILED=true, MAIL_REWARD_FAILED=true}
+		return uncertain[code] == true or string.find(code, "UNCERTAIN", 1, true) ~= nil
+			or string.find(code, "UNCONFIRMED", 1, true) ~= nil or string.find(code, "PENDING", 1, true) ~= nil
+			or string.find(code, "SAVE_FAILED", 1, true) ~= nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequeryMailboxIntent(string source)
+		-- An unknown or unanswered proof is asked again; a never-queried claim waits for its own deadline query.
+		local intent = (self._T.mailPendingIntents or {})[source]
+		if intent == nil or intent.queriedAt == nil or not _UIRequestWaitLogic:Enabled() then return end
+		self:QueryMailboxIntent(intent)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void QueryMailboxIntent(table intent)
+		-- Metadata-only query, at most every 30 s; the server answers once the result is final or never started.
+		if intent == nil or (intent.queriedAt ~= nil and _UtilLogic.ElapsedSeconds - intent.queriedAt < 30) then return end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		intent.queriedAt = _UtilLogic.ElapsedSeconds
+		intent.queryId = "mail-proof-" .. _UtilLogic:NewGuid()
+		_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge, intent.operation, intent.requestId, intent.queryId)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnMailboxObserved(PersistenceObservedResultEvent event)
+		-- A known result releases the tab; a fresh list then shows whether the mail was actually claimed.
+		if not event.Known then return end
+		for source, intent in pairs(self._T.mailPendingIntents or {}) do
+			if intent.requestId == event.RequestId and intent.queryId == event.QueryId then
+				self._T.mailPendingIntents[source] = nil
+				local requests = self._T.mailRequests or {}
+				if requests[intent.operation] ~= nil and requests[intent.operation].requestId == intent.requestId then requests[intent.operation] = nil end
+				if self._T.mailWaitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.mailWaitOwner, intent.requestId) end
+				if source ~= self.CurrentSource or not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then return end
+				requests[source == "MARKET" and "GetMarketMailbox" or "GetGeneralMail"] = nil
+				if self._T.mailWaitOwner ~= nil then self._T.mailWaitOwner.waitReads = 0 end
+				self:ScheduleMailboxRead()
+				return
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnMailboxWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		self:ObserveMailboxConfirmation(event.RequestId, event.StorageOperation, "ACCOUNT")
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnMailboxBusinessConfirmed(PersistenceBusinessConfirmedEvent event)
+		if event.RequestOperation == "RequestClaimMarketAcquisition" then
+			self:ObserveMailboxConfirmation(event.RequestId, event.StorageOperation, event.Family)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean CanSendMailboxAction()
+		if (self._T.mailPendingIntents or {})[self.CurrentSource] ~= nil then return false end
 		-- Never act on another tab's retained list or overwrite an outstanding action's identity.
 		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable or self._T.mailListReady ~= true then return false end
 		for _, pending in pairs(self._T.mailRequests or {}) do
@@ -352,6 +491,8 @@ script MailboxUILogic extends Logic
 		self.ScreenRoot.Enable = true
 		self.SelectedIndex = 0
 		self.CurrentSource = "GENERAL"
+		-- A claim left unresolved by an earlier visit (closed before its deadline) is asked about on re-entry.
+		for _, intent in pairs(self._T.mailPendingIntents or {}) do self:QueryMailboxIntent(intent) end
 		self:Refresh()
 	end
 
@@ -361,6 +502,7 @@ script MailboxUILogic extends Logic
 		self:ResetSession()
 		self.CurrentSource = source == "MARKET" and "MARKET" or "GENERAL"
 		self.SelectedIndex = 0
+		self:RequeryMailboxIntent(self.CurrentSource)
 		self:Refresh()
 	end
 
@@ -554,6 +696,11 @@ script MailboxUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		if isvalid(self.ScreenRoot) and self.ScreenRoot.Enable then self:RequeryMailboxIntent(self.CurrentSource) end
+		if self._T.mailWaitOwner ~= nil then
+			if self._T.mailWaitOwner.confirmedRefresh and _UIRequestWaitLogic:Enabled() then self:ScheduleMailboxRead() end
+			return
+		end
 		-- Lost action replies reconcile once by reading; repeated failures stop until a tab/reopen retry.
 		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then return end
 		local expired = false
@@ -654,6 +801,8 @@ script MailboxUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		if self._T.mailWaitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.mailWaitOwner) end
+		self._T.mailPendingIntents = {}
 		-- Releases runtime resources owned by mailbox ui logic.
 		if self.Handlers == nil then
 			return
@@ -691,9 +840,6 @@ script MailboxUILogic extends Logic
 		if envelope == nil then
 			return
 		end
-		if not self.ScreenRoot.Enable then
-			return
-		end
 		local operation = event.Action
 		if operation ~= "GetMarketMailbox" and operation ~= "ReadMarketMail" and operation ~= "ClaimMarketAcquisition"
 			and operation ~= "GetGeneralMail" and operation ~= "ReadGeneralMail"
@@ -702,11 +848,30 @@ script MailboxUILogic extends Logic
 		end
 		local responseSource = (operation == "GetGeneralMail" or operation == "ReadGeneralMail"
 			or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail") and "GENERAL" or "MARKET"
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", operation)
+		local requestId = payload ~= nil and payload.requestId or envelope.clientActionId or ""
+		if self._T.mailWaitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.mailWaitOwner, requestId) end
+		local intent = (self._T.mailPendingIntents or {})[responseSource]
+		if intent ~= nil and intent.requestId == requestId and not envelope.ok and self:IsUncertainMailCode(envelope.code or "") then
+			-- The claim may still finish on the server: ask for its final result instead of holding the tab forever.
+			self:QueryMailboxIntent(intent)
+		elseif intent ~= nil and intent.requestId == requestId then
+			self._T.mailPendingIntents[responseSource] = nil
+			local pending = (self._T.mailRequests or {})[operation]
+			if pending == nil or pending.requestId ~= requestId or pending.visit ~= (self._T.mailVisit or 0) then
+				if responseSource == self.CurrentSource and self.ScreenRoot.Enable then
+					self._T.mailRequests[responseSource == "MARKET" and "GetMarketMailbox" or "GetGeneralMail"] = nil
+					if self._T.mailWaitOwner ~= nil then self._T.mailWaitOwner.confirmedRefresh = true end
+					self:ScheduleMailboxRead()
+				end
+				return
+			end
+		end
+		if not self.ScreenRoot.Enable then return end
 		if responseSource ~= self.CurrentSource then
 			log("DE-MAILBOX STALE_SOURCE_IGNORED expected=" .. self.CurrentSource .. " actual=" .. responseSource)
 			return
 		end
-		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", operation)
 		local requests = self._T.mailRequests or {}
 		local owner = requests[operation]
 		if owner == nil or payload == nil or payload.requestId ~= owner.requestId then
@@ -732,6 +897,7 @@ script MailboxUILogic extends Logic
 			end
 			self:Render()
 			self.StatusText.Text = self:FailureText(tostring(envelope.code))
+			if (self._T.mailPendingIntents or {})[responseSource] ~= nil then self:ScheduleMailboxRead() end
 			return
 		end
 		local granted = (operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail")
@@ -802,6 +968,8 @@ script MailboxUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		if self._T.mailWaitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.mailWaitOwner) end
+		self._T.mailWaitOwner = nil
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.

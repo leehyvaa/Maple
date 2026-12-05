@@ -53,6 +53,21 @@ script OperatorCommandLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ExecuteGlobalMail(table tokens)
+		-- mailglobal template campaign [ALL|EXISTING|NEW] [contentJson]; the two-argument form keeps its legacy path.
+		local templateId, campaignId = tokens[2] or "", tokens[3] or ""
+		local audience, content = tokens[4] or "", tokens[5] or ""
+		if (audience == "" or audience == "ALL") and content == "" then return _GlobalMailCampaignLogic:Register(templateId, campaignId) end
+		local snapshot = nil
+		if content ~= "" then
+			local built = _OperatorCompensationMailLogic:BuildGlobalCampaignSnapshot(templateId, content)
+			if not built.ok then return built end
+			snapshot = built.snapshot
+		end
+		return _GlobalMailCampaignLogic:RegisterWithOptions(templateId, campaignId, audience == "" and "ALL" or audience, snapshot)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ExecuteIntroReplay(Entity owner)
 		-- Maker-only owner authorization; replays the intro without changing progression.
 		if not Environment:IsMakerPlay() then return { ok = false, code = Environment:IsPublishedPlay() and "PUBLISHED_COMMAND_FORBIDDEN" or "MAKER_COMMAND_FORBIDDEN" } end
@@ -117,8 +132,9 @@ script OperatorCommandLogic extends Logic
 		end
 			self.ServerHandlers.NOTICE = function(tokens) local message = tokens[2] or "" if message == "" then return { ok = false, code = "ARGUMENT_INVALID" } end _GMMessagePublishLogic:PublishToAll("OPERATOR", message, self:GetPolicy().OPS_NOTICE_SECONDS) return { ok = true, code = "OK" } end
 		self.ServerHandlers.FLAG_SET = function(tokens) local ok = _OperationalFlagLogic:SetValue(tokens[2] or "", tokens[3] or "") return { ok = ok, code = ok and "OK" or "FLAG_INVALID" } end
-		self.ServerHandlers.MAIL_GLOBAL = function(tokens) return _GlobalMailCampaignLogic:Register(tokens[2] or "", tokens[3] or "") end
+		self.ServerHandlers.MAIL_GLOBAL = function(tokens) return self:ExecuteGlobalMail(tokens) end
 		self.ServerHandlers.MAIL_REVOKE = function(tokens) return _GlobalMailCampaignLogic:Revoke(tokens[2] or "") end
+		self.ServerHandlers.MAIL_END_NEW = function(tokens) return _GlobalMailCampaignLogic:EndNewAccounts(tokens[2] or "") end
 		self.ServerHandlers.RELOAD_FEATURE_CATALOG = function(tokens) local ok = _FeatureCatalogLogic:Reload() return { ok = ok, code = ok and "OK" or _FeatureCatalogLogic.LastErrorCode } end
 		self.ServerHandlers.EVENT_UPSERT = function(tokens) return self:ExecuteEventUpsert(tokens) end
 			self.ServerHandlers.EVENT_DELETE = function(tokens) return _LiveOpsRuntimeCatalogSupportLogic:DeleteEventSchedule(tokens[2] or "") end
@@ -162,6 +178,12 @@ script OperatorCommandLogic extends Logic
 		if command.handlerId=="ACCOUNT_DIRECTORY" or command.handlerId=="OPS_CASE" or command.handlerId=="OPS_BULK_MAIL" then
 			local subject, _=string.gsub(tostring(tokens[3] or ""),"[%c<>]","_")
 			return command.keyword..":"..tostring(tokens[2] or "help")..":"..string.sub(subject,1,120)
+		end
+		-- Operator-written campaigns share one template id; the campaign id and audience identify the send.
+		if command.handlerId == "MAIL_GLOBAL" and (tokens[4] or "") ~= "" then
+			local campaign, _ = string.gsub(tostring(tokens[3] or ""), "[%c<>]", "_")
+			local audience, ignored = string.gsub(tostring(tokens[4]), "[%c<>]", "_")
+			return command.keyword .. ":" .. tostring(tokens[2] or "") .. ":" .. string.sub(campaign, 1, 80) .. ":" .. string.sub(audience, 1, 16)
 		end
 		if command.redactionPolicy == "TARGET_ONLY" then return command.keyword .. ":" .. tostring(tokens[2] or "") end
 		return command.keyword
@@ -344,7 +366,11 @@ script OperatorCommandLogic extends Logic
 		local action = request.actionId or ""
 		local fields = request.fields or {}
 		-- Dedicated secret-bearing form. Never convert its credential into console tokens or audit text.
-		if action == "opsconnection" then return _OperatorConnectionLogic:Execute(userId, fields) end
+		if action == "opsconnection" then
+			return _OperatorConnectionLogic:Execute(userId, fields, {discord = function(forUserId, verb, token)
+				return _OperatorDiscordConnectionLogic:ExecuteBody(forUserId, verb, token)
+			end})
+		end
 		for key, value in pairs(fields) do
 			local kind = type(value)
 			if type(key) ~= "string" or (kind ~= "string" and kind ~= "number" and kind ~= "boolean") then
@@ -358,8 +384,15 @@ script OperatorCommandLogic extends Logic
 		elseif action == "messagedelete" then tokens = { action, tostring(fields.messageId or "") }
 		elseif action == "notice" then tokens = { action, tostring(fields.message or "") }
 		elseif action == "flag" then tokens = { action, tostring(fields.flagId or ""), tostring(fields.value or "") }
-		elseif action == "mailglobal" then tokens = { action, tostring(fields.templateId or ""), tostring(fields.campaignId or "") }
+		elseif action == "mailglobal" then
+			-- Audience and operator-written content are optional trailing fields; content implies an explicit audience slot.
+			local audience, content = tostring(fields.audience or ""), tostring(fields.contentJson or "")
+			if audience == "" and content ~= "" then audience = "ALL" end
+			tokens = { action, tostring(fields.templateId or ""), tostring(fields.campaignId or "") }
+			if audience ~= "" then table.insert(tokens, audience) end
+			if content ~= "" then table.insert(tokens, content) end
 		elseif action == "mailrevoke" then tokens = { action, tostring(fields.campaignId or "") }
+		elseif action == "mailendnew" then tokens = { action, tostring(fields.campaignId or "") }
 		elseif action == "opscase" then tokens = { action, tostring(fields.verb or "help"), tostring(fields.arg1 or ""), tostring(fields.arg2 or ""), tostring(fields.arg3 or ""), tostring(fields.arg4 or "") }
 		elseif action == "opsrestrict" then tokens = { action, tostring(fields.profileCode or ""), tostring(fields.scope or ""), tostring(fields.hours or ""), tostring(fields.caseId or "") }
 		elseif action == "opsrole" then tokens = { action, tostring(fields.target or ""), tostring(fields.role or ""), tostring(fields.reason or "") }

@@ -1,5 +1,7 @@
 @Logic
 script OperatorConnectionUILogic extends Logic
+	-- One persistent Lua table owns these wait slots; never pass native _T as a table argument.
+	property table RequestWaitScope = {}
 	property string Root = "PageHost/ConnectionPage/"
 	property boolean Visible = false
 	property boolean Authorized = false
@@ -25,18 +27,24 @@ script OperatorConnectionUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetVisible(boolean visible)
+		-- Navigation ends display ownership, never a submitted credential write or external check.
 		self.Visible = visible
 		if not visible then
+			self._T.visit=(self._T.visit or 0)+1
+			_OperatorReadWaitLogic:CloseAll(self.RequestWaitScope)
+			_OperatorCommandWaitLogic:CloseDisplay(self.RequestWaitScope,"connection")
 			_OperatorWorkspaceViewSupportLogic:SetInput(self.Root .. "Token", "")
-			self.RequestId = "" self.RequestAge = 0 self.Authorized = false
-			self.StatusRetryAfter = 0 self.StatusRetryCount = 0 self.RequestVerb = ""
+			if self.RequestVerb=="STATUS" then self.RequestId="";self.RequestVerb="" end
+			self.RequestAge = 0 self.Authorized = false
+			self.StatusRetryAfter = 0 self.StatusRetryCount = 0
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		-- Page reset clears credentials and authorization, preserving the opaque original intent.
 		self:SetVisible(false)
-		self.Target = "COLLECTOR"
+		if _OperatorCommandWaitLogic:Current(self.RequestWaitScope,"connection")==nil then self.Target = "COLLECTOR" end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -66,7 +74,10 @@ script OperatorConnectionUILogic extends Logic
 				end
 			end
 		end
-		self.Visible = true self.Authorized = false self.RequestId = ""
+		self._T.visit=(self._T.visit or 0)+1
+		self.Visible = true self.Authorized = false
+		local pending=_OperatorCommandWaitLogic:Current(self.RequestWaitScope,"connection")
+		self.RequestId=pending~=nil and pending.id or ""
 		self.StatusRetryAfter = 0 self.StatusRetryCount = 0
 		_OperatorWorkspaceViewSupportLogic:SetInput(self.Root .. "Token", "")
 		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Origin", "")
@@ -80,7 +91,8 @@ script OperatorConnectionUILogic extends Logic
 			_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. name, self:C(key))
 		end
 		self:RenderButtons()
-		self:Request("STATUS")
+		if pending==nil then self:Request("STATUS")
+		else _OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Status", self:C("timeout")) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -104,6 +116,8 @@ script OperatorConnectionUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Request(string verb)
+		-- Each save/check is submitted once; only STATUS is a repeatable read.
+		if self.Authorized and self._T.authorizationActor~=_UserService.LocalPlayer then self.Authorized=false end
 		if not self.Visible or self.RequestId ~= "" or self.StatusRetryAfter > 0 or (verb ~= "STATUS" and not self.Authorized) then return end
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
@@ -113,6 +127,43 @@ script OperatorConnectionUILogic extends Logic
 		self.RequestId = "connection-" .. _UtilLogic:NewGuid()
 		self.RequestAge = 0
 		self.RequestVerb = verb
+		local visit=self._T.visit or 0
+		local actor=_UserService.LocalPlayer
+		local target=self.Target
+		local requestId=self.RequestId
+		local current=function()return self.Visible and (self._T.visit or 0)==visit and self.Target==target
+			and isvalid(actor) and actor==_UserService.LocalPlayer end
+		if verb=="STATUS" then
+			_OperatorReadWaitLogic:Begin(self.RequestWaitScope,"connectionStatus","ExecuteOperatorForm",requestId,{
+				current=current,visual=function()
+					_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Status",self:C("timeout"))
+				end,expired=function(active)
+					if self.RequestId==requestId then self.RequestId="";self.RequestVerb="" end
+					if active then self:RenderButtons() end
+				end})
+		else
+			local began=_OperatorCommandWaitLogic:Begin(self.RequestWaitScope,"connection","ExecuteOperatorForm",requestId,{
+				release=function(record,expired)
+					if current() then _OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Status",self:C("timeout"));self:RenderButtons() end
+				end,read=function(operation,id,queryId)
+					---@type GameRequestBridgeComponent
+					local live=actor:GetComponent("script.GameRequestBridgeComponent")
+					if live~=nil then _GameRequestBridgeObservedResultLogic:RequestObservedResult(live,operation,id,queryId) end
+				end,complete=function(record,ok,code,metadata)
+					if self.RequestId==record.id then self.RequestId="";self.RequestAge=0 end
+					if current() then
+						if metadata then _OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Status",self:Message(code)) end
+						self:RenderButtons()
+					end
+				end,canCompleteFailure=function(code,payload)
+					-- Authorization is rechecked after save, so an authorization error is not no-effect proof.
+					return ({ARGUMENT_INVALID=true,CONNECTION_TOKEN_REQUIRED=true,CONNECTION_BUSY=true,RATE_LIMITED=true,
+						CONNECTION_STORAGE_READ_FAILED=true,HTTP_BUDGET_DEFERRED=true,CONNECTION_CHECK_FAILED=true,
+						CONNECTION_AUDIT_FAILED=true})[code or ""]==true
+				end})
+			if not began then self.RequestId="";return end
+		end
+		self._T.requestVisit=visit;self._T.requestActor=actor;self._T.requestTarget=target
 		self:RenderButtons()
 		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Status", self:C("checking"))
 		_GameRequestBridgeFeatureLogic:RequestExecuteOperatorForm(bridge,
@@ -141,12 +192,20 @@ script OperatorConnectionUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnConnectionResult(UIPresentationEvent event)
+		-- A former visit may settle its intent but cannot authorize or repaint the new page.
 		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "ExecuteOperatorForm" or self.RequestId == "" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.RequestId then return end
-		self.RequestId = "" self.RequestAge = 0
-		if not self.Visible then return end
-		if envelope.code == "RATE_LIMITED" and self.RequestVerb == "STATUS" and self.StatusRetryCount < 1 then
+		local current=self.Visible and self._T.requestVisit==(self._T.visit or 0) and self._T.requestTarget==self.Target
+			and isvalid(self._T.requestActor) and self._T.requestActor==_UserService.LocalPlayer
+		local verb=self.RequestVerb
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,event.Action)
+		if verb=="STATUS" then
+			current=_OperatorReadWaitLogic:Resolve(self.RequestWaitScope,"connectionStatus",self.RequestId) and current
+			self.RequestId="";self.RequestAge=0
+		else _OperatorCommandWaitLogic:Response(self.RequestWaitScope,"connection",self.RequestId,envelope.ok==true,envelope.code or "UNKNOWN",payload) end
+		if not current then return end
+		if envelope.code == "RATE_LIMITED" and verb == "STATUS" and self.StatusRetryCount < 1 then
 			-- Switching tabs can precede the server's two-second cooldown; retry this read once, never a save.
 			self.StatusRetryCount = self.StatusRetryCount + 1 self.StatusRetryAfter = 2.1
 			self:RenderButtons()
@@ -154,9 +213,8 @@ script OperatorConnectionUILogic extends Logic
 		end
 		if envelope.code == "OPERATOR_FORBIDDEN" or envelope.code == "FEATURE_DISABLED" or envelope.code == "OPERATOR_AUTH_UNAVAILABLE" then self.Authorized = false end
 		if envelope.payloadJson ~= nil and envelope.payloadJson ~= "" then
-			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 			if payload ~= nil then
-				if envelope.ok then self.Authorized = true end
+				if envelope.ok and verb=="STATUS" then self.Authorized = true;self._T.authorizationActor=_UserService.LocalPlayer end
 				if payload.environment == "PUBLISHED" or payload.environment == "MAKER" then
 					local label = payload.environment == "PUBLISHED" and self:C("published") or self:C("maker")
 					_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Environment", self:C("environment") .. label)
@@ -166,29 +224,37 @@ script OperatorConnectionUILogic extends Logic
 				end
 			end
 		end
-		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Status", self:Message(envelope.code))
+		local pending=_OperatorCommandWaitLogic:Current(self.RequestWaitScope,"connection")
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Status",pending~=nil and self:C("timeout") or self:Message(envelope.code))
 		self:RenderButtons()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- A bounded read retry keeps a quick tab switch usable without replaying credential writes.
+		-- The shared frame clock owns 2/10 deadlines; this timer is a single STATUS throttle retry only.
+		if self.Authorized and self._T.authorizationActor~=_UserService.LocalPlayer then self.Authorized=false end
+		if self.Visible then self:RenderButtons() end
 		if self.StatusRetryAfter > 0 then
 			self.StatusRetryAfter = math.max(0, self.StatusRetryAfter - math.max(0, delta))
 			if self.StatusRetryAfter == 0 and self.Visible then self:RenderButtons() self:Request("STATUS") end
 			return
 		end
-		if self.RequestId == "" then return end
-		self.RequestAge += math.max(0, delta)
-		if self.RequestAge < 60 then return end
-		self.RequestId = ""
-		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Status", self:C("timeout"))
-		self:RenderButtons()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnObservedResult(PersistenceObservedResultEvent event)
+		-- Metadata acknowledges only the original operation, not current authorization or secret configuration.
+		_OperatorCommandWaitLogic:Observed(self.RequestWaitScope,"connection",event.QueryId,event.RequestOperation,event.RequestId,
+			event.Known,event.Ok,event.Code)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		-- Native teardown discards observers and original private request identity.
 		self:ResetSession()
+		_OperatorCommandWaitLogic:Discard(self.RequestWaitScope)
+		self.RequestId="";self.RequestVerb=""
 		for _, binding in pairs(self.Handlers) do
 			if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
 		end

@@ -38,9 +38,9 @@ class ProfileTicketRegression(unittest.TestCase):
             _PlayerResourceSupportLogic.SupportIsWalletKey=function(self,key) return key=='expedition_rename_ticket' end
             _PlayerResourceSupportLogic.SupportIndexAppliedOperation=function(self,data,id) data.appliedOps[id]=true end
             _PlayerResourceSupportLogic.SupportEncodePayload=function(self,data) return _HttpService:JSONEncode(data) end
-            manager={LoadComplete=true,LoadSucceeded=true,MarkDomainsDirty=function() end,
+            manager={_T={},LoadComplete=true,LoadSucceeded=true,MarkDomainsDirty=function() end,
                 SaveDomainsAtomicAndWait=function() return not saveFails end}
-            coordinator={WriteInProgress=false}
+            coordinator={_T={},WriteInProgress=false}
             _PersistenceDomainRegistryLogic={PlayerCoreKey='core',ResourcesKey='resources',
                 GetDescriptor=function(self,key) return {componentType=key} end}
             owner={GetComponent=function(self,key)
@@ -49,6 +49,7 @@ class ProfileTicketRegression(unittest.TestCase):
                 if key=='script.PlayerDBManagerComponent' then return manager end
                 if key=='script.PlayerSaveCoordinatorComponent' then return coordinator end
             end}
+            resources.Entity=owner
             function setup(configured,count)
                 core:RestorePayload(_HttpService:JSONEncode({name='Alpha',emblemId='A',configured=configured}))
                 resources:RestorePayload(_HttpService:JSONEncode({wallet={expedition_rename_ticket=count},appliedOps={},dataVersion=1}))

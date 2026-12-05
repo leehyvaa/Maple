@@ -20,6 +20,8 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from resilience_reporting import ResilienceEngine, validate_document
+from storage_shapes import export_shapes
 
 
 SUPPORT_MAX_BYTES = 1200000
@@ -51,8 +53,9 @@ def webhook_url(value):
 
 
 class Archive:
-    def __init__(self, filename):
+    def __init__(self, filename, resilience=None):
         self.filename = str(filename)
+        self.resilience = resilience or ResilienceEngine()
         Path(filename).parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
             db.executescript('''
@@ -79,6 +82,7 @@ class Archive:
                 id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, detail TEXT NOT NULL, created REAL NOT NULL);
             ''')
             db.execute("INSERT OR IGNORE INTO archive_meta(archive_id,schema_version,migration_state) VALUES('local',2,'READY')")
+            self.resilience.install(db)
 
     @contextmanager
     def connect(self):
@@ -120,6 +124,7 @@ class Archive:
         identity = hashlib.sha256(encoded([scope, kind, doc[id_key]]).encode()).hexdigest()
         doc = dict(doc)
         doc.pop('transportAcknowledged', None)
+        validate_document(doc)
         body = encoded(doc)
         now = time.time()
         with self.connect() as db:
@@ -134,14 +139,15 @@ class Archive:
                 self._note_receipt(db, identity, hashlib.sha256(body.encode()).hexdigest(), now,
                                    {'ok': True, 'ackId': doc[id_key]}, 'LIVE')
             if kind == 'DE_LIVEOPS_HEALTH':
+                self.resilience.ingest(db, doc, scope)
                 for code, detail in self.detect(doc):
                     # Coalesce the same incident within a five-minute UTC bucket across instances.
                     bucket = int(doc.get('observedAtUtcMs', now * 1000) // 300000)
                     alert_id = hashlib.sha256(encoded([scope, bucket, code]).encode()).hexdigest()
                     notice = {'content': f"DungeonExplorers [{doc['environment']}] {code}\n{detail}\nincident={alert_id[:16]}",
                               'allowed_mentions': {'parse': []}}
-                    db.execute('INSERT OR IGNORE INTO alerts(id,body,due) VALUES(?,?,?)',
-                               (alert_id, encoded(notice), now))
+                    db.execute('INSERT OR IGNORE INTO alerts(id,body,due,environment) VALUES(?,?,?,?)',
+                               (alert_id, encoded(notice), now, doc['environment']))
         return {'ok': True, 'ackId': doc[id_key]}
 
     def _note_receipt(self, db, document_id, digest, received, ack, label):
@@ -433,13 +439,26 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class DiscordWorker:
-    def __init__(self, archive, url, transport=None):
+    def __init__(self, archive, url, transport=None, environments=None):
         self.archive = archive
         self.url = webhook_url(url) if url else None
         self.transport = transport or self.send
+        self.edit_transport = transport or self.edit
+        self.environments = set(environments) if environments is not None else None
 
     def send(self, body):
         request = urllib.request.Request(self.url, data=body.encode(), headers={
+            'Content-Type': 'application/json', 'User-Agent': 'DungeonExplorers-LiveOps/1.0'})
+        try:
+            with urllib.request.build_opener(NoRedirect()).open(request, timeout=15) as response:
+                return response.status, response.read(65536).decode(), dict(response.headers)
+        except urllib.error.HTTPError as error:
+            return error.code, error.read(65536).decode(), dict(error.headers)
+
+    def edit(self, body):
+        # The message ID comes only from a previously acknowledged Discord response.
+        request = urllib.request.Request(self.url.split('?')[0] + '/messages/' + self.edit_message_id,
+                                         data=body.encode(), method='PATCH', headers={
             'Content-Type': 'application/json', 'User-Agent': 'DungeonExplorers-LiveOps/1.0'})
         try:
             with urllib.request.build_opener(NoRedirect()).open(request, timeout=15) as response:
@@ -454,13 +473,17 @@ class DiscordWorker:
         # SQLite serializes competing workers. Expired IN_FLIGHT rows are eligible after a crash.
         with self.archive.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute("SELECT id,body,attempts FROM alerts WHERE state IN ('PENDING','RETRY','IN_FLIGHT') AND due<=? ORDER BY due LIMIT 1", (now,)).fetchone()
+            row = db.execute("SELECT id,body,attempts,environment,message_id,revision FROM alerts WHERE state IN ('PENDING','RETRY','IN_FLIGHT','EDIT_PENDING') AND due<=? ORDER BY due LIMIT 1", (now,)).fetchone()
             if not row:
                 return 'IDLE'
+            if self.environments is not None and row[3] not in self.environments:
+                db.execute("UPDATE alerts SET state='FILTERED_ENV',error='ENVIRONMENT_NOT_ROUTED' WHERE id=?", (row[0],))
+                return 'FILTERED_ENV'
             db.execute("UPDATE alerts SET state='IN_FLIGHT',attempts=attempts+1,due=? WHERE id=?", (now + 60, row[0]))
-        state, error, message, due = 'RETRY', 'TRANSPORT', None, now + min(3600, 15 * 2 ** min(row[2], 8))
+        state, error, message, due = 'RETRY', 'TRANSPORT', row[4], now + min(3600, 15 * 2 ** min(row[2], 8))
         try:
-            status, body, headers = self.transport(row[1])
+            self.edit_message_id = row[4]
+            status, body, headers = (self.edit_transport if row[4] else self.transport)(row[1])
             try:
                 result = json.loads(body)
             except (ValueError, TypeError):
@@ -478,8 +501,12 @@ class DiscordWorker:
         except Exception:
             pass  # Do not persist exception strings: urllib exceptions can contain the secret URL.
         with self.archive.connect() as db:
-            db.execute('UPDATE alerts SET state=?,due=?,message_id=?,error=? WHERE id=?',
-                       (state, due, message, error, row[0]))
+            current_revision = db.execute('SELECT revision FROM alerts WHERE id=?', (row[0],)).fetchone()[0]
+            delivered_revision = row[5] if state == 'SENT' else 0
+            if state == 'SENT' and current_revision != row[5]:
+                state, due = 'EDIT_PENDING', now
+            db.execute('UPDATE alerts SET state=?,due=?,message_id=?,error=?,delivered_revision=MAX(delivered_revision,?) WHERE id=?',
+                       (state, due, message, error, delivered_revision, row[0]))
         return state
 
 
@@ -743,13 +770,47 @@ def main():
     parser.add_argument('--export-directory', help='Write bounded NDJSON parts into a new empty directory')
     parser.add_argument('--status', action='store_true', help='Show durable scan IDs and notification states')
     parser.add_argument('--retry-blocked', action='store_true', help='Retry blocked notifications after fixing the webhook')
+    parser.add_argument('--resilience-config', help='Local validated resilience rule JSON (no secrets)')
+    parser.add_argument('--resilience-status', action='store_true')
+    parser.add_argument('--resilience-events', metavar='ROOT_FINGERPRINT', help='Read the latest 50 sanitized events locally')
+    parser.add_argument('--mark-patched', metavar='ROOT_FINGERPRINT')
+    parser.add_argument('--patched-build')
+    parser.add_argument('--operator')
+    parser.add_argument('--verify-rule', metavar='ROOT_FINGERPRINT')
+    parser.add_argument('--resilience-tick', action='store_true', help='Aggregate locally without sending notifications')
+    parser.add_argument('--storage-shapes', action='store_true', help='Export value-free input shapes locally; requires world/environment/shape-build')
+    parser.add_argument('--shape-build')
     parser.add_argument('--world')
     parser.add_argument('--environment', choices=['MAKER', 'PUBLISHED'])
     parser.add_argument('--port', type=int, default=8765)
     args = parser.parse_args()
     if bool(args.world) != bool(args.environment):
         parser.error('--world and --environment must be specified together')
-    archive = Archive(args.database)
+    resilience = ResilienceEngine(config_path=args.resilience_config)
+    archive = Archive(args.database, resilience=resilience)
+    if args.storage_shapes:
+        if not args.world or not args.environment or not args.shape_build:
+            parser.error('--storage-shapes requires --world, --environment and --shape-build')
+        print(encoded(export_shapes(archive, args.world, args.environment, args.shape_build)))
+        return
+    if args.resilience_status:
+        print(encoded(resilience.status(archive)))
+        return
+    if args.resilience_events:
+        print(encoded(resilience.events(archive, args.resilience_events)))
+        return
+    if args.mark_patched:
+        if not args.patched_build or not args.operator:
+            parser.error('--mark-patched requires --patched-build and --operator')
+        print(encoded(resilience.mark_patched(archive, args.mark_patched, args.patched_build, args.operator)))
+        return
+    if args.verify_rule:
+        print(encoded(resilience.verify(archive, args.verify_rule)))
+        return
+    if args.resilience_tick:
+        resilience.tick(archive)
+        print(encoded(resilience.status(archive)))
+        return
     if args.status:
         print(encoded(archive.status()))
         return
@@ -765,7 +826,7 @@ def main():
     token = os.environ.get('DE_LIVEOPS_INGEST_TOKEN', '')
     if len(token) < 32:
         parser.error('DE_LIVEOPS_INGEST_TOKEN must contain at least 32 random characters')
-    worker = DiscordWorker(archive, os.environ.get('DE_DISCORD_WEBHOOK_URL', ''))
+    worker = DiscordWorker(archive, os.environ.get('DE_DISCORD_WEBHOOK_URL', ''), environments={'PUBLISHED'})
     from analytics_contracts import ContractError
     from analytics_remote import configured_exports
     try:
@@ -785,6 +846,7 @@ def main():
     def run():
         while not stop.wait(5):
             try:
+                resilience.tick(archive)
                 worker.tick()
             except Exception:
                 print('Alert worker deferred; archive unavailable', flush=True)

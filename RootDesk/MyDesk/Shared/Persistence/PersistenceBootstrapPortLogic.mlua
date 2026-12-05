@@ -1,0 +1,119 @@
+@Logic
+script PersistenceBootstrapPortLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void RegisterWorkflowPort(table callbacks)
+		-- The composition root supplies the concrete typed workflow; this hub never stores an account owner.
+		self._T.workflow = callbacks
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Workflow()
+		-- An absent capability cannot fabricate a successful load or grant write authority.
+		if type(self._T.workflow) ~= "table" then error("BOOTSTRAP_WORKFLOW_NOT_INSTALLED") end
+		return self._T.workflow
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Begin(Entity owner)
+		-- Begin only the named caller-owned bootstrap phase.
+		return self:Workflow().begin(owner)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigratePayloads(Entity owner, table storageContext, table payloads, table keys, table legacyKeys, string ownerProfileCode)
+		-- Preserve the original staged migration inputs without creating a generic component proxy.
+		return self:Workflow().migratePayloads(owner, storageContext, payloads, keys, legacyKeys, ownerProfileCode)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureOwner(Entity owner, table payloads, table batch)
+		-- Retain the released public-owner policy within the staged transaction.
+		return self:Workflow().ensureOwner(owner, payloads, batch)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigrateStages(Entity owner, table storageContext, table payloads, table keys)
+		-- Decode, preserve, migrate and commit through the one registered workflow.
+		return self:Workflow().migrateStages(owner, storageContext, payloads, keys)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Activate(Entity owner, table keys, integer migratedKeyCount, table schemaMigration)
+		-- Account hydration and confirmed storage remain prerequisites to activation.
+		self:Workflow().activate(owner, keys, migratedKeyCount, schemaMigration)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PreserveResetLoginFailure(Entity owner, table detail)
+		-- The bootstrap owner decides whether this existing RESET read can be resumed safely.
+		self:Workflow().preserveResetLogin(owner,detail)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AcceptResetLoginWriteProof(Entity owner, table proof)
+		-- Forward only post-install participant evidence from the frozen write coordinator.
+		return self:Workflow().acceptResetProof(owner,proof)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ResumeResetLogin(Entity owner)
+		-- Reuse the hydrated native entity and its hook progress, never create another account session.
+		return self:Workflow().resumeResetLogin(owner)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResumeDeferredMailHooks(Entity owner)
+		-- The existing mail poll owns serialization; this callback resumes only its never-executed login work.
+		return self:Workflow().resumeMailHooks(owner)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DeferLoginSettlement(Entity owner, table detail)
+		-- Defer one original login claim behind its physical dependency barrier, without issuing storage IO.
+		return self:Workflow().deferLoginSettlement(owner,detail)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadLoginSettlementRecovery(Entity owner)
+		-- Return only this native owner's in-memory claim witnesses; this is not a new DB read.
+		return self:Workflow().readLoginSettlement(owner)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table TerminalArtifacts(table physical, table batch, table context)
+		-- Keep the confirmed legacy migration artifact writer behind the bootstrap capability boundary.
+		return self:Workflow().terminalArtifacts(physical, batch, context)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Commit(Entity owner, table context, table batch)
+		-- The concrete support owns this typed bootstrap transaction.
+		return self:Workflow().commit(owner,context,batch)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResumeCommit(Entity owner)
+		-- Resume only the native owner's original frozen plan.
+		self:Workflow().resumeCommit(owner)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SetBackupBarrier(Entity owner, table pending, boolean enabled)
+		-- The composition root supplies the concrete aggregate/coordinator authority.
+		return self:Workflow().backupBarrier(owner,pending,enabled)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResumeBackupHooks(Entity owner)
+		-- Resume already-recorded login progress without repeating completed hooks.
+		return self:Workflow().resumeBackupHooks(owner)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ConfirmTerminal(Entity owner, table pending)
+		-- Report a confirmed legacy transformation without reopening or granting its economic work.
+		self:Workflow().confirmTerminal(owner, pending)
+	end
+
+end

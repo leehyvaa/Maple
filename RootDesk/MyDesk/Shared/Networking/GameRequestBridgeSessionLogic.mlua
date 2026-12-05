@@ -36,7 +36,14 @@ script GameRequestBridgeSessionLogic extends Logic
 			end
 
 			local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
+			if manager ~= nil and manager._T ~= nil and manager._T.protectedShell == true then
+				manager._T.bootstrapAwaitingClient = true
+				local json = _PlayerClientSnapshotProjectorLogic:BuildSafeJson(bridge.Entity, not hasStaticContent)
+				bridge:SendTrackedResult("Load", true, "PROFILE_PROTECTED", "", json, 0, requestId, userId)
+				return
+			end
 			if manager == nil or not manager.LoadComplete or not manager.LoadSucceeded or not manager.RequestReady then
+				if manager ~= nil then manager._T.bootstrapAwaitingClient = true end
 				local retryPolicy = _PersistenceRuntimePolicyCatalogLogic:GetClientLoadPollPolicy()
 				local retryPayload = retryPolicy ~= nil and _HttpService:JSONEncode({ retryPolicy = retryPolicy }) or ""
 				bridge:SendTrackedResult("Load", false, "LOAD_NOT_READY", "error.load_not_ready",
@@ -44,19 +51,45 @@ script GameRequestBridgeSessionLogic extends Logic
 				return
 			end
 
-			_TransferMarketApplicationLogic:ReconcileBids(bridge.Entity)
-			if manager.LoadSucceeded then _TransferMarketApplicationLogic:ReconcileReleaseOutbox(bridge.Entity) end
+			if not _PersistenceDomainRegistryLogic:IsOperationUnavailable(bridge.Entity, "ReconcileBids") then
+				_TransferMarketApplicationLogic:ReconcileBids(bridge.Entity)
+			end
+			if manager.LoadSucceeded and not _PersistenceDomainRegistryLogic:IsOperationUnavailable(bridge.Entity, "ReconcileReleaseOutbox") then
+				_TransferMarketApplicationLogic:ReconcileReleaseOutbox(bridge.Entity)
+			end
 			if not manager.LoadSucceeded then
 				bridge:SendTrackedResult("Load", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, requestId, userId)
 				return
 			end
 			local runState = bridge.Entity:GetComponent("script.PlayerRunStateComponent"):GetData()
+			manager._T.bootstrapAwaitingClient = false
 			-- Only the client can confirm that a bootstrap response actually arrived.
 			local payloadJson = hasStaticContent
 				and manager:BuildClientSnapshotJson() or manager:BuildBootstrapClientSnapshotJson()
 			log("DE-PH1 RPC_OK operation=Load")
-			bridge:SendTrackedResult("Load", true, "OK", "", payloadJson, runState.version, requestId, userId)
+			-- Zero here is only the existing transport sentinel; the DTO explicitly marks unknown ActiveRun.
+			bridge:SendTrackedResult("Load", true, "OK", "", payloadJson, runState ~= nil and runState.version or 0, requestId, userId)
 		end, requestId)
+	end
+
+	@ExecSpace("Client")
+	method void NotifyBootstrapReady()
+		-- Readiness does not invalidate a successful snapshot or create a new logical Load.
+		local owner = _UserService.LocalPlayer
+		if not isvalid(owner) then return end
+		local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
+		if bridge ~= nil then bridge:ResumeBootstrapRead() end
+	end
+
+	@ExecSpace("Client")
+	method void NotifyProfileRecovered()
+		-- A targeted server notification starts one correlated fresh load after automatic recovery.
+		local owner = _UserService.LocalPlayer
+		if not isvalid(owner) then return end
+		local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
+		if bridge == nil then return end
+		bridge:InvalidateSnapshotCache("PROFILE_RECOVERED")
+		bridge:RequestLoadThroughPort("recovered-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("Server")

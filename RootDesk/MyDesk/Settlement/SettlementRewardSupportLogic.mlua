@@ -218,7 +218,10 @@ script SettlementRewardSupportLogic extends Logic
 		for _, reward in ipairs(cargo.items or {}) do
 			-- Frozen pre-update cargo keeps its receipts but cannot export dungeon-only items.
 			if _InventoryOperationCatalogLogic:IsDungeonOnlyItem(reward.templateId or "") then continue end
-			if reward.kind == "EQUIPMENT" then
+			if reward.kind == "EQUIPMENT" and (reward.sourceItemId or "") ~= "" then
+				-- An owned instance carried home stays the same item; it needs no new slot.
+				continue
+			elseif reward.kind == "EQUIPMENT" then
 				if _EquipmentCatalogLogic:Get(reward.templateId or "") == nil then
 					return { ok = false, code = "EQUIPMENT_TEMPLATE_INVALID", duplicate = false }
 				end
@@ -238,6 +241,9 @@ script SettlementRewardSupportLogic extends Logic
 				neededSlots += 1
 			end
 		end
+		local wornPlan = self:BuildDungeonEquipmentPlan(data, cargo)
+		if not wornPlan.ok then return { ok = false, code = wornPlan.code, duplicate = false } end
+		neededSlots = math.max(0, neededSlots + wornPlan.created - wornPlan.lost)
 		if itemCount + neededSlots > (data.capacity or 0) then
 			return { ok = false, code = "INVENTORY_FULL", duplicate = false }
 		end
@@ -261,6 +267,9 @@ script SettlementRewardSupportLogic extends Logic
 				local templateId = reward.templateId or ""
 				data.stackables[templateId] = (data.stackables[templateId] or 0) + quantity
 				grantedMaterials += quantity
+			elseif reward.kind == "EQUIPMENT" and (reward.sourceItemId or "") ~= "" then
+				-- Reconciled with the worn pieces below (kept owned, unequipped unless worn).
+				continue
 			elseif reward.kind == "EQUIPMENT" then
 				for copyIndex = 1, quantity do
 					local instanceId = operationId .. ":" .. tostring(index) .. ":" .. tostring(copyIndex)
@@ -274,9 +283,115 @@ script SettlementRewardSupportLogic extends Logic
 				grantedItems += 1
 			end
 		end
+		self:ApplyDungeonEquipmentPlan(data, wornPlan, operationId)
 		data.appliedOps[operationId] = true
 		data.dataVersion = (data.dataVersion or 0) + 1
-		return { ok = true, code = "OK", duplicate = false, itemCount = grantedItems, skillStoneCount = grantedStones, materialCount = grantedMaterials }
+		return { ok = true, code = "OK", duplicate = false, itemCount = grantedItems, skillStoneCount = grantedStones,
+			materialCount = grantedMaterials, wornCreated = wornPlan.created, wornLost = wornPlan.lost }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDungeonEquipmentPlan(table data, table cargo)
+		-- Dungeon equipment receipt (2026-10-22): which entry instances are lost and how many worn pieces need new
+		-- instances. Cargo frozen before the rule (no receipt) changes no equipment.
+		local plan = { ok = true, created = 0, lost = 0, lostIds = {}, receipt = cargo.dungeonEquipment, keptIds = {} }
+		local receipt = cargo.dungeonEquipment
+		if receipt == nil then return plan end
+		-- JSON-safe copies drop empty tables, so a receipt without worn pieces or entry ids may lack them.
+		if type(receipt) ~= "table" or receipt.schemaVersion ~= 1
+			or (receipt.members ~= nil and type(receipt.members) ~= "table")
+			or (receipt.startItemIds ~= nil and type(receipt.startItemIds) ~= "table") then
+			return { ok = false, code = "DUNGEON_EQUIPMENT_RECEIPT_INVALID" }
+		end
+		-- A normalized view; the frozen cargo receipt itself stays as saved.
+		receipt = { schemaVersion = 1, members = receipt.members or {}, startItemIds = receipt.startItemIds or {} }
+		plan.receipt = receipt
+		local members = {}
+		for characterId, _ in pairs(receipt.members) do members[characterId] = true end
+		for _, reward in ipairs(cargo.items or {}) do
+			if reward.kind == "EQUIPMENT" and (reward.sourceItemId or "") ~= "" and (reward.quantity or 0) >= 1 then
+				plan.keptIds[reward.sourceItemId] = true
+			end
+		end
+		local wornIds = {}
+		for _, worn in pairs(receipt.members) do
+			for _, slot in ipairs({ "WEAPON", "ARMOR", "ACCESSORY" }) do
+				local piece = worn[slot]
+				if piece ~= nil and (piece.templateId or "") ~= "" then
+					local sourceId = piece.sourceItemId or ""
+					if sourceId ~= "" and data.items[sourceId] ~= nil then
+						wornIds[sourceId] = true
+					else
+						if _EquipmentCatalogLogic:Get(piece.templateId) == nil then
+							return { ok = false, code = "EQUIPMENT_TEMPLATE_INVALID" }
+						end
+						plan.created += 1
+					end
+				end
+			end
+		end
+		for _, itemId in ipairs(receipt.startItemIds or {}) do
+			local item = data.items[itemId]
+			-- Only an item still with its run member (or unbound) can be lost by this expedition.
+			if item ~= nil and wornIds[itemId] ~= true and plan.keptIds[itemId] ~= true
+				and ((item.boundCharacterId or "") == "" or members[item.boundCharacterId] == true) then
+				table.insert(plan.lostIds, itemId)
+				plan.lost += 1
+			end
+		end
+		return plan
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ClearEquippedReferences(table data, string itemId)
+		for characterId, slots in pairs(data.equippedByCharacter or {}) do
+			if characterId ~= "schemaVersion" and type(slots) == "table" then
+				for _, field in ipairs({ "weapon", "armor", "accessory" }) do
+					if slots[field] == itemId then slots[field] = "" end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyDungeonEquipmentPlan(table data, table plan, string operationId)
+		-- Lost entry pieces leave the account; final worn pieces are equipped; carried-home instances stay owned.
+		local receipt = plan.receipt
+		if receipt == nil then return end
+		for _, itemId in ipairs(plan.lostIds) do
+			self:ClearEquippedReferences(data, itemId)
+			data.items[itemId] = nil
+		end
+		for itemId, _ in pairs(plan.keptIds) do
+			local item = data.items[itemId]
+			if item ~= nil then
+				self:ClearEquippedReferences(data, itemId)
+				item.boundCharacterId = ""
+			end
+		end
+		data.equippedByCharacter = data.equippedByCharacter or {}
+		for characterId, worn in pairs(receipt.members) do
+			local slots = data.equippedByCharacter[characterId] or { weapon = "", armor = "", accessory = "" }
+			for field, slot in pairs({ weapon = "WEAPON", armor = "ARMOR", accessory = "ACCESSORY" }) do
+				local currentId = slots[field] or ""
+				if currentId ~= "" and data.items[currentId] ~= nil then data.items[currentId].boundCharacterId = "" end
+				slots[field] = ""
+				local piece = worn[slot]
+				if piece ~= nil and (piece.templateId or "") ~= "" then
+					local itemId = piece.sourceItemId or ""
+					if itemId == "" or data.items[itemId] == nil then
+						itemId = operationId .. ":worn:" .. characterId .. ":" .. slot
+						data.items[itemId] = _EquipmentCatalogLogic:BuildInventoryItem(itemId, piece.templateId, false)
+					end
+					self:ClearEquippedReferences(data, itemId)
+					data.items[itemId].boundCharacterId = characterId
+					slots[field] = itemId
+				end
+			end
+			data.equippedByCharacter[characterId] = slots
+		end
+		log("[VRF] DE-SETTLEMENT DUNGEON_EQUIPMENT op=" .. operationId .. " created=" .. tostring(plan.created)
+			.. " lost=" .. tostring(plan.lost))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -608,11 +723,18 @@ script SettlementRewardSupportLogic extends Logic
 			_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
 				retainedBp = retainedBp, salt = "event-stone:" .. tostring(index), isBossDrop = false })
 		end
-		-- Event-choice stones follow the dungeon's normal-monster grade; the counter above is the chest's.
+		-- Events and newly opened chests use the exact normal-monster grade. The counter above preserves
+		-- outstanding legacy chest promises, including their original one-grade upgrade chance.
 		for index = 1, math.max(0, party.pendingEventSkillStoneRewards or 0) do
 			_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
 				retainedBp = retainedBp, salt = "event-choice-stone:" .. tostring(index), isBossDrop = false,
 				gradeSource = "DUNGEON_NORMAL_MONSTER" })
+		end
+		-- Only old runs without carried-item materialization can retain this new optional promise.
+		for index = 1, math.max(0, party.pendingTreasureBonusSkillStoneRewards or 0) do
+			_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
+				retainedBp = retainedBp, salt = "treasure-bonus:" .. tostring(index),
+				gradeSource = "DUNGEON_NORMAL_MONSTER_UPGRADE" })
 		end
 		local themeId = _ManualProgressionCargoSupportLogic:ResolveRunThemeId(run)
 		_ManualProgressionCargoSupportLogic:AppendPendingEventEquipment(

@@ -1,0 +1,154 @@
+@Logic
+script HeadquartersLeagueRequestLogic extends Logic
+
+	property table Ports = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(table ports)
+		self.Ports=ports
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Home()
+		local c=self.Ports~=nil and self.Ports.context or nil
+		return c~=nil and isvalid(c.ScreenRoot) and c.ScreenRoot.Enable and c.GetCurrentScreen()=="HOME"
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HasPending()
+		return self._T.pending~=nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TrackRead(string requestId)
+		local owner={requestId=requestId,active=true}
+		self._T.read=owner
+		_UIRequestWaitLogic:Track(owner,"GetLeague",requestId,{
+			visual=function() if self._T.read==owner and self:Home() then self.Ports.context.SetState("CONTENT","") end end,
+			expired=function() self:RecoverRead(owner) end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RecoverRead(table owner)
+		if self._T.read~=owner or not self:Home() then return end
+		_UIRequestWaitLogic:DeferRead(owner,{current=function()return self._T.read==owner and self:Home()end,
+			read=function()
+				self.Ports.refresh()
+				if self._T.read~=nil then self._T.read.waitReads=owner.waitReads end
+			end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TrackPurchase(string requestId)
+		local owner={requestId=requestId,active=true}
+		self._T.pending=owner
+		_UIRequestWaitLogic:Track(owner,"RechargeLeagueTicket",requestId,{
+			visual=function() if self._T.pending==owner and self:Home() then self.Ports.context.SetState("CONTENT","") end end,
+			expired=function() self:RecoverPurchase() end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RecoverPurchase()
+		local owner=self._T.pending or self._T.refresh
+		if owner==nil or self.Ports==nil then return end
+		if owner.confirmed and (owner.refreshSent or not self:Home()) then return end
+		if not owner.confirmed and (owner.proofId~=nil or (owner.waitReads or 0)>=1) then return end
+		_UIRequestWaitLogic:DeferRead(owner,{current=function()
+			return self.Ports~=nil and (self._T.pending==owner or self._T.refresh==owner)
+		end,read=function()
+			local bridge=self.Ports.context.GetBridge()
+			if bridge==nil then return end
+			if owner.confirmed then
+				if not self:Home() then return end
+				owner.refreshSent=true
+				self.Ports.refresh()
+				if self._T.read~=nil then self._T.read.waitReads=owner.waitReads end
+			else
+				owner.proofId="league-proof-".._UtilLogic:NewGuid()
+				_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge,"RechargeLeagueTicket",owner.requestId,owner.proofId)
+			end
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Finish(string requestId)
+		local owner=self._T.pending
+		if owner==nil or owner.requestId~=requestId then return end
+		_UIRequestWaitLogic:Resolve(owner,requestId)
+		self._T.pending=nil
+		local temp=self.Ports.context.GetTemp()
+		if (temp.hqMutationIds or {}).RechargeLeagueTicket==requestId then temp.hqMutationIds.RechargeLeagueTicket=nil end
+		-- Confirm must retain its reserved read even when the state renderer fails.
+		if self:Home() then pcall(function() self.Ports.context.SetState("CONTENT","") end) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Confirm(string requestId)
+		local owner=self._T.pending
+		if owner==nil or owner.requestId~=requestId then return end
+		owner.confirmed=true
+		self:Finish(requestId)
+		self._T.refresh=owner
+		self:RecoverPurchase()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Receive(string operation, table envelope)
+		if self.Ports==nil or envelope==nil then return end
+		local owner=operation=="GetLeague" and self._T.read or self._T.pending
+		if owner==nil or owner.requestId~=tostring(envelope.clientActionId or "") then return end
+		if operation=="GetLeague" then self:ReceiveRead(owner,envelope); return end
+		local unknown={SAVE_FAILED=true,ATOMIC_COMMIT_UNCERTAIN=true,PERSISTENCE_DOMAIN_UNAVAILABLE=true,
+			WRITE_UNCONFIRMED=true,REQUEST_EXCEPTION=true}
+		if not envelope.ok and unknown[envelope.code or ""] then owner.nonblocking=true; self:RecoverPurchase(); return end
+		if owner.nonblocking or not self:Home() then
+			if envelope.ok then self:Confirm(owner.requestId) else self:Finish(owner.requestId) end
+			return
+		end
+		local result=envelope.ok and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,operation) or nil
+		if envelope.ok and (type(result)~="table" or type(result.league)~="table") then
+			owner.nonblocking=true; self:RecoverPurchase(); return
+		end
+		self:Finish(owner.requestId)
+		if envelope.ok then self.Ports.render(result,true)
+		else _NoticePopupLogic:Show(self.Ports.context.FormatErrorMessage(envelope.code or ""),envelope.code or "") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReceiveRead(table owner, table envelope)
+		_UIRequestWaitLogic:Resolve(owner,owner.requestId)
+		self._T.read=nil
+		local temp=self.Ports.context.GetTemp()
+		if (temp.hqReadIds or {}).GetLeague==owner.requestId then temp.hqReadIds.GetLeague=nil; temp.hqReadScreens.GetLeague=nil end
+		if not self:Home() then return end
+		self.Ports.context.SetState("CONTENT","")
+		local result=envelope.ok and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,"GetLeague") or nil
+		if type(result)=="table" and type(result.league)=="table" then self.Ports.render(result,false) end
+		-- An arbitrary current league snapshot is never proof of a recharge.
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Update()
+		if self._T.read~=nil and self._T.read.nonblocking then self:RecoverRead(self._T.read) end
+		local owner=self._T.pending
+		if owner~=nil and not self:Home() then owner.nonblocking=true end
+		if (owner~=nil and owner.nonblocking) or self._T.refresh~=nil then self:RecoverPurchase() end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnRechargeObserved(PersistenceObservedResultEvent event)
+		local owner=self._T.pending
+		if owner==nil or event.Operation~="RechargeLeagueTicket" or owner.requestId~=event.RequestId
+			or owner.proofId~=event.QueryId or not event.Known then return end
+		if event.Ok then self:Confirm(event.RequestId) else self:Finish(event.RequestId) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnRechargeConfirmed(PersistenceWriteConfirmedEvent event)
+		if event.StorageOperation~="LEAGUE_TICKET_RECHARGE" or
+			(event.RequestOperation~="RequestRechargeLeagueTicket" and event.RequestOperation~="RechargeLeagueTicket") then return end
+		self:Confirm(event.RequestId)
+	end
+end

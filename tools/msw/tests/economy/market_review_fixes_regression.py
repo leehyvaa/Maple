@@ -245,27 +245,25 @@ class MarketPartsStorageRegression(MarketReviewFixture):
             local read=storage:ReadParts({refunds=ref});assert(read.ok and read.texts.refunds==raw)
         ''')
 
-    def test_hundreds_of_offline_refunds_do_not_block_bids_or_release(self):
+    def test_hundreds_of_offline_refunds_do_not_block_bids(self):
+        # 2026-10-21: released members are no longer listed, so only the bid path touches the shared market.
         self.lua.execute('''
             local state=market:NormalizeState(market:CreateState())
             for i=1,900 do
                 local id='offline-profile-'..i
                 state.refunds[id]={{entitlementId='refund:listing:old:'..i,listingId='old',amount=i,state='PENDING'}}
             end
-            state.listings['listing:new']=releaseListing('listing:new','seller','LISTED')
+            state.listings['listing:new']=releaseListing('listing:new','','LISTED')
+            state.listings['listing:new'].sourceType='SYSTEM_DAILY'
             table.insert(state.listingOrder,'listing:new');setGlobalState(state)
             local fp=_HttpService:JSONEncode({'buyer','listing:new',100})
             local bid=app:ExecuteMarketCommand('BID',{listingId='listing:new',bidderProfileCode='buyer',
                 bidderExpeditionName='Buyer',amount=100,expectedDebit=100,operationId='bid:many-offline',
                 fingerprint=fp,expectedMarketVersion=state.version,expectedListingVersion=1})
             assert(bid.ok,bid.code)
-            local reserved=app:ExecuteMarketCommand('RESERVE_RELEASE',{listingId='listing:release',
-                sellerProfileCode='seller',sellerExpeditionName='Seller',character={characterId='C1'},
-                operationId='release:seller:new-release',releaseFingerprint='fingerprint'})
-            assert(reserved.ok,reserved.code)
             local persisted=readState()
             for i=1,900 do assert(persisted.refunds['offline-profile-'..i][1].amount==i) end
-            assert(persisted.listings['listing:new'].currentBid==100 and persisted.listings['listing:release']~=nil)
+            assert(persisted.listings['listing:new'].currentBid==100)
         ''')
 
 
@@ -294,6 +292,7 @@ class MarketReviewBehaviorRegression(MarketReviewFixture):
     def test_unrelated_mail_change_does_not_reject_a_prepared_bid(self):
         self.lua.execute('''
             seedRelease('listing:one','seller','LISTED')
+            local seeded=globalState();seeded.listings['listing:one'].sourceType='SYSTEM_DAILY';setGlobalState(seeded)
             local intent={operationId='bid:unrelated',profileCode='buyer',listingId='listing:one',amount=100,debit=100,
                 expeditionName='Buyer',fingerprint=_HttpService:JSONEncode({'buyer','listing:one',100})}
             local ready=app:PrepareBid(intent);assert(ready.ok)
@@ -334,24 +333,25 @@ class MarketReviewBehaviorRegression(MarketReviewFixture):
             assert(again.ok and #again.entitlements.acquisitions==1,'settlement retry cannot duplicate the winner')
         ''')
 
-    def test_seven_day_wait_and_first_bid_24_hour_deadline_are_unchanged(self):
+    def test_legacy_user_auction_keeps_fixed_deadline_and_unbid_rows_take_no_bid(self):
+        # 2026-10-21: released members are no longer listed. A legacy auction already running settles at its
+        # saved end; a legacy user listing nobody bid on refuses a first bid while it closes.
         self.lua.execute('''
-            local state=market:CreateState()
-            local r=market:ApplyAction(state,'RESERVE_RELEASE',{listingId='L',sellerProfileCode='seller',
-                sellerExpeditionName='Seller',character={characterId='C'},operationId='release:seller:day-rule',
-                releaseFingerprint='day-rule'},1000)
-            market:ApplyAction(state,'ACTIVATE_RELEASE',{listingId='L'},1001)
-            assert(r.listing.acceptUntilUtcMs==1001+604800000)
-            local at=1001+604800000-1
-            local price=r.listing.startPrice
-            assert(market:ApplyBid(state,{listingId='L',bidderProfileCode='A',bidderExpeditionName='A',
-                amount=price,expectedDebit=price},at).ok)
-            assert(r.listing.auctionEndsAtUtcMs==at+86400000)
-            local nextPrice=price+market:BidIncrement(price)
+            local state=market:NormalizeState(market:CreateState())
+            local row=releaseListing('L','seller','BIDDING')
+            row.currentBid=100;row.currentBidderProfileCode='A';row.currentBidderExpeditionName='A'
+            row.acceptUntilUtcMs=1000+604800000;row.auctionEndsAtUtcMs=1000+86400000
+            state.listings['L']=row;table.insert(state.listingOrder,'L')
+            local nextPrice=100+market:BidIncrement(100)
             assert(market:ApplyBid(state,{listingId='L',bidderProfileCode='B',bidderExpeditionName='B',
-                amount=nextPrice,expectedDebit=nextPrice},at+500).ok)
-            assert(r.listing.auctionEndsAtUtcMs==at+86400000,'later bids never reset the deadline')
-            assert(not market:ApplyAction(state,'CANCEL_BID',{listingId='L'},at+600).ok)
+                amount=nextPrice,expectedDebit=nextPrice},2000).ok)
+            assert(row.auctionEndsAtUtcMs==1000+86400000,'later bids never reset the deadline')
+            assert(#(state.refunds['A'] or {})==1,'outbid escrow is refunded')
+            local unbid=releaseListing('U','seller','LISTED');state.listings['U']=unbid;table.insert(state.listingOrder,'U')
+            local refused=market:ApplyBid(state,{listingId='U',bidderProfileCode='B',bidderExpeditionName='B',
+                amount=100,expectedDebit=100},2000)
+            assert(not refused.ok and refused.code=='LISTING_NOT_AVAILABLE' and unbid.currentBid==0)
+            assert(not market:ApplyAction(state,'CANCEL_BID',{listingId='L'},2600).ok)
         ''')
 
 

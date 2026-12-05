@@ -74,7 +74,8 @@ script InventoryEquipmentBindingPolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void EnsureItemEngravingSockets(table item)
 		-- Repairs the three-socket shape and migrates the legacy single engraving without losing its value tier.
-		if item == nil or item.kind ~= "EQUIPMENT" then
+		-- Soul stones (2026-10-22) share the socket shape; only equipment ever carried the legacy single engraving.
+		if item == nil or (item.kind ~= "EQUIPMENT" and item.kind ~= "SOUL_STONE") then
 			return
 		end
 		if type(item.engravingSockets) ~= "table" then

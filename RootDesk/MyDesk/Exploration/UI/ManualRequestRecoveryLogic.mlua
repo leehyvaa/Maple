@@ -1,0 +1,310 @@
+@Logic
+script ManualRequestRecoveryLogic extends Logic
+
+	property table Context = nil
+
+	@ExecSpace("ClientOnly")
+	method table State(table c)
+		-- Keep request intent in the existing client view memory, independent of display ownership.
+		self.Context=c
+		local temp=c.GetTemp()
+		if temp.manualRequestRecovery==nil then temp.manualRequestRecovery={epoch=0} end
+		return temp.manualRequestRecovery
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Visible(table c, table owner)
+		-- A prepared manual battle owns NODE until its original start result is consumed.
+		local state=self:State(c)
+		if owner.active==false or owner.epoch~=state.epoch or not c.GetSessionActive() then return false end
+		if _UIScreenStateLogic.CurrentScreen=="MANUAL_DUNGEON" then return true end
+		local intent=owner.parent or owner
+		local run=c.GetRun()
+		return _UIScreenStateLogic.CurrentScreen=="NODE" and intent.preparedNodeOwner==true
+			and intent.operation=="ManualCommand" and intent.phase=="COMMAND:START_COMBAT"
+			and intent.runId~="" and run~=nil and run.runId==intent.runId
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Enter(table c)
+		-- Reopening retains an uncertain predecessor and its total read budget.
+		local state=self:State(c)
+		state.epoch+=1
+		if state.intent==nil then return false end
+		local owner=state.intent
+		-- A known outcome whose fresh view was already attempted (or cannot be read) goes back to the normal load path.
+		if (owner.confirmed or owner.rejected) and (owner.refreshSent or (owner.waitReads or 0)>=2) then
+			_UIRequestWaitLogic:Close(owner)
+			state.intent=nil
+			return false
+		end
+		-- An unanswered proof may be asked again after 30 s; its server observer can expire without a push.
+		if not owner.confirmed and not owner.rejected and owner.queryId~=nil
+			and _UtilLogic.ElapsedSeconds-(owner.queriedAt or 0)>=30 then owner.queryId=nil end
+		owner.active,owner.epoch=true,state.epoch
+		c.SetRequestPhase("RECOVERING")
+		c.SetPendingRequestId("")
+		c.SetRequestDeadline(0)
+		self:Schedule(c,owner)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Track(table c, string operation, string requestId)
+		-- Initial loads and economic commands share presentation deadlines, never retry permissions.
+		local state=self:State(c)
+		if state.intent~=nil then
+			c.SetRequestPhase("RECOVERING"); c.SetPendingRequestId(""); c.SetRequestDeadline(0)
+			self:Release(c,state.intent,true); self:Schedule(c,state.intent); return false
+		end
+		local run=c.GetRun()
+		local owner={operation=operation,id=requestId,phase=c.GetRequestPhase(),epoch=state.epoch,active=true,
+			runId=run~=nil and run.runId or ""}
+		owner.preparedNodeOwner=operation=="ManualCommand" and owner.phase=="COMMAND:START_COMBAT"
+			and _UIScreenStateLogic.CurrentScreen=="NODE" and run~=nil and type(run.combatPreparation)=="table"
+		owner.readOnly=operation=="Load" or operation=="ManualRunDetail"
+		if not owner.readOnly then state.intent=owner end
+		self:Register(c,owner)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Register(table c, table owner)
+		-- The shared frame clock remains effective when native poll timer registration fails.
+		self:State(c).active=owner
+		_UIRequestWaitLogic:Track(owner,"Manual_" .. owner.operation,owner.id,{
+			visual=function() self:Release(c,owner,false) end,
+			expired=function()
+				owner.expired=true
+				self:Release(c,owner,true)
+				self:Schedule(c,owner.parent or owner)
+			end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Release(table c, table owner, boolean hard)
+		-- Release covers and allow browsing/closing; the original command remains guarded.
+		if not self:Visible(c,owner) then return end
+		c.SetRequestDeadline(0)
+		if hard and self:State(c).active==owner then
+			c.SetPendingRequestId("")
+			c.SetRequestPhase("RECOVERING")
+		end
+		if isvalid(c.CloseButton) then c.CloseButton.Enable=true; c.CloseButton.Entity.Enable=true end
+		if isvalid(c.InventoryButton) then c.InventoryButton.Enable=c.GetRun()~=nil end
+		if isvalid(c.RuleCodexButton) then c.RuleCodexButton.Enable=true end
+		pcall(function() _SupplyBlackoutOverlayLogic:CancelEscapeWait("REQUEST_PENDING") end)
+		pcall(function() _SupplyBlackoutOverlayLogic:CancelPredictedBlackout("REQUEST_PENDING") end)
+		local ticket=c.GetLoadingTicket()
+		if ticket~="" and _IllustratedLoadingLogic.Mode=="MANUAL" and _IllustratedLoadingLogic.Ticket==ticket then
+			c.SetLoadingTicket("")
+			pcall(function() _IllustratedLoadingLogic:Cancel("REQUEST_PENDING") end)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DeliveryFailed(table c, table owner, boolean acknowledged)
+		-- A client consumer failure cannot turn an acknowledged command into another command.
+		if owner==nil then return end
+		local state=self:State(c)
+		if not self:Visible(c,owner) then return end
+		if state.active~=nil and state.active~=owner then return end
+		local retained=owner.parent or owner
+		if state.intent~=nil and state.intent~=retained then return end
+		if not retained.readOnly then
+			state.intent=retained
+			if acknowledged then retained.confirmed=true end
+		end
+		retained.expired=true
+		state.active=retained
+		c.SetSessionActive(true)
+		if isvalid(c.ScreenRoot) then c.ScreenRoot.Enable=true end
+		self:Release(c,retained,true)
+		self:Schedule(c,retained)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Schedule(table c, table owner)
+		-- One exact result proof plus one fresh detailed view, or two retries of a read-only request.
+		if not self:Visible(c,owner) then return end
+		local unknown=not owner.readOnly and not owner.confirmed and not owner.rejected
+		if unknown and owner.queryId~=nil then
+			-- An unanswered or unknown proof is asked again every 30 s outside the read budget; never a command resend.
+			if _UIRequestWaitLogic:Enabled() and _UtilLogic.ElapsedSeconds-(owner.queriedAt or 0)>=30 then self:SendQuery(c,owner) end
+			return
+		end
+		if not owner.readOnly and (owner.confirmed or owner.rejected) and owner.refreshSent then return end
+		local queued=_UIRequestWaitLogic:DeferRead(owner,{current=function()return self:Visible(c,owner)end,read=function()
+			local bridge=c.GetBridge()
+			if bridge==nil then return end
+			if not owner.readOnly and not owner.confirmed and not owner.rejected then
+				self:SendQuery(c,owner)
+			else
+				owner.refreshSent=true
+				self:ReadCurrent(c,owner,bridge)
+			end
+		end})
+		-- A spent read budget only limits snapshot reads; the metadata proof query still goes out.
+		if not queued and unknown and _UIRequestWaitLogic:Enabled() then self:SendQuery(c,owner) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendQuery(table c, table owner)
+		-- Metadata-only final-result query for the original command identity.
+		local bridge=c.GetBridge()
+		if bridge==nil then return end
+		owner.queryId="manual-proof-" .. _UtilLogic:NewGuid()
+		owner.queriedAt=_UtilLogic.ElapsedSeconds
+		_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge,owner.operation,owner.id,owner.queryId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReadCurrent(table c, table owner, GameRequestBridgeComponent bridge)
+		-- Read the full run directly so recovery cannot consume its budget on a Load/detail cascade.
+		local requestId="manual-confirmed-" .. _UtilLogic:NewGuid()
+		local kind=owner.readOnly and _ManualExplorationRequestViewPolicyLogic:GetLoadingKind(owner.phase) or "TIMEOUT_RECOVERY"
+		if string.sub(kind,1,7)=="DETAIL:" then kind=string.sub(kind,8) end
+		if kind=="" then kind="TIMEOUT_RECOVERY" end
+		c.SetRequestPhase("LOADING:DETAIL:" .. kind)
+		c.SetPendingRequestId(requestId)
+		c.SetRequestDeadline(0)
+		local read={operation="ManualRunDetail",id=requestId,phase=c.GetRequestPhase(),epoch=owner.epoch,
+			active=true,readOnly=true,parent=owner,runId=owner.runId}
+		self:Register(c,read)
+		_GameRequestBridgeExplorationLogic:RequestGetManualRunDetail(bridge,requestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Uncertain(string code)
+		-- A response that may follow a submitted write is not permission to create another command.
+		local codes={SAVE_FAILED=true,ATOMIC_COMMIT_UNCERTAIN=true,PERSISTENCE_RECOVERING=true,
+			PERSISTENCE_DOMAIN_UNAVAILABLE=true,REQUEST_EXCEPTION=true,INTERNAL_ERROR=true,WRITE_UNCONFIRMED=true}
+		return codes[code or ""]==true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Consume(string operation, table envelope)
+		-- Return true only when recovery owns the response; ordinary timely presentation stays unchanged.
+		local c=self.Context
+		if c==nil or envelope==nil then return false end
+		local state=self:State(c)
+		local owner=state.active
+		local intent=state.intent
+		if intent~=nil and intent.id==envelope.clientActionId and intent.operation==operation
+			and (owner~=intent or intent.expired or not self:Visible(c,intent)) then
+			if envelope.ok then self:Settle(c,intent,true)
+			elseif not self:Uncertain(envelope.code) then self:Settle(c,intent,false)
+			else self:Schedule(c,intent) end
+			return true
+		end
+		if owner==nil or owner.id~=envelope.clientActionId or owner.operation~=operation then return false end
+		if not self:Visible(c,owner) then return true end
+		if not owner.readOnly and not envelope.ok and self:Uncertain(envelope.code) then
+			owner.expired=true
+			self:Release(c,owner,true)
+			self:Schedule(c,owner)
+			return true
+		end
+		if owner.parent~=nil and envelope.ok then
+			local decoded,payload=pcall(function() return _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,operation) end)
+			if not decoded then payload=nil end
+			local run=payload~=nil and payload.activeRun~=nil and payload.activeRun.run or nil
+			if payload==nil or payload.activeRun==nil or (run~=nil and owner.runId~="" and run.runId~=owner.runId) then
+				self:Release(c,owner,true)
+				return true
+			end
+			if intent~=nil and not intent.confirmed and not intent.rejected then return true end
+			if intent~=nil then _UIRequestWaitLogic:Close(intent);state.intent=nil end
+			_UIRequestWaitLogic:Resolve(owner.parent,owner.parent.id)
+			_UIRequestWaitLogic:Close(owner.parent)
+		end
+		_UIRequestWaitLogic:Resolve(owner,owner.id)
+		if state.intent==owner then state.intent=nil end
+		state.active=nil
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Owns(table c)
+		-- Suppress the older timeout loop while the bounded owner retains the request or its proof.
+		local state=self:State(c)
+		return state.active~=nil or state.intent~=nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Leave(table c, boolean ended)
+		-- Navigation relinquishes display only; end-of-client-session discards local correlation records.
+		local state=self:State(c)
+		if state.active~=nil then _UIRequestWaitLogic:Close(state.active) end
+		if state.intent~=nil then state.intent.expired=true; _UIRequestWaitLogic:Close(state.intent) end
+		state.active=nil
+		if ended then c.GetTemp().manualRequestRecovery=nil; self.Context=nil end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Switching automatic reads back ON resumes only a still-owned bounded observation.
+		local c=self.Context
+		if c==nil then return end
+		local state=self:State(c)
+		local owner=state.intent or state.active
+		if owner~=nil and owner.expired then self:Schedule(c,owner.parent or owner) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnObservedResult(PersistenceObservedResultEvent event)
+		-- Metadata proof never replays the old reward animation or response payload.
+		local c=self.Context
+		local intent=c~=nil and self:State(c).intent or nil
+		if intent==nil or intent.id~=event.RequestId or intent.operation~=event.Operation
+			or intent.queryId~=event.QueryId or not event.Known then return end
+		self:Settle(c,intent,event.Ok)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Settle(table c, table intent, boolean ok)
+		-- A known failure is final (nothing committed), so it stops guarding new commands; one fresh view may still follow.
+		if ok then intent.confirmed=true else intent.rejected=true end
+		local state=self:State(c)
+		if not ok and state.intent==intent then state.intent=nil end
+		self:Schedule(c,intent)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		-- Only the matching original RPC may release the account-write part of this run command.
+		local c=self.Context
+		local intent=c~=nil and self:State(c).intent or nil
+		local expected={StartRun="RequestStartRun",ManualCommand="RequestManualCommand"}
+		if intent==nil or intent.id~=event.RequestId or expected[intent.operation]~=event.RequestOperation then return end
+		intent.confirmed=true
+		self:Schedule(c,intent)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnBusinessConfirmed(PersistenceBusinessConfirmedEvent event)
+		-- Deferred manual dispatch is complete only after its original runtime has been published.
+		self:ConfirmRuntime(event.RequestId,event.RequestOperation,event.StorageOperation,event.Family)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfirmRuntime(string requestId, string operation, string storageOperation, string family)
+		-- Full runtime completion authorizes one fresh run view, not a second dispatch.
+		local c=self.Context
+		local intent=c~=nil and self:State(c).intent or nil
+		if intent==nil or intent.operation~="StartRun" or intent.id~=requestId
+			or operation~="RequestStartRun" or storageOperation~="MANUAL_DISPATCH_RUNTIME" or family~="MANUAL_RUNTIME" then return end
+		intent.confirmed=true;intent.rejected=nil
+		_UIRequestWaitLogic:CancelRead(intent)
+		self:Schedule(c,intent)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Client teardown has no persistence, run-abandon, or session ownership side effects.
+		if self.Context~=nil then self:Leave(self.Context,true) end
+	end
+end

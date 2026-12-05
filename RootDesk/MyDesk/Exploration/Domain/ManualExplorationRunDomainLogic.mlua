@@ -196,7 +196,8 @@ script ManualExplorationRunDomainLogic extends Logic
 		local built = initialRunRequest.built
 		local partyCount = initialRunRequest.partyCount
 		return { schemaVersion = 1,
-			rules = { bossCombatMode = "SHARED_INCREMENTAL_V1" },
+			-- manualCombatPacing: player monster/rival fights stream from the server clock (2026-10-22, new runs only).
+			rules = { bossCombatMode = "SHARED_INCREMENTAL_V1", manualCombatPacing = "LIVE_V1" },
 			graphSchemaVersion = initialRunRequest.graphSchemaVersion, nodeSemanticVersion = 1,
 			runRuleVersion = initialRunRequest.runRuleVersion,
 			runRulesVersion = initialRunRequest.runRulesVersion,
@@ -225,6 +226,8 @@ script ManualExplorationRunDomainLogic extends Logic
 				processedCombatDefeatKeys = { schemaVersion = 1 },
 			pendingInjuryCauses = { schemaVersion = 1 },
 			carriedItemRuleVersion = "manual-carried-items-v1",
+			-- 12-kind bag with overflow, discards and monster routs left on the node (2026-10-22).
+			nodeLootRuleVersion = 1,
 			rivalPlunderAppliedKeys = { schemaVersion = 1 },
 			stopReason = "NONE" }
 	end
@@ -476,6 +479,12 @@ script ManualExplorationRunDomainLogic extends Logic
 		run.environment.closureClockVersion = 2
 		run.environment.collapseTick = _ExplorationRuleCatalogLogic:GetCollapseTick(run.dungeonGrade)
 		run.environment.closureWarningTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TICKS")
+		local mergedSources = _MergedDungeonPolicyLogic:GetSources(run.dungeonId)
+		if mergedSources ~= nil then
+			-- Merged dungeons run 1.5x the inner grade's clock and open their rest ports at a third of it.
+			run.environment.portOpenTick = _MergedDungeonPolicyLogic:GetPortOpenTick(mergedSources.dungeon)
+			run.environment.collapseTick = _MergedDungeonPolicyLogic:GetCollapseTick(mergedSources.dungeon)
+		end
 			local isMutation = run.dungeonGrade == "MUTATION"
 			local mutDiff = run.environment ~= nil and run.environment.mutationDifficulty or nil
 			if isMutation then
@@ -520,6 +529,91 @@ script ManualExplorationRunDomainLogic extends Logic
 			.. " graph=" .. tostring(run.graph.graphId) .. " parties=" .. tostring(run.matchSummary.partyCount)
 			.. " layout=" .. tostring(run.layoutFingerprint))
 		return { ok = true, code = "OK", layoutFingerprint = run.layoutFingerprint }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ApplyMergedWaves(table run, string playerWave)
+		-- Splits a merged run into advance and rear waves by party order: the player and the rivals matched for the
+		-- player's wave come first, the other wave's rivals after them. Rear parties wait in STANDBY at their start
+		-- until the rear entry tick. Classic runs, and runs that already carry waves, are left untouched.
+		if run == nil or run.waves ~= nil then return false end
+		local sources = _MergedDungeonPolicyLogic:GetSources(run.dungeonId or "")
+		if sources == nil then return false end
+		local wave = _MergedDungeonPolicyLogic:NormalizeWave(playerWave)
+		local otherWave = wave == "REAR" and "ADVANCE" or "REAR"
+		local sameCount = _MergedDungeonPolicyLogic:GetWavePartyCount(sources.dungeon, wave)
+		local baseTick = _MergedDungeonPolicyLogic:GetRearEntryTick(sources.dungeon)
+		-- Schema 2 (2026-10-25): each rear party has its own entry tick and picks its spawn node on entry.
+		-- rearEntryTick stays the earliest one, the moment schema-1 readers would let the whole wave in.
+		local entryTicks = { schemaVersion = 1 }
+		local firstTick, lastTick = 0, 0
+		local rearCount = 0
+		for index, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			if party ~= nil then
+				party.wave = index <= sameCount and wave or otherWave
+				if party.wave == "REAR" and party.state == "ACTIVE" then
+					party.state = "STANDBY"
+					rearCount += 1
+					local tick = _MergedDungeonPolicyLogic:GetPartyRearEntryTick(run, baseTick, partyId)
+					entryTicks[partyId] = tick
+					firstTick = firstTick == 0 and tick or math.min(firstTick, tick)
+					lastTick = math.max(lastTick, tick)
+				end
+			end
+		end
+		run.waves = { schemaVersion = 2, playerWave = wave, rearEntered = false,
+			rearEntryTick = firstTick > 0 and firstTick or baseTick, lastEntryTick = lastTick > 0 and lastTick or baseTick,
+			entryTicks = entryTicks }
+		log("[VRF] DE-WAVE CONFIGURED run=" .. tostring(run.runId or "") .. " playerWave=" .. wave
+			.. " rear=" .. tostring(rearCount) .. " entryTick=" .. tostring(run.waves.rearEntryTick)
+			.. ".." .. tostring(run.waves.lastEntryTick)
+			.. " portTick=" .. tostring(run.environment ~= nil and run.environment.portOpenTick or 0)
+			.. " collapseTick=" .. tostring(run.environment ~= nil and run.environment.collapseTick or 0))
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportEnterRearWave(table run)
+		-- Schema 1 waves: at the rear entry tick every STANDBY party steps onto the map from its start node.
+		-- Schema 2 (2026-10-25): each STANDBY party enters at its own tick on a spawn node picked away from the
+		-- squads already on the map (MergedDungeonPolicyLogic.PickRearSpawnNode); later entrants see earlier ones.
+		local waves = run ~= nil and run.waves or nil
+		if waves == nil or waves.rearEntered == true or (run.elapsedTicks or 0) < (waves.rearEntryTick or 0) then return end
+		local perParty = type(waves.entryTicks) == "table"
+		local entered, waiting = 0, 0
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			if party ~= nil and party.state == "STANDBY" then
+				local entryTick = perParty and (waves.entryTicks[partyId] or waves.rearEntryTick or 0) or 0
+				if (run.elapsedTicks or 0) < entryTick then
+					waiting += 1
+				else
+					local startNodeId = party.nodeId or ""
+					local spawnNodeId = perParty and _MergedDungeonPolicyLogic:PickRearSpawnNode(run, party) or ""
+					if spawnNodeId ~= "" and spawnNodeId ~= startNodeId then
+						-- The party never stood on its start node, so its map knowledge begins at the spawn.
+						local spawnNode = _ExplorationRunQueryLogic:GetNodeForRun(run, spawnNodeId)
+						party.nodeId = spawnNodeId
+						party.lastNodeId = spawnNodeId
+						party.visited = { schemaVersion = 1, [spawnNodeId] = true }
+						party.discoveredNodeTypes = { schemaVersion = 1 }
+						if spawnNode ~= nil and spawnNode.nodeType == "START" then
+							party.discoveredNodeTypes[spawnNodeId] = "START"
+						end
+					end
+					party.state = "ACTIVE"
+					_ManualExplorationPartyDomainLogic:RefreshProximityIntelAfterRelocation(run, party)
+					entered += 1
+					log("[VRF] DE-WAVE REAR_PARTY_ENTERED run=" .. tostring(run.runId or "") .. " party=" .. tostring(partyId)
+						.. " tick=" .. tostring(run.elapsedTicks) .. " start=" .. startNodeId .. " node=" .. tostring(party.nodeId))
+				end
+			end
+		end
+		if waiting > 0 then return end
+		waves.rearEntered = true
+		log("[VRF] DE-WAVE REAR_ENTERED run=" .. tostring(run.runId or "") .. " tick=" .. tostring(run.elapsedTicks)
+			.. " parties=" .. tostring(entered))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -589,6 +683,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			run.elapsedTicks = 0
 		end
 		run.elapsedTicks += 1
+		self:SupportEnterRearWave(run)
 		_ManualExplorationEnvironmentDomainLogic:SupportExpireEnvironmentTraces(run)
 		_ManualExplorationPartyDomainLogic:ExpireRivalIntel(run)
 		local clockResult = _ManualExplorationEnvironmentDomainLogic:UpdateDungeonGlobalClocks(run)
@@ -638,9 +733,25 @@ script ManualExplorationRunDomainLogic extends Logic
 		if invasion ~= nil and invasion.ok == false then
 			return { ok = false, code = invasion.code, timeout = false }
 		end
+		-- Merged runs: the two mid-bosses patrol around their seats and chase squads next to them (2026-10-26).
+		local midBoss = _MergedMidBossDomainLogic:AdvanceTick(run)
+		if midBoss ~= nil and midBoss.ok == false then
+			return { ok = false, code = midBoss.code, timeout = false }
+		end
 		local stopReason = summon.stopReason
 		if stopReason == nil or stopReason == "NONE" then
 			stopReason = invasion ~= nil and invasion.stopReason or "NONE"
+		end
+		if stopReason == nil or stopReason == "NONE" then
+			stopReason = midBoss ~= nil and midBoss.stopReason or "NONE"
+		end
+		-- The central boss leaves its seat to chase squads near it and walks back afterwards (2026-10-26).
+		local guard = _ManualExplorationBossGuardDomainLogic:AdvanceTick(run)
+		if guard ~= nil and guard.ok == false then
+			return { ok = false, code = guard.code, timeout = false }
+		end
+		if stopReason == nil or stopReason == "NONE" or (stopReason == "BOSS_SESSION_WAITING" and guard.stopReason == "REPLAY") then
+			stopReason = guard ~= nil and guard.stopReason or stopReason
 		end
 		local player = run.parties ~= nil and run.parties[run.playerPartyId or ""] or nil
 		if stopReason == "BOSS_SESSION_WAITING" and run.autoMode ~= true

@@ -18,6 +18,8 @@ args, remaining = parser.parse_known_args()
 if args.lua_deps:
     sys.path.insert(0, args.lua_deps)
 from lupa.lua53 import LuaRuntime, lua_type
+sys.path.insert(0, str(ROOT / "tools/msw"))
+from mlua_test_harness import lower_continue
 
 
 class Harness:
@@ -163,6 +165,8 @@ class Harness:
                 # Only compound arithmetic on simple locals/fields is used in these methods.
                 text = "\n".join(body)
                 text = re.sub(r"\b([\w.]+(?:\[[^\]\n]+\])?)\s*([+\-])=", lambda m: f"{m[1]} = {m[1]} {m[2]}", text)
+                # mLua `continue` (e.g. DiagnosticLogLogic since 9451f674c) -> scoped goto, valid in Lua 5.3.
+                text = lower_continue(text)
                 chunks.append(f"function _{name}:{head[2]}({','.join(names)})\n{text}\nend")
             i += 1
         self.lua.execute("\n".join(chunks), name=str(path))
@@ -238,6 +242,14 @@ class OptimizationTests(unittest.TestCase):
         h = Harness()
         for name in ["FixedPointMathLogic", "ExplorationPartyHpDomainLogic", "ExplorationCombatDefeatDomainLogic"]:
             h.load(name)
+        # 497ed87bc: injury heal caps read the authored exploration rule catalog.
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/ExplorationNumericRuleData.csv").open(encoding="utf-8-sig", newline="") as f:
+            exploration_rules = {row["ruleId"]: int(float(row["value"])) for row in csv.DictReader(f)}
+        h.lua.globals().explorationRules = h.table(exploration_rules)
+        h.lua.execute('''
+            _ExplorationRuleCatalogLogic={GetInteger=function(_,key)
+                return assert(explorationRules[key],"missing exploration rule "..tostring(key)) end}
+        ''')
         h.lua.execute('''
             _AsyncSnapshotLogic=_MasterDataValueLogic
             _AutoExplorationPathfindingLogic={ChooseVacantRetreatNeighbor=function() return {nodeId="B"} end,
@@ -245,6 +257,10 @@ class OptimizationTests(unittest.TestCase):
             _AutoExplorationPartyIdentityLogic={TreatAsPlayerParty=function() return true end}
             _ManualExplorationPartyDomainLogic={ApplyForcedRoutExit=function() return {ok=true} end,
                 AfterPartyRelocated=function(_,run,party,node) party.nodeId=node end}
+            -- 8fbf4c3ed: a rout drops the bag and worn gear on the node; this run predates node loot (drops nothing).
+            _NodeLootDomainLogic={DropRoutedBag=function() return {ok=true,code="OK"} end}
+            _DungeonEquipmentDomainLogic=_DungeonEquipmentDomainLogic or {}
+            _DungeonEquipmentDomainLogic.DropWorn=function() return {ok=true,code="OK"} end
             local policy={schemaVersion=2,algorithm="player-combat-injury-v2",bpFull=10000,
                 hpFloorBp=3000,retainedRewardBp=3000,vitBaseline=10,vitPointResistBp=200,
                 vitResistCapBp=4000,luckBaseline=10,luckPointResistBp=100,luckResistCapBp=2000,
@@ -712,13 +728,26 @@ class OptimizationTests(unittest.TestCase):
                 h.lua.globals()[dependency] = h.lua.table()
             for method in set(re.findall(re.escape(dependency) + r":(\w+)\(", source)):
                 h.lua.execute(f"{dependency}.{method} = function() return true end")
+        # 568431a10: readiness runs per-owner content probes (not ValidateAll) and scopes failures
+        # to features; probes return result tables and the feature map returns feature lists.
+        content_probes = sorted(set(re.findall(r"_ContentValidatorLogic:(Validate\w+)\(", source)))
+        self.assertIn("ValidateDataSetManifest", content_probes)
+        h.lua.globals().contentProbeNames = h.table(content_probes)
         h.lua.execute("""
             _CharacterDomainLogic = {}
             _PersistenceDomainRegistryLogic.ValidateRegistry = function() return {ok=true} end
+            _CatalogRuntimeStateLogic.ValidateTypedOwners = function() return {ok=true,failures={}} end
+            _CatalogFeatureAvailabilityLogic.FeaturesForOwner = function() return {"EXPLORATION"} end
+            _CatalogFeatureAvailabilityLogic.FeaturesForDataSet = function() return {"EXPLORATION"} end
+            _AutoBattlerAdoptionDataValidatorLogic.Validate = function() return {ok=true} end
             validationCalls=0
-            _ContentValidatorLogic.ValidateAll = function()
-                validationCalls=validationCalls+1
-                return {ok=true,dataSetCount=1,total=1}
+            contentFailure=nil
+            for _,name in ipairs(contentProbeNames) do
+                _ContentValidatorLogic[name] = function()
+                    if name=="ValidateDataSetManifest" then validationCalls=validationCalls+1 end
+                    if contentFailure~=nil and name=="ValidateDataSetManifest" then return {ok=false,code=contentFailure} end
+                    return {ok=true,dataSetCount=1,total=1}
+                end
             end
             _ProjectReadinessLogic.ValidateBasisPointConvention = function() return true end
             startupTimers={}
@@ -741,11 +770,13 @@ class OptimizationTests(unittest.TestCase):
         self.assertEqual(h.lua.globals().fixtureCalls, 0)
         self.assertEqual(runner.RunReadinessDiagnostics(runner).evidence, "full-suite")
         self.assertEqual(h.lua.globals().fixtureCalls, 1)
-        ready.IsReady = False
-        h.lua.execute("_ContentValidatorLogic.ValidateAll = function() return {ok=false,code='BROKEN_CONTENT'} end")
+        # A cached result is only re-validated by the explicit refresh (568431a10).
+        h.lua.execute("contentFailure='BROKEN_CONTENT'")
+        self.assertFalse(ready.RefreshCatalogs(ready))
         self.assertFalse(ready.EnsureReady(ready))
         self.assertFalse(ready.IsReady)
         self.assertEqual(ready.LastCode, "BROKEN_CONTENT")
+        self.assertEqual(h.lua.globals().validationCalls, 2)
         h.lua.globals().published = True
         self.assertFalse(runner.RunReadinessDiagnostics(runner).ok)
         self.assertEqual(h.lua.globals().fixtureCalls, 1)
@@ -873,6 +904,8 @@ class OptimizationTests(unittest.TestCase):
             with (ROOT / f"RootDesk/MyDesk/Data/Catalogs/{name}.csv").open(encoding="utf-8-sig", newline="") as f:
                 datasets[name] = list(csv.DictReader(f))
         h.lua.globals().datasetRows = h.table(datasets)
+        # f9e6f4e3a: the catalog reads datasets through the canonical repository boundary.
+        h.load("GameDataRepositoryLogic")
         h.lua.execute("""
             _DataService={GetTable=function(_,name)
                 local rows=datasetRows[name]

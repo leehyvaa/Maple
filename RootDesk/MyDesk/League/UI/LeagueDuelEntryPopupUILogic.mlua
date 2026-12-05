@@ -1,0 +1,177 @@
+@Logic
+script LeagueDuelEntryPopupUILogic extends Logic
+
+	-- League duel entry popup (2026-10-23): opened over the home by 리그 진행하기. Names the opponent, the match
+	-- number, the opponent's rank and the pass balance with what this game spends; X closes, 대전 시작 starts.
+	-- Built by tools/msw/builders/build_league_duel_popup_ui.cjs. LeagueDuelSessionLogic owns the flow and publishes
+	-- what to show (PopupState/PopupLeague/PopupSerial); this view follows it and waits for a settled home before
+	-- it appears, so a route that lands on the home (after a game, a registration or a redirect) can open it.
+
+	property Entity Root = "0193aa9b-5237-46a0-bc05-405191db3a17"
+	property Entity Panel = "844c66fb-2dc8-4d3e-ba73-c4e70d481887"
+	property TextGUIRendererComponent TitleText = "bdd41ff5-7134-4950-8cd7-839205ed43b9"
+	property SpriteGUIRendererComponent OpponentEmblem = "f2650dc4-03da-4761-9dd0-5e5176d68a64"
+	property TextGUIRendererComponent OpponentName = "0404c7dd-87c8-4300-8e45-324f77539ac1"
+	property TextGUIRendererComponent OpponentDetail = "b031a068-7551-4714-aa9d-98a078b27fa2"
+	property TextGUIRendererComponent VersusLabel = "b87aec61-628e-42c4-b180-7a568c70da07"
+	property TextGUIRendererComponent InfoText = "0985226a-1e21-4d7c-814d-88b203c9693e"
+	property TextGUIRendererComponent BalanceLabel = "dbb45d14-3180-4acd-be51-76d4ed83469d"
+	property TextGUIRendererComponent BalanceAmount = "11683574-fbea-4580-8adb-641b8847a006"
+	property TextGUIRendererComponent CostLabel = "1e2b6923-01f9-40ef-b505-4be80cd84ff6"
+	property TextGUIRendererComponent CostAmount = "d703e622-cf00-4045-ae5c-49b3a3ba7734"
+	property ButtonComponent StartButton = "9cae2b29-5724-44cf-9c79-d7b105a05865"
+	property ButtonComponent CloseButton = "6a222233-4833-4529-a24d-ed56366aa574"
+	property table Connections = nil
+	property number OpenElapsed = -1
+	property integer SeenSerial = 0
+	property number WaitAge = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Wires the popup buttons once; the popup stays off until the home league button opens it.
+		self.Connections = {}
+		local connect = function(button, callback)
+			if button == nil or not isvalid(button.Entity) then return end
+			table.insert(self.Connections, { entity = button.Entity, connection = button.Entity:ConnectEvent(ButtonClickEvent, callback) })
+		end
+		connect(self.StartButton, function() _AudioCueLogic:Play("UI_CONFIRM") _LeagueDuelSessionLogic:BeginMatch() end)
+		connect(self.CloseButton, function() _AudioCueLogic:Play("UI_CLICK_BACK") _LeagueDuelSessionLogic:ClosePopup() end)
+		-- A tap on the dim reaches the X through the shared dismiss catalog (UIScreenDismissCatalogLogic).
+		if isvalid(self.Root) then self.Root.Enable = false end
+		log("[VRF] DE-LEAGUE-DUEL POPUP_READY root=" .. tostring(isvalid(self.Root)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsOpen()
+		-- True while the popup is on screen.
+		return isvalid(self.Root) and self.Root.Enable
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Show()
+		-- Opens over the home; the content is rendered from the session right after.
+		if not isvalid(self.Root) then return end
+		local group = self.Root.Parent
+		if isvalid(group) and isvalid(group.Parent) then
+			-- Draw order is the sibling order: the popup group goes above the home group it opens over.
+			_UILogic:SetSiblingIndex(group.UITransformComponent, #group.Parent.Children:ToTable())
+		end
+		self.Root.Enable = true
+		_UIViewportLayoutLogic:CoverScreen(self.Root, 64)
+		self.OpenElapsed = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Hide()
+		-- Closes the popup.
+		self.OpenElapsed = -1
+		if isvalid(self.Root) then self.Root.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render(table league, string mode)
+		-- mode LOADING (cached view, entry read in flight), MATCH or REGISTER (Diamond defence first).
+		if not isvalid(self.Root) then return end
+		league = league or {}
+		local series = league.series or {}
+		local game = series.gameIndex or 1
+		local roundsToWin = league.roundsToWin or 1
+		local opponent = league.nextOpponent
+		self.TitleText.Text = _PresentationCopyCatalogLogic:Format("ui.league.duel.popup_title",
+			{ tostring(league.currentRound or 0), tostring(league.totalRounds or 0) })
+		local emblem = opponent ~= nil and _LeagueEmblemCatalogLogic:GetEmblemRuid(tostring(opponent.emblemId or "")) or ""
+		self.OpponentEmblem.Entity.Enable = emblem ~= ""
+		if emblem ~= "" then self.OpponentEmblem.ImageRUID = DataRef(emblem) end
+		self.OpponentName.Text = _LeagueDuelSessionLogic:OpponentName(opponent)
+		self.OpponentDetail.Text = opponent ~= nil and _PresentationCopyCatalogLogic:Format("ui.league.duel.opponent_detail",
+			{ tostring(opponent.rank or 0), tostring(opponent.points or 0) }) or ""
+		self.VersusLabel.Text = _PresentationCopyCatalogLogic:Text("ui.league.duel.vs")
+		local size = league.battleSize or 0
+		if roundsToWin > 1 then
+			self.InfoText.Text = _PresentationCopyCatalogLogic:Format("ui.league.duel.info_series", { tostring(size), tostring(size),
+				tostring(game), tostring(series.playerWins or 0), tostring(series.opponentWins or 0) })
+		else
+			self.InfoText.Text = _PresentationCopyCatalogLogic:Format("ui.league.duel.info_single", { tostring(size), tostring(size) })
+		end
+		local ticket = league.ticket or {}
+		self.BalanceLabel.Text = _PresentationCopyCatalogLogic:Text("ui.league.duel.ticket_balance")
+		self.BalanceAmount.Text = tostring(ticket.balance or 0)
+		-- A Diamond series spends its one pass on the first game; the later games are already paid.
+		local cost = game <= 1 and 1 or 0
+		self.CostLabel.Text = _PresentationCopyCatalogLogic:Text(cost > 0 and "ui.league.duel.ticket_cost" or "ui.league.duel.ticket_paid")
+		self.CostAmount.Text = tostring(cost)
+		local short = cost > (ticket.balance or 0)
+		self.BalanceAmount.FontColor = short and Color(0.86, 0.25, 0.22, 1) or Color(0.12, 0.2, 0.35, 1)
+		local label = self.StartButton.Entity.TextGUIRendererComponent
+		local board = league.duelBattle
+		if mode == "LOADING" then
+			label.Text = _PresentationCopyCatalogLogic:Text("ui.league.duel.loading")
+			self.StartButton.Enable = false
+		elseif mode == "REGISTER" then
+			self.InfoText.Text = _PresentationCopyCatalogLogic:Text("ui.league.duel.register_info")
+			label.Text = _PresentationCopyCatalogLogic:Text("ui.league.duel.register_button")
+			self.StartButton.Enable = true
+		elseif board == nil then
+			self.InfoText.Text = _PresentationCopyCatalogLogic:Text("ui.league.duel.no_match")
+			label.Text = _PresentationCopyCatalogLogic:Text("ui.league.duel.start")
+			self.StartButton.Enable = false
+		else
+			label.Text = _PresentationCopyCatalogLogic:Text("ui.league.duel.start")
+			self.StartButton.Enable = not short
+		end
+		log("DE-LEAGUE-DUEL POPUP_RENDER mode=" .. mode .. " game=" .. tostring(game) .. " balance=" .. tostring(ticket.balance or 0)
+			.. " cost=" .. tostring(cost) .. " start=" .. tostring(self.StartButton.Enable))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Follows the session's popup state, then plays the pop-in.
+		self:FollowSession(delta)
+		-- A short pop-in: the panel grows from 92% with a quick fade so the popup reads as raised over the home.
+		if self.OpenElapsed < 0 or not isvalid(self.Panel) then return end
+		self.OpenElapsed += delta
+		local t = math.min(1, self.OpenElapsed / 0.18)
+		local u = t - 1
+		local scale = 0.92 + 0.08 * (1 + 2.2 * u * u * u + 1.2 * u * u)
+		self.Panel.UITransformComponent.UIScale = Vector3(scale, scale, 1)
+		if self.Panel.CanvasGroupComponent ~= nil then self.Panel.CanvasGroupComponent.GroupAlpha = t end
+		if t >= 1 then self.OpenElapsed = -1 end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FollowSession(number delta)
+		-- Re-renders on every published change; a wanted popup appears only over an idle, uncovered home.
+		local session = _LeagueDuelSessionLogic
+		local open = self:IsOpen()
+		if session.PopupSerial ~= self.SeenSerial then
+			self.SeenSerial = session.PopupSerial
+			self.WaitAge = 0
+			if session.PopupState == "" then
+				if open then self:Hide() end
+				return
+			end
+			if open then self:Render(session.PopupLeague, session.PopupState) end
+		end
+		if session.PopupState == "" or open then return end
+		-- A reward celebration still on the home (the settlement chest) closes first; the popup then rises above.
+		if _RewardAcquireOverlayLogic:IsOpen() then return end
+		if _UIScreenStateLogic.CurrentScreen == "PRODUCT_HOME" and _UITransitionStatusLogic:IsIdle()
+			and not _IllustratedLoadingLogic:IsCoveredRouteActive() then
+			self:Show()
+			self:Render(session.PopupLeague, session.PopupState)
+			return
+		end
+		-- The player went elsewhere before the home settled: the visit ends instead of popping up later.
+		self.WaitAge += delta
+		if self.WaitAge > 20 then session:ClosePopup() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases the popup button connections.
+		for _, binding in ipairs(self.Connections or {}) do
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
+		end
+		self.Connections = nil
+	end
+end

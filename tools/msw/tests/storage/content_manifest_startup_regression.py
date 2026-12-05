@@ -26,6 +26,7 @@ class ContentManifestStartupRegression(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.h = create_harness()
+        cls.h.load_class('PersistenceCodecAliasCatalogLogic')
         cls.validator = cls.h.load_class(
             "ContentValidatorLogic", {"BuildIdSet", "ValidateDataSetManifest"})
         manifest = read_rows("DataSetManifestData")

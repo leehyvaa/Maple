@@ -75,7 +75,7 @@ class AutoArchiveRetentionReferenceRegression(unittest.TestCase):
                 if ackFailure then return false end
                 ackDurable=pending.PayloadJson;return true
             end
-            local coordinator={WriteInProgress=false}
+            local coordinator={WriteInProgress=false,_T={}}
             function owner:GetComponent(name)
                 if name=='script.PendingJobComponent' then return pending end
                 if name=='script.PlayerDBManagerComponent' then return manager end

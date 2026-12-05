@@ -26,13 +26,36 @@ script UIScreenRequestSessionLogic extends Logic
 		if session.recovering and not self:TakeAutomaticRecoveryRead(session) then return false end
 		session.operation = operation
 		session.actionId = actionId
+		session.timeoutPending, session.nonblocking = false, false
 		session.remaining = self:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS
+		local registered, armed = pcall(function()
+			return _UIRequestWaitLogic:Track(session, operation, actionId, {
+				visual=function()
+					if session.active and session.actionId == actionId then
+						_ToastPresenterLogic:ShowLocalized("ui.support.loading", {}, "INFO", "request-wait:" .. actionId)
+					end
+				end,
+				expired=function()
+					if not session.active or session.actionId ~= actionId then return end
+					session.timeoutPending, session.recovering = true, true
+					session.timedOutOperation, session.timedOutActionId = operation, actionId
+					session.operation, session.actionId, session.remaining = "", "", 0
+				end,
+				late=function()
+					if session.active then session.lateResultReceived = true end
+				end })
+		end)
+		if registered and armed then session.remaining = 10 session.waitRecoveryArmed = true end
 		return true
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean AdvanceTimeout(table session, number delta)
 		-- Expiry never replays a mutation. Only an authoritative read can end recovery.
+		if session ~= nil and session.active and session.timeoutPending then
+			session.timeoutPending = false
+			return true
+		end
 		if session == nil or not session.active or session.actionId == "" then return false end
 		session.remaining = (session.remaining or self:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS) - math.max(0, delta)
 		if session.remaining > 0 then return false end
@@ -54,6 +77,9 @@ script UIScreenRequestSessionLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean Accept(table session, string operation, string actionId)
 		-- Consumes exactly one response; closed, duplicate, and previous-visit replies are ignored.
+		if session ~= nil and (session.operation == operation or (session.timedOutActionId == actionId and session.timedOutOperation == operation)) then
+			pcall(function() _UIRequestWaitLogic:Resolve(session, actionId) end)
+		end
 		if session == nil or not session.active or actionId == nil or actionId == ""
 			or session.operation ~= operation or session.actionId ~= actionId then return false end
 		session.operation = ""
@@ -65,6 +91,7 @@ script UIScreenRequestSessionLogic extends Logic
 	method void Close(table session)
 		-- Invalidates outstanding requests without claiming to cancel an already dispatched server action.
 		if session == nil then return end
+		pcall(function() _UIRequestWaitLogic:Close(session) end)
 		session.active = false
 		session.operation = ""
 		session.actionId = ""

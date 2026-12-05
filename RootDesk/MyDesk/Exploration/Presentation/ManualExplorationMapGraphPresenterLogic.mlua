@@ -1,6 +1,13 @@
 @Logic
 script ManualExplorationMapGraphPresenterLogic extends Logic
 	property table InstalledContexts = nil
+	property table RequestRecoveryPort = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterRequestRecoveryPort(table port)
+		-- The UI composition root supplies the manual request recovery screen; this presenter never names it.
+		self.RequestRecoveryPort = port
+	end
 
 	@ExecSpace("ClientOnly")
 	method void Install(string sessionKey, table context)
@@ -50,6 +57,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			view.SetSelectedSquadId( selection.squadId or view.GetSelectedSquadId())
 			view.SetLoadingTicket( selection.loadingTicket or "")
 			view.SetMutationDifficulty( selection.mutationDifficulty)
+			view.SetTacticalLoadout(type(selection.tacticalGearIds) == "string" and selection.tacticalGearIds or "")
 		end
 		view.ApplyDungeonTheme()
 		view.SetSessionActive( true)
@@ -83,6 +91,9 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			_LiveAutoExplorationHandoffLogic:Send("default", "AUTO_LOAD", "")
 			return
 		end
+		local recovery = self.RequestRecoveryPort
+		if recovery ~= nil and recovery.enter(view) then return end
+		if recovery ~= nil and not recovery.track(view,"Load",requestId) then return end
 		bridge:RequestLoadCached(requestId, true)
 	end
 
@@ -93,7 +104,14 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		local environment = manual ~= nil and manual.environment or nil
 		local bossHealth = environment ~= nil and environment.bossHealth or nil
 		local hiddenHealth = environment ~= nil and environment.hiddenBossHealth or nil
+		-- Quake zone (2026-10-24): the warning and collapse repaint node tints, so the cycle and status dirty the
+		-- graph; per-node membership is folded into the node rows below.
+		local quake = environment ~= nil and environment.earthquakeState or nil
+		local quakeZone = quake ~= nil and quake.zone or nil
+		local quakeNodes = quakeZone ~= nil and quakeZone.status == "WARNING" and quakeZone.nodes or nil
+		local quakeClosed = quake ~= nil and quake.closedNodes or nil
 		local parts = { tostring(graph ~= nil and (graph.graphId or "") or ""),
+			tostring(quakeZone ~= nil and (quakeZone.cycle or 0) or 0) .. "/" .. tostring(quakeZone ~= nil and (quakeZone.status or "") or ""),
 			tostring(playerParty ~= nil and (playerParty.nodeId or "") or ""),
 			tostring(manual ~= nil and (manual.presentationObservationNodeId or "") or ""),
 			tostring(playerParty ~= nil and playerParty.revealAdjacentLinkRisk == true),
@@ -134,8 +152,21 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 					and playerParty.eventRevealedNodes[nodeId] == true)
 				.. ":" .. tostring(playerParty ~= nil and playerParty.eventRevealedTraps ~= nil
 					and playerParty.eventRevealedTraps[nodeId] == true)
+				.. ":" .. tostring(playerParty ~= nil and playerParty.tacticalTrapNodes ~= nil
+					and playerParty.tacticalTrapNodes[nodeId] == true)
 				.. ":" .. tostring(playerParty ~= nil and playerParty.discoveredNodeTypes ~= nil
-					and (playerParty.discoveredNodeTypes[nodeId] or "") or ""))
+					and (playerParty.discoveredNodeTypes[nodeId] or "") or "")
+				-- Supplying at a rest node drops its oasis mark without any other node change.
+				.. ":" .. tostring(playerParty ~= nil and playerParty.restSuppliedNodes ~= nil
+					and playerParty.restSuppliedNodes[nodeId] == true)
+				-- Loot dropped or taken on a node shows or hides its pouch mark.
+				.. ":" .. tostring(manual ~= nil and manual.nodeLoot ~= nil and type(manual.nodeLoot[nodeId]) == "table"
+					and (manual.nodeLoot[nodeId].remembered == true and "R" or "L") or "")
+				-- Quake tint and the danger read (which follows squad HP, not only moves) repaint the node.
+				.. ":" .. tostring(quakeNodes ~= nil and quakeNodes[nodeId] == true)
+				.. ":" .. tostring(quakeClosed ~= nil and type(quakeClosed[nodeId]) == "number")
+				.. ":" .. tostring(graph.nodeLayout ~= nil and graph.nodeLayout[nodeId] ~= nil
+					and (tostring(graph.nodeLayout[nodeId].dangerSkulls or 0) .. (graph.nodeLayout[nodeId].dangerTier or "")) or ""))
 		end
 		table.insert(parts, "#")
 		for _, edge in ipairs(graph ~= nil and (graph.edgeOrder or {}) or {}) do
@@ -311,6 +342,8 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		end
 		-- Brawl clouds follow rival clashes and boss engagement, which neither render signature tracks.
 		_ManualExplorationBrawlPresenterLogic:Sync(view.GetManual(), party)
+		-- Landmarks follow the server's landmark list and the player's toggles, not the node disclosure.
+		_ManualExplorationLandmarkPresenterLogic:Sync(view.GetManual())
 		local detailSignature = self:BuildDetailRenderSignature(view.GetManual(), party,
 			view.GetRun() ~= nil and (view.GetRun().runId or "") or "")
 		local detailDirty = detailSignature ~= view.GetMapDetailRenderSignature()

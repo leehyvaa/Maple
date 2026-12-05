@@ -33,7 +33,10 @@ def bind_event_ports(h):
             ApplyPartyHpDeltaBp=function(self, party, delta) party.hp=(party.hp or 100)+delta return {ok=true} end}
         _ManualExplorationEnvironmentDomainLogic={
             IsEarthquakeActive=function() return false end,
-            SupportCollectEarthquakeEdgeCandidates=function() return {"E1"} end
+            SupportCollectEarthquakeEdgeCandidates=function() return {"E1"} end,
+            -- The production gate minus its zone pick (earthquake_zone_regression.py covers that).
+            CanTriggerEarthquake=function(self, run) return not self:IsEarthquakeActive(run)
+                and #self:SupportCollectEarthquakeEdgeCandidates(run) > 0 end
         }
     """)
 

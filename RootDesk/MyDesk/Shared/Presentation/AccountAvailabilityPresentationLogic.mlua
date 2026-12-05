@@ -1,0 +1,75 @@
+@Logic
+script AccountAvailabilityPresentationLogic extends Logic
+
+	property table Current = nil
+
+	@ExecSpace("ClientOnly")
+	method void ObserveResult(string operation, string payloadJson)
+		-- A successful authoritative Load replaces availability; scoped responses never erase a barrier.
+		if operation ~= "Load" and operation ~= "GetResourceHud" and operation ~= "GetDispatchData" then return end
+		local decoded, payload = pcall(function() return _HttpService:JSONDecode(payloadJson) end)
+		if not decoded or type(payload) ~= "table" then return end
+		if type(payload.availability) == "table" and type(payload.availability.domains) == "table" then
+			if operation == "Load" or self.Current == nil then
+				self.Current = payload.availability
+			else
+				-- A scoped response can restrict an additional domain, never unlock one from an older full snapshot.
+				self.Current.protectedShell = self.Current.protectedShell == true or payload.availability.protectedShell == true
+				for key, incoming in pairs(payload.availability.domains) do
+					if type(incoming) == "table" then
+						local current = self.Current.domains[key]
+						if current == nil then self.Current.domains[key] = incoming
+						else
+							current.readable = current.readable == true and incoming.readable == true
+							current.writable = current.writable == true and incoming.writable == true
+						end
+					end
+				end
+			end
+		elseif operation == "Load" and payload.characters ~= nil and payload.activeRun ~= nil and payload.gold ~= nil then
+			self.Current = nil
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsReadable(string domain)
+		-- Missing metadata is the released normal DTO; explicit unavailable values never become defaults.
+		if self.Current == nil then return true end
+		local state = (self.Current.domains or {})[domain]
+		return self.Current.protectedShell ~= true and type(state) == "table" and state.readable == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanNavigate(string action)
+		-- Preserve independent reference screens while old economic screens require every displayed input.
+		if self.Current == nil then return true end
+		if action == "OPEN_PRODUCT_HOME" or action == "OPEN_SETTINGS" or action == "OPEN_RULE_CODEX"
+			or action == "RESTORE_L_HISTORY" or action == "SHOW_BASE" then return true end
+		local reads = {
+			OPEN_RUN_HISTORY="RunHistory", OPEN_MAILBOX="GeneralMail Resources Characters Inventory",
+			OPEN_MANAGEMENT="Characters Inventory Resources PendingJobs", OPEN_WAREHOUSE="Characters Inventory Resources PendingJobs",
+			OPEN_MEMBER_DETAIL="Characters Inventory Resources PendingJobs", OPEN_CHARACTER_META="Characters Inventory Resources PendingJobs",
+			OPEN_APPEARANCE="Characters Inventory Resources", OPEN_CHARACTER_SKILLS="Characters Inventory Resources",
+			OPEN_DUNGEON_EXPEDITION="PlayerCore Resources Characters Inventory Squads ActiveRun PendingJobs",
+			OPEN_MANUAL="PlayerCore Resources Characters Inventory Squads ActiveRun PendingJobs",
+			OPEN_AUTO="PlayerCore Resources Characters Inventory Squads ActiveRun PendingJobs",
+			OPEN_AUTO_CLAIM="PlayerCore Resources Characters Inventory Squads ActiveRun PendingJobs",
+			OPEN_LIFECYCLE="Resources Characters Inventory PendingJobs", OPEN_SCOUT="Resources Characters Inventory PendingJobs",
+			OPEN_SHOP="PlayerCore Resources Characters Inventory", OPEN_TRANSFER_MARKET="PlayerCore Resources Characters Inventory",
+			OPEN_CHAMPIONS="PlayerCore Resources Characters Inventory League" }
+		local required = reads[action]
+		if required == nil then
+			-- Unknown routes remain usable when all source data is readable (only writes may be delayed).
+			for _, state in pairs(self.Current.domains or {}) do if state.readable ~= true then return false end end
+			return self.Current.protectedShell ~= true
+		end
+		for key in string.gmatch(required, "%S+") do if not self:IsReadable(key) then return false end end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- This is a client presentation snapshot, not an account/session ownership record.
+		self.Current = nil
+	end
+end

@@ -10,6 +10,9 @@ script EquipmentSpecPresenterLogic extends Logic
 	property table RequestBatches = {}
 	property table FailureCounts = {}
 	property boolean FlushScheduled = false
+	property number FlushRemaining = 0
+	property integer FlushTimerId = 0
+	property table WaitOwners = {}
 	property integer Revision = 0
 
 	@ExecSpace("ClientOnly")
@@ -35,20 +38,28 @@ script EquipmentSpecPresenterLogic extends Logic
 		if string.match(id, "^[%w_%-]+$") == nil then return end
 		if self.Specs[id] ~= nil or self.QueuedIds[id] ~= nil then return end
 		local pending = self.PendingIds[id]
-		-- A dropped call (rate limit, queue overflow) never answers; let a later hover ask again.
-		if pending ~= nil and _UtilLogic.ElapsedSeconds - pending.started < 8 then return end
+		-- The shared frame deadline owns dropped replies; another hover cannot spend retry budget.
+		if pending ~= nil then return end
 		if (self.FailureCounts[id] or 0) >= 2 then return end
-		if pending ~= nil then self.FailureCounts[id] = (self.FailureCounts[id] or 0) + 1 end
 		self.QueuedIds[id] = true
 		if self.FlushScheduled then return end
 		self.FlushScheduled = true
-		_TimerService:SetTimerOnce(function() self:Flush() end, 0.05)
+		self.FlushRemaining = 0.05
+		self._T.flushEpoch = (self._T.flushEpoch or 0) + 1
+		local epoch = self._T.flushEpoch
+		local ok, timerId = pcall(function() return _TimerService:SetTimerOnce(function()
+			if self._T.flushEpoch == epoch and self.FlushScheduled then self:Flush() end
+		end, 0.05) end)
+		self.FlushTimerId = ok and (timerId or 0) or 0
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Flush()
 		-- Sends the queued templates in batches of at most 32 ids (the server cap); without a bridge they stay retryable.
 		self.FlushScheduled = false
+		self.FlushRemaining = 0
+		if self.FlushTimerId > 0 then pcall(function() _TimerService:ClearTimer(self.FlushTimerId) end) end
+		self.FlushTimerId = 0
 		local player = _UserService.LocalPlayer
 		---@type GameRequestBridgeComponent
 		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
@@ -65,6 +76,27 @@ script EquipmentSpecPresenterLogic extends Logic
 			local requestId = "eqspec-" .. _UtilLogic:NewGuid()
 			self.RequestBatches[requestId] = batch
 			for _, id in ipairs(batch) do self.PendingIds[id] = { requestId = requestId, started = _UtilLogic.ElapsedSeconds } end
+			local waitOwner = {active=true}
+			self.WaitOwners[requestId] = waitOwner
+			_UIRequestWaitLogic:Track(waitOwner, "GetEquipmentSpecs", requestId, {expired=function()
+				if self.RequestBatches[requestId] ~= batch then return end
+				self.RequestBatches[requestId], self.WaitOwners[requestId] = nil, nil
+				local retryIds = {}
+				for _, id in ipairs(batch) do
+					if self.PendingIds[id] ~= nil and self.PendingIds[id].requestId == requestId then
+						self.PendingIds[id] = nil
+						self.FailureCounts[id] = (self.FailureCounts[id] or 0) + 1
+						if self.Specs[id] == nil and self.FailureCounts[id] < 2 then table.insert(retryIds, id) end
+					end
+				end
+				if #retryIds > 0 then
+					self.WaitOwners[requestId] = waitOwner
+					_UIRequestWaitLogic:DeferRead(waitOwner, {read=function()
+						self.WaitOwners[requestId] = nil
+						for _, id in ipairs(retryIds) do self:Prefetch(id) end
+					end})
+				end
+			end})
 			_GameRequestBridgeCharacterLogic:RequestGetEquipmentSpecs(bridge, table.concat(batch, ","), requestId)
 		end
 	end
@@ -80,9 +112,16 @@ script EquipmentSpecPresenterLogic extends Logic
 		local requestId = tostring(envelope.clientActionId or "")
 		local batch = self.RequestBatches[requestId]
 		if batch == nil then return end
+		local waitOwner = self.WaitOwners[requestId]
+		if waitOwner ~= nil then _UIRequestWaitLogic:Resolve(waitOwner, requestId) end
+		self.WaitOwners[requestId] = nil
 		self.RequestBatches[requestId] = nil
-		local payload = envelope.ok == true and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action) or nil
-		local specs = payload ~= nil and type(payload.specs) == "table" and payload.specs or nil
+		-- This response already owns the batch. A decoder failure must still release every pending template.
+		local decoded, payload = pcall(function()
+			return envelope.ok == true and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action) or nil
+		end)
+		if not decoded then payload = nil log_warning("DE-REWARD EQUIPMENT_SPEC_DECODE_FAILED") end
+		local specs = type(payload) == "table" and type(payload.specs) == "table" and payload.specs or nil
 		local stored = 0
 		for _, id in ipairs(batch) do
 			local pending = self.PendingIds[id]
@@ -102,8 +141,21 @@ script EquipmentSpecPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- A frame countdown flushes the same batch even if the native timer could not be created.
+		if not self.FlushScheduled then return end
+		self.FlushRemaining -= math.max(0, delta)
+		if self.FlushRemaining <= 0 then self:Flush() end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Drops the session cache and every outstanding request record.
+		for _, waitOwner in pairs(self.WaitOwners) do _UIRequestWaitLogic:Close(waitOwner) end
+		self.WaitOwners = {}
+		self._T.flushEpoch = (self._T.flushEpoch or 0) + 1
+		if self.FlushTimerId > 0 then pcall(function() _TimerService:ClearTimer(self.FlushTimerId) end) end
+		self.FlushTimerId, self.FlushRemaining = 0, 0
 		self.Specs = {}
 		self.PendingIds = {}
 		self.QueuedIds = {}

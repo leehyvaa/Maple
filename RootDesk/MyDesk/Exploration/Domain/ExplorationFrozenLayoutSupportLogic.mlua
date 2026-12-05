@@ -63,7 +63,7 @@ script ExplorationFrozenLayoutSupportLogic extends Logic
 		local nodeSet = {}
 		local nodeById = {}
 		local validTypes = { START = true, MONSTER = true, ELITE = true, FARMING = true,
-			EVENT = true, ALTAR = true, PORT = true, BOSS = true, TREASURE = true, RANDOM = true }
+			EVENT = true, ALTAR = true, PORT = true, BOSS = true, TREASURE = true, RANDOM = true, MID_BOSS = true }
 		for _, node in ipairs(layout.nodes) do
 			if type(node) ~= "table" or type(node.nodeId) ~= "string" or node.nodeId == ""
 				or nodeSet[node.nodeId] == true or not validTypes[node.nodeType]
@@ -260,7 +260,7 @@ script ExplorationFrozenLayoutSupportLogic extends Logic
 		local nodeSet = {}
 		local nodeTypes = {}
 		local validTypes = { START = true, MONSTER = true, ELITE = true, FARMING = true,
-			EVENT = true, PORT = true, BOSS = true, TREASURE = true }
+			EVENT = true, PORT = true, BOSS = true, TREASURE = true, MID_BOSS = true }
 		local bossCount = 0
 		local hiddenCount = 0
 		local treasureCount = 0
@@ -284,8 +284,9 @@ script ExplorationFrozenLayoutSupportLogic extends Logic
 			if node.nodeType == "TREASURE" then treasureCount += 1 end
 			if node.hiddenBossAnchor == true then hiddenCount += 1 end
 		end
-		-- The chest role travels with the session shuffle, so its count must survive intact.
-		if treasureCount ~= 1 then
+		-- The chest role travels with the session shuffle, so its count must survive intact (the merged ring
+		-- carries one chest per half).
+		if treasureCount ~= (graph.layoutKind == "MERGED_RING" and 2 or 1) then
 			return { ok = false, code = "NODE_LAYOUT_TREASURE_INVALID" }
 		end
 		if type(graph.nodeCount) == "number" and graph.nodeCount ~= #graph.nodeOrder then

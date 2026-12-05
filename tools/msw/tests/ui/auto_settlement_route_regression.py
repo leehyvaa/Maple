@@ -7,6 +7,9 @@ from mlua_test_harness import method_bodies, lower_compound_assignments, lower_c
 class AutoSettlementRoute(unittest.TestCase):
     def setUp(self):
         receipts.RewardSettlementRegression.setUp(self)
+        self.h.load_class('UIRequestWaitLogic')
+        self.h.load_class('AutoRequestRecoveryLogic')
+        self.h.load_class('ManualExplorationRequestViewPolicyLogic', {'FormatAutoRequestError'})
         self.h.load_class('AutoExplorationUILogic', {'ShowSettlement', 'ShowFinalSettlementRetry',
             'OwnsFinalSettlement', 'IsPresentationActive', 'TrackAutoRequest'})
         self.lua = self.h.lua
@@ -16,7 +19,9 @@ class AutoSettlementRoute(unittest.TestCase):
         self.h.classes['AutoExplorationUILogic']['OnAutoExplorationRequestResult'] = self.lua.eval(
             'function(self,event)\n' + lower_continue(lower_compound_assignments(body)) + '\nend')
         self.lua.execute('''
-            a=_AutoExplorationUILogic;a.ScreenRoot=entity();a.WaitingText=entity()
+            a=_AutoExplorationUILogic;a.ScreenRoot=entity();a.WaitingText=entity();a.DirectiveText={};a.CloseButton={Enable=true}
+            _UIRequestWaitLogic:OnEndPlay();_UIRequestWaitLogic:RegisterPolicyPort({enabled=function()return true end})
+            proofCount=0;retryNotice=nil;_GameRequestBridgeObservedResultLogic={RequestObservedResult=function()proofCount=proofCount+1 end}
             a.ClearTimer=function()end;a.GetBridge=function()return {}end
             _UIPresentationEventBusLogic={DecodeObject=function(_,json)return _HttpService:JSONDecode(json)end}
             _UIPresentationEventBusLogic.DecodePresentationEnvelope=function(_,topic,action,json)return _HttpService:JSONDecode(json)end
@@ -59,9 +64,9 @@ class AutoSettlementRoute(unittest.TestCase):
     def test_replaced_receipt_cannot_ack_or_retry_another_visit(self):
         self.lua.execute('''
             showAuto(false);local callback=v.OnSettlementCompleted
-            a:ShowFinalSettlementRetry('REQUEST_TIMEOUT');local retry=retryNotice.onConfirm
+            a:ShowFinalSettlementRetry('REQUEST_TIMEOUT');assert(retryNotice==nil)
             _UITransitionLogic.Generation=8
-            callback();retry()
+            callback();a:RequestAutomaticRecovery()
             assert(ackCount==0 and not a:IsPresentationActive())
         ''')
 
@@ -74,13 +79,14 @@ class AutoSettlementRoute(unittest.TestCase):
             assert(ackCount==1 and lastAck.squad=='legacy-squad' and lastAck.job=='J')
         ''')
 
-    def test_ack_retry_preserves_receipt_and_never_replays_acquisition(self):
+    def test_ack_recovery_preserves_original_without_manual_retry_or_acquisition_replay(self):
         self.lua.execute('''
             showAuto(false);v:Confirm();advance(.2);v:Confirm()
             local acquiredCount=#acquired
             a.AutoAckInFlight=false
-            a:ShowFinalSettlementRetry('SAVE_FAILED');retryNotice.onConfirm()
-            assert(ackCount==2 and #acquired==acquiredCount)
+            a:ShowFinalSettlementRetry('SAVE_FAILED');a:ShowFinalSettlementRetry('SAVE_FAILED')
+            _UIRequestWaitLogic:Advance(2)
+            assert(ackCount==1 and proofCount==1 and retryNotice==nil and #acquired==acquiredCount)
             assert(v.PresentationMode=='IMMEDIATE_REWARD' and v.CurrentSummary==nil)
         ''')
 

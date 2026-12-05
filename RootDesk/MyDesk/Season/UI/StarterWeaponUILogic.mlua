@@ -16,11 +16,13 @@ script StarterWeaponUILogic extends Logic
 	property boolean Pending = false
 	property table Choices = {}
 	property table ClaimedChoice = nil
+	property table ClaimIntent = nil
 
 	@ExecSpace("ClientOnly")
 	method void InstallSnapshot(table snapshot)
 		-- Installs only the package claim controls for this shop visit.
 		self:Dispose()
+		self._T.visitActive = true
 		local actions = {{self.ClaimButton, function() self:Open() end},
 			{self.CancelButton, function() self:Close() end},
 			{self.PreviousButton, function() self:Select(-1) end},
@@ -35,7 +37,9 @@ script StarterWeaponUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Dispose()
-		-- Releases all callbacks when another screen takes ownership.
+		-- Releases presentation callbacks; an issued claim belongs to the native client session.
+		self._T.visitActive = false
+		self._T.visit = (self._T.visit or 0) + 1
 		self:Close()
 		for _, entry in ipairs(self.Connections or {}) do
 			if isvalid(entry.entity) then entry.entity:DisconnectEvent(ButtonClickEvent, entry.connection) end
@@ -57,13 +61,10 @@ script StarterWeaponUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Recovers a lost claim response with a fresh authoritative shop read.
-		if not self.Waiting then return end
-		self.WaitSeconds += delta
-		if self.WaitSeconds >= 12 then
-			self.Waiting = false
-			_UIPresentationEventBusLogic:Publish("SHOP", "REFRESH_STARTER_WEAPON", "")
-		end
+		-- OFF pauses optional proof reads only; the native frame watchdog still releases the picker.
+		local intent = self.ClaimIntent
+		if intent == nil then return end
+		if intent.confirmed then self:ReadClaimSnapshot() elseif intent.observeWanted then self:ObserveClaim() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -88,7 +89,7 @@ script StarterWeaponUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Shows the authored level-seven weapon choices before the final claim.
-		if not self.Pending then return end
+		if not self.Pending or self.ClaimIntent ~= nil then return end
 		self.SelectedIndex = 1
 		self.Armed = false
 		self.Panel.Enable = true
@@ -98,7 +99,7 @@ script StarterWeaponUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Select(integer delta)
 		-- Changing the weapon invalidates the previous confirmation.
-		if self.Waiting then return end
+		if self.Waiting or self.ClaimIntent ~= nil then return end
 		local choices = self.Choices
 		if #choices > 0 then self.SelectedIndex = ((self.SelectedIndex - 1 + delta) % #choices) + 1 end
 		self.Armed = false
@@ -115,13 +116,13 @@ script StarterWeaponUILogic extends Logic
 			self.NoticeText.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.shop.starter.weapon_notice"), { tostring(#choices) })
 			self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(self.Armed
 				and "ui.shop.starter.weapon_confirm_armed" or "ui.shop.starter.weapon_confirm_review")
-		self.ConfirmButton.Enable = choice ~= nil and not self.Waiting
+		self.ConfirmButton.Enable = choice ~= nil and not self.Waiting and self.ClaimIntent == nil
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Confirm()
 		-- Sends only a template identifier; paid ownership is rechecked on the server.
-		if self.Waiting then return end
+		if self.Waiting or self.ClaimIntent ~= nil then return end
 		local choice = self.Choices[self.SelectedIndex]
 		if choice == nil then return end
 		if not self.Armed then self.Armed = true self:Render() return end
@@ -134,8 +135,143 @@ script StarterWeaponUILogic extends Logic
 		self.WaitSeconds = 0
 		-- The shop result names no weapon, so the acquired overlay shows the choice that was sent.
 		self.ClaimedChoice = { templateId = choice.templateId, name = choice.name }
-		_GameRequestBridgeCharacterLogic:RequestClaimStarterWeapon(bridge, choice.templateId, "starter-claim-" .. _UtilLogic:NewGuid())
+
+		local id = "starter-claim-" .. _UtilLogic:NewGuid()
+		local intent = {id=id, visit=self._T.visit, choice=self.ClaimedChoice, owner={active=true}, queryId="", readId=""}
+		self.ClaimIntent = intent
+		_UIRequestWaitLogic:Track(intent.owner, "ClaimStarterWeapon", id, {visual=function()
+			if self.ClaimIntent == intent then self.Waiting=false;intent.background=true;self:Close() end
+		end, expired=function() if self.ClaimIntent == intent then self.Waiting=false;intent.background=true;self:ObserveClaim() end end})
+		_GameRequestBridgeCharacterLogic:RequestClaimStarterWeapon(bridge, choice.templateId, id)
 		self:Close()
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method boolean CurrentClaim(table intent)
+		-- A reinstalled shop is a new visit even if it has the same screen name and selected template.
+		return self.ClaimIntent == intent and self._T.visitActive == true and self._T.visit == intent.visit
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveClaim()
+		-- One bounded metadata query follows the original claim; no alternative weapon or id is submitted.
+		local intent = self.ClaimIntent
+		if intent == nil or intent.confirmed or intent.queryId ~= "" then return end
+		intent.observeWanted = true
+		_UIRequestWaitLogic:DeferRead(intent.owner, {current=function() return self.ClaimIntent == intent and not intent.confirmed end,
+			read=function()
+				local player = _UserService.LocalPlayer
+				if not isvalid(player) then return end
+				---@type GameRequestBridgeComponent
+				local bridge = player:GetComponent("script.GameRequestBridgeComponent")
+				if bridge == nil then return end
+				intent.queryId = "starter-proof-" .. _UtilLogic:NewGuid()
+				_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge, "ClaimStarterWeapon", intent.id, intent.queryId)
+			end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfirmClaim()
+		-- Account certainty permits a read, never a second claim or a synthetic reward animation.
+		local intent = self.ClaimIntent
+		if intent == nil then return end
+		if not intent.confirmed then _UIRequestWaitLogic:CancelRead(intent.owner) end
+		intent.confirmed, intent.background = true, true
+		self.Waiting = false
+		_UIRequestWaitLogic:Resolve(intent.owner, intent.id)
+		self:ReadClaimSnapshot()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReadClaimSnapshot()
+		-- Only the originating active shop can consume this read; metadata plus snapshot share a two-read cap.
+		local intent = self.ClaimIntent
+		if intent == nil or not intent.confirmed or intent.readId ~= "" then return end
+		if not self:CurrentClaim(intent) or (intent.owner.waitReads or 0) >= 2 then self:FinishClaim(false) return end
+		_UIRequestWaitLogic:DeferRead(intent.owner, {current=function() return self:CurrentClaim(intent) end, read=function()
+			local player = _UserService.LocalPlayer
+			if not isvalid(player) then return end
+			---@type GameRequestBridgeComponent
+			local bridge = player:GetComponent("script.GameRequestBridgeComponent")
+			if bridge == nil then return end
+			intent.readId = "starter-state-" .. _UtilLogic:NewGuid()
+			_UIRequestWaitLogic:Track(intent.owner, "GetShop", intent.readId, {expired=function()
+				if self.ClaimIntent == intent then intent.readId="";self:ReadClaimSnapshot() end
+			end})
+			_GameRequestBridgeSeasonLogic:RequestGetShop(bridge, intent.readId)
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishClaim(boolean presentReward)
+		-- Only the owned normal ACK keeps the frozen reward label for the existing parent presenter.
+		local intent = self.ClaimIntent
+		if intent == nil then return end
+		_UIRequestWaitLogic:Resolve(intent.owner, intent.id)
+		_UIRequestWaitLogic:Close(intent.owner)
+		self.ClaimedChoice = presentReward and intent.choice or nil
+		self.ClaimIntent, self.Waiting = nil, false
+	end
+
+	@ExecSpace("ClientOnly")
+	method string AdmitResult(string operation, table envelope)
+		-- The parent calls this before its visibility guard so closed-view ACKs still settle the frozen identity.
+		local intent = self.ClaimIntent
+		if operation == "ClaimStarterWeapon" then
+			if intent == nil or tostring(envelope.clientActionId or "") ~= intent.id then return "IGNORE" end
+			if intent.confirmed and not envelope.ok then return "IGNORE" end
+			local code = tostring(envelope.code or "UNKNOWN")
+			local uncertain = not envelope.ok and (code == "UNKNOWN" or code == "1000001" or code == "1000004" or code == "1000006"
+				or string.find(code,"SAVE",1,true) ~= nil or string.find(code,"PERSIST",1,true) ~= nil
+				or string.find(code,"ATOMIC",1,true) ~= nil or string.find(code,"PENDING",1,true) ~= nil
+				or string.find(code,"EXCEPTION",1,true) ~= nil)
+			if uncertain then self.Waiting=false;intent.background=true;self:Close();self:ObserveClaim();return "IGNORE" end
+			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+			if self:CurrentClaim(intent) and not intent.background and (not envelope.ok or type(payload)=="table" and type(payload.shop)=="table") then
+				self:FinishClaim(envelope.ok == true)
+				return "NORMAL"
+			end
+			if envelope.ok then self:ConfirmClaim() else self:FinishClaim(false) end
+			return "IGNORE"
+		end
+		if operation ~= "GetShop" or intent == nil or intent.readId == "" or envelope.clientActionId ~= intent.readId then return "OTHER" end
+		_UIRequestWaitLogic:Resolve(intent.owner, intent.readId)
+		intent.readId = ""
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		if envelope.ok and type(payload)=="table" and type(payload.shop)=="table" then
+			local current = self:CurrentClaim(intent)
+			self:FinishClaim(false)
+			return current and "SNAPSHOT" or "IGNORE"
+		end
+		self:ReadClaimSnapshot()
+		return "IGNORE"
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnClaimObserved(PersistenceObservedResultEvent event)
+		-- Missing memory evidence is UNKNOWN and cannot unlock another weapon choice.
+		local intent = self.ClaimIntent
+		if intent == nil or intent.confirmed or intent.queryId == "" or event.QueryId ~= intent.queryId
+			or event.Operation ~= "ClaimStarterWeapon" or event.RequestId ~= intent.id or not event.Known then return end
+		if event.Ok then self:ConfirmClaim() else self:FinishClaim(false) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnClaimWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		-- Paid entitlement and receipt remain server-owned; only this exact claim reason admits a fresh view.
+		local intent = self.ClaimIntent
+		if intent ~= nil and event.RequestId == intent.id and event.RequestOperation == "RequestClaimStarterWeapon"
+			and event.StorageOperation == "STARTER_WEAPON_CLAIM" then self:ConfirmClaim() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Native client teardown alone discards the original observer; UI close never cancels the economic request.
+		self:FinishClaim(false)
+		self:Dispose()
 	end
 
 	@ExecSpace("ClientOnly")

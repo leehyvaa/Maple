@@ -1,8 +1,14 @@
 -- Small frozen graph covering public geometry, hidden seats and live RANDOM/erosion changes.
 _AsyncSnapshotLogic={CopyValue=function(_,value) return _MasterDataValueLogic:CopyValue(value) end}
-_ManualExplorationNodeFunctionLedgerSupportLogic={GetNodeFunctionStatus=function(manualSelf,manual,party,nodeId)
-    return {available=(manual.elapsedTicks or 0)>=(manual.readyTick or 0)}
+_ManualExplorationNodeFunctionLedgerSupportLogic={IsArrivalReady=function(manualSelf,manual,party,nodeId,altarReady)
+    -- Function seats only (START/BOSS have none), all sharing the fixture's one ready tick.
+    local node=manual.frozenNodeLayout[nodeId]
+    if node==nil or node.nodeType=='START' or node.nodeType=='BOSS' then return false end
+    return (manual.elapsedTicks or 0)>=(manual.readyTick or 0)
 end}
+_HiddenBossAltarDomainLogic={OfferingState=function() return {flowerEnabled=false,crystalEnabled=false} end}
+-- Danger skulls have their own regression; graph caching is checked here with no reads.
+_ExplorationDangerSensePolicyLogic={BuildAdjacentDangerReads=function() return {tier='NONE',reads={}} end}
 function projectionInput()
     local run={playerPartyId='P01',elapsedTicks=0,readyTick=0,
         parties={P01={partyId='P01',nodeId='N1',state='ACTIVE',visited={N1=true},discoveredNodeTypes={N2='RANDOM'}},

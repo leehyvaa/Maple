@@ -43,7 +43,9 @@ BOOTSTRAP_CLASSES = (
     'UIPresentationRuleCatalogLogic', 'PresentationAssetVariantCatalogLogic',
     'UIPresentationFeatureCatalogLogic', 'UIScreenFocusPolicyCatalogLogic',
     'ScreenShakeCatalogLogic', 'DialogCatalogLogic', 'AutoBattlerAdoptionDataValidatorLogic',
-    'ContentValidatorLogic', 'ProjectReadinessLogic',
+    'ContentValidatorLogic', 'CatalogRuntimeStateLogic', 'CatalogFeatureAvailabilityLogic', 'ProjectReadinessLogic',
+    'PresentationEffectCatalogLogic', 'UIMotionPresetCatalogLogic', 'OperatorCatalogLogic',
+    'TreasureChestRewardCatalogLogic', 'PartyStatusHudPresentationCatalogLogic', 'LeagueEmblemCatalogLogic',
     'SharedStorageLogic', 'LiveOpsOverrideSupportLogic', 'LiveOpsCatalogLogic',
     'OperationalFlagLogic', 'MailCatalogLogic', 'ObjectiveCatalogLogic',
     # Login facts resolve league milestones (ObjectiveProgressLogic -> LeagueSeasonRewardDomainLogic).
@@ -77,7 +79,7 @@ NATIVE_PORTS = r'''
     bootUnixNowMs=1789876800000
     DateTime.UtcNow.Elapsed=_UtcSchedulePolicyLogic.UnixEpochOffsetMs+bootUnixNowMs
     _UtilLogic.ElapsedSeconds=100
-    Environment={IsPublishedPlay=function()return true end}
+    Environment={IsPublishedPlay=function()return true end,IsMakerPlay=function()return false end}
     KickReason={WorldError='WorldError'}
     function wait(seconds)
         _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+seconds
@@ -291,15 +293,15 @@ def bootstrap_case(stores: dict | None = None, *, profile: str = 'host-connected
             bootContentValidation=copy(result)
             return result
         end
-        local actualRunLogin=_AccountLoginHookRegistryLogic.RunLogin
-        _AccountLoginHookRegistryLogic.RunLogin=function(self,hookOwner,canContinue)
+        local actualRunLogin=_AccountLoginHookRegistryLogic.RunLoginWithProgress
+        _AccountLoginHookRegistryLogic.RunLoginWithProgress=function(self,hookOwner,control,progress)
             bootPreHookLogical={}
             for _,descriptor in ipairs(_PersistenceDomainRegistryLogic:GetDescriptors()) do
                 local component=hookOwner:GetComponent(descriptor.componentType)
                 assert(component~=nil and component.PayloadJson~=nil)
                 bootPreHookLogical[descriptor.key]=component.PayloadJson
             end
-            return actualRunLogin(self,hookOwner,canContinue)
+            return actualRunLogin(self,hookOwner,control,progress)
         end
         _OperationalFlagLogic:OnBeginPlay()
         assert(_LiveOpsCatalogLogic.IsReady,'current LiveOps catalog did not load')

@@ -72,6 +72,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 					local row = { bagKey = bagKey, itemKey = key, kind = item.kind,
 						templateId = item.templateId, skillId = item.skillId, grade = item.grade,
 						itemLevel = item.itemLevel, displayName = item.displayName or "", quantity = quantity,
+						sourceItemId = item.sourceItemId, optimizedCharacterId = item.optimizedCharacterId,
 						runScoped = _InventoryOperationCatalogLogic:IsDungeonOnlyItem(item.templateId or "") }
 					table.insert(rows, row); byKey[bagKey] = row
 				end
@@ -243,6 +244,10 @@ script ManualProgressionCargoSupportLogic extends Logic
 		-- Builds the stable aggregation key for progression items that can leave the dungeon.
 		if type(item) ~= "table" then return "" end
 		local templateId = item.templateId or ""
+		-- An owned account instance worn into the dungeon keeps its own bag kind (2026-10-22).
+		if item.kind == "EQUIPMENT" and templateId ~= "" and (item.sourceItemId or "") ~= "" then
+			return "EQUIPMENT_ITEM:" .. item.sourceItemId
+		end
 		if item.kind == "EQUIPMENT" and templateId ~= "" then return "EQUIPMENT:" .. templateId end
 		if item.kind == "SKILL_STONE" and templateId ~= "" then
 			return "SKILL_STONE:" .. templateId .. ":" .. tostring(item.grade or "")
@@ -347,6 +352,10 @@ script ManualProgressionCargoSupportLogic extends Logic
 				quantity = 0, displayName = item.displayName or "" }
 			if item.kind == "EQUIPMENT" then
 				target.itemLevel = math.max(1, math.floor(item.itemLevel or 1))
+				if (item.sourceItemId or "") ~= "" then
+					target.sourceItemId = item.sourceItemId
+					target.optimizedCharacterId = item.optimizedCharacterId
+				end
 			elseif item.kind == "SKILL_STONE" then
 				target.skillId = item.skillId or string.gsub(item.templateId or "", "^skill_stone%.", "")
 				target.grade = item.grade or ""
@@ -487,10 +496,10 @@ script ManualProgressionCargoSupportLogic extends Logic
 		for index, sourceItem in ipairs(items or {}) do
 			local item = _AsyncSnapshotLogic:CopyValue(sourceItem)
 			if item.kind == "EQUIPMENT" then
-				local entry = _EquipmentCatalogLogic:Get(item.templateId or "")
+				local entry = _EquipmentCatalogLogic:GetOwned(item.templateId or "")
 				item.displayName = entry ~= nil and (entry.name or item.templateId) or item.templateId
 			elseif item.kind == "SKILL_STONE" then
-				local skill = _SkillDefinitionCatalogLogic:GetSkill(item.skillId or string.gsub(item.templateId or "", "^skill_stone%.", ""))
+				local skill = _SkillDefinitionCatalogLogic:GetOwnedSkill(item.skillId or string.gsub(item.templateId or "", "^skill_stone%.", ""))
 				item.displayName = skill ~= nil and (skill.name or item.templateId) or item.templateId
 			elseif item.kind == "GATHERING_MATERIAL" or item.kind == "MATERIAL" or item.kind == "CONSUMABLE" then
 				-- Clients resolve the existing templateId. Avoid translated/key copy in durable loot rows.
@@ -569,9 +578,16 @@ script ManualProgressionCargoSupportLogic extends Logic
 			if appended ~= true then return { ok = false, code = "PENDING_SKILL_STONE_REWARD_GENERATION_FAILED" } end
 		end
 		for index = 1, math.max(0, party.pendingEventSkillStoneRewards or 0) do
+			-- Exact normal-monster-grade promises from event choices and newly opened treasure chests.
 			local appended = _SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
 				retainedBp = basisPoints, salt = sourceKey .. ":event-skill:" .. tostring(index), isBossDrop = false,
 				gradeSource = "DUNGEON_NORMAL_MONSTER" })
+			if appended ~= true then return { ok = false, code = "PENDING_SKILL_STONE_REWARD_GENERATION_FAILED" } end
+		end
+		for index = 1, math.max(0, party.pendingTreasureBonusSkillStoneRewards or 0) do
+			local appended = _SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
+				retainedBp = basisPoints, salt = sourceKey .. ":treasure-bonus:" .. tostring(index),
+				gradeSource = "DUNGEON_NORMAL_MONSTER_UPGRADE" })
 			if appended ~= true then return { ok = false, code = "PENDING_SKILL_STONE_REWARD_GENERATION_FAILED" } end
 		end
 		local equipment = self:AppendPendingEventEquipment(items, run, party, grade, basisPoints, sourceKey)
@@ -593,6 +609,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 		if not storedOk then return { ok = false, code = "PENDING_REWARD_STORAGE_FAILED" } end
 		if not stored.ok then return stored end
 		party.pendingSkillStoneRewards = 0; party.pendingEventSkillStoneRewards = 0
+		party.pendingTreasureBonusSkillStoneRewards = nil
 		party.pendingEquipmentRewardRolls = 0; party.keepHighestEquipmentRoll = false
 		party.pendingBestEquipmentRolls = nil
 		return stored
@@ -723,6 +740,8 @@ script ManualProgressionCargoSupportLogic extends Logic
 		local runThemeId = self:ResolveRunThemeId(run)
 		for sourceIndex, source in ipairs(party.monsterDropSources or {}) do
 			if battleKey == "" or source.battleKey == battleKey then
+			-- Merged-run sources carry the grade of the content they came from; classic sources read the run row.
+			local sourceGradeOrder = source.dungeonGradeOrder or dungeonGradeOrder
 			local context = source.dropContext == "HIDDEN" and "HIDDEN" or "BASE"
 			local sourceMonster = _DungeonContentRepositoryLogic:GetMonsterDefinition(source.monsterId or "")
 			local sourceIsBoss = context == "HIDDEN" or source.encounterKind == "BOSS" or source.encounterKind == "HIDDEN_BOSS"
@@ -732,7 +751,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 			local tierBossRows = (source.tierRole or "") == ""
 				and (source.encounterKind == "HIDDEN_BOSS" or source.encounterKind == "DIMENSIONAL_BOSS")
 			for entryIndex, entry in ipairs(sourceEntries) do
-				if (entry.minGradeOrder or 1) <= dungeonGradeOrder
+				if (entry.minGradeOrder or 1) <= sourceGradeOrder
 					and (source.skillBooksOnly ~= true or entry.itemKind == "SKILL_STONE")
 					and not (tierBossRows and entry.itemKind == "SKILL_STONE") then
 				local salt = "monster-drop:" .. tostring(source.battleKey or "") .. ":" .. tostring(sourceIndex) .. ":" .. tostring(entry.entryId or entryIndex)
@@ -741,7 +760,9 @@ script ManualProgressionCargoSupportLogic extends Logic
 						chanceBp = _SettlementRewardPolicyLogic:ApplyThemeDropRateBp(chanceBp, runThemeId)
 					end
 					if context == "HIDDEN" then
-						chanceBp = math.floor(chanceBp * hiddenDropChanceBp / basisPoints)
+						local hiddenChanceBp = sourceGradeOrder == dungeonGradeOrder and hiddenDropChanceBp
+							or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_DROP_CHANCE_BP_GRADE_" .. tostring(sourceGradeOrder))
+						chanceBp = math.floor(chanceBp * hiddenChanceBp / basisPoints)
 					end
 					chanceBp = math.min(basisPoints, math.floor(chanceBp
 						* (basisPoints + (source.eventDropBonusBp or 0)) / basisPoints))

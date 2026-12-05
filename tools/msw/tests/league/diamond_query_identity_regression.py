@@ -20,8 +20,10 @@ class DiamondQueryIdentity(unittest.TestCase):
         cls.h = create_harness()
         cls.lua = cls.h.lua
         cls.h.load_class('DiamondLeagueRosterStorageLogic')
-        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/LeagueRuleData.csv').open(encoding='utf-8-sig') as stream:
-            cls.roster_size = next(int(row['value']) for row in csv.DictReader(stream) if row['ruleKey']=='ROSTER_SIZE')
+        cls.h.load_class('LeagueRivalRosterLogic', {'DiamondSideSize', 'DiamondGameCount', 'IsFormation', 'IsDiamondDefence'})
+        # Since the 2026-10-23 duel revamp a Diamond defence is the DIAMOND tier's battleSize members.
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/LeagueTierData.csv').open(encoding='utf-8-sig') as stream:
+            cls.roster_size = next(int(row['battleSize']) for row in csv.DictReader(stream) if row['tierId']=='DIAMOND')
         cls.lua.globals().rosterSize = cls.roster_size
 
     def setUp(self):
@@ -31,7 +33,10 @@ class DiamondQueryIdentity(unittest.TestCase):
                 AppendIndexedSnapshotKeys=function(_,index,min,max,limit,keys)
                     table.insert(keys,'one');table.insert(keys,'two')
                 end}
-            _LeagueCatalogLogic={GetRuleInteger=function(_,key) assert(key=='ROSTER_SIZE');return rosterSize end}
+            _LeagueCatalogLogic={GetTier=function(_,id) assert(id=='DIAMOND');return {tierId=id,battleSize=rosterSize,roundsToWin=2} end}
+            _RivalSquadGenerationLogic={IsValidCombatRosterOfSize=function(_,c,n) return type(c)=='table' and #c==n end}
+            _PlacementCombatGridLogic={CellCount=56,IsReserved=function(_,cell) return (cell-1)%8>=4 end}
+            _UtcSchedulePolicyLogic={NowUtcMs=function() return 1000 end}
             _SharedStoragePolicyCatalogLogic={GetInteger=function() return 100 end}
             _EndgameSnapshotStorageLogic={GetPowerIndex=function() return {} end,GetSnapshotStorage=function() return {} end}
             _SharedStorageBatchLogic={ReadGlobal=function() reads=reads+1;return {code=0,pages={}} end}
@@ -39,7 +44,15 @@ class DiamondQueryIdentity(unittest.TestCase):
             function snapshot(id)
                 local combatants={}
                 for i=1,rosterSize do combatants[i]={power=10} end
-                return {publicOwnerId=id,leagueTierId='DIAMOND',active=true,privateUserId='',combatants=combatants}
+                -- Duel defences (2026-10-23) carry one formation per Diamond game.
+                local formations={}
+                for game=1,3 do
+                    local slots,cells={},{}
+                    for i=1,rosterSize do slots[i]=i; cells[i]=(i-1)*8+1 end
+                    formations[game]={slots=slots,cells=cells}
+                end
+                return {publicOwnerId=id,leagueTierId='DIAMOND',active=true,privateUserId='',combatants=combatants,
+                    formations=formations}
             end
             function installRows(rows)
                 storedRows={}

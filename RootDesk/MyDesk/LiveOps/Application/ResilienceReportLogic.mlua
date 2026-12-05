@@ -1,0 +1,456 @@
+@Logic
+script ResilienceReportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void RegisterDiagnosticStatePort(table callbacks)
+		-- The composition root supplies sanitized account facts; transport never depends on account components.
+		self._T.diagnosticStatePort=callbacks
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterMakerFaultPort(table port)
+		-- The composition root installs the Maker-only fixture observer; the reporter never names the test asset.
+		self._T.makerFaultPort=port
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InitializeMemory()
+		-- This reporter owns only bounded volatile diagnostics, never account state or storage handles.
+		self._T.shapes,self._T.shapeBytes,self._T.droppedShapes=self._T.shapes or {},self._T.shapeBytes or 0,self._T.droppedShapes or 0
+		if self._T.events ~= nil then return end
+		self._T.events, self._T.windows, self._T.counters = {}, {}, {}
+		self._T.shapes,self._T.shapeBytes,self._T.droppedShapes={},0,0
+		self._T.seenEvents, self._T.seenOrder = {}, {}
+		self._T.gauges, self._T.gaugeCount = {}, 0
+		self._T.eventBytes, self._T.counterCount = 0, 0
+		self._T.droppedEvents, self._T.droppedWindows, self._T.droppedCounters = 0, 0, 0
+		self._T.producerId = _UtilLogic:NewGuid()
+		self._T.generation, self._T.sequence = (self._T.generation or 0) + 1, 0
+		self._T.started = _UtcSchedulePolicyLogic:NowUtcMs()
+		self._T.windowElapsed, self._T.flushElapsed = 0, 0
+		self._T.busy, self._T.timer, self._T.pending = false, 0, nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Enabled(string flagId)
+		-- Flag reads are memory-only and fail closed before a verified operational snapshot exists.
+		local ok, enabled = pcall(function() return _ResiliencePolicyLogic:IsEnabled(flagId) end)
+		return ok and enabled == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method string Token(string value)
+		-- Accept bounded schema labels; unstructured messages and account payloads never pass through.
+		if type(value) ~= "string" or #value < 1 or #value > 160 then return "UNKNOWN" end
+		if string.match(value, "^[%w_%.%/%:@%+%-]+$") == nil then return "UNKNOWN" end
+		return value
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StateShape(table state)
+		-- Copy lifecycle booleans without consulting mutable post-failure account state.
+		local result = {}
+		if type(state) ~= "table" then return result end
+		for _, key in ipairs({"LoadComplete", "LoadSucceeded", "RequestReady", "IsLoading", "UnsafeSession"}) do
+			if type(state[key]) == "boolean" then result[key] = state[key] end
+		end
+		if type(state.phase) == "string" then result.phase = self:Token(state.phase) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EventShape(Entity owner, table event)
+		-- Explicit allowlists discard payloads, raw exceptions, transaction bytes and credentials.
+		local allowed = {LOAD_FAILED=true, WRITE_UNCERTAIN=true, WRITE_BUDGET_EXCEEDED=true, REQUEST_EXCEPTION=true, REPAIRED=true,
+			ITEM_ISOLATED=true, DOMAIN_ISOLATED=true, ISOLATION_RELEASED=true, WRITE_ROLLFORWARD=true,
+			WRITE_ROLLBACK_COMPENSATED=true, RETRY_RECOVERED=true, CATALOG_INVALID=true, CATALOG_FALLBACK=true,
+			SHADOW_WOULD_REJECT=true, SLOW_RESPONSE=true, TERMINAL=true}
+		if type(event) ~= "table" or allowed[event.eventType] ~= true then return nil end
+		local snapshot, context = {}, {}
+		local statePort=self._T.diagnosticStatePort
+		if isvalid(owner) and statePort~=nil and statePort.read~=nil then
+			local state=statePort.read(owner)
+			snapshot,context=state.snapshot or {},state.context or {}
+		end
+		local result = {eventId=self:Token(event.eventId or _UtilLogic:NewGuid()), eventType=event.eventType,
+			code=self:Token(event.code or "UNKNOWN"), ruleId=self:Token(event.ruleId or "UNCLASSIFIED"),
+			ruleRevision=math.max(1, math.floor(tonumber(event.ruleRevision) or 1)), domain=self:Token(event.domain or "Account"),
+			build=self:Token(_SupportInquiryPolicyLogic.BuildId), env=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
+			occurredAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs(), producerId=self._T.producerId}
+		for _, key in ipairs({"incidentId", "originEventType", "causeCode", "patchHintId", "requestKind", "requestOperation",
+			"requestPhase", "exceptionType", "severity", "requestId", "action", "detailCode"}) do
+			if type(event[key]) == "string" and event[key] ~= "" then result[key] = self:Token(event[key]) end
+		end
+		for _, key in ipairs({"nativeWriteCode", "confirmationReadCode", "elapsedMs"}) do
+			local numberValue = tonumber(event[key])
+			if numberValue ~= nil and numberValue == numberValue and numberValue >= 0 and numberValue <= 9007199254740991 then result[key] = math.floor(numberValue) end
+		end
+		for _, key in ipairs({"evaluatedCount", "isolatedCount"}) do
+			local value = event[key]
+			if type(value) == "number" and value >= 0 and value <= 1000000 and value == math.floor(value) then result[key] = value end
+		end
+		if type(event.occurrenceCount)=="number" and event.occurrenceCount==math.floor(event.occurrenceCount)
+			and event.occurrenceCount>=1 and event.occurrenceCount<=10000 then result.occurrenceCount=event.occurrenceCount end
+		for _, key in ipairs({"ruleLocation", "failureLocation", "terminalTransitionLocation"}) do
+			local value = event[key] or snapshot[key]
+			if key=="ruleLocation" and (type(event.ruleLocation)~="string" or event.ruleLocation=="") then
+				-- Shared rule IDs have multiple emitters. Prefer this event's actual failure label over a generic map entry.
+				value=(type(event.failureLocation)=="string" and event.failureLocation~="" and event.failureLocation) or snapshot.ruleLocation
+			end
+			if _ResilienceSourceLocationLogic ~= nil then
+				value = _ResilienceSourceLocationLogic:Resolve(value or "", key == "ruleLocation" and result.ruleId or "")
+			end
+			if type(value) == "string" and #value <= 240 and string.match(value, "^[%w_%.%/%-]+:%d+$") then result[key] = value end
+		end
+		result.requestKind = self:Token(event.requestKind or context.requestKind or snapshot.requestKind
+			or (result.eventType == "LOAD_FAILED" and "LOGIN_BOOTSTRAP" or "SYSTEM_BACKGROUND"))
+		result.requestOperation = self:Token(event.requestOperation or context.requestOperation or snapshot.requestOperation or result.ruleId)
+		result.requestPhase = self:Token(event.requestPhase or context.requestPhase or snapshot.requestPhase or result.eventType)
+		if type(event.itemPath) == "string" and #event.itemPath <= 160 then
+			local path = string.gsub(event.itemPath, "%[%*%]", "")
+			if string.match(path, "^[%a_][%w_%.]*$") then result.itemPath = event.itemPath end
+		end
+		if type(event.valueShape) == "table" then
+			result.valueShape = {}
+			for _, key in ipairs({"valueType", "lengthBucket", "violation"}) do
+				local value = event.valueShape[key]
+				if type(value) == "string" and #value <= 48 and string.match(value, "^[%w_%+%-]+$") then result.valueShape[key] = value end
+			end
+		end
+		if type(event.preFailure or snapshot.preFailure) == "table" then result.preFailure = self:StateShape(event.preFailure or snapshot.preFailure) end
+		if type(event.postTransition) == "table" then result.postTransition = self:StateShape(event.postTransition) end
+		if type(event.stackFrames) == "table" then
+			result.stackFrames = {}
+			for i = 1, math.min(8, #event.stackFrames) do
+				local frame = event.stackFrames[i]
+				if type(frame) == "table" and type(frame.file) == "string" and #frame.file <= 200
+					and string.match(frame.file, "^[%w_%.%/%-]+$") and type(frame.line) == "number" and frame.line > 0 then
+					table.insert(result.stackFrames, {file=frame.file, line=math.floor(frame.line), ["function"]=self:Token(frame["function"] or "UNKNOWN")})
+				end
+			end
+		end
+		if isvalid(owner) and owner.PlayerComponent ~= nil then result.profileCode = self:Token(owner.PlayerComponent.ProfileCode) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Record(Entity owner, table event)
+		-- Gameplay never waits on diagnostics; serialization and queue failures are contained locally.
+		local ok = pcall(function()
+			self:InitializeMemory()
+			if type(event) ~= "table" then return end
+			if type(event.eventId) == "string" and self._T.seenEvents[event.eventId] then return end
+			self:RecordCounter("auto_action", self:Token(event.eventType or "UNKNOWN"), 1)
+			if not self:Enabled("RESILIENCE_REPORTING_ENABLED") then return end
+			local safe = self:EventShape(owner, event)
+			if safe == nil then self._T.droppedEvents += 1 return end
+			local raw = _HttpService:JSONEncode(safe)
+			if #raw > 4096 or #self._T.events >= 256 or self._T.eventBytes + #raw > 131072 then
+				self._T.droppedEvents += 1 return
+			end
+			local faultPort=self._T.makerFaultPort
+			if faultPort ~= nil and Environment:IsMakerPlay() and not Environment:IsPublishedPlay() then
+				pcall(function() faultPort.observeReport(safe) end)
+			end
+			table.insert(self._T.events, raw)
+			self._T.eventBytes += #raw
+			self._T.seenEvents[safe.eventId] = true
+			table.insert(self._T.seenOrder, safe.eventId)
+			if #self._T.seenOrder > 1024 then self._T.seenEvents[table.remove(self._T.seenOrder, 1)] = nil end
+		end)
+		if not ok then self._T.droppedEvents = (self._T.droppedEvents or 0) + 1 end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordShapes(table memo, table shapes, table excluded)
+		-- Accept value-free staged input shapes only after successful login; memo has no exported account identity.
+		local ok=pcall(function()
+			self:InitializeMemory()
+			if not self:Enabled("RESILIENCE_SHAPE_CAPTURE_ENABLED") then return end
+			local build=self:Token(_SupportInquiryPolicyLogic.BuildId)
+			if memo.build~=build then memo.build=build;memo.seen={};memo.count=0 end
+			for _,shape in ipairs(shapes or {}) do
+				if (excluded or {})[shape.domain]~=nil then continue end
+				local safe=_ResilienceShapeLogic:Normalize(shape)
+				if safe==nil then self._T.droppedShapes=self._T.droppedShapes+1;continue end
+				local signature=_ResilienceShapeLogic:Signature(safe)
+				if memo.seen[signature] then continue end
+				local raw=_HttpService:JSONEncode(safe)
+				if memo.count>=64 or #self._T.shapes>=64 or self._T.shapeBytes+#raw>262144 then self._T.droppedShapes=self._T.droppedShapes+1;continue end
+				table.insert(self._T.shapes,raw);self._T.shapeBytes=self._T.shapeBytes+#raw
+				memo.seen[signature]=true;memo.count=memo.count+1
+				self:RecordCounter("shape_captured",safe.domain,1)
+				if safe.incomplete then self:RecordCounter("shape_incomplete",safe.domain,1) end
+			end
+		end)
+		if not ok then self._T.droppedShapes=(self._T.droppedShapes or 0)+1;self:RecordCounter("shape_capture_failed","INPUT_SHAPE",1) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordCounter(string metric, string operation, number amount)
+		-- Counters are bounded deltas, not profile sets; no DataStorage or transport calls occur here.
+		if not self:Enabled("RESILIENCE_COUNTERS_ENABLED") then
+			self._T.counters, self._T.counterCount, self._T.gauges, self._T.gaugeCount = {}, 0, {}, 0
+			return
+		end
+		self:InitializeMemory()
+		local allowed = {login_attempted=true, login_succeeded=true, login_failed=true, login_degraded=true,
+			request_completed=true, request_failed=true, request_slow=true, request_max_ms=true,
+			request_inflight=true, request_unknown=true, client_wait_eligible=true, client_wait_timeout=true,
+			commit_success=true, commit_failed=true, commit_unknown=true, commit_exhausted=true,
+			rule_evaluated=true, auto_action=true,client_recovery_occurrences=true,shape_captured=true,shape_incomplete=true,shape_capture_failed=true}
+		if allowed[metric] ~= true or type(amount) ~= "number" or amount ~= amount or math.abs(amount) > 1000000000
+			or (amount < 0 and metric ~= "request_inflight") then return end
+		local label = self:Token(operation)
+		local key = metric .. ":" .. label
+		if metric == "request_inflight" then
+			local gauge = self._T.gauges[key]
+			if gauge == nil then
+				if self._T.gaugeCount >= 64 then self._T.droppedCounters += 1 return end
+				gauge = {metric=metric, operation=label, value=0}
+				self._T.gauges[key] = gauge
+				self._T.gaugeCount += 1
+			end
+			gauge.value = math.max(0, math.min(1000000000, gauge.value + math.floor(amount)))
+			return
+		end
+		local counter = self._T.counters[key]
+		if counter == nil then
+			if self._T.counterCount >= 192 then self._T.droppedCounters += 1 return end
+			counter = {metric=metric, operation=label, value=0}
+			self._T.counters[key] = counter
+			self._T.counterCount += 1
+		end
+		if metric == "request_max_ms" then counter.value = math.max(counter.value, math.floor(amount))
+		else counter.value = math.min(9007199254740991, counter.value + math.floor(amount)) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ObserveResponse(string operation, number elapsedMs, boolean failed)
+		-- The denominator is one observed logical result, not transport retries or in-flight work.
+		self:RecordCounter("request_completed", operation, 1)
+		if failed then self:RecordCounter("request_failed", operation, 1) end
+		if elapsedMs > 2000 then self:RecordCounter("request_slow", operation, 1) end
+		self:RecordCounter("request_max_ms", operation, elapsedMs)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordRuleEvaluation(string ruleId, number count)
+		-- Explicit successful/failed rule evaluation is required for patched-to-verified coverage.
+		self:RecordCounter("rule_evaluated", ruleId, count)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ObserveMarketSettlement(string outcome, string normalizedCode, string detailCode)
+		-- Only transient infrastructure outcomes form a streak; ordinary CAS/no-user skips are neutral.
+		self:InitializeMemory()
+		if outcome == "SUCCESS" or outcome == "NO_CHANGE" then
+			self._T.marketFailureStreak = 0
+			self:Record(nil, {eventType="RETRY_RECOVERED", ruleId="MARKET.PERIODIC_SETTLEMENT", domain="Market",
+				code=outcome, requestKind="SYSTEM_PERIODIC", requestOperation="MARKET_PERIODIC_SETTLEMENT"})
+			return
+		end
+		if outcome == "CONFLICT_SKIPPED" or outcome == "NO_USERS_SKIPPED" then return end
+		local code = self:Token(normalizedCode)
+		local detail = self:Token(detailCode)
+		local transient = code == "1000001" or code == "1000004" or code == "1000006"
+			or detail == "1000001" or detail == "1000004" or detail == "1000006"
+		local immediate = code == "1000005" or detail == "1000005" or code == "MARKET_STORAGE_CAPACITY"
+			or code == "MARKET_CATALOG_INVALID" or code == "MARKET_DECODE_FAILED" or code == "MARKET_PART_MISSING"
+			or code == "MARKET_SETTLEMENT_FAILED"
+		if not transient and not immediate then return end
+		self._T.marketFailureStreak = (self._T.marketFailureStreak or 0) + 1
+		self:Record(nil, {eventType="LOAD_FAILED", ruleId="MARKET.PERIODIC_SETTLEMENT", domain="Market",
+			code=code, detailCode=detail, causeCode=code, requestKind="SYSTEM_PERIODIC", requestOperation="MARKET_PERIODIC_SETTLEMENT",
+			severity=immediate and "SEV1" or "SEV2", patchHintId="INSPECT_MARKET_STORAGE_OR_CATALOG"})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CaptureStorageCounters()
+		-- Derive deltas from already observed native calls; this must never initiate a storage read.
+		local ok, snapshot = pcall(function() return _DiagnosticLogLogic:StorageMetricsSnapshot() end)
+		if not ok or type(snapshot) ~= "table" or type(snapshot.buckets) ~= "table" then return end
+		local generation = tostring(snapshot.instanceToken) .. ":" .. tostring(snapshot.generation)
+		if self._T.storageGeneration ~= generation then self._T.storageGeneration = generation self._T.storagePrior = {} end
+		local count = 0
+		for key, bucket in pairs(snapshot.buckets) do
+			count += 1
+			if count > 256 then
+				self._T.droppedCounters += 1
+				break
+			end
+			local old = self._T.storagePrior[key] or {exhausted=0}
+			local exhausted = math.max(0, tonumber(bucket.exhausted) or 0)
+			if exhausted > old.exhausted then self:RecordCounter("commit_exhausted", self:Token(bucket.group or "STORAGE"), exhausted-old.exhausted) end
+			self._T.storagePrior[key] = {exhausted=exhausted}
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Envelope()
+		-- A fresh immutable batch identity distinguishes delivery retry from new observations.
+		return {kind="DE_LIVEOPS_HEALTH", schemaVersion=1, sampleId=_UtilLogic:NewGuid(),
+			worldId=Environment.WorldId, environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
+			buildId=self:Token(_SupportInquiryPolicyLogic.BuildId), observedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs(),
+			coverage="RESILIENCE_V1", resilienceVersion=1, resilienceEvents={}}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CaptureWindow()
+		-- Read existing memory counters only. A missing transport cache never triggers configuration IO.
+		self:InitializeMemory()
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		local reporting = self:Enabled("RESILIENCE_REPORTING_ENABLED")
+		local countersEnabled = self:Enabled("RESILIENCE_COUNTERS_ENABLED")
+		if not countersEnabled then
+			-- A disabled counter channel must not emit heartbeats or carry old deltas into a later enabled window.
+			self._T.counters,self._T.counterCount,self._T.gauges,self._T.gaugeCount={},0,{},0
+			self._T.windows,self._T.started={},now
+			if self._T.pending~=nil and self._T.pending.window then self._T.pending=nil end
+			return
+		end
+		self:CaptureStorageCounters()
+		local counters = {}
+		for _, value in pairs(self._T.counters) do table.insert(counters, value) end
+		for _, value in pairs(self._T.gauges) do table.insert(counters, {metric=value.metric, operation=value.operation, value=value.value}) end
+		self._T.sequence += 1
+		local active = 0
+		for _, player in ipairs(_UserService.UserEntities.Values) do if isvalid(player) then active += 1 end end
+		local document = self:Envelope()
+		document.resilienceWindow = {producerId=self._T.producerId, generation=self._T.generation, sequence=self._T.sequence,
+			windowStartedAtUtcMs=self._T.started, windowEndedAtUtcMs=now, counters=counters,
+			activeSessions=active, droppedEvents=self._T.droppedEvents, droppedWindows=self._T.droppedWindows,
+			droppedCounters=self._T.droppedCounters, droppedShapes=self._T.droppedShapes, reportingEnabled=reporting, countersEnabled=countersEnabled}
+		local evidenceOk, evidence = pcall(function() return _OperationalFlagLogic:GetApplicationEvidence() end)
+		if evidenceOk and type(evidence) == "table" then
+			local rows = {}
+			for i = 1, math.min(32, #evidence) do
+				local row = evidence[i]
+				table.insert(rows, {flagId=self:Token(row.flagId), revision=row.revision,
+					effectiveValue=row.effectiveValue == true, snapshotVerified=row.snapshotVerified == true,
+					source=self:Token(row.source), atUtcMs=row.atUtcMs,
+					buildId=self:Token(row.buildId), worldInstanceId=self:Token(row.worldInstanceId)})
+			end
+			document.resilienceWindow.flagApplications = rows
+		end
+		if countersEnabled then
+			local raw = _HttpService:JSONEncode(document)
+			if #raw <= 32768 and #self._T.windows < 3 and now > self._T.started and now - self._T.started <= 300000 then
+				table.insert(self._T.windows, {raw=raw, id=document.sampleId, count=0, window=true})
+				self._T.droppedEvents, self._T.droppedWindows, self._T.droppedCounters = 0, 0, 0
+				self._T.droppedShapes=0
+			else self._T.droppedWindows += 1 end
+		end
+		self._T.counters, self._T.counterCount, self._T.started = {}, 0, now
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Flush()
+		-- One yielding HTTP operation is isolated from player requests; each immutable batch has three attempts.
+		self:InitializeMemory()
+		if self._T.busy then return end
+		local reporting = self:Enabled("RESILIENCE_REPORTING_ENABLED")
+		local counters = self:Enabled("RESILIENCE_COUNTERS_ENABLED")
+		local shapes = self:Enabled("RESILIENCE_SHAPE_CAPTURE_ENABLED")
+		if not reporting then self._T.events, self._T.eventBytes = {}, 0 end
+		if not shapes then self._T.shapes,self._T.shapeBytes={},0 end
+		if not counters then
+			self._T.windows,self._T.counters,self._T.counterCount,self._T.gauges,self._T.gaugeCount={},{},0,{},0
+			self._T.started=_UtcSchedulePolicyLogic:NowUtcMs()
+		end
+		if not reporting and not counters and not shapes then self._T.pending=nil;return end
+		local pending = self._T.pending
+		if pending~=nil and ((pending.shape and not shapes) or (pending.window and not counters)
+			or (not pending.window and not pending.shape and not reporting)) then self._T.pending=nil;pending=nil end
+		if pending == nil then
+			if #self._T.windows > 0 then pending = table.remove(self._T.windows, 1)
+			elseif #self._T.events > 0 then
+				local document = self:Envelope()
+				local size = 0
+				while #self._T.events > 0 and #document.resilienceEvents < 32 and size + #self._T.events[1] < 30000 do
+					local raw = table.remove(self._T.events, 1)
+					self._T.eventBytes -= #raw
+					size += #raw
+					table.insert(document.resilienceEvents, _HttpService:JSONDecode(raw))
+				end
+				pending = {raw=_HttpService:JSONEncode(document), id=document.sampleId, count=#document.resilienceEvents, window=false}
+			elseif #self._T.shapes>0 then
+				local document=self:Envelope();document.resilienceShapes={};local size=0
+				while #self._T.shapes>0 and #document.resilienceShapes<4 and size+#self._T.shapes[1]<28000 do
+					local raw=table.remove(self._T.shapes,1);self._T.shapeBytes=self._T.shapeBytes-#raw;size=size+#raw
+					table.insert(document.resilienceShapes,_HttpService:JSONDecode(raw))
+				end
+				pending={raw=_HttpService:JSONEncode(document),id=document.sampleId,count=#document.resilienceShapes,window=false,shape=true}
+			end
+			if pending == nil then return end
+			pending.attempts, pending.created = 0, _UtilLogic.ElapsedSeconds
+			self._T.pending = pending
+		end
+		local generation = self._T.generation
+		if _UtilLogic.ElapsedSeconds < (pending.nextAttempt or 0) then return end
+		self._T.busy = true
+		local ok, result = pcall(function() return _LiveOpsTransportStorageLogic:SendCachedRaw(pending.raw, pending.id) end)
+		if self._T.generation ~= generation then return end
+		self._T.busy = false
+		-- No request was started for a cold cache/budget denial. Still expire bounded memory after five minutes.
+		local attempted = not ok or result.attempted == true
+		if attempted then
+			pending.attempts += 1
+			pending.nextAttempt = _UtilLogic.ElapsedSeconds + math.min(60, 5 * 2 ^ pending.attempts)
+		end
+		if ok and result.ok == true then self._T.pending = nil
+		elseif pending.attempts >= 3 or _UtilLogic.ElapsedSeconds - pending.created >= 300 then
+			if pending.shape then self._T.droppedShapes=self._T.droppedShapes+pending.count
+			elseif pending.window then
+				self._T.droppedWindows += 1
+			else
+				self._T.droppedEvents += pending.count
+			end
+			self._T.pending = nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Boot marker verifies the authored producer registered; it does not claim delivery.
+		self:InitializeMemory()
+		log("[VRF] RESILIENCE_REPORT_READY memory_only=true")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- Scheduling is frame-cheap; the one-shot callback owns any yielding HTTP call.
+		self:InitializeMemory()
+		self._T.windowElapsed += delta
+		self._T.flushElapsed += delta
+		if self._T.windowElapsed >= 60 then
+			self._T.windowElapsed = 0
+			pcall(function() self:CaptureWindow() end)
+		end
+		if self._T.flushElapsed < 5 or self._T.busy or self._T.timer > 0 then return end
+		self._T.flushElapsed = 0
+		local generation = self._T.generation
+		local reserved, timerId = pcall(function()
+			return _TimerService:SetTimerOnce(function()
+				if self._T.generation ~= generation then return end
+				self._T.timer = 0
+				local ok = pcall(function() self:Flush() end)
+				if not ok then self._T.busy = false self._T.droppedEvents += 1 end
+			end, 0.01)
+		end)
+		-- A failed reservation retains the bounded queue until the next ordinary flush tick.
+		self._T.timer = reserved and timerId or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- There is deliberately no leave flush, durable fallback, or account write for telemetry.
+		local timerId = self._T.timer or 0
+		self._T.generation = (self._T.generation or 0) + 1
+		self._T.events, self._T.windows, self._T.counters, self._T.pending = nil, nil, nil, nil
+		self._T.shapes,self._T.shapeBytes=nil,0
+		self._T.timer, self._T.busy = 0, false
+		-- Invalidate callbacks before native cleanup; a cleanup exception cannot revive this producer.
+		if timerId > 0 then pcall(function() _TimerService:ClearTimer(timerId) end) end
+	end
+end

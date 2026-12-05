@@ -235,11 +235,15 @@ class MarketSystemSkillPolicy(unittest.TestCase):
             outgoing.skillSlots.slot2='copy-only'
             assert(_CharacterDataComponent:FindCharacter(source.characterId).skillSlots.slot2=='')
             outgoing=_CharacterDataComponent:BuildMarketSnapshot(source.characterId)
+            -- 2026-10-21: releases no longer list members; a legacy auction stored by the former flow still settles.
             local state=market:CreateState()
-            local r=market:ApplyAction(state,'RESERVE_RELEASE',{operationId='release-op',listingId='released:1',
-                sellerProfileCode='seller',sellerExpeditionName='Seller',releaseFingerprint='release-fp',character=outgoing},1000)
-            assert(r.ok,r.code)
-            assert(market:ApplyAction(state,'ACTIVATE_RELEASE',{listingId='released:1'},1001).ok)
+            state.listings['released:1']={schemaVersion=1,listingId='released:1',assetId='released:1',
+                sourceType='USER_RELEASE',state='LISTED',character=outgoing,releaseFingerprint='release-fp',
+                sellerProfileCode='seller',sellerExpeditionName='Seller',createdAtUtcMs=1001,
+                acceptUntilUtcMs=1001+604800000,auctionEndsAtUtcMs=0,startPrice=100,currentBid=0,
+                currentBidderProfileCode='',currentBidderExpeditionName='',releasePayout=50,version=2,
+                appliedOps={schemaVersion=1}}
+            table.insert(state.listingOrder,'released:1')
             state=roundtrip(state)
             local listing=state.listings['released:1']
             assertSameSkills(expected,listing.character)

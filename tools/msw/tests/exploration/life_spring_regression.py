@@ -150,7 +150,7 @@ class LifeSpringRegression(unittest.TestCase):
     def test_status_hud_and_invalid_outcome_mapping(self):
         self.lua.execute('''
             _AppearanceCodeLogic={EnsureCode=function() return 'x' end,Decode=function() return {} end}
-            _AvatarEquipmentAppearanceLogic={BuildWithWeaponTemplate=function() return {} end}
+            _AvatarEquipmentAppearanceLogic={BuildWithWeaponTemplate=function() return {} end,BuildWithEquipment=function() return {} end}
             local party={snapshots={{characterId='a',injurySeverity='NONE'}},eventEffectTick=10,
                 eventEffects={TEMP_DAMAGE_TAKEN={valueBp=2000,expiresTick=60}}}
             local hp={{memberIndex=1,hpBp=7000,hpPercent=70}}

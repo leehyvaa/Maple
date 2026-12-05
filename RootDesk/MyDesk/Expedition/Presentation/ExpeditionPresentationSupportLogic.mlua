@@ -1,7 +1,13 @@
 @Logic
 script ExpeditionPresentationSupportLogic extends Logic
 	property table PendingManualSettlement = nil
+	property table SettlementRecoveryPort = nil
 
+	@ExecSpace("ClientOnly")
+	method void RegisterSettlementRecoveryPort(table port)
+		-- The UI composition root installs claim reconciliation so presentation support never names the recovery screen.
+		self.SettlementRecoveryPort = port
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -11,6 +17,9 @@ script ExpeditionPresentationSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportApplyExpeditionRequestEnvelope(string sessionKey, string operation, table envelope)
+		-- Reconcile the original claim before a closed screen can discard its proof.
+		local recovery = self.SettlementRecoveryPort
+		if recovery ~= nil and recovery.consume(operation,envelope) then return end
 		local view = _ExpeditionPresentationViewRegistryLogic:GetContext(sessionKey)
 		if view == nil then return end
 

@@ -91,7 +91,7 @@ script LiveOpsCatalogLogic extends Logic
 		end
 		local definitionFound = self.Events ~= nil and self.Events[eventId] ~= nil
 		if not definitionFound then
-			local data = _DataService:GetTable("LiveOpsEventData")
+			local data = _GameDataRepositoryLogic:GetTable("LiveOpsEventData")
 			for row = 1, data ~= nil and data:GetRowCount() or 0 do
 				if (data:GetCell(row, "eventId") or "") == eventId then definitionFound = true break end
 			end
@@ -128,9 +128,9 @@ script LiveOpsCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildCandidate(table eventOverrides, table announcementOverrides)
 		-- Validates a complete snapshot using the two override documents already fetched by refresh.
-		local eventData = _DataService:GetTable("LiveOpsEventData")
-		local flagData = _DataService:GetTable("OperationalFlagData")
-		local messageData = _DataService:GetTable("GMMessageData")
+		local eventData = _GameDataRepositoryLogic:GetTable("LiveOpsEventData")
+		local flagData = _GameDataRepositoryLogic:GetTable("OperationalFlagData")
+		local messageData = _GameDataRepositoryLogic:GetTable("GMMessageData")
 		if eventData == nil or flagData == nil or messageData == nil then return { ok = false, code = "DATASET_MISSING" } end
 		local events, flags, messages = {}, {}, {}
 		for row = 1, eventData:GetRowCount() do

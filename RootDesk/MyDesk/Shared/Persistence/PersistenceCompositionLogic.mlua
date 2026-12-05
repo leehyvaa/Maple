@@ -8,8 +8,93 @@ script PersistenceCompositionLogic extends Logic
 		-- the DB manager call only its ports. This root is the one place that knows the components and
 		-- applications behind them, and nothing calls it.
 		self:InstallPersistenceHooksLogicPorts()
+		self:InstallLoadIsolationPorts()
+		self:InstallCatalogResiliencePorts()
+		self:InstallJournalAccountObservationPorts()
+		self:InstallBootstrapWorkflowPorts()
+		self:InstallResilienceRecoveryPorts()
+		self:InstallResilienceReportingPorts()
+		self:InstallRegistryObservationPorts()
+		self:InstallProjectionObservationPorts()
 		self:InstallOperatorAccountResetLogicPorts()
+		self:InstallOperatorTypedRepairPorts()
+		self:InstallPlayerBootstrapLogicPorts()
+		-- Storage adapters reach the Maker-only fault fixture through these hooks instead of naming the test asset.
+		-- Each call site keeps its own Published/Maker guard and pcall; the fixture still checks its operator flag.
+		self:InstallSharedStorageMakerFaultPorts()
+		self:InstallResilienceReportMakerFaultPorts()
+		self:InstallJournalMakerFaultPorts()
+		self:InstallBootstrapWriteMakerFaultPorts()
 		log("DE-PERSIST PORTS_WIRED")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallPlayerBootstrapLogicPorts()
+		-- Post-flush release of a departing owner's rejected Champions season-create ticket.
+		_PlayerBootstrapLogic:RegisterLeaveReleasePort({
+			AfterFlush = function(owner) _ChampionsCommandRecoveryLogic:ReleaseInitializerOnLeave(owner) end
+		})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallSharedStorageMakerFaultPorts()
+		-- Fault flag and reset-inbox read hook for the shared storage adapter.
+		_SharedStorageLogic:RegisterMakerFaultPort({
+			enabled=function() return _ResiliencePolicyLogic:IsEnabled("RESILIENCE_FAULT_INJECTION_ENABLED") end,
+			beforeResetInboxRead=function(storageName, key) return _ResilienceMakerFaultFixtureLogic:BeforeResetInboxRead(storageName, key) end})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallResilienceReportMakerFaultPorts()
+		-- Fixture observer for sanitized resilience reports.
+		_ResilienceReportLogic:RegisterMakerFaultPort({
+			observeReport=function(safe) _ResilienceMakerFaultFixtureLogic:ObserveReport(safe) end})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallJournalMakerFaultPorts()
+		-- Write ACK masking and confirmation read hooks for the account journal.
+		_LiveOpsJournalStorageLogic:RegisterMakerFaultPort({
+			maskAccountWriteAck=function(owner, reason, acknowledgement) return _ResilienceMakerFaultFixtureLogic:MaskAccountWriteAck(owner, reason, acknowledgement) end,
+			beforeAccountConfirmation=function(owner) return _ResilienceMakerFaultFixtureLogic:BeforeAccountConfirmation(owner) end})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallBootstrapWriteMakerFaultPorts()
+		-- Native absence observer for the bootstrap write batch.
+		_PersistenceBootstrapWriteBatchLogic:RegisterMakerFaultPort({
+			observeNativeAbsence=function(owner, pageRead, legacy) _ResilienceMakerFaultFixtureLogic:ObserveNativeAbsence(owner, pageRead, legacy) end})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallCatalogResiliencePorts()
+		-- Lower catalog readers receive narrow policy/telemetry capabilities without naming storage services.
+		_CatalogResiliencePortLogic:RegisterPolicyPort(function(flag) return _ResiliencePolicyLogic:IsEnabled(flag) end)
+		_CatalogResiliencePortLogic:RegisterReportPort(function(event) _ResilienceReportLogic:Record(nil, event) end)
+		_CatalogResiliencePortLogic:RegisterRulePort(function(ruleId, count) _ResilienceReportLogic:RecordRuleEvaluation(ruleId, count) end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallJournalAccountObservationPorts()
+		-- Storage receives only existing account-write barriers and a detached immutable chest identifier DTO.
+		_LiveOpsJournalStorageLogic:RegisterAccountObservationPort({
+			pending=function(profile)
+				for _,owner in ipairs(_UserService.UserEntities.Values) do
+					if isvalid(owner) and owner.PlayerComponent~=nil and owner.PlayerComponent.ProfileCode==profile then
+						local state=_PersistenceHooksLogic:SaveCoordinatorState(owner)
+						return state.writeInProgress==true or state.recoveryPending==true
+					end
+				end
+				return false
+			end,
+			chest=function(owner)
+				local league=isvalid(owner) and owner:GetComponent("script.PlayerLeagueComponent") or nil
+				local data=league~=nil and league:GetData() or nil
+				local settlement=data~=nil and data.pendingSettlement or nil
+				local chest=settlement~=nil and settlement.rewardChest or nil
+				if chest==nil then return nil end
+				return {operationId=chest.grantOperationId,settlementId=settlement.settlementId,pickedSlot=chest.pickedSlot}
+			end})
 	end
 
 	@ExecSpace("ServerOnly")
@@ -19,6 +104,132 @@ script PersistenceCompositionLogic extends Logic
 			start = function(job) return _OperatorAccountResetPreparationLogic:Start(job) end,
 			notify = function(job, stage, code) _OperatorAccountResetPreparationLogic:Notify(job, stage, code) end,
 			requireStoredActor = function(job) return _OperatorAccountResetPreparationLogic:RequireStoredActor(job) end })
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallResilienceReportingPorts()
+		-- A diagnostic snapshot is a read-only input to transport; no reporter can mutate or load an account.
+		_ResilienceReportLogic:RegisterDiagnosticStatePort({read=function(owner)
+			return _PersistenceResiliencePortLogic:ReadResilienceState(owner)
+		end})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallRegistryObservationPorts()
+		-- Domain admission reports through a lower read-only port, without owning transport dependencies.
+		_PersistenceDomainRegistryLogic:RegisterObservationPort({
+			record=function(owner,event)_ResilienceReportLogic:Record(owner,event)end,
+			rule=function(ruleId,count)_ResilienceReportLogic:RecordRuleEvaluation(ruleId,count)end})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallProjectionObservationPorts()
+		-- Safe DTO construction emits metadata only; transport cannot become a prerequisite for projection.
+		_PlayerClientSnapshotProjectorLogic:RegisterObservationPort({
+			record=function(owner,event)_ResilienceReportLogic:Record(owner,event)end,
+			rule=function(ruleId,count)_ResilienceReportLogic:RecordRuleEvaluation(ruleId,count)end})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallResilienceRecoveryPorts()
+		-- One-way wiring keeps account state, shared business continuation, and client RPC ownership distinct.
+		_PersistenceResiliencePortLogic:RegisterResilienceRecoveryPort({
+			confirmedRequest=function(owner,proof)
+				local bridge=isvalid(owner) and owner:GetComponent("script.GameRequestBridgeComponent") or nil
+				if bridge==nil or proof.code~="CHAMPIONS_SHARED_CONFIRMED" then return false end
+				bridge:PublishObservedCandidate(proof)
+				return true
+			end,
+			flushConfirmedRequest=function(owner,operation,requestId)
+				return _ChampionsCommandRecoveryLogic:FlushAcknowledgedRequest(owner,operation,requestId)
+			end,
+			ownedWrite=function(key,previous,nextRaw)return _ReleasedOwnedWritePolicyLogic:ValidateRawChange(key,previous,nextRaw)end,
+			runtime=function(owner,metadata)
+				if metadata.family=="AUTO_TAKEOVER" then return _EphemeralTakeoverRecoveryLogic:Finalize(owner,metadata) end
+				return {ok=false,code="RUNTIME_CONTINUATION_UNKNOWN"}
+			end,
+			trackUnit=function(owner,unit)
+				local save=isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
+				if save~=nil and save._T.requestUnits~=nil then table.insert(save._T.requestUnits,unit) end
+			end,
+			shellBarrier=function(owner,enabled)
+				local save=isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
+				if save==nil or (not enabled and (save.Closing or save.OperationInProgress or save.WriteInProgress)) then return false end
+				save._T.isolatedDomains=save._T.isolatedDomains or {}
+				if enabled then
+					-- These released schema keys stay available even when the catalog itself cannot load.
+					for _,key in ipairs({"PlayerCore","Resources","Characters","Inventory","Squads","ActiveRun","PendingJobs",
+						"RunHistory","QuestProgress","AchievementProgress","GameplayFactOutbox","GeneralMail","League"}) do
+						if save._T.isolatedDomains[key]==nil then save._T.isolatedDomains[key]="PROTECTED_SHELL" end
+					end
+				else
+					for key,reason in pairs(save._T.isolatedDomains) do
+						if reason=="PROTECTED_SHELL" then save._T.isolatedDomains[key]=nil end
+					end
+				end
+				return true
+			end,
+			protectWrite=function(owner,reason,operation)
+				local save=isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
+				return save~=nil and save:IsolateUnrecoverableWrite(reason,operation)
+			end,
+			identity=function(owner)
+				local bridge=isvalid(owner) and owner:GetComponent("script.GameRequestBridgeComponent") or nil
+				return {requestId=bridge~=nil and bridge._T.authorizedRequestId or "",
+					requestOperation=bridge~=nil and bridge._T.activeOperation or ""}
+			end,
+			state=function(owner)
+				local manager=isvalid(owner) and owner.GetComponent~=nil and owner:GetComponent("script.PlayerDBManagerComponent") or nil
+				if manager==nil then return {} end
+				return {present=true,snapshot=manager._T.persistenceFailureSnapshot or {},context=manager._T.resilienceRequestContext or {},
+					loadAttempt=manager.LoadAttempt,loadComplete=manager.LoadComplete,loadSucceeded=manager.LoadSucceeded,
+					requestReady=manager.RequestReady,isLoading=manager.IsLoading,unsafeSession=manager.UnsafeSession,
+					protectedShell=manager._T.protectedShell==true,
+					bootstrapStage=manager._T.bootstrapMigrationStage,accountKind=manager._T.bootstrapAccountKind,
+					exceptionType=manager._T.bootstrapExceptionType,exceptionContext=manager._T.bootstrapExceptionContext,
+					relatedIncidentId=manager._T.persistenceIncidentId}
+			end,
+			notify=function(owner,kind,detail)self:SendRecoveryNotification(owner,kind,detail)end,
+			business=function(owner,family)
+				if family=="BOOTSTRAP_HOOKS" then
+					return _PlayerBootstrapWorkflowSupportLogic:ResumeDeferredHooks(owner:GetComponent("script.PlayerDBManagerComponent"))
+				end
+				if family=="CHAMPIONS_SEASON" then return _ChampionsCommandRecoveryLogic:Finalize(owner) end
+				if family=="MANUAL_RUNTIME" then return _ManualRuntimeRecoveryLogic:Finalize(owner) end
+				if family=="AUTO_RUNTIME" then return _AutoRuntimeRecoveryLogic:Finalize(owner) end
+				if family=="DIAMOND_REGISTRATION" then return _DiamondLeagueRegistrationLogic:Finalize(owner) end
+				if family=="ALLIANCE_FINANCIAL" then return _EndgameApplicationSupportLogic:ReconcileConfirmedAccountWrite(owner) end
+				if family=="MARKET_BIDS" or family=="MARKET_RELEASES" or family=="MARKET_ENTITLEMENTS" then
+					return _TransferMarketApplicationLogic:ReconcileConfirmedAccountWrite(owner,family)
+				end
+				return {ok=false,code="CONTINUATION_FAMILY_INVALID"}
+			end,
+			plan=function(owner)
+				local settings=_ResilienceScopedRepairLogic:BuildPlan(owner)
+				if settings.ok then return settings end
+				return _LegacyTerminalMigrationLogic:BuildScopedPlan(owner)
+			end,
+			validate=function(owner,plan,requireFlags)
+				if type(plan)~="table" then return false end
+				if plan.ruleId=="OPERATOR_TYPED_REPAIR" then return _OperatorRepairPlanLogic:Validate(owner,plan,requireFlags) end
+				if plan.ruleId=="PERSIST.LEGACY_TERMINAL" then return _LegacyTerminalMigrationLogic:ValidateScopedPlan(owner,plan,requireFlags) end
+				return _ResilienceScopedRepairLogic:ValidatePlan(owner,plan,requireFlags)
+			end,
+			apply=function(owner,plan)
+				if plan.ruleId=="OPERATOR_TYPED_REPAIR" then return _OperatorRepairPlanLogic:ApplyConfirmed(owner,plan) end
+				if plan.ruleId=="PERSIST.LEGACY_TERMINAL" then return _LegacyTerminalMigrationLogic:ApplyScopedConfirmed(owner,plan) end
+				return _ResilienceScopedRepairLogic:ApplyConfirmed(owner,plan)
+			end
+		})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallOperatorTypedRepairPorts()
+		-- Operator approval and audit publication remain outside the frozen persistence recipe wrapper.
+		_OperatorRepairPlanLogic:RegisterApplicationPort({
+			canSubmit=function(metadata)return _OperatorTypedRepairLogic:CanSubmit(metadata)end,
+			confirmed=function(metadata)_OperatorTypedRepairLogic:QueueConfirmedAudit(metadata)end
+		})
 	end
 
 	@ExecSpace("ServerOnly")
@@ -45,6 +256,10 @@ script PersistenceCompositionLogic extends Logic
 		_PersistenceHooksLogic:RegisterAccountChangedPort(function(owner)
 			_OperatorPlayerDirectoryLogic:NoteAccountChanged(owner)
 		end)
+		_PersistenceHooksLogic:RegisterRequestWaitersPort({resolveSilent=function(owner)
+			local bridge = isvalid(owner) and owner:GetComponent("script.GameRequestBridgeComponent") or nil
+			if bridge ~= nil then bridge:ResolveSilentWaiters() end
+		end})
 		_PersistenceHooksLogic:RegisterSaveCoordinatorStatePort(function(owner)
 			local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
@@ -53,8 +268,19 @@ script PersistenceCompositionLogic extends Logic
 				present = save ~= nil, closing = save ~= nil and save.Closing == true,
 				writeInProgress = save ~= nil and save.WriteInProgress == true,
 				operationInProgress = save ~= nil and save.OperationInProgress == true,
+				domainGenerations=save~=nil and save.DomainGenerations or {},
+				savedDomainGenerations=save~=nil and save.SavedDomainGenerations or {},
+				loadIsolatedDomains = manager ~= nil and manager._T ~= nil and manager._T.loadIsolatedDomains or {},
+				blockedDomains = save ~= nil and save.GetBlockedDomains ~= nil and save:GetBlockedDomains() or {},
+				recoveryPending = save ~= nil and save._T ~= nil and save._T.pendingWriteRecovery ~= nil,
 				resetBackupPreparing = save ~= nil and save._T ~= nil and save._T.resetBackupPreparing ~= nil,
 				bufferExploration = save ~= nil and save.BufferExplorationEnabled == true }
+		end)
+		_PersistenceHooksLogic:RegisterResumeWriteRecoveryPort(function(owner, incidentId)
+			if not isvalid(owner) then return end
+			---@type PlayerSaveCoordinatorComponent
+			local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+			if save ~= nil then save:ResumeWriteRecovery(incidentId) end
 		end)
 		_PersistenceHooksLogic:RegisterAccountOperationPort(function(owner, reason, invoke)
 			if not isvalid(owner) then return { ok = false, code = "PROFILE_NOT_LOADED" } end
@@ -106,5 +332,101 @@ script PersistenceCompositionLogic extends Logic
 		end)
 	end
 
+
+
+	@ExecSpace("ServerOnly")
+	method void InstallLoadIsolationPorts()
+		-- The registry owns policy only; composition supplies access to live account protection flags.
+		_PersistenceDomainRegistryLogic:RegisterLoadIsolationStatePort(function(owner)
+			local state=owner~=nil and _PersistenceHooksLogic:SaveCoordinatorState(owner) or {blockedDomains={},loadIsolatedDomains={}}
+			-- Read only the completed validation's memory. Never re-enter a failed catalog from a login hook or poll.
+			local readiness=_ProjectReadinessLogic~=nil and _ProjectReadinessLogic._T or nil
+			local features=readiness~=nil and readiness.blockedFeatures or {}
+			local invalid=readiness~=nil and readiness.invalidOwners or {}
+			state.mailCatalogUnavailable=features.MAIL~=nil or invalid.MailCatalogLogic==true or invalid.OperationsPolicyCatalogLogic==true
+			return state
+		end)
+		_PersistenceDomainRegistryLogic:RegisterLoadIsolationPort(function(owner, domains, blocked, reason)
+			if not isvalid(owner) then return false end
+			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+			local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+			if manager == nil or save == nil then return false end
+			manager._T.loadIsolatedDomains = manager._T.loadIsolatedDomains or {}
+			save._T.isolatedDomains = save._T.isolatedDomains or {}
+			for _, key in ipairs(domains) do manager._T.loadIsolatedDomains[key] = reason end
+			for _, key in ipairs(blocked) do save._T.isolatedDomains[key] = reason end
+			return true
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallBootstrapWorkflowPorts()
+		-- This root alone resolves the typed player component and concrete bootstrap phase implementation.
+		_PersistenceBootstrapPortLogic:RegisterWorkflowPort({
+			deferLoginSettlement=function(owner,detail)
+				local save=isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
+				if save==nil then return {ok=false,code="OWNER_GONE"} end
+				return _PersistenceRecoverySupportLogic:DeferLoginSettlement(save:BuildPersistenceContext(),detail)
+			end,
+			readLoginSettlement=function(owner)
+				local save=isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
+				local pending=save~=nil and (save._T.pendingBusinessContinuations or {}).BOOTSTRAP_HOOKS or nil
+				return pending~=nil and pending.owner==owner and pending.settlementClaims or {}
+			end,
+			commit=function(owner,context,batch) return _PlayerBootstrapCommitSupportLogic:Commit(owner:GetComponent("script.PlayerDBManagerComponent"),context,batch) end,
+			resumeCommit=function(owner) _PlayerBootstrapCommitSupportLogic:Resume(owner:GetComponent("script.PlayerDBManagerComponent")) end,
+			backupBarrier=function(owner,pending,enabled) return _PlayerBootstrapCommitSupportLogic:SetBarrier(owner:GetComponent("script.PlayerDBManagerComponent"),owner:GetComponent("script.PlayerSaveCoordinatorComponent"),pending,enabled) end,
+			resumeBackupHooks=function(owner) return _PersistenceHooksLogic:TryAccountOperation(owner,"BOOTSTRAP_BACKUP_RECOVERY",function()
+				return _PlayerBootstrapWorkflowSupportLogic:ResumeDeferredHooks(owner:GetComponent("script.PlayerDBManagerComponent")) end) end,
+			terminalArtifacts=function(physical, batch, context) return _LegacyTerminalMigrationLogic:AddArtifacts(physical, batch, context) end,
+			confirmTerminal=function(owner, pending) _LegacyTerminalMigrationLogic:ReportConfirmed(owner, pending) end,
+			resumeMailHooks=function(owner)
+				return _PlayerBootstrapWorkflowSupportLogic:ResumeDeferredMailHooks(owner:GetComponent("script.PlayerDBManagerComponent")) end,
+			preserveResetLogin=function(owner,detail)
+				_PlayerBootstrapWorkflowSupportLogic:PreserveResetLoginFailure(owner:GetComponent("script.PlayerDBManagerComponent"),detail) end,
+			resumeResetLogin=function(owner)
+				return _PlayerBootstrapWorkflowSupportLogic:ResumeResetLogin(owner:GetComponent("script.PlayerDBManagerComponent")) end,
+			acceptResetProof=function(owner,proof)
+				return _PlayerBootstrapWorkflowSupportLogic:AcceptResetLoginWriteProof(owner:GetComponent("script.PlayerDBManagerComponent"),proof) end,
+			begin=function(owner) return _PlayerBootstrapWorkflowSupportLogic:Begin(owner:GetComponent("script.PlayerDBManagerComponent")) end,
+			migratePayloads=function(owner, context, payloads, keys, legacyKeys, profile)
+				return _PlayerBootstrapWorkflowSupportLogic:MigratePayloads(owner:GetComponent("script.PlayerDBManagerComponent"), context, payloads, keys, legacyKeys, profile) end,
+			ensureOwner=function(owner, payloads, batch)
+				return _PlayerBootstrapWorkflowSupportLogic:EnsureOwner(owner:GetComponent("script.PlayerDBManagerComponent"), payloads, batch) end,
+			migrateStages=function(owner, context, payloads, keys)
+				return _PlayerBootstrapWorkflowSupportLogic:MigrateStages(owner:GetComponent("script.PlayerDBManagerComponent"), context, payloads, keys) end,
+			activate=function(owner, keys, migratedKeyCount, schemaMigration)
+				_PlayerBootstrapWorkflowSupportLogic:Activate(owner:GetComponent("script.PlayerDBManagerComponent"), keys, migratedKeyCount, schemaMigration) end
+		})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SendRecoveryNotification(Entity owner, string kind, table detail)
+		-- Only the composition root maps persistence proof to the owning targeted client channel.
+		if not isvalid(owner) or owner.PlayerComponent==nil then return end
+		local userId=owner.PlayerComponent.UserId
+		if kind=="PENDING" then
+			_AccountMaintenanceOverlayLogic:ReceiveBackgroundRecovery(detail.incidentId,detail.settlementId or "",userId)
+			return
+		end
+		if kind=="PROFILE" or kind=="BOOTSTRAP" then
+			local session=_GameRequestBridgeSessionLogic
+			if session~=nil then
+				if kind=="PROFILE" then session:NotifyProfileRecovered(userId) else session:NotifyBootstrapReady(userId) end
+			end
+			return
+		end
+		local bridge=owner:GetComponent("script.GameRequestBridgeComponent")
+		if bridge==nil or (detail.requestId or "")=="" then return end
+		if kind=="WRITE" then bridge:ReceiveWriteReconciliation(detail.requestId,detail.requestOperation or "",detail.reason or "",userId)
+		elseif kind=="BUSINESS" then
+			if detail.family=="CHAMPIONS_SEASON" and detail.requestRejected==true then
+				bridge:PublishRejectedChampionsResult(detail.requestId,detail.requestOperation or "");return
+			end
+			if detail.family=="MANUAL_RUNTIME" then bridge:PublishRecoveredRuntimeResult(detail.requestId,detail.requestOperation or "") end
+			if detail.family=="AUTO_RUNTIME" then bridge:PublishRecoveredAutoResult(detail.requestId,detail.requestOperation or "") end
+			bridge:ReceiveBusinessReconciliation(detail.requestId,detail.requestOperation or "",detail.reason or "",detail.family,userId)
+		end
+	end
 
 end

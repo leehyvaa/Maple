@@ -344,10 +344,13 @@ class BasicMotionReleaseRegression(unittest.TestCase):
             p:UpdateMotion('s',source,.02); assert(source.motionKind==nil and source.motionPlayRate==nil)
             source.entity.SpriteGUIRendererComponent={}
             source.avatar=false; source.motionKind='ATTACK'; source.motionPlayRate=2; source.motionFinished=false
+            -- a23a64a6a: sprite clips also multiply the authored shared/species clip rate once.
+            local clip=p:MonsterClipRate(source)
+            assert(clip>0)
             p:ApplyMotionPlaybackRate(source,1.5,1.5)
-            assert(source.entity.SpriteGUIRendererComponent.PlayRate==3)
+            assert(math.abs(source.entity.SpriteGUIRendererComponent.PlayRate-3*clip)<1e-9)
             source.dead=true; p:ApplyMotionPlaybackRate(source,2,1.5)
-            assert(source.entity.SpriteGUIRendererComponent.PlayRate==1.5)
+            assert(math.abs(source.entity.SpriteGUIRendererComponent.PlayRate-1.5*clip)<1e-9)
         ''')
 
     def test_ten_shots_keep_ten_projectiles_hits_and_numbers_with_two_body_motions(self):

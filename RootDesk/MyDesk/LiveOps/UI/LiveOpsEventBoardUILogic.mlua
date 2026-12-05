@@ -38,6 +38,8 @@ script LiveOpsEventBoardUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Opens and refreshes the event board.
+		if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.waitOwner) end
+		self._T.waitOwner = {active=true}
 		self.ScreenRoot.Enable = true
 		self.SelectedIndex = 0
 		self.EnterButton.Entity.Enable = false
@@ -48,6 +50,7 @@ script LiveOpsEventBoardUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Returns to product home through canonical navigation.
+		if self._T.waitOwner ~= nil then self._T.waitOwner.active = false _UIRequestWaitLogic:Close(self._T.waitOwner) end
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end
 
@@ -57,8 +60,31 @@ script LiveOpsEventBoardUILogic extends Logic
 		local bridge = self:GetBridge()
 		if bridge ~= nil then
 			self.LatestRequestId = "liveops:" .. _UtilLogic:NewGuid()
+			self:TrackBoardRead(self.LatestRequestId)
 			_GameRequestBridgeFeatureLogic:RequestGetLiveOps(bridge, self.LatestRequestId)
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TrackBoardRead(string requestId)
+		-- A delayed board never owns the whole screen; two background reads reuse the current visit.
+		local owner = self._T.waitOwner
+		if owner == nil then owner = {active=true} self._T.waitOwner = owner end
+		local current = function() return self._T.waitOwner == owner and owner.active and self.ScreenRoot.Enable end
+		local recover = function()
+			if not _UIRequestWaitLogic:DeferRead(owner, {current=current, read=function() self:Refresh() end}) then
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable")
+				self.EnterButton.Entity.Enable = false
+			end
+		end
+		_UIRequestWaitLogic:Track(owner, "GetLiveOps", requestId, {
+			visual=function() if current() and self.LatestRequestId == requestId then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.loading") end end,
+			expired=function()
+				if not current() or self.LatestRequestId ~= requestId then return end
+				self.LatestRequestId = ""
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.loading")
+				recover()
+			end, late=function() if current() then recover() end end})
 	end
 
 	@ExecSpace("ClientOnly")
@@ -164,6 +190,7 @@ script LiveOpsEventBoardUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Clears transient selection when navigation changes owners.
+		if self._T.waitOwner ~= nil then self._T.waitOwner.active = false _UIRequestWaitLogic:Close(self._T.waitOwner) end
 		self.ScreenRoot.Enable = false
 		self.LatestRequestId = ""
 	end
@@ -171,6 +198,7 @@ script LiveOpsEventBoardUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases button and recycled-cell event connections.
+		if self._T.waitOwner ~= nil then self._T.waitOwner.active = false _UIRequestWaitLogic:Close(self._T.waitOwner) end
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
 		self.EnterButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.enter)
 		for _, binding in pairs(self.CellBindings) do if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end end
@@ -182,6 +210,7 @@ script LiveOpsEventBoardUILogic extends Logic
 		-- Applies only the event-board request result while this screen owns presentation.
 		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "GetLiveOps" or not self.ScreenRoot.Enable then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope ~= nil and self._T.waitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.waitOwner, envelope.clientActionId or "") end
 		if envelope ~= nil and envelope.clientActionId ~= self.LatestRequestId then return end
 		self.LatestRequestId = ""
 		if envelope == nil or not envelope.ok then

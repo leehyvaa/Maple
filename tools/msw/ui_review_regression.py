@@ -17,6 +17,9 @@ def main():
     load('ExpeditionDispatchLifecycleSupportLogic')
     load('ExpeditionDispatchUILogic', {'ApplyMutationConfigs', 'BuildDispatchContext', 'PopulateDispatchHandles', 'PopulateDispatchStateGetters', 'PopulateDispatchStateSetters', 'PopulateDispatchEntityAccessors', 'PopulateDispatchCommandCallbacks'})
     load('UIFloatingIconFxLogic', {'OnUpdate'})
+    # 0c64c4058: dispatch reads are owned and accepted by the authored recovery owner and wait clock.
+    load('UIRequestWaitLogic')
+    load('ExpeditionDispatchRequestRecoveryLogic')
     lua.execute((Path(__file__).with_name('ui_review_cases.lua')).read_text(encoding='utf-8'))
     load('GameRequestBridgeComponent', {'BuildSnapshotDomainStamp'})
     load('TransferMarketLogic', {'PlanRetiredListings', 'CompactRetiredState'})

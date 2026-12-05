@@ -111,12 +111,12 @@ script MonsterSkillCatalogLogic extends Logic
 	method boolean EnsureLoaded()
 		-- Clients load the public skill projection; only servers validate the private monster catalog.
 		if self.Rules ~= nil then return true end
-		local data = _DataService:GetTable("MonsterSkillData")
+		local data = _GameDataRepositoryLogic:GetTable("MonsterSkillData")
 		if data == nil or data:GetRowCount() < 1 then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(0) .. " column=catalog reason=MISSING_OR_EMPTY") return false end
 		local validateMonsters = self:IsServer()
 		local expected, covered, rules, order, visualOwners, bossSlots, tierSkills = {}, {}, {}, {}, {}, {}, {}
 		if validateMonsters then
-			local monsters = _DataService:GetTable("MonsterFullData")
+			local monsters = _GameDataRepositoryLogic:GetTable("MonsterFullData")
 			if monsters == nil or data:GetRowCount() < monsters:GetRowCount() then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(0) .. " column=monsterId reason=MONSTER_COVERAGE_COUNT") return false end
 			for row = 1, monsters:GetRowCount() do expected[monsters:GetCell(row,"monsterId")] = true end
 		end
@@ -259,6 +259,11 @@ script MonsterSkillCatalogLogic extends Logic
 		return _MasterDataValueLogic:CopyValue(self.Rules[(self.LegacyIds or {})[id] or id])
 	end
 
+	method table GetOwned(string id)
+		-- Current definitions and their current legacy aliases are the only executable skill authority.
+		return self:Get(id)
+	end
+
 	method table GetIds()
 		if not self:EnsureLoaded() then return {} end
 		return _MasterDataValueLogic:CopyValue(self.Order)
@@ -328,14 +333,14 @@ script MonsterSkillCatalogLogic extends Logic
 	end
 
 	method table GetPresentation(string id)
-		local rule = self:Get(id)
+		local rule = self:GetOwned(id)
 		if rule == nil then return nil end
 		return {skillId=rule.id,name=rule.name,sourceKind=rule.kind,casterRuid=rule.casterRuid,hitRuid=rule.hitRuid,
 			projectileRuid="",casterOriginX=0,coreAction="heal",iconRuid=rule.iconRuid,iconImageRuid=rule.iconRuid}
 	end
 
 	method string Describe(string id)
-		local rule = self:Get(id)
+		local rule = self:GetOwned(id)
 		if rule == nil then return "" end
 		local kind = _PresentationCopyCatalogLogic:Text(rule.kind == "PASSIVE" and "skill.kind.passive_short"
 			or rule.skillType == "ULTIMATE" and "skill.grade.ultimate" or "skill.kind.active_short")

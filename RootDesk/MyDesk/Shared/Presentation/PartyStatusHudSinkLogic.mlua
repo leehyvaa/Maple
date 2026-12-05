@@ -168,6 +168,16 @@ script PartyStatusHudSinkLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ResetSession(string reason)
+		-- A combat that has no exploration map to return to (the infinite tower) hands the HUD back fully.
+		local handlers = self.Handlers
+		if handlers == nil or handlers.resetSession == nil then
+			return
+		end
+		handlers.resetSession(reason)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void PresentBossSpawn(table cue)
 		-- A boss unit spawned in a combat replay; the screen owns the boss card.
 		local handlers = self.Handlers

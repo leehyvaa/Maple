@@ -1,0 +1,428 @@
+@Logic
+script InfiniteTowerEditorUILogic extends Logic
+
+	property boolean IsOpen = false
+
+	property table View = nil
+
+	property integer Floor = 1
+
+	property table Drafts = {}
+
+	property string Selected = ""
+
+	property integer PalettePage = 1
+
+	property string PendingId = ""
+
+	property string PendingAction = ""
+
+	property integer TimeoutTimerId = 0
+
+	property table Handlers = {}
+
+	property string StatusKey = ""
+
+	property table StatusArgs = {}
+
+	@ExecSpace("ClientOnly")
+	method Entity Find(string suffix)
+		-- Resolves only the editor's own tree.
+		return _EntityService:GetEntityByPath("/ui/InfiniteTowerEditorUI/ScreenRoot" .. suffix)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table MonsterCells()
+		-- The monster half of the 8-column board, front column first, top row first.
+		local cells = {}
+		for row = 0, 6 do
+			for column = 5, 8 do table.insert(cells, row * 8 + column) end
+		end
+		return cells
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Wires the Maker-only editor once per play session; published worlds never show it.
+		local root = self:Find("")
+		if not isvalid(root) then return end
+		root.Enable = false
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		self.Handlers = {}
+		local bind = function(suffix, callback) _UIScreenStateLogic:BindClick(self.Handlers, self:Find(suffix), callback) end
+		bind("/Close", function() _UIScreenStateLogic:Navigate("OPEN_SHOWCASE_MENU", "") end)
+		bind("/FloorPrev", function() self:MoveFloor(-1) end)
+		bind("/FloorNext", function() self:MoveFloor(1) end)
+		bind("/NewFloor", function() self:StartNewFloor() end)
+		bind("/Load", function() self:Request("LOAD", "") end)
+		bind("/Save", function() self:Save() end)
+		bind("/PalettePrev", function() self:MovePalette(-1) end)
+		bind("/PaletteNext", function() self:MovePalette(1) end)
+		bind("/Erase", function() self:Select("ERASE") end)
+		bind("/ReinforceSet", function() self:SetReinforcementMonster() end)
+		bind("/ReinforceMinus", function() self:AddReinforcement(-1) end)
+		bind("/ReinforcePlus", function() self:AddReinforcement(1) end)
+		for _, cell in ipairs(self:MonsterCells()) do
+			local target = cell
+			bind("/Cell" .. tostring(cell), function() self:PaintCell(target) end)
+		end
+		for index = 1, 16 do
+			local slot = index
+			bind("/Palette" .. tostring(index), function() self:PickPalette(slot) end)
+		end
+		log("DE-TOWER-EDITOR READY makerOnly=true")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		-- Invoked by the registered navigation route; always re-reads the floor file.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		local root = self:Find("")
+		if not isvalid(root) then return end
+		self.IsOpen = true
+		root.Enable = true
+		self:SetStatus("ui.dispatch.tower.editor.status_loading", {})
+		self:Render()
+		self:Request("LOAD", "")
+		log("[VRF] DE-TOWER-EDITOR OPEN")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears screen ownership; unsaved drafts are dropped with the session.
+		self.IsOpen = false
+		self.Drafts = {}
+		self.PendingId, self.PendingAction = "", ""
+		self:ClearTimeout()
+		local root = self:Find("")
+		if isvalid(root) then root.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Request(string action, string payloadJson)
+		-- One request at a time through the bridge; the server refuses it outside Maker play.
+		if not self.IsOpen or self.PendingId ~= "" then return end
+		local player = _UserService.LocalPlayer
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge == nil then return end
+		self.PendingId = "tower-editor-" .. _UtilLogic:NewGuid()
+		self.PendingAction = action
+		local requestId = self.PendingId
+		self:ClearTimeout()
+		self.TimeoutTimerId = _TimerService:SetTimerOnce(function()
+			self.TimeoutTimerId = 0
+			if self.PendingId ~= requestId then return end
+			self.PendingId, self.PendingAction = "", ""
+			self:SetStatus("ui.dispatch.tower.editor.status_failed", { "REQUEST_TIMEOUT" })
+			self:Render()
+		end, 20)
+		if action == "SAVE" then self:SetStatus("ui.dispatch.tower.editor.status_saving", {}) end
+		self:Render()
+		_GameRequestBridgeInfiniteTowerLogic:RequestInfiniteTowerEditor(bridge, action, payloadJson, requestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearTimeout()
+		-- Stops the pending response timer.
+		if self.TimeoutTimerId > 0 then _TimerService:ClearTimer(self.TimeoutTimerId) end
+		self.TimeoutTimerId = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetDraft()
+		-- The editable copy of the current floor, created from the confirmed floor on first touch.
+		local draft = self.Drafts[self.Floor]
+		if draft ~= nil then return draft end
+		draft = { placements = {}, reinforcementMonsterId = "", reinforcementCount = 0 }
+		local saved = self.View ~= nil and self.View.floors[self.Floor] or nil
+		if saved ~= nil then
+			for _, placement in ipairs(saved.placements or {}) do draft.placements[placement.cell] = placement.monsterId end
+			draft.reinforcementMonsterId = saved.reinforcementMonsterId or ""
+			draft.reinforcementCount = saved.reinforcementCount or 0
+		end
+		self.Drafts[self.Floor] = draft
+		return draft
+	end
+
+	@ExecSpace("ClientOnly")
+	method void MoveFloor(integer delta)
+		-- Steps through saved floors (plus the one new floor being drafted); drafts stay per floor.
+		if self.View == nil then return end
+		local last = #self.View.floors + (self.Drafts[#self.View.floors + 1] ~= nil and 1 or 0)
+		self.Floor = math.max(1, math.min(last, self.Floor + delta))
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartNewFloor()
+		-- Drafts the floor right after the last saved one; it exists only after a successful save.
+		if self.View == nil then return end
+		self.Floor = #self.View.floors + 1
+		self:GetDraft()
+		self:SetStatus("ui.dispatch.tower.editor.status_new_floor", { tostring(self.Floor) })
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void MovePalette(integer delta)
+		-- Pages the monster palette sixteen at a time.
+		local count = self.View ~= nil and #(self.View.palette or {}) or 0
+		local pages = math.max(1, math.ceil(count / 16))
+		self.PalettePage = ((self.PalettePage - 1 + delta) % pages) + 1
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PickPalette(integer slot)
+		-- Selects the monster shown in a palette slot.
+		local entry = self.View ~= nil and (self.View.palette or {})[(self.PalettePage - 1) * 16 + slot] or nil
+		if entry == nil then return end
+		self:Select(entry.monsterId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Select(string monsterId)
+		-- A monster to paint with, or the eraser.
+		self.Selected = monsterId
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PaintCell(integer cell)
+		-- Places the selected monster; the same monster again or the eraser clears the cell.
+		if self.View == nil then return end
+		if self.Selected == "" then
+			self:SetStatus("ui.dispatch.tower.editor.status_pick_first", {})
+			self:Render()
+			return
+		end
+		local draft = self:GetDraft()
+		if self.Selected == "ERASE" or draft.placements[cell] == self.Selected then
+			draft.placements[cell] = nil
+		else
+			draft.placements[cell] = self.Selected
+		end
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetReinforcementMonster()
+		-- The selected monster becomes the floor's reinforcement; a boss cannot reinforce.
+		local entry = self:FindPalette(self.Selected)
+		if entry == nil or entry.boss then
+			self:SetStatus("ui.dispatch.tower.editor.status_reinforce_pick", {})
+			self:Render()
+			return
+		end
+		local draft = self:GetDraft()
+		draft.reinforcementMonsterId = entry.monsterId
+		if draft.reinforcementCount < 1 then draft.reinforcementCount = 1 end
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AddReinforcement(integer delta)
+		-- Reinforcement count within the editor rule; zero removes the wave.
+		if self.View == nil then return end
+		local draft = self:GetDraft()
+		local maximum = (self.View.rules or {}).MAX_REINFORCEMENT_COUNT or 20
+		draft.reinforcementCount = math.max(0, math.min(maximum, draft.reinforcementCount + delta))
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Save()
+		-- Sends the current floor; the server judges it with the battle's own floor rules before writing.
+		if self.View == nil then return end
+		local draft = self:GetDraft()
+		local placements = {}
+		for _, cell in ipairs(self:MonsterCells()) do
+			if draft.placements[cell] ~= nil then table.insert(placements, { cell = cell, monsterId = draft.placements[cell] }) end
+		end
+		self:Request("SAVE", _HttpService:JSONEncode({ revision = self.View.revision, floor = self.Floor,
+			placements = placements, reinforcementMonsterId = draft.reinforcementMonsterId,
+			reinforcementCount = draft.reinforcementCount }))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FindPalette(string monsterId)
+		-- Palette entry for one monster id.
+		for _, entry in ipairs(self.View ~= nil and self.View.palette or {}) do
+			if entry.monsterId == monsterId then return entry end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method string MonsterName(string monsterId)
+		-- Localized monster name with the server display name as fallback.
+		local entry = self:FindPalette(monsterId)
+		return _PresentationCopyCatalogLogic:ContentText("monster", monsterId, entry ~= nil and entry.displayName or monsterId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetStatus(string key, table args)
+		-- Remembers the status as a key so a language change re-renders it.
+		self.StatusKey, self.StatusArgs = key, args or {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetText(string suffix, string text)
+		-- Writes one label (button labels live on the button entity itself).
+		local entity = self:Find(suffix)
+		if isvalid(entity) and entity.TextGUIRendererComponent ~= nil then entity.TextGUIRendererComponent.Text = text end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Redraws every control from the confirmed view and the current floor's draft.
+		if not self.IsOpen then return end
+		local copy = function(key) return _PresentationCopyCatalogLogic:Text(key) end
+		self:SetText("/Title", copy("ui.dispatch.tower.editor.title"))
+		self:SetText("/Close", copy("ui.dispatch.tower.editor.close"))
+		self:SetText("/FloorPrev", "<")
+		self:SetText("/FloorNext", ">")
+		self:SetText("/NewFloor", copy("ui.dispatch.tower.editor.new_floor"))
+		self:SetText("/Load", copy("ui.dispatch.tower.editor.load"))
+		self:SetText("/Save", copy("ui.dispatch.tower.editor.save"))
+		self:SetText("/PalettePrev", "<")
+		self:SetText("/PaletteNext", ">")
+		self:SetText("/Erase", copy("ui.dispatch.tower.editor.erase"))
+		self:SetText("/ReinforceSet", copy("ui.dispatch.tower.editor.reinforce_set"))
+		self:SetText("/ReinforceMinus", "-")
+		self:SetText("/ReinforcePlus", "+")
+		self:SetText("/StatusText", self.StatusKey ~= "" and _PresentationCopyCatalogLogic:Format(self.StatusKey, self.StatusArgs) or "")
+		self:RenderFloor()
+		self:RenderPalette()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderFloor()
+		-- Board cells, floor label, reinforcement line and the rule summary of the current draft.
+		local view = self.View
+		if view == nil then
+			self:SetText("/FloorLabel", "-")
+			self:SetText("/SummaryText", "")
+			for _, cell in ipairs(self:MonsterCells()) do self:SetText("/Cell" .. tostring(cell), "#" .. tostring(cell)) end
+			return
+		end
+		local rules = view.rules or {}
+		local interval = math.max(1, rules.BOSS_FLOOR_INTERVAL or 5)
+		local bossFloor = self.Floor % interval == 0
+		local isNew = self.Floor > #view.floors
+		self:SetText("/FloorLabel", _PresentationCopyCatalogLogic:Format(isNew and "ui.dispatch.tower.editor.floor_new"
+			or "ui.dispatch.tower.editor.floor_label", { tostring(self.Floor) }))
+		local draft = self:GetDraft()
+		local placed, bosses, species, speciesCount = 0, 0, {}, 0
+		for _, cell in ipairs(self:MonsterCells()) do
+			local monsterId = draft.placements[cell]
+			local entity = self:Find("/Cell" .. tostring(cell))
+			local label = "#" .. tostring(cell)
+			local boss = false
+			if monsterId ~= nil then
+				placed += 1
+				local entry = self:FindPalette(monsterId)
+				boss = entry ~= nil and entry.boss == true
+				if boss then bosses += 1 elseif not species[monsterId] then species[monsterId] = true speciesCount += 1 end
+				label = label .. "\n" .. self:MonsterName(monsterId)
+			end
+			if isvalid(entity) and entity.TextGUIRendererComponent ~= nil then
+				entity.TextGUIRendererComponent.Text = label
+				entity.TextGUIRendererComponent.FontColor = boss and Color(1, 0.82, 0.3, 1)
+					or (monsterId ~= nil and Color.white or Color(0.55, 0.62, 0.7, 1))
+			end
+		end
+		local reinforcementCount = draft.reinforcementMonsterId ~= "" and draft.reinforcementCount or 0
+		if reinforcementCount > 0 and not species[draft.reinforcementMonsterId] then speciesCount += 1 end
+		self:SetText("/ReinforceCount", reinforcementCount > 0
+			and (self:MonsterName(draft.reinforcementMonsterId) .. " x" .. tostring(reinforcementCount)) or "-")
+		self:SetText("/SummaryText", _PresentationCopyCatalogLogic:Format("ui.dispatch.tower.editor.summary", {
+			_PresentationCopyCatalogLogic:Text(bossFloor and "ui.dispatch.tower.boss_floor" or "ui.dispatch.tower.normal_floor"),
+			tostring(placed), tostring(reinforcementCount), tostring(placed + reinforcementCount),
+			tostring(rules.MIN_MONSTERS_PER_FLOOR or 0), tostring(rules.MAX_TOTAL_MONSTERS or 0),
+			tostring(speciesCount), tostring(rules.MAX_SPECIES_PER_FLOOR or 0), tostring(bosses) }))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderPalette()
+		-- Sixteen palette slots, the page counter and the current selection.
+		local palette = self.View ~= nil and (self.View.palette or {}) or {}
+		local pages = math.max(1, math.ceil(#palette / 16))
+		self.PalettePage = math.max(1, math.min(pages, self.PalettePage))
+		for index = 1, 16 do
+			local entry = palette[(self.PalettePage - 1) * 16 + index]
+			local entity = self:Find("/Palette" .. tostring(index))
+			if isvalid(entity) then
+				entity.Enable = entry ~= nil
+				if entry ~= nil and entity.TextGUIRendererComponent ~= nil then
+					entity.TextGUIRendererComponent.Text = self:MonsterName(entry.monsterId)
+					entity.TextGUIRendererComponent.FontColor = entry.monsterId == self.Selected and Color(1, 0.82, 0.3, 1)
+						or (entry.boss and Color(1, 0.55, 0.45, 1) or Color.white)
+				end
+			end
+		end
+		self:SetText("/PaletteLabel", tostring(self.PalettePage) .. "/" .. tostring(pages))
+		local selected = ""
+		if self.Selected == "ERASE" then
+			selected = _PresentationCopyCatalogLogic:Text("ui.dispatch.tower.editor.selected_erase")
+		elseif self.Selected ~= "" then
+			selected = _PresentationCopyCatalogLogic:Format("ui.dispatch.tower.editor.selected", { self:MonsterName(self.Selected) })
+		else
+			selected = _PresentationCopyCatalogLogic:Text("ui.dispatch.tower.editor.selected_none")
+		end
+		self:SetText("/SelectedText", selected)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases the response timer and the button bindings with the session.
+		self:ClearTimeout()
+		self.PendingId = ""
+		_UIScreenStateLogic:UnbindAll(self.Handlers)
+		self.Handlers = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnEditorResult(UIPresentationEvent event)
+		-- Applies only this editor's pending request; a failed save keeps every draft.
+		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "InfiniteTowerEditor" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action,
+			event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or self.PendingId == "" or tostring(envelope.clientActionId or "") ~= self.PendingId then return end
+		local action = self.PendingAction
+		self.PendingId, self.PendingAction = "", ""
+		self:ClearTimeout()
+		local decoded, outer = pcall(function()
+			return _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		end)
+		local view = decoded and type(outer) == "table" and outer.data or nil
+		if envelope.ok ~= true or type(view) ~= "table" or type(view.floors) ~= "table" then
+			self:SetStatus("ui.dispatch.tower.editor.status_failed", { tostring(envelope.code or "UNKNOWN") })
+			self:Render()
+			log_warning("DE-TOWER-EDITOR REQUEST_FAILED action=" .. tostring(action) .. " code=" .. tostring(envelope.code))
+			return
+		end
+		self.View = view
+		if action == "SAVE" then
+			self.Drafts[self.Floor] = nil
+			self:SetStatus("ui.dispatch.tower.editor.status_saved", { tostring(self.Floor) })
+		else
+			self.Drafts = {}
+			self:SetStatus("ui.dispatch.tower.editor.status_loaded", {})
+		end
+		self.Floor = math.max(1, math.min(self.Floor, #view.floors))
+		self:Render()
+		log("[VRF] DE-TOWER-EDITOR " .. tostring(action) .. "_OK floors=" .. tostring(#view.floors)
+			.. " palette=" .. tostring(#(view.palette or {})))
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Re-renders translated labels in place.
+		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED" or not self.IsOpen then return end
+		self:Render()
+	end
+
+end

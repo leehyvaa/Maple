@@ -13,7 +13,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		-- Server progression is authoritative; the client only projects stages from the public skill table.
 		if self.MaximumStage > 0 then return self.MaximumStage end
 		if self:IsClient() then
-			local skills = _DataService:GetTable("UniqueSkillEvolutionData")
+			local skills = _GameDataRepositoryLogic:GetTable("UniqueSkillEvolutionData")
 			if skills == nil or skills:GetRowCount() < 1 then
 				log_error("DE-DATA UNIQUE_STAGE_RULE_INVALID reason=PUBLIC_SKILL_DATA_MISSING") return 0
 			end
@@ -28,7 +28,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 			self.MaximumStage = maximum
 			return maximum
 		end
-		local data = _DataService:GetTable("PromotionProgressionData")
+		local data = _GameDataRepositoryLogic:GetTable("PromotionProgressionData")
 		local minimum = _DataSetManifestCatalogLogic:GetDeclaredMinimum("PromotionProgressionData")
 		if data == nil or minimum < 1 or data:GetRowCount() < minimum then
 			log_error("DE-DATA UNIQUE_STAGE_RULE_INVALID reason=PROMOTION_DATA_MISSING")
@@ -57,7 +57,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		if self.Families ~= nil then return true end
 		local maximumStage = self:GetMaximumStage()
 		if maximumStage < 1 then return false end
-		local data = _DataService:GetTable("UniqueSkillEvolutionData")
+		local data = _GameDataRepositoryLogic:GetTable("UniqueSkillEvolutionData")
 		local minimum = 1
 		if not self:IsClient() then minimum = _DataSetManifestCatalogLogic:GetDeclaredMinimum("UniqueSkillEvolutionData") end
 		if data == nil or minimum < 1 or data:GetRowCount() < minimum then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(0) .. " column=catalog reason=MISSING_OR_TOO_SMALL") return false end
@@ -158,6 +158,19 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		return _MasterDataValueLogic:CopyValue(family[math.max(1, math.min(self:GetMaximumStage(), math.floor(level or 1)))])
 	end
 
+	method table GetOwned(string id, integer level)
+		-- Exact current stage/family reads never clamp an unavailable saved stage into another stage.
+		if not self:EnsureLoaded() then return nil end
+		local requested=math.floor(level or 1)
+		if requested<1 or requested>self:GetMaximumStage() then return nil end
+		return self:Get(id,requested)
+	end
+
+	method integer GetReadMaximumStage()
+		-- Existing saved stages are checked against the current catalog; unavailable rights remain preserved.
+		return self:GetMaximumStage()
+	end
+
 	method table GetIds()
 		-- Every defined family, including ones closed to new generation. Dense from sortOrder.
 		if not self:EnsureLoaded() then return {} end
@@ -191,7 +204,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 
 	method integer GetUnlockedLevel(table character)
 		-- Preserve every previously unlocked stage, including legacy promotion/level mismatches.
-		return math.max(1, math.min(self:GetMaximumStage(), math.floor(math.max(tonumber(character.uniqueSkillLevel) or 1,
+		return math.max(1, math.min(self:GetReadMaximumStage(), math.floor(math.max(tonumber(character.uniqueSkillLevel) or 1,
 			(tonumber(character.promotion) or 0) + 1))))
 	end
 
@@ -201,9 +214,9 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		if character == nil then return nil end
 		if character.uniqueSkillsByStage ~= nil then
 			local fallback = nil
-			for stage = 1, self.MaximumStage do
+			for stage = 1, self:GetReadMaximumStage() do
 				local id = character.uniqueSkillsByStage["stage" .. tostring(stage)]
-				local rule = self:Get(id or "", 1)
+				local rule = self:GetOwned(id or "", 1)
 				if rule ~= nil and rule.stage == stage and rule.stageSkillId == id then
 					if id == character.equippedUniqueSkillId then return rule end
 					fallback = rule
@@ -212,12 +225,12 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 			return fallback
 		end
 		local unlocked = self:GetUnlockedLevel(character)
-		local family = self:Get(character.uniqueSkillId or "", unlocked)
+		local family = self:GetOwned(character.uniqueSkillId or "", unlocked)
 		if family == nil then return nil end
-		local selected = self:Get(character.equippedUniqueSkillId or "", 1)
+		local selected = self:GetOwned(character.equippedUniqueSkillId or "", 1)
 		if selected ~= nil and selected.id == family.id and selected.stage <= unlocked
 			and selected.stageSkillId == character.equippedUniqueSkillId then return selected end
-		return self:Get(family.id, math.max(1, math.min(unlocked, tonumber(character.uniqueSkillLevel) or 1)))
+		return self:GetOwned(family.id, math.max(1, math.min(unlocked, tonumber(character.uniqueSkillLevel) or 1)))
 	end
 
 	method boolean NormalizeSelection(table character)
@@ -231,7 +244,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		if character.uniqueSkillsByStage == nil then
 			local owned = {}
 			for stage = 1, unlocked do
-				local legacy = self:Get(equipped.id, stage)
+				local legacy = self:GetOwned(equipped.id, stage)
 				if legacy == nil then return false end
 				owned["stage" .. tostring(stage)] = legacy.stageSkillId
 			end
@@ -241,7 +254,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 				.. " acquiredStages=" .. tostring(unlocked))
 		end
 		local highest = 1
-		for stage = 1, self.MaximumStage do
+		for stage = 1, self:GetReadMaximumStage() do
 			if character.uniqueSkillsByStage["stage" .. tostring(stage)] ~= nil then highest = stage end
 		end
 		local firstId = character.uniqueSkillsByStage.stage1
@@ -257,16 +270,16 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		-- Fail closed on corrupt or unresolved saved acquisition history before any migration writes.
 		if character == nil then return "CHARACTER_NOT_FOUND" end
 		if character.uniqueSkillsByStage == nil then
-			local base = self:Get(character.uniqueSkillId or "", 1)
+			local base = self:GetOwned(character.uniqueSkillId or "", 1)
 			if base == nil then return "CONTENT_REFERENCE_UNRESOLVED" end
 			local unlocked = self:GetUnlockedLevel(character)
 			for stage = 1, unlocked do
-				if self:Get(base.id, stage) == nil then return "CONTENT_REFERENCE_UNRESOLVED" end
+				if self:GetOwned(base.id, stage) == nil then return "CONTENT_REFERENCE_UNRESOLVED" end
 			end
 			local selectedId = character.equippedUniqueSkillId
 			if selectedId == nil or selectedId == "" then return "OK" end
 			if type(selectedId) ~= "string" then return "UNIQUE_SKILL_HISTORY_INVALID" end
-			local selected = self:Get(selectedId, 1)
+			local selected = self:GetOwned(selectedId, 1)
 			if selected == nil then return "CONTENT_REFERENCE_UNRESOLVED" end
 			if selected.stageSkillId ~= selectedId or selected.id ~= base.id or selected.stage > unlocked then
 				return "UNIQUE_SKILL_HISTORY_INVALID"
@@ -277,7 +290,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		if type(owned) ~= "table" then return "UNIQUE_SKILL_HISTORY_INVALID" end
 		local count, highest = 0, 0
 		for key, id in pairs(owned) do
-			local rule = type(id) == "string" and self:Get(id, 1) or nil
+			local rule = type(id) == "string" and self:GetOwned(id, 1) or nil
 			if rule == nil then return "CONTENT_REFERENCE_UNRESOLVED" end
 			if rule.stageSkillId ~= id or key ~= "stage" .. tostring(rule.stage) then return "UNIQUE_SKILL_HISTORY_INVALID" end
 			count += 1
@@ -285,7 +298,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		end
 		if count < 1 or count ~= highest or highest ~= self:GetUnlockedLevel(character) then return "UNIQUE_SKILL_HISTORY_INVALID" end
 		if character.equippedUniqueSkillId ~= nil and character.equippedUniqueSkillId ~= "" then
-			local selected = self:Get(character.equippedUniqueSkillId, 1)
+			local selected = self:GetOwned(character.equippedUniqueSkillId, 1)
 			if selected == nil or owned["stage" .. tostring(selected.stage)] ~= character.equippedUniqueSkillId then return "UNIQUE_SKILL_HISTORY_INVALID" end
 		end
 		return "OK"
@@ -316,16 +329,16 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		local result = {}
 		if character == nil then return result end
 		if character.uniqueSkillsByStage ~= nil then
-			for stage = 1, self.MaximumStage do
+			for stage = 1, self:GetReadMaximumStage() do
 				local id = character.uniqueSkillsByStage["stage" .. tostring(stage)]
-				local rule = self:Get(id or "", 1)
+				local rule = self:GetOwned(id or "", 1)
 				if rule ~= nil and rule.stage == stage and rule.stageSkillId == id then table.insert(result, rule) end
 			end
 			return result
 		end
-		local family = self:Get(character.uniqueSkillId or "", 1)
+		local family = self:GetOwned(character.uniqueSkillId or "", 1)
 		if family == nil then return result end
-		for stage = 1, self:GetUnlockedLevel(character) do table.insert(result, self:Get(family.id, stage)) end
+		for stage = 1, self:GetUnlockedLevel(character) do table.insert(result, self:GetOwned(family.id, stage)) end
 		return result
 	end
 
@@ -335,7 +348,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		if character.retired == true then return "CHARACTER_RETIRED" end
 		if (character.runLockId or "") ~= "" then return "CHARACTER_RUN_LOCKED" end
 		if hasActiveJob then return "CHARACTER_JOB_LOCKED" end
-		local rule = self:Get(skillId, 1)
+		local rule = self:GetOwned(skillId, 1)
 		if rule == nil or rule.stageSkillId ~= skillId then
 			return "UNIQUE_SKILL_INVALID"
 		end
@@ -348,7 +361,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 
 	method table GetPresentation(string id, integer level)
 		-- Resolve only catalogued resource keys, keeping original reference names separate.
-		local rule = self:Get(id, level)
+		local rule = self:GetOwned(id, level)
 		if rule == nil then return nil end
 		return {skillId=rule.stageSkillId,name=rule.name,sourceKind=rule.sourceKind,stageSkillId=rule.stageSkillId,stage=rule.stage,
 			casterRuid=rule.casterRuid,hitRuid=rule.hitRuid,projectileRuid="",casterOriginX=0,
@@ -363,7 +376,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 			local slot = "slot" .. tostring(index)
 			local raw = (character.skillSlots or {})[slot] or ""
 			local metadata = (character.skillSlotMetadata or {})[slot] or {}
-			local slotted = self:Get(raw, metadata.inheritedLevel or 1)
+			local slotted = self:GetOwned(raw, metadata.inheritedLevel or 1)
 			if raw == skillId or (slotted ~= nil and slotted.stageSkillId == skillId) then
 				return "SKILL_DUPLICATE"
 			end
@@ -382,7 +395,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 			local slot = "slot" .. tostring(index)
 			local raw = (character.skillSlots or {})[slot] or ""
 			local metadata = (character.skillSlotMetadata or {})[slot] or {}
-			local existing = self:Get(raw, metadata.inheritedLevel or 1)
+			local existing = self:GetOwned(raw, metadata.inheritedLevel or 1)
 			if raw == skillId or (existing ~= nil and existing.stageSkillId == skillId) then return "SKILL_DUPLICATE" end
 		end
 		return "OK"
@@ -390,7 +403,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 
 	method string Describe(string id, integer level)
 		-- Resolve placeholders from the same normalized balance parameters used by combat.
-		local rule=self:Get(id,level)
+		local rule=self:GetOwned(id,level)
 		if rule==nil then return "" end
 		local body, replacementCount=string.gsub(rule.descriptionTemplate,"{([%w_]+)(%%?)}",function(key,percent)
 			local value=rule.parameters[key]

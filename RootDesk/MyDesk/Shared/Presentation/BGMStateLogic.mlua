@@ -65,13 +65,14 @@ script BGMStateLogic extends Logic
 	method void BuildRouteStateMaps()
 		-- Centralizes stable navigation-to-music aliases so route maintenance does not grow a conditional chain.
 		self.StateByAction = {
-			START_MANUAL_REPLAY = "COMBAT", START_AUTO_BATTLE_REPLAY = "COMBAT",
+			START_MANUAL_REPLAY = "COMBAT", START_AUTO_BATTLE_REPLAY = "COMBAT", START_TOWER_REPLAY = "COMBAT",
+			START_LEAGUE_DUEL_REPLAY = "COMBAT",
 			SHOW_MANUAL_SETTLEMENT = "RESULT", SHOW_AUTO_SETTLEMENT = "RESULT",
 			OPEN_REWARD_SUMMARY = "RESULT", SHOW_EXPEDITION_LEVEL_UP = "RESULT",
 			OPEN_LEVEL_UP_SUMMARY = "RESULT", SHOW_BASE = "HOME",
 			OPEN_MAGIC_ENGRAVING = "MANAGEMENT", RETURN_MAGIC_ENGRAVING_PARENT = "MANAGEMENT" }
 		self.StateByScreen = {
-			SHOWCASE_MENU = "HOME", SKILL_SHOWCASE = "HOME", UI_TOUR = "HOME", SOUND_SHOWCASE = "HOME", BACKGROUND_SHOWCASE = "HOME",
+			SHOWCASE_MENU = "HOME", SKILL_SHOWCASE = "HOME", UI_TOUR = "HOME", SOUND_SHOWCASE = "HOME", BACKGROUND_SHOWCASE = "HOME", TOWER_EDITOR = "HOME",
 			MINIGAME_TEST = "HOME", MINIGAME_TEST_RUN = "EXPLORATION",
 			NODE = "COMBAT", RESULT = "RESULT", REWARD_SUMMARY = "RESULT", COMBAT_REPORT = "RESULT",
 			LEAGUE_MATCH_SETTLEMENT = "RESULT", LEAGUE_STANDINGS_TRANSITION = "RESULT",
@@ -80,7 +81,7 @@ script BGMStateLogic extends Logic
 			APPEARANCE = "APPEARANCE",
 			DUNGEON_EXPEDITION = "EXPLORATION", MANUAL_DUNGEON = "EXPLORATION",
 			AUTO_EXPLORATION = "EXPLORATION", AUTO_REPLAY = "EXPLORATION",
-			SQUAD = "EXPLORATION", LEAGUE_ENTRY = "EXPLORATION",
+			SQUAD = "EXPLORATION",
 			MAILBOX = "SOCIAL", TRANSFER_MARKET = "SOCIAL", OBJECTIVES = "SOCIAL", LIVEOPS = "SOCIAL",
 			DIALOG = "DIALOG", SHOP = "SHOP", CONVENIENCE = "SHOP",
 			HOME = "HOME", PRODUCT_HOME = "HOME", OPERATIONS_ADMIN = "HOME", OPERATOR_COMMAND = "HOME",
@@ -116,7 +117,9 @@ script BGMStateLogic extends Logic
 		-- Maps every canonical screen route to a stable music state while overlays preserve their owner state.
 		if self.StateByScreen == nil then self:BuildRouteStateMaps() end
 		if screen == "RULE_CODEX" or screen == "SETTINGS"
-			or screen == "SUPPORT" or screen == "SUPPORT_INBOX" then return self.CurrentState end
+			or screen == "SUPPORT" or screen == "SUPPORT_INBOX" or screen == "WORKSHOP" or screen == "MANA_REFINERY" then
+			return self.CurrentState
+		end
 		-- An immediate reward popped over the dungeon is still the dungeon, so it keeps the dungeon track (2026-10-14).
 		if screen == "REWARD_SUMMARY" and self.NavigationManualRewardUnderlay then
 			return self:ResolveMusic(self.StateByScreen.MANUAL_DUNGEON, "MANUAL_DUNGEON")

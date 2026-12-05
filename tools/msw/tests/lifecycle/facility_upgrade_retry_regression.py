@@ -55,7 +55,7 @@ selections = {
     "DeterministicRandomLogic": {"LegacyFacilityJobSeedV1"},
     "ResourceLedgerCatalogLogic": None,
     "ResourceLedgerDomainLogic": {"WithGold", "MergeInto", "Classify", "ResolveStore"},
-    "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "GetProbabilityScale"},
+    "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "GetProbabilityScale", "GetLifecycleRule"},
     "ResourceLedgerSupportLogic": {"Grant", "Spend", "CanAfford", "BuildOperationId", "FailWithMutated"},
 }
 for name, methods in selections.items():
@@ -101,15 +101,17 @@ g.starter = lua.table_from(starter)
 
 
 rule = rows("CharacterLifecycleRuleData.csv")[0]
-g._CharacterLifecycleCatalogLogic.LifecycleRule = lua.table_from({"probabilityScale": int(rule["probabilityScale"])})
-# This path reads only probabilityScale; other catalog branches are unused readiness ports.
+g._CharacterLifecycleCatalogLogic.LifecycleRule = lua.table_from({
+    "probabilityScale": int(rule["probabilityScale"]),
+    "promotionPotentialCap": int(rule["promotionPotentialCap"])})
+# The current UoW write guard also reads the potential ceiling.
 for field in ("InjuryOutcomes", "Promotions", "RetirementGrowthRule", "RetirementRewardRules"):
     g._CharacterLifecycleCatalogLogic[field] = lua.table()
 g._CharacterLifecycleCatalogLogic.IsReady = True
 lua.execute("""
 app, pending, resources, inventory, characters = _FacilityJobApplicationLogic, _PendingJobComponent,
     _PlayerResourceComponent, _PlayerInventoryComponent, _CharacterDataComponent
-coordinator = {WriteInProgress = false, MarkDomainDirty = function() end}
+coordinator = {_T = {}, WriteInProgress = false, MarkDomainDirty = function() end}
 manager = {LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end,
     BuildClientSnapshotJson = function() return "{}" end}
 core = {Level = 99, GetExpeditionProgression = function(self) return {level = self.Level} end}

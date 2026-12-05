@@ -159,6 +159,8 @@ class OperatorAssetRestoreTests(unittest.TestCase):
             _OperatorAuthorizationLogic = { HasCapability = function() return true end,
                 ResolveCapability = function() return {ok=true,entry={capabilities={ALL=true}}} end,
                 CapabilitiesForEntry = function(_,entry) return entry.capabilities end }
+            -- Reclaim/restore switches are read through the operator feature gate port.
+            _OperatorFeatureGateSupportLogic = { IsEnabled = function() return true end }
             _SharedStorageLogic = { MissingCode = function() return 1000002 end }
             DataStorageKeyInfo = function(key, version, tag) return { Key = key, Tag = tag } end
             _DataStorageService = { GetUserDataStorage = function(_, profile)
@@ -200,6 +202,8 @@ class OperatorAssetRestoreTests(unittest.TestCase):
                 end
             }
             save = {
+                -- Native component state: the UoW resilience port tracks request units here.
+                _T = {},
                 WriteInProgress = false,
                 RunAccountOperation = function(_, reason, waitForTurn, invoke)
                     if busy then return { ok = false, code = 'ACCOUNT_BUSY' } end

@@ -1,0 +1,361 @@
+@Logic
+script TacticalGearCombatDomainLogic extends Logic
+
+	-- Combat tactical gear (Docs/plan/Tactical_Gear_Workshop_20261022.md §4.1-§4.2). The client sends only
+	-- "use slot N"; the server applies it to the live battle state at the next uncomputed tick, so the
+	-- effect amount, the targets and the tick are all server-decided. Only server-paced fights (LIVE_V1
+	-- monster/rival streams and shared boss rounds) accept gear; one-shot legacy battles never do.
+
+	@ExecSpace("ServerOnly")
+	method table FindCombatSlot(table party, integer slotIndex)
+		-- One READY combat slot with its catalog row, or a failure code.
+		local slot = _TacticalGearRunDomainLogic:FindReadySlot(party, slotIndex, "COMBAT")
+		if slot == nil then return { ok = false, code = "TACTICAL_GEAR_SLOT_INVALID" } end
+		local entry = _TacticalGearCatalogLogic:Get(slot.gearId or "")
+		if entry == nil then return { ok = false, code = "TACTICAL_GEAR_UNKNOWN" } end
+		return { ok = true, code = "OK", slot = slot, entry = entry }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsRetreatableEncounter(table manual, table party, table live)
+		-- Smoke leaves ordinary monster and rival fights; a solo boss seat has its own boss rules.
+		if live ~= nil and live.kind == "RIVAL" then return true end
+		local pending = party ~= nil and party.pendingNodeBattle or nil
+		local kind = pending ~= nil and (pending.encounterKind or "") or ""
+		return pending == nil or kind == "MONSTER" or kind == "NORMAL" or kind == "ELITE"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UseInLiveCombat(table manual, string streamId, integer slotIndex, string clientActionId)
+		-- Queues one card use on the player's live monster/rival stream; a retried action returns its receipt.
+		local live = manual ~= nil and manual.liveCombat or nil
+		local party = manual ~= nil and manual.parties[manual.playerPartyId] or nil
+		if live == nil or party == nil or live.streamId ~= streamId then return { ok = false, code = "BATTLE_REPLAY_ID_MISMATCH" } end
+		live.receipts = live.receipts or {}
+		local receipt = live.receipts[clientActionId]
+		if receipt ~= nil then
+			local copied = _MasterDataValueLogic:CopyValue(receipt)
+			copied.duplicate = true
+			return copied
+		end
+		local runtime = live.runtime
+		if live.completed == true or live.faulted == true or runtime == nil or _HeadlessCombatLogic:IsLiveBattleFinished(runtime) then
+			return { ok = false, code = "BATTLE_ALREADY_ENDED" }
+		end
+		local found = self:FindCombatSlot(party, slotIndex)
+		if not found.ok then return found end
+		if found.entry.kind == "SMOKE_BOMB" and not self:IsRetreatableEncounter(manual, party, live) then
+			return { ok = false, code = "TACTICAL_SMOKE_NOT_ALLOWED" }
+		end
+		local tick = (runtime.currentTick or 0) + 1
+		local command = { tick = tick, slotIndex = slotIndex, gearId = found.entry.gearId, kind = found.entry.kind,
+			tier = found.entry.tier, clientActionId = clientActionId }
+		local applied = self:ApplyToRuntime(runtime, command, found.entry, "")
+		if not applied.ok then return applied end
+		live.commands = live.commands or {}
+		table.insert(live.commands, command)
+		self:MarkUsed(manual, party, found.slot, streamId)
+		if found.entry.kind == "SMOKE_BOMB" then
+			live.retreat = { gearId = found.entry.gearId, tier = found.entry.tier, moveCredits = found.entry.moveCredits or 0 }
+		end
+		receipt = { ok = true, code = "OK", tick = tick, gearId = found.entry.gearId, kind = found.entry.kind }
+		live.receipts[clientActionId] = receipt
+		log("[VRF] DE-TACTICAL COMBAT_USE stream=" .. tostring(streamId) .. " gear=" .. found.entry.gearId
+			.. " tick=" .. tostring(tick) .. " detail=" .. tostring(applied.detail or ""))
+		return _MasterDataValueLogic:CopyValue(receipt)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void MarkUsed(table manual, table party, table slot, string battleId)
+		-- A combat card is spent the moment the server accepts it.
+		slot.state = "USED"
+		slot.usedTurn = manual.turn or 0
+		slot.usedCommandIndex = party.commandIndex or 0
+		slot.usedBattleId = battleId
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyToRuntime(table runtime, table command, table entry, string ownerPartyId)
+		-- Applies one card to a live battle state before its next tick: a heal now, or a retreat ending the fight.
+		local budgetFrame = runtime.cueBudget ~= nil and _HeadlessCombatResultLogic:PushCueBudget(runtime.cueBudget) or nil
+		local appliedOk, detail = pcall(function()
+			local tick = command.tick
+			runtime.cues = runtime.cues or {}
+			_HeadlessCombatResultLogic:PushCue(runtime.cues, { type = "TACTICAL_GEAR", tick = tick, gearId = entry.gearId,
+				kind = entry.kind, tier = entry.tier, slotIndex = command.slotIndex, partyId = command.partyId })
+			if entry.kind == "RECOVERY_CIRCLE" then
+				return self:ApplyHeal(runtime, tick, entry, ownerPartyId)
+			end
+			-- Smoke: the fight ends at this tick with the new RETREAT outcome; nothing after it is simulated.
+			runtime.terminal = true
+			runtime.winner = "RETREAT"
+			runtime.endTick = tick
+			runtime.currentTick = tick
+			runtime.nextTickToProcess = tick + 1
+			return "retreat"
+		end)
+		if budgetFrame ~= nil then _HeadlessCombatResultLogic:PopCueBudget(budgetFrame) end
+		if not appliedOk then
+			log_error("DE-TACTICAL COMBAT_APPLY_FAILED gear=" .. tostring(entry.gearId) .. " detail=" .. tostring(detail))
+			return { ok = false, code = "TACTICAL_GEAR_APPLY_FAILED" }
+		end
+		return { ok = true, code = "OK", detail = detail }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ApplyHeal(table runtime, integer tick, table entry, string ownerPartyId)
+		-- Living own members regain a max-HP share, capped by the existing injury heal ceiling. No revival.
+		-- ownerPartyId narrows a shared boss round to one expedition; "" means the whole PARTY team.
+		local bpFull = _FixedPointMathLogic:BasisPointsFull()
+		local healed, total = 0, 0
+		for _, unit in ipairs(runtime.units or {}) do
+			local own = unit.team == "PARTY" and (ownerPartyId == "" or unit.ownerPartyId == ownerPartyId)
+			if own and unit.alive == true and (unit.hp or 0) > 0 and unit.isSkillObstacle ~= true then
+				local amount = math.floor((unit.maxHp or 0) * (entry.effectBp or 0) / bpFull)
+				local before = unit.hp
+				unit.hp = math.min(_HeadlessCombatVitalEffectLogic:GetHealCeilingHp(unit), before + amount)
+				if unit.hp > before then
+					healed += 1
+					total += unit.hp - before
+					_HeadlessCombatResultLogic:PushCue(runtime.cues, { type = "HEAL", tick = tick, sourceId = unit.id,
+						targetId = unit.id, amount = unit.hp - before, remainingHp = unit.hp, tacticalGearId = entry.gearId })
+				end
+			end
+		end
+		return "healed:" .. tostring(healed) .. ":" .. tostring(total)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UseInSharedBoss(table manual, string bossInstanceId, integer slotIndex, string clientActionId)
+		-- Heal own members in the shared round, or smoke out of it with a contribution payout (§4.2).
+		local party = manual ~= nil and manual.parties[manual.playerPartyId] or nil
+		if party == nil or party.bossEngaged ~= true then return { ok = false, code = "BATTLE_REPLAY_ID_MISMATCH" } end
+		local encounter = _SharedBossEncounterDomainLogic:GetEncounterForParty(manual, party.partyId)
+		if encounter == nil or encounter.bossInstanceId ~= bossInstanceId or encounter.state ~= "ENGAGED"
+			or encounter.runtime == nil or encounter.runtime.terminal == true then
+			return { ok = false, code = "BATTLE_ALREADY_ENDED" }
+		end
+		party.tacticalReceipts = party.tacticalReceipts or {}
+		local receipt = party.tacticalReceipts[clientActionId]
+		if receipt ~= nil then
+			local copied = _MasterDataValueLogic:CopyValue(receipt)
+			copied.duplicate = true
+			return copied
+		end
+		local found = self:FindCombatSlot(party, slotIndex)
+		if not found.ok then return found end
+		local tick = (encounter.runtime.currentTick or 0) + 1
+		local detail = ""
+		if found.entry.kind == "RECOVERY_CIRCLE" then
+			local command = { tick = tick, slotIndex = slotIndex, gearId = found.entry.gearId, partyId = party.partyId }
+			local applied = self:ApplyToRuntime(encounter.runtime, command, found.entry, party.partyId)
+			if not applied.ok then return applied end
+			detail = applied.detail or ""
+		else
+			local retreated = self:RetreatFromSharedBoss(manual, party, encounter, found.entry, tick)
+			if not retreated.ok then return retreated end
+			detail = retreated.detail or ""
+		end
+		self:MarkUsed(manual, party, found.slot, bossInstanceId)
+		receipt = { ok = true, code = "OK", tick = tick, gearId = found.entry.gearId, kind = found.entry.kind }
+		party.tacticalReceipts[clientActionId] = receipt
+		log("[VRF] DE-TACTICAL BOSS_USE boss=" .. tostring(bossInstanceId) .. " gear=" .. found.entry.gearId
+			.. " tick=" .. tostring(tick) .. " detail=" .. detail)
+		return _MasterDataValueLogic:CopyValue(receipt)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RetreatFromSharedBoss(table manual, table party, table encounter, table entry, integer tick)
+		-- Pays the contribution share earned so far, then leaves the round without a defeat (boss HP stays down).
+		local payout = self:PaySharedBossRetreatShare(manual, party, encounter)
+		if not payout.ok then return payout end
+		local runtime = encounter.runtime
+		local budgetFrame = runtime.cueBudget ~= nil and _HeadlessCombatResultLogic:PushCueBudget(runtime.cueBudget) or nil
+		pcall(function()
+			_HeadlessCombatResultLogic:PushCue(runtime.cues, { type = "TACTICAL_GEAR", tick = tick, gearId = entry.gearId,
+				kind = entry.kind, tier = entry.tier, partyId = party.partyId })
+		end)
+		if budgetFrame ~= nil then _HeadlessCombatResultLogic:PopCueBudget(budgetFrame) end
+		local detached = _SharedBossEncounterDomainLogic:DetachParty(manual, party.partyId, encounter.bossInstanceId,
+			"TACTICAL_RETREAT", false)
+		if detached.ok ~= true then return { ok = false, code = detached.code or "BOSS_DETACH_FAILED" } end
+		party.pendingSharedBoss = nil
+		local pendingKind = party.pendingNodeBattle ~= nil and (party.pendingNodeBattle.encounterKind or "") or ""
+		if pendingKind == "BOSS" or pendingKind == "HIDDEN_BOSS" or pendingKind == "DIMENSIONAL_BOSS" then
+			party.pendingNodeBattle = nil
+		end
+		manual.stopReason = "USER_CHOICE"
+		local moved = self:BeginRetreatMoves(manual, party, entry, encounter.bossInstanceId)
+		party.sharedBossRetreatNotice = { bossInstanceId = encounter.bossInstanceId, combatId = encounter.combatSerial or 0,
+			tick = tick, rewardBp = payout.shareBp or 0 }
+		return { ok = true, code = "OK", detail = "shareBp:" .. tostring(payout.shareBp or 0) .. ":" .. tostring(moved.detail or "") }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PaySharedBossRetreatShare(table manual, table party, table encounter)
+		-- share = damage this party dealt since its last payout / boss max HP. The solo kill reward scaled by the
+		-- share goes into the bag; the paid damage is remembered so a later kill split excludes it.
+		local row = (encounter.contributionLedger or {})[party.partyId]
+		if row == nil or row.exited == true or row.disqualified == true then return { ok = true, code = "OK", shareBp = 0 } end
+		local bpFull = _FixedPointMathLogic:BasisPointsFull()
+		local maxHp = math.max(1, encounter.maxHp or (encounter.bossUnit ~= nil and encounter.bossUnit.maxHp) or 1)
+		local unpaid = math.max(0, (row.damage or 0) - (row.paidDamage or 0))
+		local shareBp = math.min(bpFull, math.floor(unpaid * bpFull / maxHp))
+		row.paidDamage = (row.paidDamage or 0) + unpaid
+		row.paidShareBp = math.min(bpFull, (row.paidShareBp or 0) + shareBp)
+		-- The retreat settles this participation as a whole; a later kill split counts only what is earned after it.
+		row.paidTanking = row.tanking or 0
+		row.paidHealing = row.healing or 0
+		if shareBp <= 0 then return { ok = true, code = "OK", shareBp = 0 } end
+		local rewards = self:BuildSoloBossReward(manual, encounter)
+		local scaled = {}
+		encounter.retreatPaidUnits = encounter.retreatPaidUnits or {}
+		for resourceId, quantity in pairs(rewards) do
+			local amount = math.floor(quantity * shareBp / bpFull)
+			if amount > 0 then
+				scaled[resourceId] = amount
+				-- The kill split later hands out only what is left of each pool (total never above 100%).
+				encounter.retreatPaidUnits[resourceId] = (encounter.retreatPaidUnits[resourceId] or 0) + amount
+			end
+		end
+		if next(scaled) ~= nil then _ManualRewardSummaryDomainLogic:AddRecoveredResources(party, scaled) end
+		log("[VRF] DE-TACTICAL BOSS_RETREAT_PAYOUT boss=" .. tostring(encounter.bossInstanceId) .. " party=" .. tostring(party.partyId)
+			.. " shareBp=" .. tostring(shareBp) .. " paidDamage=" .. tostring(row.paidDamage))
+		return { ok = true, code = "OK", shareBp = shareBp }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSoloBossReward(table manual, table encounter)
+		-- The resource pools FinalizeDefeatBody splits for this boss; a lone killer would take all of them.
+		if encounter.bossKind == "DIMENSIONAL" then return { dimension_crystal = 1 } end
+		if encounter.bossKind == "HIDDEN" then
+			local bundle = _ManualRewardSummaryDomainLogic:BuildHiddenBossResourceBundle(
+				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_RARE_RESOURCE"))
+			return bundle ~= nil and bundle.resources or {}
+		end
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local tierBp = bpFull
+		if encounter.tier == "EMPOWERED" or (manual.environment ~= nil and manual.environment.bossTier == "EMPOWERED") then
+			tierBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EMPOWERED_BOSS_RESOURCE_REWARD_BP") or bpFull
+		end
+		local bundle = _ManualRewardSummaryDomainLogic:BuildSharedBossResourceBundle()
+		local result = {}
+		for _, resourceId in ipairs({ "low_mana_stone", "mid_mana_stone", "high_mana_stone" }) do
+			local quantity = math.floor(((bundle ~= nil and bundle.resources or {})[resourceId] or 0) * tierBp / bpFull)
+			if quantity > 0 then result[resourceId] = quantity end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BeginRetreatMoves(table manual, table party, table entry, string battleId)
+		-- Tier 1 steps back to the previous node; higher tiers (or a blocked previous node) grant free moves.
+		local credits = math.max(0, entry.moveCredits or 0)
+		local fromNodeId = party.nodeId or ""
+		if credits == 0 then
+			local previous = party.lastNodeId or ""
+			if previous ~= "" and previous ~= fromNodeId and self:HasRoom(manual, party, previous)
+				and self:IsNeighbor(manual, fromNodeId, previous) then
+				_ManualExplorationPartyDomainLogic:AfterPartyRelocated(manual, party, previous, fromNodeId)
+				log("[VRF] DE-TACTICAL RETREAT_STEP from=" .. fromNodeId .. " to=" .. previous)
+				return { ok = true, code = "OK", detail = "step:" .. previous }
+			end
+			credits = 1
+		end
+		if not self:HasVacantNeighbor(manual, party) then
+			log("[VRF] DE-TACTICAL RETREAT_BLOCKED node=" .. fromNodeId)
+			return { ok = true, code = "OK", detail = "blocked" }
+		end
+		party.tacticalRetreat = { schemaVersion = 1, battleNodeId = fromNodeId, battleId = battleId or "",
+			gearId = entry.gearId, grantedMoves = credits, remainingMoves = credits }
+		log("[VRF] DE-TACTICAL RETREAT_MOVES granted=" .. tostring(credits) .. " node=" .. fromNodeId)
+		return { ok = true, code = "OK", detail = "moves:" .. tostring(credits) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsNeighbor(table manual, string fromNodeId, string toNodeId)
+		-- True when the two nodes share an open edge.
+		return _ExplorationRunQueryLogic:IsAvailableMove(manual, fromNodeId, toNodeId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasRoom(table manual, table party, string nodeId)
+		-- Same capacity rule as an ordinary move onto that node.
+		local capacity = _ExplorationRunQueryLogic:IsSharedBossNode(manual, nodeId)
+			and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_NODE_CAPACITY_ACTIVE")
+			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NODE_CAPACITY_NORMAL")
+		return _ExplorationRunQueryLogic:CountActivePartiesAtNode(manual, nodeId, party.partyId) < capacity
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasVacantNeighbor(table manual, table party)
+		-- Whether any adjacent node can still take the retreating squad.
+		for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(manual, party.nodeId or "")) do
+			if _ExplorationRunQueryLogic:IsAvailableMove(manual, party.nodeId or "", neighbor)
+				and self:HasRoom(manual, party, neighbor) then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsRetreatMovePending(table party)
+		-- True while free smoke moves must be spent before anything else.
+		local retreat = party ~= nil and party.tacticalRetreat or nil
+		return type(retreat) == "table" and (retreat.remainingMoves or 0) > 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ConsumeRetreatMove(table manual, table party)
+		-- Spends one free move after a successful step; returns true while more moves remain (a waypoint).
+		local retreat = party.tacticalRetreat
+		retreat.remainingMoves = math.max(0, (retreat.remainingMoves or 0) - 1)
+		if retreat.remainingMoves > 0 and not self:HasVacantNeighbor(manual, party) then
+			-- Surrounded: the unused moves vanish and the retreat ends here, still without a node function.
+			log("[VRF] DE-TACTICAL RETREAT_MOVES_LOST node=" .. tostring(party.nodeId) .. " lost=" .. tostring(retreat.remainingMoves))
+			party.tacticalRetreat = nil
+			return true
+		end
+		if retreat.remainingMoves > 0 then return true end
+		party.tacticalRetreat = nil
+		log("[VRF] DE-TACTICAL RETREAT_DONE node=" .. tostring(party.nodeId))
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyLiveRetreatOutcome(table data, table runStateHandle, table playerParty, table replay)
+		-- Commits a smoke retreat from a monster or rival fight: current HP, no defeat, injury, plunder or reward,
+		-- the node function stays unspent and re-entering starts a new fight (§4.2).
+		local manual = data.run.manual
+		local live = manual.liveCombat
+		local hpResult = runStateHandle:ApplyBattleResultToParty(playerParty, replay)
+		if not hpResult.ok then return { ok = false, code = hpResult.code } end
+		if live.kind == "RIVAL" then
+			local pending = manual.pendingRivalBattle
+			local rivalParty = pending ~= nil and manual.parties[pending.rivalPartyId or pending.defenderPartyId or ""] or nil
+			if rivalParty ~= nil then
+				local rivalHp = _ExplorationPartyHpDomainLogic:ApplyRivalBattleResult(rivalParty, replay)
+				if not rivalHp.ok then return rivalHp end
+			end
+			manual.pendingRivalBattle = nil
+		else
+			local pending = playerParty.pendingNodeBattle
+			if pending ~= nil and pending.encounterKind == "MONSTER" then
+				-- Release the claim without starting the cooldown; the monsters wait for the next visitor.
+				_ManualExplorationNodeFunctionLedgerSupportLogic:SupportReleaseGlobalNodeFunction(manual, playerParty,
+					pending.nodeId, pending.battleKey or "", "TACTICAL_RETREAT")
+			end
+			playerParty.pendingNodeBattle = nil
+			playerParty.lastBattleMonsterDefeated = 0
+		end
+		data.run.combat = { status = "COMPLETE", winner = "RETREAT", resolutionMode = "LIVE_V1",
+			resolutionRuleVersion = replay.simRuleVersion or "", endTick = replay.endTick, rngDrawIndex = replay.rngDrawIndex }
+		data.run.winner = "RETREAT"
+		local retreat = live.retreat or {}
+		local entry = _TacticalGearCatalogLogic:Get(retreat.gearId or "") or { gearId = retreat.gearId or "", moveCredits = retreat.moveCredits or 0 }
+		local moved = self:BeginRetreatMoves(manual, playerParty, entry, live.streamId)
+		manual.stopReason = "USER_CHOICE"
+		log("[VRF] DE-TACTICAL RETREAT run=" .. tostring(data.run.runId) .. " kind=" .. tostring(live.kind)
+			.. " endTick=" .. tostring(replay.endTick) .. " move=" .. tostring(moved.detail))
+		return { ok = true, code = "OK", replay = replay, applied = { stopReason = "USER_CHOICE" } }
+	end
+end

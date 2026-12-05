@@ -105,6 +105,8 @@ script AutoExplorationCombatLogic extends Logic
 		-- Keeps player staggered defeat policy separate from NPC and boss terminal behavior.
 		if encounterKind == "BOSS" then return "BOSS_SESSION_WAITING" end
 		if battle.winner == "PARTY" then return "NONE" end
+		-- An auto smoke bomb left the fight: no defeat, the squad steps away (tactical gear §4.5).
+		if battle.winner == "RETREAT" then return _TacticalGearAutoLogic:ResolveAutoRetreat(run, party, battle) end
 		-- ResolveNodeBattle already commits symmetric NPC defeat. Do not overwrite its pushback
 		-- and recovered HP with an unconditional terminal rout when sharing this path with manual AI.
 		local prior = _ExplorationCombatDefeatDomainLogic:GetProcessedCombatDefeat(run, monsterBattleKey)
@@ -160,6 +162,8 @@ script AutoExplorationCombatLogic extends Logic
 			if advanced == nil or advanced.ok ~= true then
 				return advanced ~= nil and advanced.code or "SHARED_BOSS_CLOCK_FAILED"
 			end
+			-- The squad's own carried potion or smoke bomb, by the same automatic thresholds.
+			_TacticalGearAutoLogic:CheckSharedBoss(run, party)
 		end
 		if summary ~= nil then summary.combatCount = (summary.combatCount or 0) + 1 end
 		local encounter = _SharedBossEncounterDomainLogic:GetEncounter(run, bossInstanceId)
@@ -223,6 +227,14 @@ script AutoExplorationCombatLogic extends Logic
 				resolvedDungeonId = _MutationDifficultyPolicyLogic:ResolveEncounterDungeonId(resolvedDungeonId, mutationDifficulty.monsterTier)
 				resolvedGradeOrder = _MutationDifficultyPolicyLogic:ResolveEncounterGradeOrder(mutationDifficulty.monsterTier)
 			end
+		-- Merged dungeons read the band's source dungeon (the inner one for bosses, the outer boss as mid-boss).
+		local mergedCombat = _MergedDungeonPolicyLogic:ResolveCombatSource(run, pendingBattle.nodeId or party.nodeId,
+			encounterKind)
+		if mergedCombat ~= nil then
+			resolvedDungeonId = mergedCombat.dungeonId
+			resolvedGradeOrder = mergedCombat.gradeOrder
+			repositoryKind = mergedCombat.repositoryKind
+		end
 		local encounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
 			resolvedDungeonId, repositoryKind, battleSeed,
 			resolvedGradeOrder, resolvedTheme, hiddenMonsterId,
@@ -265,6 +277,9 @@ script AutoExplorationCombatLogic extends Logic
 		-- Same no-regeneration rule as manual exploration: enter at whatever HP the boss was left at.
 		if encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS" or encounterKind == "DIMENSIONAL_BOSS" then
 			_ManualExplorationBossDomainLogic:ApplyPersistentBossHpToEncounter(run, encounter, encounterKind)
+		elseif encounterKind == "MID_BOSS" then
+			_MergedMidBossDomainLogic:ApplyPersistentHpToEncounter(run, encounter,
+				_MergedMidBossDomainLogic:GetSeatId(pendingBattle, party.nodeId))
 		end
 		local snapshotResult = self:BuildContinuousCombatSnapshots(party)
 		if not snapshotResult.ok then
@@ -279,7 +294,10 @@ script AutoExplorationCombatLogic extends Logic
 		-- Only captured battles are ever played back; the others skip per-tick inspection snapshots
 		-- (presentation-only, never part of the outcome). The encounter is per battle and never saved.
 		encounter.skipInspection = not _AutoExplorationPartyIdentityLogic:ShouldCaptureAutoBattleReplay(run, party)
+		-- The player's carried combat gear rides into the precomputed battle as deterministic auto rules.
+		encounter.tacticalAutoRules = _TacticalGearAutoLogic:BuildCombatRules(run, party, pendingBattle)
 		local battle = _HeadlessCombatLogic:RunBattle(snapshotResult.snapshots, encounter, battleSeed)
+		_TacticalGearAutoLogic:ApplyCombatUses(run, party, battle)
 		local dropBefore = _ManualRewardSummaryDomainLogic:CaptureParty(party)
 		local hpResult = self:ApplyContinuousBattleResult(party, battle, snapshotResult)
 		if not hpResult.ok then
@@ -288,14 +306,16 @@ script AutoExplorationCombatLogic extends Logic
 			return "MEMBER_HP_INVALID"
 		end
 		if battle.winner == "PARTY" then
-			party.lastBattleMonsterDefeated = pendingBattleKind == "MONSTER"
+			party.lastBattleMonsterDefeated = (pendingBattleKind == "MONSTER" or pendingBattleKind == "MID_BOSS")
 				and (battle.monsterDefeated or 0) or 0
 			party.monsterKills = (party.monsterKills or 0) + (battle.monsterDefeated or 0)
 
 		else
 			party.lastBattleMonsterDefeated = 0
 		end
-			_ExplorationDefeatedMonsterRewardDomainLogic:Record(party, battle, pendingBattle, run)
+		local retreated = battle.winner == "RETREAT"
+		-- A smoke retreat earns nothing from the fight it left (tactical gear §4.2).
+		if not retreated then _ExplorationDefeatedMonsterRewardDomainLogic:Record(party, battle, pendingBattle, run) end
 		local themeResult = _ExplorationResourceDeltaDomainLogic:ApplyThemeActionResult(party, _DungeonExplorationRulesLogic:ApplyThemeAction(
 			party, run.dungeonTheme or "", "COMBAT_END"))
 		if not themeResult.ok then
@@ -315,8 +335,18 @@ script AutoExplorationCombatLogic extends Logic
 		end
 		-- Auto exploration runs the same authoritative engine, so its boss damage persists identically.
 		party.lastCombatReplay = battle
-		local battleResolved = _ManualExplorationNodeDomainLogic:ResolveNodeBattle(run, party,
-			battle.winner == "PARTY")
+		local battleResolved = nil
+		if retreated then
+			-- Same as a manual smoke retreat: release the node claim without a cooldown, the monsters stay.
+			if pendingBattle.encounterKind == "MONSTER" then
+				_ManualExplorationNodeFunctionLedgerSupportLogic:SupportReleaseGlobalNodeFunction(run, party,
+					pendingBattle.nodeId, pendingBattle.battleKey or "", "TACTICAL_RETREAT")
+			end
+			party.pendingNodeBattle = nil
+			battleResolved = { ok = true, code = "OK", resolved = true }
+		else
+			battleResolved = _ManualExplorationNodeDomainLogic:ResolveNodeBattle(run, party, battle.winner == "PARTY")
+		end
 		if battleResolved == nil or battleResolved.ok ~= true then
 			return battleResolved ~= nil and battleResolved.code or "NODE_BATTLE_RESOLVE_FAILED"
 		end

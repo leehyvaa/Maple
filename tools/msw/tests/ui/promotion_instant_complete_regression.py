@@ -7,8 +7,9 @@ Time Accelerator popup before it spends one. A promotion whose time ran out is c
 snapshot says READY (the server's ClaimJob refreshes RUNNING to READY).
 
 2026-10-17 follow-up: spending the Time Accelerator used to claim at once. The reply landed after the player had
-left the screen, so the promotion completed unseen and the personality comparison saved "keep" on its own. The
-finished job now waits for 완료. The claim also grants a level, and its level-up popups run before the comparison.
+left the screen, so the promotion completed unseen. The finished job now waits for 완료. The claim also grants a
+level, and its level-up popups run, then the screen the claim came from reopens. 2026-10-21: personality is fixed at
+character creation, so there is no personality comparison after a promotion anymore.
 """
 import json
 import subprocess
@@ -51,7 +52,8 @@ class PromotionInstantCompleteRegression(unittest.TestCase):
                 GetSelectedCharacterId=function() return selected end,FindCharacter=function() return {characterId='C1'} end,
                 GetPendingCharacterAction=function() return pending end,SetPendingCharacterAction=function(v) pending=v end,
                 GetTemp=function() return {} end,SetSnapshot=function(v) snapshot=v end,RefreshDynamicSelections=function() end,
-                Render=function() renders=renders+1 end}
+                Render=function() renders=renders+1 end,
+                BeginPromotionGrowth=function() return false end}
             ctl=_ExpeditionMaintenanceActionControllerLogic
             ctl.GetContext=function() return context end
             ctl.RequestPromotionOperation=function(_,key,id,mode,jobId) requests[#requests+1]=mode..':'..jobId; return 'sent' end
@@ -166,7 +168,7 @@ for (const n of ['','/Title','/Cost','/Cost/Icon','/Cost/Name','/Cost/Amount','/
 const safe=require('./tools/msw/builders/lib/ui_nine_slice_policy.cjs').safeButtons;
 console.log(JSON.stringify({timer:t('/Timer'),instant:t('/Instant'),
   safeArt:safe.has(b.getComponent(P+'/Instant','MOD.Core.SpriteGUIRendererComponent').ImageRUID.DataId),
-  align:b.getComponent(P+'/Timer','MOD.Core.TextGUIRendererComponent').Alignment,panel,scout}));
+  align:(c=>({h:c.HorizontalAlignment,v:c.VerticalAlignment}))(b.getComponent(P+'/Timer','MOD.Core.TextGUIRendererComponent')),panel,scout}));
 '''], cwd=ROOT, check=True, capture_output=True, text=True)
         data = json.loads(result.stdout.strip().splitlines()[-1])
         timer, instant = data['timer'], data['instant']
@@ -178,111 +180,99 @@ console.log(JSON.stringify({timer:t('/Timer'),instant:t('/Instant'),
         # One row: the right-aligned countdown ends just left of the button, both on the Lv line.
         self.assertEqual(timer['anchoredPosition']['y'], instant['anchoredPosition']['y'])
         self.assertLess(timer['anchoredPosition']['x'], instant['anchoredPosition']['x'])
-        self.assertEqual(data['align'], 5)
+        # The native TextGUIRendererComponent has no legacy Alignment field (a23a64a6a dropped the stray
+        # Alignment=5 copy); right/middle lives in HorizontalAlignment=Right(4) and VerticalAlignment=Middle(512).
+        self.assertEqual(data['align'], {'h': 4, 'v': 512})
         self.assertEqual(data['panel'], data['scout'], 'the Time Accelerator popup copies the scout confirm panel')
 
 
-class PromotionPersonalityCardLayoutRegression(unittest.TestCase):
-    def test_personality_description_draws_above_its_box(self):
-        # 2026-10-17: the description and effects were set but drawn under the opaque OptionBox, so the
-        # comparison showed only the personality names. Sibling order follows displayOrder.
-        result = subprocess.run(['node', '-e', r'''
-const {UIBuilder}=require('./.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
-const b=UIBuilder.read('ui/ExpeditionMaintenanceUI.ui');
-const out={};
-for (const card of ['PreviousCard','CandidateCard']) {
-  const order=n=>b._entityJson(b.find('ScreenRoot/PromotionPersonalityPopup/Window/'+card+'/'+n)).displayOrder;
-  out[card]={box:order('OptionBox'),detail:order('DetailText'),
-    boxEnabled:b._entityJson(b.find('ScreenRoot/PromotionPersonalityPopup/Window/'+card+'/OptionBox')).enable};
-}
-console.log(JSON.stringify(out));
-'''], cwd=ROOT, check=True, capture_output=True, text=True)
-        data = json.loads(result.stdout.strip().splitlines()[-1])
-        for card, order in data.items():
-            self.assertGreater(order['detail'], order['box'], card)
-            # 2026-10-18: the text sits straight on the card; the inner box read as a panel inside a panel.
-            self.assertFalse(order['boxEnabled'], card)
-
-
 class PromotionGrowthHandoffRegression(unittest.TestCase):
-    """The promotion's level-up popups run first; the personality comparison opens after, on the same screen."""
+    """The promotion's level-up popups run, then the claim's screen reopens; no personality step follows."""
 
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
-        self.h.load_class('PromotionPersonalityUILogic', {
-            'TrackClaim', 'ResetSession', 'IsHandingOffGrowth', 'BeginGrowthBeforeChoice', 'ResumeAfterGrowth',
-            'AbandonGrowthHandoff', 'TickGrowthHandoff', 'OpenComparison', 'HandleClaimResult', 'CloseWithPrevious',
-            'SetBusy', 'Retry', 'OnUpdate', 'GetOperationsPolicy'})
+        self.h.load_class('ExpeditionMaintenanceUILogic', {'TrackPromotionClaim', 'BeginPromotionGrowth'})
+        self.h.load_class('ExpeditionMaintenanceLifecycleSupportLogic', {'SupportHandleCharacterActionResult'})
         self.lua.execute('''
-            local function entity() return {Enable=false,EnabledInHierarchy=true,Text=''} end
-            ui=_PromotionPersonalityUILogic
-            ui._T={}
-            ui.PopupRoot=entity(); ui.OwnerRoot=entity()
-            for _,k in ipairs({'TitleText','StatusText','PreviousName','PreviousDetail','CandidateName','CandidateDetail'}) do ui[k]=entity() end
-            for _,k in ipairs({'KeepButton','ApplyButton','CloseButton'}) do ui[k]={Enable=true} end
-            ui.RetryButton={Entity=entity()}
-            ui.OperationsPolicy={UI_PROMOTION_TIMEOUT_SECONDS=5}
-            _PresentationCopyCatalogLogic={Text=function(_,k) return k end}
-            _UtilLogic={NewGuid=function() return 'g' end}
-            screen='MANAGEMENT'; visit=1; reopened=nil; metaReads=0; personalitySaves=0
-            _UIScreenStateLogic=setmetatable({},{__index=function(_,k) if k=='CurrentScreen' then return screen end end})
-            _GameRequestBridgeCharacterLogic={RequestCharacterMetaSnapshot=function() metaReads=metaReads+1 end,
-                RequestCharacterMetaPersonality=function() personalitySaves=personalitySaves+1 end}
-            decoded=nil
-            _UIPresentationEventBusLogic={DecodeObject=function() return decoded end}
+            view=_ExpeditionMaintenanceUILogic
+            view._T={maintenanceOpenedAt=1}
+            screen='MANAGEMENT'; navigations={}
+            _UIScreenStateLogic=setmetatable({Navigate=function(_,action,payload) navigations[#navigations+1]={action=action,payload=payload} end},
+                {__index=function(_,k) if k=='CurrentScreen' then return screen end end})
+            _HttpService={JSONEncode=function(_,t) return 'id='..tostring(t.characterId)..';tab='..tostring(t.tab) end}
             queue={Active=false}
             _PostSettlementGrowthQueueLogic=queue
             function queue:CountPendingOffers(s) local n=0 for _,c in ipairs(s.characters or {}) do n=n+((c.pendingLevelUps or {}).count or 0) end return n end
             function queue:BeginWithCompletion(s,c) self.Active=true; self.completion=c; return true end
-            owner={bridge={},currentVisit=function() return visit end,refresh=function() end,
-                reopen=function(s) reopened=s end}
-            assert(ui:TrackClaim('C1','claim-1',owner))
+            snapshot={characters={{characterId='C1',pendingLevelUps={count=1}}}}
+            pending='CLAIM_WAIT'
+            _PresentationCopyCatalogLogic={Text=function(_,key) return key end}
+            _RandomConsumablePresentationLogic={NotifyFailure=function() return false end}
+            _UIPresentationEventBusLogic={DecodeObject=function() return snapshot end}
+            _ExpeditionMaintenanceActionControllerLogic={TryAutoClaimPromotion=function() return false end}
+            context={StatusText={Text='x'},GetTemp=function() return {} end,GetPendingCharacterAction=function() return pending end,
+                SetPendingCharacterAction=function(v) pending=v end,SetSnapshot=function() end,
+                RefreshDynamicSelections=function() end,Render=function() end,
+                BeginPromotionGrowth=function(id,s) return view:BeginPromotionGrowth(id,s) end}
+            sup=_ExpeditionMaintenanceLifecycleSupportLogic
+            sup.GetContext=function() return context end
+            view:TrackPromotionClaim('C1','claim-1')
         ''')
 
-    def test_level_up_popups_run_before_the_comparison_and_never_keep_by_themselves(self):
+    def test_claim_reply_runs_level_up_popups_then_reopens_the_claim_screen(self):
         self.lua.execute('''
-            decoded={characters={{characterId='C1',pendingLevelUps={count=1}}}}
-            ui:HandleClaimResult({clientActionId='claim-1',ok=true,payloadJson='{}'})
-            assert(queue.Active and not ui.PopupRoot.Enable and metaReads==0, 'growth first, comparison later')
-            -- The level-up summary is another screen; that is part of the flow, not a close.
-            screen='LEVEL_UP_SUMMARY'
-            ui:OnUpdate(1)
-            assert(personalitySaves==0 and not ui.Dismissed)
-            assert(not ui:TrackClaim('C2','claim-2',owner), 'a second claim cannot replace the handoff')
+            assert(sup:SupportHandleCharacterActionResult('default','ClaimLifecycleJob',{ok=true,clientActionId='claim-1',payloadJson='{}'}))
+            assert(queue.Active and pending=='' and #navigations==0, 'growth first')
             queue.Active=false; queue.completion.Run()
-            assert(reopened=='MANAGEMENT')
-            -- Opens once the maintenance screen owns the display again, under its new visit stamp.
-            ui:OnUpdate(0.1)
-            assert(not ui.PopupRoot.Enable)
-            screen='MANAGEMENT'; visit=2
-            ui:OnUpdate(0.1)
-            assert(ui.PopupRoot.Enable and metaReads==1 and ui.OwnerVisitStamp==2 and personalitySaves==0)
+            assert(navigations[1].action=='OPEN_MANAGEMENT')
+            -- The claim is consumed: a repeated reply never starts another queue.
+            queue.Active=false; queue.completion=nil
+            assert(not view:BeginPromotionGrowth('claim-1',snapshot) and queue.completion==nil)
         ''')
 
-    def test_without_a_level_up_the_comparison_opens_at_once(self):
+    def test_member_detail_claim_reopens_that_member(self):
         self.lua.execute('''
-            decoded={characters={{characterId='C1',pendingLevelUps={count=0}}}}
-            ui:HandleClaimResult({clientActionId='claim-1',ok=true,payloadJson='{}'})
-            assert(ui.PopupRoot.Enable and metaReads==1 and not queue.Active)
+            screen='MEMBER_DETAIL'
+            view:TrackPromotionClaim('C1','claim-2')
+            assert(view:BeginPromotionGrowth('claim-2',snapshot))
+            queue.completion.Run()
+            assert(navigations[1].action=='OPEN_MEMBER_DETAIL' and navigations[1].payload=='id=C1;tab=OVERVIEW')
         ''')
 
-    def test_leaving_the_level_up_flow_saves_nothing(self):
+    def test_other_reply_left_screen_or_no_offer_leaves_the_queue_alone(self):
         self.lua.execute('''
-            decoded={characters={{characterId='C1',pendingLevelUps={count=1}}}}
-            ui:HandleClaimResult({clientActionId='claim-1',ok=true,payloadJson='{}'})
-            queue.Active=false; queue.completion.Cancel()
-            assert(personalitySaves==0 and ui.CharacterId=='' and not ui:IsHandingOffGrowth())
+            assert(not view:BeginPromotionGrowth('other-claim',snapshot) and not queue.Active)
+            view:TrackPromotionClaim('C1','claim-3')
+            screen='HOME'
+            assert(not view:BeginPromotionGrowth('claim-3',snapshot) and not queue.Active)
+            screen='MANAGEMENT'
+            view:TrackPromotionClaim('C1','claim-4')
+            view._T.maintenanceOpenedAt=2
+            assert(not view:BeginPromotionGrowth('claim-4',snapshot) and not queue.Active)
+            view:TrackPromotionClaim('C1','claim-5')
+            snapshot.characters[1].pendingLevelUps.count=0
+            assert(not view:BeginPromotionGrowth('claim-5',snapshot) and not queue.Active)
         ''')
 
-    def test_a_queue_that_drops_its_continuation_still_reopens_the_choice(self):
+    def test_second_claim_tap_waits_for_the_first_reply(self):
+        # A second 완료 tap while the first claim is unanswered would overwrite the tracked id, so the first
+        # (successful) reply skipped its level-up popups. It is refused until that claim is accepted or expires.
         self.lua.execute('''
-            decoded={characters={{characterId='C1',pendingLevelUps={count=1}}}}
-            ui:HandleClaimResult({clientActionId='claim-1',ok=true,payloadJson='{}'})
-            queue.Active=false
-            ui:OnUpdate(0.1)
-            assert(reopened=='MANAGEMENT' and personalitySaves==0)
+            view._T.maintenanceRequestIds={ClaimLifecycleJob='claim-1'}
+            assert(view:TrackPromotionClaim('C1','claim-2')==false and view._T.promotionClaim.requestId=='claim-1')
+            assert(view:BeginPromotionGrowth('claim-1',snapshot), 'the first reply still runs its popups')
+            view._T.maintenanceRequestIds={}
+            assert(view:TrackPromotionClaim('C1','claim-3')==true and view._T.promotionClaim.requestId=='claim-3')
         ''')
+
+    def test_no_personality_step_remains_in_the_client(self):
+        root = ROOT / 'RootDesk/MyDesk'
+        self.assertFalse((root / 'Character/UI/PromotionPersonalityUILogic.mlua').exists())
+        for path in root.rglob('*.mlua'):
+            text = path.read_text(encoding='utf-8')
+            for needle in ('RequestCharacterMetaPersonality', 'PromotionPersonalityUILogic', 'ResolvePersonalityChoice'):
+                self.assertNotIn(needle, text, str(path))
 
 
 if __name__ == '__main__':

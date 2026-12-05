@@ -111,7 +111,7 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 	method table LoadRequestRateLimitSpecs()
 		-- Loads the DB-driven server RPC rate limits as part of the registered runtime-policy catalog.
 		local dataSetName = "RequestRateLimitData"
-		local data = _DataService:GetTable(dataSetName)
+		local data = _GameDataRepositoryLogic:GetTable(dataSetName)
 		local declaredMinimum = _DataSetManifestCatalogLogic:GetDeclaredMinimum(dataSetName)
 		if data == nil or declaredMinimum < 1 or data:GetRowCount() < declaredMinimum then
 			return nil
@@ -161,6 +161,71 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
+		if self.CatalogReady and self.ValuesByKey ~= nil and self.RequestRateLimitSpecsByFunction ~= nil
+			and self.RequestRateLimitOrderedFunctions ~= nil then return true end
+		return self:RefreshCandidate()
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RefreshCandidate()
+		-- Reject invalid canonical rules without restoring an older catalog or inventing defaults.
+		self.CatalogReady=false
+		local checked,accepted=pcall(function()return self:TryLoadCandidate()end)
+		if checked and accepted==true and not self:ObserveCandidateLimits() then
+			accepted=self:FailLoad("PERSISTENCE_RUNTIME_POLICY_NEW_LIMIT_REJECTED")
+		end
+		if checked and accepted==true then return true end
+		local cause=checked and self.LastErrorCode or "PERSISTENCE_RUNTIME_POLICY_EXCEPTION"
+		pcall(function() _CatalogResiliencePortLogic:Record({eventType="CATALOG_INVALID",
+			code=cause,domain="PERSISTENCE_RUNTIME_POLICY",ruleId="CATALOG.RUNTIME_POLICY_INVALID",
+			action="FEATURE_UNAVAILABLE"}) end)
+		return self:FailLoad(cause)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ObserveCandidateLimits()
+		-- This is a new audit rule; existing decode/schema/receipt barriers are never shadowed.
+		local read, shadow, enforce = pcall(function()
+			return _CatalogResiliencePortLogic:IsEnabled("RESILIENCE_SHADOW_ENABLED"),
+				_CatalogResiliencePortLogic:IsEnabled("RESILIENCE_ENFORCE_ENABLED")
+		end)
+		if not read or (shadow ~= true and enforce ~= true) then return true end
+		-- a23a64a6 compatibility floors are audit evidence, not a new reward or account default.
+		local floors = {CHARACTER_OPERATION_HISTORY_MAX=64, RESOURCE_OPERATION_HISTORY_MAX=64,
+			CHARACTER_RESOLVED_OFFER_HISTORY_MAX=8, LIFECYCLE_FINISHED_JOB_HISTORY_MAX=20,
+			AUTO_SNAPSHOT_SUMMARY_HISTORY_MAX=100, DATASTORAGE_SET_MAX_BYTES=300000}
+		local reduced = false
+		for key, floor in pairs(floors) do
+			if self.ValuesByKey[key] < floor then reduced = true end
+		end
+		pcall(function()
+			_CatalogResiliencePortLogic:RecordRuleEvaluation("CATALOG.RUNTIME_POLICY_LIMIT_REDUCTION", 1)
+			if reduced then
+				_CatalogResiliencePortLogic:Record({eventType="SHADOW_WOULD_REJECT",
+					code="PERSISTENCE_RUNTIME_POLICY_LIMIT_REDUCED", domain="PERSISTENCE_RUNTIME_POLICY",
+					ruleId="CATALOG.RUNTIME_POLICY_LIMIT_REDUCTION",
+					ruleLocation="Shared/Persistence/PersistenceRuntimePolicyCatalogLogic:ObserveCandidateLimits"})
+			end
+		end)
+		return not reduced or enforce ~= true
+	end
+
+
+
+
+	@ExecSpace("ServerOnly")
+	method table EffectiveValidationSummary(string dataSetName)
+		if not self:EnsureLoaded() then return {ok=false,code=self.LastErrorCode,dataSetName=dataSetName} end
+		local ids, count = {}, 0
+		local values = dataSetName == "PersistenceRuntimePolicyData" and self.ValuesByKey
+			or (dataSetName == "RequestRateLimitData" and self.RequestRateLimitSpecsByFunction or nil)
+		if values == nil then return {ok=false,code="PERSISTENCE_RUNTIME_DATASET_UNKNOWN"} end
+		for key, _ in pairs(values) do ids[key] = true; count += 1 end
+		return {ok=true,count=count,ids=ids,source="CANONICAL"}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean TryLoadCandidate()
 		-- Ensures the loaded contract is loaded and valid before use.
 		if self.CatalogReady and self.ValuesByKey ~= nil
 			and self.RequestRateLimitSpecsByFunction ~= nil
@@ -168,7 +233,7 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 			return true
 		end
 		local dataSetName = "PersistenceRuntimePolicyData"
-		local data = _DataService:GetTable(dataSetName)
+		local data = _GameDataRepositoryLogic:GetTable(dataSetName)
 		local minimumRows = _DataSetManifestCatalogLogic:GetDeclaredMinimum(dataSetName)
 		local specs = self:BuildSpecs()
 		local specCount = 0

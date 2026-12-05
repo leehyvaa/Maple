@@ -1,8 +1,10 @@
-"""Progressive dungeon unlock (2026-10-11).
+"""Progressive dungeon unlock (2026-10-11; merged-dungeon chain 2026-10-24).
 
 Runs the authored DungeonUnlockPolicyLogic, the settlement GRANT_RESOURCES record helper, the resource
 migration, the manual/auto start gates and the dispatch row renderer in Lua 5.4. The dungeon order is read
 from the authored DungeonCatalogData.csv and the contribution threshold from ExplorationNumericRuleData.csv.
+Since the 2026-10-24 merge the live chain is the fifteen merged rows; the twenty classic rows are retired
+(dispatchable=false) and only feed the unlock derivation through their stored clears.
 Native DataStorage, Maker rendering and button events are outside this fixture.
 """
 import csv
@@ -31,8 +33,11 @@ def _catalog_lua():
     for row in _rows('DungeonCatalogData.csv'):
         if row['enabled'] != 'true':
             continue
-        entries.append('{dungeonId=%s,grade=%s,gradeOrder=%s,recommendedPower=%s,enabled=true}' % (
-            _lua_string(row['dungeonId']), _lua_string(row['grade']), row['gradeOrder'], row['recommendedPower']))
+        entries.append('{dungeonId=%s,grade=%s,gradeOrder=%s,recommendedPower=%s,enabled=true,dispatchable=%s,'
+                       'outerSourceDungeonId=%s,innerSourceDungeonId=%s}' % (
+            _lua_string(row['dungeonId']), _lua_string(row['grade']), row['gradeOrder'], row['recommendedPower'],
+            'false' if row['dispatchable'] == 'false' else 'true',
+            _lua_string(row['outerSourceDungeonId']), _lua_string(row['innerSourceDungeonId'])))
     # A mutation rotation appears in GetDungeons() but must never join the chain.
     entries.append("{dungeonId='DUN_MUT_RUINS',grade='MUTATION',gradeOrder=5,recommendedPower=1,enabled=true}")
     return '{' + ','.join(entries) + '}'
@@ -95,28 +100,45 @@ class DungeonUnlockOrderRegression(unittest.TestCase):
         h.lua.execute('''
             local policy = _DungeonUnlockPolicyLogic
             local order = policy:GetServerChainOrder()
-            assert(#order == 20, 'all 20 ordinary dungeons form one chain: ' .. #order)
-            assert(order[1] == 'DUN_LOW_FOREST' and order[2] == 'DUN_LOW_SNOW' and order[5] == 'DUN_LOW_RUINS')
+            assert(#order == 15, 'the 15 merged dungeons form the live chain: ' .. #order)
+            assert(order[1] == 'DUN_NLOW_FOREST' and order[2] == 'DUN_NLOW_SNOW' and order[5] == 'DUN_NLOW_RUINS')
             for _, id in ipairs(order) do assert(string.sub(id, 1, 8) ~= 'DUN_MUT_', 'mutation joined the chain') end
+            -- The retired classic rows keep their own chain for stored clears.
+            local legacyOrder = policy:GetLegacyChainOrder()
+            assert(#legacyOrder == 20 and legacyOrder[1] == 'DUN_LOW_FOREST' and legacyOrder[20] == 'DUN_TOP_RUINS')
             -- The chain crosses grade boundaries: the last LOWER dungeon opens the first INTERMEDIATE one.
             local firstIntermediate = order[6]
-            assert(string.sub(firstIntermediate, 1, 7) == 'DUN_MID', firstIntermediate)
-            local empty = policy:ComputeUnlockedSet(order, {})
-            local openCount = 0
-            for _ in pairs(empty) do openCount = openCount + 1 end
-            assert(openCount == 1 and empty.DUN_LOW_FOREST, 'a fresh account opens only the first dungeon')
-            local one = policy:ComputeUnlockedSet(order, {schemaVersion = 1, DUN_LOW_FOREST = {atUtcMs = 1}})
-            assert(one.DUN_LOW_SNOW and not one.DUN_LOW_LAVA)
-            local cross = policy:ComputeUnlockedSet(order, {[order[5]] = {atUtcMs = 1}})
+            assert(string.sub(firstIntermediate, 1, 8) == 'DUN_NMID', firstIntermediate)
+            local function count(set) local n = 0 for _ in pairs(set) do n = n + 1 end return n end
+            local function clears(map) return {dungeonProgress = {schemaVersion = 1, bossClears = map}} end
+            local empty = policy:ComputeServerUnlockedSet(clears({schemaVersion = 1}))
+            assert(count(empty) == 1 and empty.DUN_NLOW_FOREST, 'a fresh account opens only the first dungeon')
+            assert(count(policy:ComputeServerUnlockedSet({})) == 1, 'a payload without the field opens only the first')
+            local one = policy:ComputeServerUnlockedSet(clears({schemaVersion = 1, DUN_NLOW_FOREST = {atUtcMs = 1}}))
+            assert(one.DUN_NLOW_SNOW and not one.DUN_NLOW_LAVA)
+            local cross = policy:ComputeServerUnlockedSet(clears({[order[5]] = {atUtcMs = 1}}))
             assert(cross[firstIntermediate] and not cross[order[7]])
+            -- A stored clear of the inner source (same boss) counts as the merged dungeon's clear.
+            local innerClear = clears({schemaVersion = 1, DUN_MID_FOREST = {atUtcMs = 1}})
+            assert(policy:IsEffectivelyCleared('DUN_NLOW_FOREST', policy:ReadBossClears(innerClear)))
+            assert(policy:ComputeServerUnlockedSet(innerClear).DUN_NLOW_SNOW)
+            -- Released progress is inherited: a merged row opens when its outer source was open in the old chain.
+            local oldFirst = policy:ComputeServerUnlockedSet(clears({schemaVersion = 1, DUN_LOW_FOREST = {atUtcMs = 1}}))
+            assert(count(oldFirst) == 2 and oldFirst.DUN_NLOW_FOREST and oldFirst.DUN_NLOW_SNOW)
+            local oldLowRuins = policy:ComputeServerUnlockedSet(clears({DUN_LOW_RUINS = {atUtcMs = 1}}))
+            assert(oldLowRuins.DUN_NMID_FOREST and not oldLowRuins.DUN_NMID_SNOW)
+            local veteran = policy:ComputeServerUnlockedSet(clears({DUN_TOP_LAVA = {atUtcMs = 1}}))
+            assert(count(veteran) == 15, 'a released top-grade clear keeps every merged row open')
             -- Unknown ids and the schemaVersion sentinel never open or lock anything.
-            local noise = policy:ComputeUnlockedSet(order, {schemaVersion = 1, DUN_REMOVED = {atUtcMs = 1}})
-            assert(noise.DUN_LOW_FOREST and not noise.DUN_LOW_SNOW)
-            local snapshot = policy:BuildClientUnlockSnapshot({dungeonProgress = {schemaVersion = 1,
-                bossClears = {schemaVersion = 1, DUN_LOW_FOREST = {atUtcMs = 1}}}})
-            assert(snapshot.schemaVersion == 1 and snapshot.unlockedCount == 2 and #snapshot.lockedDungeonIds == 18)
+            local noise = policy:ComputeServerUnlockedSet(clears({schemaVersion = 1, DUN_REMOVED = {atUtcMs = 1}}))
+            assert(noise.DUN_NLOW_FOREST and not noise.DUN_NLOW_SNOW)
+            local stored = {schemaVersion = 1, DUN_LOW_FOREST = {atUtcMs = 1}}
+            local snapshot = policy:BuildClientUnlockSnapshot(clears(stored))
+            assert(snapshot.schemaVersion == 1 and snapshot.unlockedCount == 2 and #snapshot.lockedDungeonIds == 13)
+            assert(#snapshot.clearedDungeonIds == 0, 'an outer-source clear is not the merged boss clear')
+            assert(stored.DUN_NLOW_FOREST == nil and stored.DUN_NLOW_SNOW == nil, 'derivation rewrote stored facts')
             local legacy = policy:BuildClientUnlockSnapshot({})
-            assert(legacy.unlockedCount == 1 and legacy.lockedDungeonIds[1] == 'DUN_LOW_SNOW')
+            assert(legacy.unlockedCount == 1 and legacy.lockedDungeonIds[1] == 'DUN_NLOW_SNOW')
         ''')
 
     def test_start_gate_rejects_locked_and_exempts_league_mutation_and_open_rows(self):
@@ -124,17 +146,22 @@ class DungeonUnlockOrderRegression(unittest.TestCase):
         h.lua.execute('''
             local policy = _DungeonUnlockPolicyLogic
             local fresh = {dungeonProgress = {schemaVersion = 1, bossClears = {schemaVersion = 1}}}
-            assert(policy:EvaluateStartGate('DUN_LOW_FOREST', 'SQ1', fresh).ok)
-            local locked = policy:EvaluateStartGate('DUN_LOW_SNOW', 'SQ1', fresh)
+            assert(policy:EvaluateStartGate('DUN_NLOW_FOREST', 'SQ1', fresh).ok)
+            local locked = policy:EvaluateStartGate('DUN_NLOW_SNOW', 'SQ1', fresh)
             assert(not locked.ok and locked.code == 'DUNGEON_LOCKED')
-            assert(vrf[#vrf] == '[VRF] DE-UNLOCK START_REJECTED dungeon=DUN_LOW_SNOW')
-            assert(policy:EvaluateStartGate('DUN_LOW_SNOW', 'LEAGUE', fresh).code == 'LEAGUE_EXEMPT')
+            assert(vrf[#vrf] == '[VRF] DE-UNLOCK START_REJECTED dungeon=DUN_NLOW_SNOW')
+            assert(policy:EvaluateStartGate('DUN_NLOW_SNOW', 'LEAGUE', fresh).code == 'LEAGUE_EXEMPT')
             assert(policy:EvaluateStartGate('DUN_MUT_RUINS', 'SQ1', fresh).code == 'NOT_GATED')
+            -- Retired classic rows take no new ordinary start even when open in the old chain; league stays free.
+            local retired = policy:EvaluateStartGate('DUN_LOW_FOREST', 'SQ1', fresh)
+            assert(not retired.ok and retired.code == 'DUNGEON_RETIRED')
+            assert(vrf[#vrf] == '[VRF] DE-UNLOCK START_REJECTED dungeon=DUN_LOW_FOREST reason=RETIRED')
+            assert(policy:EvaluateStartGate('DUN_LOW_FOREST', 'LEAGUE', fresh).code == 'LEAGUE_EXEMPT')
             -- A pre-migration payload without the field still opens only the first dungeon (never "all").
-            assert(not policy:EvaluateStartGate('DUN_LOW_SNOW', 'SQ1', {}).ok)
-            assert(policy:EvaluateStartGate('DUN_LOW_SNOW', 'SQ1', nil).code == 'LOAD_NOT_READY')
-            fresh.dungeonProgress.bossClears.DUN_LOW_FOREST = {atUtcMs = 5, contributionBp = 3000}
-            assert(policy:EvaluateStartGate('DUN_LOW_SNOW', 'SQ1', fresh).ok)
+            assert(not policy:EvaluateStartGate('DUN_NLOW_SNOW', 'SQ1', {}).ok)
+            assert(policy:EvaluateStartGate('DUN_NLOW_SNOW', 'SQ1', nil).code == 'LOAD_NOT_READY')
+            fresh.dungeonProgress.bossClears.DUN_NLOW_FOREST = {atUtcMs = 5, contributionBp = 3000}
+            assert(policy:EvaluateStartGate('DUN_NLOW_SNOW', 'SQ1', fresh).ok)
         ''')
 
 
@@ -147,19 +174,26 @@ class AutoClearGateRegression(unittest.TestCase):
             local policy = _DungeonUnlockPolicyLogic
             local fresh = {dungeonProgress = {schemaVersion = 1, bossClears = {schemaVersion = 1}}}
             -- The first dungeon is unlocked from the start but not cleared, so auto stays closed there.
-            assert(policy:EvaluateStartGate('DUN_LOW_FOREST', 'SQ1', fresh).ok)
-            local first = policy:EvaluateAutoClearGate('DUN_LOW_FOREST', 'SQ1', fresh)
+            assert(policy:EvaluateStartGate('DUN_NLOW_FOREST', 'SQ1', fresh).ok)
+            local first = policy:EvaluateAutoClearGate('DUN_NLOW_FOREST', 'SQ1', fresh)
             assert(not first.ok and first.code == 'AUTO_CLEAR_REQUIRED', tostring(first.code))
-            assert(vrf[#vrf] == '[VRF] DE-UNLOCK AUTO_CLEAR_REQUIRED dungeon=DUN_LOW_FOREST')
-            assert(policy:EvaluateAutoClearGate('DUN_LOW_SNOW', 'LEAGUE', fresh).code == 'LEAGUE_EXEMPT')
+            assert(vrf[#vrf] == '[VRF] DE-UNLOCK AUTO_CLEAR_REQUIRED dungeon=DUN_NLOW_FOREST')
+            assert(policy:EvaluateAutoClearGate('DUN_NLOW_SNOW', 'LEAGUE', fresh).code == 'LEAGUE_EXEMPT')
             assert(policy:EvaluateAutoClearGate('DUN_MUT_RUINS', 'SQ1', fresh).code == 'NOT_GATED')
-            assert(policy:EvaluateAutoClearGate('DUN_LOW_FOREST', 'SQ1', nil).code == 'LOAD_NOT_READY')
-            assert(policy:EvaluateAutoClearGate('DUN_LOW_FOREST', 'SQ1', {}).code == 'AUTO_CLEAR_REQUIRED')
-            fresh.dungeonProgress.bossClears.DUN_LOW_FOREST = {atUtcMs = 5, contributionBp = 3000}
-            assert(policy:EvaluateAutoClearGate('DUN_LOW_FOREST', 'SQ1', fresh).code == 'OK')
+            assert(policy:EvaluateAutoClearGate('DUN_NLOW_FOREST', 'SQ1', nil).code == 'LOAD_NOT_READY')
+            assert(policy:EvaluateAutoClearGate('DUN_NLOW_FOREST', 'SQ1', {}).code == 'AUTO_CLEAR_REQUIRED')
+            -- The outer source's released clear is not this boss; the inner source's clear is (same boss).
+            fresh.dungeonProgress.bossClears.DUN_LOW_FOREST = {atUtcMs = 4, contributionBp = 3000}
+            assert(policy:EvaluateAutoClearGate('DUN_NLOW_FOREST', 'SQ1', fresh).code == 'AUTO_CLEAR_REQUIRED')
+            fresh.dungeonProgress.bossClears.DUN_LOW_FOREST = nil
+            fresh.dungeonProgress.bossClears.DUN_MID_FOREST = {atUtcMs = 4, contributionBp = 3000}
+            assert(policy:EvaluateAutoClearGate('DUN_NLOW_FOREST', 'SQ1', fresh).code == 'OK')
+            fresh.dungeonProgress.bossClears.DUN_MID_FOREST = nil
+            fresh.dungeonProgress.bossClears.DUN_NLOW_FOREST = {atUtcMs = 5, contributionBp = 3000}
+            assert(policy:EvaluateAutoClearGate('DUN_NLOW_FOREST', 'SQ1', fresh).code == 'OK')
             -- Unlocked is not cleared: the next dungeon opens for manual play but not for auto.
-            assert(policy:EvaluateStartGate('DUN_LOW_SNOW', 'SQ1', fresh).ok)
-            assert(policy:EvaluateAutoClearGate('DUN_LOW_SNOW', 'SQ1', fresh).code == 'AUTO_CLEAR_REQUIRED')
+            assert(policy:EvaluateStartGate('DUN_NLOW_SNOW', 'SQ1', fresh).ok)
+            assert(policy:EvaluateAutoClearGate('DUN_NLOW_SNOW', 'SQ1', fresh).code == 'AUTO_CLEAR_REQUIRED')
             -- A later clear opens earlier rows for manual play, but auto still needs each row's own clear.
             local order = policy:GetServerChainOrder()
             local skip = {dungeonProgress = {schemaVersion = 1, bossClears = {schemaVersion = 1,
@@ -197,21 +231,21 @@ class AutoClearGateRegression(unittest.TestCase):
             local function start(squadId, dungeonId)
                 return app:StartAutoExplorationMode(owner, squadId, dungeonId, 'BALANCED', 'auto-1', 'STANDARD', '')
             end
-            local rejected = start('SQ1', 'DUN_LOW_FOREST')
+            local rejected = start('SQ1', 'DUN_NLOW_FOREST')
             assert(not rejected.ok and rejected.code == 'AUTO_CLEAR_REQUIRED', tostring(rejected.code))
             assert(begun == 0 and queried == 0, 'uncleared auto reached rivals or the energy transaction')
             -- League auto is free on any dungeon.
-            assert(start('LEAGUE', 'DUN_LOW_SNOW').code == 'UOW_REACHED')
+            assert(start('LEAGUE', 'DUN_NLOW_SNOW').code == 'UOW_REACHED')
             -- A duplicate retry of an accepted start is never re-gated.
             preflightResult = {ok = true, duplicate = true}
-            assert(start('SQ1', 'DUN_LOW_FOREST').code == 'UOW_REACHED')
+            assert(start('SQ1', 'DUN_NLOW_FOREST').code == 'UOW_REACHED')
             preflightResult = {ok = true}
             -- A preflight rejection keeps its own code (locked rows still say DUNGEON_LOCKED).
             preflightResult = {ok = false, code = 'DUNGEON_LOCKED'}
-            assert(start('SQ1', 'DUN_LOW_SNOW').code == 'DUNGEON_LOCKED')
+            assert(start('SQ1', 'DUN_NLOW_SNOW').code == 'DUNGEON_LOCKED')
             preflightResult = {ok = true}
-            resourceData.dungeonProgress.bossClears.DUN_LOW_FOREST = {atUtcMs = 1, contributionBp = 3000}
-            assert(start('SQ1', 'DUN_LOW_FOREST').code == 'UOW_REACHED')
+            resourceData.dungeonProgress.bossClears.DUN_NLOW_FOREST = {atUtcMs = 1, contributionBp = 3000}
+            assert(start('SQ1', 'DUN_NLOW_FOREST').code == 'UOW_REACHED')
         ''')
 
     def test_dispatch_toggle_explains_and_blocks_uncleared_ordinary_auto(self):
@@ -395,6 +429,12 @@ class DungeonUnlockRecordRegression(unittest.TestCase):
                 assert(data.dataVersion == 8 and data.gold == 10)
                 assert(vrf[1] == '[VRF] DE-UNLOCK RECORD dungeon=DUN_LOW_FOREST bp=3000', vrf[1])
             end
+            -- A merged run records under its own id; an in-flight retired classic run still records its fact.
+            for _, id in ipairs({'DUN_NLOW_FOREST', 'DUN_LOW_SNOW'}) do
+                local data = fresh()
+                assert(support:SupportRecordDungeonBossClearOnce(data, sharedRun(id, 'FINISHED_PORT', 3000)).mutated, id)
+                assert(data.dungeonProgress.bossClears[id].contributionBp == 3000, id)
+            end
             -- Auto settlement layout (autoSimulation.run) is judged the same way.
             local auto = fresh()
             assert(support:SupportRecordDungeonBossClearOnce(auto,
@@ -521,34 +561,34 @@ class DungeonUnlockStartGateRegression(unittest.TestCase):
             runState.GetData = function() return runData end
             runData = {version = 4, lastActionId = 'act-old', state = 'NONE'}
             local rejected = runState:PreflightStartRun({expectedVersion = 4, clientActionId = 'act-new',
-                dungeonId = 'DUN_LOW_SNOW', squadId = 'SQ1', resources = resources})
+                dungeonId = 'DUN_NLOW_SNOW', squadId = 'SQ1', resources = resources})
             assert(not rejected.ok and rejected.code == 'DUNGEON_LOCKED', tostring(rejected.code))
             -- A retried start of an already-accepted action returns before the gate.
             local duplicate = runState:PreflightStartRun({expectedVersion = 4, clientActionId = 'act-old',
-                dungeonId = 'DUN_LOW_SNOW', squadId = 'SQ1', resources = resources})
+                dungeonId = 'DUN_NLOW_SNOW', squadId = 'SQ1', resources = resources})
             assert(duplicate.ok and duplicate.duplicate)
             -- An in-progress run is never re-gated: it keeps its STATE_INVALID path (resume is a different request).
             runData.state = 'IN_PROGRESS'
             assert(runState:PreflightStartRun({expectedVersion = 4, clientActionId = 'act-new',
-                dungeonId = 'DUN_LOW_SNOW', squadId = 'SQ1', resources = resources}).code == 'STATE_INVALID')
+                dungeonId = 'DUN_NLOW_SNOW', squadId = 'SQ1', resources = resources}).code == 'STATE_INVALID')
             -- League squads pass the gate (they then fail later on the stubbed squad, not on the lock).
             runData.state = 'NONE'
             local league = runState:PreflightStartRun({expectedVersion = 4, clientActionId = 'act-new',
-                dungeonId = 'DUN_LOW_SNOW', squadId = 'LEAGUE', resources = resources})
+                dungeonId = 'DUN_NLOW_SNOW', squadId = 'LEAGUE', resources = resources})
             assert(league.code ~= 'DUNGEON_LOCKED')
             _AutoExplorationPolicyCatalogLogic = {IsAcceptedSimulationDirective = function() return true end}
             local pending = {AutoJobKey = function(_, squadId) return 'AUTO:' .. squadId end,
                 HasAppliedOperation = function(_, data, id) return id == 'auto-old' end}
             local jobs = {jobs = {}}
             local autoRejected = _PendingJobSupportLogic:SupportPreflightAutoExploration(jobs, nil, pending, 'SQ1',
-                'DUN_LOW_SNOW', 'BALANCED', 'auto-new', nil, nil, nil, resources, nil)
+                'DUN_NLOW_SNOW', 'BALANCED', 'auto-new', nil, nil, nil, resources, nil)
             assert(not autoRejected.ok and autoRejected.code == 'DUNGEON_LOCKED')
             assert(_PendingJobSupportLogic:SupportPreflightAutoExploration(jobs, nil, pending, 'SQ1',
-                'DUN_LOW_SNOW', 'BALANCED', 'auto-old', nil, nil, nil, resources, nil).duplicate)
+                'DUN_NLOW_SNOW', 'BALANCED', 'auto-old', nil, nil, nil, resources, nil).duplicate)
             -- An existing (pending/active) job for the squad is reported as before, never as a lock.
             jobs.jobs['AUTO:SQ1'] = {state = 'RUNNING', jobId = 'job-1'}
             assert(_PendingJobSupportLogic:SupportPreflightAutoExploration(jobs, nil, pending, 'SQ1',
-                'DUN_LOW_SNOW', 'BALANCED', 'auto-new', nil, nil, nil, resources, nil).code == 'AUTO_JOB_ACTIVE')
+                'DUN_NLOW_SNOW', 'BALANCED', 'auto-new', nil, nil, nil, resources, nil).code == 'AUTO_JOB_ACTIVE')
         ''')
 
 

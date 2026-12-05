@@ -69,6 +69,18 @@ script WarehouseItemDialogLogic extends Logic
 			local entity = _WarehousePresentationLogic:Control("CharacterTab/AvatarPanel/Equipment" .. key)
 			self:Bind(entity,function() self:OpenEquipment(category) end)
 		end
+		-- One soul stone slot under each equipment slot (2026-10-22) opens the same picker in SOUL mode.
+		for _, key in ipairs({"RED","BLUE","GREEN"}) do
+			local color = key
+			local entity = _WarehousePresentationLogic:Control("CharacterTab/AvatarPanel/SoulStone" .. key)
+			if isvalid(entity) then self:Bind(entity,function() self:OpenSoulStone(color) end) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsItemMode()
+		-- Equipment and soul stone picks share the 16-card grid and its detail card.
+		return self.Mode == "EQUIP" or self.Mode == "SOUL"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -128,6 +140,35 @@ script WarehouseItemDialogLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OpenSoulStone(string color)
+		-- Lists every stone of one color; a stone another member wears is swapped over after a confirmation.
+		self:Close()
+		local context = self:GetContext("default")
+		if context == nil or context.GetSnapshot() == nil or context.GetSelectedCharacterId() == "" then return end
+		self.Mode = "SOUL"
+		self.Category = color
+		self.TargetCharacterId = context.GetSelectedCharacterId()
+		self.Rows = self:BuildSoulStoneRows(context.GetSnapshot(), self.TargetCharacterId, color)
+		self:ShowPicker()
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildSoulStoneRows(table snapshot, string characterId, string color)
+		-- Equipment grid rows for soul stones: no grade strip, the badge counts engraved sockets.
+		local rows = {}
+		local inventory = snapshot.inventory or {}
+		local wornId = _SoulStonePresentationLogic:EquippedId(inventory, characterId, color)
+		for _, stone in ipairs(_SoulStonePresentationLogic:List(inventory, color)) do
+			local ownerId = stone.boundCharacterId or ""
+			table.insert(rows, { visible = true, itemId = stone.soulStoneId, iconRuid = _SoulStonePresentationLogic:IconRuid(stone),
+				isEquipped = ownerId ~= "", ownerName = ownerId ~= "" and _ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(snapshot, ownerId) or "",
+				equippedBySelectedCharacter = stone.soulStoneId == wornId, selected = false, noStripe = true,
+				badgeText = _PresentationCopyCatalogLogic:Format("ui.soulstone.engraved_count", { _SoulStonePresentationLogic:EngravedCount(stone) }) })
+		end
+		return rows
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ShowPicker()
 		self.Stage = "PICKER"
 		self:Control("").Enable = true
@@ -136,19 +177,37 @@ script WarehouseItemDialogLogic extends Logic
 		local characterGrid = self:Control("Picker/Window/CharacterGrid")
 		local equipmentGrid = self:Control("Picker/Window/EquipmentGrid")
 		characterGrid.Enable = self.Mode == "USE"
-		equipmentGrid.Enable = self.Mode == "EQUIP"
+		equipmentGrid.Enable = self:IsItemMode()
 		local root = self.Mode == "USE" and characterGrid or equipmentGrid
 		local grid = root.GridViewComponent
 		grid.ItemEntity = root:GetChildByName("Template")
 		self.Page=math.min(self.Page,math.max(1,math.ceil(#(self.Rows or {})/16)))
-		local offset=self.Mode=="EQUIP" and (self.Page-1)*16 or 0
+		local offset=self:IsItemMode() and (self.Page-1)*16 or 0
 		grid.OnRefresh = function(index,entity) self:RenderCell(index+1+offset,entity) end
-		grid.TotalCount = self.Mode=="EQUIP" and math.min(16,#(self.Rows or {})-offset) or #(self.Rows or {})
+		grid.TotalCount = self:IsItemMode() and math.min(16,#(self.Rows or {})-offset) or #(self.Rows or {})
 		grid:Refresh(true,true)
-		self:Control("Picker/Window/Title").TextGUIRendererComponent.Text = self.Mode == "USE" and self:Copy("choose_character") or (self:Copy("choose_equipment") .. " · " .. self:GetContext("default").SlotLabel(self.Category))
-		self:Control("Picker/Window/Confirm").TextGUIRendererComponent.Text = self.Mode == "USE" and self:Copy("confirm") or self:Copy("equip")
+		local title = self:Copy("choose_character")
+		if self.Mode == "EQUIP" then
+			title = self:Copy("choose_equipment") .. " · " .. self:GetContext("default").SlotLabel(self.Category)
+		elseif self.Mode == "SOUL" then
+			title = _PresentationCopyCatalogLogic:Text("ui.soulstone.picker_title") .. " · "
+				.. _PresentationCopyCatalogLogic:Text("ui.soulstone.name." .. string.lower(self.Category))
+		end
+		self:Control("Picker/Window/Title").TextGUIRendererComponent.Text = title
+		self:Control("Picker/Window/Confirm").TextGUIRendererComponent.Text = self.Mode == "USE" and self:Copy("confirm")
+			or (self.Mode == "SOUL" and _PresentationCopyCatalogLogic:Text("ui.soulstone.equip") or self:Copy("equip"))
 		self:Control("Picker/Window/Confirm").ButtonComponent.Enable = false
-		self:Control("Picker/Window/Unequip").Enable = self.Mode == "EQUIP"
+		local unequip = self:Control("Picker/Window/Unequip")
+		unequip.Enable = self:IsItemMode()
+		if unequip.TextGUIRendererComponent ~= nil then
+			unequip.TextGUIRendererComponent.Text = self.Mode == "SOUL"
+				and _PresentationCopyCatalogLogic:Text("ui.soulstone.unequip") or self:Copy("unequip")
+		end
+		if unequip.ButtonComponent ~= nil then
+			-- A soul stone can only be taken off a member who wears one in this color.
+			unequip.ButtonComponent.Enable = self.Mode ~= "SOUL" or _SoulStonePresentationLogic:EquippedId(
+				self:GetContext("default").GetSnapshot().inventory, self.TargetCharacterId, self.Category) ~= ""
+		end
 		self:Control("Picker/Window/Status").TextGUIRendererComponent.Text = #self.Rows == 0 and self:Copy("empty") or self:Copy("select")
 		self:ApplyEquipmentLayout()
 		log("DE-WAREHOUSE PICKER mode=" .. self.Mode .. " count=" .. tostring(#self.Rows))
@@ -219,6 +278,13 @@ script WarehouseItemDialogLogic extends Logic
 			local slot = self:ResolveUseSlot()
 			allowed = slot ~= nil and slot.usable == true
 			status = allowed and context.CharacterDisplayName(row) or (slot ~= nil and slot.disabledReason or self:Copy("unavailable"))
+		elseif self.Mode == "SOUL" then
+			self.PendingItemId = row.itemId
+			local stone = _SoulStonePresentationLogic:Find(context.GetSnapshot().inventory, row.itemId)
+			status = _SoulStonePresentationLogic:DisplayName(stone)
+			-- The stone this member already wears in the color needs no request.
+			allowed = stone ~= nil and stone.locked ~= true and row.itemId ~= _SoulStonePresentationLogic:EquippedId(
+				context.GetSnapshot().inventory, self.TargetCharacterId, self.Category)
 		else
 			self.PendingItemId = row.itemId
 			local item = context.GetSnapshot().inventory.items[row.itemId]
@@ -237,15 +303,22 @@ script WarehouseItemDialogLogic extends Logic
 				and (ownerId == "" or ownerId == self.TargetCharacterId)
 			self:Control("Picker/Window/EquipmentDetail/Optimize").ButtonComponent.Enable = canOptimize
 			self:Control("Picker/Window/EquipmentDetail/Optimize").TextGUIRendererComponent.Text = (item.optimizedCharacterId or "") ~= "" and _EquipmentOptimizationPresenterLogic:Copy("complete") or _EquipmentOptimizationPresenterLogic:Copy("action")
-			self:Control("Picker/Window/EquipmentDetail/Engrave").ButtonComponent.Enable=true
+		elseif self.Mode=="SOUL" then
+			local stone=_SoulStonePresentationLogic:Find(context.GetSnapshot().inventory,self.PendingItemId)
+			local owner=stone~=nil and (stone.boundCharacterId or "") or ""
+			self:Control("Picker/Window/EquipmentDetail/Info").TextGUIRendererComponent.Text=stone~=nil
+				and ((owner~="" and _PresentationCopyCatalogLogic:Format("ui.soulstone.worn_by",{_ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(context.GetSnapshot(),owner)})
+					or _PresentationCopyCatalogLogic:Text("ui.soulstone.unequipped")) .. "\n"
+					.. _ExpeditionMaintenanceGrowthItemPolicyLogic:SoulStoneDetailText(stone)) or ""
+			self:Control("Picker/Window/EquipmentDetail/Engrave").ButtonComponent.Enable=stone~=nil
 		end
 		log("DE-WAREHOUSE SELECT mode="..self.Mode.." index="..tostring(index).." allowed="..tostring(allowed))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyEquipmentLayout()
-		-- Restricts the 1200x760 equipment layout to equipment picks, preserving consumable targeting.
-		local equip=self.Mode=="EQUIP"
+		-- Restricts the 1200x760 equipment layout to equipment and soul stone picks, preserving consumable targeting.
+		local equip=self:IsItemMode()
 		self:Control("Picker/Window/EquipmentDetail").Enable=equip
 		local window=self:Control("Picker/Window").UITransformComponent
 		window.RectSize=equip and Vector2(1200,760) or Vector2(1440,820)
@@ -279,8 +352,10 @@ script WarehouseItemDialogLogic extends Logic
 		self:Control("Picker/Window/EquipmentDetail/Optimize").ButtonComponent.Enable=false
 		self:Control("Picker/Window/EquipmentDetail/Optimize").TextGUIRendererComponent.Text=_EquipmentOptimizationPresenterLogic:Copy("action")
 		self:Control("Picker/Window/EquipmentDetail/Engrave").ButtonComponent.Enable=false
+		-- Engravings live on soul stones since 2026-10-22, so only the soul stone picker offers Engrave.
+		self:Control("Picker/Window/EquipmentDetail/Engrave").Enable=self.Mode=="SOUL"
 		-- Optimization is still being checked: Maker only. Live centres Engrave under the detail card.
-		local optimizeVisible=_LaunchFeatureGateLogic:IsMakerOnlyVisible()
+		local optimizeVisible=self.Mode=="EQUIP" and _LaunchFeatureGateLogic:IsMakerOnlyVisible()
 		self:Control("Picker/Window/EquipmentDetail/Optimize").Enable=optimizeVisible
 		if not optimizeVisible then
 			local engrave=self:Control("Picker/Window/EquipmentDetail/Engrave").UITransformComponent
@@ -292,7 +367,7 @@ script WarehouseItemDialogLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenEquipmentAction(boolean dismantle)
 		-- Reuses the existing engraving and dismantle confirmation paths.
-		if self.Mode~="EQUIP" or self.PendingItemId=="" then return end
+		if not self:IsItemMode() or self.PendingItemId=="" then return end
 		local context=self:GetContext("default")
 		context.SetSelectedItemId(self.PendingItemId)
 		self:Close()
@@ -340,6 +415,13 @@ script WarehouseItemDialogLogic extends Logic
 					end
 				end
 			end
+		elseif self.Mode == "SOUL" then
+			local stone = _SoulStonePresentationLogic:Find(context.GetSnapshot().inventory, self.PendingItemId)
+			local owner = stone ~= nil and (stone.boundCharacterId or "") or ""
+			if owner == "" or owner == self.TargetCharacterId then self:Commit(); return end
+			message = _PresentationCopyCatalogLogic:Format("ui.soulstone.swap_question", {
+				_ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(context.GetSnapshot(), owner),
+				_ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(context.GetSnapshot(), self.TargetCharacterId) })
 		else
 			local owner = _ExpeditionMaintenanceRosterPolicyLogic:EquippedOwnerCharacterId(context.GetSnapshot(),self.PendingItemId)
 			if owner == "" or owner == self.TargetCharacterId then self:Commit(); return end
@@ -385,6 +467,8 @@ script WarehouseItemDialogLogic extends Logic
 					_SkillMasteryUILogic:OpenForItem(context.GetSnapshot(), result.characterId or target,
 						result.entries or {}, result.itemId or "")
 				end
+			elseif mode == "SOUL" then
+				_ExpeditionMaintenanceActionControllerLogic:EquipSoulStone(context.GetBridge(), context.GetSnapshot(), target, itemId, context.StatusText)
 			else
 			local item = context.GetSnapshot().inventory.items[itemId]
 			if item == nil then return end
@@ -397,10 +481,14 @@ script WarehouseItemDialogLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Unequip()
-		if self.Mode ~= "EQUIP" or self.Stage ~= "PICKER" then return end
+		if not self:IsItemMode() or self.Stage ~= "PICKER" then return end
 		local context = self:GetContext("default")
-		local target,category = self.TargetCharacterId,self.Category
+		local mode,target,category = self.Mode,self.TargetCharacterId,self.Category
 		self:Close()
+		if mode == "SOUL" then
+			_ExpeditionMaintenanceActionControllerLogic:UnequipSoulStone(context.GetBridge(),context.GetSnapshot(),target,category,context.StatusText)
+			return
+		end
 		_ExpeditionMaintenanceActionControllerLogic:UnequipSelected(context.GetBridge(),context.GetSnapshot(),target,category,context.StatusText)
 	end
 
@@ -420,6 +508,21 @@ script WarehouseItemDialogLogic extends Logic
 			local icon = root:GetChildByName("Icon")
 			icon.Enable = item ~= nil
 			if item ~= nil then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(_ExpeditionMaintenanceRosterPolicyLogic:EquipmentIconRuid(item)) end
+		end
+		-- Soul stone slots keep their baked color icon: full color when worn, faded with "+" when empty.
+		local inventory = context.GetSnapshot().inventory
+		for _, color in ipairs({"RED","BLUE","GREEN"}) do
+			local root = _WarehousePresentationLogic:Control("CharacterTab/AvatarPanel/SoulStone" .. color)
+			if isvalid(root) then
+				local stone = _SoulStonePresentationLogic:Find(inventory,
+					_SoulStonePresentationLogic:EquippedId(inventory, context.GetSelectedCharacterId(), color))
+				root:GetChildByName("Plus").Enable = stone == nil
+				local icon = root:GetChildByName("Icon")
+				if stone ~= nil and _SoulStonePresentationLogic:IconRuid(stone) ~= "" then
+					icon.SpriteGUIRendererComponent.ImageRUID = DataRef(_SoulStonePresentationLogic:IconRuid(stone))
+				end
+				icon.SpriteGUIRendererComponent.Color = stone ~= nil and Color(1, 1, 1, 1) or Color(1, 1, 1, 0.3)
+			end
 		end
 	end
 

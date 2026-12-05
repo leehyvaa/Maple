@@ -215,6 +215,9 @@ script AutoExplorationEncounterLogic extends Logic
 				local battleSeed = run.seed
 					+ run.turn * _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_BATTLE_TURN_SEED_WEIGHT")
 					+ partyNumber * _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_BATTLE_PARTY_SEED_WEIGHT")
+				-- The player's carried potion follows the same automatic rule as monster fights. Smoke stays out:
+				-- a rival fight has no retreat outcome in the plunder settlement.
+				encounter.tacticalAutoRules = _TacticalGearAutoLogic:BuildCombatRules(run, replayParty, { encounterKind = "RIVAL" })
 				battle = _HeadlessCombatLogic:RunBattle(prepared.snapshots, encounter, battleSeed)
 				pendingBattle.resolution = { schemaVersion = 1,
 					battle = _AsyncSnapshotLogic:CopyValue(battle),
@@ -231,6 +234,7 @@ script AutoExplorationEncounterLogic extends Logic
 		if txParty == txRival or txParty.partyId == txRival.partyId then
 			return { ok = false, code = "RIVAL_PLUNDER_PARTY_INVALID" }
 		end
+		_TacticalGearAutoLogic:ApplyCombatUses(transaction, txParty, battle)
 		-- Plunder must see the real carried bag on both sides. This runs inside the replay transaction,
 		-- so a catalog/materialization/plunder/defeat failure publishes none of these mutations.
 		local partyCargo = _ManualProgressionCargoSupportLogic:MaterializeAutomaticRewards(transaction, txParty)
@@ -330,6 +334,8 @@ script AutoExplorationEncounterLogic extends Logic
 			.. " rival=" .. tostring(rivalParty.partyId)
 			.. " outcome=" .. tostring(playerWon and "GAIN" or "LOSS")
 			.. " supply=" .. tostring(planned.plan.supplyAmount)
+			.. " supplyGain=" .. tostring(planned.plan.winnerSupplyGain or "")
+			.. " supplyLoss=" .. tostring(planned.plan.loserSupplyLoss or "")
 			.. " items=" .. tostring(planned.plan.itemUnits)
 			.. " progressionItems=" .. tostring(planned.plan.progressionItemUnits or 0)
 			.. " treasureKey=" .. tostring(planned.plan.treasureKey == true))
@@ -337,7 +343,8 @@ script AutoExplorationEncounterLogic extends Logic
 			battleKey = keyResult.battleKey, summary = { schemaVersion = planned.plan.schemaVersion or 1, applied = true,
 				supplyAmount = planned.plan.supplyAmount, itemUnits = planned.plan.itemUnits,
 				progressionItemUnits = planned.plan.progressionItemUnits or 0,
-				treasureKey = planned.plan.treasureKey == true } }
+				treasureKey = planned.plan.treasureKey == true,
+				winnerSupplyGain = planned.plan.winnerSupplyGain, loserSupplyLoss = planned.plan.loserSupplyLoss } }
 	end
 
 	@ExecSpace("ServerOnly")

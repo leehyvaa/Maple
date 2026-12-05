@@ -18,15 +18,15 @@ from inventory_dismantle_regression import catalog_rows
 class EngravingRefineRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
-        self.h.load_class("SkillEquipmentApplicationLogic", {"ApplyEngravingRefine", "Result"})
+        self.h.load_class("SkillEquipmentApplicationLogic", {"ApplyEngravingRefine", "Result", "IsEngravingTargetInRun"})
         self.h.load_class("SkillProjectionDomainLogic", {"AttachMasteryRefundResult"})
         self.h.load_class("PlayerInventoryComponent", {
-            "ApplyEngravingRefine", "FindItem", "GetData", "Hydrate",
+            "ApplyEngravingRefine", "FindItem", "FindEngravable", "FindSoulStoneOwner", "GetData", "Hydrate",
             "CreateWorkingCopy", "RestorePayload", "ReplaceData"})
         self.h.load_class("PlayerInventorySupportLogic", {
             "BuildApplyEngravingRefine", "EnsureItemEngravingSockets", "HasPendingEngravingChoice"})
         self.h.load_class("CharacterDataComponent", {
-            "BumpEquipmentVersion", "GetData", "Hydrate", "CreateWorkingCopy",
+            "BumpEquipmentVersion", "FindCharacter", "GetData", "Hydrate", "CreateWorkingCopy",
             "RestorePayload", "ReplaceData"})
         self.h.load_class("SkillEconomyCatalogLogic", {
             "EnsureLoaded", "GetEngravingRule", "ResolveValue",
@@ -53,7 +53,7 @@ class EngravingRefineRegression(unittest.TestCase):
         self.lua.execute('''
             app, inventory, resources, characters = _SkillEquipmentApplicationLogic,
                 _PlayerInventoryComponent, _PlayerResourceComponent, _CharacterDataComponent
-            coordinator = { WriteInProgress = false, MarkDomainDirty = function() end }
+            coordinator = { _T = {}, WriteInProgress = false, MarkDomainDirty = function() end }
             manager = { LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end,
                 BuildClientSnapshotJson = function() return "{}" end }
             owner = { GetComponent = function(self, name)
@@ -134,6 +134,30 @@ class EngravingRefineRegression(unittest.TestCase):
                 assert(socket.value == (protect and 3 or 1))
                 assert(characters:GetData().characters[1].equipmentVersion == 3)
             end
+        ''')
+
+    def test_stone_worn_by_a_member_in_a_run_cannot_be_refined(self):
+        # 2026-10-23: a dungeon equipment swap rebuilds the member's snapshot from the account, so a stone worn
+        # by a run-locked member stays as it entered; nothing is spent or saved.
+        self.lua.execute('''
+            fixture()
+            local data = inventory:GetData()
+            data.growthDataVersion = 4
+            data.soulStones = {schemaVersion = 1, ["soul-1"] = {soulStoneId = "soul-1", kind = "SOUL_STONE",
+                color = "RED", engravingSockets = data.items.blade.engravingSockets}}
+            data.equippedSoulStonesByCharacter = {schemaVersion = 1, hero = {red = "soul-1", blue = "", green = ""}}
+            inventory:Hydrate(_HttpService:JSONEncode(data))
+            local chars = characters:GetData()
+            chars.characters[1].runLockId = "run-1"
+            characters:Hydrate(_HttpService:JSONEncode(chars))
+            local before = payloads()
+            local result = refine(true, 7, 1, "soul-1")
+            assert(result.code == "CHARACTER_RUN_LOCKED", result.code)
+            assert(saveAttempts == 0 and rolls == 0)
+            assertPayloads(before)
+            chars.characters[1].runLockId = ""
+            characters:Hydrate(_HttpService:JSONEncode(chars))
+            assert(refine(true, 7, 1, "soul-1").code ~= "CHARACTER_RUN_LOCKED")
         ''')
 
     def test_missing_protection_price_rolls_back_without_spending_or_saving(self):

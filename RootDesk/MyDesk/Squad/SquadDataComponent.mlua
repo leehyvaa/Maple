@@ -9,12 +9,15 @@ script SquadDataComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
 		-- Loads validated persisted data into the owning component cache.
-		self:RestorePayload(payloadJson or "")
+		self.PayloadJson = payloadJson or ""
+		self.CachedJson, self.CachedData = "", nil
+		if self._T ~= nil then self._T.loadIsolationView = nil end
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
 		-- Returns data for the current caller, decoding only when the payload actually changed.
+		if self._T ~= nil and self._T.loadIsolation then return nil end
 		local payloadJson = self.PayloadJson
 		local resolved = _PersistencePayloadCacheLogic:Resolve("Squads", payloadJson,
 			self.CachedJson, self.CachedData)
@@ -53,6 +56,20 @@ script SquadDataComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean ValidateStoredRegularMemberIds(any memberIds)
+		-- Stored formations retain released membership; request validators still enforce the current maximum.
+		if memberIds==nil then return true end
+		local maximum=(_SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_MAX"))
+		if not _CoreSchemaLogic:IsDenseArray(memberIds,maximum) then return false end
+		local seen={}
+		for _,id in ipairs(memberIds) do
+			if type(id)~="string" or id=="" or seen[id] then return false end
+			seen[id]=true
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean ValidateSpecialFormation(table special, string formationKind)
 		-- Validates special formation before dependent work continues.
 		local formation = special[formationKind]
@@ -65,7 +82,7 @@ script SquadDataComponent extends Component
 		if formation.memberIds == nil then
 			return true
 		end
-		return _SpecialFormationRulesLogic:ValidateMemberIds(formationKind, formation.memberIds).ok
+		return _SpecialFormationRulesLogic:ValidateStoredMemberIds(formationKind, formation.memberIds).ok
 	end
 
 	@ExecSpace("ServerOnly")
@@ -82,9 +99,10 @@ script SquadDataComponent extends Component
 			return false
 		end
 		local squadCount = _SquadRuleCatalogLogic:GetInteger("REGULAR_SQUAD_COUNT")
+		local readCount = (squadCount)
 		if type(data) ~= "table" or data.schemaVersion ~= 1
 			or not self:IsPositiveInteger(data.dataVersion) or type(data.activeSquadId) ~= "string"
-			or data.activeSquadId == "" or type(data.squads) ~= "table" or #data.squads ~= squadCount then
+			or data.activeSquadId == "" or type(data.squads) ~= "table" or #data.squads < squadCount or #data.squads > readCount then
 			log_warning("DE-PERSIST SQUAD_INVALID reason=HEADER_OR_COUNT type=" .. type(data)
 				.. " squadsCount=" .. tostring(type(data) == "table" and type(data.squads) == "table" and #data.squads or "nil")
 				.. " expectedCount=" .. tostring(squadCount)
@@ -98,7 +116,7 @@ script SquadDataComponent extends Component
 		for index, squad in pairs(data.squads) do
 			if type(index) ~= "number" or index < 1 or math.floor(index) ~= index or type(squad) ~= "table"
 				or type(squad.squadId) ~= "string" or squad.squadId == "" or squadIds[squad.squadId] == true
-				or not self:IsPositiveInteger(squad.version) or not self:ValidateRegularMemberIds(squad.memberIds) then
+				or not self:IsPositiveInteger(squad.version) or not self:ValidateStoredRegularMemberIds(squad.memberIds) then
 				log_warning("DE-PERSIST SQUAD_INVALID reason=SQUAD_ROW index=" .. tostring(index))
 				return false
 			end
@@ -132,7 +150,7 @@ script SquadDataComponent extends Component
 				if key ~= "PRESET:1" and key ~= "PRESET:2" and key ~= "PRESET:3" then return false end
 				if type(preset) ~= "table" or not self:IsPositiveInteger(preset.version)
 					or type(preset.lastActionId) ~= "string" or type(preset.memberIds) ~= "table"
-					or #preset.memberIds ~= 3 or not self:ValidateRegularMemberIds(preset.memberIds) then return false end
+					or #preset.memberIds ~= 3 or not self:ValidateStoredRegularMemberIds(preset.memberIds) then return false end
 			end
 		end
 		return true
@@ -200,6 +218,9 @@ script SquadDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table SupportMigrateRegularSquads(table data, integer squadCount)
+		-- A lower current limit never truncates owned formations; unsupported counts remain opaque and protected.
+		local readCount=(squadCount)
+		if #data.squads>readCount then return {ok=false,changed=false,code="SQUAD_COUNT_UNSUPPORTED"} end
 		local changed = false
 		local usedIds = {}
 		for index, squad in ipairs(data.squads) do
@@ -238,14 +259,6 @@ script SquadDataComponent extends Component
 			end
 			table.insert(data.squads, { squadId = squadId, version = 1 })
 			usedIds[squadId] = true
-			changed = true
-		end
-		if #data.squads > squadCount then
-			local trimmed = {}
-			for index = 1, squadCount do
-				table.insert(trimmed, data.squads[index])
-			end
-			data.squads = trimmed
 			changed = true
 		end
 		if data.activeSquadId == nil or data.activeSquadId == "" then
@@ -569,6 +582,7 @@ script SquadDataComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void RestorePayload(string payloadJson)
 		-- Restores exact persisted bytes and invalidates every decoded reference, even for identical bytes.
+		if self._T ~= nil and self._T.loadIsolation then error("PERSISTENCE_DOMAIN_UNAVAILABLE") end
 		self.PayloadJson = payloadJson or ""
 		self.CachedJson = ""
 		self.CachedData = nil
@@ -583,8 +597,30 @@ script SquadDataComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table CreateWorkingCopy()
 		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
+		if self._T ~= nil and self._T.loadIsolation then return nil end
 		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
 		return _HttpService:JSONDecode(self.PayloadJson)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetIsolatedReadView()
+		-- Display only. A command cannot obtain this table through CreateWorkingCopy or save it.
+		if _ResiliencePolicyLogic == nil or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_ITEM_ISOLATION_ENABLED") then return nil end
+		if self._T.loadIsolationView == nil then
+			self._T.loadIsolationView = _PersistenceIsolatedReadViewLogic:Build("Squads", self.PayloadJson, nil)
+			local view=self._T.loadIsolationView
+			local metrics=view~=nil and view.isolationMetrics or nil
+			if metrics~=nil then
+				view.isolationMetrics=nil
+				pcall(function()
+					_ResilienceReportLogic:RecordRuleEvaluation("PERSIST.ITEM.READ_VIEW",metrics.evaluatedCount)
+					if metrics.isolatedCount>0 then _ResilienceReportLogic:Record(self.Entity,{eventType="ITEM_ISOLATED",
+						ruleId="PERSIST.ITEM.READ_VIEW",domain="Squads",code="INVALID_ITEM_HIDDEN",action="HIDE_READ_VIEW",
+						itemPath=metrics.itemPath,evaluatedCount=metrics.evaluatedCount,isolatedCount=metrics.isolatedCount}) end
+				end)
+			end
+		end
+		return self._T.loadIsolationView
 	end
 
 end

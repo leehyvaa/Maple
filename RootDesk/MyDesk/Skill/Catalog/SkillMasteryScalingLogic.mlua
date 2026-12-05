@@ -78,7 +78,7 @@ script SkillMasteryScalingLogic extends Logic
 		-- Cumulative power multiplier in basis points; 10000 means no change. Falls back to
 		-- the neutral multiplier when the curve is unavailable so combat never silently
 		-- loses a skill's authored numbers.
-		local rule = _SkillGrowthRuleCatalogLogic:GetMasteryLevel(level)
+		local rule = _SkillGrowthRuleCatalogLogic:GetOwnedMasteryLevel(level)
 		if rule == nil or type(rule.powerBp) ~= "number" then
 			return _FixedPointMathLogic:BasisPointsFull()
 		end
@@ -88,7 +88,7 @@ script SkillMasteryScalingLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer GetSensitiveBp(integer level)
 		-- Cumulative conservative multiplier in basis points; 10000 means no change.
-		local rule = _SkillGrowthRuleCatalogLogic:GetMasteryLevel(level)
+		local rule = _SkillGrowthRuleCatalogLogic:GetOwnedMasteryLevel(level)
 		if rule == nil or type(rule.sensitiveBp) ~= "number" then
 			return _FixedPointMathLogic:BasisPointsFull()
 		end

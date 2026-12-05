@@ -38,6 +38,7 @@ script PowerChangeFeedbackLogic extends Logic
 		local scope = _PowerChangeFeedbackSupportLogic:ResolveScope(snapshot, characterId or "")
 		self.CaptureGeneration = (self.CaptureGeneration or 0) + 1
 		self.Pending = {
+			elapsed = 0,
 			generation = self.CaptureGeneration,
 			actionId = actionId,
 			reason = reason or "MULTIPLE_CHANGES",
@@ -106,7 +107,15 @@ script PowerChangeFeedbackLogic extends Logic
 		if not self:BeginFreshSnapshot(actionId, bridge ~= nil) then
 			return
 		end
-		bridge:RequestLoadCached("power-feedback:" .. actionId, true)
+		if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.waitOwner) end
+		local waitOwner = {active=true}
+		self._T.waitOwner = waitOwner
+		self.Pending.elapsed = 0
+		local requestId = "power-feedback:" .. actionId
+		_UIRequestWaitLogic:Track(waitOwner, "Load", requestId, {expired=function()
+			if self._T.waitOwner == waitOwner then self:ClearCurrentPending(actionId, "LOAD_TIMEOUT") end
+		end})
+		bridge:RequestLoadCached(requestId, true)
 	end
 
 	method table ConsumePendingDelta(string actionId, table snapshot)
@@ -150,6 +159,8 @@ script PowerChangeFeedbackLogic extends Logic
 			return
 		end
 		if presentation.delta == 0 then
+			-- Dispatch re-saves the chosen squad on its way into the loading screen; an unchanged total is noise there.
+			if string.sub(actionId, 1, 19) == "dispatch-set-squad-" then return end
 			_ToastPresenterLogic:ShowLocalized("ui.combat.power.unchanged", {}, "INFO",
 				"POWER_DELTA:" .. actionId)
 			return
@@ -183,10 +194,11 @@ script PowerChangeFeedbackLogic extends Logic
 		end
 		local actionId = tostring(envelope.clientActionId or "")
 		if event.Action == "Load" then
-			if string.sub(actionId, 1, 16) ~= "power-feedback:" then
+			if string.sub(actionId, 1, 15) ~= "power-feedback:" then
 				return
 			end
-			local originId = string.sub(actionId, 17)
+			local originId = string.sub(actionId, 16)
+			if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.waitOwner, actionId) end
 			local snapshot = nil
 			if envelope.ok == true then
 				snapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
@@ -194,7 +206,12 @@ script PowerChangeFeedbackLogic extends Logic
 			if not self:HandleFreshLoad(originId, envelope.ok == true, snapshot) then
 				return
 			end
-			self:PresentDelta(originId, snapshot)
+			local presented = pcall(function() self:PresentDelta(originId, snapshot) end)
+			if not presented then
+				-- Discard only this cosmetic generation; no economic operation is replayed or undone.
+				self:ClearCurrentPending(originId, "PRESENTATION_FAILED")
+				log_warning("DE-POWER PRESENTATION_FAILED")
+			end
 			return
 		end
 		if self.Pending == nil or actionId == "" then
@@ -206,8 +223,18 @@ script PowerChangeFeedbackLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- A lost mutation reply drops only the cosmetic comparison, never the economic request or its receipt.
+		if self.Pending == nil then return end
+		self.Pending.elapsed = (self.Pending.elapsed or 0) + math.max(0, delta)
+		if self.Pending.elapsed >= 10 then self:ClearCurrentPending(self.Pending.actionId, "PRESENTATION_TIMEOUT") end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Drops unmatched captures so a later session cannot toast a stale delta.
+		if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.waitOwner) end
+		self._T.waitOwner = nil
 		self:ResetPending()
 	end
 

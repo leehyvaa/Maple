@@ -81,7 +81,24 @@ for (const [field, value, pattern] of [
   fs.unlinkSync(invalidPath);
 }
 const catalogIds = readCsv(path.join(dataDir, "DungeonCatalogData.csv")).rows.map((row) => row.dungeonId);
-assert.deepEqual(loaded.dungeons.map((dungeon) => dungeon.dungeonId), catalogIds);
+assert.deepEqual(loaded.catalogRows.map((dungeon) => dungeon.dungeonId), catalogIds);
+// Merged dungeons (2026-10-24): fifteen rows after the standard ones; the standard rows are retired.
+assert.equal(loaded.merged.length, 15);
+assert.ok(loaded.dungeons.every((dungeon) => dungeon.dispatchable === false));
+assert.ok(loaded.merged.every((dungeon) => dungeon.dispatchable === true && dungeon.nodeMapId === "GRAPH_73_MERGED"));
+for (const [field, value, pattern] of [
+  ["innerSourceDungeonId", "DUN_MISSING", /innerSourceDungeonId DUN_MISSING is not a standard dungeon/],
+  ["innerSourceDungeonId", "DUN_TOP_FOREST", /one grade above/],
+  ["nodeMapId", "GRAPH_49_INTERMEDIATE", /is not a merged graph/],
+  ["dungeonId", "DUN_LOW_FOREST", /collides with a standard dungeon/],
+]) {
+  const invalid = JSON.parse(before.toString("utf8"));
+  invalid.merged[0][field] = value;
+  const invalidPath = path.join(os.tmpdir(), `de-live-dungeon-merged-${field}.json`);
+  fs.writeFileSync(invalidPath, JSON.stringify(invalid));
+  assert.throws(() => loadLiveDungeonCatalog(invalidPath, { themeRows: themes, localeKeys }), pattern);
+  fs.unlinkSync(invalidPath);
+}
 const forest = { themeId: "FOREST", dungeonId: "DUN_LOW_FOREST" };
 const forestExtra = { themeId: "FOREST", dungeonId: "DUN_LOW_FOREST_B" };
 const sealA = { themeId: "FOREST", hiddenBossTriggerId: "A" };

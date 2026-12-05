@@ -60,7 +60,7 @@ class MasteryRefundReview(unittest.TestCase):
             for _,id in pairs(aliases) do catalog.UniqueSkills[id]={id=id} end
             catalog.Skills={} catalog.SlotAliasToSkillId={}
             catalog.EnsureLoaded=function() return true end
-            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end,
+            _UniqueSkillEvolutionCatalogLogic={GetOwned=function(self,...) return self:Get(...) end,Get=function() return nil end,
                 GetEquipped=function(_,character)
                     -- This alias fixture has no dedicated equipped unique skill.
                     assert(character.equippedUniqueSkillId==nil); return nil
@@ -185,13 +185,13 @@ class MasteryRefundReview(unittest.TestCase):
             v:TrySubmitSkillMode('slot1') assert(submitted==1 and confirmed==nil)
             v.SelectedSkillId='unique_v2_vitality_s2' v:TrySubmitSkillMode('slot1') assert(confirmed==1)
             local load=_SkillLoadoutUILogic
-            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end}
+            _UniqueSkillEvolutionCatalogLogic={GetOwned=function(self,...) return self:Get(...) end,Get=function() return nil end}
             load.SelectedSlot=1 load.SelectedSkillId='monster' load.Snapshot={skillRules=rules}
             load.Character={skillSlots={slot1='MONSTER_OLD'}} load.Entries={{skillId='MONSTER_OLD',masteryLevel=7,masteryExp=90}}
             assert(load:MasteryRefundConfirmation()==_PresentationCopyCatalogLogic:Text('ui.skillmastery.duplicate_book'))
         ''')
 
-    def test_lost_choice_responses_retry_only_same_id_and_captured_arguments(self):
+    def test_lost_choice_responses_keep_original_identity_and_query_without_mutation_replay(self):
         self.h.load_class('SkillChoiceUILogic', {'InvalidatePendingRequest','BeginOwnedRequest','OwnsRequestResult',
             'SubmitSkillMode','SubmitRetirementMode','HandleSkillReject','DispatchOwnedRequest','RetryOwnedRequest',
             'DispatchModeAction','OnUpdate','AdvanceRequestTimeout','Close'})
@@ -206,8 +206,13 @@ class MasteryRefundReview(unittest.TestCase):
             _CharacterGrowthPresentationLogic={Clear=function() end}
             _UIScreenStateLogic={CurrentScreen='SKILL_CHOICE',Navigate=function() end}
             _UtilLogic.NewGuid=function() serial=(serial or 0)+1 return tostring(serial) end
+            _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds or 100
             _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,p) return p end}
             calls={}
+            proofs={}
+            _UIRequestWaitLogic:RegisterPolicyPort({enabled=function() return true end})
+            _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,b,op,id,query)
+                table.insert(proofs,{operation=op,id=id,query=query}) end}
             _GameRequestBridgeCharacterLogic={
                 RequestResolveSkillChoice=function(_,bridge,c,o,s,slot,confirm,id) table.insert(calls,{c,o,s,slot,confirm,id}) end,
                 RequestRejectSkillChoice=function(_,bridge,c,o,s,id) table.insert(calls,{c,o,s,id}) end}
@@ -219,23 +224,23 @@ class MasteryRefundReview(unittest.TestCase):
                 else v:SubmitRetirementMode('slot1') end
                 local id=v.PendingRequestId local first=calls[#calls] local count=#calls local serialBefore=serial
                 assert(not v:DispatchModeAction('general',nil) and #calls==count)
-                v:OnUpdate(11) assert(not v.PendingRetryReady and #calls==count)
-                v:OnUpdate(1) assert(v.PendingRetryReady and #calls==count,
-                    operation..' remaining='..tostring(v.PendingRemaining)..' id='..v.PendingRequestId..' calls='..#calls..' before='..count)
+                _UIRequestWaitLogic:Advance(2)
+                assert(not v.ScreenRoot.Enable and not v.PendingRetryReady and #calls==count)
+                _UIRequestWaitLogic:Advance(8);_UIRequestWaitLogic:Advance(2)
                 v.SelectedSkillId='changed-by-test'
-                assert(v:DispatchModeAction('general',nil) and not v.PendingRetryReady)
-                assert(v.PendingRequestId==id and #calls==count+1 and serial==serialBefore)
-                local retry=calls[#calls]
-                assert(_HttpService:JSONEncode(first)==_HttpService:JSONEncode(retry))
+                v:RetryOwnedRequest()
+                assert(_SkillChoiceRequestRecoveryLogic.Intent.id==id and #calls==count)
+                assert(proofs[#proofs].id==id and proofs[#proofs].operation==operation)
+                assert(_HttpService:JSONEncode(first)==_HttpService:JSONEncode(calls[#calls]))
                 v:OnSkillChoiceRequestResult({Action=operation,PayloadJson={ok=false,code='FAIL',clientActionId=id}})
-                assert(v.PendingRequestId=='' and not v.PendingRetryReady and v.ScreenRoot.Enable)
+                assert(v.PendingRequestId=='' and not v.PendingRetryReady and not v.ScreenRoot.Enable)
+                assert(not _SkillChoiceRequestRecoveryLogic:IsBusy())
             end
-            v.SelectedSkillId='chosen' v:SubmitSkillMode('slot1') v:OnUpdate(12)
-            v:Close() assert(not v:RetryOwnedRequest())
         ''')
 
-    def test_loadout_lost_read_and_mutation_retry_preserve_id_target_and_versions(self):
-        self.h.load_class('SkillLoadoutUILogic', {'Apply','Reload','DispatchPendingRequest','RetryPendingRequest','OnUpdate','Close','SelectSlot'})
+    def test_loadout_lost_read_recovers_and_mutation_keeps_identity_without_replay(self):
+        self.h.load_class('UIRequestWaitLogic')
+        self.h.load_class('SkillLoadoutUILogic', {'Apply','Reload','DispatchPendingRequest','RetryPendingRequest','OnUpdate','Close','SelectSlot','FinishIntent'})
         self.handler('_SkillLoadoutUILogic','RootDesk/MyDesk/Skill/UI/SkillLoadoutUILogic.mlua','OnResult')
         self.lua.execute('''
             local v=_SkillLoadoutUILogic
@@ -246,32 +251,39 @@ class MasteryRefundReview(unittest.TestCase):
             v.SelectedSlot=5 v.Confirming=true v.CanChange=function() return true end
             v.Snapshot={inventory={dataVersion=8},characterDataVersion=11} v.Status=function() end v.Render=function() end
             v.AcceptSnapshot=function() accepted=(accepted or 0)+1 return true end
-            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end}
+            _UniqueSkillEvolutionCatalogLogic={GetOwned=function(self,...) return self:Get(...) end,Get=function() return nil end}
             _ExpeditionMaintenanceUILogic={TrackChildSkillMutation=function() tracked=(tracked or 0)+1 end}
             local bridge={RequestLoadCached=function(_,id,force) table.insert(reads,{id,force}) end}
             _UserService={LocalPlayer={GetComponent=function() return bridge end}}
             _UtilLogic.NewGuid=function() serial=(serial or 0)+1 return tostring(serial) end
             reads={} mutations={}
+            proofs={}
+            _UIRequestWaitLogic:RegisterPolicyPort({enabled=function() return true end})
+            _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,b,op,id,query)
+                table.insert(proofs,{operation=op,id=id,query=query}) end}
             _GameRequestBridgeCharacterLogic={RequestUseSkillStone=function(_,b,c,s,slot,iv,cv,id)
                 table.insert(mutations,{c,s,slot,iv,cv,id}) end}
             _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,p) return p end}
             v:Reload() local read=v.PendingId
-            v:OnUpdate(12) assert(v.PendingRetryReady and #reads==1)
-            v:Apply() assert(#reads==2 and reads[2][1]==read and not v.PendingRetryReady and serial==1)
+            _UIRequestWaitLogic:Advance(10);_UIRequestWaitLogic:Advance(2)
+            assert(not v.PendingRetryReady and #reads==2 and reads[2][1]~=read)
+            read=v.PendingId
             v:OnResult({Action='EquipUniqueSkill',PayloadJson={ok=true,clientActionId=read}})
             assert(v.PendingId==read and accepted==nil)
             v:OnResult({Action='Load',PayloadJson={ok=true,clientActionId=read}})
             assert(v.PendingId=='' and accepted==1)
+            v.Confirming=true
             v:Apply() local id=v.PendingId
-            v:OnUpdate(12) assert(v.PendingRetryReady and #mutations==1)
-            v:SelectSlot(1) assert(v.SelectedSlot==5)
+            _UIRequestWaitLogic:Advance(10);_UIRequestWaitLogic:Advance(2)
+            assert(not v.PendingRetryReady and v.PendingId=='' and #mutations==1)
+            assert(v.PendingIntent.id==id and #proofs==1 and proofs[1].id==id)
             v.Snapshot.inventory.dataVersion=99 v.Snapshot.characterDataVersion=99
-            v:Apply() assert(#mutations==2 and mutations[2][6]==id and serial==2 and tracked==1)
-            assert(_HttpService:JSONEncode(mutations[1])==_HttpService:JSONEncode(mutations[2]))
+            v:Apply();v:RetryPendingRequest();_UIRequestWaitLogic:Advance(100)
+            assert(#mutations==1 and #proofs==1 and tracked==1 and mutations[1][4]==8 and mutations[1][5]==11)
             v:OnResult({Action='UseSkillStone',PayloadJson={ok=false,code='FAIL',clientActionId=id}})
-            assert(v.PendingId=='' and not v.PendingRetryReady)
-            v.Confirming=true v:Apply() v:OnUpdate(12) v:Close()
-            assert(not v:RetryPendingRequest() and not v.PendingRetryReady)
+            assert(v.PendingIntent==nil and not v.PendingRetryReady)
+            v:Close();_UIRequestWaitLogic:Advance(100)
+            assert(not v:RetryPendingRequest() and #mutations==1)
         ''')
 
     def test_choice_deadline_is_armed_before_pending_render(self):
@@ -292,10 +304,10 @@ class MasteryRefundReview(unittest.TestCase):
             v:BeginOwnedRequest('ResolveSkillChoice','review-')
             assert(not v.PendingRetryReady and v.PendingRemaining>0,
                 'first pending render expired the request before dispatch')
-            v:AdvanceRequestTimeout(11.98)
-            assert(not v.PendingRetryReady)
-            v:AdvanceRequestTimeout(0.02)
-            assert(v.PendingRetryReady)
+            _UIRequestWaitLogic:Advance(2)
+            assert(not v.ScreenRoot.Enable and not v.PendingRetryReady)
+            _UIRequestWaitLogic:Advance(8)
+            assert(not _SkillChoiceRequestRecoveryLogic:IsBusy(),'unsent request remained blocked')
         ''')
 
     def test_malformed_mastery_rows_reject_through_rpc_without_blocking_saves(self):
@@ -317,9 +329,10 @@ class MasteryRefundReview(unittest.TestCase):
             characters.ReplaceData=function(self,data) self.PayloadJson=_HttpService:JSONEncode(data) end
             local initialInventory,initialCharacters=inventory.PayloadJson,characters.PayloadJson
             local blocks,commits=0,0
-            local manager={RequestReady=true,BlockUnsafeSaves=function(self) blocks=blocks+1 self.RequestReady=false end}
+            local manager={_T={},RequestReady=true,BlockUnsafeSaves=function(self) blocks=blocks+1 self.RequestReady=false end}
             local coordinator={RunAccountOperation=_PlayerSaveCoordinatorComponent.RunAccountOperation,
-                OperationInProgress=false,WriteInProgress=false,Closing=false}
+                _T={},OperationInProgress=false,WriteInProgress=false,Closing=false}
+            setmetatable(coordinator,{__index=_PlayerSaveCoordinatorComponent})
             _PersistenceUnitOfWorkLogic={Begin=function() return {ok=true} end,
                 Commit=function() commits=commits+1 return {ok=true} end}
             _SkillEquipmentApplicationLogic.Result=function(_,owner,result) return result end
@@ -403,14 +416,14 @@ class MasteryRefundReview(unittest.TestCase):
             chars.ReplaceData=function(self,data) self.PayloadJson=_HttpService:JSONEncode(data) end
             chars.RestorePayload=function(self,raw) self.PayloadJson=raw end
             local saveCalls,saveOk=0,false
-            local manager={LoadComplete=true,LoadSucceeded=true,MarkDomainsDirty=function() end,
+            local manager={_T={},LoadComplete=true,LoadSucceeded=true,MarkDomainsDirty=function() end,
                 SaveDomainsAtomicAndWait=function(_,keys)
                     local found={} for _,key in ipairs(keys) do found[key]=true end
                     assert(#keys==2 and found.Inventory and found.Characters,'batch did not save both domains')
                     saveCalls=saveCalls+1 return saveOk
                 end}
             local components={['script.PlayerInventoryComponent']=inv,['script.CharacterDataComponent']=chars,
-                ['script.PlayerDBManagerComponent']=manager,['script.PlayerSaveCoordinatorComponent']={WriteInProgress=false}}
+                ['script.PlayerDBManagerComponent']=manager,['script.PlayerSaveCoordinatorComponent']={_T={},WriteInProgress=false}}
             local owner={GetComponent=function(_,key) return components[key] end}
             _PersistenceDomainRegistryLogic.InventoryKey='Inventory' _PersistenceDomainRegistryLogic.CharactersKey='Characters'
             _PersistenceDomainRegistryLogic.GetDescriptor=function(_,key)
@@ -502,9 +515,11 @@ class MasteryRefundReview(unittest.TestCase):
             local skill={id='new',kind='PASSIVE',grade='COMMON'}
             _SkillDefinitionCatalogLogic={EnsureLoaded=function() return true end,
                 CanonicalSkillId=function(_,id) return id=='new' and id or '' end,
+                CanonicalOwnedSkillId=function(_,id) return id=='new' and id or '' end,
                 GetSkill=function(_,id) return id=='new' and skill or nil end,
+                GetOwnedSkill=function(_,id) return id=='new' and skill or nil end,
                 LegacyAlias=function(_,id) return id end}
-            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end}
+            _UniqueSkillEvolutionCatalogLogic={GetOwned=function(self,...) return self:Get(...) end,Get=function() return nil end}
             policy.MeetsRequirements=function() return {ok=true,skill=skill} end
             local function check(slot,valid)
                 local c={promotion=4,skillSlots={slot1='',slot2='',slot3='',slot4='',slot5=''},skillSlotMetadata={schemaVersion=1}}

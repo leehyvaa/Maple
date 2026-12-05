@@ -1,0 +1,199 @@
+@Logic
+script EngravingRequestRecoveryLogic extends Logic
+
+	property table Intent = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(table session, table ports)
+		-- The screen supplies its presentation capability; lower presentation code never names this view.
+		session.trackMutation = function(operation, requestId, resultItemId)
+			return self:Track(session, ports, operation, requestId, resultItemId)
+		end
+		session.canMutate = function() return self.Intent == nil end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Track(table session, table ports, string operation, string requestId, string resultItemId)
+		-- Capture one original economic intent before dispatch, independently of the popup that initiated it.
+		if self.Intent ~= nil or not _UIScreenRequestSessionLogic:CanRequest(session) then return false end
+		local intent = {session=session, ports=ports, operation=operation, requestId=requestId,
+			itemId=resultItemId ~= "" and resultItemId or ports.item(), owner={active=true}, queryId="", readId=""}
+		self.Intent = intent
+		session.operation, session.actionId, session.remaining = operation, requestId, 10
+		_UIRequestWaitLogic:Track(intent.owner, operation, requestId, {visual=function() self:ReleaseView(intent) end,
+			expired=function()
+				if self.Intent ~= intent then return end
+				if session.actionId == requestId then session.operation, session.actionId = "", "" end
+				session.recovering = true
+				intent.observeWanted = true
+				self:Observe(intent)
+			end})
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Current(table intent)
+		-- Late original responses cannot open a chaos choice on another item or screen visit.
+		return self.Intent == intent and intent.session.active and intent.ports.current()
+			and intent.ports.item() == intent.itemId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseView(table intent)
+		-- Hide waiting subdialogs without selecting KEEP or discarding the frozen economic operation.
+		if self.Intent ~= intent then return end
+		intent.background = true
+		if self:Current(intent) then intent.ports.release() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Observe(table intent)
+		-- One memory proof query reserves the second optional read for a confirmed inventory snapshot.
+		if self.Intent ~= intent or intent.confirmed or intent.queryId ~= "" then return end
+		intent.observeWanted = true
+		_UIRequestWaitLogic:DeferRead(intent.owner, {current=function() return self.Intent == intent and not intent.confirmed end,
+			read=function()
+				intent.queryId = "engraving-proof-" .. _UtilLogic:NewGuid()
+				_GameRequestBridgeObservedResultLogic:RequestObservedResult(intent.ports.bridge(), intent.operation, intent.requestId, intent.queryId)
+			end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Confirm(table intent)
+		-- Account-only engraving proof does not replay its random roll, consume another scroll, or synthesize rewards.
+		if self.Intent ~= intent then return end
+		if not intent.confirmed then _UIRequestWaitLogic:CancelRead(intent.owner) end
+		intent.confirmed = true
+		_UIRequestWaitLogic:Resolve(intent.owner, intent.requestId)
+		self:ReleaseView(intent)
+		self:ScheduleSnapshot(intent)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleSnapshot(table intent)
+		-- Only a confirmed original write permits this automatic current-view read; the total budget stays two.
+		if self.Intent ~= intent or not intent.confirmed or intent.readId ~= "" then return end
+		if not self:Current(intent) then self:Finish(intent, false) return end
+		if (intent.owner.waitReads or 0) >= 2 then
+			intent.session.recovering, intent.session.automaticRecoveryReads = true, 2
+			self:Finish(intent, false)
+			intent.ports.unavailable()
+			return
+		end
+		_UIRequestWaitLogic:DeferRead(intent.owner, {current=function() return self:Current(intent) end, read=function()
+			intent.readId = "engraving-state-" .. _UtilLogic:NewGuid()
+			_UIRequestWaitLogic:Track(intent.owner, "GetEngravingData", intent.readId, {expired=function()
+				if self.Intent ~= intent then return end
+				intent.readId = ""
+				self:ScheduleSnapshot(intent)
+			end})
+			_GameRequestBridgeSessionLogic:RequestScreenData(intent.ports.bridge(), "ENGRAVING", intent.readId)
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Finish(table intent, boolean normalEnvelope)
+		-- Normal replies retain the existing screen admission; background completion never reuses that envelope.
+		if self.Intent ~= intent then return end
+		_UIRequestWaitLogic:Resolve(intent.owner, intent.requestId)
+		_UIRequestWaitLogic:Close(intent.owner)
+		if not normalEnvelope and intent.session.actionId == intent.requestId then
+			intent.session.operation, intent.session.actionId = "", ""
+		end
+		self.Intent = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Consume(string operation, table envelope)
+		-- The server's exact original result or owned recovery read is the only completion evidence.
+		local intent = self.Intent
+		if intent == nil then return false end
+		local requestId = tostring(envelope.clientActionId or "")
+		if operation == "GetEngravingData" then
+			if requestId == "" or requestId ~= intent.readId then return false end
+			_UIRequestWaitLogic:Resolve(intent.owner, requestId)
+			intent.readId = ""
+			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", operation)
+			if envelope.ok and type(payload) == "table" and type(payload.inventory) == "table" then
+				local current = self:Current(intent)
+				intent.session.recovering = false
+				self:Finish(intent, false)
+				if current then intent.ports.apply(payload) end
+			else self:ScheduleSnapshot(intent) end
+			return true
+		end
+		if operation ~= intent.operation or requestId ~= intent.requestId then return false end
+		if intent.confirmed and not envelope.ok then return true end
+		local code = tostring(envelope.code or "UNKNOWN")
+		local uncertain = not envelope.ok and (code == "UNKNOWN" or code == "1000001" or code == "1000004" or code == "1000006"
+			or string.find(code, "SAVE", 1, true) ~= nil or string.find(code, "PERSIST", 1, true) ~= nil
+			or string.find(code, "EXCEPTION", 1, true) ~= nil or string.find(code, "ATOMIC", 1, true) ~= nil
+			or string.find(code, "PENDING", 1, true) ~= nil)
+		if uncertain then self:ReleaseView(intent) self:Observe(intent) return true end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", operation)
+		local readable = type(payload) == "table" and (type(payload.inventory) == "table"
+			or type(payload.snapshot) == "table" and type(payload.snapshot.inventory) == "table")
+		if self:Current(intent) and not intent.background and intent.session.actionId == requestId
+			and (not envelope.ok or readable) then
+			self:Finish(intent, true)
+			return false
+		end
+		if envelope.ok then self:Confirm(intent) else
+			intent.session.recovering = false
+			self:Finish(intent, false)
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnObserved(PersistenceObservedResultEvent event)
+		-- UNKNOWN never grants permission to issue a new engraving or inheritance operation.
+		local intent = self.Intent
+		if intent == nil or intent.confirmed or intent.queryId == "" or event.QueryId ~= intent.queryId
+			or event.Operation ~= intent.operation or event.RequestId ~= intent.requestId or not event.Known then return end
+		if event.Ok then self:Confirm(intent) else
+			local current = self:Current(intent)
+			intent.session.recovering = false
+			self:Finish(intent, false)
+			if current then intent.ports.failed(event.Code or "UNKNOWN") end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		-- Exact endpoint and durable reason protect each account-only engraving operation.
+		local intent = self.Intent
+		if intent == nil or event.RequestId ~= intent.requestId or event.RequestOperation ~= "Request" .. intent.operation then return end
+		local reasons = {ApplyTargetedEngraving="TARGETED_ENGRAVING", ApplyMagicEngraving="MAGIC_ENGRAVING",
+			ApplyEngravingRefine="ENGRAVING_REFINE", PrepareChaosEngraving="CHAOS_ENGRAVING_PREPARE",
+			ResolveChaosEngraving="CHAOS_ENGRAVING_RESOLVE", InheritEngraving="ENGRAVING_INHERIT"}
+		if reasons[intent.operation] == event.StorageOperation then self:Confirm(intent) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnPresentation(UIPresentationEvent event)
+		-- Observe closed-view replies without making the departed view active again.
+		if self.Intent == nil or event.Topic ~= "REQUEST_RESULT" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope ~= nil then self:Consume(event.Action, envelope) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- OFF pauses new optional reads; already armed visual and hard deadlines remain owned by UIRequestWait.
+		local intent = self.Intent
+		if intent == nil then return end
+		if intent.confirmed then self:ScheduleSnapshot(intent)
+		elseif intent.observeWanted then self:Observe(intent) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Native client teardown clears presentation memory only, never the server's intent or receipts.
+		if self.Intent ~= nil then _UIRequestWaitLogic:Close(self.Intent.owner) end
+		self.Intent = nil
+	end
+end

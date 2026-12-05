@@ -1,0 +1,127 @@
+@Logic
+script FacilityRequestRecoveryLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method boolean Uncertain(string code)
+		local codes = {SAVE_FAILED=true, ATOMIC_COMMIT_UNCERTAIN=true, PERSISTENCE_DOMAIN_UNAVAILABLE=true,
+			WRITE_UNCONFIRMED=true, REQUEST_EXCEPTION=true, REQUEST_TIMEOUT=true, STORAGE_WRITE_FAILED=true,
+			PROFILE_NOT_LOADED=true, LOAD_NOT_READY=true}
+		return codes[code or ""] == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Track(table state, table owner, table ports)
+		-- The original mutation survives visual expiry and navigation. Only metadata proof can settle it.
+		if owner.operation ~= "GetLifecycle" then state.intent = owner end
+		owner.active = true
+		owner.waitToken = "facility-wait-" .. _UtilLogic:NewGuid()
+		_UIRequestWaitLogic:Track(owner, "Facility_" .. owner.operation, owner.waitToken, {
+			visual=function()
+				if ports.current(owner) then ports.release(owner, false) end
+			end,
+			expired=function()
+				owner.expired = true
+				if ports.current(owner) then ports.release(owner, true) end
+				self:Schedule(state, owner, ports)
+			end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Schedule(table state, table owner, table ports)
+		if owner == nil or owner.active == false or not ports.current(owner) then return end
+		local readOnly = owner.operation == "GetLifecycle"
+		if not readOnly and state.intent ~= owner then return end
+		if not readOnly and not owner.confirmed and (owner.proofQueryId ~= nil or (owner.waitReads or 0) >= 1) then return end
+		if not readOnly and owner.confirmed and owner.refreshSent then return end
+		_UIRequestWaitLogic:DeferRead(owner, {current=function()
+			return owner.active ~= false and ports.current(owner) and (readOnly or state.intent == owner)
+		end, read=function()
+			if readOnly or owner.confirmed then
+				owner.refreshSent = not readOnly
+				ports.refresh(owner)
+			else
+				owner.proofQueryId = "facility-proof-" .. _UtilLogic:NewGuid()
+				ports.proof(owner.operation, owner.requestId, owner.proofQueryId)
+			end
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Confirm(table state, string requestId, table ports)
+		local owner = state.intent
+		if owner == nil or owner.requestId ~= requestId then return end
+		owner.confirmed = true
+		_UIRequestWaitLogic:Resolve(owner, owner.waitToken or "")
+		self:Schedule(state, owner, ports)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Observed(table state, string queryId, string operation, string requestId, boolean known, boolean ok, string code, table ports)
+		local owner = state.intent
+		if owner == nil or owner.requestId ~= requestId or owner.operation ~= operation or owner.proofQueryId ~= queryId then return end
+		if not known then return end
+		if ok then self:Confirm(state, requestId, ports); return end
+		-- A finalized failure permits another user action; UNKNOWN never does.
+		self:Finish(state, owner)
+		if ports.current(owner) then ports.failed(owner, code) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Accept(table state, table owner, table envelope, table ports)
+		if owner == nil or owner.requestId ~= tostring(envelope.clientActionId or "") then return false end
+		if owner.operation ~= "GetLifecycle" and envelope.ok ~= true and self:Uncertain(envelope.code) then
+			owner.expired = true
+			if ports.current(owner) then ports.release(owner, true) end
+			self:Schedule(state, owner, ports)
+			return false
+		end
+		if owner.operation ~= "GetLifecycle" and (owner.nonblocking or not ports.current(owner)) then
+			if envelope.ok == true then self:Confirm(state, owner.requestId, ports)
+			else self:Finish(state, owner); if ports.current(owner) then ports.failed(owner, envelope.code) end end
+			return false
+		end
+		if not ports.current(owner) then return false end
+		_UIRequestWaitLogic:Resolve(owner, owner.waitToken or "")
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Finish(table state, table owner)
+		if owner == nil then return end
+		_UIRequestWaitLogic:Resolve(owner, owner.waitToken or "")
+		if state.intent == owner then state.intent = nil end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Leave(table state)
+		for _, owner in pairs(state.requests or {}) do _UIRequestWaitLogic:Close(owner) end
+		if state.intent ~= nil then
+			state.intent.nonblocking=true
+			_UIRequestWaitLogic:Close(state.intent)
+		end
+		state.requests = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Enter(table state, string mode, number epoch, table ports)
+		local owner = state.intent
+		if owner == nil then return end
+		-- Retain the total two-read budget; reopening is never a new economic request or a retry reset.
+		owner.mode, owner.epoch, owner.active = mode, epoch, true
+		state.requests = state.requests or {}
+		state.requests[owner.operation] = owner
+		self:Schedule(state, owner, ports)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean AccountProof(table state, string requestId, string requestOperation, string storageOperation)
+		local owner = state.intent
+		if owner == nil or owner.requestId ~= requestId then return false end
+		local reasons = {StartLifecycleJob="LIFECYCLE_START", ClaimLifecycleJob="LIFECYCLE_CLAIM",
+			CancelLifecycleJob="LIFECYCLE_CANCEL", UpgradeLifecycleFacility="LIFECYCLE_FACILITY_UPGRADE",
+			AcceleratePromotion="PROMOTION_ACCELERATE", UnassignLifecycleInstructor="LIFECYCLE_INSTRUCTOR_UNASSIGN",
+			InstantScout="SCOUT_INSTANT_COMPLETE_AND_CLAIM", InstantCompleteClinicJob="LIFECYCLE_CLAIM"}
+		local rpc = owner.operation == "InstantScout" and "RequestCharacterMetaInstantScout" or ("Request" .. owner.operation)
+		return reasons[owner.operation] == storageOperation and (requestOperation == rpc or requestOperation == owner.operation)
+	end
+end

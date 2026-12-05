@@ -15,6 +15,8 @@ class SupportCaseTests(unittest.TestCase):
         for name in ['OperatorProfileCodeLogic', 'SupportInquiryPolicyLogic', 'SupportCaseEvidenceLogic', 'SupportCaseReplayLogic', 'SupportCaseMarketLogic', 'OperatorAccountInspectionLogic', 'MasterDataValueLogic', 'PersistenceTextKeyCodecLogic', 'PersistenceRecordShapeCodecLogic']:
             self.h.load_class(name)
         self.h.load_class('OperatorInspectionPolicyLogic', {'IsProfileCode'})
+        # 84d9778ec: manual archive inspection compares the authored checkpoint codec constant.
+        self.h.load_class('ExplorationSettlementServiceLogic', set())
         self.lua.execute('''
             case=_SupportCaseEvidenceLogic; replay=_SupportCaseReplayLogic
             allowed=true; auditOk=true; readFail=false; revoked=false; now=1000000; reads=0; audits=0
@@ -251,12 +253,16 @@ class SupportCaseTests(unittest.TestCase):
             local records={{evidenceId='S1',facts={jobId='job-1',snapshotStorageKey='auto-snapshot:job-1'}}}
             saved['auto-snapshot:job-1']=_HttpService:JSONEncode({schemaVersion=3,explorationId='job-1',storageKey='auto-snapshot:job-1',detailCheckpoint={count=2}})
             saved.chunk1='abc'; saved.chunk2='def'
+            -- 84d9778ec: checkpoint bodies use the writer's {schemaVersion=1,archive=...} envelope.
+            local bodyVersion=1
             _ExplorationCheckpointStorageLogic={CollectReferenceKeys=function() return {ok=true,keys={'chunk1','chunk2'}} end,
                 DecodeValue=function(_,raw,reference)
                     assert(raw=='abcdef' and reference.count==2)
-                    return {ok=true,value={archive={schemaVersion=2,explorationId='WRONG',storageKey='auto-snapshot:job-1',replay={}}}}
+                    return {ok=true,value={schemaVersion=bodyVersion,archive={schemaVersion=2,explorationId='WRONG',storageKey='auto-snapshot:job-1',replay={}}}}
                 end}
             assert(replay:Read('target',records).status=='ARCHIVE_INVALID' and reads==2)
+            bodyVersion=2
+            assert(replay:Read('target',records).status=='CHECKPOINT_SCHEMA_INVALID' and reads==4)
             saved.chunk2=nil
             assert(replay:Read('target',records).status=='CHECKPOINT_CHUNK_MISSING')
         ''')

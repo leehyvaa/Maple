@@ -216,6 +216,8 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				unit.stableIndex = offset + index
 				unit.positionMilli = spec.positionMilli or (standoffHalfGap
 					+ math.floor((2 * index - #rivalUnits - 1) * standoffSpacing / 2))
+				-- League duels place rival characters on chosen enemy-half cells (nil keeps the default rows).
+				unit.placementCell = spec.placementCell
 				table.insert(units, unit)
 			end
 		elseif not self:AppendMonsterUnits(units, encounter, encounterKind, standoffHalfGap, standoffSpacing, basisPoints) then
@@ -240,7 +242,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 		if spec.bossSkillIds ~= nil and #spec.bossSkillIds > 0 then
 			return self:BuildBossTierLoadout(spec)
 		end
-		local book = _SkillDefinitionCatalogLogic:GetSkill(bookId)
+		local book = _SkillDefinitionCatalogLogic:GetOwnedSkill(bookId)
 		if book == nil or book.monsterId ~= monsterId then
 			log_error("DE-MONSTER-SKILL BOOK_MISSING id=" .. bookId)
 			return nil
@@ -268,7 +270,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 		local snapshot = {modifiers = _MasterDataValueLogic:CopyValue(spec.modifiers or {})}
 		local skills = {}
 		for _, skillId in ipairs(spec.bossSkillIds) do
-			local rule = _SkillDefinitionCatalogLogic:GetSkill(skillId)
+			local rule = _SkillDefinitionCatalogLogic:GetOwnedSkill(skillId)
 			if rule == nil or rule.monsterId ~= (spec.monsterId or "") then
 				log_error("DE-MONSTER-SKILL BOSS_TIER_MISSING id=" .. tostring(skillId))
 				return nil
@@ -397,7 +399,9 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				skill = bookLoadout.skill, skills = monsterSkills, skillSources = monsterSkillSources, cooldownUntil = {},
 				attackIntervalMs = spec.attackIntervalMs or defaultAttackIntervalMs,
 				basicSkill = monsterBasicSkill, boss = spec.boss == true, elite = spec.elite == true,
-				appearanceCode = spec.appearanceCode, appearance = spec.appearance
+				appearanceCode = spec.appearanceCode, appearance = spec.appearance,
+				-- Infinite tower: an authored monster-side cell and a mid-battle entry tick (nil elsewhere).
+				placementCell = spec.placementCell, spawnAtTick = spec.spawnAtTick
 			})
 		end
 		for _, monster in ipairs(stagedMonsters) do table.insert(units, monster) end
@@ -597,11 +601,8 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS"),
 			basicSkill = basicSkill,
 			appearanceCode = snapshot.appearanceCode,
-			appearance = snapshot.appearance
-				or _AvatarEquipmentAppearanceLogic:BuildWithWeaponTemplate(
-					_AvatarEquipmentAppearanceLogic:ResolveAppearance(snapshot),
-					snapshot.templateId or "",
-					equipment.weaponTemplateId or "")
+			-- ResolveAppearance already overlays snapshot.equipmentBonuses (the same table as equipment here).
+			appearance = snapshot.appearance or _AvatarEquipmentAppearanceLogic:ResolveAppearance(snapshot)
 		}
 	end
 

@@ -114,7 +114,7 @@ script RivalEncounterPolicyLogic extends Logic
 		local advantageMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_POWER_ADVANTAGE_MAX_PERCENT")
 		local playerPower = _ExplorationRunQueryLogic:PartyPower(party)
 		local otherPower = _ExplorationRunQueryLogic:PartyPower(other)
-		local senseDifference = _ExplorationRunQueryLogic:GetBestSense(party) - _ExplorationRunQueryLogic:GetBestSense(other)
+		local senseDifference = _ExplorationRunQueryLogic:GetRivalSense(party) - _ExplorationRunQueryLogic:GetRivalSense(other)
 		local powerRatio = math.floor(otherPower * percentFull / math.max(1, playerPower))
 		local intelTier = "NOT_FOUND"
 		local powerBandKey = "UNKNOWN"
@@ -304,8 +304,8 @@ script RivalEncounterPolicyLogic extends Logic
 		if party == nil or other == nil or other.state ~= "ACTIVE" then
 			return false
 		end
-		local viewerSense = _ExplorationRunQueryLogic:GetBestSense(party)
-		local targetSense = _ExplorationRunQueryLogic:GetBestSense(other)
+		local viewerSense = _ExplorationRunQueryLogic:GetRivalSense(party)
+		local targetSense = _ExplorationRunQueryLogic:GetRivalSense(other)
 		return (viewerSense - targetSense) >= self:GetTuning().senseDifference
 	end
 
@@ -372,6 +372,10 @@ script RivalEncounterPolicyLogic extends Logic
 			end
 			if intel.event ~= nil and (intel.event.expiresTick or 0) > (run.elapsedTicks or 0) then
 				return intel.event.nodeId or ""
+			end
+			-- Scout circle sighting: lasts until the viewer's own next action, not the shared clock.
+			if intel.tactical ~= nil and (intel.tactical.expiresAtCommandIndex or 0) > (party.commandIndex or 0) then
+				return intel.tactical.nodeId or ""
 			end
 			local trace = self:GetObservedTraceEvidence(run, party, other.partyId)
 			if trace ~= nil and trace.directionKnown and trace.nodeId ~= "" then
@@ -533,8 +537,8 @@ script RivalEncounterPolicyLogic extends Logic
 			<= _AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_LOW_SUPPLY_MAX") then
 			self:AddScores(scores, _AutoExplorationPolicyCatalogLogic:GetEncounterContextAdjustment("LOW_SUPPLY"))
 		end
-		local unilateralDetection = _ExplorationRunQueryLogic:GetBestSense(party)
-			- _ExplorationRunQueryLogic:GetBestSense(other)
+		local unilateralDetection = _ExplorationRunQueryLogic:GetRivalSense(party)
+			- _ExplorationRunQueryLogic:GetRivalSense(other)
 			>= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_BROAD_MIN")
 		if unilateralDetection then
 			self:AddScores(scores,
@@ -568,6 +572,15 @@ script RivalEncounterPolicyLogic extends Logic
 		end
 		scores.ATTACK += personality.attackScoreFlat or 0
 		scores.RETREAT += personality.retreatScoreFlat or 0
+		-- AI temperament (2026-10-24): bold squads pick fights and timid ones slip away, and two AI squads that
+		-- meet lean to the fight. Both read nothing beyond the legal intel above.
+		local boldShift = self:GetBoldnessShift(run, party, "AI_BOLDNESS_ATTACK_SPAN")
+		scores.ATTACK += boldShift
+		scores.RETREAT -= boldShift
+		if not _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party)
+			and not _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, other) then
+			scores.ATTACK += _AutoExplorationPolicyCatalogLogic:GetInteger("AI_RIVAL_ATTACK_BONUS")
+		end
 		return { scores = scores, powerRatio = powerRatio, situation = facts,
 			unilateralDetection = unilateralDetection }
 	end
@@ -601,6 +614,34 @@ script RivalEncounterPolicyLogic extends Logic
 		-- Cooperation is not launch-verified (2026-10-17): manual shows the button only in Maker, and the AI never
 		-- cooperates for the player's own squad (auto exploration), Maker included. Return true after verification.
 		return not _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetAiBoldness(table run, table party)
+		-- Per-run temperament of one AI squad (2026-10-24): 0 timid .. 99 reckless, seeded by run and squad so the
+		-- same roster acts differently from run to run and no squad always plays it safe. The player's own squad
+		-- (auto exploration) keeps the neutral 50. Derived on demand; nothing is stored.
+		if run == nil or party == nil or _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
+			return 50
+		end
+		-- HashV1 moves linearly between neighbouring party ids (P04, P05...), so the squads of one run read as an
+		-- evenly spaced series; the v2 finalizer squares that spacing away.
+		local roll = _DeterministicRandomLogic:MixHashV2(_DeterministicRandomLogic:HashV1(math.floor(run.seed or 0),
+			"AI_BOLDNESS:" .. tostring(party.partyId)))
+		return roll % 100
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetBoldnessShift(table run, table party, string spanRuleId)
+		-- Signed adjustment of up to +-span from the squad's temperament; 0 for a neutral (player) squad.
+		return math.floor((self:GetAiBoldness(run, party) - 50) * _AutoExplorationPolicyCatalogLogic:GetInteger(spanRuleId) / 50)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsRecklessAiSquad(table run, table party)
+		-- A reckless squad keeps going while wounded instead of taking the first exit (2026-10-24).
+		return self:GetAiBoldness(run, party) >= _AutoExplorationPolicyCatalogLogic:GetInteger("AI_BOLDNESS_RECKLESS_MIN")
+			and not _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party)
 	end
 
 	@ExecSpace("ServerOnly")

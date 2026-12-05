@@ -14,8 +14,8 @@ script SkillInheritanceCatalogLogic extends Logic
     method boolean EnsureLoaded()
         -- Publish both public projections atomically; no economy mutation or storage access.
         if self.AllowedLevels ~= nil and self.SlotRules ~= nil then return true end
-        local economy = _DataService:GetTable("SkillGradeEconomyData")
-        local slots = _DataService:GetTable("SkillSlotUnlockData")
+        local economy = _GameDataRepositoryLogic:GetTable("SkillGradeEconomyData")
+        local slots = _GameDataRepositoryLogic:GetTable("SkillSlotUnlockData")
         if economy == nil or slots == nil then return false end
         local allowed, grades, rules, promotions = {}, {}, {}, {}
         for row = 1, economy:GetRowCount() do

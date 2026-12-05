@@ -13,6 +13,7 @@ class BootstrapStoredEmptyRegression(unittest.TestCase):
         h = create_harness()
         h.load_class('MasterDataValueLogic', {'ReadStoragePages'})
         h.load_class('PersistenceBootstrapWriteBatchLogic')
+        h.load_class('PersistenceDomainRegistryLogic', {'IsolateForLoad'})
         h.lua.execute('''
             local logic = _PersistenceBootstrapWriteBatchLogic
             local reads = 0
@@ -56,6 +57,7 @@ class BootstrapStoredEmptyRegression(unittest.TestCase):
         h = create_harness()
         h.load_class('MasterDataValueLogic', {'ReadStoragePages'})
         h.load_class('PersistenceBootstrapWriteBatchLogic')
+        h.load_class('PersistenceDomainRegistryLogic', {'IsolateForLoad'})
         h.load_class('PersistenceRecordShapeCodecLogic')
         h.lua.execute('''
             local logic = _PersistenceBootstrapWriteBatchLogic

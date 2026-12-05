@@ -28,6 +28,8 @@ class RetiredMaterialsRegression(unittest.TestCase):
         h.load_class('InventoryOperationCatalogLogic',{'CanonicalEngravingScrollId','IsRetiredUnusedMaterial','IsDungeonOnlyItem'})
         h.lua.execute('''
             _InventoryOperationCatalogLogic.ContainsStackable=function() return true end
+            -- Receipt admission checks equipment references; this bag holds no equipment rows.
+            _EquipmentCatalogLogic={EnsureLoaded=function() return true end,GetOwned=function() return nil end}
             local s=_PlayerInventorySupportLogic
             local d={schemaVersion=1,stackables={MAT_SLIME_GEL=7,MAT_HIDDEN_SEAL_FRAGMENT=2,mastery_stone=3},appliedOps={}}
             assert(s:ArchiveRetiredUnusedMaterials(d))

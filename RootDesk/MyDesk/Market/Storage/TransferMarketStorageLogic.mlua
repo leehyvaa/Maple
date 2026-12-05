@@ -32,7 +32,7 @@ script TransferMarketStorageLogic extends Logic
 		local code, raw = storage:GetAndWait(key)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, raw) end)
 		if code == self:DataStorageMissingCode() or (code == 0 and (raw == nil or raw == "")) then return { ok = true, missing = true } end
-		if code ~= 0 then return { ok = false, code = "MARKET_ARCHIVE_LOAD_FAILED", retryable = true } end
+		if code ~= 0 then return { ok = false, code = "MARKET_ARCHIVE_LOAD_FAILED", nativeCode = code, retryable = true } end
 		local decoded, record = pcall(function() return _HttpService:JSONDecode(raw) end)
 		if not decoded or type(record) ~= "table" then return { ok = false, code = "MARKET_ARCHIVE_INVALID" } end
 		-- Lookup location is not authority: bind the existing receipt to its listing or full owner operation.
@@ -80,7 +80,7 @@ script TransferMarketStorageLogic extends Logic
 			local code, saved = result.code, result.successKeys
 			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 			if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(saved, keys) then
-				return { ok = false, code = "MARKET_ARCHIVE_SAVE_FAILED", retryable = true }
+				return { ok = false, code = "MARKET_ARCHIVE_SAVE_FAILED", nativeCode = code, retryable = true }
 			end
 		end
 		return { ok = true }
@@ -234,7 +234,11 @@ script TransferMarketStorageLogic extends Logic
 			if decoded.partFailure ~= true then return decoded end
 			-- A concurrent successful CAS may retire the fragments this reader was loading. Retry ONLY
 			-- against a different confirmed head; a missing/corrupt fragment of the current head is fatal.
+			local retryObservation = nil
+			pcall(function() retryObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"MARKET_READ", "GetAndWait", nil, 1, "MARKET_HEAD_CHANGED", attempt + 1) end)
 			local retryCode, current = storage:GetAndWait(self.StateKey)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(retryObservation, retryCode, current) end)
 			if retryCode ~= 0 or type(current) ~= "string" or current == "" or current == raw then return decoded end
 			raw = current
 		end
@@ -464,46 +468,10 @@ script TransferMarketStorageLogic extends Logic
 					if values[key] ~= nil then written[key] = values[key] end
 				end
 			end
-			return { ok = false, code = "MARKET_PART_SAVE_FAILED", retryable = true, durable = true,
+			return { ok = false, code = "MARKET_PART_SAVE_FAILED", nativeCode = result.code, retryable = true, durable = true,
 				writtenValues = written }
 		end
 		return { ok = true }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table LoadReleaseOutbox(string profileCode)
-		-- A persisted outbox is atomic evidence of member removal and payout. Never read another account's live memory.
-		local key = _PersistenceDomainRegistryLogic.PendingJobsKey
-		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
-		if descriptor == nil or profileCode == "" then return { ok = false, code = "MARKET_RELEASE_PROOF_INVALID" } end
-		local storage = _DataStorageService:GetUserDataStorage(profileCode)
-		local observation = nil
-		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
-			"MARKET_RELEASE_PROOF_READ", "GetAndWait", nil, 1, "", 1) end)
-		local code, raw = storage:GetAndWait(key)
-		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, raw) end)
-		if code == self:DataStorageMissingCode() then return { ok = true, ids = {} } end
-		if code ~= 0 then return { ok = false, code = "MARKET_RELEASE_PROOF_LOAD_FAILED" } end
-		local parsed, data = pcall(function()
-			local decoded = _PersistencePayloadCodecLogic:DecodePayload(raw, descriptor)
-			if not decoded.ok then return nil end
-			return _HttpService:JSONDecode(decoded.logicalJson)
-		end)
-		if not parsed or type(data) ~= "table" or data.schemaVersion ~= 1 then
-			return { ok = false, code = "MARKET_RELEASE_PROOF_INVALID" }
-		end
-		local outbox = _DurableOutboxPortLogic:ResolveOutbox(data, "marketReleaseOutbox")
-		if not outbox.ok then return { ok = false, code = "MARKET_RELEASE_PROOF_INVALID" } end
-		local ids = {}
-		for id, row in pairs(outbox.rows) do
-			if id ~= "schemaVersion" then
-				if type(row) ~= "table" or row.listingId ~= id or row.state ~= "ACTIVATE_PENDING" then
-					return { ok = false, code = "MARKET_RELEASE_PROOF_INVALID" }
-				end
-				ids[id] = true
-			end
-		end
-		return { ok = true, ids = ids }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -519,11 +487,12 @@ script TransferMarketStorageLogic extends Logic
 		local loaded = _SharedStorageBatchLogic:ReadGlobal(self.StorageName, keys)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, loaded.code, "") end)
 		if loaded.code ~= 0 or loaded.pages == nil then
-			return { ok = false, code = "MARKET_PART_LOAD_FAILED", partFailure = true, retryable = true, durable = true }
+			return { ok = false, code = "MARKET_PART_LOAD_FAILED", nativeCode = loaded.code, partFailure = true, retryable = true, durable = true }
 		end
 		pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation, loaded.pages) end)
-		local read = _MasterDataValueLogic:ReadStoragePages(loaded.pages)
-		if not read.ok then return { ok = false, code = "MARKET_PART_PAGE_FAILED", partFailure = true, retryable = true, durable = true } end
+		-- Keep page byte accounting attached to this native request.
+		local read = _MasterDataValueLogic:ReadStoragePages(loaded.pages, observation)
+		if not read.ok then return { ok = false, code = "MARKET_PART_PAGE_FAILED", nativeCode = read.code, partFailure = true, retryable = true, durable = true } end
 		local values, texts = {}, {}
 		for _, item in ipairs(read.items) do values[item.KeyInfo.Key] = item.Value end
 		for field, ref in pairs(references) do
@@ -625,7 +594,11 @@ script TransferMarketStorageLogic extends Logic
 		for key, _ in pairs(values or {}) do table.insert(keys, key) end
 		if #keys == 0 then return end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"MARKET_CAS", "BatchDeleteAndWait", nil, #keys, "MARKET_UNPUBLISHED_PARTS", 1) end)
 		local code, deleted = storage:BatchDeleteAndWait(keys)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 		if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(deleted, keys) then
 			log_warning("DE-MARKET UNPUBLISHED_PARTS_PENDING code=" .. tostring(code))
 		else
@@ -646,7 +619,11 @@ script TransferMarketStorageLogic extends Logic
 		end
 		if #keys == 0 then return end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"MARKET_CAS", "BatchDeleteAndWait", nil, #keys, "MARKET_RETIRED_PARTS", 1) end)
 		local code, deleted = storage:BatchDeleteAndWait(keys)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 		if code ~= 0 then log_warning("DE-MARKET RETIRED_PARTS_PENDING code=" .. tostring(code)) end
 	end
 

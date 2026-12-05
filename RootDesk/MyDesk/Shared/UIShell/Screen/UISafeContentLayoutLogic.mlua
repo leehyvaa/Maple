@@ -9,8 +9,7 @@ script UISafeContentLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RegisterSafeContentPort(string key, any callback)
-		-- "dispatchMemberRecycler" / "leagueMemberRecycler" return the two member-grid recyclers; installed by the
-		-- UI composition root.
+		-- "dispatchMemberRecycler" returns the dispatch member-grid recycler; installed by the UI composition root.
 		if self.Ports == nil then self.Ports = {} end
 		self.Ports[key] = callback
 	end
@@ -21,13 +20,12 @@ script UISafeContentLayoutLogic extends Logic
 		-- fitGrids name GridViews that keep their authored column count and resize their cells instead.
 		self.Geometry = {}
 		self.Profiles = {
-			{screen="PRODUCT_HOME",group="HeadquartersUI",root="ScreenRoot/Window",width=1488,names="ContentRoot|ObjectivesButton|ShowcaseMenuButton|AdminButton|SupportButton"},
+			{screen="PRODUCT_HOME",group="HeadquartersUI",root="ScreenRoot/Window",width=1488,names="ContentRoot|ObjectivesButton|ShowcaseMenuButton|AdminButton|SupportButton|WorkshopButton"},
 			{screen="MANAGEMENT",group="ExpeditionMaintenanceUI",root="ScreenRoot/Window",width=1480,names="Gallery|TabBar|WarehouseTabs|EquipmentTab|GrowthItemsTab|SpecialTab|InstructorTab|WarehouseCharacterButton",fitGrids="RosterGrid"},
 			{screen="DUNGEON_EXPEDITION",group="ExpeditionDispatchUI",root="ScreenRoot/Window",width=1460,names="Content"},
 			{screen="SHOP",group="ShopUI",root="ScreenRoot/Window",width=1440,names="TopBar|InnerFill|ProductCard1|ProductCard2|ProductCard3|ProductCard4|ProductCard5|ProductCard6|ProductCard7|ProductCard8|ProductCard9|ProductCard10|ProductCard11|ProductCard12|ProductCard13|ProductCard14|ProductCard15|ProductCard16|BottomBar"},
 			{screen="TRANSFER_MARKET",group="TransferMarketUI",root="ScreenRoot/Window",width=1440,names="ListPanel|DetailPanel|RosterBar|RefreshButton|StatusText"},
 			{screen="LIFECYCLE",group="FacilityManagementUI",root="ScreenRoot/Window",width=1480,names="Clinic|FacilityPanel|JobPanel"},
-			{screen="LEAGUE_ENTRY",group="LeagueEntryUI",root="ScreenRoot/Window",width=1460,names="ContentRoot"},
 			{screen="LEAGUE_MATCH_SETTLEMENT",group="LeagueMatchSettlementUI",root="ScreenRoot/Window",width=1640,names="MatchPanel|PlayerSummary|NextButton"},
 			{screen="LEAGUE_STANDINGS_TRANSITION",group="LeagueStandingsTransitionUI",root="ScreenRoot/Window",width=1620,names="StandingsPanel|ActionButton|StatusText|SeasonRewardStrip"},
 			{screen="MANUAL_DUNGEON|AUTO_REPLAY|MINIGAME_TEST_RUN",group="ManualExplorationUI",root="ScreenRoot/Window",width=1872,names="MapPanel|Journal|InventoryRoot|CommandPanel|HeaderStatus|AbandonButton|RuleCodexButton|AutoProgress"},
@@ -97,11 +95,11 @@ script UISafeContentLayoutLogic extends Logic
 	method void FitMemberGrid(Entity entity, number width, table rec)
 		-- A fixed column count fills the live width: cards widen with the screen instead of leaving side gaps.
 		-- Only card widths change; the recycler still owns every cell position.
-		-- 2026-10-11: the league lineup screen reuses the dispatch member grid, so both registered rosters are
-		-- fitted; a MemberScroll that no port owns is left untouched.
+		-- Only the registered dispatch roster is fitted (the league lineup that shared it was removed on 2026-10-23);
+		-- a MemberScroll that no port owns is left untouched.
 		local recycler = nil
 		local owner = ""
-		for _, key in ipairs({ "dispatchMemberRecycler", "leagueMemberRecycler" }) do
+		for _, key in ipairs({ "dispatchMemberRecycler" }) do
 			local port = (self.Ports or {})[key]
 			local candidate = port ~= nil and port() or nil
 			if candidate ~= nil and candidate.Entity == entity then

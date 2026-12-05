@@ -120,73 +120,20 @@ script FacilityClinicUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Bounds automatic reads while preserving the original operation for explicit recheck.
-		if self._T.recoveryRequest == nil or self.Context == nil or self._T.recoveryRetryReady == true then return end
-		local operation = self._T.recoveryRequest.operation
-		if operation == "UpgradeLifecycleFacility" then return end
-		self._T.recoveryElapsed = (self._T.recoveryElapsed or 0) + delta
-		if self._T.recoveryElapsed < _OperationsPolicyCatalogLogic:GetRules().UI_REQUEST_TIMEOUT_SECONDS then return end
-		self._T.recoveryElapsed = 0
-		if not _UIScreenRequestSessionLogic:TakeAutomaticRecoveryRead(self._T.recoveryRequest) then
-			self.Busy = self._T.batch ~= nil
-			self._T.recoveryRetryReady = true
-			if self._T.batch ~= nil then self:RenderPickerButton() end
-			if self.DialogMode ~= "" then self:RenderDialog() end
-			log_warning("DE-CLINIC RECOVERY_RECHECK_READY")
-			return
-		end
-		self._T.recoveryReadId = self.Context.QueryRecovery()
+		-- Parent UIRequestWait owns mandatory display deadlines and read-only reconciliation.
+		return
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RecoverSnapshot(table envelope, table snapshot)
-		if not self:OwnsRecoveryRead(envelope) then return end
-		self._T.recoveryReadId = ""
-		local request = self._T.recoveryRequest
-		if type(snapshot.lifecycle) ~= "table" or type(snapshot.lifecycle.jobs) ~= "table" then return end
-		local lifecycle = snapshot.lifecycle
-		local jobs = lifecycle.jobs or {}
-		local job = jobs[request.jobId]
-		local complete = false
-		if request.operation == "StartLifecycleJob" then
-			for id, candidate in pairs(jobs) do
-				if type(candidate) == "table" and candidate.characterId == request.characterId
-					and candidate.clinicSlotIndex == request.slot and (candidate.state == "RUNNING" or candidate.state == "READY") then complete=true; break end
-			end
-			complete = complete or (lifecycle.appliedOps or {})[request.requestId] == true
-		elseif request.operation == "CancelLifecycleJob" then complete = job == nil or job.state == "CANCELLED"
-		else complete = job == nil or job.state == "CLAIMED" or job.state == "CANCELLED" end
-		if complete then self:OnResult(true); return end
-		-- The original job still needs the operation; permit only the frozen ID to be retried explicitly.
-		self.Busy = self._T.batch ~= nil
-		self._T.recoveryRetryReady = true
-		if self._T.batch ~= nil then self:RenderPickerButton() end
-		if self.DialogMode ~= "" then self:RenderDialog() end
+		-- Slot occupancy and missing jobs do not prove this request; exact proof is handled by the parent.
+		return
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RetryRecoveryRequest()
-		local request = self._T.recoveryRequest
-		if request == nil or self._T.recoveryRetryReady ~= true then return end
-		local bridge = self.Context.GetBridge()
-		if bridge == nil then return end
-		self.Busy = true
-		self._T.recoveryRetryReady = false
-		request.automaticRecoveryReads = 0
-		self._T.recoveryElapsed = 0
-		self._T.recoveryReadId = ""
-		self.Context.TrackRequest(request.operation, request.requestId)
-		if request.operation == "StartLifecycleJob" then
-			_GameRequestBridgeFacilityLogic:RequestStartLifecycleJob(bridge, request.kind, request.characterId, request.requestId)
-		elseif request.operation == "ClaimLifecycleJob" then
-			_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(bridge, request.jobId, request.requestId)
-		elseif request.operation == "InstantCompleteClinicJob" then
-			_GameRequestBridgeFacilityLogic:RequestInstantCompleteClinicJob(bridge, request.jobId, request.requestId)
-		elseif request.operation == "CancelLifecycleJob" then
-			_GameRequestBridgeFacilityLogic:RequestCancelLifecycleJob(bridge, request.jobId, request.requestId)
-		end
-		if self._T.batch ~= nil then self:RenderPickerButton() end
-		if self.DialogMode ~= "" then self:RenderDialog() end
+		-- Compatibility callback: no manual retry or new read budget is granted.
+		return
 	end
 
 	@ExecSpace("ClientOnly")
@@ -309,6 +256,7 @@ script FacilityClinicUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenPicker()
+		if self._T.recoveryRequest ~= nil then return end
 		-- A submitted selection stays closed; only the original uncertain request may be retried.
 		if self._T.batch ~= nil then
 			if self._T.recoveryRetryReady == true then self:RetryRecoveryRequest() end
@@ -421,6 +369,7 @@ script FacilityClinicUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SlotAction(integer slot)
+		if self._T.recoveryRequest ~= nil then return end
 		-- Selects a bed or claims that bed's completed treatment only.
 		local recovery = self._T.recoveryRequest
 		if self._T.recoveryRetryReady == true and recovery ~= nil and recovery.slot == slot then self:RetryRecoveryRequest(); return end
@@ -631,6 +580,7 @@ script FacilityClinicUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenUpgrade(string facility)
+		if self._T.recoveryRequest ~= nil then return end
 		-- Uses server-projected prices and an explicit confirmation popup.
 		if self.Busy or self.Context.GetSnapshot() == nil then return end
 		self:ClearRequestOwnership()
@@ -642,6 +592,7 @@ script FacilityClinicUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CancelSlot(integer slot)
+		if self._T.recoveryRequest ~= nil then return end
 		-- Confirms cancellation for the chosen bed, never an arbitrary lifecycle job.
 		local snapshot = self.Context.GetSnapshot()
 		if self.Busy or snapshot == nil then return end
@@ -656,6 +607,7 @@ script FacilityClinicUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenScoutConfirmation(string action, integer slot, string jobId)
+		if self._T.recoveryRequest ~= nil then return end
 		-- Reuse the facility dialog's cancel/escape ownership with a compact scout-only panel.
 		if self.Busy then return end
 		self:CloseDialog()
@@ -801,8 +753,8 @@ script FacilityClinicUILogic extends Logic
 			else self:RenderDialog() end
 			return
 		end
-		if self._T.recoveryRetryReady == true then self:RetryRecoveryRequest(); return end
-		if self.Busy then return end
+		if self._T.recoveryRequest ~= nil then return end
+		if self.Busy or (self.Context.CanSubmit~=nil and not self.Context.CanSubmit()) then return end
 		local bridge = self.Context.GetBridge()
 		if bridge == nil then return end
 		self:ClearRequestOwnership()
@@ -868,7 +820,7 @@ script FacilityClinicUILogic extends Logic
 	method boolean CloseDialog()
 		-- Shared X, outside-click and Escape behavior for the local medium dialog.
 		local hadDialog = self.DialogMode ~= ""
-		self:ClearRequestOwnership()
+		self.Busy = false
 		self._T.batch = nil
 		if not hadDialog then return false end
 		self.DialogMode = ""
@@ -880,7 +832,7 @@ script FacilityClinicUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Clears visit-owned clinic request/selection state while preserving the parent's fixed click bindings.
-		self:ClearRequestOwnership()
+		self.Busy = false
 		self.DialogMode = ""
 		self._T.scoutConfirmation = nil
 		self.SelectedSlot = 0

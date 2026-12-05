@@ -1,0 +1,261 @@
+@Logic
+script SkillChoiceRequestRecoveryLogic extends Logic
+	property table Intent = nil
+
+	@ExecSpace("ClientOnly")
+	method boolean IsBusy()
+		-- One unresolved choice owns its private correlation even after the visible screen closes.
+		return self.Intent ~= nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Begin(table info, table ports)
+		-- Retain only frozen request identity and presentation capabilities, never an economic snapshot draft.
+		if self.Intent ~= nil or info == nil or info.id == "" then return false end
+		info.owner, info.ports = {active=true}, ports
+		info.submitted, info.background, info.confirmed = false, false, false
+		info.queryId, info.readId = "", ""
+		self.Intent = info
+		self:Arm(info)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Arm(table intent)
+		-- Mandatory visual release remains active when optional automatic observation is switched OFF.
+		_UIRequestWaitLogic:Track(intent.owner, intent.operation, intent.id, {visual=function()
+			if self.Intent ~= intent then return end
+			intent.background = true
+			if intent.ports.current ~= nil and intent.ports.current() then intent.ports.release() end
+		end, expired=function()
+			if self.Intent ~= intent then return end
+			intent.background = true
+			if not intent.submitted then self:Finish(intent) return end
+			self:Observe()
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean MarkDispatched(string requestId, string skillId, string jobId)
+		-- The first dispatch freezes the final selection; later calls cannot replay the mutation.
+		local intent = self.Intent
+		if intent == nil or intent.id ~= requestId or intent.submitted then return false end
+		intent.skillId, intent.jobId, intent.submitted = skillId, jobId, true
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Finish(table intent)
+		-- Completion consumes only this request's callbacks and has no reward, navigation or write capability.
+		if self.Intent ~= intent then return end
+		_UIRequestWaitLogic:Resolve(intent.owner, intent.id)
+		_UIRequestWaitLogic:Close(intent.owner)
+		self.Intent = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishOwned(string requestId)
+		-- The normal retirement view releases the start only after validating its instructor or exact job.
+		if self.Intent ~= nil and self.Intent.id == requestId then self:Finish(self.Intent) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelUnsubmitted(string requestId)
+		-- Local pre-dispatch rejection is the only path that may prove no request was sent without server evidence.
+		if self.Intent ~= nil and self.Intent.id == requestId and not self.Intent.submitted then self:Finish(self.Intent) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsUncertain(string code)
+		-- Storage uncertainty and script failures never become permission to repeat a choice or retirement.
+		return code == "UNKNOWN" or code == "1000001" or code == "1000004" or code == "1000006"
+			or string.find(code, "SAVE", 1, true) ~= nil or string.find(code, "PERSIST", 1, true) ~= nil
+			or string.find(code, "EXCEPTION", 1, true) ~= nil or string.find(code, "ATOMIC", 1, true) ~= nil
+			or string.find(code, "PENDING", 1, true) ~= nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ConsumeResult(string operation, table envelope)
+		-- True consumes background/uncertain results; false leaves an owned normal reply to the existing view.
+		local intent = self.Intent
+		if intent == nil or operation ~= intent.operation or envelope.clientActionId ~= intent.id then return false end
+		local current = intent.ports.current ~= nil and intent.ports.current()
+		if intent.confirmed and envelope.ok ~= true then return true end
+		if envelope.ok ~= true and self:IsUncertain(tostring(envelope.code or "UNKNOWN")) then
+			intent.background = true
+			if current then intent.ports.release() end
+			self:Observe()
+			return true
+		end
+		if current and not intent.background then
+			if envelope.ok and operation == "StartRetirement" then _UIRequestWaitLogic:CancelRead(intent.owner) intent.confirmed = true
+			else self:Finish(intent) end
+			return false
+		end
+		if envelope.ok == true and operation == "StartRetirement" then
+			if not intent.confirmed then _UIRequestWaitLogic:CancelRead(intent.owner) end
+			intent.confirmed = true
+			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", "RETIREMENT_RECOVERY")
+			if not self:ContinueRetirement(intent, payload) then self:ReadConfirmedRetirement() end
+		else self:Finish(intent) end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Observe()
+		-- A single memory-only metadata query reserves one read for a confirmed retirement's exact job.
+		local intent = self.Intent
+		if intent == nil or not intent.submitted or not intent.background or intent.confirmed then return false end
+		if intent.queryId ~= "" then
+			-- An unanswered or unknown answer is asked again at most every 30 s; it must not hold the choice for the session.
+			if _UtilLogic.ElapsedSeconds - (intent.queriedAt or 0) < 30 then return false end
+			return self:SendQuery(intent)
+		end
+		if _UIRequestWaitLogic:DeferRead(intent.owner, {current=function() return self.Intent == intent and not intent.confirmed end,
+			read=function() self:SendQuery(intent) end}) then return true end
+		-- A spent read budget cannot strand the intent; OFF still pauses automatic reads.
+		if _UIRequestWaitLogic:Enabled() then return self:SendQuery(intent) end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean SendQuery(table intent)
+		-- Metadata-only final-result query; it never resubmits the original choice or retirement.
+		if self.Intent ~= intent then return false end
+		local bridge = intent.ports.bridge()
+		if not isvalid(bridge) then return false end
+		intent.queriedAt = _UtilLogic.ElapsedSeconds
+		intent.queryId = "skill-choice-proof-" .. _UtilLogic:NewGuid()
+		_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge, intent.operation, intent.id, intent.queryId)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Confirm(table intent)
+		-- A write proof confirms account persistence; retirement still requires its separate claim transaction.
+		if self.Intent ~= intent then return end
+		if not intent.confirmed then _UIRequestWaitLogic:CancelRead(intent.owner) end
+		intent.background = true
+		if intent.ports.current ~= nil and intent.ports.current() then intent.ports.release() end
+		intent.confirmed = true
+		if intent.operation == "StartRetirement" then self:ReadConfirmedRetirement() else self:Finish(intent) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReadConfirmedRetirement()
+		-- Read only after exact start proof; an absent or unrelated job never grants continuation authority.
+		local intent = self.Intent
+		if intent == nil or not intent.confirmed or intent.operation ~= "StartRetirement" or intent.readId ~= "" then return end
+		_UIRequestWaitLogic:DeferRead(intent.owner, {current=function() return self.Intent == intent end, read=function()
+			local bridge = intent.ports.bridge()
+			if not isvalid(bridge) then return end
+			local readId = "retirement-recovery-" .. _UtilLogic:NewGuid()
+			intent.readId = readId
+			-- A lost read ends only the automatic claim; the started job stays claimable from the normal retirement view.
+			_UIRequestWaitLogic:Track(intent.owner, "Load", readId, {expired=function()
+				if self.Intent == intent and intent.readId == readId then self:Finish(intent) end
+			end})
+			bridge:RequestLoadCached(readId, true)
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ContinueRetirement(table intent, table snapshot)
+		-- Continue only the committed original start's exact job, with one stable derived claim identity.
+		if self.Intent ~= intent or not intent.confirmed or type(snapshot) ~= "table" then return false end
+		local lifecycle = snapshot.lifecycle
+		if type(lifecycle) ~= "table" then return false end
+		local instructor = type(lifecycle.instructors) == "table" and lifecycle.instructors["INST_" .. intent.characterId] or nil
+		if type(instructor) == "table" and instructor.sourceCharacterId == intent.characterId then
+			if intent.ports.current ~= nil and intent.ports.current() then intent.ports.release() end
+			self:Finish(intent)
+			return true
+		end
+		local found = nil
+		if type(lifecycle.jobs) ~= "table" then return false end
+		for _, job in pairs(lifecycle.jobs) do
+			if type(job) == "table" and job.kind == "RETIRE" and job.characterId == intent.characterId
+				and job.retirementStartOperationId == intent.id and job.retirementStartSkillId == intent.skillId
+				and (job.state == "RUNNING" or job.state == "READY") and type(job.jobId) == "string" and job.jobId ~= "" then
+				if found ~= nil then return false end
+				found = job
+			end
+		end
+		if found == nil then return false end
+		intent.pendingClaimJobId = found.jobId
+		self:DispatchRetirementClaim(intent)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DispatchRetirementClaim(table intent)
+		-- A validated start/job binding may pause while OFF; its single derived claim never changes target or ID.
+		if self.Intent ~= intent or not _UIRequestWaitLogic:Enabled() or type(intent.pendingClaimJobId) ~= "string" then return end
+		local bridge = intent.ports.bridge()
+		if not isvalid(bridge) then return end
+		-- A synchronous cached read may precede this frame's visual deadline callback.
+		if intent.ports.current ~= nil and intent.ports.current() then intent.ports.release() end
+		local child = {id="retire-claim-" .. intent.id, operation="ClaimLifecycleJob", characterId=intent.characterId,
+			skillId=intent.skillId, jobId=intent.pendingClaimJobId, owner={active=true}, ports=intent.ports,
+			submitted=true, background=true, confirmed=false, queryId="", readId=""}
+		if #child.id > 128 then return end
+		_UIRequestWaitLogic:Resolve(intent.owner, intent.id)
+		_UIRequestWaitLogic:Close(intent.owner)
+		self.Intent = child
+		self:Arm(child)
+		_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(bridge, child.jobId, child.id)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnObserved(PersistenceObservedResultEvent event)
+		-- Absence is UNKNOWN; a late known observation changes only the exact private operation.
+		local intent = self.Intent
+		if intent == nil or intent.confirmed or intent.queryId == "" or event.QueryId ~= intent.queryId or event.RequestId ~= intent.id
+			or event.Operation ~= intent.operation or not event.Known then return end
+		if event.Ok then self:Confirm(intent) else self:Finish(intent) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		-- Each account-only operation has an explicit storage reason; another transaction cannot release it.
+		local intent = self.Intent
+		if intent == nil or event.RequestId ~= intent.id or event.RequestOperation ~= "Request" .. intent.operation then return end
+		local reasons = {ResolveSkillChoice="GROWTH_SKILL_CHOICE", RejectSkillChoice="GROWTH_SKILL_REJECT",
+			StartRetirement="RETIREMENT_START", ClaimLifecycleJob="RETIREMENT_CLAIM"}
+		if reasons[intent.operation] == event.StorageOperation then self:Confirm(intent) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnRecoveryResponse(UIPresentationEvent event)
+		-- Background reads and the stable child claim never reuse the original screen's result presentation.
+		local intent = self.Intent
+		if intent == nil or event.Topic ~= "REQUEST_RESULT" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil then return end
+		if event.Action == "Load" and intent.readId ~= "" and envelope.clientActionId == intent.readId then
+			_UIRequestWaitLogic:Resolve(intent.owner, intent.readId)
+			local continued = envelope.ok and self:ContinueRetirement(intent, _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "RETIREMENT_RECOVERY"))
+			-- No exact job to continue: release the lock without minting a claim; the normal view lists the job.
+			if not continued then self:Finish(intent) end
+		elseif intent.background then self:ConsumeResult(event.Action, envelope) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- OFF pauses new automation; mandatory deadlines and an existing unresolved operation remain intact.
+		local intent = self.Intent
+		if intent == nil or not intent.background then return end
+		if intent.pendingClaimJobId ~= nil then self:DispatchRetirementClaim(intent)
+		elseif intent.confirmed then self:ReadConfirmedRetirement() else self:Observe() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- The engine owns session lifetime; discard only client presentation memory, never account receipts.
+		if self.Intent ~= nil then _UIRequestWaitLogic:Close(self.Intent.owner) end
+		self.Intent = nil
+	end
+end

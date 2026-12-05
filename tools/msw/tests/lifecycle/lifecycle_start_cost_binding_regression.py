@@ -40,15 +40,16 @@ selections = {
         "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount",
         "ConvertLegacyLevel"},
     "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
-    "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection", 'GetSkillIds', 'GetGenerationIdsForStage', 'RollGeneralUniqueSkill', 'GetUnlockedSkills', 'ValidateOwnership', 'GrantPromotionSkill'},
+    "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "GetOwned", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection", 'GetSkillIds', 'GetGenerationIdsForStage', 'RollGeneralUniqueSkill', 'GetUnlockedSkills', 'ValidateOwnership', 'GrantPromotionSkill'},
     "SkillCompatibilityCatalogLogic": None,
     "MasterDataValueLogic": {"CopyValue", "Count"},
-    "MonsterSkillCatalogLogic": {"EnsureLoaded", "ParseSkillIdentity", "Get", "GetIds", "ValidateV2"},
+    "MonsterSkillCatalogLogic": {"EnsureLoaded", "ParseSkillIdentity", "GetOwned", "Get", "GetIds", "ValidateV2"},
     "SkillDefinitionCatalogLogic": {"EnsureLoaded_StageUniqueSkillRow", "EnsureLoaded_ParseSkillRows",
         "EnsureLoaded_ParseAliasRows", "EnsureLoaded", "ValidateState"},
     "SkillCatalogCodecLogic": {"DecodeOptionalJsonCell"},
     "CombatSkillCatalogLogic": {"EnsureLoaded", "SelectUniqueSkillId"},
     "CharacterGenerationCatalogLogic": {"StableHash"},
+    "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "GetLifecycleRule"},
     "CharacterProgressionRepositoryLogic": {"EnsureLoaded", "LoadLifecycleFacilityCatalog",
         "GetLifecycleFacility", "GetLifecycleFacilityCount", "GetLifecycleJob", "GetGrowthPolicyCatalog"},
     "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetMaximumSlotCount", "GetUnlockedSlotCount",
@@ -93,6 +94,12 @@ power = skill.ParseSkillPowerScoreData(skill, dataset("SkillPowerScoreData.csv")
 assert power and power.powerScores is not None
 skill.PowerScores = power.powerScores
 skill.IsReady = True
+life = g._CharacterLifecycleCatalogLogic
+life.IsReady = True
+life.LifecycleRule = lua.table_from({
+    "promotionPotentialCap": int(rows("CharacterLifecycleRuleData.csv")[0]["promotionPotentialCap"])})
+for field in ("InjuryOutcomes", "Promotions", "RetirementGrowthRule", "RetirementRewardRules"):
+    life[field] = lua.table()
 catalog_data = {
     "UniqueSkillEvolutionData": dataset("UniqueSkillEvolutionData.csv"),
     "MonsterSkillData": dataset("MonsterSkillData.csv"),
@@ -121,7 +128,7 @@ g.starter = lua.table_from(starter)
 lua.execute("""
 app, pending, resources, inventory, characters = _FacilityJobApplicationLogic, _PendingJobComponent,
     _PlayerResourceComponent, _PlayerInventoryComponent, _CharacterDataComponent
-coordinator = {WriteInProgress = false, MarkDomainDirty = function() end}
+coordinator = {_T = {}, WriteInProgress = false, MarkDomainDirty = function() end}
 manager = {LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end,
     BuildClientSnapshotJson = function() return "{}" end}
 components = {["script.PendingJobComponent"] = pending, ["script.PlayerResourceComponent"] = resources,

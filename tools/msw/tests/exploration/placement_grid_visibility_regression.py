@@ -72,7 +72,8 @@ class PublishedPresentationRecovery(unittest.TestCase):
             assert(not pcall(function() v:BindPlacementBoard() end))
             assert(not v.PlacementBoardBound and connected==0)
             ready=true;v:BindPlacementBoard();v:BindPlacementBoard()
-            assert(v.PlacementBoardBound and connected==1)
+            -- Start and the infinite tower retreat button (2026-10-23) are each wired once.
+            assert(v.PlacementBoardBound and connected==2)
         ''')
 
     def test_header_uses_server_mark_and_never_blanks_existing_art(self):
@@ -81,7 +82,9 @@ class PublishedPresentationRecovery(unittest.TestCase):
         h.lua.execute('''
             v=_ExpeditionHeaderUILogic
             Vector2=function(x,y) return {x=x,y=y} end;DataRef=function(x) return x end
-            v.LevelText={};v.ExperienceFill={};v.NameText={Entity={UITransformComponent={}},GetPreferredWidth=function() return 80 end}
+            -- ae92273ef: Apply re-enables the experience ring entity after the readable-PlayerCore gate.
+            _AccountAvailabilityPresentationLogic={IsReadable=function(_,domain) return domain=='PlayerCore' end}
+            v.LevelText={};v.ExperienceFill={Entity={}};v.NameText={Entity={UITransformComponent={}},GetPreferredWidth=function() return 80 end}
             v.ProfileButton={Entity={UITransformComponent={}}};v.Emblem={ImageRUID='authored'}
             function v:UpdateExperienceRing() end
             _DiagnosticLogLogic={ShouldLogClient=function() return false end}

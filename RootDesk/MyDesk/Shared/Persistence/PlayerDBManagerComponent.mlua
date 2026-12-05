@@ -71,17 +71,7 @@ script PlayerDBManagerComponent extends Component
 		self.TerminalNoticeTimerId = 0
 	end
 
-	@ExecSpace("ServerOnly")
-	method table GetStorageKeys()
-		-- Derives canonical keys from the persistence descriptor registry.
-		return _PersistenceDomainRegistryLogic:GetStorageKeys()
-	end
 
-	@ExecSpace("ServerOnly")
-	method table GetLegacyStorageKeys()
-		-- Derives legacy bootstrap keys from the persistence descriptor registry.
-		return _PersistenceDomainRegistryLogic:GetLegacyStorageKeys()
-	end
 
 	@ExecSpace("ServerOnly")
 	method void StageBootstrapWrites(table batch, table values, table keys, string stage)
@@ -91,63 +81,14 @@ script PlayerDBManagerComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table CommitBootstrapWrites(table storageContext, table batch)
-		-- Commits every staged bootstrap mutation in a single transaction so login writes stay at one.
-		batch.ownerWriteAttempted = false
-		if batch.invalid == true or batch.validated ~= true or #batch.keys > 20 then
-			return { ok = false, code = "BOOTSTRAP_BATCH_INVALID", transacts = 0 }
-		end
-		local report = _PersistenceHooksLogic:BuildByteReport(self.Entity, batch.values, batch.keys)
-		if report.overLimitKey ~= "" then
-			return { ok = false, code = "BOOTSTRAP_PAYLOAD_LIMIT_" .. report.overLimitKey, transacts = 0 }
-		end
-		local outcome = nil
-		if _PersistenceBootstrapWriteBatchLogic:IsEmpty(batch) then
-			outcome = _PersistenceBootstrapWriteBatchLogic:BuildCommitOutcome(batch, 0, nil, 0)
-		else
-			local physical = _PersistenceAccountLayoutLogic:Prepare(storageContext.layout, batch.values, batch.keys, true)
-			if not physical.ok then return { ok = false, code = physical.code, transacts = 0 } end
-			local backup = _PersistenceRecoveryLogic:Preserve(storageContext, storageContext.originalRoots)
-			if not backup.ok then return { ok = false, code = backup.code, transacts = 0 } end
-			if not isvalid(self) or not isvalid(self.Entity) then return { ok = false, code = "BOOTSTRAP_OWNER_GONE", transacts = 0 } end
-			local storageObservation = nil
-			pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
-				"BOOTSTRAP_WRITE", "TransactSetAndWait", physical.values, 0, "", 1) end)
-			batch.ownerWriteAttempted = true
-			local code, committedKeys = storageContext.storage:TransactSetAndWait(physical.values)
-			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
-			outcome = _PersistenceBootstrapWriteBatchLogic:BuildCommitOutcome(physical, code, committedKeys, 1)
-			if outcome.ok then
-				_PersistenceAccountLayoutLogic:Acknowledge(storageContext.layout, physical, committedKeys)
-				log("DE-PERSIST ACCOUNT_LAYOUT_COMMITTED logical=" .. tostring(#batch.keys) .. " physical=" .. tostring(#physical.keys))
-			end
-		end
-		self.LoginBootstrapWriteCalls += (outcome.transacts or 0)
-		return outcome
+		-- Commit one frozen bootstrap plan through the typed recovery support.
+		return _PersistenceBootstrapPortLogic:Commit(self.Entity,storageContext,batch)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table EnsurePublicOwnerIdPayload(table payloads, table batch)
-		-- Migrates the public projection identifier at the persistence orchestration boundary.
-		local key = _PersistenceDomainRegistryLogic.PlayerCoreKey
-		local raw = payloads[key]
-		if raw == nil or raw == "" then
-			return { ok = false, code = "PLAYER_CORE_MISSING", changed = false }
-		end
-		local data = _HttpService:JSONDecode(raw)
-		if type(data) ~= "table" then
-			return { ok = false, code = "PLAYER_CORE_INVALID", changed = false }
-		end
-		if data.publicOwnerId ~= nil and data.publicOwnerId ~= "" then
-			return { ok = true, code = "OK", changed = false }
-		end
-		data.publicOwnerId = _UtilLogic:NewGuid()
-		local migrated = _HttpService:JSONEncode(data)
-		local values = {}
-		values[key] = migrated
-		self:StageBootstrapWrites(batch, values, { key }, "publicOwnerId")
-		payloads[key] = migrated
-		log("DE-PUBLIC OWNER_ID_CREATED source=bootstrap-migration")
-		return { ok = true, code = "OK", changed = true }
+		-- Delegate this bootstrap phase through the composition-owned typed workflow capability.
+		return _PersistenceBootstrapPortLogic:EnsureOwner(self.Entity, payloads, batch)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -160,36 +101,8 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table MigrateBootstrapPayloads(table storageContext, table payloads, table keys, table legacyKeys,
 			string ownerProfileCode)
-		-- Creates only genuinely empty profiles; returning profiles must retain every required domain.
-		local batch = storageContext.batch
-		local foundCount = self:CountPayloads(payloads, keys)
-		local migratedKeyCount = 0
-		if foundCount == 0 then
-			self._T.bootstrapAccountKind = "NEW"
-			self._T.bootstrapMigrationStage = "FIRST_LOGIN"
-			payloads = self:BuildFirstLoginPayloads(ownerProfileCode)
-			if self:CountPayloads(payloads, keys) ~= #keys then
-				-- BuildFirstLoginPayloads returns {} when the starter roster cannot be built. The old
-				-- code let that reach storage and surface as an opaque save-code failure.
-				return { ok = false, code = "BOOTSTRAP_PAYLOAD_INCOMPLETE", migratedKeyCount = 0 }
-			end
-			self:StageBootstrapWrites(batch, payloads, keys, "firstLogin")
-			self._T.analyticsAccountCreated = true
-			log("DE-PH3 FIRST_BOOTSTRAP characters="
-				.. tostring(#_CharacterProgressionRepositoryLogic:GetStarterRoster())
-				.. " squads=" .. tostring(_SquadRuleCatalogLogic:GetInteger("REGULAR_SQUAD_COUNT"))
-				.. " keys=" .. tostring(#keys))
-		else
-			self._T.bootstrapAccountKind = "RETURNING"
-			-- An unversioned partial account is not evidence of an old account. Never replace
-			-- missing possessions/jobs/mail with defaults. Future domain introductions must use
-			-- an explicit account-format migration with a known required-key set.
-			if foundCount ~= #keys then
-				return { ok = false, code = "ACCOUNT_DOMAIN_MISSING_RECOVERY_REQUIRED", migratedKeyCount = 0 }
-			end
-
-		end
-		return { ok = true, payloads = payloads, migratedKeyCount = migratedKeyCount }
+		-- Delegate this bootstrap phase through the composition-owned typed workflow capability.
+		return _PersistenceBootstrapPortLogic:MigratePayloads(self.Entity, storageContext, payloads, keys, legacyKeys, ownerProfileCode)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -218,40 +131,11 @@ script PlayerDBManagerComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void LoadBootstrapAttempt()
-		-- Coordinates idempotent account load, staged migration, hydration, and post-load activation.
-		if self.UnsafeSession or self._T.persistenceTerminal or _PersistenceHooksLogic:SaveCoordinatorState(self.Entity).closing then return end
-		if self.IsLoading or self.LoadComplete then
-			return
-		end
-		pcall(function() self._T.loginStorageObservation = _DiagnosticLogLogic:BeginStorageObservation("LOGIN_TOTAL", "Activity", nil, 0, "", 1) end)
-		self.LoadAttempt += 1
-		self._T.bootstrapMigrationStage = "LOAD"
-		self._T.bootstrapAccountKind = "UNKNOWN"
-		self._T.bootstrapExceptionType, self._T.bootstrapExceptionContext = "", ""
-		self.RequestReady = false
-		self.IsLoading = true
-		self.LoadComplete = false
-		self.LoadSucceeded = false
-		self.LoginBootstrapWriteCalls = 0
-		self.LoginReconcileWriteCalls = 0
-		
+		-- Native load and final request activation remain owned by this player component.
+		if not _PersistenceBootstrapPortLogic:Begin(self.Entity) then return end
 		local player = self.Entity.PlayerComponent
-		if player == nil or player.ProfileCode == nil or player.ProfileCode == "" then
-			self:FailLoad("PLAYER_ID_MISSING")
-			return
-		end
-		-- Catalog checks precede all storage access: exceptions use the existing bounded readiness retry.
-		local readinessOk, ready = pcall(function() return _ProjectReadinessLogic:EnsureReady() end)
-		if not readinessOk then
-			log_error("DE-PERSIST CATALOG_READINESS_EXCEPTION errorType=" .. type(ready))
-		end
-		if not readinessOk or not ready then
-			self:FailLoad("CATALOG_NOT_READY")
-			return
-		end
-		
-		local keys = self:GetStorageKeys()
-		local legacyKeys = self:GetLegacyStorageKeys()
+		local keys = _PersistenceDomainRegistryLogic:GetStorageKeys()
+		local legacyKeys = _PersistenceDomainRegistryLogic:GetLegacyStorageKeys()
 		local storage = _DataStorageService:GetUserDataStorage(player.ProfileCode)
 		local legacyStorage = nil
 		if player.UserId ~= nil and player.UserId ~= "" and player.UserId ~= player.ProfileCode then
@@ -261,11 +145,11 @@ script PlayerDBManagerComponent extends Component
 		-- so a login costs at most one DataStorage write regardless of how many stages fire.
 		local writeBatch = _PersistenceBootstrapWriteBatchLogic:NewBatch()
 		local storageContext = {
-			player = player, storage = storage, legacyStorage = legacyStorage, batch = writeBatch
+			owner = self.Entity, player = player, storage = storage, legacyStorage = legacyStorage, batch = writeBatch
 		}
 		local loaded = self:LoadBootstrapStoragePayloads(storageContext, keys, legacyKeys)
 		if not loaded.ok then
-			self:FailLoad(loaded.code)
+			self:FailLoadResult(loaded)
 			return
 		end
 		local payloads = loaded.payloads
@@ -274,13 +158,17 @@ script PlayerDBManagerComponent extends Component
 		storageContext.originalRoots = loaded.physicalRoots
 		local migrated = self:MigrateBootstrapPayloads(storageContext, payloads, keys, legacyKeys, player.ProfileCode)
 		if not migrated.ok then
-			self:FailLoad(migrated.code)
+			self:FailLoadResult(migrated)
 			return
 		end
 		payloads = migrated.payloads
 		local migratedKeyCount = migrated.migratedKeyCount
 		
-		if self:CountPayloads(payloads, keys) ~= #keys then
+		local requiredKeys = {}
+		for _, key in ipairs(keys) do
+			if not _PersistenceDomainRegistryLogic:IsLoadIsolated(self.Entity, key) then table.insert(requiredKeys, key) end
+		end
+		if _PersistenceBootstrapWriteBatchLogic:CountPresentPayloads(payloads, requiredKeys) ~= #requiredKeys then
 			self:FailLoad("PROFILE_KEY_COUNT_INVALID")
 			return
 		end
@@ -291,13 +179,13 @@ script PlayerDBManagerComponent extends Component
 			return
 		end
 		if not staged.ok then
-			self:FailLoad(staged.code)
+			self:FailLoadResult(staged)
 			return
 		end
 		-- C-4: staged.payloads is already the decoded (logical) form. Schema validation is now part of
 		-- the hydrate pass, so the payload is parsed once here instead of once per gate.
 		payloads = staged.payloads
-		if not self:HydrateDomains(payloads) then
+		if not staged.backupDeferred and not self:HydrateDomains(payloads) then
 			self:FailLoad("HYDRATE_FAILED")
 			return
 		end
@@ -307,146 +195,51 @@ script PlayerDBManagerComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table RunBootstrapMigrationStages(table storageContext, table payloads, table keys)
-		-- Runs every decode/migrate/rewrite stage against the staged write batch, then commits once.
-		local batch = storageContext.batch
-		self._T.bootstrapMigrationStage = "DECODE"
-		local decoded = _PersistenceDomainRegistryLogic:DecodePayloads(payloads, keys)
-		if not decoded.ok then
-			return { ok = false, code = "PAYLOAD_DECODE_" .. tostring(decoded.key)
-				.. "_" .. tostring(decoded.code) }
-		end
-		local decodedPayloads = decoded.values
-		self:LogCodecProfileCensus(decoded, #keys, storageContext.player.ProfileCode)
-		-- Capture old purchase evidence before any domain migration can evict transient operations.
-		local coreKey = _PersistenceDomainRegistryLogic.PlayerCoreKey
-		local coreData = _HttpService:JSONDecode(decodedPayloads[coreKey])
-		local oldResources = _HttpService:JSONDecode(decodedPayloads[_PersistenceDomainRegistryLogic.ResourcesKey])
-		self._T.bootstrapMigrationStage = "PAID_LEDGER"
-		local coreMigration = _PaidCrystalLedgerLogic:MigrateCore(coreData, oldResources, _UtcSchedulePolicyLogic:NowUtcMs())
-		if not coreMigration.ok then return { ok = false, code = coreMigration.code } end
-		if coreMigration.changed then
-			decodedPayloads[coreKey] = _HttpService:JSONEncode(coreData)
-			self:StageBootstrapWrites(batch, decodedPayloads, { coreKey }, "paidLedger")
-			log("DE-PERSIST PAID_LEDGER_MIGRATED coverage=" .. coreData.paidCrystalLedger.coverage
-				.. " receipts=" .. tostring(coreData.paidCrystalLedger.receiptCount))
-		end
-		self._T.bootstrapMigrationStage = "DOMAIN_MIGRATION"
-		local schemaMigration = self:MigrateDomainPayloads(decodedPayloads, batch)
-		if not schemaMigration.ok then
-			return { ok = false, code = schemaMigration.code }
-		end
-		self._T.bootstrapMigrationStage = "CODEC_REWRITE"
-		local codecRewrite = self:RewriteStorageCodecs(decodedPayloads, batch, decoded.rewriteKeys)
-		if not codecRewrite.ok then
-			return { ok = false, code = codecRewrite.code }
-		end
-		self._T.bootstrapMigrationStage = "PUBLIC_OWNER"
-		local publicOwner = self:EnsurePublicOwnerIdPayload(decodedPayloads, batch)
-		if not publicOwner.ok then
-			return { ok = false, code = publicOwner.code }
-		end
-		local layoutKeys = _PersistenceAccountLayoutLogic:MigrationKeys(storageContext.layout)
-		self:StageBootstrapWrites(batch, decodedPayloads, layoutKeys, "accountLayout")
-		-- No storage write is allowed until EVERY resulting domain passed its semantic validator.
-		self._T.bootstrapMigrationStage = "HYDRATE_VALIDATE"
-		if not self:HydrateDomains(decodedPayloads) then
-			return { ok = false, code = "BOOTSTRAP_VALIDATION_FAILED" }
-		end
-		-- Live-auto exploration is ephemeral: only a small header persists, so PendingJobs bootstrap
-		-- has no inline checkpoint to materialize before the atomic write.
-		batch.ownerWriteAttempted = false
-		self._T.bootstrapMigrationStage = "COLLECT_AND_COMMIT"
-		local completed, committed = pcall(function()
-			local validated = _PersistenceDomainRegistryLogic:CollectPayloadsResult(self.Entity, batch.keys)
-			if not validated.ok then return { ok = false, code = validated.code } end
-			batch.values = validated.values
-			batch.validated = true
-			log("DE-PERSIST BOOTSTRAP_VALIDATED domains=" .. tostring(#keys))
-			return self:CommitBootstrapWrites(storageContext, batch)
-		end)
-		if not completed then error(committed) end
-		if not committed.ok then
-			return { ok = false, code = committed.code }
-		end
-		return { ok = true, code = "OK", payloads = decodedPayloads, schemaMigration = schemaMigration }
+		-- Delegate this bootstrap phase through the composition-owned typed workflow capability.
+		return _PersistenceBootstrapPortLogic:MigrateStages(self.Entity, storageContext, payloads, keys)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void SupportFinalizeBootstrapSuccess(table keys, integer migratedKeyCount, table schemaMigration)
-		-- Activates save services after hydration and persists any run-lock repair before reporting load success.
-		local lockRepair = self.Entity:GetComponent("script.CharacterDataComponent"):ReconcileRunLocks(
-			self.Entity:GetComponent("script.PlayerRunStateComponent"):GetData())
-		_PersistenceHooksLogic:InitializeSaveGenerations(self.Entity)
-		self.LoadSucceeded = true
-		self.LoadComplete = true
-		self.IsLoading = false
-
-		if lockRepair.changed then
-			-- C-1: reconcile only touches the roster, so persist that one domain instead of
-			-- re-serializing and re-writing all eight account aggregates.
-			self:MarkDomainDirty(_PersistenceDomainRegistryLogic.CharactersKey)
-			self.LoginReconcileWriteCalls += 1
-			if not self:SaveDomainsAtomicAndWait({ _PersistenceDomainRegistryLogic.CharactersKey },
-					"LOAD_RUN_LOCK_RECONCILE") then
-				self:FailLoad("RUN_LOCK_RECONCILE_SAVE_FAILED")
-				return
-			end
-			log("DE-RUN_LOCK RECONCILED count=" .. tostring(lockRepair.count)
-				.. " runId=" .. tostring(lockRepair.runId))
-		end
-		local writeBudget = _PersistenceBootstrapWriteBatchLogic:ReportLoginWriteBudget(
-			self.LoginBootstrapWriteCalls, self.LoginReconcileWriteCalls)
-		if not writeBudget.ok then
-			self:FailLoad("LOGIN_WRITE_BUDGET_EXCEEDED")
-			return
-		end
-		local owner = self.Entity
-		local canContinue = function()
-			return isvalid(self) and isvalid(owner) and self.LoadComplete and self.LoadSucceeded
-				and self._T.accountResetDisconnectPending ~= true
-		end
-		local hookObservation = nil
-		pcall(function() hookObservation = _DiagnosticLogLogic:BeginStorageObservation("LOGIN_HOOKS", "Activity", nil, 0, "", 1) end)
-		local hooksSucceeded = _AccountLoginHookRegistryLogic:RunLogin(owner, canContinue)
-		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(hookObservation, hooksSucceeded and 0 or 1, "") end)
-		-- A hook may already have blocked unsafe saves or lost its owner while storage was pending.
-		-- Preserve that terminal outcome instead of reopening readiness or replacing its reason.
-		if not isvalid(self) or not isvalid(owner) or not self.LoadComplete or not self.LoadSucceeded then return end
-		if self._T.accountResetDisconnectPending then return end
-		if not hooksSucceeded then
-			self:FailLoad("LOGIN_HOOK_FAILED")
-			return
-		end
-		self:EnsureAutosaveTimer()
-		self.RequestReady = true
-		pcall(function()
-			if self._T.persistenceIncidentId ~= nil then
-				_PersistenceIncidentLogic:Finish(self.Entity, self._T.persistenceIncidentId, "ACCOUNT_LOAD",
-					self._T.persistenceNativeCode or -1, { ok = true, stage = "READ", reads = self.LoadAttempt, resolution = "RELOADED" })
-				self._T.persistenceIncidentId = nil
-			end
-		end)
-		pcall(function()
-			local core=self.Entity:GetComponent("script.PlayerCoreDataComponent"):GetData()
-			_LiveOpsObservationLogic:ObserveLogin(self.Entity,tonumber(core.createdAtUtcMs) or 0)
-			_LiveOpsActivityStorageLogic:RecordDay(self.Entity,tonumber(core.createdAtUtcMs) or 0)
-			local profile = self.Entity.PlayerComponent.ProfileCode or ""
-			_LiveOpsAnalyticsLogic:RecordCommitted("account_load_result", profile, { outcome = "OK", stage = "LOAD" })
-			_LiveOpsAnalyticsLogic:RecordCommitted("connection_observed", profile, { connection_id = "load" })
-			if self._T.analyticsAccountCreated == true then
-				_LiveOpsAnalyticsLogic:RecordCommitted("account_created", profile, { created_at_utc_ms = tonumber(core.createdAtUtcMs) or 0 })
-				self._T.analyticsAccountCreated = false
-			end
-		end)
-		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(self._T.loginStorageObservation, 0, ""); self._T.loginStorageObservation = nil end)
-		log("DE-PH3 LOAD_OK keys=" .. tostring(#keys) .. " migratedKeys=" .. tostring(migratedKeyCount)
-			.. " schemaMigrated=" .. tostring(schemaMigration.changedCount)
-			.. " storage=canonical owner=canonical")
+		-- Delegate this bootstrap phase through the composition-owned typed workflow capability.
+		_PersistenceBootstrapPortLogic:Activate(self.Entity, keys, migratedKeyCount, schemaMigration)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
+		-- A verified catalog/writer activation resumes an incomplete first load once; loaded dirty state uses scoped repair.
+		local protectedReason=self._T.protectedShellReason or ""
+		if self._T.protectedShell == true and protectedReason == "PLAYER_ID_MISSING" then
+			-- Observe native identity in memory; never invent an address or poll storage while it is unavailable.
+			if not isvalid(self.Entity) or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED") then return end
+			local player=self.Entity.PlayerComponent
+			if player==nil or type(player.ProfileCode)~="string" or player.ProfileCode=="" then return end
+			if not _PersistenceResiliencePortLogic:SetProtectedShellBarrier(self.Entity,false) then return end
+			self._T.protectedShell,self._T.protectedShellReason,self._T.persistenceTerminal = nil,nil,nil
+			self._T.notifyProfileRecovered = true
+			self:LoadAndBootstrap()
+			return
+		end
+		if self._T.protectedShell == true and (protectedReason == "CATALOG_NOT_READY"
+			or protectedReason == "LEGACY_TERMINAL_MIGRATION_DISABLED") then
+			local activated=(protectedReason == "CATALOG_NOT_READY" and (_ProjectReadinessLogic.IsReady or _ProjectReadinessLogic.BootstrapReady))
+				or (protectedReason == "LEGACY_TERMINAL_MIGRATION_DISABLED"
+					and _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LEGACY_TERMINAL_MIGRATION_ENABLED"))
+			if activated and _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED") then
+				if not _PersistenceResiliencePortLogic:SetProtectedShellBarrier(self.Entity,false) then return end
+				self._T.protectedShell,self._T.protectedShellReason,self._T.persistenceTerminal = nil,nil,nil
+				self._T.notifyProfileRecovered = true
+				self:LoadAndBootstrap()
+			end
+			return
+		end
+		if self._T.protectedShell == true and (self:IsProtectedQuotaRead(self._T.protectedShellReason or "")
+			or self:IsProtectedLegacyRead(self._T.protectedShellReason or "") or self:IsProtectedResetRead(self._T.protectedShellReason or "")) then
+			self:ScheduleProtectedReadRetry()
+			return
+		end
 		-- Retry daily telemetry after a transient failure and record UTC rollover while online.
+		if self._T.pendingBootstrapCommit ~= nil and self.LoadRetryTimerId == 0 then self:ScheduleBootstrapRecovery() end
 		self._T.opsActivityAge=(self._T.opsActivityAge or 0)+delta
 		if self._T.opsActivityAge<self:GetOperationsPolicy().ACCOUNT_ACTIVITY_SECONDS or not self.RequestReady then return end
 		self._T.opsActivityAge=0
@@ -477,39 +270,11 @@ script PlayerDBManagerComponent extends Component
 		end
 	end
 
-	@ExecSpace("ServerOnly")
-	method table SupportBuildStarterRoster(string ownerProfileCode)
-		-- Preserves bootstrap callers while the existing character support leaf builds defaults.
-		return _CharacterDataSupportLogic:BuildStarterRoster(ownerProfileCode)
-	end
-
-
-	@ExecSpace("ServerOnly")
-	method integer ResolveStarterHighPotentialIndex(string ownerProfileCode)
-		-- Keeps the diagnostic compatibility surface while delegating deterministic selection.
-		return _CharacterDataSupportLogic:ResolveStarterHighPotentialIndex(ownerProfileCode)
-	end
 
 
 
-	@ExecSpace("ServerOnly")
-	method void LogCodecProfileCensus(table decodedPayloads, integer keyCount, string profileCode)
-		-- Emits the per-profile codec census that feeds tools/msw/codec_rewrite_completion.cjs.
-		-- Stable pseudonymous tokens let the parser deduplicate repeat loads without logging raw IDs.
-		local legacyKeys = decodedPayloads.legacyKeys or {}
-		local unwrappedKeys = decodedPayloads.unwrappedKeys or {}
-		local legacyCount = #legacyKeys
-		local profileState = "REWRITE_COMPLETE"
-		if legacyCount > 0 then
-			profileState = "LEGACY_PENDING"
-		end
-		log("DE-PERSIST CODEC_PROFILE_CENSUS state=" .. profileState
-			.. " keys=" .. tostring(keyCount)
-			.. " legacy=" .. tostring(legacyCount)
-			.. " unwrapped=" .. tostring(#unwrappedKeys)
-			.. " clean=" .. tostring(decodedPayloads.cleanCount or 0)
-			.. " legacyKeys=" .. table.concat(legacyKeys, "|"))
-	end
+
+
 
 	@ExecSpace("ServerOnly")
 	method table RewriteStorageCodecs(table payloads, table batch, table keys)
@@ -585,17 +350,7 @@ script PlayerDBManagerComponent extends Component
 		_PersistenceHooksLogic:SaveDirtySerialized(self.Entity, reason)
 	end
 
-	@ExecSpace("ServerOnly")
-	method boolean IsCompleteSaveResult(integer errorCode, any savedKeys, table expectedKeys)
-		-- Accepts a storage save only when it succeeded and returned every expected key.
-		return errorCode == 0 and _MasterDataValueLogic:ContainsEveryKey(savedKeys, expectedKeys)
-	end
 
-	@ExecSpace("ServerOnly")
-	method table CollectPayloads()
-		-- Collects every registered aggregate payload through the persistence descriptor registry.
-		return _PersistenceDomainRegistryLogic:CollectPayloads(self.Entity)
-	end
 
 	@ExecSpace("ServerOnly")
 	method string BuildClientSnapshotJson()
@@ -661,11 +416,6 @@ script PlayerDBManagerComponent extends Component
 		return payloadJson
 	end
 
-	@ExecSpace("ServerOnly")
-	method string BuildClientProjectionSignature()
-		-- Keeps the compatibility surface used by diagnostics and snapshot tests.
-		return _PlayerClientSnapshotProjectorLogic:BuildClientProjectionSignature(self.Entity)
-	end
 
 	@ExecSpace("ServerOnly")
 	method void MarkDomainDirty(string key)
@@ -685,17 +435,6 @@ script PlayerDBManagerComponent extends Component
 		return _PersistenceHooksLogic:IsAnyDomainDirty(self.Entity)
 	end
 
-	@ExecSpace("ServerOnly")
-	method integer CountPayloads(table payloads, table keys)
-		-- Counts the expected storage keys that contain a non-empty payload.
-		local count = 0
-		for _, key in ipairs(keys) do
-			if payloads[key] ~= nil and payloads[key] ~= "" then
-				count += 1
-			end
-		end
-		return count
-	end
 
 	@ExecSpace("ServerOnly")
 	method boolean SavePaidCrystalAndWait(table keys, string reason, table receipt)
@@ -712,8 +451,72 @@ script PlayerDBManagerComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method void HoldUnconfirmedWrite()
+		-- The coordinator protects affected domains; unrelated play and reads stay available.
+		self._T.writeRecoveryHeld = true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResumeConfirmedWriteRecovery()
+		-- Called only after the coordinator proved and reconciled this pending game transaction.
+		assert(self._T.writeRecoveryHeld == true, "RECOVERY_NOT_HELD")
+		-- A confirmed write is not proof that bootstrap safety hooks ran. Loaded sessions retain
+		-- their existing readiness; login alone publishes readiness after its ordered hooks.
+		if self.LoadComplete and self.LoadSucceeded and self.RequestReady
+			and self._T.persistenceTerminal ~= true and not _PersistenceHooksLogic:SaveCoordinatorState(self.Entity).closing then
+			self:EnsureAutosaveTimer()
+		end
+		-- Keep the finalization witness if a fallible post-commit step throws; the confirmed retry adds no IO.
+		self._T.writeRecoveryHeld = nil
+	end
+
+	@ExecSpace("Server")
+	method void RequestWriteRecovery(string incidentId)
+		-- Compatibility endpoint for older clients. Automatic recovery owns its bounded IO budget.
+		return
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CapturePersistenceFailure(string reason, string originEventType, string location)
+		-- Capture immutable pre-reset lifecycle facts; diagnostic failures never change account authority.
+		if self._T.persistenceFailureSnapshot ~= nil then return self._T.persistenceFailureSnapshot end
+		local context = self._T.resilienceRequestContext or {}
+		if _ResilienceSourceLocationLogic ~= nil then
+			location = _ResilienceSourceLocationLogic:Resolve(location, "")
+		end
+		local snapshot = {
+			originEventType = originEventType,
+			preFailure = { LoadComplete = self.LoadComplete, LoadSucceeded = self.LoadSucceeded,
+				RequestReady = self.RequestReady, IsLoading = self.IsLoading, UnsafeSession = self.UnsafeSession,
+				phase = self._T.bootstrapMigrationStage or "NOT_STARTED" },
+			requestKind = context.requestKind or (originEventType == "LOAD_FAILED" and "LOGIN_BOOTSTRAP" or "USER_MUTATION"),
+			requestOperation = context.requestOperation or self._T.persistenceOperation or reason,
+			requestPhase = context.requestPhase or "UNKNOWN",
+			ruleLocation = location, failureLocation = context.failureLocation or location,
+			nativeWriteCode = self._T.persistenceNativeCode or -1,
+			confirmationReadCode = context.confirmationReadCode or 0 }
+		self._T.persistenceFailureSnapshot = snapshot
+		return snapshot
+	end
+
+	@ExecSpace("ServerOnly")
 	method void BlockUnsafeSaves(string reason)
-		-- An uncertain write outcome must be resolved by a fresh load, never a stale autosave.
+		-- Protect affected data while keeping an already loaded player connected and able to use safe domains.
+		-- A write blocked during a request leaves that request's outcome unknown: it must never become a final failure.
+		if self._T.resilienceRequestContext ~= nil then self._T.resilienceRequestContext.writeUncertain = true end
+		local origin = string.find(reason, "EXCEPTION", 1, true) and "REQUEST_EXCEPTION" or "WRITE_UNCERTAIN"
+		self:CapturePersistenceFailure(reason, origin,
+			"Shared/Persistence/PlayerDBManagerComponent.mlua:BlockUnsafeSaves")
+		if self.LoadComplete and self.LoadSucceeded then
+			local context=self._T.resilienceRequestContext or {}
+			if _PersistenceResiliencePortLogic:ProtectUnrecoverableWrite(self.Entity,reason,context.requestOperation or "") then
+				pcall(function() _ResilienceReportLogic:Record(self.Entity, { eventType = origin,
+					code = reason, ruleId = "PERSIST.UNSAFE_WRITE.SCOPED_BARRIER", userVisible = "FEATURE_UNAVAILABLE" }) end)
+				log("[VRF] PERSIST_UNSAFE_SCOPED ready=" .. tostring(self.RequestReady) .. " reason=" .. reason)
+				return
+			end
+		end
+		self._T.writeRecoveryHeld = nil
 		self.UnsafeSession = true
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(self._T.loginStorageObservation, 1, ""); self._T.loginStorageObservation = nil end)
 		self.RequestReady = false
@@ -727,8 +530,31 @@ script PlayerDBManagerComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method void FailLoadResult(table failure)
+		-- Keep the rejected domain and leaf reason instead of collapsing them into a generic load failure.
+		self._T.persistenceFailureDomain = type(failure.failureDomain) == "string" and failure.failureDomain
+			or (type(failure.key) == "string" and failure.key or "")
+		self._T.persistenceFailureDetail = type(failure.detailCode) == "string" and failure.detailCode or ""
+		log_warning("DE-PERSIST LOAD_FAILURE_SCOPE domain=" .. string.sub(self._T.persistenceFailureDomain, 1, 80)
+			.. " detail=" .. string.sub(self._T.persistenceFailureDetail, 1, 100))
+		self:FailLoad(type(failure.code) == "string" and failure.code or "LOAD_FAILURE_UNCLASSIFIED")
+	end
+
+	@ExecSpace("ServerOnly")
 	method void FailLoad(string reason)
 		-- Resets load state, schedules an eligible jittered retry, or escalates a terminal failure.
+		if self._T.pendingBootstrapCommit ~= nil then
+			self:CapturePersistenceFailure(reason, "WRITE_UNCERTAIN", "Shared/Persistence/PlayerDBManagerComponent.mlua:CommitBootstrapWrites")
+			self.RequestReady, self.LoadComplete, self.LoadSucceeded, self.IsLoading = false, false, false, false
+			self.UnsafeSession = false
+			self._T.protectedShell = true
+			self:ScheduleBootstrapRecovery()
+			return
+		end
+		self._T.persistenceNativeCode = tonumber(string.match(reason, "(%d%d%d%d%d%d%d)$")) or -1
+		self._T.persistenceOperation = reason
+		self:CapturePersistenceFailure(reason, "LOAD_FAILED",
+			"Shared/Persistence/PlayerDBManagerComponent.mlua:FailLoad")
 		if string.find(reason, "BOOTSTRAP_WRITE_", 1, true) == 1 or reason == "BOOTSTRAP_EXCEPTION" then self.UnsafeSession = true end
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(self._T.loginStorageObservation, 1, ""); self._T.loginStorageObservation = nil end)
 		self.RequestReady = false
@@ -743,8 +569,7 @@ script PlayerDBManagerComponent extends Component
 		local nativeCode = tonumber(string.match(reason, "(%d%d%d%d%d%d%d)$")) or -1
 		local readFailure = string.find(reason, "BATCH_GET_", 1, true) == 1
 			or string.find(reason, "LEGACY_BATCH_GET_", 1, true) == 1
-		local retryable = reason == "CATALOG_NOT_READY"
-			or (readFailure and (nativeCode == 1000001 or nativeCode == 1000004 or nativeCode == 1000006))
+		local retryable = readFailure and (nativeCode == 1000001 or nativeCode == 1000004 or nativeCode == 1000006)
 		self._T.persistenceNativeCode = nativeCode
 		self._T.persistenceOperation = reason
 		local exhausted = nativeCode == 1000005
@@ -778,10 +603,153 @@ script PlayerDBManagerComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method void ScheduleBootstrapRecovery()
+		-- Initial unknown commits keep the protected shell; only the frozen attempt is reconciled in the background.
+		local pending = self._T.pendingBootstrapCommit
+		if pending == nil or pending.requiresRepair or self.LoadRetryTimerId > 0 or self.IsLoading then return end
+		if _ResiliencePolicyLogic == nil or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_RECHECK_ENABLED") then return end
+		local delay = math.max(10, pending.nextCheckAt - _UtilLogic.ElapsedSeconds)
+		local scheduled, timerId = pcall(function() return _TimerService:SetTimerOnce(function()
+			if not isvalid(self) or not isvalid(self.Entity) then return end
+			self.LoadRetryTimerId = 0
+			self:ResumeBootstrapWriteRecovery()
+			self:ScheduleBootstrapRecovery()
+		end, delay) end)
+		self.LoadRetryTimerId = scheduled and type(timerId) == "number" and timerId or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResumeBootstrapWriteRecovery()
+		-- Resume the original backup/write plan without reconstructing migration values.
+		_PersistenceBootstrapPortLogic:ResumeCommit(self.Entity)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsProtectedQuotaRead(string reason)
+		return (string.sub(reason,1,10) == "BATCH_GET_" or string.sub(reason,1,17) == "LEGACY_BATCH_GET_")
+			and tonumber(string.match(reason,"(%d+)$")) == 1000005
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsProtectedResetRead(string reason)
+		-- Only an explicitly captured transient RESET proof read may resume the existing hydrated login.
+		local pending=self._T.pendingResetLogin
+		return pending~=nil and pending.retryable==true and pending.owner==self.Entity and pending.reason==reason
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsProtectedLegacyRead(string reason)
+		-- Only transient reads of an existing terminal reference retry; corrupt/missing frozen inputs do not.
+		if reason=="LEGACY_TERMINAL_READ_EXCEPTION" then return true end
+		if string.sub(reason,1,21)~="LEGACY_TERMINAL_READ_" then return false end
+		local code=tonumber(string.match(reason,"(%d+)$"))
+		return code==0 or code==1000001 or code==1000004 or code==1000005 or code==1000006
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReportConfirmedBootstrapRepair(table pending)
+		pcall(function() _PersistenceBootstrapPortLogic:ConfirmTerminal(self.Entity,pending) end)
+		-- Report a repair only after its original copy and replacement are proven durable, once per transaction.
+		if pending==nil or pending.confirmed==nil or pending.confirmed.ok~=true
+			or (pending.presentationRepairCount or 0)<1 or pending.repairReported then return end
+		pending.repairReported=true
+		pcall(function() _ResilienceReportLogic:Record(self.Entity,{eventType="REPAIRED",code="PRESENTATION_REPAIR_CONFIRMED",
+			eventId=pending.incidentId .. ":REPAIRED",incidentId=pending.incidentId,
+			ruleId="PERSIST.BOOTSTRAP.PRESENTATION_REPAIR",domain="Resources",requestKind="LOGIN_BOOTSTRAP",
+			requestOperation="BOOTSTRAP_COMMIT",isolatedCount=pending.presentationRepairCount}) end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ScheduleProtectedReadRetry()
+		-- Credit exhaustion is transient infrastructure failure; retry sparsely without a foreground wait.
+		local reason = self._T.protectedShellReason or ""
+		if _PersistenceHooksLogic:SaveCoordinatorState(self.Entity).closing then return end
+		if self._T.protectedShell ~= true or (not self:IsProtectedQuotaRead(reason) and not self:IsProtectedLegacyRead(reason) and not self:IsProtectedResetRead(reason))
+			or self.LoadRetryTimerId > 0 or self.IsLoading or self._T.pendingBootstrapCommit ~= nil then return end
+		if not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_RECHECK_ENABLED")
+			or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED") then return end
+		local quota = tonumber(string.match(reason,"(%d+)$"))==1000005
+			or (self:IsProtectedResetRead(reason) and self._T.pendingResetLogin.nativeCode==1000005)
+		local delay = math.max(quota and 60 or 10,(self._T.quotaReadRetryAt or 0)-_UtilLogic.ElapsedSeconds)
+		local scheduled,timerId = pcall(function() return _TimerService:SetTimerOnce(function()
+			if not isvalid(self) or not isvalid(self.Entity) then return end
+			self.LoadRetryTimerId = 0
+			if self._T.protectedShell ~= true or self._T.protectedShellReason ~= reason or self.IsLoading
+				or self._T.pendingBootstrapCommit ~= nil then return end
+			if not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_RECHECK_ENABLED")
+				or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED") then return end
+			if self:IsProtectedResetRead(reason) then
+				_PersistenceBootstrapPortLogic:ResumeResetLogin(self.Entity)
+				self:ScheduleProtectedReadRetry()
+				return
+			end
+			if not _PersistenceResiliencePortLogic:SetProtectedShellBarrier(self.Entity,false) then return end
+			self._T.protectedShell,self._T.protectedShellReason,self._T.persistenceTerminal = nil,nil,nil
+			self._T.notifyProfileRecovered = true
+			self:LoadAndBootstrap()
+		end,delay) end)
+		self.LoadRetryTimerId = scheduled and type(timerId)=="number" and timerId or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EnterProtectedShell(string reason)
+		-- A deterministic rejection closes economic work while the authenticated client can use the protected home.
+		if self._T.protectedShell == true and self._T.protectedShellReason == reason then return end
+		self:CapturePersistenceFailure(reason, "DOMAIN_ISOLATED",
+			"Shared/Persistence/PlayerDBManagerComponent.mlua:EnterProtectedShell")
+		for _, timerId in ipairs({self.LoadRetryTimerId,self.TerminalNoticeTimerId,self.AutosaveTimerId}) do
+			if timerId ~= nil and timerId > 0 then _TimerService:ClearTimer(timerId) end
+		end
+		self.LoadRetryTimerId,self.TerminalNoticeTimerId,self.AutosaveTimerId = 0,0,0
+		self.RequestReady,self.LoadComplete,self.LoadSucceeded,self.IsLoading = false,false,false,false
+		self._T.protectedShell,self._T.protectedShellReason,self._T.persistenceTerminal = true,reason,true
+		_PersistenceResiliencePortLogic:SetProtectedShellBarrier(self.Entity,true)
+		if self._T.resilienceLoginCompleted ~= true then
+			self._T.resilienceLoginCompleted = true
+			pcall(function() _ResilienceReportLogic:RecordCounter("login_failed","LOGIN_BOOTSTRAP",1) end)
+		end
+		local incidentId = self._T.persistenceIncidentId or _UtilLogic:NewGuid()
+		self._T.persistenceIncidentId = incidentId
+		pcall(function() _PersistenceIncidentLogic:Notify(self.Entity,incidentId,"PROTECTED") end)
+		pcall(function() _PersistenceIncidentLogic:Record(self.Entity,incidentId,self._T.persistenceOperation or reason,
+			self._T.persistenceNativeCode or -1,"LOAD","READ_ONLY",{resolution=reason}) end)
+		log_error("[VRF] LOAD_PROTECTED reason=" .. reason .. " reconnectRequired=false")
+		if self:IsProtectedQuotaRead(reason) or self:IsProtectedLegacyRead(reason) or self:IsProtectedResetRead(reason) then
+			self._T.quotaReadRetryRound = (self._T.quotaReadRetryRound or 0) + 1
+			local quota = tonumber(string.match(reason,"(%d+)$"))==1000005
+				or (self:IsProtectedResetRead(reason) and self._T.pendingResetLogin.nativeCode==1000005)
+			local delays={10,30,60,300}
+			local delay = quota and math.min(300,60 * 2 ^ math.min(3,self._T.quotaReadRetryRound-1))
+				or delays[math.min(4,self._T.quotaReadRetryRound)]
+			local randomOk,jitter = pcall(function() return _UtilLogic:RandomDouble() end)
+			if randomOk and type(jitter)=="number" then delay = delay + math.max(0,math.min(15,15*jitter)) end
+			self._T.quotaReadRetryAt = _UtilLogic.ElapsedSeconds + delay
+			self:ScheduleProtectedReadRetry()
+		end
+	end
+
+	@ExecSpace("ServerOnly")
 	method void HandleTerminalLoadFailure(string reason)
-		-- Keep saves closed, correlate the failure and allow a brief visible notice before platform expulsion.
+		-- Only exhausted essential storage reads retain the published infrastructure exit policy.
+		local essentialRead = string.find(reason,"BATCH_GET_",1,true) == 1
+			or string.find(reason,"LEGACY_BATCH_GET_",1,true) == 1
+		local nativeCode = tonumber(string.match(reason,"(%d%d%d%d%d%d%d)")) or -1
+		if not essentialRead or nativeCode == 1000005 then self:EnterProtectedShell(reason); return end
 		if self._T.persistenceTerminal then return end
+		local snapshot = self._T.persistenceFailureSnapshot or self:CapturePersistenceFailure(reason, "LOAD_FAILED",
+			"Shared/Persistence/PlayerDBManagerComponent.mlua:HandleTerminalLoadFailure")
+		snapshot.terminalTransitionLocation = "Shared/Persistence/PlayerDBManagerComponent.mlua:HandleTerminalLoadFailure"
+		if _ResilienceSourceLocationLogic ~= nil then
+			snapshot.terminalTransitionLocation = _ResilienceSourceLocationLogic:Resolve(snapshot.terminalTransitionLocation, "")
+		end
+		snapshot.postTransition = { LoadComplete = self.LoadComplete, LoadSucceeded = self.LoadSucceeded,
+			RequestReady = self.RequestReady, IsLoading = self.IsLoading, UnsafeSession = self.UnsafeSession,
+			phase = self._T.bootstrapMigrationStage or "NOT_STARTED" }
 		self._T.persistenceTerminal = true
+		if self._T.resilienceLoginCompleted ~= true then
+			self._T.resilienceLoginCompleted = true
+			pcall(function() _ResilienceReportLogic:RecordCounter("login_failed", "LOGIN_BOOTSTRAP", 1) end)
+		end
 		log_error("DE-PH3 LOAD_TERMINAL reason=" .. reason)
 		local incidentId = self._T.persistenceIncidentId or _UtilLogic:NewGuid()
 		self._T.persistenceIncidentId = incidentId
@@ -812,11 +780,6 @@ script PlayerDBManagerComponent extends Component
 		return _PersistenceHooksLogic:BuildFirstLoginPayloads(self.Entity, ownerProfileCode)
 	end
 
-	@ExecSpace("ServerOnly")
-	method table BuildExpansionPayloads()
-		-- Requests defaults for domains absent from older accounts.
-		return _PersistenceHooksLogic:BuildExpansionPayloads(self.Entity)
-	end
 
 	@ExecSpace("ServerOnly")
 	method table MigrateDomainPayloads(table payloads, table batch)

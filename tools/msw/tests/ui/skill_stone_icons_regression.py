@@ -1,6 +1,7 @@
 """Check actual skill-stone presentation against live catalogs and recycled icons."""
 import csv
 import json
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -78,6 +79,40 @@ class SkillStoneIcons(unittest.TestCase):
             assert(visual.skillId=='skill_monster_mon_slime' and visual.grade=='COMMON')
             assert(_GrowthItemCatalogLogic:ItemIconRuid({},'skill_stone.skill_monster_old')==gradeRuids.COMMON)
             assert(_GrowthItemCatalogLogic:ItemIconRuid({},'mastery_stone')=='fallback')
+        ''')
+
+    def test_every_painted_icon_carries_the_authored_inset(self):
+        # 2026-10-19: the settlement detail popup and hover card painted stones with no inset, so only the empty
+        # shell showed. Every TARGETS path must exist and hold the inset, and every UI that a skill-stone Apply
+        # call site reaches must be covered.
+        script = r'''
+const path = require('path');
+const {UIBuilder} = require(path.join(process.argv[1], '.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs'));
+const {TARGETS} = require(path.join(process.argv[1], 'tools/msw/builders/patch_skill_stone_icons.cjs'));
+const missing = [];
+for (const [name, icons] of Object.entries(TARGETS)) {
+  const b = UIBuilder.read(path.join(process.argv[1], 'ui', name + '.ui'));
+  for (const icon of icons) {
+    for (const part of ['', '/SkillStoneSkillIcon', '/SkillStoneSkillIcon/Image', '/SkillStoneSkillIcon/Backing'])
+      if (!b.find(icon + part)) missing.push(name + ':' + icon + part);
+  }
+}
+console.log(JSON.stringify({missing, uis: Object.keys(TARGETS)}));
+'''
+        out = subprocess.run(['node', '-e', script, str(ROOT)], capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(out.returncode, 0, out.stderr)
+        report = json.loads(out.stdout.strip().splitlines()[-1])
+        self.assertEqual(report['missing'], [])
+        for ui in ['ItemDetailPopupUI', 'RewardSummaryUI', 'BossVictoryUI', 'MailboxUI', 'PopupGroup',
+                   'QuestAchievementUI']:
+            self.assertIn(ui, report['uis'])
+        # An icon that still lacks the inset is reported once instead of silently showing the bare shell.
+        self.h.lua.execute('''
+            local warned={};log_warning=function(msg) table.insert(warned,msg) end
+            local bare=entity();bare.Path='/ui/X/Icon'
+            assert(_SkillStoneIconPresentationLogic:Apply(bare,'skill_stone.skill_monster_mon_slime'))
+            assert(_SkillStoneIconPresentationLogic:Apply(bare,'skill_stone.skill_monster_mon_slime'))
+            assert(#warned==1 and warned[1]:find('INSET_MISSING icon=/ui/X/Icon',1,true))
         ''')
 
     def test_mixed_death_drops_keep_identity_and_bind_matching_flight(self):

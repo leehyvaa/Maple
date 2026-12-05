@@ -4,7 +4,7 @@
 > 대상 프로젝트: DungeonExplorers
 > 기준 맵: map/map01.map
 > 최종 갱신: 2026-09-11 (전투 문서 통합·현행 계약 대조)
-> 현재 제품 기준: 20개 던전(4등급×5테마) 선택 → 대원 3명 → 수동/자동 탐험. 던전 규모별 13·18·21노드 그래프를 사용하며, 신규 자동 탐험은 서버 메모리 진행·주기 저장·확정 전투 재생을 거쳐 진행하고 수동 인계를 지원한다. 완료 아카이브의 결정 trace 요약 재생은 별도 경로다. 이전 3노드 요청은 별도 판정이 아니라 실제 `MOVE_PARTY` 검증 경로로 위임한다.
+> 현재 제품 기준: 통합 던전 15개(3등급×5테마, 73노드 원형 그래프, 선발대/후발대 선택. 원본 20개 던전은 콘텐츠 원본으로 유지, 2026-10-24) 선택 → 대원 3명 → 수동/자동 탐험. 원본 던전은 규모별 그래프를 사용하며, 신규 자동 탐험은 서버 메모리 진행·주기 저장·확정 전투 재생을 거쳐 진행하고 수동 인계를 지원한다. 완료 아카이브의 결정 trace 요약 재생은 별도 경로다. 이전 3노드 요청은 별도 판정이 아니라 실제 `MOVE_PARTY` 검증 경로로 위임한다.
 > mLua 작성·리뷰 기준: [부록 19. Dungeon Explorers mLua 코딩 컨벤션](19_mLua_Coding_Convention.md)
 
 ## 0. 문서 목적과 최종 결정
@@ -224,7 +224,7 @@ ServerOnly Player + Map Components
         ├─ pure mLua simulation Logic
         ├─ MSW Attack/Hit/AI/Spawn services
         ├─ UserDataSet master cache
-        └─ PlayerDBManager / DataStorage CAS
+        └─ PlayerDBManagerComponent / DataStorage CAS
         │
         ▼
 Receive* (@ExecSpace("Client")) 또는 @TargetUserSync
@@ -344,8 +344,8 @@ script GameRequestBridgeComponent extends Component
             return
         end
 
-        local result = _DungeonRunServiceLogic:ChooseNode(
-            player.ProfileCode,
+        local result = _ManualExplorationApplicationLogic:ChooseNode(
+            self.Entity,
             runId,
             targetNodeId,
             expectedVersion,
@@ -370,7 +370,7 @@ script GameRequestBridgeComponent extends Component
         string payloadJson,
         integer currentVersion)
         -- 클라이언트는 서버 결과를 cache에 반영하고 UI를 다시 그린다.
-        _DungeonUILogic:ApplyOperationResult(
+        self.ResultPort(
             operation,
             ok,
             code,
@@ -382,6 +382,8 @@ end
 ~~~
 
 대상 Client RPC의 UserId는 메서드 선언이 아니라 서버 호출의 마지막 인수로 붙인다.
+
+현재 구현에서는 `GameRequestBridgeComponent`가 기능별 `GameRequestBridge*Logic`(예: `GameRequestBridgeExplorationLogic.RequestChooseNode`)에 위임하고, 이 Logic이 호출자·요청 형식·권한을 검사한 뒤 `ManualExplorationApplicationLogic.ChooseNode`를 호출한다. 결과는 `SendApplicationResult`/`SendTrackedResult` → Client `ReceiveTrackedResult` → `DeliverResult`가 설치된 `ResultPort`로 UI 쪽(`UIScreenCoordinatorLogic` 계열)에 전달한다.
 
 ### 6.2 요청 필드
 
@@ -442,7 +444,7 @@ LiveOps는 override CAS 성공 뒤 `LiveOpsRevisionChangedEvent(PolicyKey, Revis
 ### 7.2 LocaleDataSet
 
 - 서버는 report.boss_defeated 같은 key와 값만 보낸다.
-- Default 방식의 .localedataset + .csv 8개에 Key, Source, Note, ko, en, zh-cn, zh-tw, ja, es 열을 둔다. WebSync는 사용하지 않는다. Source는 한국어 원문이며 WorldConfig.SourceLanguage=ko다. 현재 6개 언어 모두 LanguageOptionData.enabled=true이며 등록된 5462개 키의 번역값이 채워져 있다. MSW 릴리즈의 지원 언어 등록은 별도로 확인한다.
+- Default 방식의 .localedataset + .csv 8개에 Key, Source, Note, ko, en, zh-cn, zh-tw, ja, es 열을 둔다. WebSync는 사용하지 않는다. Source는 한국어 원문이며 WorldConfig.SourceLanguage=ko다. 현재 6개 언어 모두 LanguageOptionData.enabled=true이며 등록된 5946개 키(`ContentLocaleKeys`, 2026-10-22 실측)의 6개 언어 번역값이 모두 채워져 있다. MSW 릴리즈의 지원 언어 등록은 별도로 확인한다.
 - 정적 Text/PlaceHolder에는 키를 직접 연결하고 IsLocalizationKey=true, AllowAutomaticTranslation=true로 저작한다. 입력값·이름·계정 코드에는 키 플래그를 켜지 않으며 자동번역도 적용하지 않는다.
 - 인수·수치가 포함된 문구는 ClientOnly GetTextFormat/SmartFormat으로 처리한다. printf 형식의 기존 데이터는 FormatLegacy에서 정밀도를 보존하며 네이티브 포맷으로 넘긴다.
 - 언어는 MSW CurrentLocaleId가 소유한다. 활성 6개 언어의 지원 언어 등록과 미지원 언어의 자동번역 선택은 릴리즈 설정·MSW 월드 언어 메뉴에서 확인한다. 준비 중인 언어는 8개 표의 번역을 모두 작성하고 enabled=true 및 로컬라이제이션 감사를 통과한 뒤 지원 언어로 등록한다. enabled는 프로젝트 번역 검증·목록 설정이며 MSW 릴리즈 설정을 변경하지 않는다.
@@ -535,7 +537,7 @@ UserLeaveEvent
 
 위 로그인 성공 경로는 훅이 로드 상태를 실패로 바꾸면 즉시 중단한다. `RunLogin(owner, canContinue)`의 조건 함수는 DBManager가 제공하므로 Registry는 저장 Component나 개별 Application에 의존하지 않는다. `BlockUnsafeSaves` 이후에는 원래 terminal 실패를 유지하고 뒤 훅·autosave 등록·LOAD_OK를 실행하지 않는다.
 
-2026-10-12: 준비된 계정의 journal 원자 저장은 `BlockUnsafeSaves`에 앞서 기존 쓰기 점유를 유지한 채 최대 3회(각 2초 간격) 원문 재조회를 할 수 있다. 이미 전부 반영된 동일 transaction은 성공으로 인정하고, InternalError와 정확한 미변경 원문이 확인된 튜토리얼 진행만 동일 문자열을 최대 2회 재전송한다. timeout·충돌·증거 부족은 재쓰기하지 않는다. 해결되지 않으면 요청/저장 차단을 유지하고 사건 ID 안내 후 5초 뒤 기존 `KickUser(WorldError)`로 종료한다(타이머 예약 불가 시 즉시 종료). 새 접속은 MSW 수명주기에 따라 처음부터 로드하며 계정 lease/수동 잠금 해제는 없다.
+2026-10-20 리그 상자 자동 복구: 최초 저장 확인 뒤에도 결과가 불명이면 제출 문자열·저널·변경 후 payload·세대를 유지하고 UoW는 원상 복구한다. RequestReady/LoadComplete는 유지하되 Resources·League 및 같은 물리 키의 모든 논리 구성원을 쓰기 차단한다. UoW 진입·직접 자원 적용·원자 저장·주기/퇴장 저장이 같은 보호 범위를 따른다. 독립 영역은 계속 저장하며 전체 입력 차단과 수동 재확인 요구는 해제한다. 서버 타이머가 최대 3회차만 확인한다(회차당 조회 최대 3회, 추가 IO 시작 예산 15초, 기존 2초 대기). credit 오류는 최소 60초 간격, 그 외는 최소 10초에서 늘린다. 이미 실행 중인 네이티브 AndWait를 취소한다는 보장은 없다. 데이터 충돌·잘못된 조회 결과는 추가 회차를 중지한다. 완전한 ACK 또는 같은 저널과 모든 제출 물리 값이 일치할 때만 저장 결과를 확정하고, 보호 도메인 세대 확인 뒤 메모리를 복구한다. 미저장은 기존 엄격한 판정 조건에서만 확정한다. 독립 도메인의 최신 값·진단 잔액은 유지한다. 퇴장은 타이머를 정리하고 보호 키를 제외한 저장을 UserLeave 안에서 끝낸다. 미확정 키는 오래된 RAM으로 덮어쓰지 않는다. 리그 저널 키는 이미 저장돼 있던 chest.grantOperationId를 사용한 opsjournal:<operationId>이며 계정 도메인 스키마/버전은 그대로다. 기존 DE_ACCOUNT_JOURNAL v1에 chestRecovery(거래·정산 ID·선택 슬롯)만 선택 필드로 추가한다. 새 로그인 훅은 새로 읽은 수령 상태·기존 지급 영수증과 이 저널을 대조하며 보상을 재계산/재지급하지 않는다. 반출된 저널이나 정리된 오래된 영수증 때문에 이미 선택한 상자를 다시 열지 않는다. 조회 실패를 미지급 증거로 취급하지 않으며, 모순된 영수증은 해당 물리 영역을 격리한다. 조회는 미확인 정산 상자가 있는 로그인에서만 1회이며 정상 계정의 quarantine 읽기를 추가하지 않는다.
 
 읽기 재시도의 네이티브 오류 허용 목록은 `1000001`·`1000004`·`1000006`이다. `CATALOG_NOT_READY`의 기존 제한 재시도는 유지한다. 오류별 사건 ID와 종료 플래그는 서버 메모리에만 두고, 실패 후 도착한 로드 타이머가 계정 준비 상태를 다시 열지 못하게 한다.
 
@@ -654,6 +656,9 @@ login/query/claim
 ### 11.1 계정·재화
 
 - PlayerCoreData와 PlayerResourceData를 Player Entity의 서버 Component가 소유한다. 일반 수동·자동 탐험 공용 에너지·재화·차원 결정 상점/원정대 보급 편의권·월정액 상태와 계정 오디오 설정(`audioSettings`: master/bgm/sfx), 계정 표시 설정(`displaySettings`: schemaVersion/reducedMotion)은 현재 `Resources` stable key 안의 bounded 하위 구조다. 접근성 값은 `audioSettings`에 섞지 않는다. 일반 자동 탐험은 수동 탐험과 같은 에너지 원장을 사용한다.
+
+표시 설정 오류 완화(2026-10-19): `PlayerResourceMigrationSupportLogic`은 알려진 형식의 `Resources.audioSettings`·`displaySettings` 손상에 한해 잘못된 음량/접근성 필드를 기본값 또는 범위 안의 값으로 보정한다. 정상 필드와 추가 필드는 유지하며, 현재 스키마의 경제 영수증 정리를 이 보정 때문에 실행하지 않는다. `AccountMigrationLogic`의 `quarantineKeys`를 받아 `PersistenceBootstrapWriteBatchLogic.AddQuarantineCopies`가 `quarantine:presentation:<GUID>:<physicalKey>`에 정확한 원문을 추가한다. 원문 사본과 보정 계정은 하나의 bootstrap 원자 저장이며 두 ACK가 모두 있어야 로드를 연다. Resources가 PlayerCore와 묶여 있으면 묶음 원문 전체를 보관한다. 복사할 원문이 없거나 키/크기 한도를 넘으면 덮어쓰지 않는다. 일반 계정은 사본을 추가하지 않고 정상 재로드도 다시 보정하지 않는다. 미래 스키마와 경제 데이터 손상은 이 완화 대상이 아니다.
+
 - 재화 증감은 ServerOnly다.
 - 음수 잔액을 허용하지 않는다.
 - 수동 탐험 충전 회복은 UTC deadline으로 계산한다.
@@ -677,7 +682,7 @@ login/query/claim
 
 CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 복사한다.
 
-승급 수령(`FacilityJobDomainLogic.ClaimJob_HandlePromote`)은 경험치·`overflowExp`를 0으로 만들고 새 상한(`min(GetMaxLevel, GetLevelCap(promotion))`) 아래이면 레벨을 1 올린 뒤 `pendingLevelUps.offers`에 `promotion:<jobId>:<characterId>:<level>` PENDING 제안을 더한다(`job.result.level` 기록). 작업이 CLAIMED가 되므로 재시도해도 다시 오르지 않고, 능력치·스킬은 기존 `ResolveLevelUp`이 굴린다. 잠재력 상승은 `FacilityTrainingPolicyLogic.RollPotentialGain`(→ `CharacterProgressionRepositoryLogic.RollPotentialGain`)이 `PotentialGrowthData`의 `minGain`~`gain`에서 `StableHash("promotion-potential:<jobId>:<seed>:<characterId>")` 시드로 뽑아 같은 수령 재시도에서도 같은 값을 준다(2026-10-18, 이전에는 구간별 고정값). `GetPotentialGain`/`ResolvePotentialGain`은 구간의 최대값을 돌려주는 호환 API로 남는다. 이미 수령된 과거 승급은 소급하지 않는다. 승급 완료는 기존 `personalityTag`를 바꾸지 않고 이전/후보 태그를 비교하는 `pendingPersonalityChoice`를 생성한다. 승급 레벨업 결과를 마친 뒤 popup에서 새 후보 적용을 저장한 경우에만 태그를 바꾼다. 닫기·ESC·화면 이탈은 이전 성격 유지로 종결하며, 미결정 상태의 강제종료는 다음 로그인 `AccountMigrationLogic.CloseUnresolvedPromotionChoices`에서 `RESOLVED`/`appliedCandidate=false`로 종결하고 기존 bootstrap write batch에 포함한다. 이미 `RESOLVED`인 명시적 선택은 보존한다. 일반 스냅샷·코스메틱 저장 경로에서는 이 종결 처리를 실행하지 않는다.
+승급 수령(`FacilityJobDomainLogic.ClaimJob_HandlePromote`)은 경험치·`overflowExp`를 0으로 만들고 새 상한(`min(GetMaxLevel, GetLevelCap(promotion))`) 아래이면 레벨을 1 올린 뒤 `pendingLevelUps.offers`에 `promotion:<jobId>:<characterId>:<level>` PENDING 제안을 더한다(`job.result.level` 기록). 작업이 CLAIMED가 되므로 재시도해도 다시 오르지 않고, 능력치·스킬은 기존 `ResolveLevelUp`이 굴린다. 잠재력 상승은 `FacilityTrainingPolicyLogic.RollPotentialGain`(→ `CharacterProgressionRepositoryLogic.RollPotentialGain`)이 `PotentialGrowthData`의 `minGain`~`gain`에서 `StableHash("promotion-potential:<jobId>:<seed>:<characterId>")` 시드로 뽑아 같은 수령 재시도에서도 같은 값을 준다(2026-10-18, 이전에는 구간별 고정값). `GetPotentialGain`/`ResolvePotentialGain`은 구간의 최대값을 돌려주는 호환 API로 남는다. 이미 수령된 과거 승급은 소급하지 않는다. 승급 완료는 `personalityTag`를 바꾸지 않으며 `pendingPersonalityChoice`·`personalityCandidate`를 만들지 않는다(2026-10-21, 성격은 생성 시 고정). 구버전 저장에 남은 `PENDING` 선택은 데이터에서 지우지 않고 다음 로그인 `AccountMigrationLogic.CloseUnresolvedPromotionChoices`가 `RESOLVED`/`appliedCandidate=false`/`resolutionReason=CONNECTION_CLOSED`(operationId `promotion-default-keep:<characterId>:<promotion>`)로 종결해 기존 bootstrap write batch에 포함한다. 이미 `RESOLVED`인 명시적 선택은 보존하며, 클라이언트 스냅샷은 이 필드를 더 이상 전달하지 않는다. 일반 스냅샷·코스메틱 저장 경로에서는 이 종결 처리를 실행하지 않는다.
 
 이름·외형 변경은 변경권 1개 차감과 `Characters` 변경을 같은 UoW로 저장한다. 캐릭터 메타 처리 이력이 먼저 정리됐더라도 `rename:<operationId>` 또는 `appearance:<operationId>` 지갑 영수증이 남아 있으면 재전송은 재차감뿐 아니라 이름·외형 재적용과 해당 변경을 위한 commit도 하지 않는다. Application은 `SpendWalletOnce`의 `ok`와 `mutated`를 구분하며 새 차감(`mutated=true`)에만 변경을 적용한다. 정상적인 새 요청 비용, 실패 시 두 aggregate 복원, 기존 이력 보관 한도와 응답 스냅샷의 별도 갱신 경계는 유지한다.
 
@@ -740,7 +745,7 @@ snapshot에 Entity, Component, 함수, DataSet row 객체를 넣지 않는다.
 ### 12.2 권위 객체
 
 - 수동 Run: Player Entity의 PlayerRunStateComponent가 소유
-- 대안/복구 registry: ServerOnly DungeonRunServiceLogic의 runsByProfileCode[profileCode][runId]
+- 별도 대안 registry는 없다. 런 조회는 PlayerRunStateComponent 상태를 순수 질의 Logic(`ExplorationRunQueryLogic`)으로 읽는다.
 - 영속 DTO: UserDataStorage의 stable key ActiveRun, payload 내부 schemaVersion
 - 동일 ProfileCode의 활성 수동 Run은 1개로 제한하고, 자동 Run은 소대별로 저장하며 서버가 runId·squadId 소유권을 매 요청 재검증
 - 공유 Static map-root는 RunHeader, PendingChoice, version, reward cargo를 보관하지 않는다.
@@ -795,9 +800,9 @@ SETTLING → SETTLEMENT_BLOCKED | COMPLETED
 | MOVE_PARTY | 연결 edge, 행동권, 보급 | 위치·보급·흔적·인텔 |
 | USE_NODE | 현재 node 기능 | node behavior |
 | REST | rest node, 이용 가능 | 회복·보급·port |
-| WAIT | 행동권 | gauge·환경 |
-| AMBUSH | 행동권 | 체력 5 회복·공격/방어 20% 버프 |
-| REMOVE_TRACE | trace 존재 | 은폐 판정 |
+| IDLE | AI 소대만(플레이어 수동 판 거부) | gauge만 (2026-10-25, `WAIT` 폐지) |
+| AMBUSH | 행동권 | 체력 5 회복·다른 탐험대와의 감지 비교 +10·보급 −4 |
+| RECON | 행동권 | 위험 해골 감지 +10(노드 한정)·보급 −4 (2026-10-25, `REMOVE_TRACE` 폐지 → `MOVE_PARTY` `\|ERASE_TRACE`) |
 | ENCOUNTER_CHOICE | pending encounter | 공격·협력·후퇴 |
 | EVENT_CHOICE | pending event | 선택 결과 |
 | EMERGENCY_ESCAPE | 탈출 조건 | 보전율·retire |
@@ -879,7 +884,7 @@ return delta + version
 
 elapsedTicks + 1
 → UpdateDungeonGlobalClocks (폐쇄·보스 세션 시계, 실패 또는 TIMEOUT이면 즉시 반환)
-→ UpdateEarthquake (지진 임시 폐쇄 만료)
+→ UpdateEarthquake (구버전 임시 간선 폐쇄 만료 → 경고 구역 HP 감소·붕괴 → 폐쇄 노드 잔류 소대 밀어내기)
 → HiddenBossAltarDomainLogic.AdvanceSummon (실패 시 즉시 반환)
 → 활동 가능 소대 게이지 충전
 → 소대 기동력·이벤트 효과 만료
@@ -934,7 +939,7 @@ DecisionTrace는 상위 K 후보, forced rule, score breakdown, tie-break 이유
 
 `AutoExplorationDecisionLogic.TickStrategyPlan`은 한 소대의 한 번의 판단 동안 간선 인덱스와 출발 노드 기준 경로 테이블을 공유합니다. `FinishBtTick`은 명령과 진단을 확정한 뒤 `ClearDecisionCaches`로 판단용 캐시를 폐기하며, 이후 조우와 다음 소대의 경로 조회는 현재 위치·상태·통로를 기준으로 계산합니다. 이 캐시 정리 자체는 전략 목표를 삭제하지 않습니다. 다만 수동 탐험 라이벌의 `SupportTryReuseNpcStrategyObjective`는 pending 객체가 있으면 목표를 지우고 전체 전략을 재평가하며, 현재 정상 초기화·명령 적용 뒤의 `{kind="NONE"}`도 차단합니다. 이 조건만 완화하면 미발견 경로·생존 판단을 건너뛸 수 있으므로 목표 재사용 활성화는 별도 보류 사항입니다.
 
-수동 탐험 라이벌의 `SupportAdvanceNpcPartyStep → SupportNormalizeNpcStrategyDecision → ApplyCommand` 경로는 `USE_CENTRAL_GATE`·`OPEN_REST_PORTS`·`EMERGENCY_ESCAPE`·`ROUT`·`AMBUSH`를 그대로 전달하고, `ENCOUNTER_CHOICE`는 선택 인자까지 유지합니다. 이 명령들은 잔류 `nodeId`·`targetNodeId` 때문에 이동이나 대기로 바뀌지 않으며 이전 이동 목표를 지웁니다. `MOVE_PARTY`는 인접 첫걸음으로 변환하고, 플레이어 버튼이 없는 `REST`·`USE_NODE`는 야영(`WAIT`)으로 바꿉니다(2026-10-16). NPC의 종료는 플레이어가 계속 ACTIVE인 탐험 전체를 종료시키지 않습니다. 검증 범위와 재검토 조건은 [NPC 명령 정규화 완료 기록](../../Archive/Operations/20261008/Reviews/2026-09-13/NPC_Command_Normalization_Review_20260913.md)에 있습니다.
+수동 탐험 라이벌의 `SupportAdvanceNpcPartyStep → SupportNormalizeNpcStrategyDecision → ApplyCommand` 경로는 `USE_CENTRAL_GATE`·`OPEN_REST_PORTS`·`EMERGENCY_ESCAPE`·`ROUT`·`AMBUSH`를 그대로 전달하고, `ENCOUNTER_CHOICE`는 선택 인자까지 유지합니다. 이 명령들은 잔류 `nodeId`·`targetNodeId` 때문에 이동이나 대기로 바뀌지 않으며 이전 이동 목표를 지웁니다. `MOVE_PARTY`는 인접 첫걸음으로 변환하고, 플레이어 버튼이 없는 `REST`·`USE_NODE`와 남은 `WAIT`·첫걸음 없는 이동은 계속 이동(`SupportNpcKeepMovingCommand`)으로 바꿉니다(2026-10-24, 열린 통로가 없을 때만 `WAIT`). NPC의 종료는 플레이어가 계속 ACTIVE인 탐험 전체를 종료시키지 않습니다. 검증 범위와 재검토 조건은 [NPC 명령 정규화 완료 기록](../../Archive/Operations/20261008/Reviews/2026-09-13/NPC_Command_Normalization_Review_20260913.md)에 있습니다.
 
 ## 14. 전투
 
@@ -1258,7 +1263,7 @@ CLOSED → LOADING → CONTENT
 CONTENT → SUBMITTING → CONTENT | ERROR
 ~~~
 
-- ClientOnly NavigationUILogic이 전역 화면 전환을 담당한다.
+- 전역 화면 전환은 ClientOnly `UIScreenStateLogic`(현재 layer·screen 소유, `Navigate`)·`UIScreenCoordinatorLogic`(액션 핸들러 등록)·`UITransitionLogic`(비동기 전환 연출)이 담당한다.
 - UI 표시/숨김은 Enable을 사용하고 Visible을 사용하지 않는다.
 - ButtonClickEvent handler를 저장하고 종료 시 해제한다.
 - Timer/Tween/Event를 화면 종료 때 정리한다.
@@ -1346,7 +1351,7 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 
 ### 18.2 Client playback
 
-ClientOnly ReplayDirectorLogic:
+ClientOnly CombatReplayDirectorLogic(보드 표시는 PlacementCombatPresenterLogic):
 
 - local cursor + speed
 - event type → visual cue adapter
@@ -1369,7 +1374,7 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 - 현재 `CreateRoundArchiveKey`는 준비된 저장마다 GUID 주소를 생성한다. 시즌 CAS에서 진 다른 편성의 아카이브가 확정 라운드의 본문을 덮어쓰지 않으며, 기존 키의 아카이브 읽기는 유지한다. 개인 보상은 이미 확정된 시즌 claim을 먼저 확인하므로 보상 티어 중지 후 재조회·재시도도 추가 지급 없이 기존 claim을 수용한다.
 
 - 릴리즈 최대 인원은 1이다. `EndgameApplicationLogic`은 각 요청에서 공용 `season:<seasonId>`를 읽고 등록·대기열·편성·마감 처리를 적용한다. 충돌하면 다시 읽어 명령을 재적용한다. 원격 참가자의 Entity 조회·Room 이동은 없다.
-- `ChampionsSeasonPartStorageLogic.CommitSeasonManifest`는 없는 키에 `UpdateAndWait`를 호출하지 않는다. 최초 생성은 `DE_CHAMPIONS_INIT_V1`의 시즌 키 원자 증가에서 1을 받은 작성자만 `SetAndWait`한다. 이후에는 읽은 manifest 원문과 비교하는 CAS만 허용한다. 초기화는 공용 게임 문서 생성에 한정하며 계정·서버 소유권이나 장애 인계가 아니다. 저장 응답 유실은 재조회로 확인하고 불확실한 Set을 반복하지 않는다. 명백한 크레딧 거절과 키 부재가 함께 확인된 경우에만 초기화 카운터를 되돌린다.
+- `ChampionsSeasonPartStorageLogic.CommitSeasonManifest`는 없는 키에 `UpdateAndWait`를 호출하지 않는다. 최초 생성은 `DE_CHAMPIONS_INIT_V1`의 시즌 키 원자 증가에서 1을 받은 작성자만 `SetAndWait`한다. 이후에는 읽은 manifest 원문과 비교하는 CAS만 허용한다. 초기화는 공용 게임 문서 생성에 한정하며 계정·서버 소유권이나 장애 인계가 아니다. 저장 응답 유실은 재조회로 확인하고 불확실한 Set을 반복하지 않는다. 명백한 크레딧 거절과 키 부재가 함께 확인된 경우에만 초기화 카운터를 되돌린다. 배포 저장 경로의 최초 작성자는 크레딧 거절 뒤에도 같은 선출 값을 유지해 재시도한다. 그 작성자가 재시도 성공 전에 나가면 `PlayerBootstrapLogic.OnUserLeave`가 계정 퇴장 저장을 끝낸 뒤 composition 포트(`LeaveRelease`)로 `ChampionsCommandRecoveryLogic.ReleaseInitializerOnLeave`를 호출한다. 마지막 Set이 1000005로 끝났고 선출 값이 1이며 시즌 키를 다시 읽어 부재가 확인될 때만 `ChampionsSeasonPartStorageLogic.ReleaseRejectedInitializer`가 카운터를 0으로 되돌린다. 응답 불명·읽기 실패·진행 중 Set이면 되돌리지 않는다.
 - 시즌 조각·아카이브를 먼저 저장한 뒤 manifest를 확정하는 기존 순서를 유지한다. 성공한 저장만 `ChampionsSeasonChangedEvent(SeasonId)`를 알린다. 1초 안의 알림을 시즌별로 합치며 알림 오류는 이미 확정된 저장 결과를 실패로 바꾸지 않는다. 이벤트에는 명단·계정 식별자·전투 결과가 없다.
 - `ChampionsSeasonRefreshLogic`은 `MODAL/PRODUCT_HOME`의 `CHAMPIONS`가 열려 있을 때 기존 인증된 `RequestGetSeason` 경로를 사용한다. 알림 기반 조회는 최소 5초 간격, 대기·경기 중 누락/마감 재확인은 15초 간격이며 `UIPresentationRuleData`의 `CHAMPIONS_REFRESH_*`가 소유한다. 리플레이나 다른 화면에서는 조회하지 않는다. 진행 중 명령과 조회의 요청 ID를 보존하고, 30초 무응답 조회는 교체하고 명령 응답 유실은 조회로 재확인한다(`CHAMPIONS_READ_TIMEOUT_SECONDS`). 늦은 이전 응답은 기존 ID 검사에서 제외한다.
 - 유휴 상태는 계속 조회하지 않고 `ObserveSeason`이 서버 시각(`serverNowUtcMs`)·단계별 마감·다음 월 시작으로 예약한 경계에서 갱신한다. 등록 명단 선택용 `playerRegistration.rosterCandidates`는 소유자의 고정 명단 ID·이름만 투영하며 전투 스냅샷을 추가 공개하지 않는다. 서버 시각·명단 표시 정보는 응답 전용이고 기존 시즌 저장 형식에는 추가하지 않는다.
@@ -1561,27 +1566,17 @@ stop
 | PendingJobComponent | Component | Player Entity | ServerOnly/Target | stable key PendingJobs, 소대별 자동 탐험·시설 작업 |
 | PlayerRunStateComponent | Component | Player Entity | ServerOnly/Target | ActiveRun의 계정당 수동 Run 소유 |
 | PlayerLeagueComponent | Component | Player Entity | ServerOnly/Target | stable key League, 시즌·순위·진행권·pendingMatch 소유 |
-| DungeonRunServiceLogic | Logic | World session | ServerOnly | ProfileCode + runId registry, 20Hz headless |
-| DungeonRunControllerComponent | Component | Instance map root | ServerOnly | 직접 조작형 확장 전투를 도입할 때만 사용 |
-| DungeonCombatControllerComponent | Component | Instance map root | ServerOnly | 직접 조작형 확장 combat |
-| CombatantComponent | Component | actor | ServerOnly/Sync | 직접 조작형 확장 transient |
-| DungeonAttackComponent | Attack derived | actor | native override | 직접 조작형 확장 Attack |
-| DungeonHitComponent | Hit derived | actor | native override | 직접 조작형 확장 Hit |
-| StatusEffectComponent | Component | actor | ServerOnly/Sync | 직접 조작형 확장 transient |
-| ProjectileComponent | Component | projectile | ServerOnly | 직접 조작형 확장 transient |
-| RunAiLogic | Logic | World session | ServerOnly | 자동 탐험 pure simulation |
+| ManualExplorationApplicationLogic | Logic | World session | ServerOnly | 수동 Run 명령 처리. Run 조회는 `ExplorationRunQueryLogic`, 스키마 보정은 `ManualExplorationRunDomainLogic` |
+| HeadlessCombatLogic | Logic | World session | ServerOnly | 화면 없는 전투 시뮬레이션과 cue 생성 |
+| AutoExplorationSimulationLogic / AutoExplorationDecisionLogic | Logic | World session | ServerOnly | 자동 탐험 시뮬레이션 / 행동 판단 |
 | CombatFormulaLogic | Logic | World session | ServerOnly | pure |
-| SettlementCoordinatorComponent | Component | Player Entity | ServerOnly | ActiveRun·Resources·Inventory·RunHistory 정산 |
-| NavigationUILogic | Logic | Client | ClientOnly | UI |
-| DungeonUILogic | Logic | Client | ClientOnly | node graph |
-| CombatUILogic | Logic | Client | ClientOnly | HUD/cue |
-| ReplayDirectorLogic | Logic | Client | ClientOnly | playback |
-| OperationResultData | Struct | value | n/a | RPC result |
-| RunSnapshotData | Struct/table | value | ServerOnly | stable key ActiveRun |
-| RunResultDraftData | Struct/table | value | ServerOnly | settlement input |
-| RewardCargoData | Struct/table | value | ServerOnly | transient |
-| RunStateChangedEvent | Event | runtime | ServerOnly | instance |
-| CombatCueEvent | Event/table | runtime/client | bridge | compact cue |
+| ExplorationSettlementServiceLogic | Logic | World session | ServerOnly | ActiveRun·Resources·Inventory·RunHistory 정산 |
+| UIScreenStateLogic / UIScreenCoordinatorLogic / UITransitionLogic | Logic | Client | ClientOnly | 화면 상태·액션 라우팅·전환 연출 |
+| ManualExplorationUILogic / ManualExplorationMapPresenterLogic | Logic | Client | ClientOnly | 탐험 화면·node graph |
+| ExpeditionCombatSessionOrchestratorLogic / PlacementCombatPresenterLogic | Logic | Client | ClientOnly | 전투 세션·배치 전투 HUD/cue |
+| CombatReplayDirectorLogic | Logic | Client | ClientOnly | playback |
+
+직접 조작형 확장 전투용 컴포넌트(맵 루트 컨트롤러, Attack/Hit 파생, 상태이상·투사체 컴포넌트)는 구현되어 있지 않다. 전투는 위 headless 시뮬레이션과 클라이언트 재생으로만 동작한다. RPC 결과·Run 스냅샷·정산 입력·전투 cue는 별도 Struct/Event 스크립트 없이 table로 주고받는다.
 
 ## 25. RPC catalog
 
@@ -1596,10 +1591,11 @@ stop
 | RequestCancelAutoExploration | 미정산 live·비-live 작업을 취소해 소대 슬롯 해제. Stage3 Ephemeral live는 시작 에너지 환불 없이 작은 header/runtime 정리, legacy live는 저장 성공 후 checkpoint 정리, 비-live는 기존 취소 자격·환불 규칙 유지 |
 | RequestClaimResult | 미확인 전투가 없는 FINISHED_UNCLAIMED 수동 탐험을 정산하며 저장된 CLAIMED 완료 결과의 중복 요청도 수용. claim 성공 뒤 `SettleMatch`가 같은 MANUAL pendingMatch의 식별을 검증하고, 기존 공개 run 투영과 저장된 COMPLETE cargo로 성과 점수를 반영 |
 | RequestGetLeague / RequestGetLeagueEntry | 시즌·순위·진행권과 출전 후보·고정 상대 로스터의 클라이언트 투영 반환. GetLeagueEntry만 열린 수동 경기와 일치하는 저장된 CLAIMED·COMPLETE cargo로 결산 대기를 먼저 복구; HOME GetLeague는 복구하지 않음 |
-| RequestStartLeagueMatch | 로스터 3명·`autoProgress` 검증 후 다이아 최초 등록 또는 삭제·은퇴한 주력의 재등록은 `registrationOnly`로 응답해 개인 마커와 익명 공개 소대를 저장하며 진행권·run을 생성하지 않음. AI 성장 단계와 고정 상대를 첫 편성에 맞춘 뒤 새 경기만 진행권을 소모하고 최초 `progressMode` 저장. 수동은 후속 `StartRun`, 자동은 ActiveRun 없이 자동 파견 화면 계약 반환. 실제 시작은 `ResolveEntryRunMatch`로 소대·던전·모드·대원 순서와 수동 시작 action을 검증하며 불일치 시 에너지 차감·run/job 생성을 하지 않음. 입장 거절은 첫 AI 성장 로스터를 고정하지 않음. 열린 경기의 시작 재요청은 `LEAGUE_MATCH_ALREADY_OPEN`으로 거절; 자동→수동 인계는 같은 접속의 기존 run/job에서 처리 공개 전투 소대는 확정된 modifiers(몬스터 패시브 포함)·성격과 적용 여부·피해 감소·회피·상태 저항·치명타·속성·방어 보정을 복사한다. 원래 없던 선택 수치는 추가하지 않고 명시적 0은 유지하며, 전투력·스탯을 재산정하거나 개인 대원 ID를 공개하지 않는다. 기존 저장본에 없던 보정은 소급 추정하지 않고 다음 발행부터 반영한다. 실제 라이벌 조우는 BuildRivalCombatEncounter의 rivalCombatants를 통해 대원용 전투 구성 경로를 재사용한다. 적 진영·배치·M ID는 유지하고 isRivalCharacter로 고유스킬 MP·발동과 원거리 행동을 허용한다. 전체 장착 스킬·숙련도·패시브·성격 보정과 최대 HP/현재 HP를 유지하며 매복 보너스는 원래 보정에 더한다. 일반 몬스터와 해당 필드 없는 구형 조우는 기존 경로를 사용한다. 공통 회복 경계 HeadlessCombatVitalEffectLogic.ApplyHealKindEffect는 HP 0 또는 alive=false인 대상의 회복·초과 회복 보호막·회복 기여도·cue를 생략한다. 같은 틱에서 사망 처리가 아직 끝나지 않은 대상도 되살리지 않으며 살아 있는 대상의 기존 회복량은 유지한다. |
+| ~~RequestStartLeagueMatch~~ (2026-10-23 제거, 당시 계약 기록) | 로스터 3명·`autoProgress` 검증 후 다이아 최초 등록 또는 삭제·은퇴한 주력의 재등록은 `registrationOnly`로 응답해 개인 마커와 익명 공개 소대를 저장하며 진행권·run을 생성하지 않음. AI 성장 단계와 고정 상대를 첫 편성에 맞춘 뒤 새 경기만 진행권을 소모하고 최초 `progressMode` 저장. 수동은 후속 `StartRun`, 자동은 ActiveRun 없이 자동 파견 화면 계약 반환. 실제 시작은 `ResolveEntryRunMatch`로 소대·던전·모드·대원 순서와 수동 시작 action을 검증하며 불일치 시 에너지 차감·run/job 생성을 하지 않음. 입장 거절은 첫 AI 성장 로스터를 고정하지 않음. 열린 경기의 시작 재요청은 `LEAGUE_MATCH_ALREADY_OPEN`으로 거절; 자동→수동 인계는 같은 접속의 기존 run/job에서 처리 공개 전투 소대는 확정된 modifiers(몬스터 패시브 포함)·성격과 적용 여부·피해 감소·회피·상태 저항·치명타·속성·방어 보정을 복사한다. 원래 없던 선택 수치는 추가하지 않고 명시적 0은 유지하며, 전투력·스탯을 재산정하거나 개인 대원 ID를 공개하지 않는다. 기존 저장본에 없던 보정은 소급 추정하지 않고 다음 발행부터 반영한다. 실제 라이벌 조우는 BuildRivalCombatEncounter의 rivalCombatants를 통해 대원용 전투 구성 경로를 재사용한다. 적 진영·배치·M ID는 유지하고 isRivalCharacter로 고유스킬 MP·발동과 원거리 행동을 허용한다. 전체 장착 스킬·숙련도·패시브·성격 보정과 최대 HP/현재 HP를 유지하며 매복 보너스는 원래 보정에 더한다. 일반 몬스터와 해당 필드 없는 구형 조우는 기존 경로를 사용한다. 공통 회복 경계 HeadlessCombatVitalEffectLogic.ApplyHealKindEffect는 HP 0 또는 alive=false인 대상의 회복·초과 회복 보호막·회복 기여도·cue를 생략한다. 같은 틱에서 사망 처리가 아직 끝나지 않은 대상도 되살리지 않으며 살아 있는 대상의 기존 회복량은 유지한다. |
 | RequestRechargeLeagueTicket | 서버 UTC 지급·보유 상한·일일 충전 한도·차원 결정 잔액을 검증하고 결제 성공 뒤 진행권 증가 |
 | RequestAcknowledgeLeagueSettlement | 클라이언트의 2단계 정산 연출 완료 ACK를 받아 pendingSettlement를 해제하고 필요 시 시즌 롤오버 진행 |
 | RequestExecuteOperatorCommand / RequestGetOperatorCandidates | Maker Play에서만 텍스트 콘솔 명령 실행·후보 목록을 제공하며 인증된 ProfileCode의 `roster:v2` 역할·허용 목록·감사를 검증. 라이브의 버튼형 운영 업무는 RequestExecuteOperatorForm과 개별 운영 RPC를 사용. 명부가 있는 경우 v1 이관 실패·철회 경합에서 옛 권한으로 되돌아가지 않으며 이관 전 REVOKE도 차단 행을 저장. 최초 제작자는 명부를 한 번 자동 생성하고, 첫 공동 SECURITY_ADMIN은 즉시 등록하며 이후 승격·활성 관리자 해임은 서로 다른 두 관리자의 7일 내 승인과 마지막 관리자 보호를 적용 |
+| RequestPreviewOperatorRepair / RequestCommitOperatorRepair / RequestGetOperatorRepairStatus | SECURITY_ADMIN의 ACCOUNT_REPAIR 권한으로 현재 인스턴스에서 로드된 계정의 표시·오디오 설정 보정 또는 frozen 증거가 있는 구형 탐험 정산 형식 변환만 제안·실행·조회한다. 기본 OFF인 RESILIENCE_OPERATOR_REPAIR_ENABLED와 각 수리 규칙의 스위치를 확인하며 임의 JSON·경제값 수정을 받지 않는다. preview에서 operationId·원본 크기·영향 영역·예상 쓰기 크레딧을 고정하고 actor INTENT/BIND를 먼저 보관한다. 기존 coordinator가 정확한 원본 사본·변경 문자열·target receipt를 한 Transact로 저장하며 resetEpoch·원문·격리 revision·dirty 경합을 재검증한다. 자신을 대상으로 할 때는 actor RPC 종료 뒤 단발 callback으로 재검증하며 업무 busy를 우회하지 않는다. ACCEPTED/PENDING은 저장 완료가 아니고, CONFIRMED는 영수증으로 확정하며, 확실한 미제출만 NOT_STARTED로 반환한다. 결과 불명은 같은 거래를 자동 확인하고 감사 장애는 복구된 플레이를 다시 막지 않는다. OFF에서도 기존 결과 조회·확정 후 정리는 유지하며 금액·영수증·소유권의 답을 추정할 수 없는 경제 오류는 격리와 증거 확인 상태를 유지한다. |
 | RequestClaimAutoExploration | Stage3 일반 정규 live는 종료·모든 전투 확인 후 current RAM 또는 durable terminal draft를 정산. legacy live는 확정 checkpoint, 기존 비-live는 종전 계산·정산 경로 사용. 멱등 정산·archive/RunHistory/FactOutbox 계약 유지 |
 | RequestGetShop | 서버 상품 카탈로그와 공개 가능한 잔액·보유 편의권 반환 |
 | RequestPurchaseShopProduct | 서버 가격·통화·지급량으로만 구매하고 저장 ACK 뒤 결과 반환 |
@@ -1872,7 +1868,7 @@ package를 설치하기 전 README, component 충돌, 저장 key, authority를 �
 | 55 | §5.2·§6 result/error/delta |
 | 56 | §9 idempotency |
 | 57 | §8.5 CAS concurrency |
-| 58 | §8 PlayerDBManager, no generic repository |
+| 58 | §8 PlayerDBManagerComponent, no generic repository |
 | 59 | §8.2 key schema, no relational schema |
 | 60 | §18 compact summary, no runtime blob |
 | 61 | §6.4 durable pending action, no worker outbox |
@@ -1883,7 +1879,7 @@ package를 설치하기 전 README, component 충돌, 저장 key, authority를 �
 | 66 | §6 mLua RPC networking |
 | 67 | §7 DataSet snapshot/version |
 | 68 | §17.4 node graph |
-| 69 | §18 ReplayDirectorLogic |
+| 69 | §18 CombatReplayDirectorLogic |
 | 70 | §18.2 Entity/GridView reuse |
 | 71 | §17 popup/toast/modal |
 | 72 | §7.2·§17.5 localization/accessibility |
@@ -1982,7 +1978,7 @@ package를 설치하기 전 README, component 충돌, 저장 key, authority를 �
 | 등급·테마별 다수 몬스터 | headless encounter snapshot | 일반 후보 풀 최소 2종·복수 적 배치 |
 | 자원 채집과 함정 하위 사건 | activity state + 미니게임 token | drag·판정·채집 재개 |
 | 20Hz 전투 | pure headless engine | same seed step golden |
-| Client replay | bounded cue + VisualReplayDirector + AvatarGUIRenderer | HP·hit/death·재생 속도가 결과 불변 |
+| Client replay | bounded cue + CombatReplayDirectorLogic/PlacementCombatPresenterLogic + AvatarGUIRenderer | HP·hit/death·재생 속도가 결과 불변 |
 | 복합 정산 | Resources·Inventory·Characters·RunHistory + AppliedOps | duplicate claim no-op |
 | 사용자별 Run | PlayerRunState/ProfileCode+runId | 동시 사용자 미혼합 |
 | version concurrency | expectedVersion/UpdateAndWait | stale no mutation |
@@ -2107,21 +2103,22 @@ SpawnByModelId parent는 nil이 아니다.
 ### 36.1 권위와 저장
 
 - 이적시장 전역 상태는 순수 상태 전이 로직과 별도 저장 어댑터로 분리한다.
-- Published·Maker 모두 GlobalDataStorage CAS를 사용한다(`TransferMarketStorageLogic`). 2026-10-10까지 Maker는 서버 메모리에 시장을 두어, Maker를 껐다 켜면 방출 매물·입찰·환불이 사라지고 이미 차감된 입찰 메소만 남았다. Maker 테스트 플레이의 DataStorage는 플레이를 끝내도 유지되므로(설정 → 데이터 스토리지에서만 초기화) 이제 재시작 뒤에도 매물·입찰이 이어진다. 방출 매물은 서버 전역 상태가 되어 첫 입찰 없이 최대 `USER_LISTING_MS`(7일) 대기하며 모든 계정이 시장 페이지에서 조회할 수 있다. 유저 매물의 첫 입찰은 그 시점부터 `AUCTION_MS`(24시간) 경매를 시작하고 이후 입찰로 연장하지 않는다. 서버가 마감·정산한다. Maker와 출시 환경은 저장소를 공유하지 않는다.
+- Published·Maker 모두 GlobalDataStorage CAS를 사용한다(`TransferMarketStorageLogic`). 2026-10-10까지 Maker는 서버 메모리에 시장을 두어, Maker를 껐다 켜면 방출 매물·입찰·환불이 사라지고 이미 차감된 입찰 메소만 남았다. Maker 테스트 플레이의 DataStorage는 플레이를 끝내도 유지되므로(설정 → 데이터 스토리지에서만 초기화) 이제 재시작 뒤에도 매물·입찰이 이어진다. 2026-10-21부터 매물은 시스템 일일 매물(`SYSTEM_DAILY`)뿐이며 생성 때 정한 마감까지 열린다. 유저 방출 매물(`USER_RELEASE`)은 더 만들지 않고, `USER_LISTING_MS`·`AUCTION_MS` 카탈로그 값은 읽지 않는다. 서버가 마감·정산한다. Maker와 출시 환경은 저장소를 공유하지 않는다.
 - 현행 시장 조회는 `RequestQueryTransferMarketPage` → `QueryMarketPage` → `BuildMarketPage`로 전체 매물/내 최고 입찰 필터를 적용한 뒤 서버 페이지를 반환한다. 페이지 최대 크기는 `PUBLIC_LISTING_MAX_ROWS`(24), 현행 UI 요청은 6행이며 `pageIndex/pageSize/pageCount/totalCount/filter`를 검증한다. 정렬은 남은 시간·매물 ID 순이다. 기존 `BuildMarketView`의 24개+내 입찰 DTO는 구형 호출과 명령 응답 호환용으로 유지한다. `PlaceBid`는 이 제한된 DTO 대신 저장 상태의 대상 매물을 서버에서 검증한다.
-- Player UserDataStorage와 전역 저장을 하나의 원자 트랜잭션으로 가정하지 않는다. 방출은 `RESERVE_RELEASE → 로컬 Characters·PendingJobs·Resources 저장 → ACTIVATE_RELEASE` saga를 사용한다.
-- 방출 커밋 UoW는 Characters·PendingJobs·Resources에 Squads·Inventory·GeneralMail(우편함이 있을 때)을 더한다. `ReleaseCharacter_CommitLocal`이 `RemoveCharacterFromAllSquads`→`DetachCharacterForMarket`→`SellOptimizedForCharacter`를 먼저 적용하고 실패하면 전체를 롤백·예약 취소한다. 정리는 작업 ID `market-release-cleanup:<listingId>`를 쓰며 재실행 시 더 지울 것이 없어 멱등이다. 성공 로그 `DE-MARKET RELEASE_CLEANUP`에 판매 장비 ID와 `saleGold`를 남긴다. 귀속 장비 판매가는 `PlayerInventorySupportLogic.PriceOptimizedSale`이 분해 보상 메소 규칙으로 계산한다(2026-10-09, 이전에는 `DestroyOptimizedForCharacter`로 소멸). 2026-10-10부터 판매 대금 총합은 같은 UoW에 참여한 GeneralMail 도메인에 `PlayerGeneralMailComponent.DeliverEquipmentSaleProceeds("market-release-sale:<listingId>")`로 우편 1통(`templateId=EQUIPMENT_SALE_PROCEEDS`, 첨부 `{"items":{"gold":N}}`, 90일, 문구 `SystemTextData`의 `equipment.sale.mail_*`)을 넣는다. 같은 키의 `delivered`·`mail:<키>`가 있으면 추가하지 않는다. `GENERAL_MAIL_ENABLED`가 꺼졌거나 우편함을 읽지 못했거나 저장 한도(`warnBytes`)를 넘으면 같은 키로 `AddGoldOnce` 즉시 지급한다. 이적 보상금은 계속 즉시 지급한다. 실패 시 전체 롤백·예약 취소하며, 재실행은 판매할 장비가 없어 `saleGold=0`이다. 결과 payload의 `saleGold`·`saleMailed`로 클라이언트가 보상 연출 카드를 정한다. 우편 배지 갱신은 응답 뒤 브리지(`GameRequestBridgeMarketLogic`/`GameRequestBridgeFacilityLogic`)가 `NotificationBadgeProjectionLogic.PushMail`로 한다. 은퇴 수령(`FacilityJobApplicationLogic.ClaimLifecycleJobMode`)도 정리 직후 `SellRetiredMemberGear`로 같은 판매·우편을 수행하며 키는 `retirement-cleanup:<jobId>`(판매)·`retirement-sale:<jobId>`(우편)다. 판매는 최초(비중복) 수령에서만 실행하고 중복 수령은 `SellRetiredMemberGear`를 부르지 않는다(판매 기능 전에 은퇴한 대원의 창고 장비 보호). 판매 대상(`OptimizedItemsFor`, 견적과 공용)에서 잠긴 장비와 `starter-package-weapon`은 빼며, 은퇴 판매는 각인 선택이 남은 장비를 건너뛰고 창고에 남긴다(방출은 `ValidateReleasePreparationData`가 이런 장비가 있으면 `ITEM_LOCKED`로 방출을 막는다, 2026-10-10).
-- `RemoveForMarket`는 Characters 공용 `lastActionId`만으로 중복 성공을 반환하지 않는다. 버전·잠금·정원 검사 후 실제 대원을 제거하며, `ReleaseCharacter_CommitLocal`도 `mutated=true`와 대상의 명단 부재를 확인해야 outbox·보상·활성화를 진행한다. 같은 방출의 재시도는 기존 전역 `releaseFingerprint`·outbox·종료 영수증이 소유한다. 새 저장 필드나 기존 ID 재해석은 없다(2026-10-13).
-- 로컬 제거 저장 전 `marketReleaseOutbox`를 함께 기록하고, 활성화 ACK 저장 전 서버가 끊기면 로그인 또는 다음 이적시장/우편함/방출 견적 조회에서 재활성화한다. 이미 커밋한 제거·보상은 전역 활성화 응답 실패만으로 rollback하지 않는다. outbox 정리용 UoW는 전역 활성화의 yield 이후에 시작해 오래된 PendingJobs snapshot으로 새 진행을 지우지 않는다. 복구는 `RECONCILE_RELEASES`로 자기 계정의 예약을 한 번에 대조한다. outbox에 있으면 활성화하고 없으면 RELEASE_PENDING 매물과 연결된 listingOrder/appliedOps만 제거한다. LoadComplete/LoadSucceeded가 참이고 로컬 저장이 진행 중이지 않을 때만 수행하며 다른 계정·활성 매물은 제거하지 않는다.
-- `REFRESH`는 다른 판매자의 RELEASE_PENDING도 `FindCommittedReleases`로 복구한다. `LoadReleaseOutbox`는 그 판매자의 **저장된** PendingJobs를 기존 평문/압축 코덱으로 읽어 ACTIVATE_PENDING 증거가 있는 매물만 공개하며, 다른 계정의 메모리나 미저장 outbox를 믿지 않는다. 증거 부재·손상·읽기 실패는 타인의 예약을 취소하는 근거가 아니다. 요청당 최대 8개 판매자를 오래 확인하지 않은 순서로 읽고, 같은 서버의 해당 판매자 재확인은 30초 간격으로 제한한다. 이는 업무 조회 비용 제한이며 계정 세션 잠금/lease가 아니다. CAS 재시도는 같은 확인 증거를 재사용한다.
-- 직접 활성화·자기 outbox 복구·타인 조회 복구는 모두 `PublishRelease`를 사용한다. 최초 RELEASE_PENDING→LISTED 전환에서만 `publishedAtUtcMs`와 공개 후 7일인 `acceptUntilUtcMs`를 기록한다. 이미 공개된 구형 매물의 날짜는 소급 변경하지 않으며 중복 활성화는 버전·기한을 늘리지 않는다. 최초 입찰 후 24시간 규칙은 그대로다.
-- 경쟁 입찰·마감은 전역 listing version/CAS로 직렬화하며 first-bid deadline은 최초 한 번만 설정한다.
+- Player UserDataStorage와 전역 저장을 하나의 원자 트랜잭션으로 가정하지 않는다. 2026-10-21부터 방출은 전역 시장을 쓰지 않는 계정 단독 저장이다(이전의 `RESERVE_RELEASE → 로컬 저장 → ACTIVATE_RELEASE` saga와 `CANCEL_RELEASE`·`RECONCILE_RELEASES`·`PublishRelease`는 제거했고, 해당 명령은 `MARKET_ACTION_INVALID`로 거절한다).
+- 방출 커밋 UoW는 Characters·PendingJobs·Resources에 Squads·Inventory·GeneralMail(우편함이 있을 때)을 더한다. `ReleaseCharacter_CommitLocal`이 `RemoveCharacterFromAllSquads`→`DetachCharacterForMarket`→`SellOptimizedForCharacter`를 먼저 적용하고 실패하면 전체를 롤백한다. 방출 식별자는 `releaseId = "release:" .. clientActionId`이며 정리는 작업 ID `market-release-cleanup:<releaseId>`를 쓰고 재실행 시 더 지울 것이 없어 멱등이다. 성공 로그 `DE-MARKET RELEASE_CLEANUP`에 판매 장비 ID와 `saleGold`를 남긴다. 귀속 장비 판매가는 `PlayerInventorySupportLogic.PriceOptimizedSale`이 분해 보상 메소 규칙으로 계산한다(2026-10-09, 이전에는 `DestroyOptimizedForCharacter`로 소멸). 2026-10-10부터 판매 대금 총합은 같은 UoW에 참여한 GeneralMail 도메인에 `PlayerGeneralMailComponent.DeliverEquipmentSaleProceeds("market-release-sale:<releaseId>")`로 우편 1통(`templateId=EQUIPMENT_SALE_PROCEEDS`, 첨부 `{"items":{"gold":N}}`, 90일, 문구 `SystemTextData`의 `equipment.sale.mail_*`)을 넣는다. 같은 키의 `delivered`·`mail:<키>`가 있으면 추가하지 않는다. `GENERAL_MAIL_ENABLED`가 꺼졌거나 우편함을 읽지 못했거나 저장 한도(`warnBytes`)를 넘으면 같은 키로 `AddGoldOnce` 즉시 지급한다. 이적 보상금(`ReleasePayout(snapshot)`)은 같은 UoW에서 `market-release-payout:<releaseId>` 영수증으로 즉시 지급한다. 실패 시 전체 롤백하며, 재실행은 판매할 장비가 없어 `saleGold=0`이다. 결과 payload의 `saleGold`·`saleMailed`로 클라이언트가 보상 연출 카드를 정한다. 우편 배지 갱신은 응답 뒤 브리지(`GameRequestBridgeMarketLogic`/`GameRequestBridgeFacilityLogic`)가 `NotificationBadgeProjectionLogic.PushMail`로 한다. 은퇴 수령(`FacilityJobApplicationLogic.ClaimLifecycleJobMode`)도 정리 직후 `SellRetiredMemberGear`로 같은 판매·우편을 수행하며 키는 `retirement-cleanup:<jobId>`(판매)·`retirement-sale:<jobId>`(우편)다. 판매는 최초(비중복) 수령에서만 실행하고 중복 수령은 `SellRetiredMemberGear`를 부르지 않는다(판매 기능 전에 은퇴한 대원의 창고 장비 보호). 판매 대상(`OptimizedItemsFor`, 견적과 공용)에서 잠긴 장비와 `starter-package-weapon`은 빼며, 은퇴 판매는 각인 선택이 남은 장비를 건너뛰고 창고에 남긴다(방출은 `ValidateReleasePreparationData`가 이런 장비가 있으면 `ITEM_LOCKED`로 방출을 막는다, 2026-10-10).
+- `RemoveForMarket`는 Characters 공용 `lastActionId`만으로 중복 성공을 반환하지 않는다. 버전·잠금·정원 검사 후 실제 대원을 제거하며, `ReleaseCharacter_CommitLocal`도 `mutated=true`와 대상의 명단 부재를 확인해야 보상을 진행한다. 같은 방출의 재시도는 `ReleaseCharacter`가 자격 검사보다 먼저 `Resources.appliedOps["market-release-payout:<releaseId>"]` 영수증과 대상 부재를 확인해 `duplicate=true`, 보상 0의 성공을 반환한다(재지급·보상 연출 없음). 같은 요청 ID로 아직 남아 있는 다른 대원을 방출하려 하면 `OPERATION_FINGERPRINT_CONFLICT`로 거절한다. 영수증은 기존 FIFO 보존 한도로 정리될 수 있으며 그 뒤의 재시도는 대상 부재로 `CHARACTER_NOT_FOUND`가 되어 역시 재지급하지 않는다. 새 저장 필드나 기존 ID 재해석은 없다(2026-10-13, 2026-10-21).
+- 2026-10-21 이후 방출은 `marketReleaseOutbox`를 기록하지 않는다(`EnqueueMarketRelease` 제거). 이전 방출이 남긴 행은 그 방출의 제거·보상이 이미 저장됐다는 증거일 뿐이므로 `ReconcileReleaseOutbox`가 시장에 아무것도 게시하지 않고 PendingJobs 단독 UoW(`MARKET_RELEASE_OUTBOX_RECONCILE`, ACK 작업 ID `market-release-retired:<listingId>`)로 확인 처리한다. LoadComplete/LoadSucceeded가 참이고 로컬 저장이 진행 중이지 않을 때만 수행하며, 저장 실패는 롤백해 행을 보존하고 다음 조회·재접속 복구(MARKET_RELEASES continuation)에서 다시 시도한다. 분기 키와 행 형식은 계속 읽으므로 구형 저장도 그대로 로드된다.
+- `REFRESH`는 더 이상 다른 판매자의 계정 저장을 읽지 않는다(`FindCommittedReleases`·`LoadReleaseOutbox` 제거). 대신 `RetireLegacyUserListings`가 `USER_RELEASE` 중 `RELEASE_PENDING`과 입찰 없는 `LISTED`를 `DELETED`(`deletedReason=RELEASE_LISTING_DISCONTINUED`, 대원 스냅샷 제거, 버전 증가)로 닫고, 기존 `PlanRetiredListings`/`ArchiveRetiredRecords`가 다음 쓰기에서 보관 기록(`retired:`, 판매자 `mr:`)으로 옮긴다. 영입 권리·환불은 만들지 않는다(방출 보상은 방출 때 지급됨).
+- 입찰이 성립한 구형 `BIDDING` 유저 매물은 저장된 `auctionEndsAtUtcMs`까지 입찰을 받고 `ProcessDueListings`/`FinalizeListing`이 낙찰 영입·환불·알림을 만든다. 입찰 없는 구형 `LISTED` 유저 매물은 닫히는 중이므로 `ApplyBid`가 첫 입찰을 `LISTING_NOT_AVAILABLE`로 거절하며, DEBITED 의도의 재시도는 이 기록된 거절로 기존 보상 경로를 탄다.
+- 경쟁 입찰·마감은 전역 listing version/CAS로 직렬화한다. 시스템 매물의 마감은 생성 때 정해지며 입찰로 연장하지 않는다.
 - 입찰은 후보 상태의 검증·직렬화 가능 여부를 먼저 검사하고, 확인한 전역 `marketVersion`과 대상 `listingVersion`, MARKET_BID/DEBITED 의도·escrow 차감을 Resources에 원자 저장한다. 지문은 계정·매물·금액의 JSON 배열이고 전역 요청 ID는 서버가 발급한다. 새 의도는 대상 매물이 그대로면 다른 매물·우편 변경 뒤에도 재시도하며, listingVersion이 없는 기존 의도는 종전 전역 버전 비교를 유지한다. bidOperations의 기존 결정 확인은 버전 비교와 다른 매물의 마감 처리보다 먼저 수행한다.
 - `PreparePersistenceDraft`가 환불 용량 예측과 실제 저장 준비의 공통 초안을 만들며, 예측만으로 컴포넌트를 변경하지 않는다. `PrepareMarketBidDebit`는 기존 소유자별 pin을 적용한 Resources 정리 뒤 신규 차감 상태가 `warnBytes`(24,576) 안에 드는지 확인한다. `maxBytes`(30,720)와의 차이는 결정/ACK 저장 여유로 남기고 부족하면 UoW를 되돌려 차감 저장 전에 거절한다. `SupportCanEvictFinancialReceipt`는 개수·바이트 정리에 공통으로 쓰이며 완료·ACK된 financialOps도 FIFO 정리한다. DEBITED·ACK 대기·미지원 상태·영구 보유권/공유 지급 증거는 보존한다. 이력 상한 64와 저장 스키마·키를 변경하지 않는다.
 - 전역 결정 확인 → 로컬 COMMITTED 또는 COMPENSATED 저장 → ACK_BID → 로컬 marketAckPending 해제 저장 순서다. 전역 결과가 불확실하면 차감 의도를 보존하고 재시도하며, 확정된 거절에만 원래 차감액을 한 번 환불한다. 미해결 입찰은 계정당 한 건으로 제한한다. 전역 결정이 없고 새 의도의 대상 listingVersion이 증가했으면 이전 CAS가 반영될 수 없으므로 BID_STATE_CHANGED로 보상한다. listingVersion이 없는 기존 의도에만 전역 marketVersion 증가를 같은 근거로 사용한다. 용량 부족으로 기록을 추가할 수 없을 때도 기존 상태의 version만 CAS 갱신해 늦은 입찰을 차단한 성공 응답을 받은 뒤 보상한다. 버전 역행이나 복구 CAS 결과 불명은 보상 근거가 아니다.
+- 계정 차감/수령 저장이 정상 ACK된 뒤 공유 처리만 실패한 경우도 `DeferConfirmedMarketWork`가 MARKET_BIDS / MARKET_ENTITLEMENTS continuation을 등록한다. 재접속 시 clean Resources의 MARKET_BID·refund marketAckPending 및 Characters의 수령 영수증을 같은 worker에 연결한다. 재확인·roll-forward 스위치 OFF는 새 실행만 멈추고 원래 영수증을 보존한다. ACK 미완료 표식이 없는 오래된 boolean 환불 영수증은 기존 fresh 조회의 재지급 없는 ACK 경로를 유지하며 부재한 표식을 추정해 새 거래를 만들지 않는다.
 - `PlayerResourceMarketDomainLogic.PendingBids`가 미완료 입찰의 단일 판정이며 신규 입찰·복구·초기화가 공유한다. MARKET 범위의 운영자 초기화는 저장된 작업의 현재 권한 확인 → 미완료 입찰 정산 → 최종 백업 → 계정 초기화 → 공유 purge 순서다. 정산 실패 시 초기화를 보류하며 `ApplyAccount`도 남은 미완료 의도를 거절한다. 거래 영수증 삭제로 초기화를 우회하지 않는다.
 - 전역 초기화: native `UpdateAndWait`는 없는 key를 만들지 않는다(2026-10-10 Maker에서 빈 expected value 갱신이 1000002를 반환해 시장 조회가 `MARKET_STORAGE_INIT_1000002`로 실패함을 확인). `TransferMarketStorageLogic.InitializeState`가 `DE_MARKET_INIT_V1` SortableDataStorage의 `<저장소명>:<상태 key>` 원자 증가 번호 1을 받은 서버 하나만 선출하고, 선출 서버도 한 번 더 새로 읽어 비어 있을 때만 빈 aggregate를 `SetAndWait`로 한 번 쓴다(2026-09-08 이전 빌드는 같은 key를 일반 Set으로 만들었으므로 기존 매물이 있으면 절대 덮어쓰지 않는다). 선출되지 않은 서버는 재조회만 하고, 아직 비어 있으면 재시도 가능한 실패로 닫는다. 쓰기 전 읽기 실패와, 할당량 거절(1000005)이면서 새 조회로 부재가 증명된 경우만 번호를 0으로 되돌린다. 시간 초과 등 결과가 불명확한 생성은 번호를 되돌리지 않는다.
-- 작은 상태는 기존 v1 문서를 유지한다. 일반 CAS 문서가 49,968 bytes를 넘거나 이미 분할된 상태라면 `MARKET_PARTS_1` 물리 envelope(schema 2)를 같은 `market:v1` key에 저장한다. listings/listingOrder/refunds/acquisitions/mails/appliedOps/bidOperations/metadata 8개 필드를 각각 최대 4,000 UTF-8 bytes의 불변 조각으로 분할한다. 논리 schema·ID·미수령 권리·영수증은 유지한다. 최초 전환 원본 v1 문자열의 별도 백업과 새 조각 전체를 BatchSet으로 확인한 뒤 작은 head만 CAS로 게시한다. 바이트가 같은 필드는 재사용하며 확정 CAS 뒤 교체된 조각만 정리하고 원본 백업은 남긴다. 현재 head의 누락/손상·알 수 없는 코덱은 저장을 차단한다. 명시적으로 충돌한 CAS는 `DiscardUnpublishedParts(plan.values)`로 그 시도에서 새로 쓴 미게시 키만 회수한다. 조각 staging이 부분 실패하면 head CAS를 보내지 않고 성공 ACK가 확인된 미게시 키를 같은 정리 경로로 회수한다. 성공 여부가 불명확한 staging 키와 결과 불확실 CAS의 조각, 재사용 조각·원본 백업은 삭제하지 않는다. 삭제 API 실패/누락 ACK는 `UNPUBLISHED_PARTS_PENDING` 경고를 남기며 충돌 결과와 정상 head를 바꾸지 않는다. 이미 분할된 head의 writer는 필드별로만 직렬화한다. 실제 BID/RESERVE 쓰기의 승인은 저장 계획이 담당하며 전체 aggregate를 추가 직렬화하던 중복 검사를 제거했다. 차감 전 `PrepareBid`의 직렬화 사전 검사는 유지한다. 분할 후 구형 writer는 schema 2를 거절하므로 롤백도 새 reader를 유지해야 하며, 원본 백업으로 이후 거래를 덮어쓰지 않는다. 논리 상태 전체 조회·CAS 경합은 남으므로 실제 저장 크레딧·누적 부하 검증은 별도다.
+- 작은 상태는 기존 v1 문서를 유지한다. 일반 CAS 문서가 49,968 bytes를 넘거나 이미 분할된 상태라면 `MARKET_PARTS_1` 물리 envelope(schema 2)를 같은 `market:v1` key에 저장한다. listings/listingOrder/refunds/acquisitions/mails/appliedOps/bidOperations/metadata 8개 필드를 각각 최대 4,000 UTF-8 bytes의 불변 조각으로 분할한다. 논리 schema·ID·미수령 권리·영수증은 유지한다. 최초 전환 원본 v1 문자열의 별도 백업과 새 조각 전체를 BatchSet으로 확인한 뒤 작은 head만 CAS로 게시한다. 바이트가 같은 필드는 재사용하며 확정 CAS 뒤 교체된 조각만 정리하고 원본 백업은 남긴다. 현재 head의 누락/손상·알 수 없는 코덱은 저장을 차단한다. 명시적으로 충돌한 CAS는 `DiscardUnpublishedParts(plan.values)`로 그 시도에서 새로 쓴 미게시 키만 회수한다. 조각 staging이 부분 실패하면 head CAS를 보내지 않고 성공 ACK가 확인된 미게시 키를 같은 정리 경로로 회수한다. 성공 여부가 불명확한 staging 키와 결과 불확실 CAS의 조각, 재사용 조각·원본 백업은 삭제하지 않는다. 삭제 API 실패/누락 ACK는 `UNPUBLISHED_PARTS_PENDING` 경고를 남기며 충돌 결과와 정상 head를 바꾸지 않는다. 이미 분할된 head의 writer는 필드별로만 직렬화한다. 실제 BID 쓰기의 승인은 저장 계획이 담당하며 전체 aggregate를 추가 직렬화하던 중복 검사를 제거했다. 차감 전 `PrepareBid`의 직렬화 사전 검사는 유지한다. 분할 후 구형 writer는 schema 2를 거절하므로 롤백도 새 reader를 유지해야 하며, 원본 백업으로 이후 거래를 덮어쓰지 않는다. 논리 상태 전체 조회·CAS 경합은 남으므로 실제 저장 크레딧·누적 부하 검증은 별도다.
 
 ### 36.2 지연 정산
 
@@ -2130,9 +2127,9 @@ SpawnByModelId parent는 nil이 아니다.
 - 낙찰 대원(acquisition)은 조회만으로 들이지 않는다(2026-10-10). `WithAcquisitionMails`가 아직 들이지 않은 PENDING acquisition마다 MARKET 우편 행(`mailId = entitlementId`, `claimable=true`, 첨부 `{character={name}}`)을 응답에 덧붙이며, 공유 시장 레코드의 수령권 자체가 우편이므로 새 저장 필드·스키마가 없다. 이 버전 이전에 낙찰된 수령권도 같은 우편으로 보인다. 유저가 [받기]/[모두 받기]를 누르면 `RequestClaimMarketAcquisition`(`entitlementId`, ""는 전부) → `ClaimMarketAcquisition` → `SyncEntitlementsClaiming(claimIds)`가 그 수령권만 정원 검사 후 가져오기·저장·ACK하고 계약 연출을 보낸다. 기존 `marketAcquisitionReceipts`로 재시도·중복 클릭에도 한 번만 들어온다. 이미 들인 수령권(영수증 또는 구버전 자동 수령으로 생긴 `MARKET_` 행)은 우편으로 다시 내놓지 않고 조회 때 ACK만 한다. 정원 부족(`ROSTER_CAPACITY_FULL`)·검증 실패(`MARKET_CHARACTER_INVALID`)는 그 수령권을 미확인 상태로 보류해 우편을 남긴다. 받은 우편은 수령권이 ACK되며 목록에서 사라진다(별도 수령 기록 없음). 롤백 시에도 수동 수령 정책과 §36.1의 분할 reader를 유지해야 한다.
 - 경쟁 입찰 환불도 `WithAcquisitionMails`가 MARKET 우편(`mailId=refund entitlementId`, 메소 첨부, 만료 없음)으로 투영한다. 기존 `RequestClaimMarketAcquisition` RPC는 `acquire:`와 `refund:` ID를 받으며 빈 ID는 두 종류의 전체 수령이다. 새 환불 생성 시간은 선택 필드로 보충하고 구형 권리도 그대로 수령한다. `AddGoldOnce`·금액 영수증 저장 이후에만 공유 ACK하며 구형 boolean 영수증은 재지급 없이 보충한다. 클라이언트는 성공한 메소 수령만 획득 오버레이로 보여 준다. `SyncEntitlementsClaiming`은 이미 지급된 권리를 먼저 ACK 복구하고, 실제 `SupportAddGoldOnce`의 직렬화 결과와 Resources `warnBytes`(묶음 목표)/`maxBytes`(차단 상한)로 신규 환불 묶음을 구성한다. `SyncEntitlementBatch`마다 지급 저장→공유 ACK를 끝내며 ACK 불확실 시 다음 묶음을 중단한다. 한 건도 상한에 들어가지 않으면 `MARKET_REFUND_STORAGE_FULL`로 미수령 권리를 유지한다. 뒤 묶음 실패 때 이미 지급된 분량은 성공한 일부 수령으로 반환하고 남은 우편을 보존한다. 대원 수령은 환불 처리 후 기존 정원/검증 규칙으로 처리한다.
 - 조회의 `SyncEntitlements`가 기존 지급 복구·로컬 저장 실패를 반환하면 `QueryMarket`·`QueryMailbox`는 성공 응답을 만들지 않고, `PlaceBid`도 새 입찰 의도와 차감 전에 종료한다. 명시적 일괄 수령은 앞서 확정한 묶음이 있으면 그 지급 사실과 남은 우편을 함께 응답하며 이미 지급한 분량을 롤백하지 않는다. 로컬 지급이 확정된 뒤 공유 ACK만 지연된 `ok=true / MARKET_ACK_PENDING`은 기존 영수증을 유지한 채 정상 복구 대상으로 취급한다.
-- `ProjectAfterEntitlements`는 확인된 REFRESH snapshot에서 이번에 처리한 ID만 제외해 응답한다. 지급 영수증이 로컬 보존 한도로 정리되어도 받은 우편을 다시 표시하지 않는다. 변경 없는 시장/우편 조회는 방출 복구+REFRESH의 2회 읽기이며 이전의 무조건 두 번째 REFRESH는 없다. `MarkMailRead`는 READ_MAIL이 확인한 state에서 환불·낙찰권을 합쳐 응답하므로 후속 조회 실패로 첨부를 잃지 않는다. 응답은 해당 확인 시점의 snapshot이며 이후 다른 유저의 거래는 다음 조회에서 반영한다.
+- `ProjectAfterEntitlements`는 확인된 REFRESH snapshot에서 이번에 처리한 ID만 제외해 응답한다. 지급 영수증이 로컬 보존 한도로 정리되어도 받은 우편을 다시 표시하지 않는다. 변경 없는 시장/우편 조회는 REFRESH 1회 읽기다(2026-10-21 방출 예약 대조 읽기 제거, 그 전에는 2회). `MarkMailRead`는 READ_MAIL이 확인한 state에서 환불·낙찰권을 합쳐 응답하므로 후속 조회 실패로 첨부를 잃지 않는다. 응답은 해당 확인 시점의 snapshot이며 이후 다른 유저의 거래는 다음 조회에서 반영한다.
 - 공개 매물 DTO의 `maximumBid`는 기존 `BID_AMOUNT_MAX`, `isOwnListing`은 조회자와 판매자의 일치 여부를 투영한다(표시용 안내만 바꾸며 입찰을 막지 않는다. 2026-10-10부터 `ApplyBid`는 판매자 본인의 입찰도 받는다). 저장 매물·계정 스키마·영구 키·영수증을 변경하지 않는다. 구형 DTO에 두 표시 필드가 없더라도 클라이언트는 읽을 수 있으며 최종 입찰 검증은 서버가 맡는다.
-- 캐릭터 인계는 `marketAssetId`, 환불은 `entitlementId`, 방출 보상은 `listingId` 기반 operation ID로 중복을 막는다.
+- 캐릭터 인계는 `marketAssetId`, 환불은 `entitlementId`, 방출 보상은 `market-release-payout:release:<clientActionId>` 영수증으로 중복을 막는다(2026-10-21 이전 방출은 `listingId` 기반).
 - 환불 영수증은 amount와 marketAckPending을 저장한다. 전역 ACK 이전에는 일반 appliedOps 개수/바이트 정리에서 제거하지 않고, ACK 후 새 로컬 UoW에서 해제한다. 전역 ACK만 성공한 뒤 끊겨도 다음 조회가 로컬 미해제 영수증을 대조해 정리한다.
 - 아직 남아 있는 구형 boolean 환불 영수증은 재지급 없이 pinned 기록으로 변환한다. 이미 삭제된 과거 영수증까지 복구한다고 가정하지 않는다.
 
@@ -2150,9 +2147,9 @@ SpawnByModelId parent는 nil이 아니다.
 
 2026-09-08 통합 당시 보안 회귀 172개 시나리오·381개 RPC 경계 검사와 정적 검사를 통과했다. Maker에서는 이적시장 Navigate 완료, `MODAL/TRANSFER_MARKET` 소유권과 조회 RPC 응답 OK를 확인했다. 당시 우편함은 `FEATURE_DISABLED`여서 데이터 조회 성공으로 세지 않았다. 그 실행은 아래 전체 시나리오 중 빈 우편함 직렬화·방출 견적/취소·Private Release 다중 계정 거래를 증명하지 않는다. 당시 근거는 [통합 검증 기록](../../Archive/Operations/20260911/UI_Branch_Merge_Verification_20260908.md), 장애 주입 범위는 [보안 구현 기록](../../Archive/Operations/20260911/Security_Hardening_20260908.md)에 보존한다. 현행 실행 절차와 미결 관리는 [런북](../Operations/Release_Runbook.md#이적시장-미완료-거래-복구)과 [Private Release 매트릭스](../Operations/Private_Release_Verification.md)를 따른다.
 
-- pure probe: 고정 방출 보상과 시작가 분리, 첫 입찰 24시간, outbid 환불, 낙찰 acquisition/mail, 7일 무입찰 삭제, UTC 일일 5명, 무장비.
+- pure probe: 고정 방출 보상, outbid 환불, 낙찰 acquisition/mail, UTC 일일 5명, 무장비. 2026-10-21부터 방출은 매물을 만들지 않으므로 첫 입찰 24시간·7일 무입찰 삭제는 이미 게시된 구형 경매에만 해당한다.
 - Maker runtime: 홈→이적시장/우편함, 실제 RPC 결과, 빈 우편함 직렬화, 방출 견적/취소, 화면 소유권과 Error 0.
-- Private Release: 2계정 이상 동시 입찰, 재접속 환불/획득, 24시간/7일 실제 deadline, 방출자 우편 도착.
+- Private Release: 2계정 이상 동시 입찰, 재접속 환불/획득, 시스템 매물 마감 실제 deadline, 방출 보상·판매 우편 도착.
 
 ## 37. 리소스와 프레젠테이션 자산 유지보수
 
@@ -2207,7 +2204,6 @@ SpawnByModelId parent는 nil이 아니다.
 | `CombatColliderLogic` | 공격자의 rangeCells 안 후보, 안정 정렬, `maxTargets`, 칸 착탄 |
 | `HeadlessCombatActionLogic` | `alive`와 `hp > 0`을 만족하는 유닛의 기절·선딜·회복·쿨다운·이동 처리 후 새 결정, MP 고유 스킬 발동 또는 일반 스킬/공격 |
 | `HeadlessCombatEffectLogic` | 피해, i-frame, 회복·상태·도발; 배치 전투의 위치 변경·넉백 비활성화 |
-| `MonsterNodeCombatFSMLogic` | 호환 facade. 로컬 판단 없이 cue 재생 경계만 유지 |
 
 `CombatDeterminismFixtureLogic.RunDiagnostics`는 Maker 서버에서 생산 코드를 같은 시드로 두 번
 실행해 일반 속성, 임시 피해감소, 보스, 다수 난전, 라이벌, HP 0 진입의 6개 시나리오 지문을 비교한다.
@@ -2232,7 +2228,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 로그인 후처리는 `GameplayFactOutboxLogic`·`GeneralMailLogic`·`GlobalMailCampaignLogic`·`PersonalMailDeliveryLogic`이 시작 시 `RegisterOrdered`로 등록한다. 기본 순서는 100·200·300·400이며 동일 priority는 hook ID로 정렬한다. 새 hook도 priority·ID 순서로 실행되고 같은 ID 재등록은 이전 콜백을 대체한다. 등록 목록은 월드 세션 종료 시 해제한다.
 
-`GLOBAL_MAIL` 훅은 최신 전역 캠페인 조회에 성공해야 완료된다. `LoadCampaignState`는 저장 어댑터의 `stale` 표시를 보존하며, `DeliverActiveCampaigns`는 조회 실패·손상된 스키마·오래된 대체값을 훅 오류로 전달한다. Registry의 기존 예외 처리와 DBManager의 `LOGIN_HOOK_FAILED`가 후속 훅·요청 허용을 막는다. 정상 NotFound와 기능 비활성화는 오류로 취급하지 않는다. 정상 재접속에서는 저장되지 못했던 미수령 우편의 철회를 메모리에 복구하고 dirty로 남겨 후속 저장 대상으로 삼으며, 이미 수령한 보상은 회수하지 않는다.
+`GLOBAL_MAIL` 훅의 최신 전역 캠페인 조회가 실패해도 독립 계정 로드는 계속된다. `LoadCampaignState`의 stale·손상·native 오류는 우편 정산 보류와 `MAIL.LOGIN.REGISTRY` 보고로 전달하고, 개인 우편을 비우거나 claimed/delivered 영수증을 변경하지 않는다. 캠페인 보상은 기존 fresh registry 검사 전에는 수령할 수 없다. 일시 오류는 기존 주기에서 자동 재확인하며, 결정적 손상은 기존 서버 주기 검증에서 정상 상태가 확인된 뒤 같은 접속에서 미수령 철회를 반영한다. RECHECK OFF에서는 새로운 장애 복구 조회를 멈춘다. 정상 NotFound와 기능 비활성화는 오류로 취급하지 않는다. 로그인 훅 자체의 영속 저장 보장과 온라인 재정합의 저장 ACK를 구분하며, 이미 수령한 보상은 회수하지 않는다.
 
 
 ### 2026-09-08 UI 통합 리뷰 보완
@@ -2298,3 +2294,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 
 등급 폴백 데이터 검증: `SkillEconomyCatalogLogic.EnsureLoaded_ParseGradeEconomy`는 `SkillGradeEconomyData.lowerGrade`의 존재 검증 뒤 자기/다중 순환을 거부한다. 정산의 `SettlementRewardPolicyLogic.SelectDroppedSkillId`도 같은 등급을 재방문하지 않으며 순환 진단으로 끝낸다. 정상 등급 하강·스킬 선택·기존 동결 cargo/영수증·저장 스키마는 유지한다.
+
+### 로드 격리 순서 (2026-10-20)
+
+성공한 저장소 페이지 읽기 → DecodePayloadsForLoad → 주 도메인 마이그레이션 → 의미 검증/격리 → 쓰기 가능한 키의 코덱 재작성 → publicOwnerId 보충 → 최종 hydrate → 보호 키를 제외한 Collect/Commit 순서다. 최종 hydrate는 identity 보충값을 component 저장 payload에 반영한다. 격리 시 새 bundle migration을 시작하지 않는다. 로그인 훅은 Registry의 격리 정책을 확인해 관련 업무만 보류한다. 허용 목록은 리그·우편·전투 기록·목표 3영역이며 핵심 7개 오류의 strict 처리는 남아 있다.

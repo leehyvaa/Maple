@@ -7,7 +7,6 @@ script UIScreenHistoryHubAdaptersLogic extends Logic
 		_UIScreenHistoryStateLogic:RegisterHistoryPort("PRODUCT_HOME", self:ProductHomeAdapter())
 		_UIScreenHistoryStateLogic:RegisterHistoryPort("SHOP", self:ShopAdapter())
 		_UIScreenHistoryStateLogic:RegisterHistoryPort("TRANSFER_MARKET", self:TransferMarketAdapter())
-		_UIScreenHistoryStateLogic:RegisterHistoryPort("LEAGUE_ENTRY", self:LeagueEntryAdapter())
 		_UIScreenHistoryStateLogic:RegisterHistoryPort("LIFECYCLE", self:LifecycleAdapter())
 		_UIScreenHistoryStateLogic:RegisterHistoryPort("LEAGUE_MATCH_SETTLEMENT", self:LeagueSettlementAdapter("LEAGUE_MATCH_SETTLEMENT"))
 		_UIScreenHistoryStateLogic:RegisterHistoryPort("LEAGUE_STANDINGS_TRANSITION", self:LeagueSettlementAdapter("LEAGUE_STANDINGS_TRANSITION"))
@@ -91,39 +90,6 @@ script UIScreenHistoryHubAdaptersLogic extends Logic
 					if listing.listingId == state.listingId then view.SelectedIndex = index break end
 				end
 				view:Render()
-				return true
-			end }
-	end
-
-	@ExecSpace("ClientOnly")
-	method table LeagueEntryAdapter()
-		-- League entry restores the still-available members, rival and auto-progress choice.
-		local history = _UIScreenHistoryStateLogic
-		return {
-			capture = function()
-				local view = _LeagueEntryUILogic
-				if view.PendingActionId ~= "" then return nil end
-				return {members = history:Copy(view.Selected), rival = view.RivalIndex,
-					detail = view.SelectedDetailCharacterId, automatic = view.AutoProgress}, nil
-			end,
-			open = function(state, pending)
-				pending.beforeData = _LeagueEntryUILogic.League
-				return { action = "OPEN_LEAGUE_ENTRY", payload = "" }
-			end,
-			apply = function(state, pending)
-				local view = _LeagueEntryUILogic
-				if view.League == pending.beforeData then return false end
-				view.Selected = {}
-				for _, id in ipairs(state.members) do
-					local candidate = view:FindCandidate(id)
-					if candidate ~= nil and candidate.available == true then table.insert(view.Selected, id) end
-				end
-				view.SelectedDetailCharacterId = state.detail
-				view.AutoProgress = state.automatic
-				view.RivalIndex = math.max(1, math.min(state.rival, math.max(1, #(view.Rivals or {}))))
-				view:RenderSelection()
-				-- The lineup screen (2026-10-11) has no rival panel; the index is kept only for history compatibility.
-				view:RenderAutoProgress()
 				return true
 			end }
 	end

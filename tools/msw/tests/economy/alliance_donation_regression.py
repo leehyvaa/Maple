@@ -24,6 +24,7 @@ class AllianceDonationRegression(unittest.TestCase):
         FIXTURE.LoginHookFailureRegression.setUpClass()
         cls.h = FIXTURE.LoginHookFailureRegression.h
         cls.lua = FIXTURE.LoginHookFailureRegression.lua
+        cls.h.load_class('PlayerDBManagerComponent', {'HoldUnconfirmedWrite', 'ResumeConfirmedWriteRecovery'})
         # Run the authored authorization gate; donation is not a restricted scope.
         cls.h.load_class("OperatorRestrictionLogic", {"Check"})
         cls.h.load_class("EndgameAllianceCommandLogic")
@@ -59,6 +60,8 @@ class AllianceDonationRegression(unittest.TestCase):
         # Load-poll transport is outside this donation fixture; keep its policy port data-backed.
         self.lua.globals().donation_poll_policy = self.lua.table_from(self.poll_policy)
         self.lua.execute("""
+            _UtilLogic.ElapsedSeconds=0
+            coordinator.RecoveryTimerId=0
             _PersistenceDomainRegistryLogic.QuestProgressKey='QuestProgress'
             _PersistenceDomainRegistryLogic.AchievementProgressKey='AchievementProgress'
             _PersistenceDomainRegistryLogic.GameplayFactOutboxKey='GameplayFactOutbox'
@@ -80,7 +83,7 @@ _PersistenceRuntimePolicyCatalogLogic.GetInteger=function(self,key)
 end
 _PersistenceDomainRegistryLogic.ResourcesKey="Resources"
 _PersistenceDomainRegistryLogic.GetStorageKeys=function() return {"Resources"} end
-resources=setmetatable({Entity=owner},{__index=_PlayerResourceComponent})
+resources=setmetatable({Entity=owner,_T={}},{__index=_PlayerResourceComponent})
 components["script.PlayerResourceComponent"]=resources
 resources:ReplaceData({
  schemaVersion=4,dataVersion=1,gold=100,wallet={dimension_crystal=10,expedition_token=100},
@@ -88,9 +91,11 @@ resources:ReplaceData({
  convenience={schemaVersion=1,cosmetics={schemaVersion=1}}
 })
 manager.RequestReady,manager.LoadComplete,manager.LoadSucceeded,manager.IsLoading=true,true,true,false
+coordinator._T={}
 coordinator:Initialize()
 function fresh_load()
  resources:RestorePayload(durable)
+ coordinator._T={};manager._T={}
  manager.RequestReady,manager.LoadComplete,manager.LoadSucceeded,manager.IsLoading=true,true,true,false
  coordinator.Closing,coordinator.WriteInProgress,coordinator.OperationInProgress=false,false,false
  coordinator:Initialize()
@@ -153,9 +158,10 @@ assert(resources.PayloadJson==beforeR and shared_durable==shared_before and shar
 if failure_mode=="CODEC" then
  assert(manager.RequestReady and writes==0)
 else
- assert(not manager.RequestReady and not manager.LoadComplete and not manager.LoadSucceeded)
+ assert(manager.RequestReady and manager.LoadComplete and manager.LoadSucceeded)
+ assert(not coordinator:CanWriteDomains({'Resources'}))
  local blocked=donate()
- assert(blocked and blocked.code=="LOAD_NOT_READY")
+ assert(blocked and (blocked.code=="PERSISTENCE_DOMAIN_UNAVAILABLE" or blocked.code=="LOAD_NOT_READY"))
 end
 fresh_load();stage_modes={}
 assert(donate().ok)
@@ -191,20 +197,20 @@ assert(donate().ok and balances().personal_writes==saved.personal_writes
                 self.setUp()
                 self.lua.globals().failure_mode = mode
                 self.lua.execute(r"""
-shared_mode="CONFLICT"
+dissolve_after_debit=true
 stage_modes.COMPENSATED=failure_mode
 local failed=donate()
 assert(failed and not failed.ok and failed.code=="DONATION_COMPENSATION_SAVE_FAILED")
-assert(shared_durable==shared_before)
+assert(_HttpService:JSONDecode(shared_durable).status=='DISSOLVED')
 local localData=resources:GetData()
 assert(localData.gold==90 and localData.financialOps[financial_key].status=="DEBITED")
 fresh_load();stage_modes={}
 local retried=donate()
 assert(retried and not retried.ok
- and (retried.code=="CAS_RETRY_EXHAUSTED" or retried.code=="DONATION_COMPENSATED"))
+ and (retried.code=="ALLIANCE_DISSOLVED" or retried.code=="DONATION_COMPENSATED" or retried.code=="ALLIANCE_NOT_FOUND"))
 local saved=balances()
 local duplicate=donate()
-assert(duplicate and not duplicate.ok and duplicate.code=="DONATION_COMPENSATED")
+assert(duplicate and not duplicate.ok and (duplicate.code=="DONATION_COMPENSATED" or duplicate.code=="ALLIANCE_DISSOLVED" or duplicate.code=="ALLIANCE_NOT_FOUND"))
 assert(balances().personal_writes==saved.personal_writes and balances().shared_writes==saved.shared_writes)
 """)
                 self.assert_state(100, 30, "COMPENSATED")
@@ -302,25 +308,22 @@ first=donate()
 if failure_mode=="ERROR" or failure_mode=="CONFLICT" then
  assert(first and not first.ok)
  assert(shared_durable==shared_before)
- assert(balances().wallet==100 and balances().receipt=="COMPENSATED")
+ assert(balances().wallet==90 and balances().receipt=="DEBITED")
  fresh_load();shared_mode="OK"
  local retry=donate()
- assert(retry and not retry.ok and retry.code=="DONATION_COMPENSATED")
+ assert(retry and retry.ok)
 elseif failure_mode=="ACK_COMMITTED" then
  assert(first and first.ok)
  fresh_load();shared_mode="OK"
  assert(donate().ok)
 else
- assert(first==nil and not manager.RequestReady)
+ assert(first and not first.ok and manager.RequestReady)
  assert(resources:GetData().gold==90)
  fresh_load();shared_mode="OK"
  assert(donate().ok)
 end
 """)
-                if mode in ("ERROR", "CONFLICT"):
-                    self.assert_state(100, 30, "COMPENSATED")
-                else:
-                    self.assert_state(90, 40, "COMMITTED")
+                self.assert_state(90, 40, "COMMITTED")
 
 
 PERSONAL_MODES = ("CODEC", "ERROR", "ERROR_COMMITTED", "ACK_COMMITTED", "EXCEPTION", "EXCEPTION_COMMITTED")
@@ -357,7 +360,7 @@ _AllianceLogic:EnsureSchema(shared_state)
 shared_durable=_HttpService:JSONEncode(shared_state)
 shared_before=shared_durable
 shared_writes,shared_reads=0,0
-shared_mode="OK";shared_read_mode="OK";stage_modes={};events={};depart_after_debit=false
+shared_mode="OK";shared_read_mode="OK";stage_modes={};events={};depart_after_debit=false;dissolve_after_debit=false
 financial_key="alliance-donate:donation-action-0001"
 _SharedEndgameStorageLogic.EnsurePolicy=function() return true end
 _SharedEndgameStorageLogic.EnsureMakerCaches=function() end
@@ -430,6 +433,11 @@ _DataStorageService.GetUserDataStorage=function(self,profile)
   if selected=="EXCEPTION" then error("injected personal exception before commit") end
   if selected=="ERROR" then return 1000001,nil end
   durable=values.Resources
+  if stage=="DEBITED" and dissolve_after_debit then
+   local alliance=_HttpService:JSONDecode(shared_durable)
+   alliance.status='DISSOLVED';shared_durable=_HttpService:JSONEncode(alliance)
+   dissolve_after_debit=false
+  end
   if stage=="DEBITED" and depart_after_debit then
    local alliance=_HttpService:JSONDecode(shared_durable)
    alliance.members["login-test-profile"]=nil

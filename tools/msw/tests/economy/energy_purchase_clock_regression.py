@@ -46,7 +46,7 @@ class EnergyPurchaseClockRegression(unittest.TestCase):
             end
 
             save_ok, writes, persisted = true, 0, nil
-            manager = {LoadComplete=true, LoadSucceeded=true,
+            manager = {_T={}, LoadComplete=true, LoadSucceeded=true,
                 MarkDomainsDirty=function() end,
                 SaveDomainsAtomicAndWait=function(self, keys, reason)
                     writes = writes + 1
@@ -229,21 +229,23 @@ class EnergyPurchasePopupLifetimeRegression(unittest.TestCase):
                 assert(#purchaseRequests==1 and view.Bundles==1,'reopening sent a second charge under a new ID')
             end
             purchase_reply('unrelated',true,'OK')
-            assert(view.PendingActionId==original and view.PopupRoot.Enable)
+            assert(view.PendingActionId==original and not view.PopupRoot.Enable)
             purchase_reply(original,true,'OK')
-            assert(view.PendingActionId=='' and not view.PopupRoot.Enable and purchaseNotices==1)
+            assert(view.PendingActionId=='' and not view.PopupRoot.Enable and purchaseNotices==0)
             purchase_reply(original,true,'OK')
-            assert(purchaseNotices==1)
+            assert(purchaseNotices==0)
             view:Open();view:Confirm()
             assert(#purchaseRequests==2 and purchaseRequests[2]~=original)
             local retry=purchaseRequests[2]
             view:Cancel();view:Open()
             purchase_reply(retry,false,'SAVE_FAILED')
-            assert(view.PendingActionId=='' and view.StatusKey=='FAILED:SAVE_FAILED')
-            assert(view.PopupRoot.Enable and view.ConfirmButton.Enable)
+            assert(view.PendingActionId==retry and not view.PopupRoot.Enable)
+            purchase_reply(retry,false,'RESOURCE_LOW_dimension_crystal')
+            assert(view.PendingActionId=='')
+            view:Open();assert(view.PopupRoot.Enable and view.ConfirmButton.Enable)
         ''')
 
-    def test_late_energy_result_keeps_the_league_confirmation_and_updates_hud(self):
+    def test_late_energy_result_keeps_league_confirmation_and_defers_old_hud(self):
         self.lua.execute('''
             local view=purchaseView
             view:Open();view:Confirm()
@@ -253,7 +255,7 @@ class EnergyPurchasePopupLifetimeRegression(unittest.TestCase):
             assert(view.PendingActionId==original and view:IsLeagueMode())
             purchase_reply(original,true,'OK',{granted=100,hud={energyPurchase={
                 maxBundles=10,holdMax=1000,amount=100,crystalCost=1}}})
-            assert(hudApplies==1 and view.PendingActionId=='')
+            assert(hudApplies==0 and view.PendingActionId=='')
             assert(view.PopupRoot.Enable and view:IsLeagueMode() and view.LeagueTicket==ticket)
             assert(purchaseNotices==0 and #purchaseRequests==1)
             view:Cancel();view:Open()

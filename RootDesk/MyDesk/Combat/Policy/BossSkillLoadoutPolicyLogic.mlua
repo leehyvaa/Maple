@@ -81,6 +81,9 @@ script BossSkillLoadoutPolicyLogic extends Logic
 		if run == nil then return nil end
 		local frozen = run.frozenDungeonDefinition or {}
 		local dungeonId = frozen.dungeonId or run.dungeonId or (run.manual ~= nil and run.manual.dungeonId) or ""
+		-- Merged dungeons' bosses are the inner (higher) source's, so their loadouts key on that source.
+		local sources = dungeonId ~= "" and _MergedDungeonPolicyLogic:GetSources(dungeonId) or nil
+		if sources ~= nil then return sources.inner end
 		return dungeonId ~= "" and _DungeonCatalogLogic:GetDungeon(dungeonId) or nil
 	end
 

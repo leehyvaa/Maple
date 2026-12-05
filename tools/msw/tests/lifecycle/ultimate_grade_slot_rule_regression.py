@@ -63,7 +63,9 @@ class UltimateGradeSlotRule(existing.UniqueSelectionInheritance):
             local canonicalAtLevel=_SkillDefinitionCatalogLogic.CanonicalUniqueSkillIdAtLevel
             _SkillDefinitionCatalogLogic={EnsureLoaded=function() return true end,
                 CanonicalSkillId=function(self,id) return monsters[id or ''] ~= nil and id or '' end,
+                CanonicalOwnedSkillId=function(self,id) return monsters[id or ''] ~= nil and id or '' end,
                 GetSkill=function(self,id) return monsters[id or ''] end,
+                GetOwnedSkill=function(self,id) return monsters[id or ''] end,
                 LegacyAlias=function() return '' end,
                 ResolveRetiredSlotSkill=function(self,id) return id end,
                 GetUniqueSkill=function(self,id) return catalog:Get(id,1) end,

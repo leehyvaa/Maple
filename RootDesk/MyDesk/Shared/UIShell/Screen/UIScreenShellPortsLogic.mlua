@@ -7,6 +7,17 @@ script UIScreenShellPortsLogic extends Logic
 		-- Every key is listed in tools/msw/ui_composition_ports.csv; the shells call only these ports.
 		self:InstallSkillMasteryUILogicPorts()
 		self:InstallPartyStatusHudPresenterLogicPorts()
+		self:InstallExpeditionPresentationSupportLogicPorts()
+		self:InstallManualExplorationBagUILogicPorts()
+		self:InstallManualExplorationMapPresenterLogicPorts()
+		self:InstallPartyStatusHudUILogicPorts()
+		self:InstallLiveAutoExplorationHandoffLogicPorts()
+		self:InstallAccountMaintenanceOverlayLogicPorts()
+		self:InstallManualExplorationMapGraphPresenterLogicPorts()
+		self:InstallManualExplorationMapGraphRequestPresenterLogicPorts()
+		self:InstallInfiniteTowerBoardPorts()
+		self:InstallInfiniteTowerExitPorts()
+		self:InstallInfiniteTowerBackPorts()
 		self:RegisterDismissBackPorts()
 		self:RegisterDismissGuardPorts()
 		self:RegisterLayoutPorts()
@@ -83,7 +94,6 @@ script UIScreenShellPortsLogic extends Logic
 		_UIScreenDismissLogic:RegisterDismissPort("busy.DUNGEON_EXPEDITION", function()
 			return string.sub(_ExpeditionDispatchUILogic.RequestPhase, 1, 8) == "COMMAND:"
 		end)
-		_UIScreenDismissLogic:RegisterDismissPort("busy.LEAGUE_ENTRY", function() return _LeagueEntryUILogic.PendingActionId ~= "" end)
 		_UIScreenDismissLogic:RegisterDismissPort("busy.SHOP", function() return _ShopUILogic.PurchaseInFlight == true end)
 		-- Screen-owned popups without a cancel button.
 		_UIScreenDismissLogic:RegisterDismissPort("special.CHAOS_DISMISS", function()
@@ -120,14 +130,16 @@ script UIScreenShellPortsLogic extends Logic
 		end)
 		-- Tall screens grow the shop panel after Open rendered; the page then holds more product rows.
 		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.SHOP", function() _ShopUILogic:ApplyLayoutPageSize() end)
-		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.MANUAL_DUNGEON", function() _ManualExplorationMapPresenterLogic:RefreshTerrainLayout() end)
-		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.AUTO_REPLAY", function() _ManualExplorationMapPresenterLogic:RefreshTerrainLayout() end)
-		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.MINIGAME_TEST_RUN", function() _ManualExplorationMapPresenterLogic:RefreshTerrainLayout() end)
+		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.MANUAL_DUNGEON", function() _ManualExplorationUILogic:RefreshMapLayout() end)
+		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.AUTO_REPLAY", function() _ManualExplorationUILogic:RefreshMapLayout() end)
+		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.MINIGAME_TEST_RUN", function() _ManualExplorationUILogic:RefreshMapLayout() end)
 		_UISafeContentLayoutLogic:RegisterSafeContentPort("dispatchMemberRecycler", function() return _ExpeditionDispatchUILogic.MemberRecycler end)
-		_UISafeContentLayoutLogic:RegisterSafeContentPort("leagueMemberRecycler", function() return _LeagueEntryUILogic.MemberRecycler end)
 		_UISafeContentLayoutLogic:RegisterSafeContentPort("ownsEntityLayout", function(entity)
 			-- The terrain presenter owns tile sizes and camera offsets, including during viewport refits.
 			if entity.Path == "/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip/TerrainLayer" then return true end
+			-- The map owns escape placement and indicator children. The edge layer itself still fits the viewport.
+			if entity.Path == "/ui/ManualExplorationUI/ScreenRoot/Window/CommandPanel/EscapeButton" then return true end
+			if isvalid(entity.Parent) and entity.Parent.Path == "/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip/LandmarkEdgeLayer" then return true end
 			-- Warehouse owns its two content subtrees; common fitting must not refresh or centre their grids.
 			if _WarehousePresentationLogic.Context == nil or not _WarehousePresentationLogic:IsWarehouse() then return false end
 			return entity.Path == "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/EquipmentTab"
@@ -202,11 +214,151 @@ script UIScreenShellPortsLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void InstallInfiniteTowerBoardPorts()
+		-- The tower borrows the dungeon placement board; its start button reaches the tower session only by this port.
+		_PlacementCombatPresenterLogic:RegisterPreparedStartPort("TOWER", {
+			-- The board must also be staged for the tower; a manual board never answers to a tower session.
+			owns = function()
+				return _InfiniteTowerBattleSessionLogic:OwnsPreparation() and _ExpeditionPresentationUILogic.ReplayOwner == "TOWER"
+			end,
+			start = function(cellsJson, reopen) _InfiniteTowerBattleSessionLogic:Start(cellsJson, { run = reopen }) end
+		})
+		-- League duels (2026-10-23) borrow the same board: start needs the whole side placed, and an actor dropped
+		-- on the card strip leaves the formation.
+		_PlacementCombatPresenterLogic:RegisterPreparedStartPort("LEAGUE", {
+			owns = function()
+				return _LeagueDuelSessionLogic:OwnsPreparation() and _ExpeditionPresentationUILogic.ReplayOwner == "LEAGUE"
+			end,
+			canStart = function() return _LeagueDuelSessionLogic:CanStart() end,
+			start = function(cellsJson, reopen) _LeagueDuelSessionLogic:Start(cellsJson, { run = reopen }) end,
+			dropToHand = function(unitIndex, screenPoint) return _LeagueDuelSessionLogic:DropToHand(unitIndex, screenPoint) end
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallInfiniteTowerExitPorts()
+		-- After a tower battle the black exit cover hands back to the tower session instead of an exploration map.
+		_ExpeditionCombatSessionOrchestratorLogic:RegisterOwnerExitPort("TOWER", {
+			exit = function(action) _InfiniteTowerBattleSessionLogic:ReturnToDispatch(action) end,
+			release = function(reason) _InfiniteTowerBattleSessionLogic:OnBoardReleased(reason) end
+		})
+		-- A finished league game returns to the home (or its series settlement) under the same cover.
+		_ExpeditionCombatSessionOrchestratorLogic:RegisterOwnerExitPort("LEAGUE", {
+			action = "OPEN_PRODUCT_HOME",
+			exit = function(action) _LeagueDuelSessionLogic:ReturnHome(action) end,
+			release = function(reason) _LeagueDuelSessionLogic:OnBoardReleased(reason) end
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallInfiniteTowerBackPorts()
+		-- Back while a tower or league board is only prepared leaves it (tower tab / home).
+		_UIScreenDismissLogic:RegisterDismissPort("back.NODE", function()
+			if _InfiniteTowerBattleSessionLogic:CanRetreat() then
+				_InfiniteTowerBattleSessionLogic:Retreat()
+				return true
+			end
+			if _LeagueDuelSessionLogic:CanRetreat() then
+				_LeagueDuelSessionLogic:Retreat()
+				return true
+			end
+			return false
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void InstallSkillMasteryUILogicPorts()
 		-- The composition root knows both screens; mastery never resolves its parent globally.
 		_SkillMasteryUILogic:RegisterMutationRequestPort(function(operation, requestId, characterId, parentScreen)
-			_ExpeditionMaintenanceUILogic:TrackChildSkillMutation(operation, requestId, characterId, parentScreen)
+			return _ExpeditionMaintenanceUILogic:TrackChildSkillMutation(operation, requestId, characterId, parentScreen)
 		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallExpeditionPresentationSupportLogicPorts()
+		-- Presentation support reconciles the original manual claim without naming the recovery screen.
+		_ExpeditionPresentationSupportLogic:RegisterSettlementRecoveryPort({
+			consume = function(operation, envelope) return _ManualSettlementRequestRecoveryLogic:Consume(operation, envelope) end
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallManualExplorationBagUILogicPorts()
+		-- The carried bag refreshes the tactical gear row that reads it.
+		_ManualExplorationBagUILogic:RegisterTacticalBagPort({
+			render = function() _TacticalBagUILogic:Render() end
+		})
+		-- A bag drag released over the dungeon equipment window equips that piece (2026-10-22); a bag selection
+		-- re-renders the open window, whose equip button follows the selected bag kind.
+		_ManualExplorationBagUILogic:RegisterBagDropPort({
+			drop = function(row, point) return _DungeonEquipmentUILogic:DropBagRow("default", row, point) end,
+			selected = function() _DungeonEquipmentUILogic:Refresh("default") end
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallManualExplorationMapPresenterLogicPorts()
+		-- A node's pouch mark opens that node's loot window (2026-10-22).
+		_ManualExplorationMapPresenterLogic:RegisterLootMarkPort({
+			open = function(nodeId) _NodeLootUILogic:Open("default", nodeId) end
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallPartyStatusHudUILogicPorts()
+		-- A player portrait tap on the map opens that member's dungeon equipment window (2026-10-22), unless a
+		-- healing potion from the bag is waiting for its target (2026-10-24).
+		_PartyStatusHudUILogic:RegisterPortraitClickPort({
+			open = function(memberIndex)
+				if _ManualExplorationBagUILogic:TryUsePotionOn("default", memberIndex) then return end
+				_DungeonEquipmentUILogic:Open("default", memberIndex)
+			end
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallLiveAutoExplorationHandoffLogicPorts()
+		-- Manual presenters reach the live-auto screen only through this handoff capability set.
+		_LiveAutoExplorationHandoffLogic:RegisterLiveAutoPort({
+			configure = function(selection) _LiveAutoExplorationUILogic:Configure(selection) end,
+			hasLiveJob = function() return (_LiveAutoExplorationUILogic.JobId or "") ~= "" end,
+			isPresentationHeld = function() return _LiveAutoExplorationUILogic:IsPresentationHeld() end,
+			showWatchedChoice = function(button, available) _LiveAutoExplorationUILogic:ShowWatchedChoice(button, available) end,
+			watchInput = function(button) _LiveAutoExplorationUILogic:WatchInput(button) end,
+			send = function(sessionKey, command, battleId) _LiveAutoExplorationUILogic:Send(sessionKey, command, battleId) end,
+			resume = function(sessionKey) _LiveAutoExplorationUILogic:Resume(sessionKey) end,
+			handleResult = function(sessionKey, operation, resultEnvelope)
+				return _LiveAutoExplorationUILogic:HandleResult(sessionKey, operation, resultEnvelope)
+			end
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallAccountMaintenanceOverlayLogicPorts()
+		-- Background persistence recovery defers the unconfirmed league settlement flow.
+		_AccountMaintenanceOverlayLogic:RegisterSettlementDeferralPort({
+			defer = function(settlementId) _LeagueSettlementFlowLogic:DeferUnconfirmedSettlement(settlementId) end
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallManualExplorationMapGraphPresenterLogicPorts()
+		-- The map graph presenter enters and tracks the manual request recovery without naming that screen.
+		_ManualExplorationMapGraphPresenterLogic:RegisterRequestRecoveryPort({
+			enter = function(view) return _ManualRequestRecoveryLogic:Enter(view) end,
+			track = function(view, operation, requestId) return _ManualRequestRecoveryLogic:Track(view, operation, requestId) end
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallManualExplorationMapGraphRequestPresenterLogicPorts()
+		-- The request presenter hands owned late results and delivery failures to the manual request recovery.
+		_ManualExplorationMapGraphRequestPresenterLogic:RegisterRequestRecoveryPort({
+			state = function(context) return _ManualRequestRecoveryLogic:State(context) end,
+			consume = function(operation, envelope) return _ManualRequestRecoveryLogic:Consume(operation, envelope) end,
+			deliveryFailed = function(context, owner, acknowledged) _ManualRequestRecoveryLogic:DeliveryFailed(context, owner, acknowledged) end,
+			track = function(context, operation, requestId) return _ManualRequestRecoveryLogic:Track(context, operation, requestId) end
+		})
 	end
 
 end

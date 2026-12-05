@@ -16,6 +16,7 @@ function applyObjectiveRewardPreview(b) {
     color: '#1F3359', bold: true, alignment: 3, overflow: 2});
   b.patchComponent(row + '/Amount', 'MOD.Core.TextGUIRendererComponent',
     {Font: 'Maple', IsRichText: false, AllowAutomaticTranslation: false});
+  require('./patch_skill_stone_icons.cjs').authorSkillStoneIcon(b, row + '/Icon');
   return b;
 }
 if (require.main === module) {

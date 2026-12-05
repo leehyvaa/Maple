@@ -85,13 +85,13 @@ script SkillShowcaseArtEditorLogic extends Logic
 		if self.Catalog ~= nil then return end
 		self.Catalog = {monsters={},weapons={},monsterIds={},weaponIds={"UNARMED"}}
 		self.Catalog.weapons.UNARMED = {name="맨손"}
-		local monsters = _DataService:GetTable("MonsterVisualData")
+		local monsters = _GameDataRepositoryLogic:GetTable("MonsterVisualData")
 		for row=1,monsters:GetRowCount() do
 			local id = monsters:GetCell(row,"monsterId")
 			self.Catalog.monsters[id] = {name=_PresentationCopyCatalogLogic:Text(_PresentationAssetCatalogLogic:GetMonsterLocaleKey(id))}
 			table.insert(self.Catalog.monsterIds,id)
 		end
-		local weapons = _DataService:GetTable("EquipmentVisualData")
+		local weapons = _GameDataRepositoryLogic:GetTable("EquipmentVisualData")
 		for row=1,weapons:GetRowCount() do
 			if string.find(weapons:GetCell(row,"avatarSlot") or "","WEAPON",1,true) then
 				local id = weapons:GetCell(row,"templateId")

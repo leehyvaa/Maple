@@ -161,7 +161,7 @@ class InvasionReviewTests(unittest.TestCase):
             local owner={GetComponent=function(self, key)
                 if key=='script.PlayerDBManagerComponent' then return manager end
                 if key=='script.PlayerResourceComponent' then return resource end
-                if key=='script.PlayerSaveCoordinatorComponent' then return {WriteInProgress=false} end end}
+                if key=='script.PlayerSaveCoordinatorComponent' then return {WriteInProgress=false, _T={}} end end}
             _PersistenceDomainRegistryLogic={ResourcesKey='Resources', GetDescriptor=function()
                 return {componentType='script.PlayerResourceComponent'} end}
             local result=_ResourceExchangeApplicationLogic:ExchangeDimensionFragments(owner, 'once')

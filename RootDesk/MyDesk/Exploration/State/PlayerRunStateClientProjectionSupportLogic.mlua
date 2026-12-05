@@ -217,6 +217,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			nodeFunction = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(manual, party, party.nodeId)
 		end
 		local memberHud = self:BuildPlayerMemberHud(party, hpSummary.members)
+		local scout = _TacticalGearRunDomainLogic:GetActiveScout(party)
 		local pendingEncounter = self:ProjectClientEncounter(party.pendingEncounter)
 		if pendingEncounter ~= nil and pendingEncounter.kind == "SQUAD"
 			and type(manual) == "table" and type(manual.parties) == "table" then
@@ -226,6 +227,10 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			end
 		end
 		return {
+			-- Optional (node loot runs): the last bag overflow, so the map can say what fell onto the node.
+			lastBagOverflow = party.lastBagOverflow,
+			-- Optional (node loot runs): each member's worn dungeon pieces for the portrait equipment window.
+			memberEquipment = self:ProjectClientMemberEquipment(party),
 			partyId = party.partyId or "", ownerKind = party.ownerKind or "PLAYER", sourceKind = party.sourceKind or "PLAYER",
 			nodeId = party.nodeId or "", lastNodeId = party.lastNodeId or "",
 			ambushSenseBonus = (party.nodeId or "") ~= "" and (party.ambushNodeId == party.nodeId
@@ -237,6 +242,8 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			state = party.state or "ACTIVE", supply = party.supply or supplyDefault,
 			maxSupply = party.maxSupply or supplyDefault,
 			mobility = party.mobility or 0,
+			-- Optional { sense, tier, accuracyPercent } for the rail's magnifier chip; absent while danger sense is off.
+			dangerSense = manual ~= nil and _ExplorationDangerSensePolicyLogic:BuildSenseReadout(manual, party) or nil,
 			resourceDeltaSequence = party.resourceDeltaSequence or 0,
 			-- Omit empty event arrays: the native encoder cannot infer an empty table type.
 			resourceDeltas = #(party.resourceDeltas or {}) > 0
@@ -261,11 +268,16 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			pendingActivity = self:ProjectClientPendingActivity(party.pendingActivity, manual, party),
 			pendingEncounter = pendingEncounter,
 			cargo = self:ProjectClientCargo(party),
+			-- Tactical gear slots (READY/USED). Kept apart from cargo: never plundered, gone at run end.
+			tacticalGear = _TacticalGearRunDomainLogic:ProjectClientGear(party),
 			deferredNodeFunction = party.deferredNodeFunction == true, bossEngaged = party.bossEngaged == true,
 			deferredNodeId = party.deferredNodeId or "",
 			deferredNodeReason = party.deferredNodeReason or "",
 			nodeFunctionAmbush = party.nodeFunctionAmbush == true and party.deferredNodeFunction == true
 				and party.deferredNodeReason == "NODE_FUNCTION_CHOICE" and party.deferredNodeId == party.nodeId,
+			-- "SENSE" / "MOBILITY" while a monster choice may be evaded (2026-10-19); "" otherwise.
+			nodeFunctionEvade = party.deferredNodeFunction == true and party.deferredNodeReason == "NODE_FUNCTION_CHOICE"
+				and party.deferredNodeId == party.nodeId and tostring(party.nodeFunctionEvade or "") or "",
 			currentNodeFunction = nodeFunction ~= nil and {
 				schemaVersion = 2, applicable = nodeFunction.applicable == true,
 				kind = nodeFunction.kind or "NONE", scope = nodeFunction.scope or "NONE",
@@ -286,9 +298,18 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			visited = party.visited or { schemaVersion = 1 },
 			-- Nil when empty: JSONEncode rejects nested empty tables (LEA-3001 UnknownType), which failed the
 			-- whole run-detail read once a party had no revealed traps. Client readers already treat nil as none.
-			eventRevealedNodes = _MasterDataValueLogic:CopyJsonSafe(party.eventRevealedNodes),
-			eventRevealedTraps = _MasterDataValueLogic:CopyJsonSafe(party.eventRevealedTraps),
+			-- An active scout circle rides the event-reveal fields until the player's next action; it is
+			-- never written into the stored discovery maps.
+			eventRevealedNodes = self:MergeScoutNodeSet(party.eventRevealedNodes, scout ~= nil and scout.nodeTypes or nil),
+			eventRevealedTraps = self:MergeScoutNodeSet(party.eventRevealedTraps, scout ~= nil and scout.trapNodes or nil),
+			tacticalScout = scout ~= nil and { centerNodeId = scout.centerNodeId or "", radius = scout.radius or 0,
+				expiresAtCommandIndex = scout.expiresAtCommandIndex or 0 } or nil,
+			tacticalTrapNodes = _TacticalGearRunDomainLogic:ProjectClientOwnTraps(manual, party),
+			tacticalTrapNoticeSequence = party.tacticalTrapNoticeSequence or 0,
+			canPlaceTrap = party.tacticalGear ~= nil and _TacticalGearRunDomainLogic:CanPlaceTrapHere(manual, party),
+			tacticalRetreatMoves = type(party.tacticalRetreat) == "table" and (party.tacticalRetreat.remainingMoves or 0) or 0,
 			discoveredNodeTypes = self:ProjectClientDiscoveredNodeTypes(party, visitedNodes),
+			restSuppliedNodes = self:ProjectClientRestSuppliedNodes(party),
 			traceIntel = self:ProjectClientTraceIntel(party.lastTraceIntel),
 			knownFootprints = #knownFootprints > 0 and knownFootprints or nil,
 			explorationJournal = #explorationJournal > 0 and _AsyncSnapshotLogic:CopyValue(explorationJournal) or nil,
@@ -426,7 +447,11 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 				hpPercent = math.floor(math.max(0, source.dimensionalBoss.hp or 0) * 100
 					/ math.max(1, source.dimensionalBoss.maxHp or 100)) } or nil,
 			centralGateOpen = source.centralGateOpen == true,
+			centralGateUsed = source.centralGateUsed == true,
 			portsUsed = source.portsUsed or { schemaVersion = 1 },
+			-- Merged runs only (nil elsewhere): slain mid-boss ports and each mid-boss's remaining HP percent.
+			midBossPorts = self:CopyClientSafe(source.midBossPorts),
+			midBossHealth = self:ProjectMidBossHealth(source.midBosses),
 			closedEdges = source.closedEdges or { schemaVersion = 1 },
 			bossSession = bossSessionDto,
 			weeklyMutation = { id = weekly.id or "NONE",
@@ -437,7 +462,12 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 				restoreTick = earthquake.restoreTick or 0,
 				lastActivationTurn = earthquake.lastActivationTurn or 0,
 				overrides = earthquake.overrides or { schemaVersion = 1 },
-				restoreTicks = earthquake.restoreTicks or { schemaVersion = 1 } },
+				restoreTicks = earthquake.restoreTicks or { schemaVersion = 1 },
+				-- Quake zone (2026-10-24): the red warning nodes and their collapse tick; drain marks stay server-side.
+				zone = earthquake.zone ~= nil and { cycle = earthquake.zone.cycle or 0,
+					status = earthquake.zone.status or "", closeTick = earthquake.zone.closeTick or 0,
+					nodes = self:CopyClientSafe(earthquake.zone.nodes) } or nil,
+				closedNodes = self:CopyClientSafe(earthquake.closedNodes) },
 			fogState = { schemaVersion = fog.schemaVersion or 1, active = fog.active == true },
 			bossHealth = { schemaVersion = 1, healthVisibility = "PERCENT_ONLY",
 				monsterId = bossMonsterId,
@@ -490,7 +520,117 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			result[party.nodeId] = party.discoveredNodeTypes ~= nil
 				and (party.discoveredNodeTypes[party.nodeId] or "UNKNOWN") or "UNKNOWN"
 		end
+		-- Scout circle types are disclosed only while the reveal lasts.
+		local scout = _TacticalGearRunDomainLogic:GetActiveScout(party)
+		for nodeId, nodeType in pairs(scout ~= nil and scout.nodeTypes or {}) do
+			if result[nodeId] == nil or result[nodeId] == "UNKNOWN" then result[nodeId] = nodeType end
+		end
+		-- A rest node seen from the next node (or sensed) is known before the squad stands on it (2026-10-19).
+		for nodeId, nodeType in pairs(party.discoveredNodeTypes or {}) do
+			if result[nodeId] == nil and (nodeType == "REST" or nodeType == "PORT") then result[nodeId] = nodeType end
+		end
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MergeScoutNodeSet(table stored, table scouted)
+		-- Copies a stored reveal set and adds the live scout nodes; nil when both are empty (JSONEncode rejects {}).
+		local result = nil
+		for nodeId, value in pairs(stored or {}) do
+			if value == true then
+				result = result or {}
+				result[nodeId] = true
+			end
+		end
+		for nodeId, _ in pairs(scouted or {}) do
+			result = result or {}
+			result[nodeId] = true
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientRestSuppliedNodes(table party)
+		-- Rest nodes this squad already supplied at, so the map drops their oasis mark. Nil when none (an empty
+		-- nested table fails JSONEncode).
+		local result = nil
+		for nodeId, spent in pairs(party ~= nil and party.restSupplyClaimed or {}) do
+			if nodeId ~= "schemaVersion" and spent == true then
+				result = result or {}
+				result[nodeId] = true
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectMidBossHealth(table midBosses)
+		-- Nil outside merged runs; otherwise { [seatId] = { hpPercent, defeated, nodeId } } for every mid-boss, where
+		-- nodeId is the node it stands on now (it patrols around its seat since 2026-10-26).
+		if type(midBosses) ~= "table" then return nil end
+		local bpFull = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"))
+		local result = { schemaVersion = 1 }
+		for nodeId, state in pairs(midBosses) do
+			if nodeId ~= "schemaVersion" and type(state) == "table" then
+				result[nodeId] = { hpPercent = math.floor(math.max(0, state.remainingBp or bpFull) * 100 / bpFull),
+					defeated = state.defeated == true, nodeId = (state.nodeId or "") ~= "" and state.nodeId or nodeId }
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectMapLandmarks(table manual)
+		-- Map toggles (2026-10-19) show where the boss, the treasure chest and the altar are before they are found,
+		-- and every escape port once the port clock opens. Only those positions and states cross the boundary;
+		-- spent landmarks are left out. Nil when none. The awakened hidden boss rides the boss toggle at its current
+		-- node, and once the central gate opens (kill or invasion withdrawal) it is a port on the boss node: OPEN,
+		-- then CLOSED after its single squad went through.
+		if manual == nil or manual.graph == nil then return nil end
+		local rows = {}
+		local function add(nodeId, kind, state)
+			local node = _ExplorationRunQueryLogic:GetNodeForRun(manual, nodeId)
+			if node ~= nil then
+				table.insert(rows, { nodeId = nodeId, kind = kind, state = state, x = node.x or 0, y = node.y or 0 })
+			end
+		end
+		local environment = manual.environment or {}
+		local bossNodeId = _ExplorationRunQueryLogic:GetBossNodeId(manual)
+		local bossNode = bossNodeId ~= "" and _ExplorationRunQueryLogic:GetNodeForRun(manual, bossNodeId) or nil
+		-- Erosion replaces the original boss seat and blocks every exit, even if the gate was opened earlier.
+		local bossNodeAvailable = bossNode ~= nil and bossNode.eroded ~= true
+		local bossHealth = environment.bossHealth
+		-- The server run records the kill as bossDefeated (bossHealth exists only on the client projection).
+		if bossNodeAvailable and environment.invasionActive ~= true and environment.bossDefeated ~= true
+			and not (type(bossHealth) == "table" and bossHealth.defeated == true) then
+			-- It marks where the boss stands: off its seat while it chases a squad nearby (2026-10-26).
+			add(_ExplorationRunQueryLogic:GetMainBossNodeId(manual), "BOSS", "")
+		end
+		if bossNodeAvailable and environment.centralGateOpen == true then
+			add(bossNodeId, "PORT", environment.centralGateUsed == true and "CLOSED" or "OPEN")
+		end
+		local hidden = environment.hiddenBoss
+		if type(hidden) == "table" and hidden.active == true and hidden.defeated ~= true and (hidden.nodeId or "") ~= "" then
+			add(hidden.nodeId, "HIDDEN_BOSS", "")
+		end
+		-- Same clock reading as the escape slot (tick clock, or turns for legacy runs); a read never backfills.
+		local tickClock = environment.portClockVersion == 2 or (environment.portOpenTick ~= nil and environment.portOpenTick > 0)
+		local portOpen = environment.portOpenTick ~= nil and tickClock and (manual.elapsedTicks or 0) >= environment.portOpenTick
+			or (not tickClock and environment.portOpenTurn ~= nil and (manual.turn or 0) >= environment.portOpenTurn)
+		for _, nodeId in ipairs(manual.graph.nodeOrder or {}) do
+			local node = _ExplorationRunQueryLogic:GetNodeForRun(manual, nodeId)
+			local nodeType = node ~= nil and node.eroded ~= true and (node.nodeType or "") or ""
+			if nodeType == "TREASURE" then
+				local state = manual.nodeStates ~= nil and manual.nodeStates[nodeId] or nil
+				if state == nil or state.consumed ~= true then add(nodeId, "TREASURE", "") end
+			elseif nodeType == "ALTAR" then
+				if not _ManualExplorationNodeFunctionLedgerSupportLogic:IsHiddenAltarSpent(manual) then add(nodeId, "ALTAR", "") end
+			elseif nodeType == "PORT" and (portOpen or (environment.midBossPorts or {})[nodeId] == true) then
+				add(nodeId, "PORT", (environment.portsUsed or {})[nodeId] == true and "CLOSED" or "OPEN")
+			end
+		end
+		if #rows == 0 then return nil end
+		return rows
 	end
 
 	@ExecSpace("ServerOnly")
@@ -508,6 +648,8 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 		for nodeId, revealed in pairs(playerParty.eventRevealedNodes or {}) do
 			if revealed == true then result[nodeId] = true end
 		end
+		local scout = _TacticalGearRunDomainLogic:GetActiveScout(playerParty)
+		for nodeId, _ in pairs(scout ~= nil and scout.nodeTypes or {}) do result[nodeId] = true end
 		if playerParty.nodeId ~= nil and playerParty.nodeId ~= "" then
 			result[playerParty.nodeId] = true
 		end
@@ -573,9 +715,8 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 					injurySeverity = string.upper(snapshot.injurySeverity or "NONE")
 					local equipment = snapshot.equipmentBonuses or {}
 					local appearanceCode = _AppearanceCodeLogic:EnsureCode(snapshot)
-					appearance = _AvatarEquipmentAppearanceLogic:BuildWithWeaponTemplate(
-						_AppearanceCodeLogic:Decode(appearanceCode), snapshot.templateId or "",
-						equipment.weaponTemplateId or snapshot.weaponTemplateId or "")
+					appearance = _AvatarEquipmentAppearanceLogic:BuildWithEquipment(
+						_AppearanceCodeLogic:Decode(appearanceCode), snapshot.templateId or "", equipment, snapshot)
 				end
 				local maximum = nil
 				local current = nil
@@ -590,6 +731,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 				end
 				-- The HP bar hatches the part above this ceiling, which an injured member cannot heal back.
 				table.insert(rows, {memberIndex=memberIndex,
+					characterId=type(snapshot)=="table" and (snapshot.characterId or "") or "",
 					displayName=type(snapshot)=="table" and (snapshot.displayName or snapshot.baseName or snapshot.name or "") or "",
 					hpBp=math.floor(hpRow.hpBp or 0), hpPercent=hpRow.hpPercent or 0,
 					currentHp=current, maxHp=maximum,
@@ -725,9 +867,53 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			environment = environment,
 			combatDefeat = combatDefeat,
 			routedRivalNotices = self:ProjectRoutedRivalNotices(manual),
+			mapLandmarks = self:ProjectMapLandmarks(manual),
+			nodeLoot = self:ProjectClientNodeLoot(manual, playerParty, visitedNodes),
+			bagSlotLimit = _NodeLootDomainLogic:IsEnabled(manual) and _NodeLootDomainLogic:SlotLimit() or 0,
 			moveTargets = moveTargets,
 			currentNodeType = manual.currentNodeType or "START", stopReason = manual.stopReason or "NONE"
 		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientMemberEquipment(table party)
+		-- Worn dungeon pieces per member with their name key; nil on runs without the dungeon equipment rule.
+		if type(party.memberEquipment) ~= "table" or type(party.memberEquipment.members) ~= "table" then return nil end
+		local result = {}
+		for characterId, worn in pairs(party.memberEquipment.members) do
+			local pieces = { schemaVersion = 1 }
+			for _, slot in ipairs({ "WEAPON", "ARMOR", "ACCESSORY" }) do
+				local piece = worn[slot]
+				if piece ~= nil then
+					local definition = _EquipmentCatalogLogic:GetOwned(piece.templateId or "")
+					pieces[slot] = { templateId = piece.templateId, itemLevel = piece.itemLevel or 1,
+						owned = (piece.sourceItemId or "") ~= "",
+						localeKey = definition ~= nil and (definition.localeKey or "") or "" }
+				end
+			end
+			result[characterId] = pieces
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientNodeLoot(table manual, table playerParty, table visitedNodes)
+		-- A pouch shows only where the squad saw one (2026-10-25): its own node live with the rows, other nodes as
+		-- remembered marks without contents, kept until the squad stands there again (even if since emptied).
+		-- Unvisited neighbors no longer reveal their loot.
+		local result = { schemaVersion = 1 }
+		if not _NodeLootDomainLogic:IsEnabled(manual) or playerParty == nil then
+			return result
+		end
+		local here = playerParty.nodeId or ""
+		local rows = here ~= "" and _NodeLootDomainLogic:StoreRows(manual, here) or {}
+		if #rows > 0 then result[here] = { rows = rows } end
+		for nodeId, seen in pairs(type(playerParty.lootSighted) == "table" and playerParty.lootSighted or {}) do
+			if seen == true and nodeId ~= here and nodeId ~= "schemaVersion" then
+				result[nodeId] = { remembered = true }
+			end
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -822,6 +1008,11 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 		for _, neighborId in ipairs(graph.adjacency ~= nil and (graph.adjacency[playerNodeId] or {}) or {}) do
 			adjacentToPlayer[neighborId] = true
 		end
+		-- The altar's offering check reads the bag, so it runs only once an adjacent altar actually asks for it.
+		local altarOfferingReady = nil
+		-- Danger skulls (2026-10-24) on the nodes linked to the player's node; zero-skull nodes carry no field.
+		local danger = playerParty ~= nil and _ExplorationDangerSensePolicyLogic:BuildAdjacentDangerReads(manual, playerParty)
+			or { tier = "NONE", reads = {} }
 		for _, nodeId in ipairs(topology.nodeOrder) do
 			local previous = previousLayout ~= nil and previousLayout[nodeId] or nil
 			local source = _ExplorationRunQueryLogic:GetNodeForRun(manual, nodeId)
@@ -829,7 +1020,17 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 				local projectedType = visitedNodes[nodeId] == true and (source.nodeType or "UNKNOWN") or "UNKNOWN"
 				local projectedSite = visitedNodes[nodeId] == true and (source.resourceSiteKind or "NONE") or "NONE"
 				local randomSeat = source.eroded ~= true and _ExplorationRunQueryLogic:IsRandomNode(manual, nodeId)
-				local randomReady = false
+				-- "!" (2026-10-22): any node right next to the player, known or not, whose function would fire
+				-- on arrival now. Distant nodes never carry it.
+				local arrivalReady = false
+				if playerParty ~= nil and adjacentToPlayer[nodeId] == true then
+					if source.nodeType == "ALTAR" and altarOfferingReady == nil then
+						local offering = _HiddenBossAltarDomainLogic:OfferingState(manual, playerParty)
+						altarOfferingReady = offering.flowerEnabled == true or offering.crystalEnabled == true
+					end
+					arrivalReady = _ManualExplorationNodeFunctionLedgerSupportLogic:IsArrivalReady(
+						manual, playerParty, nodeId, altarOfferingReady == true)
+				end
 				if randomSeat then
 					-- Only the player's own live roll on its current node may surface the drawn role
 					-- (it drives the action buttons and choice popup); every other RANDOM seat stays RANDOM.
@@ -840,26 +1041,23 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 						projectedType = "RANDOM"
 						projectedSite = "NONE"
 					end
-					-- "!" marks a known RANDOM seat right next to the player that would fire on arrival now.
-					local known = visitedNodes[nodeId] == true or (playerParty ~= nil
-						and playerParty.discoveredNodeTypes ~= nil and playerParty.discoveredNodeTypes[nodeId] == "RANDOM")
-					if known and adjacentToPlayer[nodeId] == true then
-						randomReady = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(
-							manual, playerParty, nodeId).available == true
-					end
 				end
 				local randomNode = randomSeat and visitedNodes[nodeId] == true
 				local x, y = source.x or 0, source.y or 0
 				local order, key = source.presentationOrder or 0, source.presentationKey or nodeId
+				local dangerSkulls = danger.reads[nodeId]
+				local dangerTier = dangerSkulls ~= nil and danger.tier or nil
 				if previous ~= nil and previous.nodeId == nodeId and previous.nodeType == projectedType
 					and previous.resourceSiteKind == projectedSite and previous.randomNode == randomNode
-					and previous.randomReady == randomReady and previous.x == x and previous.y == y
-					and previous.presentationOrder == order and previous.presentationKey == key then
+					and previous.arrivalReady == arrivalReady and previous.x == x and previous.y == y
+					and previous.presentationOrder == order and previous.presentationKey == key
+					and previous.dangerSkulls == dangerSkulls and previous.dangerTier == dangerTier then
 					if not reuseLayout then nodeLayout[nodeId] = previous end
 				else
 					replaceNode(nodeId, { nodeId = nodeId, nodeType = projectedType, resourceSiteKind = projectedSite,
-						randomNode = randomNode, randomReady = randomReady, x = x, y = y,
-						presentationOrder = order, presentationKey = key })
+						randomNode = randomNode, arrivalReady = arrivalReady, x = x, y = y,
+						presentationOrder = order, presentationKey = key,
+						dangerSkulls = dangerSkulls, dangerTier = dangerTier })
 				end
 			elseif previous ~= nil then replaceNode(nodeId, nil) end
 		end

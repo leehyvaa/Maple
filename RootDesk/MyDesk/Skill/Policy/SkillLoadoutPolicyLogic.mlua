@@ -91,7 +91,7 @@ script SkillLoadoutPolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table MeetsRequirements(table character, string skillId, table context)
 		-- Evaluates weapon and stat requirements for one slot skill.
-		local skill = _SkillDefinitionCatalogLogic:GetSkill(skillId)
+		local skill = _SkillDefinitionCatalogLogic:GetOwnedSkill(skillId)
 		if skill == nil then
 			return { ok = false, code = "SKILL_NOT_FOUND" }
 		end
@@ -131,9 +131,9 @@ script SkillLoadoutPolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table LookupEquippedSkill(string raw, integer inheritedLevel)
 		-- Count exact unique stages and legacy family IDs at their recorded inherited level.
-		local skill = _SkillDefinitionCatalogLogic:GetSkill(raw)
+		local skill = _SkillDefinitionCatalogLogic:GetOwnedSkill(raw)
 		if skill ~= nil then return skill end
-		local unique = _UniqueSkillEvolutionCatalogLogic:Get(raw, math.max(1, inheritedLevel))
+		local unique = _UniqueSkillEvolutionCatalogLogic:GetOwned(raw, math.max(1, inheritedLevel))
 		if unique == nil then return nil end
 		return { id = unique.stageSkillId, kind = unique.activationMode == "PASSIVE" and "PASSIVE" or "ACTIVE",
 			grade = "COMMON", skillType = "ACTIVE" }
@@ -142,7 +142,7 @@ script SkillLoadoutPolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean HasSkill(table character, string skillId, string ignoredSlot)
 		-- Checks equipped slots using the data-authored maximum slot contract.
-		local canonical = _SkillDefinitionCatalogLogic:CanonicalSkillId(skillId)
+		local canonical = _SkillDefinitionCatalogLogic:CanonicalOwnedSkillId(skillId)
 		if canonical == "" or character == nil then
 			return false
 		end
@@ -150,7 +150,7 @@ script SkillLoadoutPolicyLogic extends Logic
 		for index = 1, maximumSlotCount do
 			local slot = "slot" .. tostring(index)
 			local raw = character.skillSlots ~= nil and (character.skillSlots[slot] or "") or ""
-			if slot ~= ignoredSlot and _SkillDefinitionCatalogLogic:CanonicalSkillId(raw) == canonical then
+			if slot ~= ignoredSlot and _SkillDefinitionCatalogLogic:CanonicalOwnedSkillId(raw) == canonical then
 				return true
 			end
 		end

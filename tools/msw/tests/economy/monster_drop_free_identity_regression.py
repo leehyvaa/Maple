@@ -22,6 +22,17 @@ BASE_SHA = "24d58d94ab43581d61ef67ada5f3f6dfca257a99809bc8c3d6e5fb0fb204f113"
 MAPPING = {"engraving_scroll_chaos": "engraving_scroll_chaos_free",
            "engraving_refine_stone": "engraving_refine_stone_free"}
 COUNTS = {"engraving_scroll_chaos": 38, "engraving_refine_stone": 27}
+# Approved later balance change (0bf5bfa52, DATA_EDIT_HERE.md): every BASE
+# mastery_stone row moved from 1200bp to 800bp. Only that chanceBp cell changes.
+MASTERY_RATE = {"entryId": "mastery_stone", "dropContext": "BASE",
+                "before": "1200", "after": "800", "count": 92}
+
+
+def mapped_chance(context, entry, chance):
+    if (context == MASTERY_RATE["dropContext"] and entry == MASTERY_RATE["entryId"]):
+        assert chance == MASTERY_RATE["before"]
+        return MASTERY_RATE["after"]
+    return chance
 
 
 # Exact additional BASE targeted-roll producer scope approved in final integration.
@@ -89,8 +100,10 @@ def baseline():
 def expected_bytes(raw):
     counts = dict.fromkeys(MAPPING, 0)
     targeted_count = 0
+    mastery_count = 0
     lines = []
     assert raw.splitlines()[0].split(b",")[3] == b"itemTemplateId"
+    assert raw.splitlines()[0].split(b",")[5] == b"chanceBp"
     for index, line in enumerate(raw.splitlines(keepends=True)):
         if index == 0:
             lines.append(line)
@@ -105,9 +118,16 @@ def expected_bytes(raw):
                 if item not in MAPPING:
                     targeted_count += 1
                 fields[3] = expected.encode("ascii")
+            chance = fields[5].decode("ascii")
+            expected_chance = mapped_chance(fields[1].decode("ascii"),
+                                            fields[2].decode("ascii"), chance)
+            if expected_chance != chance:
+                mastery_count += 1
+                fields[5] = expected_chance.encode("ascii")
         lines.append(b",".join(fields))
     assert counts == COUNTS
     assert targeted_count == len(TARGETED_SCROLLS) == 38
+    assert mastery_count == MASTERY_RATE["count"]
     return b"".join(lines)
 
 
@@ -187,14 +207,20 @@ class MonsterDropFreeIdentityRegression(unittest.TestCase):
         self.assertEqual(len(current), 678)
         self.assertEqual(len(original), len(current))
         changed = 0
+        rate_changed = 0
         for old, new in zip(original, current):
             expected = dict(old)
             expected["itemTemplateId"] = mapped_item(old["monsterId"], old["dropContext"],
                                                      old["entryId"], old["itemTemplateId"])
             if expected["itemTemplateId"] != old["itemTemplateId"]:
                 changed += 1
+            expected["chanceBp"] = mapped_chance(old["dropContext"], old["entryId"],
+                                                 old["chanceBp"])
+            if expected["chanceBp"] != old["chanceBp"]:
+                rate_changed += 1
             self.assertEqual(new, expected)
         self.assertEqual(changed, 103)
+        self.assertEqual(rate_changed, MASTERY_RATE["count"])
 
     def test_affected_rows_reference_real_enabled_use_and_inventory_ids(self):
         old = read_rows(baseline())

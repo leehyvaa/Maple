@@ -68,12 +68,13 @@ class MarketFollowupFixesRegression(unittest.TestCase):
             assert(characters:FindCharacter('C1')==nil and #characters:GetData().characters==3)
             local gold=resources:GetData().gold
             local again=app:ReleaseCharacter(owner,'C1',characters:GetData().dataVersion,action)
-            assert(not again.ok and resources:GetData().gold==gold)
+            assert(again.ok and _HttpService:JSONDecode(again.payloadJson).duplicate and resources:GetData().gold==gold)
+            -- 2026-10-21: a released member is never listed.
             local active=0
             for _,row in pairs(readState().listings) do
                 if type(row)=='table' and row.state=='LISTED' then active=active+1 end
             end
-            assert(active==1,'one removed member has one tradable listing')
+            assert(active==0,'a removed member creates no tradable listing')
         ''')
 
     def test_shared_last_action_never_bypasses_release_version_check(self):
@@ -240,7 +241,8 @@ class MarketFollowupFixesRegression(unittest.TestCase):
             assert(readState().legacyExtension.stamp=='unknown-field-kept')
         ''')
 
-    def test_unchanged_query_uses_two_confirmed_reads_instead_of_three(self):
+    def test_unchanged_query_uses_one_confirmed_read(self):
+        # 2026-10-21: the release-reservation sweep (one extra shared read) was removed with user listings.
         self.lua.execute('''
             local state=globalState()
             for i=1,900 do state.refunds['offline-'..i]={{entitlementId='refund:'..i,
@@ -250,7 +252,7 @@ class MarketFollowupFixesRegression(unittest.TestCase):
             globalReads=0;local batches=0;local read=globalStorage.BatchGetAndWait
             globalStorage.BatchGetAndWait=function(self,keys)batches=batches+1;return read(self,keys)end
             local result=app:QueryMarketPage(owner,1,6,'ALL')
-            assert(result.ok and globalReads==2 and batches==2)
+            assert(result.ok and globalReads==1 and batches==1)
             assert(resources:GetData().gold==1000 and ownPending()==1)
         ''')
 

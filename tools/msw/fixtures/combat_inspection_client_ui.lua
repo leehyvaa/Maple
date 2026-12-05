@@ -11,7 +11,7 @@ end
 function entity()
     serial=serial+1
     local e={Id=tostring(serial),Enable=true,EnabledInHierarchy=true,children={},events={},
-        UITransformComponent={RectSize=Vector2(190,34),anchoredPosition=Vector2(0,0)},SpriteGUIRendererComponent=renderer(),PolygonGUIRendererComponent={},TextGUIRendererComponent={Text='',GetPreferredHeight=function() return 160 end},AvatarGUIRendererComponent={}}
+        UITransformComponent={RectSize=Vector2(190,34),anchoredPosition=Vector2(0,0),Pivot=Vector2(.5,.5)},SpriteGUIRendererComponent=renderer(),PolygonGUIRendererComponent={},TextGUIRendererComponent={Text='',GetPreferredHeight=function() return 160 end},AvatarGUIRendererComponent={}}
     function e:GetChildByName(name)
         if not self.children[name] then self.children[name]=entity() end
         return self.children[name]

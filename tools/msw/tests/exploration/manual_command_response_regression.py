@@ -21,6 +21,8 @@ class ManualCommandResponseRegression(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.h = create_harness()
+        # Danger skulls (2026-10-24) are covered by exploration_danger_sense_regression.py.
+        cls.h.lua.execute("_ExplorationDangerSensePolicyLogic = {BuildAdjacentDangerReads = function() return {tier = 'NONE', reads = {}} end, BuildSenseReadout = function() return nil end}")
         cls.lua = cls.h.lua
         cls.h.load_class("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe"})
         cls.h.load_class("ExplorationResultCodecLogic")
@@ -75,7 +77,9 @@ class ManualCommandResponseRegression(unittest.TestCase):
             _ManualExplorationNodeFunctionLedgerSupportLogic = {
                 GetNodeFunctionStatus = function()
                     return { applicable = true, available = true, kind = "FARMING", siteKind = "MINING" }
-                end
+                end,
+                -- The graph's "!" port; this response test does not judge the mark.
+                IsArrivalReady = function() return false end
             }
             _ManualExplorationPartyDomainLogic = {
                 IsGaugeFrozen = function() return false end,
@@ -88,6 +92,7 @@ class ManualCommandResponseRegression(unittest.TestCase):
                 IsPlayerTerminalForSettlement = terminalSettlementPredicate,
                 BuildAvailableMoves = function() return { { nodeId = "N02" } } end,
                 GetNodeForRun = function(self, manual, nodeId) return manual.graph.nodeLayout[nodeId] end,
+                GetBossNodeId = function() return "" end,
                 -- Fixed-seat fixture: no RANDOM seats in this layout.
                 IsRandomNode = function() return false end
             }

@@ -117,7 +117,34 @@ script InventoryDefaultDataDomainLogic extends Logic
 		}
 		self:EnsureStarterEquipment(data)
 		_InventoryEquipmentBindingPolicyLogic:RepairEquipmentBindings(data)
+		_SoulStonePolicyLogic:EnsureBranches(data)
+		self:GrantStarterSoulStones(data)
 		return data
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method void GrantStarterSoulStones(table data)
+		-- New accounts only (2026-10-24): each starter member wears empty red/blue/green stones. The schema 1 move
+		-- copies default items and equipment only, so existing accounts never receive these stones.
+		local roster = _CharacterProgressionRepositoryLogic:GetStarterRoster()
+		for _, starter in ipairs(roster or {}) do
+			local characterId = starter.characterId or ""
+			if characterId ~= "" then
+				local stableStem, replacementCount = string.gsub(characterId, "^char%-", "")
+				local slots = data.equippedSoulStonesByCharacter[characterId] or { red = "", blue = "", green = "" }
+				data.equippedSoulStonesByCharacter[characterId] = slots
+				for _, color in ipairs({ "RED", "BLUE", "GREEN" }) do
+					local field = _SoulStonePolicyLogic:BindingField(color)
+					local stoneId = "soul-starter:" .. stableStem .. "-" .. field
+					if data.soulStones[stoneId] == nil then
+						data.soulStones[stoneId] = _SoulStonePolicyLogic:BuildSoulStone(stoneId, color, "STARTER", "")
+					end
+					if (slots[field] or "") == "" then slots[field] = stoneId end
+				end
+			end
+		end
+		_SoulStonePolicyLogic:RepairBindings(data)
 	end
 
 

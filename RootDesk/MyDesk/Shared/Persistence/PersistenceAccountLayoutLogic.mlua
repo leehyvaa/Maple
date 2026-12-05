@@ -66,25 +66,34 @@ script PersistenceAccountLayoutLogic extends Logic
 		end
 		local members = self:Groups()[anchor]
 		if members == nil or #domains.items ~= #members then return { ok = false, code = "ACCOUNT_BUNDLE_MEMBERS" } end
-		local expected, values = {}, {}
+		local expected, values, readOnlyDomains = {}, {}, {}
 		for _, key in ipairs(members) do expected['"' .. key .. '"'] = key end
 		for _, field in ipairs(domains.items) do
 			local key = expected[field.key]
 			if key == nil or values[key] ~= nil or field.value.kind ~= 2 then return { ok = false, code = "ACCOUNT_BUNDLE_MEMBERS" } end
 			local value = self:RenderJson(field.value)
 			local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
-			if descriptor == nil or #value > descriptor.maxBytes then return { ok = false, code = "ACCOUNT_BUNDLE_MEMBER_LIMIT" } end
+			if descriptor == nil then return { ok = false, code = "ACCOUNT_BUNDLE_MEMBER_LIMIT" } end
+			if #value > descriptor.maxBytes then
+				-- A new writer budget cannot redefine stored bytes. The unchanged 280000-byte
+				-- wire/expanded envelope still bounds this reader; bootstrap fences the domain.
+				local checked, enabled = pcall(function()
+					return _CatalogResiliencePortLogic:IsEnabled("RESILIENCE_TOLERANT_READ_ENABLED")
+				end)
+				if not checked or enabled ~= true then return { ok = false, code = "ACCOUNT_BUNDLE_MEMBER_LIMIT" } end
+				readOnlyDomains[key] = "ACCOUNT_BUNDLE_MEMBER_LIMIT"
+			end
 			local succeeded, decoded = pcall(function() return _PersistencePayloadCodecLogic:DecodePayload(value, descriptor) end)
 			if not succeeded or not decoded.ok then return { ok = false, code = "ACCOUNT_BUNDLE_MEMBER_CODEC" } end
 			values[key] = value
 		end
-		return { ok = true, bundled = true, values = values }
+		return { ok = true, bundled = true, values = values, readOnlyDomains = readOnlyDomains }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Expand(table physical, table keys)
 		-- Expand only requested groups; read-only callers never hydrate, migrate or repair an account.
-		local values, bundles, inspected = {}, {}, {}
+		local values, bundles, inspected, readOnlyDomains = {}, {}, {}, {}
 		for _, key in ipairs(keys) do values[key] = physical[key] end
 		for _, key in ipairs(keys) do
 			local anchor = self:Anchor(key)
@@ -95,6 +104,7 @@ script PersistenceAccountLayoutLogic extends Logic
 				if decoded.bundled then
 					bundles[anchor] = true
 					for domainKey, raw in pairs(decoded.values) do values[domainKey] = raw end
+					for domainKey, reason in pairs(decoded.readOnlyDomains or {}) do readOnlyDomains[domainKey] = reason end
 				end
 			end
 		end
@@ -106,7 +116,7 @@ script PersistenceAccountLayoutLogic extends Logic
 		for key, raw in pairs(values) do confirmed[key] = raw end
 		local physicalConfirmed = {}
 		for key, raw in pairs(physical) do physicalConfirmed[key] = raw end
-		return { ok = true, values = values, roots = roots,
+		return { ok = true, values = values, roots = roots, readOnlyDomains = readOnlyDomains,
 			state = { bundles = bundles, confirmed = confirmed, physicalConfirmed = physicalConfirmed } }
 	end
 
@@ -200,6 +210,48 @@ script PersistenceAccountLayoutLogic extends Logic
 			end
 		end
 		return logical
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method table ExpandForBootstrap(Entity owner, table physical, table keys)
+		-- Opaque anchors isolate every possible member; abandoned shadow keys never regain authority.
+		local expanded = self:Expand(physical, keys)
+		if expanded.ok then
+			for key, reason in pairs(expanded.readOnlyDomains or {}) do
+				if not _PersistenceDomainRegistryLogic:IsolateForLoad(owner, key, reason) then
+					return { ok = false, code = reason }
+				end
+			end
+			return expanded
+		end
+		local readable = {}
+		for key, raw in pairs(physical) do readable[key] = raw end
+		local opaque = {}
+		for anchor, members in pairs(self:Groups()) do
+			local bad = self:DecodeBundle(physical[anchor], anchor)
+			if not bad.ok then
+				for _, key in ipairs(members) do
+					if not _PersistenceDomainRegistryLogic:IsolateForLoad(owner, key, bad.code) then return expanded end
+					readable[key] = nil
+				end
+				table.insert(opaque, anchor)
+			end
+		end
+		if #opaque == 0 then return expanded end
+		local isolated = self:Expand(readable, keys)
+		if not isolated.ok then return isolated end
+		for key, reason in pairs(isolated.readOnlyDomains or {}) do
+			if not _PersistenceDomainRegistryLogic:IsolateForLoad(owner, key, reason) then
+				return { ok = false, code = reason }
+			end
+		end
+		for _, anchor in ipairs(opaque) do
+			isolated.state.bundles[anchor] = true
+			if physical[anchor] ~= nil then table.insert(isolated.roots, anchor) end
+		end
+		isolated.state.physicalConfirmed = physical
+		return isolated
 	end
 
 end

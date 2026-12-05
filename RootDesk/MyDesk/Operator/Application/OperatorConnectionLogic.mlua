@@ -40,7 +40,8 @@ script OperatorConnectionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table Execute(string userId, table fields)
+	method table Execute(string userId, table fields, table targetBodies)
+		-- The dispatcher passes the Discord body as a capability so this shared gate never names the use case reusing its checks.
 		local authCode = self:AuthorizationCode(userId)
 		if authCode ~= "OK" then return self:AuthorizationFailure(authCode) end
 		local verb = fields.verb
@@ -53,7 +54,7 @@ script OperatorConnectionLogic extends Logic
 		self._T.nextRequest = _UtilLogic.ElapsedSeconds + 2
 		self._T.busy = true
 		local executed, result = pcall(function()
-			if target == "DISCORD" then return _OperatorDiscordConnectionLogic:ExecuteBody(userId, verb, fields.token or "") end
+			if target == "DISCORD" then return targetBodies.discord(userId, verb, fields.token or "") end
 			return self:ExecuteBody(userId, verb, fields.token or "")
 		end)
 		self._T.busy = false
@@ -85,6 +86,7 @@ script OperatorConnectionLogic extends Logic
 		-- Existing authenticated read endpoint: checks HTTPS and ingest credentials without sending player data.
 		local document = { worldId = Environment.WorldId, environment = environment,
 			scanId = "connection-check-" .. _UtilLogic:NewGuid(), profileCode = "" }
+		if _LiveOpsHttpBudgetLogic ~= nil and not _LiveOpsHttpBudgetLogic:TryAcquire("EXISTING") then return {ok=false,code="HTTP_BUDGET_DEFERRED"} end
 		local httpOk, reply = pcall(function()
 			return _HttpService:JSONDecode(_HttpService:PostAndWait(self.CollectorOrigin .. "/checkpoint",
 				_HttpService:JSONEncode(document), HttpContentType.ApplicationJson, { Authorization = "Bearer " .. token }))

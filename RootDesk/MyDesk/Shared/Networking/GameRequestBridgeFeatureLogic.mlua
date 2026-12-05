@@ -484,4 +484,37 @@ script GameRequestBridgeFeatureLogic extends Logic
 		end)
 	end
 
+	@ExecSpace("Server")
+	method void RequestPreviewOperatorRepair(GameRequestBridgeComponent s, string payloadJson, string requestId)
+		-- Authenticate the engine caller before decoding a typed operator repair request.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s,senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({payloadJson,requestId}) then return end
+		local callerUserId=senderUserId
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s,callerUserId,"RequestPreviewOperatorRepair",requestId,function()
+			_GameRequestBridgeOperatorLogic:TypedRepair(s,callerUserId,"PreviewOperatorRepair",payloadJson,requestId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCommitOperatorRepair(GameRequestBridgeComponent s, string payloadJson, string requestId)
+		-- Authenticate the engine caller before decoding a typed operator repair request.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s,senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({payloadJson,requestId}) then return end
+		local callerUserId=senderUserId
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s,callerUserId,"RequestCommitOperatorRepair",requestId,function()
+			_GameRequestBridgeOperatorLogic:TypedRepair(s,callerUserId,"CommitOperatorRepair",payloadJson,requestId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetOperatorRepairStatus(GameRequestBridgeComponent s, string payloadJson, string requestId)
+		-- Authenticate the engine caller before decoding a typed operator repair request.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s,senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({payloadJson,requestId}) then return end
+		local callerUserId=senderUserId
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s,callerUserId,"RequestGetOperatorRepairStatus",requestId,function()
+			_GameRequestBridgeOperatorLogic:TypedRepair(s,callerUserId,"GetOperatorRepairStatus",payloadJson,requestId)
+		end)
+	end
+
 end

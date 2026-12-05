@@ -177,7 +177,8 @@ MANUAL_CONGESTION_TRACE_GAIN,1,0,1000,true,Trace gained on node congestion,true
 MANUAL_MOVE_TRACE_GAIN,3,0,1000,true,Trace gained after moving,true
 MANUAL_SCOUT_KNOWLEDGE_GAIN,8,0,1000,true,Knowledge gained by scouting,true
 TACTICAL_AMBUSH_HP_HEAL_BP,500,0,10000,true,Tactical ambush per-member HP recovery,true
-TACTICAL_AMBUSH_SENSE_FLAT,10,0,1000,true,Tactical ambush node-scoped exploration sensing bonus,true
+TACTICAL_AMBUSH_SENSE_FLAT,10,0,1000,true,Tactical ambush node-scoped sense bonus in head-to-head sensing against other expeditions only (2026-10-25),true
+TACTICAL_RECON_SENSE_FLAT,10,0,1000,true,Tactical recon node-scoped sense bonus for the danger skulls on linked nodes and footprint reading (2026-10-25),true
 MANUAL_WAIT_TRACE_REDUCTION,2,0,1000,true,Trace reduced by waiting,true
 MANUAL_WAIT_HEAL_BP,2000,0,10000,true,Normal-node per-member HP recovery from waiting,true
 MANUAL_REST_NODE_WAIT_HEAL_BP,3000,0,10000,true,Rest-node per-member HP recovery from waiting,true
@@ -394,5 +395,78 @@ EVENT_EFFECT_DEFAULT_DURATION_TICKS,50,1,100000,true,지속시간 미기재 이�
 EVENT_WEAKEN_DEFAULT_BP,1500,0,10000,true,약화 효과 기본 비율,true
 EVENT_SLOW_DEFAULT_BP,3000,0,10000,true,감속 효과 기본 비율,true
 TUTORIAL_REST_MAX_START_HOPS,2,1,4,true,The first guided run moves one PORT rest node to within this many graph hops of the player start,true
-MANUAL_MONSTER_ARRIVAL_AMBUSH_CHANCE_BP,2000,0,10000,true,Manual player monster-node arrival forced hunt chance in basis points,true
+MANUAL_MONSTER_ARRIVAL_AMBUSH_CHANCE_BP,2000,0,10000,true,Retired 2026-10-19 (monster arrivals now ambush unless MANUAL_MONSTER_EVADE_* allows evasion); kept for rollback,true
 MANUAL_DEFEAT_PUSHBACK_HOPS,2,1,2,true,Frozen at run start: retreat hops after an ordinary monster/rival combat loss (2 = same two-node retreat as a boss loss; 1 = legacy one-node pushback),true
+MANUAL_MONSTER_EVADE_REFERENCE_MEMBERS,3,1,10,true,Monster evasion: members of the average squad the dungeon recommended power is split over,true
+MANUAL_MONSTER_EVADE_REFERENCE_STAT_SHARE_BP,6000,0,10000,true,Monster evasion: share of an average member power spent on base stats (spread evenly over the six stats at power-score cost),true
+MANUAL_MONSTER_EVADE_MOBILITY_BP,15000,10000,100000,true,Monster evasion: squad mobility at or above this ratio of the average squad mobility may evade an ambush,true
+MANUAL_MONSTER_EVADE_SENSE_BP,18000,10000,100000,true,Monster evasion: one member sense at or above this ratio of the average stat finds the trace and may evade,true
+MANUAL_TACTICAL_ACTION_SUPPLY_COST,4,0,1000,true,Supply spent by the ambush and recon tactical actions and added to a trace-erasing move (2026-10-25),true
+MANUAL_RIVAL_WIN_SUPPLY_GAIN,50,0,1000,true,Frozen supply the winner of a rival battle gains (capped at its maximum supply; new runs only),true
+MANUAL_RIVAL_LOSS_SUPPLY_LOSS,20,0,1000,true,Frozen supply the loser of a rival battle loses (never below zero; new runs only),true
+TACTICAL_GEAR_SLOT_COUNT,3,1,3,true,Tactical gear loadout slots carried into one run (distinct kinds only),true
+TACTICAL_GEAR_STACK_MAX,99,1,9999,true,Maximum owned quantity of one tactical gear id; crafting past it is refused,true
+TACTICAL_GEAR_CRAFT_MAX_QUANTITY,10,1,99,true,Maximum tactical gear crafted by one workshop request,true
+HEALING_POTION_CARRY_MAX,5,1,99,true,Healing potions of one tier the player may carry into one manual run (each tier is one bag slot; 2026-10-24),true
+RIVAL_HEALING_POTION_COUNT,2,0,99,true,Healing potions each rival expedition carries in its bag at run start; tier follows the dungeon grade order capped at 3 (2026-10-24),true
+TACTICAL_TRAP_DAMAGE_FLOOR_BP,2000,0,10000,true,Minimum max-HP damage of a tactical trap after the agility reduction,true
+TACTICAL_TRAP_AGI_REDUCTION_BP_PER_POINT,75,0,1000,true,Tactical trap damage reduced per point of the victim party average agility,true
+TACTICAL_TRAP_HP_FLOOR_BP,100,1,10000,true,Tactical traps never drop a member below this HP share,true
+TACTICAL_AUTO_HEAL_AVG_HP_BP,4000,0,10000,true,Auto heal potion fires at or below this living-member average HP when a loss is forecast,true
+TACTICAL_AUTO_SMOKE_DEAD_MEMBERS,2,1,5,true,Auto smoke bomb needs at least this many fallen members,true
+TACTICAL_AUTO_SMOKE_ENEMY_HP_BP,2500,0,10000,true,Auto smoke bomb needs at least this enemy remaining HP share,true
+TACTICAL_AUTO_SCOUT_AVG_HP_BP,5000,0,10000,true,Auto scout circle fires once the party average HP is at or below this share,true
+TACTICAL_AUTO_FORECAST_WINDOW_TICKS,60,1,600,true,Recent combat ticks whose damage rates forecast a loss for the auto heal potion,true
+TACTICAL_AUTO_TRAP_MIN_LINKS,3,2,8,true,Auto trap kit is placed on the first arrival at a junction with at least this many links,true
+LIVE_MANUAL_COMBAT_READY_TIMEOUT_MS,5000,0,60000,true,Live manual combat starts its server clock after this wait even without a client ready signal,true
+MANUAL_BAG_SLOT_LIMIT,12,1,64,true,Distinct kinds an expedition bag holds in node-loot runs; overflow and discards lie on the node,true
+DANGER_SENSE_ENABLED,1,0,1,true,Danger skulls on nodes linked to the squad node (2026-10-24); 0 turns the read off,true
+DANGER_SENSE_CERTAIN_RATIO_BP,20000,10000,100000,true,Danger skulls: best member sense at or above this ratio of the recommended-power average sense reads almost certainly,true
+DANGER_SENSE_CLEAR_RATIO_BP,15000,10000,100000,true,Danger skulls: best member sense at or above this ratio of the average reads fairly accurately,true
+DANGER_SENSE_VAGUE_RATIO_BP,10000,0,100000,true,Danger skulls: best member sense at or above this ratio of the average reads vaguely; below it the read is poor,true
+DANGER_SENSE_CERTAIN_ERROR_BP,300,0,10000,true,Danger skulls: chance an almost-certain read shows a count one off,true
+DANGER_SENSE_CLEAR_ERROR_BP,1500,0,10000,true,Danger skulls: chance a fairly accurate read shows a count one off,true
+DANGER_SENSE_VAGUE_ERROR_BP,3500,0,10000,true,Danger skulls: chance a vague read shows a count one off,true
+DANGER_SENSE_POOR_ERROR_BP,5500,0,10000,true,Danger skulls: chance a poor read shows a wrong count,true
+DANGER_SENSE_POOR_WIDE_SHARE_BP,5000,0,10000,true,Danger skulls: share of poor misreads that are two skulls off instead of one,true
+DANGER_SENSE_NORMAL_POWER_BP,7500,0,100000,true,Danger skulls: estimated normal monster fight power as a share of the dungeon recommended power,true
+DANGER_SENSE_ELITE_POWER_BP,11000,0,100000,true,Danger skulls: estimated elite (and eroded invader) fight power as a share of the recommended power,true
+DANGER_SENSE_HP_FLOOR_BP,4000,0,10000,true,Danger skulls: share of squad power kept at 0 average HP (full HP keeps all of it; linear between),true
+DANGER_SENSE_ONE_SKULL_BP,6000,0,100000,true,Danger skulls: fight power over squad strength at or above this shows one skull,true
+DANGER_SENSE_TWO_SKULL_BP,9000,0,100000,true,Danger skulls: fight power over squad strength at or above this shows two skulls,true
+DANGER_SENSE_THREE_SKULL_BP,12000,0,100000,true,Danger skulls: fight power over squad strength at or above this shows three skulls,true
+DANGER_SENSE_RANDOM_MIN,1,0,3,true,Danger skulls: fewest skulls an unknowable RANDOM seat reads before misreading,true
+DANGER_SENSE_RANDOM_MAX,2,0,3,true,Danger skulls: most skulls an unknowable RANDOM seat reads before misreading,true
+DANGER_SENSE_EVENT_SKULLS,1,0,3,true,Danger skulls: true read of an available event node (traps and gambles),true
+MANUAL_EARTHQUAKE_ZONE_WARNING_TICKS,70,1,100000,true,Quake zone (2026-10-24): dungeon ticks the red zone warns before its nodes collapse for the rest of the run,true
+MANUAL_EARTHQUAKE_ZONE_DRAIN_INTERVAL_TICKS,10,1,100000,true,Quake zone: every this many ticks a squad stands inside the red zone it takes one HP step,true
+MANUAL_EARTHQUAKE_ZONE_DRAIN_BP,1000,0,10000,true,Quake zone: max-HP share each member loses per drain step (1000 = 10 percent),true
+MANUAL_EARTHQUAKE_ZONE_ARC_DEGREES,90,1,360,true,Quake zone: width of the seeded fan from the map centre (90 = about a quarter of the map),true
+MANUAL_EARTHQUAKE_ZONE_MAX_COUNT,2,0,16,true,Quake zone: most zones one run may collapse; the earthquake event leaves the pool after that,true
+MERGED_TICK_SCALE_BP,15000,10000,40000,true,Merged dungeon collapse tick = inner source grade collapse tick x this / BASIS_POINTS_FULL,true
+MERGED_PORT_OPEN_DIVISOR,3,1,10,true,Merged dungeon rest ports open at collapse tick / this,true
+MERGED_REAR_ENTRY_DELAY_TICKS,100,0,10000,true,Merged dungeon rear wave enters this many ticks after rest ports open,true
+MERGED_ADVANCE_PARTY_COUNT,5,1,64,true,Merged dungeon advance wave party count (player included when advance); the rest of graph partyCount is the rear wave,true
+MERGED_REAR_ENTRY_SPREAD_TICKS,100,0,1000,true,Merged dungeon rear parties each enter at a seeded tick inside a window this wide centred on the rear entry tick (2026-10-25),true
+MERGED_REAR_SPAWN_MIN_DISTANCE,2,0,10,true,Merged dungeon rear party spawns on an outer start or ore node at least this many links from every squad on the map when one exists (2026-10-25),true
+MERGED_MID_BOSS_PATROL_RADIUS,2,0,10,true,Merged dungeon mid-boss patrols at random within this many links of its seat and walks back once it is farther (2026-10-26),true
+MERGED_MID_BOSS_CHASE_RADIUS,3,0,10,true,Merged dungeon mid-boss chases a squad on a connected node only onto nodes within this many links of its seat (2026-10-26),true
+BOSS_GUARD_DETECT_RADIUS,2,0,10,true,Central boss chases a squad on the map within this many links of its seat (2026-10-26),true
+BOSS_GUARD_CHASE_RADIUS,2,0,10,true,Central boss never stands farther than this many links from its seat while chasing; it walks back once no squad is detected (2026-10-26),true
+RESOURCE_NODE_BLOOM_G1_GREEN_BP,5000,0,100000,true,"Resource node (2026-10-26): green mana bloom units per stage at dungeon grade 1, as basis points of the stage item units",true
+RESOURCE_NODE_BLOOM_G1_BLUE_BP,0,0,100000,true,"Resource node (2026-10-26): blue mana bloom units per stage at dungeon grade 1, as basis points of the stage item units",true
+RESOURCE_NODE_BLOOM_G1_VIOLET_BP,0,0,100000,true,"Resource node (2026-10-26): violet mana bloom units per stage at dungeon grade 1, as basis points of the stage item units",true
+RESOURCE_NODE_BLOOM_G2_GREEN_BP,2500,0,100000,true,"Resource node (2026-10-26): green mana bloom units per stage at dungeon grade 2, as basis points of the stage item units",true
+RESOURCE_NODE_BLOOM_G2_BLUE_BP,2500,0,100000,true,"Resource node (2026-10-26): blue mana bloom units per stage at dungeon grade 2, as basis points of the stage item units",true
+RESOURCE_NODE_BLOOM_G2_VIOLET_BP,0,0,100000,true,"Resource node (2026-10-26): violet mana bloom units per stage at dungeon grade 2, as basis points of the stage item units",true
+RESOURCE_NODE_BLOOM_G3_GREEN_BP,0,0,100000,true,"Resource node (2026-10-26): green mana bloom units per stage at dungeon grade 3, as basis points of the stage item units",true
+RESOURCE_NODE_BLOOM_G3_BLUE_BP,3000,0,100000,true,"Resource node (2026-10-26): blue mana bloom units per stage at dungeon grade 3, as basis points of the stage item units",true
+RESOURCE_NODE_BLOOM_G3_VIOLET_BP,1000,0,100000,true,"Resource node (2026-10-26): violet mana bloom units per stage at dungeon grade 3, as basis points of the stage item units",true
+RESOURCE_NODE_BLOOM_G4_GREEN_BP,0,0,100000,true,"Resource node (2026-10-26): green mana bloom units per stage at dungeon grade 4, as basis points of the stage item units",true
+RESOURCE_NODE_BLOOM_G4_BLUE_BP,2500,0,100000,true,"Resource node (2026-10-26): blue mana bloom units per stage at dungeon grade 4, as basis points of the stage item units",true
+RESOURCE_NODE_BLOOM_G4_VIOLET_BP,2000,0,100000,true,"Resource node (2026-10-26): violet mana bloom units per stage at dungeon grade 4, as basis points of the stage item units",true
+RESOURCE_NODE_RESONATOR_CHANCE_BP,100,0,10000,true,Resource node (2026-10-26): chance per gathered stage of one mana resonator of the node grade tier,true
+RESOURCE_NODE_SKILL_STONE_CHANCE_BP,500,0,10000,true,Resource node (2026-10-26): chance per gathered stage of one skill stone from the node dungeon normal monster drop table,true
+MANA_REFINERY_PRODUCTION_INTERVAL_MS,3600000,60000,86400000,true,Mana refinery (2026-10-26): one equipped resonator makes one mana stone of its tier per interval,true
+MANA_REFINERY_SLOT_CAP_STONES,12,1,1000,true,Mana refinery (2026-10-26): stones one slot holds before production pauses until they are sold,true
+MANA_REFINERY_MAX_SLOTS,10,1,10,true,Mana refinery (2026-10-26): slot count shown; refinery level N opens N slots up to this many,true

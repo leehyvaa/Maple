@@ -35,7 +35,7 @@ class AiTraceTacticsRegression(unittest.TestCase):
         host.lua.execute(source)
         host.verify()
 
-    def test_cleanup_stance_and_bounded_wait_for_player_and_rival(self):
+    def test_cleanup_stance_then_move_on_for_player_and_rival(self):
         self.run_case("sequence")
 
     def test_observed_tiers_and_hidden_state_independence(self):
@@ -53,7 +53,7 @@ class AiTraceTacticsRegression(unittest.TestCase):
     def test_npc_and_live_or_batch_auto_dispatch(self):
         self.run_case("dispatch")
 
-    def test_known_boss_approach_has_a_bounded_ambush(self):
+    def test_known_boss_approach_takes_one_ambush_stance(self):
         self.run_case("boss_camp")
 
     def test_missing_or_finished_encounter_uses_existing_cleanup(self):

@@ -249,6 +249,8 @@ lua.execute("""
 resetMail('{"items":{"gold":5}}')
 manager.RequestReady=true
 manager.BlockUnsafeSaves=function(_,reason) print("BLOCK_PORT",reason) end
+-- The real RunAccountOperation records request context on the manager's engine _T table.
+manager._T=manager._T or {}
 local realCoordinator=_PlayerSaveCoordinatorComponent
 realCoordinator.RequestReady=nil -- remove synthetic defect-control field
 realCoordinator.Entity=owner

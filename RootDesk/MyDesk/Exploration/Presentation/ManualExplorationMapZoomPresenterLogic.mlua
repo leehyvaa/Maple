@@ -1,0 +1,124 @@
+@Logic
+script ManualExplorationMapZoomPresenterLogic extends Logic
+
+	-- Map-node zoom out (2026-10-19 feedback). The mouse wheel over the map, or a two-finger pinch on mobile, shrinks
+	-- the graph down to 1/1.6 of its authored size so more of the dungeon fits; the authored scale (1) is the closest
+	-- view. GraphHost (nodes, edges, fog, light, markers, the party) and the terrain tiles scale about the viewport
+	-- centre, where the camera keeps the party; the landmark border indicators stay full size and are told the zoom.
+	-- Display only: nothing is saved and the zoom lasts for this client session.
+	-- The limits live in UIPresentationRuleData: MAP_ZOOM_MIN_SCALE (smallest scale), MAP_ZOOM_WHEEL_STEP (factor per
+	-- wheel notch), and for the engine PinchInOutEvent fallback MAP_ZOOM_PINCH_RATE_SCALE / MAP_ZOOM_PINCH_STEP_LIMIT
+	-- (rate scaled and capped per event). Two tracked touches zoom by their distance ratio.
+	property number Zoom = 1
+	property table Touches = nil
+	property number PinchDistance = 0
+	property Entity Clip = nil
+	property Entity Host = nil
+	property Entity Terrain = nil
+
+	@ExecSpace("ClientOnly")
+	method boolean Bind()
+		-- Resolves the authored map layers once per open session.
+		if isvalid(self.Clip) and isvalid(self.Host) and isvalid(self.Terrain) then return true end
+		local clip = "/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip"
+		self.Clip = _EntityService:GetEntityByPath(clip)
+		self.Host = _EntityService:GetEntityByPath(clip .. "/GraphHost")
+		self.Terrain = _EntityService:GetEntityByPath(clip .. "/TerrainLayer")
+		return isvalid(self.Clip) and isvalid(self.Host) and isvalid(self.Terrain)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean AcceptsAt(Vector2 screenPoint)
+		-- Only the open map screen zooms, only with the pointer over the map, and never over a scrollable list.
+		if _UIScreenStateLogic.CurrentScreen ~= "MANUAL_DUNGEON" or not self:Bind() then return false end
+		if not self.Clip.EnabledInHierarchy or not _ScrollLogic:IsScreenPointInside(self.Clip, screenPoint) then return false end
+		return _ScrollLogic:WheelTargetAt(screenPoint) == nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetZoom(number zoom)
+		-- Clamps and applies one zoom to every scaled layer; the landmark indicators re-aim with it.
+		if not self:Bind() then return end
+		-- A missing rule reads 0 and fails closed to the authored scale.
+		local minimum = _UIPresentationRuleCatalogLogic:GetNumber("MAP_ZOOM_MIN_SCALE")
+		local value = math.max(minimum > 0 and minimum or 1, math.min(1, zoom))
+		if math.abs(value - self.Zoom) < 0.0001 and self.Host.UITransformComponent.UIScale.x == value then return end
+		self.Zoom = value
+		self.Host.UITransformComponent.UIScale = Vector3(value, value, 1)
+		self.Terrain.UITransformComponent.UIScale = Vector3(value, value, 1)
+		_ManualExplorationLandmarkPresenterLogic.Zoom = value
+		_ManualExplorationLandmarkPresenterLogic:UpdateEdges()
+		log("[VRF] DE-MANUAL MAP_ZOOM zoom=" .. string.format("%.3f", value))
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("Service", "InputService")
+	handler HandleMapWheel(MouseScrollEvent event)
+		-- A notch up brings the map closer, a notch down shows more of it.
+		local delta = event.ScrollDelta
+		if delta == 0 or not self:AcceptsAt(_InputService:GetCursorPosition()) then return end
+		local step = _UIPresentationRuleCatalogLogic:GetNumber("MAP_ZOOM_WHEEL_STEP")
+		if step <= 1 then return end
+		self:SetZoom(delta > 0 and self.Zoom * step or self.Zoom / step)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("Service", "InputService")
+	handler HandleMapTouch(ScreenTouchEvent event)
+		-- Mobile only: each finger that lands on the map is tracked for the pinch.
+		if _ApplicationService:IsPCPlatform() or not self:AcceptsAt(event.TouchPoint) then return end
+		if self.Touches == nil then self.Touches = {} end
+		self.Touches[event.TouchId] = event.TouchPoint
+		self.PinchDistance = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("Service", "InputService")
+	handler HandleMapTouchHold(ScreenTouchHoldEvent event)
+		-- With exactly two fingers down, the zoom follows the change of their distance.
+		if self.Touches == nil or self.Touches[event.TouchId] == nil then return end
+		self.Touches[event.TouchId] = event.TouchPoint
+		local points = {}
+		for _, point in pairs(self.Touches) do table.insert(points, point) end
+		if #points ~= 2 then
+			self.PinchDistance = 0
+			return
+		end
+		local distance = Vector2.Distance(points[1], points[2])
+		if self.PinchDistance > 0 and distance > 0 then
+			self:SetZoom(self.Zoom * distance / self.PinchDistance)
+		end
+		self.PinchDistance = distance
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("Service", "InputService")
+	handler HandleMapTouchRelease(ScreenTouchReleaseEvent event)
+		-- A lifted finger ends the pinch; the remaining one starts a fresh measurement.
+		if self.Touches == nil then return end
+		self.Touches[event.TouchId] = nil
+		self.PinchDistance = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("Service", "InputService")
+	handler HandleMapPinch(PinchInOutEvent event)
+		-- Fallback for the engine pinch: spreading the fingers (positive rate) brings the map closer.
+		if self.PinchDistance > 0 or event.PinchRate == 0 or not self:AcceptsAt(event.TouchPoint) then return end
+		local limit = _UIPresentationRuleCatalogLogic:GetNumber("MAP_ZOOM_PINCH_STEP_LIMIT")
+		local step = math.max(-limit, math.min(limit,
+			event.PinchRate * _UIPresentationRuleCatalogLogic:GetNumber("MAP_ZOOM_PINCH_RATE_SCALE")))
+		self:SetZoom(self.Zoom * (1 + step))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- UI entities belong to the UI tree; only bindings are dropped here.
+		self.Clip = nil
+		self.Host = nil
+		self.Terrain = nil
+		self.Touches = nil
+		self.PinchDistance = 0
+	end
+
+end

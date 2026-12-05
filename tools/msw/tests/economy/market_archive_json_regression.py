@@ -82,9 +82,11 @@ class MarketArchiveJsonRegression(unittest.TestCase):
             local receipt = storage:ReadRetiredRecord('owner-profile', key)
             assert(receipt.ok and receipt.record.sellerProfileCode == 'owner-profile')
             assert(receipt.record.operations[1] == operationId)
+            -- 2026-10-21: user releases are no longer listed, so the former reservation command is refused outright.
             local retry = app:ExecuteMarketCommand('RESERVE_RELEASE', {
                 sellerProfileCode='owner-profile', operationId=operationId})
-            assert(not retry.ok and retry.code == 'OPERATION_ALREADY_TERMINAL')
+            assert(not retry.ok and retry.code == 'MARKET_ACTION_INVALID')
+            assert(storage:ReadRetiredRecord('owner-profile', key).ok, 'archived release evidence stays readable')
         """)
 
 

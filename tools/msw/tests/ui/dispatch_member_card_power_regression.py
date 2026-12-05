@@ -112,22 +112,19 @@ class DispatchMemberCardPowerRegression(unittest.TestCase):
         ''')
 
     def test_member_grids_paint_cards_only_through_the_shared_panel(self):
-        # 2026-10-11: the league lineup reuses the dispatch member grid, so both screens go through one presenter.
+        # The dispatch member grid paints through one presenter (the league lineup that shared it was removed on 2026-10-23).
         shared = (ROOT / 'RootDesk/MyDesk/Expedition/Presentation/MemberSelectionPanelPresenterLogic.mlua').read_text(
             encoding='utf-8-sig')
         self.assertEqual(len(re.findall(r'_ExpeditionDispatchRosterPresenterLogic:ApplyDispatchRosterCard\(', shared)), 2)
         sites = {
             'RootDesk/MyDesk/Expedition/UI/ExpeditionDispatchUILogic.mlua': r'_MemberSelectionPanelPresenterLogic:RefreshMemberCard\(',
             'RootDesk/MyDesk/Expedition/UI/ExpeditionDispatchRosterViewSupportLogic.mlua': r'_MemberSelectionPanelPresenterLogic:ApplyMemberCell\(',
-            'RootDesk/MyDesk/League/UI/LeagueEntryUILogic.mlua': r'_MemberSelectionPanelPresenterLogic:ApplyMemberCell\(',
         }
         for relative, pattern in sites.items():
             text = (ROOT / relative).read_text(encoding='utf-8-sig')
             self.assertRegex(text, pattern, relative)
             self.assertNotIn('ApplyDispatchRosterCard', text, relative)
             self.assertNotRegex(text, r'_ExpeditionDispatchRosterPresenterLogic:ApplyRosterCard\(', relative)
-        league = (ROOT / 'RootDesk/MyDesk/League/UI/LeagueEntryUILogic.mlua').read_text(encoding='utf-8-sig')
-        self.assertIn('_MemberSelectionPanelPresenterLogic:RefreshMemberCard(', league)
 
 if __name__ == '__main__':
     unittest.main()

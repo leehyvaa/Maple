@@ -1,0 +1,251 @@
+@Logic
+script TacticalGearAutoLogic extends Logic
+
+	-- Automatic tactical gear for the player's own squad when no human chooses (auto exploration, live auto,
+	-- league auto). Rules are §4.5 of Docs/plan/Tactical_Gear_Workshop_20261022.md; every threshold comes from
+	-- ExplorationNumericRuleData and every decision is deterministic for the same run seed.
+
+	@ExecSpace("ServerOnly")
+	method table FindReady(table party, string kind)
+		-- The READY carried slot of one kind with its slot index and catalog row, or nil.
+		local gear = party ~= nil and party.tacticalGear or nil
+		for index, slot in ipairs(type(gear) == "table" and gear.slots or {}) do
+			-- Slots carried before the 2026-10-24 rename still say HEAL_POTION for the same recovery circle gear.
+			local slotKind = type(slot) == "table" and slot.kind or ""
+			if slotKind == "HEAL_POTION" then slotKind = "RECOVERY_CIRCLE" end
+			if type(slot) == "table" and slotKind == kind and slot.state == "READY" then
+				local entry = _TacticalGearCatalogLogic:Get(slot.gearId or "")
+				if entry ~= nil then return { slotIndex = index, slot = slot, entry = entry } end
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCombatRules(table run, table party, table pendingBattle)
+		-- encounter.tacticalAutoRules for one precomputed battle of the player's squad; nil without combat gear.
+		if party == nil or party.tacticalGear == nil or not _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then return nil end
+		local heal = self:FindReady(party, "RECOVERY_CIRCLE")
+		local smoke = self:FindReady(party, "SMOKE_BOMB")
+		local kind = pendingBattle ~= nil and (pendingBattle.encounterKind or "") or ""
+		-- A solo boss seat keeps its own boss rules; smoke only leaves ordinary fights.
+		if kind ~= "" and kind ~= "MONSTER" and kind ~= "NORMAL" and kind ~= "ELITE" then smoke = nil end
+		if heal == nil and smoke == nil then return nil end
+		return {
+			checkIntervalMs = _CombatRuntimeCatalogLogic:GetInteger("AI_DECISION_INTERVAL_MS"),
+			forecastWindowTicks = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AUTO_FORECAST_WINDOW_TICKS"),
+			healAverageHpBp = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AUTO_HEAL_AVG_HP_BP"),
+			smokeFallenMembers = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AUTO_SMOKE_DEAD_MEMBERS"),
+			smokeEnemyHpBp = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AUTO_SMOKE_ENEMY_HP_BP"),
+			heal = heal ~= nil and { slotIndex = heal.slotIndex, gearId = heal.entry.gearId, tier = heal.entry.tier,
+				effectBp = heal.entry.effectBp } or nil,
+			smoke = smoke ~= nil and { slotIndex = smoke.slotIndex, gearId = smoke.entry.gearId, tier = smoke.entry.tier,
+				moveCredits = smoke.entry.moveCredits } or nil,
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyCombatUses(table run, table party, table battle)
+		-- Spends the slots the battle's auto rules used.
+		local gear = party ~= nil and party.tacticalGear or nil
+		if type(gear) ~= "table" or battle == nil then return end
+		for _, use in ipairs(battle.tacticalUses or {}) do
+			local slot = gear.slots[use.slotIndex or 0]
+			if type(slot) == "table" and slot.gearId == use.gearId and slot.state == "READY" then
+				slot.state = "USED"
+				slot.usedTurn = run.turn or 0
+				slot.usedCommandIndex = party.commandIndex or 0
+				slot.usedBattleTick = use.tick or 0
+				log("[VRF] DE-TACTICAL AUTO_COMBAT_USE gear=" .. tostring(slot.gearId) .. " tick=" .. tostring(use.tick))
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveAutoRetreat(table run, table party, table battle)
+		-- An auto smoke retreat: no defeat; free moves are spent at once toward safety (§4.5 priority:
+		-- unoccupied, then nearer the return port, then the previous node). Waypoints fire nothing.
+		local gearId = ""
+		for _, use in ipairs(battle.tacticalUses or {}) do
+			local entry = _TacticalGearCatalogLogic:Get(use.gearId or "")
+			if entry ~= nil and entry.kind == "SMOKE_BOMB" then gearId = entry.gearId end
+		end
+		local entry = _TacticalGearCatalogLogic:Get(gearId) or { gearId = gearId, moveCredits = 0 }
+		local moved = _TacticalGearCombatDomainLogic:BeginRetreatMoves(run, party, entry, "auto")
+		local guard = 0
+		local limit = party.tacticalRetreat ~= nil and (party.tacticalRetreat.grantedMoves or 0) or 0
+		while _TacticalGearCombatDomainLogic:IsRetreatMovePending(party) and guard < limit do
+			guard += 1
+			local target = self:ChooseRetreatNeighbor(run, party)
+			if target == "" then
+				party.tacticalRetreat = nil
+				break
+			end
+			local fromNodeId = party.nodeId
+			_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, target, fromNodeId)
+			_TacticalGearCombatDomainLogic:ConsumeRetreatMove(run, party)
+		end
+		party.tacticalRetreat = nil
+		log("[VRF] DE-TACTICAL AUTO_RETREAT party=" .. tostring(party.partyId) .. " node=" .. tostring(party.nodeId)
+			.. " detail=" .. tostring(moved.detail))
+		return "NONE"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ChooseRetreatNeighbor(table run, table party)
+		-- Deterministic retreat target among neighbours with room.
+		local best, bestRank = "", nil
+		local portDistance = self:BuildPortDistances(run)
+		for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, party.nodeId or "")) do
+			if _ExplorationRunQueryLogic:IsAvailableMove(run, party.nodeId or "", neighbor)
+				and _TacticalGearCombatDomainLogic:HasRoom(run, party, neighbor) then
+				local occupied = _ExplorationRunQueryLogic:CountActivePartiesAtNode(run, neighbor, party.partyId) > 0 and 1 or 0
+				local distance = portDistance[neighbor] or math.maxinteger
+				local previous = neighbor == party.lastNodeId and 0 or 1
+				local rank = { occupied, distance, previous, neighbor }
+				local better = bestRank == nil
+				if not better then
+					for index = 1, 4 do
+						if rank[index] ~= bestRank[index] then
+							better = rank[index] < bestRank[index]
+							break
+						end
+					end
+				end
+				if better then best, bestRank = neighbor, rank end
+			end
+		end
+		return best
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPortDistances(table run)
+		-- Hop distance from every node to the nearest PORT node (multi-source BFS).
+		local distances, queue = {}, {}
+		local nodeIds = {}
+		for nodeId, _ in pairs(run.graph ~= nil and run.graph.adjacency or {}) do table.insert(nodeIds, nodeId) end
+		table.sort(nodeIds)
+		for _, nodeId in ipairs(nodeIds) do
+			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+			if node ~= nil and node.nodeType == "PORT" then
+				distances[nodeId] = 0
+				table.insert(queue, nodeId)
+			end
+		end
+		local cursor = 1
+		while cursor <= #queue do
+			local nodeId = queue[cursor]
+			for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, nodeId)) do
+				if distances[neighbor] == nil then
+					distances[neighbor] = distances[nodeId] + 1
+					table.insert(queue, neighbor)
+				end
+			end
+			cursor += 1
+		end
+		return distances
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BeforeAutoMapAction(table run, table party)
+		-- Map gear before the squad's next automatic map choice: scout once members are hurt, trap a junction.
+		if party == nil or party.tacticalGear == nil or party.state ~= "ACTIVE" or party.bossEngaged == true then return end
+		local scout = self:FindReady(party, "SCOUT_CIRCLE")
+		if scout ~= nil and _TacticalGearRunDomainLogic:GetActiveScout(party) == nil
+			and self:AverageMemberHpBp(party) <= _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AUTO_SCOUT_AVG_HP_BP") then
+			local applied = _TacticalGearRunDomainLogic:ApplyScout(run, party, scout.entry)
+			if applied.ok then self:Spend(run, party, scout.slot, "SCOUT") end
+		end
+		local trap = self:FindReady(party, "TRAP_KIT")
+		if trap ~= nil and #_ExplorationRunQueryLogic:GetRunNeighbors(run, party.nodeId or "")
+				>= _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AUTO_TRAP_MIN_LINKS")
+			and _TacticalGearRunDomainLogic:CanPlaceTrapHere(run, party) then
+			local placed = _TacticalGearRunDomainLogic:PlaceTrap(run, party, trap.entry)
+			if placed.ok then self:Spend(run, party, trap.slot, "TRAP") end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Spend(table run, table party, table slot, string reason)
+		-- Marks one auto-used map slot.
+		slot.state = "USED"
+		slot.usedTurn = run.turn or 0
+		slot.usedCommandIndex = party.commandIndex or 0
+		log("[VRF] DE-TACTICAL AUTO_MAP_USE gear=" .. tostring(slot.gearId) .. " reason=" .. reason
+			.. " node=" .. tostring(party.nodeId))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer AverageMemberHpBp(table party)
+		-- Average member HP share from the stored per-member map (fallen members count as 0).
+		local plan = _ExplorationPartyHpDomainLogic:BuildPartyHpPlan(party, false, nil)
+		if not plan.ok or #plan.canonical.orderedIds == 0 then return _FixedPointMathLogic:BasisPointsFull() end
+		local total = 0
+		for _, characterId in ipairs(plan.canonical.orderedIds) do total += plan.memberHpBp[characterId] or 0 end
+		return math.floor(total / #plan.canonical.orderedIds)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MergeScoutTypes(table party, table discovered)
+		-- Decision snapshot types with an active scout reveal layered on top (never stored).
+		local scout = _TacticalGearRunDomainLogic:GetActiveScout(party)
+		if scout == nil then return discovered end
+		local merged = _MasterDataValueLogic:CopyValue(discovered or { schemaVersion = 1 })
+		for nodeId, nodeType in pairs(scout.nodeTypes or {}) do
+			if merged[nodeId] == nil or merged[nodeId] == "UNKNOWN" then merged[nodeId] = nodeType end
+		end
+		return merged
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CheckSharedBoss(table run, table party)
+		-- Auto heal/smoke inside a shared boss round the squad fights automatically (same thresholds).
+		if party == nil or party.tacticalGear == nil or party.bossEngaged ~= true then return end
+		local encounter = _SharedBossEncounterDomainLogic:GetEncounterForParty(run, party.partyId)
+		if encounter == nil or encounter.state ~= "ENGAGED" or encounter.runtime == nil or encounter.runtime.terminal == true then return end
+		local own, fallen, livingBp, living = {}, 0, 0, 0
+		local enemyHp, enemyMax = 0, 0
+		local bpFull = _FixedPointMathLogic:BasisPointsFull()
+		for _, unit in ipairs(encounter.runtime.units or {}) do
+			if unit.team == "PARTY" and unit.ownerPartyId == party.partyId then
+				table.insert(own, unit)
+				if unit.alive == true and (unit.hp or 0) > 0 then
+					living += 1
+					livingBp += math.floor(unit.hp * bpFull / math.max(1, unit.maxHp or 1))
+				else
+					fallen += 1
+				end
+			elseif unit.boss == true or unit.team == "MONSTER" then
+				enemyHp += math.max(0, unit.alive == true and (unit.hp or 0) or 0)
+				enemyMax += unit.maxHp or 0
+			end
+		end
+		local tick = (encounter.runtime.currentTick or 0) + 1
+		local heal = self:FindReady(party, "RECOVERY_CIRCLE")
+		-- The shared round has no per-party damage window; a low average alone triggers the potion.
+		if heal ~= nil and living > 0 and math.floor(livingBp / living) <= _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AUTO_HEAL_AVG_HP_BP") then
+			local applied = _TacticalGearCombatDomainLogic:ApplyToRuntime(encounter.runtime,
+				{ tick = tick, slotIndex = heal.slotIndex, partyId = party.partyId }, heal.entry, party.partyId)
+			if applied.ok then _TacticalGearCombatDomainLogic:MarkUsed(run, party, heal.slot, encounter.bossInstanceId) end
+		end
+		local smoke = self:FindReady(party, "SMOKE_BOMB")
+		if smoke ~= nil and fallen >= _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AUTO_SMOKE_DEAD_MEMBERS") and enemyMax > 0
+			and enemyHp * bpFull >= enemyMax * _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AUTO_SMOKE_ENEMY_HP_BP") then
+			local retreated = _TacticalGearCombatDomainLogic:RetreatFromSharedBoss(run, party, encounter, smoke.entry, tick)
+			if retreated.ok then
+				_TacticalGearCombatDomainLogic:MarkUsed(run, party, smoke.slot, encounter.bossInstanceId)
+				-- Free moves are spent at once by the same safety priority as an ordinary auto retreat.
+				local guard = 0
+				local limit = party.tacticalRetreat ~= nil and (party.tacticalRetreat.grantedMoves or 0) or 0
+				while _TacticalGearCombatDomainLogic:IsRetreatMovePending(party) and guard < limit do
+					guard += 1
+					local target = self:ChooseRetreatNeighbor(run, party)
+					if target == "" then break end
+					_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, target, party.nodeId)
+					_TacticalGearCombatDomainLogic:ConsumeRetreatMove(run, party)
+				end
+				party.tacticalRetreat = nil
+			end
+		end
+	end
+end

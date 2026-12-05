@@ -135,7 +135,18 @@ class AttendanceDeferredSaveContractRegression(unittest.TestCase):
             local failed=_ObjectiveProgressLogic:Claim(owner,'ACH_LOGIN_1','deferred-claim')
             assert(not failed.ok and resources:GetData().gold==beforeGold)
             assert(quests.PayloadJson==beforeQuest and achievements.PayloadJson==beforeAchievement and outbox.PayloadJson==beforeOutbox)
-            assert(manager.UnsafeSession and not manager.RequestReady)
+            -- 283bf138e/f1142b5a6: an unconfirmed write holds only its domains for automatic recovery
+            -- instead of closing the whole session; the held claim cannot be retried warm.
+            assert(manager._T.writeRecoveryHeld==true and not manager.UnsafeSession)
+            assert(coordinator._T.pendingWriteRecovery~=nil)
+            local ioBefore=#bootIo
+            bootFailure=nil
+            for _,actionId in ipairs({'deferred-claim','changed-action'}) do
+                local retry=_ObjectiveProgressLogic:Claim(owner,'ACH_LOGIN_1',actionId)
+                assert(not retry.ok and retry.code=='PERSISTENCE_DOMAIN_UNAVAILABLE')
+            end
+            assert(#bootIo==ioBefore and resources:GetData().gold==beforeGold)
+            assert(quests.PayloadJson==beforeQuest and achievements.PayloadJson==beforeAchievement and outbox.PayloadJson==beforeOutbox)
         """)
         cold, _ = self.cold(case)
         cold.lua.execute("""
@@ -162,8 +173,18 @@ class AttendanceDeferredSaveContractRegression(unittest.TestCase):
         wrapper["storageCodec"] = "ACCOUNT_BUNDLE_UNKNOWN_FUTURE"
         stores[NAMESPACE]["QuestProgress"] = json.dumps(wrapper)
         failed = load_once(bootstrap_case(stores))
-        self.assertFalse(failed["requestReady"])
-        self.assertIn("ACCOUNT_BUNDLE", failed["terminalReason"])
+        # 7e1ce194b: a damaged objective bundle isolates all of its members (raw kept, writes blocked)
+        # while independent domains load; the unbundled legacy copies are never used as a fallback.
+        self.assertTrue(failed["requestReady"], failed["terminalReason"])
+        isolated_by_format = {row["message"].split("key=", 1)[1].split(" ", 1)[0] for row in failed["_logs"]
+                              if "ACCOUNT_DOMAIN_ISOLATED" in row["message"]
+                              and "reason=ACCOUNT_BUNDLE_FORMAT" in row["message"]}
+        self.assertEqual(isolated_by_format, set(FACTS))
+        case = failed["_case"]
+        g = case.lua.globals()
+        for key in FACTS:
+            self.assertIsNotNone(g.manager._T.loadIsolatedDomains[key], key)
+            self.assertIsNotNone(g.coordinator._T.isolatedDomains[key], key)
         self.assertFalse(any("Set" in e["method"] for e in failed["_events"]))
         self.assertEqual(failed["_stores"][NAMESPACE], stores[NAMESPACE])
 

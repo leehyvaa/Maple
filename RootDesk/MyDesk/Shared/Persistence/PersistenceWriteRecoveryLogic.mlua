@@ -30,9 +30,12 @@ script PersistenceWriteRecoveryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Resolve(table request, table ports)
-		-- Keep the caller's operation/write gate held. Never re-run the business command or recollect data.
-		local result = { ok = false, code = request.code, reads = 0, retries = 0, resolution = "UNRESOLVED" }
-		if request.code ~= 1000001 and request.code ~= 1000004 and request.code ~= 0 then return result end
+		-- One bounded confirmation round. The caller owns any explicit retry after this method returns.
+		local result = { ok = false, code = request.code, writeCode = request.code,
+			reads = 0, retries = 0, resolution = "UNRESOLVED", nextCheckDelay = 10,
+			writeRejected = request.writeRejected == true }
+		if request.code ~= 1000001 and request.code ~= 1000004 and request.code ~= 0
+			and request.confirmationOnly ~= true then return result end
 		local expected, before, keys = {}, {}, {}
 		for key, raw in pairs(request.values or {}) do
 			if type(key) ~= "string" or type(raw) ~= "string" then return result end
@@ -44,10 +47,18 @@ script PersistenceWriteRecoveryLogic extends Logic
 		if #keys < 2 or #keys > 20 or expected[journalKey] == nil then return result end
 		table.sort(keys)
 		local currentCode = request.code
+		local started = ports.now ~= nil and ports.now() or 0
+		local writeRejected = request.writeRejected == true
 		for attempt = 1, 3 do
 			if not ports.alive() then result.resolution = "CLOSING"; return result end
+			if ports.now ~= nil and ports.now() - started + 2 > 15 then
+				result.resolution = "CONFIRMATION_BUDGET_EXHAUSTED"; return result
+			end
 			ports.pause(2)
 			if not ports.alive() then result.resolution = "CLOSING"; return result end
+			if ports.now ~= nil and ports.now() - started >= 15 then
+				result.resolution = "CONFIRMATION_BUDGET_EXHAUSTED"; return result
+			end
 			local readOk, snapshot = pcall(function() return ports.read(keys) end)
 			result.reads += 1
 			if not ports.alive() then result.resolution = "CLOSING"; return result end
@@ -56,10 +67,12 @@ script PersistenceWriteRecoveryLogic extends Logic
 			elseif snapshot.code ~= 0 then
 				result.readCode = snapshot.code
 				result.resolution = "READ_FAILED"
-				if snapshot.code ~= 1000001 and snapshot.code ~= 1000004 then return result end
+				if snapshot.code == 1000005 then result.nextCheckDelay = 60; return result end
+				if snapshot.code ~= 1000001 and snapshot.code ~= 1000004 and snapshot.code ~= 1000006 then return result end
 			elseif type(snapshot.values) ~= "table" then
 				result.resolution = "READ_INVALID"; return result
 			else
+				result.readCode = 0
 				local state = self:CompareSnapshot(expected, before, journalKey, snapshot.values)
 				result.resolution = state
 				if state == "COMMITTED" then
@@ -70,22 +83,37 @@ script PersistenceWriteRecoveryLogic extends Logic
 				if state == "CONFLICT" then return result end
 				-- Only a completed InternalError plus an exact unchanged baseline permits a retry.
 				-- Timeout/exception/absent receipt alone never proves that a write did not land.
-				local tutorial = request.reason == "TUTORIAL_PROGRESS" or request.reason == "TUTORIAL_INTRO_CARD"
-				if state == "UNCHANGED" and currentCode == 1000001 and tutorial and attempt < 3 then
+				local replayable = request.reason == "TUTORIAL_PROGRESS" or request.reason == "TUTORIAL_INTRO_CARD"
+					or request.reason == "LEAGUE_REWARD_CHEST"
+				local unchanged = state == "UNCHANGED" and (currentCode == 1000001 or writeRejected)
+				local budgetRemains = ports.now == nil or ports.now() - started < 15
+				if unchanged and request.allowCancel == true and (attempt == 3 or not budgetRemains or writeRejected) then
+					result.safeToRollback, result.resolution = true, "NOT_COMMITTED"
+					return result
+				end
+				if unchanged and currentCode == 1000001 and replayable and attempt < 3 and budgetRemains then
 					local wrote, ack = pcall(function() return ports.write(expected) end)
 					result.retries += 1
 					if not ports.alive() then result.resolution = "CLOSING"; return result end
 					if not wrote or type(ack) ~= "table" then
 						currentCode = -1
+						result.writeCode = -1
+						writeRejected, result.writeRejected = false, false
 						result.resolution = "WRITE_EXCEPTION"
 					else
 						currentCode, result.code = ack.code, ack.code
+						result.writeCode = ack.code
+						writeRejected = ack.code == 1000005 and ack.keys ~= nil and #ack.keys == 0
+						result.writeRejected = writeRejected
 						if ack.code == 0 and self:CompleteAck(keys, ack.keys) then
 							result.ok, result.keys, result.resolution = true, keys, "RETRIED"
 							log("[VRF] PERSIST_RECOVERY_RETRIED reads=" .. tostring(result.reads) .. " retries=" .. tostring(result.retries))
 							return result
 						end
-						if ack.code ~= 0 and ack.code ~= 1000001 and ack.code ~= 1000004 then return result end
+						if ack.code ~= 0 and ack.code ~= 1000001 and ack.code ~= 1000004 then
+							if ack.code == 1000005 then result.nextCheckDelay = 60 end
+							return result
+						end
 					end
 				end
 			end

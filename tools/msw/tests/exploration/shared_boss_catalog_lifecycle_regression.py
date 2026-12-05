@@ -430,7 +430,8 @@ class SharedBossCatalogLifecycleRegression(unittest.TestCase):
                 table.insert(grades, gradeOrder)
                 return build(self, did, kind, seed, gradeOrder, theme, monsterId, eroded)
             end
-            _ExplorationRunQueryLogic = { GetBossNodeId = function(self, run) return 'N2' end }
+            _ExplorationRunQueryLogic = { GetBossNodeId = function(self, run) return 'N2' end,
+                GetMainBossNodeId = function(self, run) return 'N2' end }
             _DungeonContentRepositoryLogic = { GetDungeonMonsterPool = function(self, did, role)
                 return { { monsterId = 'MON_MAIN_BOSS_01' } } end }
             local run = makeRun()

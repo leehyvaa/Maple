@@ -497,7 +497,7 @@ script CombatInspectionPresenterLogic extends Logic
 		if cache==nil then cache={} self._T.activeSkills=cache end
 		if cache[id]~=nil then return cache[id] end
 		local rule=_MonsterSkillCatalogLogic:Get(id)
-		local unique=rule==nil and _UniqueSkillEvolutionCatalogLogic:Get(id,1) or nil
+		local unique=rule==nil and _UniqueSkillEvolutionCatalogLogic:GetOwned(id,1) or nil
 		local active=not ((rule~=nil and rule.kind=="PASSIVE") or (unique~=nil and unique.activationMode=="PASSIVE"))
 		cache[id]=active
 		return active
@@ -635,7 +635,7 @@ script CombatInspectionPresenterLogic extends Logic
 			local skill=slot.skill
 			local visual=self:Visual(skill.skillId)
 			local rule=_MonsterSkillCatalogLogic:Get(skill.skillId)
-			local unique=rule==nil and _UniqueSkillEvolutionCatalogLogic:Get(skill.skillId,1) or nil
+			local unique=rule==nil and _UniqueSkillEvolutionCatalogLogic:GetOwned(skill.skillId,1) or nil
 			local remaining=math.max(0,(skill.readyTick or 0)-self.Tick)*self.StepSeconds
 			local passive=(rule~=nil and rule.kind=="PASSIVE") or (unique~=nil and unique.activationMode=="PASSIVE")
 			local state=remaining>0 and (self:Number(remaining).._PresentationCopyCatalogLogic:Text("ui.asset.native.a264fcf45767"))

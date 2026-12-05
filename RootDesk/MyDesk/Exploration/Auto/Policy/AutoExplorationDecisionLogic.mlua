@@ -40,19 +40,34 @@ script AutoExplorationDecisionLogic extends Logic
 		if consumed or handlerKind == "FARMING" and stage >= depletedStage then
 			return { kind = "DEPLETED", stage = stage, consumed = true }
 		end
+		-- Each squad supplies at a rest node once (2026-10-19): a rest this squad already took holds nothing
+		-- more for it, so the AI moves on to the next one instead of circling back.
+		local restSpent = party.restSupplyClaimed ~= nil and party.restSupplyClaimed[nodeId] == true
 		if knownType == "PORT" or handlerKind == "PORT" then
 			-- Each port exits one squad; once spent it only offers rest, like a REST node.
 			local used = run.environment.portsUsed ~= nil and run.environment.portsUsed[nodeId] == true
+			-- A closed port this squad already supplied at holds nothing for it until it opens (2026-10-24); scoring
+			-- it kept squads pacing next to it until supply ran out. Once open it is an exit target again.
+			if restSpent and (used or not self:IsPortOpenedAt(run, nodeId)) then
+				return { kind = "DEPLETED", stage = stage, consumed = true }
+			end
 			return { kind = used and "REST" or "PORT", stage = stage, consumed = false }
 		end
 		if knownType == "BOSS"
 			or knownType == "BOSS_GATE"
 			or handlerKind == "BOSS" then
+			-- A spent gate (2026-10-19) leaves nothing there: no boss to fight and no exit.
+			if run.environment.centralGateOpen == true and run.environment.centralGateUsed == true then
+				return { kind = "DEPLETED", stage = stage, consumed = true }
+			end
 			return { kind = run.environment.centralGateOpen == true and "CENTRAL_GATE" or "BOSS",
 				stage = stage,
 				consumed = false }
 		end
 		if knownType == "REST" or handlerKind == "REST" then
+			if restSpent then
+				return { kind = "DEPLETED", stage = stage, consumed = true }
+			end
 			return { kind = "REST", stage = stage, consumed = false }
 		end
 		if handlerKind == "TREASURE" or knownType == "TREASURE" then
@@ -69,8 +84,8 @@ script AutoExplorationDecisionLogic extends Logic
 			return { kind = "EVENT", stage = stage, consumed = false }
 		end
 		if handlerKind == "MONSTER" or knownType == "MONSTER" or knownType == "ELITE" then
-			return { kind = encounter ~= nil and encounter.mobTier == "ELITE" and "ELITE" or "MONSTER",
-				stage = stage, consumed = false }
+			-- Only the discovered type tells an elite apart; the hidden encounter tier is not the squad's to read.
+			return { kind = knownType == "ELITE" and "ELITE" or "MONSTER", stage = stage, consumed = false }
 		end
 		return { kind = knownType, stage = stage, consumed = false }
 	end
@@ -121,9 +136,15 @@ script AutoExplorationDecisionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsPortOpenedAt(table run, string nodeId)
+		-- The rest-port clock, or a slain merged mid-boss's port, which opens at the kill regardless of the clock.
+		return self:IsPortOpened(run) or _MergedMidBossDomainLogic:IsMidBossPortOpen(run, nodeId)
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer GetBaseNodeValue(table run, table party, string nodeId, table evaluation)
 		-- Resolves the appendix base value from the validated policy matrix.
-		local portOpen = self:IsPortOpened(run)
+		local portOpen = self:IsPortOpenedAt(run, nodeId)
 		return _AutoExplorationPolicyCatalogLogic:GetBaseNodeValue(evaluation.kind, evaluation.stage or 0, portOpen)
 	end
 
@@ -144,7 +165,7 @@ script AutoExplorationDecisionLogic extends Logic
 	method integer GetDirectiveAdjustment(table run, string directive, string nodeId, table evaluation)
 		-- Maps persisted directive identifiers through the complete validated node and zone matrix.
 		local kind = evaluation.kind
-		if kind == "PORT" and not self:IsPortOpened(run) then
+		if kind == "PORT" and not self:IsPortOpenedAt(run, nodeId) then
 			kind = "REST"
 		end
 		return _AutoExplorationPolicyCatalogLogic:GetDirectiveAdjustment(
@@ -203,10 +224,12 @@ script AutoExplorationDecisionLogic extends Logic
 		-- Applies validated HP, supply, and current-risk survival modifiers exactly once per target.
 		local kind = evaluation.kind
 		local restOrExit = kind == "REST" or kind == "PORT" or kind == "CENTRAL_GATE"
-		local portUsable = kind == "PORT" and self:IsPortOpened(run)
+		local portUsable = kind == "PORT" and self:IsPortOpenedAt(run, nodeId)
 		local value = 0
 		local defaultHp = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_HP_PERCENT")
-		if kind == "REST" or kind == "PORT" and not portUsable then
+		-- A rest node this squad already supplied at gives nothing on the next arrival (one supply per squad).
+		local restSpent = party.restSupplyClaimed ~= nil and party.restSupplyClaimed[nodeId] == true
+		if (kind == "REST" or kind == "PORT" and not portUsable) and not restSpent then
 			local hpDeficit = math.max(0,
 				_AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_HP_TARGET")
 					- (party.averageMemberHpPercent or party.hpPercent or defaultHp))
@@ -258,7 +281,7 @@ script AutoExplorationDecisionLogic extends Logic
 			end
 			for _, skill in pairs(snapshot.skillSlots or snapshot.skills or {}) do
 				local definition = type(skill) == "table" and skill
-					or (type(skill) == "string" and skill ~= "" and _SkillDefinitionCatalogLogic:GetSkill(skill) or nil)
+					or (type(skill) == "string" and skill ~= "" and _SkillDefinitionCatalogLogic:GetOwnedSkill(skill) or nil)
 				for _, tag in ipairs(definition ~= nil and (definition.tags or definition.explorationTags or {}) or {}) do
 					if wanted[tag] == true then
 						matched[tag] = true
@@ -288,7 +311,7 @@ script AutoExplorationDecisionLogic extends Logic
 				local other = run.parties[otherId]
 				if other ~= nil and other.partyId ~= party.partyId and other.state == "ACTIVE"
 					and _RivalEncounterPolicyLogic:GetKnownRivalNodeId(run, party, other) == nodeId
-					and _ExplorationRunQueryLogic:GetBestSense(party) > _ExplorationRunQueryLogic:GetBestSense(other) then
+					and _ExplorationRunQueryLogic:GetRivalSense(party) > _ExplorationRunQueryLogic:GetRivalSense(other) then
 					value += tacticalSenseAdvantageScore
 					break
 				end
@@ -449,10 +472,10 @@ script AutoExplorationDecisionLogic extends Logic
 		local fallbackTicks = _AutoExplorationPolicyCatalogLogic:GetInteger("CLOSURE_ESCAPE_FALLBACK_DEFAULT_TICKS")
 		local escapeTicks = fallbackTicks
 		local authored = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
-		local portOpened = self:IsPortOpened(run)
+		local portOpened = self:IsPortOpenedAt(run, nodeId)
 		if authored ~= nil and evaluation.kind == "PORT" and portOpened then
 			escapeTicks = 0
-		elseif evaluation.kind == "CENTRAL_GATE" and run.environment.centralGateOpen == true then
+		elseif evaluation.kind == "CENTRAL_GATE" and (run.environment.centralGateOpen == true and run.environment.centralGateUsed ~= true) then
 			escapeTicks = 0
 		elseif run.cachedEscapeIndex ~= nil then
 			local indexed = run.cachedEscapeIndex.eta[nodeId]
@@ -526,6 +549,21 @@ script AutoExplorationDecisionLogic extends Logic
 			return { valid = false, targetNodeId = nodeId, reason = "UNREACHABLE" }
 		end
 		local evaluation = self:GetNodeEvaluationKind(run, party, nodeId)
+		-- A chest this squad already stood at without a key stays shut until it holds one (2026-10-24); scoring it
+		-- again sent a keyless squad back and forth between the chest and its last rest until supply ran out.
+		if evaluation.kind == "TREASURE_CHEST" and evaluation.keyHeld ~= true
+			and party.visited ~= nil and party.visited[nodeId] == true then
+			return { valid = false, targetNodeId = nodeId, reason = "TREASURE_KEY_REQUIRED" }
+		end
+		-- Likewise a node the squad saw cooling while standing on it is no target until that cooldown has passed;
+		-- only its own remembered sighting is read, never the live timer.
+		local circuit = party.autoStrategyState ~= nil and party.autoStrategyState.circuit or nil
+		local seenReadyTick = circuit ~= nil and circuit.observedReadyTickByNode ~= nil
+			and circuit.observedReadyTickByNode[nodeId] or nil
+		if type(seenReadyTick) == "number" and (seenReadyTick < 0 or seenReadyTick > (run.elapsedTicks or 0))
+			and evaluation.kind ~= "PORT" and evaluation.kind ~= "CENTRAL_GATE" then
+			return { valid = false, targetNodeId = nodeId, reason = "NODE_FUNCTION_COOLING" }
+		end
 		if evaluation.kind == "BOSS" and not _AutoExplorationPathfindingLogic:IsBossSlotAvailable(run, party) then
 			return { valid = false, targetNodeId = nodeId, reason = "BOSS_SLOT_FULL" }
 		end
@@ -536,7 +574,7 @@ script AutoExplorationDecisionLogic extends Logic
 		-- A central gate is always a usable exit; a port only opens once its open turn has passed.
 		local isCentralGate = evaluation.kind == "CENTRAL_GATE"
 		local isPort = evaluation.kind == "PORT"
-		local portOpened = self:IsPortOpened(run)
+		local portOpened = self:IsPortOpenedAt(run, nodeId)
 		local usableExit = isCentralGate or (isPort and portOpened)
 		if directive == "SAFE" and usableExit
 			and not self:ShouldVoluntarilyEscape(run, party, risk, { forced = forced }) then
@@ -581,7 +619,9 @@ script AutoExplorationDecisionLogic extends Logic
 	method table GetForcedSurvivalPrelude(table run, table party)
 		-- Resolves urgent escape conditions without evaluating rival encounter choices.
 		local nearestExit = self:FindShelterRoute(run, party, false)
-		if _AutoExplorationPathfindingLogic:HasHeavyInjury(party) and nearestExit.ok and nearestExit.usable then
+		-- A reckless AI squad presses on wounded (2026-10-24); its next loss then retires it as usual.
+		if _AutoExplorationPathfindingLogic:HasHeavyInjury(party) and nearestExit.ok and nearestExit.usable
+			and not _RivalEncounterPolicyLogic:IsRecklessAiSquad(run, party) then
 			return { forced = true, reason = "HEAVY_INJURY_ESCAPE", target = nearestExit }
 		end
 		if nearestExit.ok and nearestExit.usable
@@ -604,18 +644,19 @@ script AutoExplorationDecisionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetForcedShelterTarget(table run, table party)
-		-- Observes shelter/camp needs without re-entering defeat encounter decisions.
+		-- Observes shelter needs without re-entering defeat encounter decisions; camping was retired (2026-10-24).
 		local urgent = self:GetForcedSurvivalPrelude(run, party)
 		if urgent ~= nil then return urgent end
-		local camp = self:GetCampRecoveryDecision(run, party)
-		if camp ~= nil then
-			return camp
-		end
-		-- Retreat before exhaustion: every strategy walks to the nearest known port while the supply left
-		-- on arrival still covers the margin, then rests there (REST once, WAIT costs no supply) until the
-		-- port opens. Without this, strategies spend supply until the exhaustion rout above.
+		-- Retreat before exhaustion: every strategy walks to the nearest rest it has not supplied at (REST or a
+		-- port) while the supply left on arrival still covers the margin; arrival supplies once, and the squad
+		-- then moves on to the next one rather than waiting for a port to open (2026-10-24).
 		local retreatMargin = _AutoExplorationPolicyCatalogLogic:GetInteger("SUPPLY_RETREAT_MARGIN")
 		local retreatHp = _AutoExplorationPolicyCatalogLogic:GetInteger("SUPPLY_RETREAT_HP_PERCENT")
+		if retreatHp > 0 then
+			-- Bold AI squads hold on to lower HP before heading back, timid ones turn back earlier (2026-10-24).
+			retreatHp = math.max(1, retreatHp
+				- _RivalEncounterPolicyLogic:GetBoldnessShift(run, party, "AI_BOLDNESS_RETREAT_HP_SPAN"))
+		end
 		if retreatMargin > 0 or retreatHp > 0 then
 			local shelter = self:FindShelterRoute(run, party, true)
 			if not shelter.ok then
@@ -646,25 +687,31 @@ script AutoExplorationDecisionLogic extends Logic
 	method table FindShelterRoute(table run, table party, boolean includeRestPorts)
 		-- Nearest known escape, except that a first hop which just left the party in place (a rival met on
 		-- that edge) is skipped while another escape is reachable; retrying it only burns supply.
+		-- A closed shelter the squad stands on gives nothing more (arrival already rested and AI squads never
+		-- camp, 2026-10-24), so it is skipped for the next one too.
 		local route = _AutoExplorationPathfindingLogic:FindNearestEscapeRoute(run, party, party.nodeId, includeRestPorts)
 		local state = party.autoStrategyState
 		local blocked = state ~= nil and (state.blockedHopNodeId or "") or ""
-		if not route.ok or blocked == "" or (run.turn or 0) > (state.blockedHopUntilTurn or 0)
-			or route.path.nextNodeId ~= blocked then
+		local blockActive = blocked ~= "" and (run.turn or 0) <= (state.blockedHopUntilTurn or 0)
+		local standingOnRest = route.ok and route.nodeId == party.nodeId and route.usable ~= true
+		if not route.ok or not standingOnRest and (not blockActive or route.path.nextNodeId ~= blocked) then
 			return route
 		end
 		local best = nil
 		for _, exit in ipairs(_AutoExplorationPathfindingLogic:GetKnownEscapeNodes(run, party, includeRestPorts)) do
-			if exit.nodeId ~= blocked then
+			if not (blockActive and exit.nodeId == blocked) and (exit.nodeId ~= party.nodeId or exit.usable == true) then
 				local path = _AutoExplorationPathfindingLogic:DijkstraWeightedForParty(run, party, party.nodeId, exit.nodeId)
-				if path.ok and path.nextNodeId ~= blocked and (best == nil or path.cost10 < best.path.cost10
+				if path.ok and not (blockActive and path.nextNodeId == blocked) and (best == nil or path.cost10 < best.path.cost10
 					or path.cost10 == best.path.cost10 and exit.nodeId < best.nodeId) then
 					best = { ok = true, nodeId = exit.nodeId, exitKind = exit.exitKind, usable = exit.usable,
 						restOnly = exit.restOnly, path = path }
 				end
 			end
 		end
-		return best or route
+		if best ~= nil or not standingOnRest then return best or route end
+		return { ok = false, nodeId = "", exitKind = "UNKNOWN", usable = false, restOnly = false,
+			path = { ok = false, etaTicks = route.path.etaTicks or 0, cost = route.path.cost or 0,
+				cost10 = route.path.cost10 or 0, edgeCount = 0, nextNodeId = "" } }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -680,41 +727,6 @@ script AutoExplorationDecisionLogic extends Logic
 		end
 		state.lastMoveFromNodeId = ""
 		state.lastMoveToNodeId = ""
-	end
-
-	@ExecSpace("ServerOnly")
-	method table GetCampRecoveryDecision(table run, table party)
-		-- Camp in place like a player between fights: WAIT heals every member without supply or ambush.
-		-- Starts below the strategy's threshold, keeps waiting to the target, and stops if HP stops rising.
-		local plan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(party.strategyPlan)
-		local state = party.autoStrategyState
-		-- The encounter step leaves { kind = "NONE" } behind, so only a real pending encounter blocks camping.
-		local pending = party.pendingEncounter
-		if plan == nil or state == nil or pending ~= nil and (pending.kind or "NONE") ~= "NONE"
-			or (run.pendingBattleId or "") ~= "" then
-			return nil
-		end
-		local bold = plan.aggressiveFarming == true or plan.strategyId == "BOSS" or plan.strategyId == "PARTY_HUNT"
-		local startHp = _AutoExplorationPolicyCatalogLogic:GetInteger(bold and "CAMP_START_HP_PERCENT_BOLD"
-			or "CAMP_START_HP_PERCENT")
-		local targetHp = _AutoExplorationPolicyCatalogLogic:GetInteger("CAMP_TARGET_HP_PERCENT")
-		local hp = party.averageMemberHpPercent or party.hpPercent
-			or _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_HP_PERCENT")
-		local camping = state.camping == true
-		local stalled = camping and hp <= (state.campLastHp or -1)
-		if startHp <= 0 or targetHp <= 0 or hp >= targetHp or (not camping and hp >= startHp) or stalled
-			or _AutoExplorationPathfindingLogic:GetRemainingClosureTicks(run)
-				<= _AutoExplorationPolicyCatalogLogic:GetInteger("CAMP_CLOSURE_MARGIN_TICKS") then
-			state.camping = false
-			state.campLastHp = -1
-			return nil
-		end
-		if not Environment:IsPublishedPlay() then log("[VRF] DE-AUTO CAMP party=" .. tostring(party.partyId)
-			.. " avgHp=" .. tostring(hp) .. " lastHp=" .. tostring(state.campLastHp or -1)
-			.. " start=" .. tostring(startHp) .. " target=" .. tostring(targetHp)) end
-		state.camping = true
-		state.campLastHp = hp
-		return { forced = false, reason = "CAMP_RECOVER", camp = true }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -832,6 +844,7 @@ script AutoExplorationDecisionLogic extends Logic
 		-- Scoring N nodes previously ran (1 + rivals) x 2 full searches per node; the start nodes are
 		-- fixed for the whole decision, so those searches were recomputing identical tables.
 		run.cachedEdgeIndex = _ExplorationRunQueryLogic:BuildRunEdgeIndex(run)
+		_AutoExplorationPathIndexDomainLogic:MaskQuakeWarningEdges(run, run.cachedEdgeIndex)
 		_AutoExplorationPathfindingLogic:EnsureSearchCounts(run)
 		run.searchCounts.ownRouteTables = 0
 		run.searchCounts.legalRivalRouteTables = 0
@@ -899,14 +912,30 @@ script AutoExplorationDecisionLogic extends Logic
 		if forced.recoveryChoice ~= nil then return forced.recoveryChoice end
 		if forced.forced == true then
 			if forced.rout == true or forced.target == nil then
-				return { nodeId = "", command = "ROUT", reason = forced.reason,
-					score = scoreCeiling, topCandidates = {} }
+				-- No shelter in reach: never give up by itself (2026-10-25); push on anywhere, like a player must.
+				local onward = self:BtKeepMoving(run, party, nil, forced.reason)
+					or _AutoExplorationTacticsLogic:HoldPositionCommand(run, party, forced.reason)
+				return { nodeId = onward.command == "MOVE_PARTY" and (onward.nodeId or "") or "",
+					targetNodeId = onward.targetNodeId, command = onward.command, reason = forced.reason,
+					score = scoreCeiling, forcedPriority = forced.reason, topCandidates = {} }
 			end
 			local target = forced.target
-			if target.nodeId == party.nodeId then
+			if target.nodeId == party.nodeId and target.usable == true then
 				return { nodeId = "", targetNodeId = target.nodeId, command = self:ShelterCommand(target),
 					reason = forced.reason, score = scoreCeiling,
 					forcedPriority = forced.reason, topCandidates = {} }
+			end
+			if target.nodeId == party.nodeId then
+				-- Closed shelter already rested at: move on (AI squads never camp, 2026-10-24).
+				local onward = self:BtKeepMoving(run, party, nil, forced.reason)
+				if onward ~= nil and onward.command == "MOVE_PARTY" then
+					return { nodeId = onward.nodeId, targetNodeId = onward.targetNodeId or onward.nodeId,
+						command = "MOVE_PARTY", reason = forced.reason, score = scoreCeiling,
+						forcedPriority = forced.reason, topCandidates = {} }
+				end
+				-- Only a squad with no open edge at all stays put, and it does so with a player action.
+				local hold = _AutoExplorationTacticsLogic:HoldPositionCommand(run, party, "NO_OPEN_MOVE")
+				return { nodeId = "", command = hold.command, reason = hold.reason, score = scoreFloor, topCandidates = {} }
 			end
 			local evaluated = self:EvaluateTarget(run, party, directive, target.nodeId, { forced = true })
 			local traceCandidates = {}
@@ -925,7 +954,18 @@ script AutoExplorationDecisionLogic extends Logic
 			_AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_TOP_CANDIDATE_COUNT"))
 		if #ordered == 0 then
 			self:ClearDecisionCaches(run)
-			return { nodeId = "", command = "WAIT", reason = "NO_REACHABLE_TARGET",
+			-- Nothing worth a target: keep moving toward the next rest or open ground instead of camping.
+			local onward = self:BtKeepMoving(run, party, nil, "NO_REACHABLE_TARGET")
+			if onward ~= nil and onward.command == "MOVE_PARTY" then
+				return { nodeId = onward.nodeId, targetNodeId = onward.targetNodeId or onward.nodeId,
+					command = "MOVE_PARTY", reason = "NO_REACHABLE_TARGET", score = scoreFloor, topCandidates = {} }
+			end
+			if onward ~= nil then
+				return { nodeId = "", command = onward.command, reason = "NO_REACHABLE_TARGET",
+					score = scoreFloor, topCandidates = {} }
+			end
+			local hold = _AutoExplorationTacticsLogic:HoldPositionCommand(run, party, "NO_OPEN_MOVE")
+			return { nodeId = "", command = hold.command, reason = hold.reason,
 				score = scoreFloor, topCandidates = {} }
 		end
 		local top = {}
@@ -1039,13 +1079,16 @@ script AutoExplorationDecisionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table TickStrategyPlan(table run, table party)
-		-- One strategy tick: ForcedSurvival, overlays, main tree, new ground, a ready known node, then camp.
-		-- Every output is a player action (move, camp, ambush, erase traces, an escape or an answer);
+		-- One strategy tick: ForcedSurvival, overlays, main tree, new ground, a ready known node, then keep moving.
+		-- Every output is a player action (move, ambush, recon, an escape or an answer);
 		-- node functions fire on arrival, so the tree never stands on a node to use it (2026-10-16).
 		self:EnsureAutoStrategyState(party)
 		local plan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(party.strategyPlan)
 		if plan == nil then
 			if not Environment:IsPublishedPlay() then log("DE-AUTO LEGACY_DIRECTIVE_FALLBACK directive=" .. tostring(party.directive or "")) end
+			-- The score path reads the same stood-on cooldown memory as the tree (2026-10-24).
+			self:RememberObservedNodeFunction(party, party.nodeId,
+				_ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, party.nodeId))
 			return self:ChooseNextNode(run, party, party.directive or "")
 		end
 		party.strategyPlan = plan
@@ -1055,6 +1098,7 @@ script AutoExplorationDecisionLogic extends Logic
 		-- they cost, so per-phase wall clock is the only way to attribute tick cost. Never read by logic.
 		local tickStartedAt = _UtilLogic.ElapsedSeconds
 		run.cachedEdgeIndex = _ExplorationRunQueryLogic:BuildRunEdgeIndex(run)
+		_AutoExplorationPathIndexDomainLogic:MaskQuakeWarningEdges(run, run.cachedEdgeIndex)
 		_AutoExplorationPathfindingLogic:EnsureSearchCounts(run)
 		run.searchCounts.ownRouteTables = 0
 		run.searchCounts.legalRivalRouteTables = 0
@@ -1075,7 +1119,11 @@ script AutoExplorationDecisionLogic extends Logic
 		if maxVisits < 1 then
 			error("DE-DATA AUTO_VISIT_RULE_UNAVAILABLE")
 		end
-		local choice = self:BtVisit(party, maxVisits) and self:BtForcedSurvival(run, party, plan) or nil
+		-- Leaving a collapsing quake zone outranks everything but an open squad meeting (2026-10-24).
+		local choice = self:BtVisit(party, maxVisits) and self:BtEscapeQuakeZone(run, party) or nil
+		if choice == nil then
+			choice = self:BtVisit(party, maxVisits) and self:BtForcedSurvival(run, party, plan) or nil
+		end
 		if choice == nil then choice = self:ChooseAltarGoal(run, party) end
 		local forcedDoneAt = _UtilLogic.ElapsedSeconds
 		if choice == nil then
@@ -1103,9 +1151,12 @@ script AutoExplorationDecisionLogic extends Logic
 				if not Environment:IsPublishedPlay() then log("DE-AUTO BT_LOOP_GUARD party=" .. tostring(party.partyId)
 					.. " visits=" .. tostring(party.autoStrategyState.btVisits)) end
 			end
-			-- Nothing to walk to: camp (the 야영하기 action) until something cools down or survival takes over.
-			choice = { status = "SUCCESS", command = "WAIT", argument = "", nodeId = party.nodeId or "",
-				reason = "BT_WAIT_FALLBACK" }
+			-- Nothing to walk to: AI squads never camp (2026-10-24); head for the next rest or any open road.
+			choice = self:BtKeepMoving(run, party, plan, "BT_KEEP_MOVING")
+		end
+		if choice == nil or (choice.command or "") == "" then
+			-- Only a squad with no open edge at all stays put, and it does so with a player action.
+			choice = _AutoExplorationTacticsLogic:HoldPositionCommand(run, party, "NO_OPEN_MOVE")
 		end
 		if not Environment:IsPublishedPlay() then log("DE-AUTO BT_TIMING party=" .. tostring(party.partyId)
 			.. " edgeIndex=" .. tostring(edgeIndexDoneAt - tickStartedAt)
@@ -1130,7 +1181,7 @@ script AutoExplorationDecisionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table FinishBtTick(table run, table party, table plan, table choice)
 		-- Stamps one-command output and the operator BT_TICK line.
-		local command = choice.command or "WAIT"
+		local command = choice.command
 		local argument = choice.argument
 		if argument == nil or argument == "" then
 			if command == "MOVE_PARTY" then
@@ -1177,15 +1228,28 @@ script AutoExplorationDecisionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BtEscapeQuakeZone(table run, table party)
+		-- Standing in the red quake zone: take the first open step toward the nearest node outside it.
+		-- The persisted zone is read inline first so a run with no quake never reaches the environment module.
+		local quake = run.environment ~= nil and run.environment.earthquakeState or nil
+		local zone = quake ~= nil and quake.zone or nil
+		if zone == nil or zone.status ~= "WARNING" or (zone.nodes or {})[party.nodeId or ""] ~= true
+			or party.bossEngaged == true
+			or (party.pendingEncounter ~= nil and (party.pendingEncounter.kind or "NONE") ~= "NONE") then
+			return nil
+		end
+		local step = _ManualExplorationEnvironmentDomainLogic:FindQuakeExitStep(run, party.nodeId, true)
+		if step == "" or not _ExplorationRunQueryLogic:IsAvailableMove(run, party.nodeId, step) then return nil end
+		return { status = "SUCCESS", command = "MOVE_PARTY", argument = step, nodeId = step,
+			reason = "QUAKE_ZONE_ESCAPE" }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BtForcedSurvival(table run, table party, table plan)
 		-- Sequence ForcedSurvival: reuse the validated escape gates, then emit one command.
 		local forced = self:GetForcedSurvivalTarget(run, party)
 		if forced.recoveryChoice ~= nil then return forced.recoveryChoice end
 		if forced.forced ~= true then
-			if forced.camp == true then
-				return { status = "RUNNING", command = "WAIT", argument = "", nodeId = party.nodeId or "",
-					reason = "CAMP_RECOVER" }
-			end
 			if forced.portSeek == true then
 				local step = self:BtExploreFrontier(run, party, plan)
 				if step ~= nil then
@@ -1196,24 +1260,79 @@ script AutoExplorationDecisionLogic extends Logic
 			return nil
 		end
 		if forced.rout == true or forced.target == nil then
-			return { status = "SUCCESS", command = "ROUT", argument = "", nodeId = "",
-				reason = forced.reason or "NO_SURVIVAL_ROUTE" }
+			-- No rest is known yet: keep exploring for one. An AI squad never gives up by itself (2026-10-25): like a
+			-- player it pushes on anywhere it can, since a dropped supply cache or an unknown rest may lie ahead.
+			local search = self:BtExploreFrontier(run, party, plan)
+			if search ~= nil then
+				search.reason = "REST_SEEK"
+				return search
+			end
+			return self:BtKeepMoving(run, party, plan, forced.reason or "NO_SURVIVAL_ROUTE")
+				or _AutoExplorationTacticsLogic:HoldPositionCommand(run, party, forced.reason or "NO_SURVIVAL_ROUTE")
 		end
 		local target = forced.target
 		if target.nodeId == party.nodeId then
-			-- The arrival already rested at this shelter; until its exit is usable the party camps there.
-			return { status = "SUCCESS", command = self:ShelterCommand(target), argument = "", nodeId = "",
-				reason = forced.reason }
+			if target.usable == true then
+				return { status = "SUCCESS", command = self:ShelterCommand(target), argument = "", nodeId = "",
+					reason = forced.reason }
+			end
+			-- The arrival already rested here and the exit is still closed: move on instead of camping.
+			return self:BtKeepMoving(run, party, plan, forced.reason)
 		end
 		return self:BtMoveToward(run, party, target.nodeId, forced.reason)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string ShelterCommand(table target)
-		-- Standing on the chosen shelter: take its usable exit, otherwise camp (WAIT) like the player would.
-		if target.usable == true and target.exitKind == "CENTRAL_GATE" then return "USE_CENTRAL_GATE" end
-		if target.usable == true then return "OPEN_REST_PORTS" end
-		return "WAIT"
+		-- Standing on a usable exit: take it. AI squads never stand still by choice (2026-10-24); a closed shelter means moving on.
+		if target.exitKind == "CENTRAL_GATE" then return "USE_CENTRAL_GATE" end
+		return "OPEN_REST_PORTS"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BtKeepMoving(table run, table party, table plan, string reason)
+		-- AI squads never camp (2026-10-24) and there is no wait at all (2026-10-25); their only stand-still tactic
+		-- is AMBUSH. With nothing better to do they walk on to the next rest they
+		-- have not supplied at, then to unexplored ground, then between known rests, then to any open neighbor.
+		local shelter = self:FindShelterRoute(run, party, true)
+		if shelter.ok and shelter.nodeId == party.nodeId and shelter.usable == true then
+			return { status = "SUCCESS", command = self:ShelterCommand(shelter), argument = "", nodeId = "",
+				reason = reason }
+		end
+		if shelter.ok and shelter.nodeId ~= party.nodeId then
+			local toward = self:BtMoveToward(run, party, shelter.nodeId, reason)
+			if toward ~= nil and toward.command == "MOVE_PARTY" then return toward end
+		end
+		local frontier = self:BtExploreFrontier(run, party, plan)
+		if frontier ~= nil then
+			frontier.reason = reason
+			return frontier
+		end
+		-- Everything explored and supplied: circle the known rests (each arrival heals) until a port opens.
+		local rest = self:BtNearestKnownRest(run, party)
+		if rest ~= nil then
+			rest.reason = reason
+			return rest
+		end
+		local step = self:FindOpenNeighborStep(run, party)
+		if step == "" then return nil end
+		return { status = "RUNNING", command = "MOVE_PARTY", argument = step, nodeId = step, reason = reason }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string FindOpenNeighborStep(table run, table party)
+		-- Stable open neighbor that is not a known live boss, preferring not to step straight back.
+		local fallback = ""
+		local neighbors = _AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, party.nodeId or "")
+		table.sort(neighbors)
+		for _, neighborId in ipairs(neighbors) do
+			if neighborId ~= party.nodeId and _ExplorationRunQueryLogic:IsAvailableMove(run, party.nodeId, neighborId)
+				and not _AutoExplorationPathfindingLogic:IsKnownLiveBossNode(run, party, neighborId) then
+				if neighborId ~= (party.lastNodeId or "") then return neighborId end
+				if fallback == "" then fallback = neighborId end
+			end
+		end
+		return fallback
 	end
 
 	@ExecSpace("ServerOnly")
@@ -1517,7 +1636,7 @@ script AutoExplorationDecisionLogic extends Logic
 	method table BtRevisitReadyNode(table run, table party, table plan)
 		-- Once nothing new is reachable: walk to the nearest visited node whose function is ready, either seen
 		-- ready next door (the player's "!" fact) or remembered past the cooldown seen while standing on it.
-		-- A cooling node is never waited on; with nothing ready the caller camps.
+		-- A cooling node is never waited on; with nothing ready the caller keeps moving (BtKeepMoving).
 		local nowTick = run.elapsedTicks or 0
 		local adjacent = {}
 		for _, neighborId in ipairs(_AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, party.nodeId)) do
@@ -1525,14 +1644,22 @@ script AutoExplorationDecisionLogic extends Logic
 		end
 		local circuit = party.autoStrategyState.circuit
 		local observed = circuit ~= nil and circuit.observedReadyTickByNode or {}
+		local altarOfferingReady = nil
 		local bestId = ""
 		local bestCost = 0
 		for nodeId, nodeType in pairs(party.discoveredNodeTypes or {}) do
 			if nodeId ~= "schemaVersion" and nodeId ~= party.nodeId and party.visited ~= nil
-				and party.visited[nodeId] == true and self:IsRevisitKind(run, plan, nodeType) then
+				and party.visited[nodeId] == true and self:IsRevisitKind(run, plan, nodeType, nodeId) then
 				local ready = false
 				if adjacent[nodeId] == true then
-					ready = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, nodeId).available == true
+					-- Same "!" rule the manual map shows (2026-10-22); the bag is read only for an adjacent altar.
+					local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+					if node ~= nil and node.nodeType == "ALTAR" and altarOfferingReady == nil then
+						local offering = _HiddenBossAltarDomainLogic:OfferingState(run, party)
+						altarOfferingReady = offering.flowerEnabled == true or offering.crystalEnabled == true
+					end
+					ready = _ManualExplorationNodeFunctionLedgerSupportLogic:IsArrivalReady(
+						run, party, nodeId, altarOfferingReady == true)
 				else
 					local seenReadyTick = observed[nodeId]
 					ready = seenReadyTick == nil or (seenReadyTick >= 0 and seenReadyTick <= nowTick)
@@ -1554,15 +1681,22 @@ script AutoExplorationDecisionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean IsRevisitKind(table run, table plan, string nodeType)
-		-- Remembered node kinds worth walking back to: RANDOM seats on the folded layout, otherwise the
-		-- persona's own node kinds.
-		if _ExplorationRunQueryLogic:HasRandomNodes(run) then
-			return nodeType == "RANDOM"
-		end
+	method boolean IsRevisitKind(table run, table plan, string nodeType, string nodeId)
+		-- Remembered node kinds worth walking back to: the persona's own node kinds, plus RANDOM seats on a
+		-- folded layout. Folded layouts keep explicit monster and ore seats since v5 (2026-10-19); their ruins
+		-- stay out, as on the all-RANDOM v4 layout.
 		local strategyId = plan ~= nil and (plan.strategyId or "") or ""
 		local monster = nodeType == "MONSTER" or nodeType == "ELITE"
 		local farm = nodeType == "FARMING" or nodeType == "RESOURCE" or nodeType == "TRAP"
+		if _ExplorationRunQueryLogic:HasRandomNodes(run) then
+			if nodeType == "RANDOM" then return true end
+			local node = nodeType == "FARMING" and _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId) or nil
+			farm = nodeType == "FARMING" and node ~= nil
+				and (_ExplorationRunQueryLogic:GetResourceSiteKind(run, node) or "NONE") ~= "SEALED_CHEST"
+			if strategyId == "MONSTER_HUNT" then return monster end
+			if strategyId == "TREASURE" then return farm end
+			return monster or farm
+		end
 		if strategyId == "MONSTER_HUNT" then
 			return monster
 		end
@@ -1647,7 +1781,7 @@ script AutoExplorationDecisionLogic extends Logic
 	method table BtExploreFrontier(table run, table party, table plan)
 		-- Prefer an unvisited visible neighbor, then return through known corridors to an unexplored exit.
 		-- A sighted live boss is never stumbled into here; only the boss strategies decide to enter it.
-		-- With nothing unexplored left the caller revisits or camps instead of pacing visited ground.
+		-- With nothing unexplored left the caller revisits ready nodes or walks between rests.
 		local current = party.nodeId or ""
 		local intel = party.autoStrategyState ~= nil and party.autoStrategyState.legalIntel or nil
 		local visible = intel ~= nil and intel.visibleNeighbors
@@ -1685,7 +1819,7 @@ script AutoExplorationDecisionLogic extends Logic
 		-- Leave known pursuers before resting; route only through known safe corridors and open edges.
 		if not _RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(run, party) then return nil end
 		local state = party.autoStrategyState
-		if state ~= nil then state.currentObjectiveNodeId = "" state.camping = false end
+		if state ~= nil then state.currentObjectiveNodeId = "" end
 		local pending = party.pendingEncounter
 		if pending ~= nil and pending.kind == "SQUAD" then
 			local other = run.parties[pending.otherPartyId]
@@ -1714,49 +1848,53 @@ script AutoExplorationDecisionLogic extends Logic
 		end
 		local current = party.nodeId
 		local discovered = party.discoveredNodeTypes or {}
-		local function safeNode(nodeId)
+		local function isRest(nodeId)
+			return discovered[nodeId] == "REST" or discovered[nodeId] == "PORT"
+		end
+		local function passable(nodeId, relaxed)
 			local kind = discovered[nodeId]
-			return danger[nodeId] ~= true and kind ~= nil and kind ~= "UNKNOWN"
+			return (relaxed or danger[nodeId] ~= true) and kind ~= nil and kind ~= "UNKNOWN"
 				and kind ~= "MONSTER" and kind ~= "ELITE" and kind ~= "BOSS"
 				and kind ~= "BOSS_GATE" and not _DimensionalInvasionDomainLogic:IsEroded(run, nodeId)
 		end
-		local first = { [current] = current }
-		local queue = { current }
-		local head = 1
-		local safeFallback = ""
-		local restTarget = ""
-		while head <= #queue do
-			local nodeId = queue[head]
-			head += 1
-			if safeNode(nodeId) then
-				if safeFallback == "" then safeFallback = nodeId end
-				if discovered[nodeId] == "REST" or discovered[nodeId] == "PORT" then
-					restTarget = nodeId break
+		-- Camping was retired (2026-10-24): only entering a rest node heals, so the squad walks to one,
+		-- or steps off the rest it already stands on to re-enter it. Pursuers are avoided while a safe route exists.
+		local function search(relaxed)
+			local first = { [current] = current }
+			local queue = { current }
+			local head = 1
+			local stepAway = ""
+			while head <= #queue do
+				local nodeId = queue[head]
+				head += 1
+				if nodeId ~= current then
+					if stepAway == "" then stepAway = nodeId end
+					if isRest(nodeId) then return nodeId, first end
+				end
+				local neighbors = _AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, nodeId)
+				table.sort(neighbors)
+				for _, neighbor in ipairs(neighbors) do
+					if first[neighbor] == nil and passable(neighbor, relaxed)
+						and _AutoExplorationPathIndexDomainLogic:IsLegalTraversal(run, party, nodeId, neighbor) then
+						first[neighbor] = nodeId == current and neighbor or first[nodeId]
+						table.insert(queue, neighbor)
+					end
 				end
 			end
-			local neighbors = _AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, nodeId)
-			table.sort(neighbors)
-			for _, neighbor in ipairs(neighbors) do
-				if first[neighbor] == nil and safeNode(neighbor)
-					and _AutoExplorationPathIndexDomainLogic:IsLegalTraversal(run, party, nodeId, neighbor) then
-					first[neighbor] = nodeId == current and neighbor or first[nodeId]
-					table.insert(queue, neighbor)
-				end
+			if isRest(current) and not _DimensionalInvasionDomainLogic:IsEroded(run, current) then
+				return stepAway, first
 			end
+			return "", first
 		end
-		local target = restTarget ~= "" and restTarget or safeFallback
-		-- Arriving at the rest node already rested; on the safe spot itself the party camps.
-		local command = "WAIT"
-		local argument = ""
-		local reason = "DEFEAT_RECOVERY_CAMP"
-		if target ~= "" and target ~= current then
-			command = "MOVE_PARTY" argument = first[target] reason = "DEFEAT_RECOVERY_MOVE"
-		end
-		log("DE-AI DEFEAT_RECOVERY party=" .. tostring(party.partyId) .. " command=" .. command
+		local target, first = search(false)
+		if target == "" then target, first = search(true) end
+		log("DE-AI DEFEAT_RECOVERY party=" .. tostring(party.partyId)
+			.. " command=" .. (target ~= "" and "MOVE_PARTY" or "NONE")
 			.. " from=" .. tostring(current) .. " target=" .. tostring(target)
 			.. " hp=" .. tostring(_RivalEncounterPolicyLogic:GetDefeatRecoveryHpPercent(party)))
-		return { status = "RUNNING", command = command, argument = argument,
-			nodeId = command == "MOVE_PARTY" and argument or current, targetNodeId = target, reason = reason }
+		if target == "" then return nil end
+		return { status = "RUNNING", command = "MOVE_PARTY", argument = first[target],
+			nodeId = first[target], targetNodeId = target, reason = "DEFEAT_RECOVERY_MOVE" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -1766,12 +1904,9 @@ script AutoExplorationDecisionLogic extends Logic
 		local bestCost = 1000000
 		local discovered = party.discoveredNodeTypes or {}
 		for nodeId, nodeType in pairs(discovered) do
-			if nodeId ~= "schemaVersion" and (nodeType == "REST" or nodeType == "PORT" or nodeType == "START") then
-				if nodeId == party.nodeId then
-					-- The arrival rest already applied (START has none); recover by camping in place.
-					return { status = "RUNNING", command = "WAIT", argument = "", nodeId = "",
-						reason = "RECOVERY_REST" }
-				end
+			-- The arrival rest already applied where the squad stands; camping in place was retired (2026-10-24).
+			if nodeId ~= "schemaVersion" and nodeId ~= party.nodeId
+				and (nodeType == "REST" or nodeType == "PORT" or nodeType == "START") then
 				local path = run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil
 					and _AutoExplorationPathfindingLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
 						party.nodeId, nodeId)

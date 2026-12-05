@@ -16,6 +16,10 @@ class SharedBossDefeatReceiptRegression(unittest.TestCase):
         self.h.load_class("SharedBossEncounterDomainLogic")
         self.h.load_class("ExplorationRunQueryLogic")
         self.h.load_class("AutoExplorationCombatLogic")
+        # 5ee0524f0: StartAutoReplay asks the real party-identity policy (replacing the base fixture's stub).
+        self.h.load_class("AutoExplorationPartyIdentityLogic")
+        # The captured entrance roster is built by the real spawn-cue emitter.
+        self.h.load_class("HeadlessCombatLogic", {"EmitBattleSpawnCues", "BuildBossSpawnDetail"})
         self.lua = self.h.lua
         self.lua.execute("""
             _DungeonContentRepositoryLogic = {GetDungeonMonsterPool=function()
@@ -141,9 +145,10 @@ class SharedBossDefeatReceiptRegression(unittest.TestCase):
         self.lua.execute("""
             local run=sharedRun()
             local party=run.parties.p
+            -- 5ee0524f0: the auto join first asks whether an outer Run clock already owns time (idle here).
             _SharedBossClockSupportLogic={AdvanceAuthority=function()
                 return {ok=false,code='CLOCK_ISOLATED'}
-            end}
+            end, IsAdvancing=function() return false end}
             local auto=_AutoExplorationCombatLogic
             assert(auto:ResolveSharedAutoBoss(run,party,'HIDDEN_BOSS',{})=='CLOCK_ISOLATED')
             local encounter=shared:GetEncounter(run,shared:InstanceId(run,'HIDDEN'))

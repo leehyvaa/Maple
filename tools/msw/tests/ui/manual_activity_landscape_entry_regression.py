@@ -204,7 +204,7 @@ console.log(JSON.stringify(b.listEntities().map(e=>({name:e.name,path:e.path,ena
             for _,r in ipairs(rivals) do assert(not r.Enable,'late rival re-enabled') end
         end
         local artwork=part('ActivityRoot/SealedChest/Artwork')
-        assert(artwork.SpriteGUIRendererComponent.ImageRUID.DataId=='85c313c19a4e46d2995d0a4bdb95f580')
+        assert(artwork.SpriteGUIRendererComponent.ImageRUID.DataId=='b6913d1e5a794c1baaa72bc6d58dd749')
         assert(artwork.SpriteGUIRendererComponent.Type==0 and not artwork.SpriteGUIRendererComponent.RaycastTarget)
         assert(not part('ActivityRoot/SealedChest/Body') and not part('ActivityRoot/SealedChest/Lid'))
         ''')
@@ -311,6 +311,8 @@ console.log(JSON.stringify(b.listEntities().map(e=>({name:e.name,path:e.path,ena
             ResetSession=function() end}
         _ManualExplorationMiniGameControllerLogic={ClearPracticeCompletionHandler=function() end,
             SetPracticeCompletionHandler=function() end,OpenMiniGame=function() end}
+        -- 967b7f80f: mining practice labels the A/B layout toggle from the mining presenter.
+        _ManualExplorationMiningPresenterLogic={MiningUIVariant='A'}
         _ManualExplorationMapPresenterLogic:ApplyActivityLandscape(scene,'LAVA',false)
         _ManualExplorationMapPresenterLogic:FitActivityLandscape(activityRoot,-120)
         p:StartPractice()

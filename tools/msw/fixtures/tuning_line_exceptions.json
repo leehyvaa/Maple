@@ -1008,7 +1008,7 @@
       "value": "16",
       "occurrence": 1,
       "sourceOccurrence": 1,
-      "source": "local offset=self.Mode==\"EQUIP\" and (self.Page-1)*16 or 0",
+      "source": "local offset=self:IsItemMode() and (self.Page-1)*16 or 0",
       "judgement": "J1",
       "reason": "Reviewed client presentation only: layout, display ordering, visual interpolation or animation timing; does not set rewards, costs, score or combat state.",
       "registeredAt": "2026-09-29"
@@ -1459,7 +1459,7 @@
       "value": "0.75",
       "occurrence": 1,
       "sourceOccurrence": 1,
-      "source": "self:Animate(clone, position, position + Vector2(spreadX * 0.75, self:Rule(\"DAMAGE_TEXT_RISE\")),",
+      "source": "if not self:Animate(entry, position, position + Vector2(spreadX * 0.75, self:Rule(\"DAMAGE_TEXT_RISE\")),",
       "judgement": "J1",
       "reason": "Reviewed client presentation only: layout, display ordering, visual interpolation or animation timing; does not set rewards, costs, score or combat state.",
       "registeredAt": "2026-09-29"
@@ -1470,7 +1470,7 @@
       "value": "0.01",
       "occurrence": 1,
       "sourceOccurrence": 1,
-      "source": "startScale, self:Rule(\"DAMAGE_TEXT_END_SCALE\"), math.max(0.01, self:Rule(\"DAMAGE_TEXT_SECONDS\")))",
+      "source": "startScale, self:Rule(\"DAMAGE_TEXT_END_SCALE\"), math.max(0.01, self:Rule(\"DAMAGE_TEXT_SECONDS\"))) then",
       "judgement": "J1",
       "reason": "Reviewed client presentation only: layout, display ordering, visual interpolation or animation timing; does not set rewards, costs, score or combat state.",
       "registeredAt": "2026-09-29"
@@ -2114,17 +2114,6 @@
       "registeredAt": "2026-09-29"
     },
     {
-      "file": "RootDesk/MyDesk/Exploration/Domain/ManualExplorationEnvironmentDomainLogic.mlua",
-      "method": "TriggerEarthquake",
-      "value": "31",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "local pickSlot = ((run.seed + state.cycle * seedWeight + pickIndex * 31) % #remaining) + 1",
-      "judgement": "J3",
-      "reason": "F:deterministic hash or seed arithmetic",
-      "registeredAt": "2026-09-29"
-    },
-    {
       "file": "RootDesk/MyDesk/Exploration/Domain/ManualExplorationHiddenBossDomainLogic.mlua",
       "method": "ChooseNextNode",
       "value": "37",
@@ -2731,7 +2720,7 @@
     },
     {
       "file": "RootDesk/MyDesk/Shared/Persistence/PersistenceCodecAliasCatalogLogic.mlua",
-      "method": "EnsureLoaded",
+      "method": "TryLoadCandidate",
       "value": "17",
       "occurrence": 1,
       "sourceOccurrence": 1,
@@ -2742,7 +2731,7 @@
     },
     {
       "file": "RootDesk/MyDesk/Shared/Persistence/PersistenceCodecAliasCatalogLogic.mlua",
-      "method": "EnsureLoaded",
+      "method": "TryLoadCandidate",
       "value": "131",
       "occurrence": 1,
       "sourceOccurrence": 1,
@@ -3604,7 +3593,7 @@
       "value": "16",
       "occurrence": 1,
       "sourceOccurrence": 1,
-      "source": "state.hitFlash.Enable = state.elapsed < state.invulnerableUntil and math.floor(state.elapsed * 16) % 2 == 0",
+      "source": "local visible = state.elapsed < state.invulnerableUntil and math.floor(state.elapsed * 16) % 2 == 0",
       "judgement": "J1",
       "reason": "Client rendering cadence, blink/flash or feedback hold; collision windows and scoring parameters use validated catalog values.",
       "registeredAt": "2026-09-29"
@@ -3637,7 +3626,7 @@
       "value": "10",
       "occurrence": 1,
       "sourceOccurrence": 1,
-      "source": "arrow.warning.Enable = arrow.delay > 0 and arrow.delay <= self:GetTuning().telegraph and math.floor(elapsed * 10) % 3 ~= 2",
+      "source": "local visible = arrow.delay > 0 and arrow.delay <= self:GetTuning().telegraph and math.floor(elapsed * 10) % 3 ~= 2",
       "judgement": "J1",
       "reason": "Client rendering cadence, blink/flash or feedback hold; collision windows and scoring parameters use validated catalog values.",
       "registeredAt": "2026-09-29"
@@ -3648,7 +3637,7 @@
       "value": "3",
       "occurrence": 1,
       "sourceOccurrence": 1,
-      "source": "arrow.warning.Enable = arrow.delay > 0 and arrow.delay <= self:GetTuning().telegraph and math.floor(elapsed * 10) % 3 ~= 2",
+      "source": "local visible = arrow.delay > 0 and arrow.delay <= self:GetTuning().telegraph and math.floor(elapsed * 10) % 3 ~= 2",
       "judgement": "J1",
       "reason": "Client rendering cadence, blink/flash or feedback hold; collision windows and scoring parameters use validated catalog values.",
       "registeredAt": "2026-09-29"
@@ -3830,17 +3819,6 @@
       "registeredAt": "2026-09-29"
     },
     {
-      "file": "RootDesk/MyDesk/Exploration/Auto/UI/LiveAutoExplorationUILogic.mlua",
-      "method": "ScheduleRecovery",
-      "value": "3",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "self.RecoveryAt = self.RecoveryAttempts <= 3 and (_UtilLogic.ElapsedSeconds + 2 ^ self.RecoveryAttempts) or 0",
-      "judgement": "J4",
-      "reason": "Bounded recovery retry count; no game reward or progression coefficient.",
-      "registeredAt": "2026-09-29"
-    },
-    {
       "file": "RootDesk/MyDesk/Exploration/Presentation/ManualExplorationActivityPresenterLogic.mlua",
       "method": "CollectOrderedMemberAppearances",
       "value": "3",
@@ -3981,17 +3959,6 @@
       "source": "local fullBp = scale * 100",
       "judgement": "J2",
       "reason": "Basis-point/percent unit display conversion.",
-      "registeredAt": "2026-09-29"
-    },
-    {
-      "file": "RootDesk/MyDesk/League/UI/LeagueStandingsTransitionUILogic.mlua",
-      "method": "CollectRewardItems",
-      "value": "3",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "if #items < 3 then",
-      "judgement": "J1",
-      "reason": "Compact reward preview length only.",
       "registeredAt": "2026-09-29"
     },
     {
@@ -5425,28 +5392,6 @@
       "registeredAt": "2026-09-29"
     },
     {
-      "file": "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua",
-      "method": "CommitBootstrapWrites",
-      "value": "20",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "if batch.invalid == true or batch.validated ~= true or #batch.keys > 20 then",
-      "judgement": "J2",
-      "reason": "Native storage key/transaction capacity, fixed credit quantum or external result-code contract; not a live quota.",
-      "registeredAt": "2026-09-29"
-    },
-    {
-      "file": "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua",
-      "method": "RunAccountOperation",
-      "value": "30",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "if self.Closing or not waitForTurn or elapsed >= 30 then",
-      "judgement": "J4",
-      "reason": "Bounded in-memory serialization wait and polling step, not the authored autosave/checkpoint cadence; no DataStorage call frequency change.",
-      "registeredAt": "2026-09-29"
-    },
-    {
       "file": "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua",
       "method": "RunAccountOperation",
       "value": "0.05",
@@ -5499,28 +5444,6 @@
       "source": "elapsed += 0.05",
       "judgement": "J4",
       "reason": "Bounded in-memory serialization wait and polling step, not the authored autosave/checkpoint cadence; no DataStorage call frequency change.",
-      "registeredAt": "2026-09-29"
-    },
-    {
-      "file": "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua",
-      "method": "WriteAtomicKeysAndWait",
-      "value": "20",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "if #committedKeys > 20 then return false end",
-      "judgement": "J2",
-      "reason": "Native storage key/transaction capacity, fixed credit quantum or external result-code contract; not a live quota.",
-      "registeredAt": "2026-09-29"
-    },
-    {
-      "file": "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua",
-      "method": "WriteAtomicKeysAndWait",
-      "value": "19",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "if #committedKeys>19 then return false end",
-      "judgement": "J2",
-      "reason": "Native storage key/transaction capacity, fixed credit quantum or external result-code contract; not a live quota.",
       "registeredAt": "2026-09-29"
     },
     {
@@ -6283,7 +6206,7 @@
       "registeredAt": "2026-09-29"
     },
     {
-      "method": "GrantAttachment",
+      "method": "GrantAttachmentWithApproval",
       "value": "512",
       "occurrence": 1,
       "sourceOccurrence": 1,
@@ -7768,7 +7691,7 @@
       "registeredAt": "2026-09-29"
     },
     {
-      "method": "AdvanceAuthority",
+      "method": "SupportAdvanceAuthority",
       "value": "20000",
       "occurrence": 1,
       "sourceOccurrence": 1,
@@ -7798,17 +7721,6 @@
       "file": "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementServiceLogic.mlua",
       "judgement": "J2",
       "reason": "Native storage credit byte boundary for archive diagnostic logging.",
-      "registeredAt": "2026-09-29"
-    },
-    {
-      "method": "OnUpdate",
-      "value": "3",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "if self.ResponseTimeout <= 0 and self.ResolveId ~= \"\" and self.DismissRetries < 3 then",
-      "file": "RootDesk/MyDesk/Character/UI/PromotionPersonalityUILogic.mlua",
-      "judgement": "J4",
-      "reason": "Bounded automatic dismiss retry loop; exhausted attempts stop recovery rather than changing a game rule.",
       "registeredAt": "2026-09-29"
     },
     {
@@ -9254,7 +9166,7 @@
     },
     {
       "file": "RootDesk/MyDesk/Exploration/Domain/RivalSquadGenerationLogic.mlua",
-      "method": "IsValidCombatRoster",
+      "method": "IsValidCombatRosterOfSize",
       "value": "1000000000",
       "occurrence": 1,
       "sourceOccurrence": 1,
@@ -9265,7 +9177,7 @@
     },
     {
       "file": "RootDesk/MyDesk/Exploration/Domain/RivalSquadGenerationLogic.mlua",
-      "method": "IsValidCombatRoster",
+      "method": "IsValidCombatRosterOfSize",
       "value": "1000",
       "occurrence": 1,
       "sourceOccurrence": 1,
@@ -9276,7 +9188,7 @@
     },
     {
       "file": "RootDesk/MyDesk/Exploration/Domain/RivalSquadGenerationLogic.mlua",
-      "method": "IsValidCombatRoster",
+      "method": "IsValidCombatRosterOfSize",
       "value": "100",
       "occurrence": 1,
       "sourceOccurrence": 1,
@@ -9287,7 +9199,7 @@
     },
     {
       "file": "RootDesk/MyDesk/Exploration/Domain/RivalSquadGenerationLogic.mlua",
-      "method": "IsValidCombatRoster",
+      "method": "IsValidCombatRosterOfSize",
       "value": "1000000",
       "occurrence": 1,
       "sourceOccurrence": 1,
@@ -9470,72 +9382,6 @@
       "source": "if #_HttpService:JSONEncode(document)>2000000 then self._T.snapshotDone[profile]=true log_warning(\"DE-OPS SNAPSHOT_SKIPPED code=EXPORT_TOO_LARGE\") return end",
       "judgement": "J4",
       "reason": "Maximum encoded journal snapshot bounds one HTTP export document; no event retention or batching interval is changed.",
-      "registeredAt": "2026-10-01"
-    },
-    {
-      "file": "RootDesk/MyDesk/Market/Storage/TransferMarketStorageLogic.mlua",
-      "method": "CanStoreBidState",
-      "value": "49968",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "return #_HttpService:JSONEncode(state) + (reservedBytes or 0) <= 49968",
-      "judgement": "J4",
-      "reason": "Market aggregate byte safety limit matches its existing CompareAndSwapWithinLimit bound; SharedStorage MAX_PAYLOAD_BYTES is a different non-market policy.",
-      "registeredAt": "2026-10-01"
-    },
-    {
-      "file": "RootDesk/MyDesk/Market/TransferMarketLogic.mlua",
-      "method": "FutureSettlementGrowthBytes",
-      "value": "32",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "local growth = 32",
-      "judgement": "J4",
-      "reason": "Market aggregate encoded byte ceiling and 32-byte future settlement bookkeeping reserve; distant timestamp is a finite dry-run sentinel used on a detached copy.",
-      "registeredAt": "2026-10-01"
-    },
-    {
-      "file": "RootDesk/MyDesk/Market/TransferMarketLogic.mlua",
-      "method": "FutureSettlementGrowthBytes",
-      "value": "9007199254740000",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "self:FinalizeListing(candidate, id, 9007199254740000)",
-      "judgement": "J4",
-      "reason": "Market aggregate encoded byte ceiling and 32-byte future settlement bookkeeping reserve; distant timestamp is a finite dry-run sentinel used on a detached copy.",
-      "registeredAt": "2026-10-01"
-    },
-    {
-      "file": "RootDesk/MyDesk/Market/TransferMarketLogic.mlua",
-      "method": "ProcessDueListings",
-      "value": "32",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "if #_HttpService:JSONEncode(candidate) + 32 <= 49968 then",
-      "judgement": "J4",
-      "reason": "Market aggregate encoded byte ceiling and 32-byte future settlement bookkeeping reserve; distant timestamp is a finite dry-run sentinel used on a detached copy.",
-      "registeredAt": "2026-10-01"
-    },
-    {
-      "file": "RootDesk/MyDesk/Market/TransferMarketLogic.mlua",
-      "method": "ProcessDueListings",
-      "value": "49968",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "if #_HttpService:JSONEncode(candidate) + 32 <= 49968 then",
-      "judgement": "J4",
-      "reason": "Market aggregate encoded byte ceiling and 32-byte future settlement bookkeeping reserve; distant timestamp is a finite dry-run sentinel used on a detached copy.",
-      "registeredAt": "2026-10-01"
-    },
-    {
-      "file": "RootDesk/MyDesk/Market/TransferMarketLogic.mlua",
-      "method": "ApplyAction",
-      "value": "49968",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "if #_HttpService:JSONEncode(daily) + self:FutureSettlementGrowthBytes(daily) <= 49968 then",
-      "judgement": "J4",
-      "reason": "Market aggregate encoded byte ceiling and 32-byte future settlement bookkeeping reserve; distant timestamp is a finite dry-run sentinel used on a detached copy.",
       "registeredAt": "2026-10-01"
     },
     {
@@ -11183,7 +11029,7 @@
       "value": "6",
       "occurrence": 1,
       "sourceOccurrence": 1,
-      "source": "and ((self.SelectedSlot == 6 or _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil)",
+      "source": "and ((self.SelectedSlot == 6 or _UniqueSkillEvolutionCatalogLogic:GetOwned(self.SelectedSkillId, 1) ~= nil)",
       "judgement": "J3",
       "reason": "UI selection IDs 5 (fifth inherited/monster slot) and 6 (dedicated unique view) are stable screen/wire slot identifiers, not a loadout capacity.",
       "registeredAt": "2026-10-01"
@@ -11238,7 +11084,7 @@
       "value": "5",
       "occurrence": 1,
       "sourceOccurrence": 1,
-      "source": "or self.SelectedSlot == 5 and _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil",
+      "source": "or self.SelectedSlot == 5 and _UniqueSkillEvolutionCatalogLogic:GetOwned(self.SelectedSkillId, 1) ~= nil",
       "judgement": "J3",
       "reason": "UI selection IDs 5 (fifth inherited/monster slot) and 6 (dedicated unique view) are stable screen/wire slot identifiers, not a loadout capacity.",
       "registeredAt": "2026-10-01"
@@ -11497,17 +11343,6 @@
       "registeredAt": "2026-10-03"
     },
     {
-      "method": "RefreshPlacementHighlights",
-      "value": "3",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "local lifted = selected >= 1 and selected <= 3 and occupant == selected",
-      "file": "RootDesk/MyDesk/Replay/PlacementCombatPresenterLogic.mlua",
-      "judgement": "J1",
-      "reason": "작성된 아군 배치 UI 세 슬롯, HP 라벨 화면 오프셋, 재생 애니메이션의 최소 속도. 권위 전투 판정의 속도·사거리를 바꾸지 않는다.",
-      "registeredAt": "2026-10-03"
-    },
-    {
       "method": "OnUpdate",
       "value": "0.01",
       "occurrence": 1,
@@ -11524,17 +11359,6 @@
       "occurrence": 1,
       "sourceOccurrence": 1,
       "source": "self.StepSeconds=replay.stepSeconds or ((replay.stepMs or 50)/1000)",
-      "file": "RootDesk/MyDesk/Replay/Presentation/CombatInspectionPresenterLogic.mlua",
-      "judgement": "J1",
-      "reason": "상세 패널의 12 효과/6 스킬 페이지와 머리 위 5 슬롯·8 시각 burst 상한, 배속 버튼 이름과 단위 표시. 스냅샷 원본 수치·cue 지급은 바꾸지 않는다.",
-      "registeredAt": "2026-10-03"
-    },
-    {
-      "method": "Begin",
-      "value": "10",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "local button=self:Find(\"/ReplayControls/Speed\"..tostring(math.floor(rate*10)))",
       "file": "RootDesk/MyDesk/Replay/Presentation/CombatInspectionPresenterLogic.mlua",
       "judgement": "J1",
       "reason": "상세 패널의 12 효과/6 스킬 페이지와 머리 위 5 슬롯·8 시각 burst 상한, 배속 버튼 이름과 단위 표시. 스냅샷 원본 수치·cue 지급은 바꾸지 않는다.",
@@ -11736,72 +11560,6 @@
       "file": "RootDesk/MyDesk/Shared/Presentation/GameAudioPresentationLogic.mlua",
       "judgement": "J4",
       "reason": "클라이언트 중복 음원 재생 식별자 메모리 큐의 안전 상한. 영속 보관·경제 결과에는 영향을 주지 않는다.",
-      "registeredAt": "2026-10-03"
-    },
-    {
-      "method": "OnBeginPlay",
-      "value": "100",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "self:Label(\"/VolumeLabel\",_PresentationCopyCatalogLogic:Text(\"ui.asset.native.b523f108b825\")..tostring(math.floor(self.PreviewVolume*100+0.5))..\"%\")",
-      "file": "RootDesk/MyDesk/Shared/Testing/SoundShowcaseUILogic.mlua",
-      "judgement": "J5",
-      "reason": "Maker 전용 사운드 시연의 백분율 반올림·시연 정지/로드 타임아웃. 게시 환경으로 진입하지 않는다.",
-      "registeredAt": "2026-10-03"
-    },
-    {
-      "method": "OnBeginPlay",
-      "value": "0.5",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "self:Label(\"/VolumeLabel\",_PresentationCopyCatalogLogic:Text(\"ui.asset.native.b523f108b825\")..tostring(math.floor(self.PreviewVolume*100+0.5))..\"%\")",
-      "file": "RootDesk/MyDesk/Shared/Testing/SoundShowcaseUILogic.mlua",
-      "judgement": "J5",
-      "reason": "Maker 전용 사운드 시연의 백분율 반올림·시연 정지/로드 타임아웃. 게시 환경으로 진입하지 않는다.",
-      "registeredAt": "2026-10-03"
-    },
-    {
-      "method": "RenderSelectionDetails",
-      "value": "100",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "..tostring(math.floor(entry.volume*100+0.5))..\"%\\n\\n\"..entry.key)",
-      "file": "RootDesk/MyDesk/Shared/Testing/SoundShowcaseUILogic.mlua",
-      "judgement": "J5",
-      "reason": "Maker 전용 사운드 시연의 백분율 반올림·시연 정지/로드 타임아웃. 게시 환경으로 진입하지 않는다.",
-      "registeredAt": "2026-10-03"
-    },
-    {
-      "method": "RenderSelectionDetails",
-      "value": "0.5",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "..tostring(math.floor(entry.volume*100+0.5))..\"%\\n\\n\"..entry.key)",
-      "file": "RootDesk/MyDesk/Shared/Testing/SoundShowcaseUILogic.mlua",
-      "judgement": "J5",
-      "reason": "Maker 전용 사운드 시연의 백분율 반올림·시연 정지/로드 타임아웃. 게시 환경으로 진입하지 않는다.",
-      "registeredAt": "2026-10-03"
-    },
-    {
-      "method": "OnLocalizationChanged",
-      "value": "100",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "self:Label(\"/VolumeLabel\",_PresentationCopyCatalogLogic:Text(\"ui.asset.native.b523f108b825\")..tostring(math.floor(self.PreviewVolume*100+0.5))..\"%\")",
-      "file": "RootDesk/MyDesk/Shared/Testing/SoundShowcaseUILogic.mlua",
-      "judgement": "J5",
-      "reason": "Maker 전용 사운드 시연의 백분율 반올림·시연 정지/로드 타임아웃. 게시 환경으로 진입하지 않는다.",
-      "registeredAt": "2026-10-03"
-    },
-    {
-      "method": "OnLocalizationChanged",
-      "value": "0.5",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "self:Label(\"/VolumeLabel\",_PresentationCopyCatalogLogic:Text(\"ui.asset.native.b523f108b825\")..tostring(math.floor(self.PreviewVolume*100+0.5))..\"%\")",
-      "file": "RootDesk/MyDesk/Shared/Testing/SoundShowcaseUILogic.mlua",
-      "judgement": "J5",
-      "reason": "Maker 전용 사운드 시연의 백분율 반올림·시연 정지/로드 타임아웃. 게시 환경으로 진입하지 않는다.",
       "registeredAt": "2026-10-03"
     },
     {
@@ -12294,20 +12052,9 @@
       "value": "360",
       "occurrence": 1,
       "sourceOccurrence": 1,
-      "source": "if round.kind == \"LOCKPICK\" then return round.swept >= 360 end",
+      "source": "if round.kind == \"LOCKPICK\" then return round.swept >= 360 * self:GetTuning().lockIdleTurns end",
       "judgement": "J3",
       "reason": "One full needle revolution without input counts as a red hit, as specified.",
-      "registeredAt": "2026-10-11"
-    },
-    {
-      "file": "RootDesk/MyDesk/Exploration/Presentation/ManualExplorationMiniGameTimingLogic.mlua",
-      "method": "AnimateImpact",
-      "value": "4",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "local shown = math.ceil(4 * round.progress / math.max(1, self:GetTuning().goal))",
-      "judgement": "J1",
-      "reason": "Number of authored ore crack entities revealed as progress fills; presentation only.",
       "registeredAt": "2026-10-11"
     },
     {
@@ -12328,17 +12075,6 @@
       "occurrence": 1,
       "sourceOccurrence": 1,
       "source": "return { span = 360, radius = 146, width = self:GetTuning().lockStroke, red = \"LockPanel/Track/ZoneRed\",",
-      "judgement": "J1",
-      "reason": "Zone gauge geometry authored by patch_exploration_minigames_ui.cjs (dial span and ring radius); stroke widths come from ManualPresentationRuleData.",
-      "registeredAt": "2026-10-11"
-    },
-    {
-      "file": "RootDesk/MyDesk/Exploration/Presentation/ManualExplorationMiniGameTimingLogic.mlua",
-      "method": "Layout",
-      "value": "250",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "return { span = self:GetTuning().miningSpan, radius = 250, width = self:GetTuning().miningStroke, red = \"MiningPanel/Arc/ZoneRed\",",
       "judgement": "J1",
       "reason": "Zone gauge geometry authored by patch_exploration_minigames_ui.cjs (dial span and ring radius); stroke widths come from ManualPresentationRuleData.",
       "registeredAt": "2026-10-11"

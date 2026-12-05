@@ -1,0 +1,126 @@
+@Logic
+script TacticalGearCatalogLogic extends Logic
+
+	property table Rows = nil
+
+	property table Order = nil
+
+	property boolean IsReady = false
+
+	property string LastErrorCode = ""
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Loads the workshop tactical gear table once at boot so a malformed row is reported before any craft.
+		if self:EnsureLoaded() then
+			log("DE-DATA TACTICAL_GEAR_CATALOG_OK rows=" .. tostring(#self.Order))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Parses TacticalGearData; one malformed row fails the whole table so no gear is crafted from a guess.
+		if self.IsReady then return true end
+		local data = _GameDataRepositoryLogic:GetTable("TacticalGearData")
+		if data == nil or data:GetRowCount() < 1 then return self:FailLoad("TACTICAL_GEAR_DATASET_MISSING") end
+		local rows, order = {}, {}
+		-- The combat heal was renamed 회복 마법진 (RECOVERY_CIRCLE) on 2026-10-24 with its saved gear ids unchanged;
+		-- HEALING_POTION is the bag item crafted alongside, carried in the exploration bag instead of a loadout slot.
+		local kinds = { RECOVERY_CIRCLE = "COMBAT", SMOKE_BOMB = "COMBAT", SCOUT_CIRCLE = "MAP", TRAP_KIT = "MAP",
+			HEALING_POTION = "BAG" }
+		for row = 1, data:GetRowCount() do
+			local enabled = data:GetCell(row, "enabled")
+			if enabled ~= "true" and enabled ~= "false" then return self:FailLoad("TACTICAL_GEAR_ENABLED_INVALID") end
+			local entry = {
+				gearId = data:GetCell(row, "gearId") or "",
+				kind = data:GetCell(row, "kind") or "",
+				tier = self:ReadRequiredInteger(data, row, "tier", 1, 3),
+				useContext = data:GetCell(row, "useContext") or "",
+				effectBp = self:ReadRequiredInteger(data, row, "effectBp", 0, 10000),
+				radius = self:ReadRequiredInteger(data, row, "radius", 0, 6),
+				durationActions = self:ReadRequiredInteger(data, row, "durationActions", 0, 20),
+				moveCredits = self:ReadRequiredInteger(data, row, "moveCredits", 0, 5),
+				revealTraps = data:GetCell(row, "revealTraps") == "true",
+				iconRuid = data:GetCell(row, "iconImageRuid") or "",
+				sortOrder = self:ReadRequiredInteger(data, row, "sortOrder", 0, 1000000),
+				enabled = enabled == "true",
+				cost = {
+					gold = self:ReadRequiredInteger(data, row, "costGold", 0, 100000000),
+					low_ore = self:ReadRequiredInteger(data, row, "costLowOre", 0, 1000000),
+					high_ore = self:ReadRequiredInteger(data, row, "costHighOre", 0, 1000000),
+					rare_resource = self:ReadRequiredInteger(data, row, "costRareResource", 0, 1000000),
+					-- Edible gear (potion, recovery and scouting circles) costs mana blooms instead of ore (2026-10-26).
+					mana_bloom_green = self:ReadRequiredInteger(data, row, "costLowBloom", 0, 1000000),
+					mana_bloom_blue = self:ReadRequiredInteger(data, row, "costMidBloom", 0, 1000000),
+					mana_bloom_violet = self:ReadRequiredInteger(data, row, "costHighBloom", 0, 1000000)
+				}
+			}
+			if entry.gearId == "" or rows[entry.gearId] ~= nil or kinds[entry.kind] == nil
+				or kinds[entry.kind] ~= entry.useContext or entry.tier == nil or entry.effectBp == nil
+				or entry.radius == nil or entry.durationActions == nil or entry.moveCredits == nil
+				or entry.sortOrder == nil or entry.cost.gold == nil or entry.cost.low_ore == nil
+				or entry.cost.high_ore == nil or entry.cost.rare_resource == nil or entry.cost.mana_bloom_green == nil
+				or entry.cost.mana_bloom_blue == nil or entry.cost.mana_bloom_violet == nil
+				or #entry.iconRuid ~= 32 or string.match(entry.iconRuid, "^[0-9a-f]+$") == nil then
+				return self:FailLoad("TACTICAL_GEAR_ROW_INVALID:" .. tostring(row))
+			end
+			if (entry.kind == "RECOVERY_CIRCLE" or entry.kind == "TRAP_KIT" or entry.kind == "HEALING_POTION") and entry.effectBp < 1 then
+				return self:FailLoad("TACTICAL_GEAR_EFFECT_INVALID:" .. entry.gearId)
+			end
+			if entry.kind == "SCOUT_CIRCLE" and (entry.radius < 1 or entry.durationActions < 1) then
+				return self:FailLoad("TACTICAL_GEAR_SCOUT_INVALID:" .. entry.gearId)
+			end
+			rows[entry.gearId] = entry
+			table.insert(order, entry.gearId)
+		end
+		table.sort(order, function(a, b) return rows[a].sortOrder < rows[b].sortOrder end)
+		self.Rows, self.Order, self.IsReady, self.LastErrorCode = rows, order, true, ""
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ReadRequiredInteger(any data, integer row, string column, integer minimum, integer maximum)
+		-- Reads one whole number inside its declared range; anything else is nil so the row is rejected.
+		local value = tonumber(data:GetCell(row, column) or "")
+		if value == nil or value ~= math.floor(value) or value < minimum or value > maximum then return nil end
+		return math.floor(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailLoad(string code)
+		-- Clears partial state so a half-read table is never used for a craft or a loadout.
+		self.Rows, self.Order, self.IsReady = nil, nil, false
+		self.LastErrorCode = code or "TACTICAL_GEAR_INVALID"
+		log_error("DE-DATA TACTICAL_GEAR_CATALOG_INVALID code=" .. tostring(self.LastErrorCode))
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Get(string gearId)
+		-- Returns a defensive copy of one gear definition (disabled rows included so owned stock still resolves).
+		if not self:EnsureLoaded() then return nil end
+		local entry = self.Rows[gearId or ""]
+		return entry ~= nil and _MasterDataValueLogic:CopyValue(entry) or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table List()
+		-- Lists every definition in authored order for the workshop and loadout projections.
+		if not self:EnsureLoaded() then return {} end
+		local result = {}
+		for _, gearId in ipairs(self.Order) do table.insert(result, _MasterDataValueLogic:CopyValue(self.Rows[gearId])) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCraftCost(string gearId, integer quantity)
+		-- Multiplies one recipe by the requested quantity into a flat ledger cost map (zero entries omitted).
+		local entry = self:Get(gearId)
+		if entry == nil or quantity < 1 then return nil end
+		local cost = {}
+		for itemId, amount in pairs(entry.cost) do
+			if amount > 0 then cost[itemId] = amount * quantity end
+		end
+		return cost
+	end
+end

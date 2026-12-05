@@ -25,10 +25,9 @@ script ManualExplorationNodeDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string HandlePlayerArrivalNode(table runIn, table partyIn)
-		-- Player arrival entry: MONSTER/FARMING nodes present a yes/no choice popup instead of
-		-- firing immediately; monster arrivals may require an ambush acknowledgement instead.
-		-- EVENT nodes and everything else behave as before. Cooldown/BUSY
-		-- arrivals produce no choice state at all.
+		-- Player arrival entry: a monster node ambushes behind a single acknowledgement unless the squad may
+		-- evade (then 회피/전투), ruins and rest ask yes/no, ore is mined at once (2026-10-19). EVENT nodes and
+		-- everything else behave as before. Cooldown/BUSY arrivals produce no choice state at all.
 		local nodeId = partyIn.nodeId or ""
 		local stop = self:SupportHandleNode(runIn, partyIn, "PLAYER_ARRIVAL")
 		_ManualExplorationRandomNodeSupportLogic:FinishRandomNodeHandling(runIn, partyIn, nodeId)
@@ -92,6 +91,16 @@ script ManualExplorationNodeDomainLogic extends Logic
 		if hiddenStop ~= "" then
 			return hiddenStop
 		end
+		-- The central boss away from its seat fights whoever steps onto the node it stands on (2026-10-26).
+		local mainBossStop = node.eroded == true and "" or self:SupportHandleRoamingMainBoss(run, party, node)
+		if mainBossStop ~= "" then
+			return mainBossStop
+		end
+		-- A patrolling merged mid-boss fights whoever steps onto the node it stands on (2026-10-26).
+		local midBossStop = node.eroded == true and "" or _MergedMidBossDomainLogic:HandleRoamingArrival(run, party, node)
+		if midBossStop ~= "" then
+			return midBossStop
+		end
 		if node.nodeType == "ALTAR" then
 			return _HiddenBossAltarDomainLogic:OpenAltar(run, party, node)
 		end
@@ -128,11 +137,25 @@ script ManualExplorationNodeDomainLogic extends Logic
 		local playerArrival = mode == "PLAYER_ARRIVAL"
 			and run.autoMode ~= true
 			and party.partyId == run.playerPartyId
-		local isArrivalChoice = playerArrival
+		-- Ore is always mined on arrival (2026-10-19); only the ruins (sealed chest) still ask.
+		local forcedOre = functionStatus.kind == "FARMING" and functionStatus.siteKind ~= "SEALED_CHEST"
+		local isArrivalChoice = playerArrival and not forcedOre
 			and _ManualExplorationNodeFunctionLedgerSupportLogic:IsArrivalChoiceNodeFunctionKind(functionStatus.kind)
 		if functionStatus.kind == "REST" then
-			-- Every physical arrival maintains immediately; repeated resolution of it is idempotent in ApplyRest.
-			-- Clear old saved choices/waits without consulting their legacy cooldowns.
+			-- A squad supplies at each rest node once (2026-10-19). The manual player is asked on every arrival
+			-- until it has; declining leaves 보급하기 in the tactical menu. AI squads supply on arrival.
+			if functionStatus.available ~= true then
+				_ManualExplorationNodeFunctionLedgerSupportLogic:SupportClearDeferredNodeFunction(party)
+				return functionStatus.statusCode
+			end
+			if playerArrival then
+				if party.deferredNodeFunction == true and party.deferredNodeReason == "NODE_FUNCTION_CHOICE"
+					and party.deferredNodeId == party.nodeId then return "USER_CHOICE" end
+				_ManualExplorationNodeFunctionLedgerSupportLogic:SupportSetNodeFunctionChoice(party, party.nodeId)
+				if not Environment:IsPublishedPlay() then log("DE-MANUAL NODE_FUNCTION_CHOICE_OPENED party=" .. tostring(party.partyId)
+					.. " node=" .. tostring(party.nodeId) .. " kind=REST") end
+				return "USER_CHOICE"
+			end
 			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportClearDeferredNodeFunction(party)
 			return self:SupportDispatchNodeHandler(run, party, node, encounter, nodeState)
 		end
@@ -146,15 +169,16 @@ script ManualExplorationNodeDomainLogic extends Logic
 				-- fires the function.
 				_ManualExplorationNodeFunctionLedgerSupportLogic:SupportSetNodeFunctionChoice(party, party.nodeId)
 				if functionStatus.kind == "MONSTER" then
-					local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
-					local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed,
-						"MONSTER_ARRIVAL_AMBUSH:" .. party.nodeId .. ":" .. party.partyId
-						.. ":" .. tostring(run.turn) .. ":" .. tostring(party.commandIndex or 0)) % bpFull
-					if roll < _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_ARRIVAL_AMBUSH_CHANCE_BP") then
+					-- Monsters ambush by default (2026-10-19): a forced fight behind a single 확인. A squad that
+					-- senses them first, or outruns them, may evade instead.
+					local evade = self:ResolveMonsterEvade(run, party)
+					if evade == "" then
 						party.nodeFunctionAmbush = true
-						log("DE-MANUAL MONSTER_ARRIVAL_AMBUSH party=" .. tostring(party.partyId)
-							.. " node=" .. tostring(party.nodeId))
+					else
+						party.nodeFunctionEvade = evade
 					end
+					log("DE-MANUAL MONSTER_ARRIVAL party=" .. tostring(party.partyId) .. " node=" .. tostring(party.nodeId)
+						.. " evade=" .. (evade == "" and "NONE" or evade))
 				end
 				if not Environment:IsPublishedPlay() then log("DE-MANUAL NODE_FUNCTION_CHOICE_OPENED party=" .. tostring(party.partyId)
 					.. " node=" .. tostring(party.nodeId) .. " kind=" .. tostring(functionStatus.kind)) end
@@ -189,6 +213,33 @@ script ManualExplorationNodeDomainLogic extends Logic
 			return functionStatus.statusCode
 		end
 		return self:SupportDispatchNodeHandler(run, party, node, encounter, nodeState)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveMonsterEvade(table run, table party)
+		-- Whether the manual squad may avoid a monster node's fight (2026-10-19), against an average squad of this
+		-- dungeon (ExplorationMobilityPolicyLogic.GetReferenceStat from its recommended power): "SENSE" when one
+		-- member's sense reaches MANUAL_MONSTER_EVADE_SENSE_BP of the average (the trace is found before the
+		-- ambush), else "MOBILITY" when the squad's mobility reaches MANUAL_MONSTER_EVADE_MOBILITY_BP of the
+		-- average squad's, else "" (ambushed, forced fight). Merged runs measure against the band source's power.
+		local dungeon = _DungeonCatalogLogic:GetDungeon(run.dungeonId or "")
+		local recommendedPower = dungeon ~= nil and (dungeon.recommendedPower or 0) or 0
+		local nodeSource = _MergedDungeonPolicyLogic:ResolveNodeSource(run, party.nodeId or "")
+		if nodeSource ~= nil then recommendedPower = nodeSource.recommendedPower or recommendedPower end
+		if recommendedPower <= 0 then return "" end
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local referenceStat = _ExplorationMobilityPolicyLogic:GetReferenceStat(recommendedPower)
+		local sense = _ExplorationRunQueryLogic:GetBestSense(party)
+		if sense * bpFull >= referenceStat * _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_EVADE_SENSE_BP") then
+			return "SENSE"
+		end
+		local referenceMobility = _ExplorationMobilityPolicyLogic:GetReferenceMobility(referenceStat, run.dungeonTheme or "")
+		local mobility = party.mobility
+			or _ExplorationMobilityPolicyLogic:GetPartyMobility(party.snapshots or {}, run.dungeonTheme or "")
+		if mobility * bpFull >= referenceMobility * _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_EVADE_MOBILITY_BP") then
+			return "MOBILITY"
+		end
+		return ""
 	end
 
 	@ExecSpace("ServerOnly")
@@ -288,6 +339,21 @@ script ManualExplorationNodeDomainLogic extends Logic
 			run, party, party.pendingNodeBattle)
 		if not Environment:IsPublishedPlay() then log("DE-GDD10 HIDDEN_BOSS_ENCOUNTER party=" .. tostring(party.partyId) .. " node=" .. tostring(node.nodeId)) end
 		return "REPLAY"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SupportHandleRoamingMainBoss(table run, table party, table node)
+		-- The central boss standing off its seat (ManualExplorationBossGuardDomainLogic) meets a squad on that node
+		-- exactly as on its seat: the seat's boss encounter costs and the shared-fight join. "" when it is not here.
+		if run == nil or run.rules == nil or run.rules.bossCombatMode ~= "SHARED_INCREMENTAL_V1" then return "" end
+		local environment = run.environment or {}
+		if environment.bossDefeated == true or environment.invasionActive == true then return "" end
+		local homeNodeId = _ExplorationRunQueryLogic:GetBossNodeId(run)
+		if node.nodeId == homeNodeId or node.nodeId ~= _ExplorationRunQueryLogic:GetMainBossNodeId(run) then return "" end
+		local home = _ExplorationRunQueryLogic:GetNodeForRun(run, homeNodeId)
+		local encounter = home ~= nil and _ExplorationRunQueryLogic:GetEncounterForRun(run, home.encounterId or "") or nil
+		if encounter == nil or encounter.handlerKind ~= "BOSS" then return "" end
+		return self:SupportHandleCombatNode(run, party, node, encounter, {})
 	end
 
 	@ExecSpace("ServerOnly")
@@ -401,6 +467,17 @@ script ManualExplorationNodeDomainLogic extends Logic
 		end
 		if encounter.handlerKind == "BOSS" and run.environment.bossDefeated == true then
 			return "USER_CHOICE"
+		end
+		-- The lair charges its supply and trace costs only with the fight itself (the mid-boss may be out patrolling).
+		if encounter.handlerKind == "MID_BOSS" then
+			return _MergedMidBossDomainLogic:HandleArrival(run, party, node)
+		end
+		-- The central boss's seat is empty while it chases a squad nearby; it costs nothing until the boss is back.
+		if encounter.handlerKind == "BOSS" and run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1" then
+			local mainBossNodeId = _ExplorationRunQueryLogic:GetMainBossNodeId(run)
+			if mainBossNodeId ~= _ExplorationRunQueryLogic:GetBossNodeId(run) and node.nodeId ~= mainBossNodeId then
+				return "USER_CHOICE"
+			end
 		end
 		_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, math.min(party.maxSupply
 			or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE"), party.supply + encounter.supplyDelta)))
@@ -517,6 +594,8 @@ script ManualExplorationNodeDomainLogic extends Logic
 			party.pendingNodeBattle = nil
 			return { ok = true, code = "OK", resolved = true }
 		end
+		-- A mid-boss fight is an ordinary node battle for rewards and defeats; its HP pool and port come first.
+		_MergedMidBossDomainLogic:ResolveBattle(run, party, won)
 		if won then
 			if run.nodeStates[pending.nodeId] == nil then
 				run.nodeStates[pending.nodeId] = { uses = 0 }
@@ -524,7 +603,8 @@ script ManualExplorationNodeDomainLogic extends Logic
 			local nodeState = run.nodeStates[pending.nodeId]
 			local defeatedCount = math.max(0, party.lastBattleMonsterDefeated or 0)
 			-- Invasion enemies award their authored fragment drops, without ordinary equipment rolls.
-			if pending.encounterKind == "MONSTER" and pending.eroded ~= true and defeatedCount > 0 then
+			if (pending.encounterKind == "MONSTER" or pending.encounterKind == "MID_BOSS")
+				and pending.eroded ~= true and defeatedCount > 0 then
 				local repeatClear = (pending.repeatRewardBp or bpFull) < bpFull
 				party.monsterRewardLedger = party.monsterRewardLedger or {}
 				table.insert(party.monsterRewardLedger, { nodeId = pending.nodeId, turn = run.turn,
@@ -561,7 +641,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 				if not Environment:IsPublishedPlay() then log("DE-GDD10 RUINS_MONSTER_CLEARED_CONSUMED node=" .. tostring(pending.nodeId)) end
 			end
 			if pending.eroded ~= true and (pending.encounterKind == "MONSTER" or pending.encounterKind == "NORMAL"
-				or pending.encounterKind == "ELITE") then
+				or pending.encounterKind == "ELITE" or pending.encounterKind == "MID_BOSS") then
 				local manaKey = (pending.battleKey ~= nil and pending.battleKey ~= "") and pending.battleKey
 					or (tostring(pending.nodeId) .. ":" .. tostring(run.turn) .. ":" .. tostring(party.partyId))
 				if _ManualRewardSummaryDomainLogic:RollBattleManaDrop(run, manaKey) then
@@ -581,6 +661,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 			local isRegularMonsterBattle = pending.encounterKind == "MONSTER"
 				or pending.encounterKind == "NORMAL"
 				or pending.encounterKind == "ELITE"
+				or pending.encounterKind == "MID_BOSS"
 			if isSymmetry and isRegularMonsterBattle then
 				local battleKey = pending.battleKey ~= nil and pending.battleKey ~= "" and pending.battleKey
 					or _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(run, party, pending)
@@ -604,7 +685,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportReleaseGlobalNodeFunction(run, party, pending.nodeId,
 				pending.battleKey or "", "MONSTER_LOSS")
 		end
-		if pending.encounterKind == "MONSTER" then
+		if pending.encounterKind == "MONSTER" or pending.encounterKind == "MID_BOSS" then
 			-- The fight itself resolved instantly; charge its pacing cost as frozen gauge ticks so the
 			-- squad visibly "spends time fighting" while rival squads keep acting. Applied on win and
 			-- loss alike: either way that time was spent.

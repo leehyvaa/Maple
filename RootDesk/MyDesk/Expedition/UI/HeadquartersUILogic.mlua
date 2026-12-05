@@ -519,6 +519,15 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyResourceHud(any gold, any energy, any wallet)
 		-- Always-on product-home strip: gold, energy, and premium cash.
+		if not _AccountAvailabilityPresentationLogic:IsReadable("Resources") then
+			for _, label in ipairs({ self.ResourceHudText, self.EnergyHudText, self.DimensionCrystalHudText }) do
+				if isvalid(label) then
+					_UIMotionLogic:CancelCountUp(label)
+					label.Text = "—"
+				end
+			end
+			return
+		end
 		local fields = _ResourceHudPresentationLogic:ParseWalletFields(energy, wallet)
 		if isvalid(self.ResourceHudText) then
 			_UIMotionLogic:RollNumber(self.ResourceHudText, math.floor(tonumber(gold) or 0), nil)
@@ -558,6 +567,8 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open(string screenId)
+		_ChampionsRequestRecoveryLogic:Leave()
+		if self._T.allianceRequests ~= nil and self._T.allianceRequests.waitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.allianceRequests.waitOwner) end
 		-- Opens the owning client UI surface.
 		-- A top-level open starts a new response-correlation epoch. Dynamic _T state keeps this
 		-- visit-only concern out of the public serialized UI contract.
@@ -594,6 +605,8 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Navigate(string screenId, string state, boolean pushHistory)
+		if screenId ~= self.CurrentScreen then _ChampionsRequestRecoveryLogic:Leave() end
+		if screenId ~= self.CurrentScreen and self._T.allianceRequests ~= nil and self._T.allianceRequests.waitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.allianceRequests.waitOwner) end
 		-- Delegates internal screen ownership while preserving the public UI binding surface.
 		_HeadquartersNavigationSupportLogic:Navigate("default", screenId, state, pushHistory)
 	end
@@ -892,20 +905,13 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean BeginChampionsMutation(string operation, string requestId)
-		-- Own one command response until acknowledgement or read-only timeout reconciliation.
-		if self._T.championsCommandUncertain == true then return false end
-		for _, pendingOperation in ipairs({ "RegisterSeason", "JoinChampionsQueue", "SubmitChampionsRound" }) do
-			if (self._T.hqMutationIds or {})[pendingOperation] ~= nil then return false end
-		end
-		self._T.hqReadIds = self._T.hqReadIds or {}
-		self._T.hqReadIds.GetSeason = nil
-		self._T.hqMutationIds = self._T.hqMutationIds or {}
-		self._T.hqMutationScreens = self._T.hqMutationScreens or {}
-		self._T.championsMutationStartedAt = self._T.championsMutationStartedAt or {}
-		self._T.hqMutationIds[operation] = requestId
-		self._T.hqMutationScreens[operation] = "CHAMPIONS"
-		self._T.championsMutationStartedAt[operation] = _UtilLogic.ElapsedSeconds
-		self._T.championsNeedsRefresh = true
+		-- Keep original shared mutation identity beyond the finite display lifetime.
+		self:InstallChampionsRecovery()
+		if not _ChampionsRequestRecoveryLogic:Begin(operation,requestId) then return false end
+		self._T.hqReadIds=self._T.hqReadIds or {};self._T.hqReadIds.GetSeason=nil
+		self._T.hqMutationIds=self._T.hqMutationIds or {};self._T.hqMutationScreens=self._T.hqMutationScreens or {}
+		self._T.hqMutationIds[operation]=requestId;self._T.hqMutationScreens[operation]="CHAMPIONS"
+		self._T.championsNeedsRefresh=true
 		self:RefreshChampionsActionButtons()
 		return true
 	end
@@ -914,7 +920,8 @@ script HeadquartersUILogic extends Logic
 	method void RefreshChampionsActionButtons()
 		-- Keep command controls consistent with the cached DTO and outstanding request ownership.
 		local actions = _HeadquartersChampionsPresenterLogic:BuildActionState(self:GetSeason(), self.SelectedLeague)
-		local busy = self._T.championsCommandUncertain == true
+		local busy = _ChampionsRequestRecoveryLogic.Intent ~= nil or _ChampionsRequestRecoveryLogic.ViewUnavailable
+			or self._T.championsCommandUncertain == true
 		for _, operation in ipairs({ "RegisterSeason", "JoinChampionsQueue", "SubmitChampionsRound" }) do
 			busy = busy or (self._T.hqMutationIds or {})[operation] ~= nil
 		end
@@ -942,44 +949,14 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean RequestSeasonRefresh(boolean background)
-		-- Preserve roster drafts and outstanding mutations while refreshing a shared championship.
-		local now = _UtilLogic.ElapsedSeconds
-		local timeout = _UIPresentationRuleCatalogLogic:GetNumber("CHAMPIONS_READ_TIMEOUT_SECONDS")
-		local interval = _UIPresentationRuleCatalogLogic:GetNumber("CHAMPIONS_REFRESH_TICK_SECONDS")
-		if timeout <= 0 or interval <= 0 then return false end
-		local mutations = self._T.hqMutationIds or {}
-		local started = self._T.championsMutationStartedAt or {}
-		for _, operation in ipairs({ "RegisterSeason", "JoinChampionsQueue", "SubmitChampionsRound" }) do
-			if mutations[operation] ~= nil then
-				if started[operation] == nil then started[operation] = now end
-				self._T.championsMutationStartedAt = started
-				if now - started[operation] < timeout then return false end
-				-- Never re-send a timed-out command. Read its durable effect and reject its late response.
-				mutations[operation] = nil
-				if self._T.hqMutationScreens ~= nil then self._T.hqMutationScreens[operation] = nil end
-				started[operation] = nil
-				self._T.championsCommandUncertain = true
-				log("DE-CHAMPIONS COMMAND_RECONCILE operation=" .. operation)
-			end
-		end
-		local pending = (self._T.hqReadIds or {}).GetSeason
-		if pending ~= nil and now - (self._T.championsReadAt or now) < timeout then return false end
-		if background and self._T.championsReadAt ~= nil and now - self._T.championsReadAt < interval then return false end
-		local bridge = self:GetBridge()
-		if bridge ~= nil then
-			if not background then self:SetState("LOADING", _PresentationCopyCatalogLogic:Text("ui.headquarters.066")) end
-			local requestId = "season-get-" .. _UtilLogic:NewGuid()
-			self._T.hqReadIds = self._T.hqReadIds or {}
-			self._T.hqReadScreens = self._T.hqReadScreens or {}
-			self._T.hqReadIds.GetSeason = requestId
-			self._T.hqReadScreens.GetSeason = "CHAMPIONS"
-			self._T.championsReadAt = now
-			self._T.championsReadBackground = background
-			self._T.championsNeedsRefresh = true
-			_GameRequestBridgeSeasonLogic:RequestGetSeason(bridge, requestId)
-			return true
-		end
-		return false
+		-- Preserve normal peer refresh cadence while the SDK bounds recovery and never repeats commands.
+		self:InstallChampionsRecovery()
+		if _ChampionsRequestRecoveryLogic.Intent~=nil then return false end
+		local now=_UtilLogic.ElapsedSeconds
+		local interval=_UIPresentationRuleCatalogLogic:GetNumber("CHAMPIONS_REFRESH_TICK_SECONDS")
+		if interval<=0 then return false end
+		if background and self._T.championsReadAt~=nil and now-self._T.championsReadAt<interval then return false end
+		return _ChampionsRequestRecoveryLogic:Read(background,false,0)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1101,6 +1078,7 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		if self._T.allianceRequests ~= nil and self._T.allianceRequests.waitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.allianceRequests.waitOwner) end
 		-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
 		_HeadquartersLifecycleSupportLogic:SupportOnEndPlay("default")
 		local input = self._T.allianceIdInput
@@ -1187,6 +1165,13 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
+	handler OnAllianceBusinessConfirmed(PersistenceBusinessConfirmedEvent event)
+		_HeadquartersAlliancePresenterLogic:ObserveAllianceBusinessConfirmation(self:GetPresenterContext(),
+			event.RequestId, event.RequestOperation, event.Family)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
 	handler OnHeadquartersRequestResult(UIPresentationEvent event)
 		-- Handles the on headquarters request result event for the owning runtime object.
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
@@ -1197,15 +1182,29 @@ script HeadquartersUILogic extends Logic
 			return
 		end
 		local operation = event.Action
-		if operation == "DonateAlliance" then
-			local donationResult = envelope.payloadJson ~= nil and envelope.payloadJson ~= "" and
-				_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation) or nil
-			_HeadquartersAlliancePresenterLogic:FinishDonation(self:GetPresenterContext(), tostring(envelope.clientActionId or ""), donationResult)
+		if operation=="RegisterSeason" or operation=="JoinChampionsQueue" or operation=="SubmitChampionsRound"
+			or operation=="GetSeason" or operation=="ObserveSeason" then
+			_ChampionsRequestRecoveryLogic:Consume(operation,envelope);return
+		end
+		if operation=="GetLeague" or operation=="RechargeLeagueTicket" then
+			_HeadquartersLeagueRequestLogic:Receive(operation,envelope)
+			return
+		end
+		if _HeadquartersAlliancePresenterLogic:IsAllianceOperation(operation) then
+			_HeadquartersAlliancePresenterLogic:ConsumeResponse(self:GetPresenterContext(), operation, envelope, {
+				apply=function(result)
+					self:HandleHeadquartersAllianceResult(operation, result)
+					self:SetState("CONTENT", _PresentationCopyCatalogLogic:Text("ui.headquarters.011"))
+				end,
+				failure=function(code)
+					if code == "OWNER_CANNOT_LEAVE_MULTI_MEMBER" then
+						_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.headquarters.119"), code)
+						self:SetState("CONTENT", "")
+					else self:SetState("ERROR", self:FormatErrorMessage(code)) end
+				end})
+			return
 		end
 		if not self.ScreenRoot.Enable then return end
-		if _HeadquartersAlliancePresenterLogic:IsAllianceOperation(operation) then
-			if not _HeadquartersAlliancePresenterLogic:OwnsResponse(self:GetPresenterContext(), operation, tostring(envelope.clientActionId or "")) then return end
-		end
 		if operation == "GetDispatchData" and self.CurrentScreen == "HOME"
 			and (self._T.entryWarmId or "") ~= "" and envelope.clientActionId == self._T.entryWarmId then
 			self._T.entryWarmId = ""
@@ -1338,6 +1337,7 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		if self._T.allianceRequests ~= nil and self._T.allianceRequests.waitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.allianceRequests.waitOwner) end
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that disconnects every ButtonClickEvent handler and this
 		-- Logic never re-runs OnBeginPlay, which left the whole screen unclickable.
@@ -1440,4 +1440,28 @@ script HeadquartersUILogic extends Logic
 		return self._T.presenterContext
 	end
 
+
+	@ExecSpace("ClientOnly")
+	method void InstallChampionsRecovery()
+		-- Bind named facade capabilities; shared result proof never depends on a borrowed raw facade.
+		_ChampionsRequestRecoveryLogic:Install({Bridge=function()return self:GetBridge()end,
+			Current=function()return self.ScreenRoot.Enable and self.CurrentScreen=="CHAMPIONS"
+				and _UIScreenStateLogic.CurrentScreen=="PRODUCT_HOME"end,
+			Season=function()return self:GetSeason()end,Render=function()self:RefreshChampionsActionButtons()end,
+			Notice=function(message)self:ShowToast(message)end,
+			State=function(state,message)self:SetState(state,message)end,
+			Failure=function(operation,code)self:ShowChampionsRequestFailure(operation,code)end,
+			Apply=function(operation,result)self:HandleHeadquartersSeasonResult(operation,result);self:SetState("CONTENT","")end,
+			ReadStarted=function(id,background)
+				self._T.hqReadIds=self._T.hqReadIds or {};self._T.hqReadScreens=self._T.hqReadScreens or {}
+				self._T.hqReadIds.GetSeason=id;self._T.hqReadScreens.GetSeason="CHAMPIONS"
+				self._T.championsReadAt=_UtilLogic.ElapsedSeconds;self._T.championsReadBackground=background
+				self._T.championsNeedsRefresh=true
+			end,
+			ClearMutation=function(operation,id)
+				if (self._T.hqMutationIds or {})[operation]==id then self._T.hqMutationIds[operation]=nil end
+				if self._T.hqMutationScreens~=nil then self._T.hqMutationScreens[operation]=nil end
+				self._T.championsCommandUncertain=false
+			end})
+	end
 end

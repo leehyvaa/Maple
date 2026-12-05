@@ -1637,6 +1637,7 @@ class RuntimeAdapter:
             "SkillMasteryProgressPolicyLogic": None,
             "GrowthChoiceLogic": None,
             "GrowthLogic": None,
+            "SkillEquipmentContextSupportLogic": None,
             "GrowthApplicationLogic": {
                 "Result", "FindCharacterInData", "AttachEquipmentContext",
                 "ResolveLevelUp", "ResolveLevelUpMode_ApplyGrowth", "ResolveLevelUpMode",

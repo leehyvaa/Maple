@@ -59,8 +59,51 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean RequiresStateRecovery(string code)
+		-- These rejections can mean the map is older than server authority, not that the account is invalid.
+		return ({ STATE_INVALID = true, PARTY_STATE_INVALID = true, COMMAND_NOT_ALLOWED = true,
+			CENTRAL_GATE_CLOSED = true, PORT_ALREADY_USED = true, PORT_REQUIRED = true,
+			CLOSED_PORT_REQUIRED = true, INVASION_ESCAPE_BLOCKED = true, BOSS_SESSION_ACTIVE = true,
+			COMBAT_PREPARATION_REQUIRED = true, NODE_FUNCTION_CHOICE_STALE = true,
+			EPHEMERAL_RUN_NOT_AVAILABLE = true, MANUAL_RUN_MISSING = true,
+			RECOVERY_REQUIRED = true })[code] == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BeginStateRecovery(table state, table plan, string code)
+		-- One authoritative detail read, never a replay of the rejected action or a new paid expedition.
+		state.requestPhase = self:LoadingPhase("STATE_RECOVERY")
+		state.requestDeadline = state.now + state.requestTimeoutSeconds
+		state.pendingRequestId = ""
+		state.pendingMoveFrom = ""; state.pendingMoveTo = ""; state.pendingCommandResult = nil
+		plan.action = "NONE"
+		plan.clearTimers = true
+		plan.interactionEnabled = false
+		plan.request = { kind = "DETAIL", prefix = "manual-state-recovery-" }
+		plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.004")
+		log("[VRF] DE-MANUAL STATE_RECOVERY code=" .. tostring(code) .. " replayCommand=false")
+		return plan
+	end
+
+	@ExecSpace("ClientOnly")
+	method table PauseStateRecovery(table state, table plan, string code)
+		-- A failed read leaves the run intact and offers explicit retry/home instead of an unbounded spinner.
+		state.requestPhase = "RECOVERY_REQUIRED"
+		state.requestDeadline = 0; state.pendingRequestId = ""
+		state.pendingMoveFrom = ""; state.pendingMoveTo = ""; state.pendingCommandResult = nil
+		plan.action = "NONE"; plan.request = nil
+		plan.clearTimers = true; plan.interactionEnabled = false; plan.recoveryChoices = true
+		plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.state_recovery_choices")
+		log("[VRF] DE-MANUAL STATE_RECOVERY_PAUSED code=" .. tostring(code) .. " retained=true")
+		return plan
+	end
+
+	@ExecSpace("ClientOnly")
 	method table ProcessLoadOperationFailure(string operation, string resultCode, table state, table plan)
 		-- Recover the durable battle after a failed acknowledgement instead of leaving a locked map.
+		if operation == "Load" or operation == "ManualRunDetail" then
+			return self:PauseStateRecovery(state, plan, resultCode)
+		end
 		if operation == "ManualCommand" and self:GetPendingCommand(state.requestPhase) == "START_COMBAT"
 			and (resultCode == "BOSS_REMOVED_BY_INVASION" or resultCode == "COMBAT_NOT_PREPARED"
 				or resultCode == "BOSS_NOT_JOINABLE") then
@@ -87,8 +130,9 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			plan.request = { kind = "DETAIL", prefix = "manual-battle-recovery-" }
 			return plan
 		end
-		if operation == "Load" or operation == "ManualRunDetail" then
-			state.requestPhase = "IDLE"
+		-- After the command-specific recoveries above: a minigame completion keeps its own run-id check.
+		if (operation == "ManualCommand" or operation == "StartRun") and self:RequiresStateRecovery(resultCode) then
+			return self:BeginStateRecovery(state, plan, resultCode)
 		end
 		if operation == "StartRun" then
 			state.requestPhase = "IDLE"
@@ -140,11 +184,16 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		state.requestPhase = "IDLE"
 		local payload = _UIPresentationEventBusLogic:DecodeObject(payloadJson, operation)
 		local active = payload ~= nil and payload.activeRun or nil
-		if active == nil then
-			plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.006")
-			plan.interactionEnabled = false
-			log_warning("DE-MANUAL LOAD_PAYLOAD_INVALID kind=" .. tostring(loadKind))
-			return plan
+		if type(active) ~= "table" then
+			return self:PauseStateRecovery(state, plan, "LOAD_PAYLOAD_INVALID")
+		end
+		if active.state ~= "NONE" and active.state ~= "CLAIMED" then
+			-- Legacy pre-ephemeral saves still store ACTIVE (PlayerRunStateComponent accepts it); render them as before.
+			if (active.state ~= "ACTIVE_WAITING_INPUT" and active.state ~= "ACTIVE" and active.state ~= "FINISHED_UNCLAIMED")
+				or type(active.run) ~= "table"
+				or (active.run.manual ~= nil and type(active.run.manual) ~= "table") then
+				return self:PauseStateRecovery(state, plan, "RUN_PAYLOAD_INVALID")
+			end
 		end
 		if operation == "Load" and active.state ~= "CLAIMED" and active.state ~= "NONE"
 			and active.run ~= nil
@@ -163,10 +212,7 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		end
 		if loadKind == "MINIGAME_RECOVERY" then
 			if active.run ~= nil and state.run ~= nil and active.run.runId ~= state.run.runId then
-				plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.009")
-				plan.interactionEnabled = false
-				log_warning("DE-MANUAL MINIGAME_RECOVERY_RUN_MISMATCH")
-				return plan
+				return self:PauseStateRecovery(state, plan, "MINIGAME_RECOVERY_RUN_MISMATCH")
 			end
 			plan.clearTimers = true
 			state.activeActivity = nil
@@ -183,7 +229,8 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			state.pendingMoveTo = ""
 			state.pendingCommandResult = nil
 			plan.screenEnabled = false
-			plan.navigateAction = loadKind == "ABANDON_RECOVERY" and "OPEN_PRODUCT_HOME" or "OPEN_DUNGEON_EXPEDITION"
+			plan.navigateAction = (loadKind == "ABANDON_RECOVERY" or loadKind == "STATE_RECOVERY")
+				and "OPEN_PRODUCT_HOME" or "OPEN_DUNGEON_EXPEDITION"
 			plan.navigatePayload = ""
 			log("DE-MANUAL CANCEL_RECOVERED state=" .. tostring(active.state) .. " version=" .. tostring(active.version))
 			return plan
@@ -191,8 +238,13 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		if active.state == "CLAIMED" or active.state == "NONE" then
 			return self:ProcessLoadOperationStartRequest(active, state, plan)
 		end
+		if type(active.run) ~= "table" or type(active.run.runId) ~= "string" or active.run.runId == "" then
+			return self:PauseStateRecovery(state, plan, "RUN_PAYLOAD_INVALID")
+		end
 		if active.state == "FINISHED_UNCLAIMED" and active.run ~= nil
 			and (active.run.pendingBattleId or "") == "" then
+			-- The settlement notice reads this same authority, not the rejected command's old map.
+			state.run = active.run; state.manual = active.run.manual
 			state.sessionActive = false
 			plan.screenEnabled = false
 			-- A run already finalized by the turn-limit TIMEOUT must still tell the user why it
@@ -205,8 +257,17 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 				report = active.run.resultReport or {} })
 			return plan
 		end
-		state.run = active.run
-		state.manual = state.run ~= nil and state.run.manual or nil
+		if type(active.run.manual) ~= "table" or (active.run.manual.graph == nil
+			and active.run.pendingBattleReplay == nil and active.run.combatPreparation == nil) then
+			return self:PauseStateRecovery(state, plan, "MANUAL_DETAIL_INVALID")
+		end
+		state.run = active.run; state.manual = active.run.manual
+		if loadKind == "STATE_RECOVERY" then
+			state.activeActivity = nil
+			plan.clearTimers = true; plan.hideActivity = true; plan.hideMiniGame = true; plan.hideEvent = true; plan.showMap = true
+			log("[VRF] DE-MANUAL STATE_RECOVERY_APPLIED state=" .. tostring(active.state)
+				.. " version=" .. tostring(active.version))
+		end
 		state.startAttemptCount = 0
 		plan.action = "RENDER_AND_PENDING"
 		if loadKind == "PREPARATION_RECOVERY" and state.run.pendingBattleReplay == nil
@@ -271,21 +332,7 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			plan.request = { kind = "LOAD", prefix = "manual-timeout-recovery-" }
 			log_warning("DE-MANUAL REQUEST_TIMEOUT operation=" .. timedOutOperation .. " recovery=Load")
 		else
-			local loadKind = self:GetLoadingKind(state.requestPhase)
-			if string.sub(loadKind or "", 1, string.len("DETAIL:")) == "DETAIL:" then
-				state.requestPhase = self:LoadingPhase(string.sub(loadKind, string.len("DETAIL:") + 1))
-				state.pendingRequestId = ""
-				state.requestDeadline = state.now + state.requestTimeoutSeconds
-				plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.002")
-				plan.request = { kind = "LOAD", prefix = "manual-detail-timeout-reload-" }
-				log_warning("DE-MANUAL REQUEST_TIMEOUT operation=ManualRunDetail recovery=Load")
-				return plan
-			end
-			state.requestPhase = "IDLE"
-			state.pendingRequestId = ""
-			state.requestDeadline = 0
-			plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.003")
-			log_warning("DE-MANUAL REQUEST_TIMEOUT operation=Load kind=" .. tostring(loadKind))
+			return self:PauseStateRecovery(state, plan, "REQUEST_TIMEOUT")
 		end
 		return plan
 	end
@@ -316,13 +363,7 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			if pendingCommand == "MINIGAME_COMPLETE" then
 				return self:BeginMiniGameRecovery(state, plan, "RESULT_PAYLOAD_INVALID")
 			end
-			state.requestPhase = "IDLE"
-			state.pendingMoveFrom = ""
-			state.pendingMoveTo = ""
-			plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.009")
-			plan.interactionEnabled = false
-			log_warning("DE-MANUAL RESULT_PAYLOAD_INVALID operation=" .. tostring(operation))
-			return plan
+			return self:BeginStateRecovery(state, plan, "RESULT_PAYLOAD_INVALID")
 		end
 		if result.cancelled == true then
 			plan.clearTimers = true

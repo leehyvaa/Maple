@@ -1,0 +1,85 @@
+@Logic
+script InfiniteTowerProgressDomainLogic extends Logic
+
+	-- Saved shape (Resources.infiniteTower, added 2026-10-23): { schemaVersion = 1, highestClearedFloor = n,
+	-- lastClearedAtUtcMs = ms, rewardedThroughFloor = m }. Accounts saved before the tower have no field and read
+	-- as floor 0; the field is created by the first clear, so no load-time migration rewrites existing accounts.
+	-- rewardedThroughFloor is the highest floor whose reward was paid. It survives an operator progress reset, so
+	-- a floor cleared again after the reset never pays twice (ledger receipts are trimmed and cannot promise that).
+	-- Absent, it equals highestClearedFloor: every recorded clear paid its floor.
+
+	@ExecSpace("ServerOnly")
+	method integer GetHighestCleared(table resourceData)
+		-- Highest cleared floor; 0 for an account that never cleared one (or predates the tower).
+		local progress = type(resourceData) == "table" and resourceData.infiniteTower or nil
+		if type(progress) ~= "table" then return 0 end
+		local floor = progress.highestClearedFloor
+		if type(floor) ~= "number" or floor < 0 or floor ~= math.floor(floor) then return 0 end
+		return floor
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ValidateStored(table resourceData)
+		-- A present tower field must be readable; "" when absent or valid. Load validation calls this so an
+		-- unreadable value blocks the save instead of being mistaken for a fresh account.
+		local progress = type(resourceData) == "table" and resourceData.infiniteTower or nil
+		if progress == nil then return "" end
+		if type(progress) ~= "table" then return "RESOURCE_INFINITE_TOWER_INVALID" end
+		local version = progress.schemaVersion
+		if type(version) == "number" and version > 1 then return "RESOURCE_NESTED_SCHEMA_FUTURE_infiniteTower" end
+		if version ~= nil and version ~= 1 then return "RESOURCE_INFINITE_TOWER_INVALID" end
+		local floor = progress.highestClearedFloor
+		if floor ~= nil and (type(floor) ~= "number" or floor < 0 or floor ~= math.floor(floor)) then
+			return "RESOURCE_INFINITE_TOWER_INVALID"
+		end
+		local rewarded = progress.rewardedThroughFloor
+		if rewarded ~= nil and (type(rewarded) ~= "number" or rewarded < 0 or rewarded ~= math.floor(rewarded)) then
+			return "RESOURCE_INFINITE_TOWER_INVALID"
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetRewardedThrough(table resourceData)
+		-- Highest floor whose reward was already paid; never below the clear marker.
+		local highest = self:GetHighestCleared(resourceData)
+		local progress = type(resourceData) == "table" and resourceData.infiniteTower or nil
+		local rewarded = type(progress) == "table" and progress.rewardedThroughFloor or nil
+		if type(rewarded) ~= "number" or rewarded < 0 or rewarded ~= math.floor(rewarded) then return highest end
+		return math.max(highest, rewarded)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResetProgress(table data)
+		-- Operator progress reset: the player climbs again from floor 1, but floors already paid stay paid.
+		if type(data) ~= "table" or type(data.infiniteTower) ~= "table" then return end
+		local rewarded = self:GetRewardedThrough(data)
+		data.infiniteTower = { schemaVersion = 1, highestClearedFloor = 0, rewardedThroughFloor = rewarded }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RecordClear(table data, integer floor, integer nowUtcMs)
+		-- Advances the monotonic clear marker by exactly one floor. A floor already at or below the marker is a
+		-- replay (mutated=false); skipping ahead is refused. The marker, not a trimmed receipt, keeps a cleared
+		-- floor from paying its reward twice.
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		local stored = self:ValidateStored(data)
+		if stored ~= "" then return { ok = false, code = stored, mutated = false } end
+		local highest = self:GetHighestCleared(data)
+		if floor <= highest then return { ok = true, code = "ALREADY_CLEARED", mutated = false } end
+		if floor ~= highest + 1 then return { ok = false, code = "TOWER_FLOOR_NOT_CURRENT", mutated = false } end
+		local rewardDue = floor > self:GetRewardedThrough(data)
+		local progress = data.infiniteTower
+		if progress == nil then
+			progress = { schemaVersion = 1, highestClearedFloor = 0 }
+			data.infiniteTower = progress
+		end
+		progress.schemaVersion = 1
+		progress.highestClearedFloor = floor
+		progress.lastClearedAtUtcMs = nowUtcMs
+		if rewardDue then progress.rewardedThroughFloor = floor end
+		data.dataVersion = (data.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, highestClearedFloor = floor, rewardDue = rewardDue,
+			payloadJson = _HttpService:JSONEncode(data) }
+	end
+end

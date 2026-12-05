@@ -60,10 +60,16 @@ class EphemeralSnapshotCacheTests(unittest.TestCase):
             full.run.combat={status='RUNNING', winner='PENDING', endTick=0}
             rs._T.ephemeralRuns={['run-1']={mode='MANUAL', originMode='MANUAL', data=full}}
 
+            -- Availability (ae92273ef) enumerates registry keys; this fixture owns exactly the core domains.
+            _PersistenceDomainRegistryLogic.GetStorageKeys=function()
+                return {'PlayerCore','Resources','Characters','Inventory','Squads','ActiveRun','PendingJobs'}
+            end
             -- Unrelated read models/catalogs have explicit ports; never replace cache or run summary.
             _PlayerResourceSupportLogic.SupportRefreshEnergy=function() end
             _FacilityScoutPolicyLogic={BuildClientScoutRuleSnapshot=function() return {} end}
             _CombatDefinitionRepositoryLogic={GetCombatInteger=function() return 8000 end}
+            -- Instructor capacity (ed663d9be) is an unrelated catalog read in the full projection.
+            _CharacterLifecycleCatalogLogic={GetInstructorCapacity=function() return 1 end}
             projector.ProjectInventory=function() return {} end
             projector.SupportProjectCharacterRoster=function() return {} end
             projector.BuildExpeditionHeader=function() return {} end

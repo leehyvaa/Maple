@@ -137,7 +137,8 @@ class LiveAutoPacingTests(unittest.TestCase):
         ''')
 
     def test_client_uses_remaining_delay_and_does_not_rearm_npc_or_load(self):
-        self.h.load_class('LiveAutoExplorationUILogic', {'HandleResult', 'Install', 'GetContext'})
+        self.h.load_class('LiveAutoExplorationUILogic', {'HandleResult', 'Install', 'GetContext','RecoveryState','RecoveryPorts'})
+        self.h.load_class('LiveAutoRequestRecoveryLogic')
         self.h.lua.execute('''
             live=_LiveAutoExplorationUILogic;live.JobId='job'
             local request='request';local phase='COMMAND:AUTO_STEP'
@@ -193,7 +194,7 @@ class LiveAutoPacingTests(unittest.TestCase):
                 return id=='AUTO_MAX_STEPS' and 1000 or 64 end}
             _ExplorationJournalDomainLogic={CommandKind=function()return 'WAIT' end,RecordOutcome=function()end,
                 RecordChangedOutcome=function()end}
-            _ExplorationRunQueryLogic={GetBossNodeId=function()return 'B01' end,GetNodeForRun=function()return nil end}
+            _ExplorationRunQueryLogic={GetBossNodeId=function()return 'B01' end,GetMainBossNodeId=function() return 'B01' end,GetNodeForRun=function()return nil end}
             local player={nodeId='B01',state='ACTIVE',pendingEncounter={kind='NONE'},pendingActivity={kind='NONE'},
                 deferredNodeFunction=true,deferredNodeReason='ARRIVAL_WINDOW',deferredNodeId='B01'}
             runtime.session.run={playerPartyId='P01',state='ACTIVE',parties={P01=player}}
@@ -238,7 +239,7 @@ class LiveAutoPacingTests(unittest.TestCase):
                 return id=='AUTO_MAX_STEPS' and 1000 or 64 end}
             _ExplorationJournalDomainLogic={CommandKind=function()return 'WAIT' end,RecordOutcome=function()end,
                 RecordChangedOutcome=function()end}
-            _ExplorationRunQueryLogic={GetBossNodeId=function()return 'B01' end,GetNodeForRun=function()return nil end}
+            _ExplorationRunQueryLogic={GetBossNodeId=function()return 'B01' end,GetMainBossNodeId=function() return 'B01' end,GetNodeForRun=function()return nil end}
             local player={nodeId='B01',state='ACTIVE',pendingEncounter={kind='NONE'},pendingActivity={kind='NONE'},
                 deferredNodeFunction=true,deferredNodeReason='ARRIVAL_WINDOW',deferredNodeId='B01'}
             local encounter={bossKind='MAIN',state='ACTIVE',combatSerial=1,

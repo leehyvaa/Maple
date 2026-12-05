@@ -1,0 +1,61 @@
+@Logic
+script OperatorReadWaitLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void Begin(table scope, string slot, string operation, string requestId, table ports)
+		-- The caller supplies display and transport cleanup capabilities, never a mutation retry.
+		self:Close(scope,slot)
+		if requestId=="" then return end
+		if scope.operatorReadWait==nil then scope.operatorReadWait={} end
+		local state={id=requestId,owner={active=true},ports=ports}
+		scope.operatorReadWait[slot]=state
+		_UIRequestWaitLogic:Track(state.owner,operation,requestId,{visual=function()
+			if self:Current(scope,slot,state) and ports.visual~=nil then ports.visual() end
+		end,expired=function()
+			if scope.operatorReadWait[slot]~=state then return end
+			local current=self:Current(scope,slot,state)
+			local ran=true
+			if ports.expired~=nil then ran=pcall(function() ports.expired(current) end) end
+			self:Close(scope,slot)
+			if not ran then log_warning("DE-OPS READ_DEADLINE_CALLBACK_FAILED") end
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Current(table scope, string slot, table state)
+		-- A former page may release its transport slot but may never repaint the new page.
+		if scope.operatorReadWait==nil or scope.operatorReadWait[slot]~=state then return false end
+		if state.ports.current==nil then return true end
+		local ok,current=pcall(state.ports.current)
+		return ok and current==true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Resolve(table scope, string slot, string requestId)
+		-- Only the exact request can end its observer; this does not upgrade a failed server response.
+		local state=scope.operatorReadWait~=nil and scope.operatorReadWait[slot] or nil
+		if state==nil then return true end
+		if state.id~=requestId then return false end
+		local current=self:Current(scope,slot,state)
+		_UIRequestWaitLogic:Resolve(state.owner,requestId)
+		self:Close(scope,slot)
+		return current
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close(table scope, string slot)
+		-- Discard only this read's callbacks; account mutations and server fences are unrelated.
+		local state=scope.operatorReadWait~=nil and scope.operatorReadWait[slot] or nil
+		if state==nil then return end
+		_UIRequestWaitLogic:Close(state.owner)
+		scope.operatorReadWait[slot]=nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CloseAll(table scope)
+		-- Native UI lifetime cleanup does no storage work and creates no replacement requests.
+		for slot,state in pairs(scope.operatorReadWait or {}) do _UIRequestWaitLogic:Close(state.owner) end
+		scope.operatorReadWait=nil
+	end
+
+end

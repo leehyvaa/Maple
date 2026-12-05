@@ -181,15 +181,19 @@ script HeadlessCombatLogic extends Logic
 		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
 		local units = self:BuildUnits(combatantSnapshots, encounter)
 		if units == nil then return {invalid = true} end
+		-- Late monsters (spec.spawnAtTick) leave the opening roster; they still count toward MAX_UNITS.
+		local reinforcements = _CombatReinforcementLogic:SplitReinforcements(units)
 		_PlacementCombatGridLogic:InitializeUnits(units, combatantSnapshots)
-		for _, unit in ipairs(units) do
-			if _PlacementCombatManaLogic ~= nil then
-				_PlacementCombatManaLogic:Initialize(unit)
+		for _, roster in ipairs({ units, reinforcements }) do
+			for _, unit in ipairs(roster) do
+				if _PlacementCombatManaLogic ~= nil then
+					_PlacementCombatManaLogic:Initialize(unit)
+				end
+				-- Capture V2 base stats after permanent unique-skill bonuses have been applied.
+				_MonsterSkillV2CombatLogic:Initialize(unit)
 			end
-			-- Capture V2 base stats after permanent unique-skill bonuses have been applied.
-			_MonsterSkillV2CombatLogic:Initialize(unit)
 		end
-		if #units > self.MaxUnits then
+		if #units + #reinforcements > self.MaxUnits then
 			return { invalid = true }
 		end
 		local rng = { state = math.max(1, seed), drawIndex = 0 }
@@ -227,12 +231,15 @@ script HeadlessCombatLogic extends Logic
 			nextTickToProcess = 1,
 			terminal = false,
 			winner = "TIMEOUT",
-			maxTicks = (encounter.kind == "BOSS" or encounter.kind == "HIDDEN_BOSS"
-				or encounter.kind == "DIMENSIONAL_BOSS") and self.BossMaxTicks or self.NormalMaxTicks,
-			cueBudget = { dropped = 0, damageEvents = 0, degraded = 0, budgetLogged = false, degradeLogged = false },
+			maxTicks = encounter.maxTicksOverride or ((encounter.kind == "BOSS" or encounter.kind == "HIDDEN_BOSS"
+				or encounter.kind == "DIMENSIONAL_BOSS") and self.BossMaxTicks or self.NormalMaxTicks),
+			-- maxCues is nil (catalog MAX_CUES) for every encounter except the larger infinite tower floors.
+			cueBudget = { dropped = 0, damageEvents = 0, degraded = 0, budgetLogged = false, degradeLogged = false,
+				maxCues = encounter.maxCuesOverride },
 			combatConsts = combatConsts,
 			bossCombatMode = encounter.bossCombatMode or "",
-			barrierTicks = {}
+			reinforcements = #reinforcements > 0 and reinforcements or nil,
+			barrierTicks = _CombatReinforcementLogic:BuildBarrierTicks(reinforcements)
 		}
 	end
 
@@ -365,8 +372,9 @@ script HeadlessCombatLogic extends Logic
 					end
 				end
 			end
+			self:SpawnDueReinforcements(state, tick)
 			_HeadlessCombatEffectLogic:AdvanceTick(units, projectiles, cues, tick, rng, coverage)
-			winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick, encounter.skipInspection == true)
+			winner = self:ResolveTickWinner(state, units, cues, tick)
 			if winner ~= "TIMEOUT" then
 				state.terminal = true
 				state.winner = winner
@@ -377,7 +385,7 @@ script HeadlessCombatLogic extends Logic
 			end
 			if self:IsBattleActionStepDue(units, tick, moveStepMaxTicks) then
 				_HeadlessCombatActionLogic:StepUnits(units, units, projectiles, cues, tick, rng, coverage)
-				winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick, encounter.skipInspection == true)
+				winner = self:ResolveTickWinner(state, units, cues, tick)
 				if winner ~= "TIMEOUT" then
 					state.terminal = true
 					state.winner = winner
@@ -412,21 +420,30 @@ script HeadlessCombatLogic extends Logic
 		local winner = "TIMEOUT"
 		local endTick = maxTicks
 		local tick = 1
+		-- Auto tactical gear (auto/league runs only); nil for every other battle, which keeps its old result.
+		local tactical = encounter.tacticalAutoRules ~= nil
+			and _CombatTacticalAutoRuleLogic:Begin(encounter.tacticalAutoRules, _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")) or nil
 		while tick <= maxTicks do
 			if self.SimulationBudget ~= nil then self:YieldSimulationFrame() end
 			local budgetFrame = state.cueBudget ~= nil and _HeadlessCombatResultLogic:PushCueBudget(state.cueBudget) or nil
 			local constsFrame = state.combatConsts ~= nil and _HeadlessCombatActionLogic:PushCombatConsts(state.combatConsts) or nil
 			local called, detail = pcall(function()
 				while tick <= maxTicks do
+					self:SpawnDueReinforcements(state, tick)
 					_HeadlessCombatEffectLogic:AdvanceTick(units, projectiles, cues, tick, rng, coverage)
-					winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick, encounter.skipInspection == true)
+					winner = self:ResolveTickWinner(state, units, cues, tick)
 					if winner ~= "TIMEOUT" then
+						endTick = tick
+						break
+					end
+					if tactical ~= nil and _CombatTacticalAutoRuleLogic:Check(tactical, units, cues, tick) == "RETREAT" then
+						winner = "RETREAT"
 						endTick = tick
 						break
 					end
 					if self:IsBattleActionStepDue(units, tick, moveStepMaxTicks) then
 						_HeadlessCombatActionLogic:StepUnits(units, units, projectiles, cues, tick, rng, coverage)
-						winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick, encounter.skipInspection == true)
+						winner = self:ResolveTickWinner(state, units, cues, tick)
 						if winner ~= "TIMEOUT" then
 							endTick = tick
 							break
@@ -442,7 +459,9 @@ script HeadlessCombatLogic extends Logic
 			if winner ~= "TIMEOUT" then break end
 		end
 		if winner == "TIMEOUT" then
-			winner = _CombatRuntimeCatalogLogic:GetString("TIMEOUT_WINNER")
+			-- League duels judge the clock by remaining HP; every other encounter keeps the catalog loser.
+			winner = encounter.timeoutRule == "HP_RATIO" and self:ResolveHpRatioTimeoutWinner(units)
+				or _CombatRuntimeCatalogLogic:GetString("TIMEOUT_WINNER")
 		end
 		local budgetFrame = state.cueBudget ~= nil and _HeadlessCombatResultLogic:PushCueBudget(state.cueBudget) or nil
 		local ended, detail = pcall(function()
@@ -453,7 +472,29 @@ script HeadlessCombatLogic extends Logic
 			_HeadlessCombatResultLogic:MirrorBudgetToSingleton(state.cueBudget)
 		end
 		if not ended then error(detail) end
-		return { winner = winner, endTick = endTick, maxTicks = maxTicks }
+		return { winner = winner, endTick = endTick, maxTicks = maxTicks,
+			tacticalUses = tactical ~= nil and tactical.uses or nil }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveHpRatioTimeoutWinner(table units)
+		-- Higher share of fielded max HP still standing wins; then more survivors; a full tie goes to the defender.
+		local hp, maxHp, alive = { PARTY = 0, MONSTER = 0 }, { PARTY = 0, MONSTER = 0 }, { PARTY = 0, MONSTER = 0 }
+		for _, unit in ipairs(units) do
+			local team = unit.team
+			if (team == "PARTY" or team == "MONSTER") and not unit.isSkillObstacle then
+				local current = math.max(0, unit.hp or 0)
+				hp[team] += current
+				maxHp[team] += math.max(0, unit.maxHp or 0)
+				if current > 0 then alive[team] += 1 end
+			end
+		end
+		-- Cross-multiplied so no division rounds two different ratios into a tie.
+		local partyShare = hp.PARTY * math.max(1, maxHp.MONSTER)
+		local monsterShare = hp.MONSTER * math.max(1, maxHp.PARTY)
+		if partyShare ~= monsterShare then return partyShare > monsterShare and "PARTY" or "MONSTER" end
+		if alive.PARTY ~= alive.MONSTER then return alive.PARTY > alive.MONSTER and "PARTY" or "MONSTER" end
+		return "MONSTER"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -491,9 +532,78 @@ script HeadlessCombatLogic extends Logic
 		self:YieldSimulationFrame()
 		-- Legacy summary accessors read singleton counters. Publish this battle only after its final wait.
 		_HeadlessCombatResultLogic:MirrorBudgetToSingleton(state.cueBudget)
-		return self:AssembleBattleResult(state.units, state.cues, state.projectiles, state.coverage, state.rng,
+		local result = self:AssembleBattleResult(state.units, state.cues, state.projectiles, state.coverage, state.rng,
 			state.encounter, state.seed, outcome.winner, outcome.endTick,
 			state.basisPoints, outcome.maxTicks)
+		-- Which carried slots the auto rules spent and when; absent when no gear rode along.
+		if outcome.tacticalUses ~= nil and #outcome.tacticalUses > 0 then result.tacticalUses = outcome.tacticalUses end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BeginLiveBattle(table combatantSnapshots, table encounter, integer seed)
+		-- RunBattle's preamble without its tick loop: the server clock advances this state through AdvanceBattleTo.
+		local previousConsts = { consts = _HeadlessCombatActionLogic.CombatConstsScratch }
+		local initialized, state = pcall(function()
+			return self:InitializeBattleState(combatantSnapshots, encounter, seed)
+		end)
+		_HeadlessCombatActionLogic:PopCombatConsts(previousConsts)
+		if not initialized then error(state) end
+		if state == nil or state.invalid == true then return nil end
+		local budgetFrame = _HeadlessCombatResultLogic:PushCueBudget(state.cueBudget)
+		local constsFrame = _HeadlessCombatActionLogic:PushCombatConsts(state.combatConsts)
+		local spawned, detail = pcall(function() self:EmitBattleSpawnCues(state.units, state.cues) end)
+		_HeadlessCombatActionLogic:PopCombatConsts(constsFrame)
+		_HeadlessCombatResultLogic:PopCueBudget(budgetFrame)
+		if not spawned then error(detail) end
+		return state
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SpawnDueReinforcements(table state, integer tick)
+		-- Enters late monsters at the top of their tick, before any effect or action of that tick.
+		if state.reinforcements == nil then return end
+		local entered = _CombatReinforcementLogic:SpawnDue(state, tick)
+		if #entered > 0 then self:EmitBattleSpawnCues(entered, state.cues) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveTickWinner(table state, table units, table cues, integer tick)
+		-- The party has not won while a reinforcement is still on its way; the battle idles until it enters.
+		local encounter = state.encounter or {}
+		local winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick, encounter.skipInspection == true)
+		if winner == "PARTY" and _CombatReinforcementLogic:HasPending(state) then return "TIMEOUT" end
+		return winner
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsLiveBattleFinished(table state)
+		-- A live battle is over at its decisive tick or once the clock reached the time limit.
+		if state == nil then return true end
+		if state.terminal == true then return true end
+		return state.maxTicks ~= nil and (state.currentTick or 0) >= state.maxTicks
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FinishLiveBattle(table state)
+		-- Closes a finished live battle exactly like RunBattleTickLoop/RunBattle: timeout winner, END cue, summary.
+		local winner, endTick = state.winner or "TIMEOUT", state.endTick or 0
+		if state.terminal ~= true then
+			winner = _CombatRuntimeCatalogLogic:GetString("TIMEOUT_WINNER")
+			endTick = state.maxTicks
+		end
+		local budgetFrame = state.cueBudget ~= nil and _HeadlessCombatResultLogic:PushCueBudget(state.cueBudget) or nil
+		local ended, detail = pcall(function()
+			_HeadlessCombatResultLogic:PushCue(state.cues, { type = "END", tick = endTick, winner = winner })
+		end)
+		if budgetFrame ~= nil then
+			_HeadlessCombatResultLogic:PopCueBudget(budgetFrame)
+			_HeadlessCombatResultLogic:MirrorBudgetToSingleton(state.cueBudget)
+		end
+		if not ended then error(detail) end
+		state.liveFinished = true
+		return self:AssembleBattleResult(state.units, state.cues, state.projectiles, state.coverage, state.rng,
+			state.encounter, state.seed, winner, endTick, state.basisPoints, state.maxTicks)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -654,7 +764,8 @@ script HeadlessCombatLogic extends Logic
 		local degradedCues = _HeadlessCombatResultLogic:GetDegradedCueCount()
 		local damageEventCount = _HeadlessCombatResultLogic:GetDamageEventCount()
 		-- Degraded presentation cues do not invalidate the replay; only lost authoritative evidence does.
-		local budgetOk = #cues < self.MaxCues and droppedCues == 0
+		local maxCues = encounter.maxCuesOverride or self.MaxCues
+		local budgetOk = #cues < maxCues and droppedCues == 0
 			and #projectiles <= self.MaxProjectiles and damageCueCount == damageEventCount
 		log("DE-COMBAT BATTLE_DONE cues=" .. tostring(#cues)
 			.. " dropped=" .. tostring(droppedCues)
@@ -698,7 +809,7 @@ script HeadlessCombatLogic extends Logic
 				math.ceil(_CombatRuntimeCatalogLogic:GetInteger("AI_DECISION_INTERVAL_MS") / self.StepMs)),
 			aiDecisionCount = aiDecisionCount,
 			stepSeconds = self.StepMs / _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND"),
-			cueLimit = self.MaxCues,
+			cueLimit = maxCues,
 			maxTicks = maxTicks,
 			winner = winner,
 			endTick = endTick,

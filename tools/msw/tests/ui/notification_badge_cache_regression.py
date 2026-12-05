@@ -60,7 +60,7 @@ class BadgeCacheRegression(unittest.TestCase):
             badge:OnBeginPlay()
             mailData = {mails={schemaVersion=1}}
             mail = {_T={}, GetData=function()return mailData end}
-            manager = {RequestReady=true}
+            manager = {RequestReady=true,_T={}}
             owner = {PlayerComponent={UserId='recipient'},GetComponent=function(_,name)
                 if name=='script.PlayerGeneralMailComponent' then return mail end
                 if name=='script.PlayerDBManagerComponent' then return manager end
@@ -189,7 +189,7 @@ class BadgeCacheRegression(unittest.TestCase):
 
     def test_empty_summary_remains_a_scalar_object_without_nested_untyped_arrays(self):
         self.lua.execute('''
-            _TransferMarketApplicationLogic={QueryMailbox=function()return {ok=true,payloadJson=''}end}
+            _TransferMarketApplicationLogic={ReadCachedMarketActivity=function()return {ready=false,count=0}end}
             _ObjectiveProgressLogic={BuildSnapshot=function()return {}end}
             local counts=_HttpService:JSONDecode(_NotificationBadgeProjectionLogic:BuildCountsJson(owner))
             assert(counts.MAIL_UNCLAIMED==0 and counts.board==nil and counts.mailRevision==1)
@@ -294,6 +294,7 @@ class MailDeliveryBadgeRegression(PersonalMailAckRegression):
     def test_notification_after_delivery_adds_no_storage_and_ack_failure_keeps_badge(self):
         self.install_online_driver()
         self.lua.execute('''
+            enableSharedFaultTest()
             assert(_SharedStorageLogic:ConfigureFailureInjection('CAS',3))
             personal:TryIngestOnline(owner,'recipient')
             assert(mailCount()==1 and saveAttempts==1 and badgePushes==1 and badgeCount==1)

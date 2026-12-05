@@ -139,6 +139,8 @@ script GeneralMailLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table CompactMailbox(Entity owner, string reason)
+		-- Preserve unavailable input and external receipts before any side effects.
+		if _PersistenceDomainRegistryLogic:IsLoadIsolated(owner, "GeneralMail") then return { ok = false, changed = false, code = "PERSISTENCE_DOMAIN_UNAVAILABLE" } end
 		local component = isvalid(owner) and owner:GetComponent("script.PlayerGeneralMailComponent") or nil
 		if component == nil then return { changed = false, ok = false, code = "MAIL_DOMAIN_MISSING" } end
 		local data = component:CreateWorkingCopy()
@@ -156,6 +158,8 @@ script GeneralMailLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table TryDeliverTemplateSnapshot(Entity owner, string templateId, string deliveryId, table templateSnapshot)
+		-- Preserve unavailable input and external receipts before any side effects.
+		if _PersistenceDomainRegistryLogic:IsLoadIsolated(owner, "GeneralMail") then return { ok = false, code = "PERSISTENCE_DOMAIN_UNAVAILABLE" } end
 		-- A saved campaign snapshot survives template edits/retirement; nil keeps the legacy catalog path.
 		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		local component = owner ~= nil and owner:GetComponent("script.PlayerGeneralMailComponent") or nil

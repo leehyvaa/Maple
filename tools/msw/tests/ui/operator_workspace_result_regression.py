@@ -17,6 +17,8 @@ class OperatorWorkspaceResultRegression(unittest.TestCase):
         self.h = create_harness()
         self.h.load_class('UIPresentationEventBusLogic')
         self.h.load_class('UIPresentationBridgeSupportLogic', {'DecodeObject'})
+        # c610c927d: the handler also accepts its own unconfirmed command from the authored wait owner.
+        self.h.load_class('OperatorCommandWaitLogic')
         view = self.h.load_class('OperatorWorkspaceUILogic', set())
         source = (ROOT / 'RootDesk/MyDesk/Operator/UI/OperatorWorkspaceUILogic.mlua').read_text(encoding='utf-8')
         match = re.search(r'^\thandler OnWorkspaceResult\(UIPresentationEvent event\)\s*\n(.*?)^\tend\s*$', source, re.M | re.S)

@@ -66,7 +66,7 @@ class SupplyExhaustionResetRegression(unittest.TestCase):
         self.h.load_class("ManualExplorationActivityDomainLogic",
                           {"ResolveEventActivity", "ApplyRivalPlunderPlan"})
         self.h.load_class("ManualExplorationPartyDomainLogic",
-                          {"ApplyWaitRecovery", "ApplyRest", "ApplyExhaustionIfNeeded"})
+                          {"ApplyRestArrivalHeal", "ApplyRest", "ApplyExhaustionIfNeeded"})
         self.h.load_class("AutoExplorationPathfindingLogic",
                           {"HasHeavyInjury", "GetRemainingClosureTicks"})
         self.h.load_class("AutoExplorationDecisionLogic", {"GetForcedSurvivalPrelude"})
@@ -82,6 +82,8 @@ class SupplyExhaustionResetRegression(unittest.TestCase):
         self.lua.globals().choiceJson = choice
         self.lua.globals().autoRulesJson = auto_rules
         self.lua.execute(PORTS)
+        # These squads are never reckless; ai_sense_temperament_regression.py runs the temperament gate.
+        self.lua.execute("_RivalEncounterPolicyLogic = {IsRecklessAiSquad = function() return false end}")
 
     def test_only_actual_zero_to_positive_resets_count_and_penalty(self):
         self.lua.execute(r"""
@@ -105,15 +107,19 @@ class SupplyExhaustionResetRegression(unittest.TestCase):
             end
         """)
 
-    def test_authored_event_recovery_precedes_next_wait_healing(self):
+    def test_authored_event_recovery_precedes_next_rest_arrival_healing(self):
         self.lua.execute(r"""
             local p = makeParty(0, 150)
             local run = makeRun(p)
             local result = _ManualExplorationActivityDomainLogic:ResolveEventActivity(run, p, "CHOICE_1")
             assert(result.ok and p.supply == cartChoice.success[1].value)
             assert(p.exhaustionCount == 0 and p.pendingActivity.kind == "NONE")
-            assert(_ManualExplorationPartyDomainLogic:ApplyWaitRecovery(run, p).ok)
-            assert(lastHpDeltaBp == authoredExplorationRules.MANUAL_WAIT_HEAL_BP)
+            local realGetNode = _ExplorationRunQueryLogic.GetNodeForRun
+            _ExplorationRunQueryLogic.GetNodeForRun = function() return {nodeType = "REST"} end
+            local healed = _ManualExplorationPartyDomainLogic:ApplyRestArrivalHeal(run, p)
+            _ExplorationRunQueryLogic.GetNodeForRun = realGetNode
+            assert(healed.ok and healed.applied)
+            assert(lastHpDeltaBp == authoredExplorationRules.MANUAL_BP_FULL)
             assert(p.exhaustionCount == 0)
         """)
 
@@ -193,7 +199,7 @@ class SupplyExhaustionResetRegression(unittest.TestCase):
                     == 'HEAVY_INJURY_ESCAPE')
                 local snapshots = copy(p.snapshots)
                 recoverThroughProducer(run, p, producer)
-                assert(p.supply == p.maxSupply and p.exhaustionCount == 0)
+                assert(p.supply == (producer == 'REST' and p.maxSupply or 50) and p.exhaustionCount == 0)
                 assert(p.exhaustionInjuryPending == false)
                 assertSame(p.snapshots, snapshots)
                 assert(not _AutoExplorationPathfindingLogic:HasHeavyInjury(p))
@@ -207,7 +213,7 @@ class SupplyExhaustionResetRegression(unittest.TestCase):
                 local p, run = makeArmedRun('HEAVY')
                 local snapshots = copy(p.snapshots)
                 recoverThroughProducer(run, p, producer)
-                assert(p.supply == p.maxSupply and p.exhaustionCount == 0)
+                assert(p.supply == (producer == 'REST' and p.maxSupply or 50) and p.exhaustionCount == 0)
                 assert(p.exhaustionInjuryPending == false)
                 assertSame(p.snapshots, snapshots)
                 assert(_AutoExplorationPathfindingLogic:HasHeavyInjury(p))
@@ -305,7 +311,9 @@ function recoverThroughProducer(run, p, producer)
     run.rivalPlunderPolicy=_ManualExplorationRivalPlunderPolicyLogic:CreateRivalPlunderPolicy()
     local result = _AutoExplorationEncounterLogic:SupportApplyAutoRivalPlunder(run, p, other,
         {battleKey='supply-recovery-fixture:1'}, {winner='PARTY'})
-    assert(result.ok and result.summary.supplyAmount == 150 and other.supply == 0)
+    -- 2026-10-20: rival wins add a fixed +50 and losses take 20 instead of moving the loser's supply.
+    assert(result.ok and result.summary.supplyAmount == 0 and result.summary.winnerSupplyGain == 50)
+    assert(p.supply == 50 and other.supply == 130)
 end
 local actualResourceOp = _DungeonEventLogic.SupportApplyCanonicalResourceOp
 _DungeonEventLogic.SupportApplyCanonicalResourceOp = function(self, run, party, activity, op, result, salt, bp, kind)

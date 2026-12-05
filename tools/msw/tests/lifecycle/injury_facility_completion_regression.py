@@ -44,9 +44,9 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
             "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetUnlockedSlotCount", "GetMaximumSlotCount",
                 "GetMaximumPowerScoreLevel", "ParseSkillPowerScoreData"},
             "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
-            "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection", 'GetSkillIds', 'GetGenerationIdsForStage', 'RollGeneralUniqueSkill', 'GetUnlockedSkills', 'ValidateOwnership', 'GrantPromotionSkill'},
+            "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "GetOwned", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection", 'GetSkillIds', 'GetGenerationIdsForStage', 'RollGeneralUniqueSkill', 'GetUnlockedSkills', 'ValidateOwnership', 'GrantPromotionSkill'},
             "SkillCompatibilityCatalogLogic": None,
-            "MonsterSkillCatalogLogic": {"EnsureLoaded", "ParseSkillIdentity", "Get", "ValidateV2"},
+            "MonsterSkillCatalogLogic": {"EnsureLoaded", "ParseSkillIdentity", "GetOwned", "Get", "ValidateV2"},
             "CharacterGenerationCatalogLogic": {"EnsureLoaded", "GetRuleInteger", "GetRosterBaseCapacity", "GetRosterMaxExtraSlots", "StableHash"},
             "CombatSkillCatalogLogic": {"EnsureLoaded", "SelectUniqueSkillId"},
             "ResourceLedgerCatalogLogic": None,
@@ -136,7 +136,7 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
             end
             app, pending, characters = _FacilityJobApplicationLogic, _PendingJobComponent, _CharacterDataComponent
             resources, inventory = _PlayerResourceComponent, _PlayerInventoryComponent
-            coordinator = {WriteInProgress = false, MarkDomainDirty = function() end}
+            coordinator = {_T = {}, WriteInProgress = false, MarkDomainDirty = function() end}
             manager = {LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end,
                 BuildClientSnapshotJson = function() return "{}" end}
             owner = {GetComponent = function(self, name)

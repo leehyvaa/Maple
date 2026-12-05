@@ -9,6 +9,7 @@ const excluded = {
   ReferenceUI: '사용되지 않는 스타일 예제', MiniGameTestUI: '개발용 설정 도구',
   SkillShowcaseUI: '개발용 스킬 도구', SoundShowcaseUI: '개발용 사운드 도구',
   ShowcaseMenuUI: 'Maker 전용 시연 메뉴', UITourUI: '둘러보기 도구 자체',
+  InfiniteTowerEditorUI: '개발용 무한의탑 층 편집 도구',
   NotificationBadgeGroup: '빈 배지 호스트; 배지는 본부 화면에서 표시',
 };
 const labels = {
@@ -17,7 +18,7 @@ const labels = {
   ExpeditionPresentationUI:'탐험·전투·결과', FacilityManagementUI:'치료소·스카우트',
   ShopUI:'상점', SkillChoiceUI:'고유·전승 스킬 선택', SkillLoadoutUI:'스킬 교체',
   SkillMasteryUI:'숙련도 투입', SupportInquiryUI:'유저 문의', PartyStatusHudUI:'전투 상태',
-  MagicEngravingUI:'마법 각인', TransferMarketUI:'이적 시장', MailboxUI:'우편함',
+  MagicEngravingUI:'마법각인', WorkshopUI:'제작소', ManaRefineryUI:'마나 정제소', TransferMarketUI:'이적 시장', MailboxUI:'우편함',
   QuestAchievementUI:'임무·업적', LeagueEntryUI:'리그 참가',
   LeagueMatchSettlementUI:'리그 경기 결과', LeagueStandingsTransitionUI:'리그 순위·시즌 보상',
   IllustratedLoadingUI:'일러스트 로딩', PopupGroup:'알림·거래 영수증', ToastGroup:'토스트',

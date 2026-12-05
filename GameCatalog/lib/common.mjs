@@ -133,6 +133,20 @@ export async function resolveImages(payload, {offline = false, log = console.log
       delete known[entry.ruid];
     }
   }
+  // Manual exploration terrain (dungeon map tab): group uploads whose originals sit next to this local manifest.
+  const terrainManifest = path.join(root, 'SourceAssets/MapBackdropTopDownAB_20260929/GameSelectedTerrain_20261001/manifest.json');
+  if (fs.existsSync(terrainManifest)) {
+    for (const entry of JSON.parse(readText(terrainManifest)).samples || []) {
+      const ruid = String(entry.ruid || '').toLowerCase();
+      if (!wanted.has(ruid) || !entry.file) continue;
+      const source = path.resolve(path.dirname(terrainManifest), entry.file);
+      const destination = path.join(cacheDir, ruid + '.png');
+      if (!fs.existsSync(source)) continue;
+      if (!fs.existsSync(destination) || fs.statSync(destination).size !== fs.statSync(source).size) fs.copyFileSync(source, destination);
+      generated.add(ruid);
+      delete known[ruid];
+    }
+  }
   for (const itemManifest of ['Assets/UI/ItemIcons/manifest.json', 'Assets/UI/StatusIcons/manifest.json', 'Assets/UI/SkillIcons/manifest.json', 'SourceAssets/UI/Shop/DimensionCrystal/manifest.json'].map(p => path.join(root, p))) {
     if (!fs.existsSync(itemManifest)) continue;
     const manifest = JSON.parse(readText(itemManifest));

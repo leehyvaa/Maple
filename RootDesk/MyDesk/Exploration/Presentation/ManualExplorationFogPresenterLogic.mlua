@@ -38,6 +38,7 @@ script ManualExplorationFogPresenterLogic extends Logic
 	property number LightRadius = 0
 	property number LightShown = 0
 	property number LightElapsed = 0
+	property number LightBreathShown = 0
 
 	@ExecSpace("ClientOnly")
 	method boolean Bind()
@@ -90,6 +91,7 @@ script ManualExplorationFogPresenterLogic extends Logic
 		end
 		local shadow = self:StyleColor("MAP_FOG_SHADOW")
 		self.LightShown = 0
+		self.LightBreathShown = 0
 		self.LightParts = {}
 		for _, name in ipairs({ "Glow", "Hole", "Left", "Right", "Top", "Bottom" }) do
 			local part = self.LightLayer:GetChildByName(name)
@@ -516,29 +518,39 @@ script ManualExplorationFogPresenterLogic extends Logic
 		-- Sizes the party light: a clear circle (fully bright inside its inner part) wrapped by four
 		-- shadow bands, so explored ground outside the circle reads dim. Reduced motion keeps it steady.
 		if self.LightParts == nil then return end
-		local radius = _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_LIGHT_RADIUS")
+		-- The breath scales the whole layer, so the six parts always move as one. Resizing them one by one each
+		-- frame let the hole and its bands land a radius step apart, which flickered a line the width of the circle
+		-- (2026-10-25); a 0.5px overlap tried the same day doubled the translucent shadow into three dark stacked boxes.
+		local scale = 1
 		if breathe and not _ClientDisplaySettingsLogic:IsReducedMotion() then
 			local period = math.max(0.1, _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_LIGHT_BREATH_SECONDS"))
-			radius = radius * (1 + _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_LIGHT_BREATH")
-				* math.sin(self.LightElapsed * 2 * math.pi / period))
+			scale = 1 + _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_LIGHT_BREATH")
+				* math.sin(self.LightElapsed * 2 * math.pi / period)
 		end
-		radius = math.floor(radius + 0.5)
+		if scale ~= self.LightBreathShown and isvalid(self.LightLayer) then
+			self.LightBreathShown = scale
+			self.LightLayer.UITransformComponent.UIScale = Vector3(scale, scale, 1)
+		end
+		local radius = math.floor(_ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_LIGHT_RADIUS") + 0.5)
 		if radius == self.LightShown then return end
 		self.LightShown = radius
 		local far = _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_FAR_EXTENT")
+		-- Each band is pivoted on the edge it shares with the hole, so that edge is exactly the radius; centred
+		-- far-off-screen bands put it at (r + far) / 2 - (far - r) / 2, which does not round back to r.
 		local parts = self.LightParts
-		local function place(part, x, y, w, h)
+		local function place(part, x, y, w, h, pivotX, pivotY)
 			if isvalid(part) then
+				part.UITransformComponent.Pivot = Vector2(pivotX, pivotY)
 				part.UITransformComponent.anchoredPosition = Vector2(x, y)
 				part.UITransformComponent.RectSize = Vector2(w, h)
 			end
 		end
-		place(parts.Glow, 0, 0, 2 * radius, 2 * radius)
-		place(parts.Hole, 0, 0, 2 * radius, 2 * radius)
-		place(parts.Left, -(radius + far) / 2, 0, far - radius, 2 * far)
-		place(parts.Right, (radius + far) / 2, 0, far - radius, 2 * far)
-		place(parts.Top, 0, (radius + far) / 2, 2 * radius, far - radius)
-		place(parts.Bottom, 0, -(radius + far) / 2, 2 * radius, far - radius)
+		place(parts.Glow, 0, 0, 2 * radius, 2 * radius, 0.5, 0.5)
+		place(parts.Hole, 0, 0, 2 * radius, 2 * radius, 0.5, 0.5)
+		place(parts.Left, -radius, 0, far, 2 * far, 1, 0.5)
+		place(parts.Right, radius, 0, far, 2 * far, 0, 0.5)
+		place(parts.Top, 0, radius, 2 * radius, far, 0.5, 0)
+		place(parts.Bottom, 0, -radius, 2 * radius, far, 0.5, 1)
 	end
 
 	@ExecSpace("ClientOnly")

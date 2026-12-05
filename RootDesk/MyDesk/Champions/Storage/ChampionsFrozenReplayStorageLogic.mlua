@@ -1,0 +1,70 @@
+@Logic
+script ChampionsFrozenReplayStorageLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Prepare(string cacheKey, table replay)
+		local archive=_ChampionsReplayArchiveStorageLogic
+		if not archive:EnsureArchivePolicy() then return {ok=false,code="STORAGE_POLICY_NOT_READY"} end
+		local packed=archive:EncodeArchive(replay)
+		if packed==nil then return {ok=false,code="CHAMPIONS_REPLAY_INVALID"} end
+		local encoded=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(packed))
+		local write=archive:BuildChampionshipReplayWrite(cacheKey,encoded)
+		if not write.ok then return write end
+		for index=write.chunkCount+1,archive.ReplayChunkCountMax do
+			local key=archive:ChampionshipReplayChunkKey(cacheKey,index)
+			if #key<=100 then write.values[key]="";table.insert(write.keys,key) end
+		end
+		write.storageName=archive.ArchiveStorageName;write.cacheKey=cacheKey;write.encoded=encoded
+		write.durable=archive:IsDurableRelease()
+		return write
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Submit(table write)
+		local archive=_ChampionsReplayArchiveStorageLogic
+		archive:EnsureArchiveCache()
+		if not write.durable then
+			for key,raw in pairs(write.values)do archive.MakerReplayValues[key]=raw end
+			return self:Confirm(write)
+		end
+		local storage=_DataStorageService:GetGlobalDataStorage(write.storageName)
+		local observation=nil
+		pcall(function()observation=_DiagnosticLogLogic:BeginStorageObservation("CHAMPIONS_WRITE","TransactSetAndWait",write.values,0,"",1)end)
+		write.nativeCode=-1
+		local code,keys=storage:TransactSetAndWait(write.values)
+		write.nativeCode=code
+		pcall(function()_DiagnosticLogLogic:FinishStorageObservation(observation,code,"")end)
+		if code==0 and _MasterDataValueLogic:ContainsEveryKey(keys,write.keys) then return self:Confirm(write) end
+		return {ok=false,code="CHAMPIONSHIP_REPLAY_SAVE_"..tostring(code),nativeCode=code,retryable=true}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Recover(table write)
+		if write.confirmed then return {ok=true,code="OK",durable=write.durable} end
+		local observation=nil
+		pcall(function()observation=_DiagnosticLogLogic:BeginStorageObservation("CHAMPIONS_READ","BatchGetAndWait",nil,#write.keys,"",1)end)
+		local response=_SharedStorageBatchLogic:ReadGlobal(write.storageName,write.keys)
+		pcall(function()_DiagnosticLogLogic:FinishStorageObservation(observation,response.code,"");_DiagnosticLogLogic:TrackStorageReadPages(observation,response.pages)end)
+		if response.code~=0 or response.pages==nil then return {ok=false,code="CHAMPIONS_REPLAY_CONFIRM_"..tostring(response.code)} end
+		local read=_MasterDataValueLogic:ReadStoragePages(response.pages,observation)
+		if not read.ok then return {ok=false,code="CHAMPIONS_REPLAY_CONFIRM_PAGE"} end
+		local values={}
+		for _,item in ipairs(read.items or {})do values[item.KeyInfo.Key]=item.Value end
+		local absent=false
+		for key,raw in pairs(write.values)do
+			if values[key]==nil then absent=true
+			elseif values[key]~=raw then return {ok=false,code="CHAMPIONS_REPLAY_CONFIRM_CONFLICT",requiresRepair=true} end
+		end
+		if not absent then return self:Confirm(write) end
+		-- This new GUID archive is immutable and private to this prepared round; replay only its exact full transaction.
+		if write.alive~=nil and not write.alive() then return {ok=false,code="CHAMPIONS_OWNER_LEFT"} end
+		return self:Submit(write)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Confirm(table write)
+		write.confirmed=true
+		_ChampionsReplayArchiveStorageLogic:PutEncodedReplay(write.cacheKey,write.encoded)
+		return {ok=true,code="OK",durable=write.durable}
+	end
+end

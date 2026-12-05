@@ -1,0 +1,90 @@
+@Logic
+script ReleasedOwnedWritePolicyLogic extends Logic
+
+	method boolean WithinWriteLimit(number value, number previous, number current)
+		-- Existing above-current ownership may remain or decrease; it never authorizes an increase.
+		return value<=current or value<=previous
+	end
+
+	method boolean RetainedMembers(table members, table previous, number current)
+		-- A retained oversized formation can reorder or remove existing members, but cannot add a new one.
+		if members==nil or #members<=current then return true end
+		if previous==nil or #members>#previous then return false end
+		local owned={}
+		for _,id in ipairs(previous) do owned[id]=true end
+		for _,id in ipairs(members) do if not owned[id] then return false end end
+		return true
+	end
+
+	method boolean Characters(table before, table after)
+		-- Compare stable character/skill identities against request-before or last-confirmed ownership.
+		local masteryMax=nil
+		local owned={}
+		for _,row in ipairs(before.characters or {}) do owned[row.characterId]=row end
+		for _,row in ipairs(after.characters or {}) do
+			local old=owned[row.characterId] or {}
+			if row.potential~=nil then
+				local rule=_CharacterLifecycleCatalogLogic:GetLifecycleRule()
+				if rule==nil or not self:WithinWriteLimit(row.potential,old.potential or 0,rule.promotionPotentialCap) then return false end
+			end
+			if row.uniqueSkillLevel~=nil and not self:WithinWriteLimit(row.uniqueSkillLevel,
+				old.uniqueSkillId==row.uniqueSkillId and old.uniqueSkillLevel or 0,
+				_SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL")) then return false end
+			local mastery={}
+			for slot,meta in pairs(old.skillSlotMetadata or {}) do
+				if type(meta)=="table" and type(meta.skillId)=="string" and type(meta.masteryLevel)=="number" then
+					mastery[meta.skillId]=math.max(mastery[meta.skillId] or 0,meta.masteryLevel)
+				end
+			end
+			for slot,meta in pairs(row.skillSlotMetadata or {}) do
+				if type(meta)=="table" and type(meta.masteryLevel)=="number" then
+					if masteryMax==nil then masteryMax=_SkillGrowthRuleCatalogLogic:GetMasteryMaxLevel() end
+					if not self:WithinWriteLimit(meta.masteryLevel,mastery[meta.skillId] or 0,masteryMax) then return false end
+				end
+			end
+		end
+		return true
+	end
+
+	method boolean Squads(table before, table after)
+		-- Current formation creation limits remain strict while retained rows preserve their stable IDs.
+		local count=_SquadRuleCatalogLogic:GetInteger("REGULAR_SQUAD_COUNT")
+		local members=_SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_MAX")
+		local owned={}
+		for _,row in ipairs(before.squads or {}) do owned[row.squadId]=row end
+		if #(after.squads or {})>count then
+			if #(after.squads or {})>#(before.squads or {}) then return false end
+			for _,row in ipairs(after.squads or {}) do if owned[row.squadId]==nil then return false end end
+		end
+		for _,row in ipairs(after.squads or {}) do
+			local old=owned[row.squadId]
+			if not self:RetainedMembers(row.memberIds,old~=nil and old.memberIds or nil,members) then return false end
+		end
+		for _,kind in ipairs({"RAID","LEAGUE","CHAMPIONS_A","CHAMPIONS_B"}) do
+			local row=(after.specialFormations or {})[kind]
+			local old=(before.specialFormations or {})[kind]
+			local key=kind=="LEAGUE" and "LEAGUE_MEMBER_REQUIRED" or "SPECIAL_MEMBER_REQUIRED"
+			if row~=nil and not self:RetainedMembers(row.memberIds,old~=nil and old.memberIds or nil,
+				_SquadRuleCatalogLogic:GetInteger(key)) then return false end
+		end
+		for id,row in pairs(after.dispatchPresets or {}) do
+			local old=(before.dispatchPresets or {})[id]
+			if not self:RetainedMembers(row.memberIds,old~=nil and old.memberIds or nil,members) then return false end
+		end
+		return true
+	end
+
+	method string ValidateRawChange(string key, string previous, string nextRaw)
+		-- Current growth limits also guard direct writes; no historical definition, network, or inferred value.
+		if key~="Characters" and key~="Squads" then return "OK" end
+		if previous==nextRaw then return "OK" end
+		local ran,valid=pcall(function()
+			local before=previous~="" and _HttpService:JSONDecode(previous) or {}
+			local after=_HttpService:JSONDecode(nextRaw)
+			if type(before)~="table" or type(after)~="table" then return false end
+			if key=="Characters" then return self:Characters(before,after) end
+			return self:Squads(before,after)
+		end)
+		return ran and valid and "OK" or "CURRENT_CATALOG_WRITE_LIMIT"
+	end
+end

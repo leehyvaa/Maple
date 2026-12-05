@@ -39,7 +39,7 @@ class FeedbackRegression(unittest.TestCase):
             _PresentationCopyCatalogLogic={Text=function(_,key) return key=="ui.combat.placement.start_button_pending" and "시작 중..." or key end}
             p=_PlacementCombatPresenterLogic
             b={ButtonComponent={},TextGUIRendererComponent={}}
-            function p:Find() return b end
+            function p:Find(path) if path=='/StartBattleButton' then return b end return nil end
             function p:RefreshPlacementHighlights() end
             view={Run={},RequestPhase='IDLE',SendCommand=function(self) requests=requests+1; self.RequestPhase='PENDING' end}
             _ManualExplorationMapGraphPresenterLogic={GetContext=function() return {
@@ -48,6 +48,8 @@ class FeedbackRegression(unittest.TestCase):
                 SendCommand=function() requests=requests+1;view.RequestPhase='PENDING' end
             } end}
             _SkillLoadoutViewStateLogic={IsOpen=function() return false end}; _ExpeditionPresentationUILogic={}
+            -- The infinite tower board port (2026-10-23) asks whether a tower floor owns the board.
+            _InfiniteTowerBattleSessionLogic={OwnsPreparation=function() return false end}
             _PlacementCombatDragLogic={Reset=function() end}
             intro={}
             _FeatureIntroCardLogic={RaiseTrigger=function(_,key) table.insert(intro,'+'..key) end,

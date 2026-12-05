@@ -9,14 +9,149 @@ from mlua_test_harness import create_harness, method_bodies
 
 
 class LeagueChestCloseTests(unittest.TestCase):
+    def test_ten_second_sdk_retirement_keeps_frozen_intent_and_three_send_cap(self):
+        self.h.lua.execute('''
+            view:OnChestClicked(2);local first=sent[1]
+            local intent=view._T.chestPendingIntent;local owner=view._T.chestWaitOwner
+            view:OnUpdate(2);_UIRequestWaitLogic:Advance(2)
+            assert(owner.nonblocking and not view.ChestPopup.Enable and view.PendingChestActionId=='')
+            view:OnUpdate(3);_UIRequestWaitLogic:Advance(3)
+            view:OnUpdate(4.99);_UIRequestWaitLogic:Advance(4.99)
+            assert(_UIRequestWaitLogic.Entries[first.action]~=nil and not _UIRequestWaitLogic.Entries[first.action].hard)
+            view:OnUpdate(.01);_UIRequestWaitLogic:Advance(.01)
+            assert(_UIRequestWaitLogic.Entries[first.action]==nil)
+            assert(_UIRequestWaitLogic.Retired[first.action].hard and _UIRequestWaitLogic.Retired[first.action].owner==owner)
+            assert(_UIRequestWaitLogic.Counters['PickLeagueRewardChest:HARD'].timedOut==1)
+            assert(view._T.chestPendingIntent==intent and intent.slot==first.slot and intent.actionId==first.action)
+            view:OnUpdate(5);_UIRequestWaitLogic:Advance(5);view:OnUpdate(100)
+            assert(#sent==3 and intent.stopped and not view.ChestPopup.Enable)
+            for _,request in ipairs(sent)do assert(request.action==first.action and request.slot==first.slot and request.id==first.id)end
+            result(true,first.action)
+            assert(view._T.chestPendingIntent==nil and advanced==0 and celebrated==0 and not view.ChestPopup.Enable)
+        ''')
+
+    def test_unanswered_pick_asks_final_result_and_known_failure_frees_the_chest(self):
+        # A pick dropped before admission gets no reply; the chest must not stay unpickable for the session.
+        self.h.lua.execute('''
+            view:OnChestClicked(2);local first=sent[1]
+            view:OnUpdate(5);view:OnUpdate(5);view:OnUpdate(5)
+            assert(#sent==3 and view._T.chestPendingIntent.stopped)
+            assert(#proofs==1 and proofs[1].operation=='PickLeagueRewardChest' and proofs[1].id==first.action)
+            view:OnChestClicked(1);assert(#sent==3 and #proofs==1,'re-click must not resend or flood queries')
+            view:OnChestObserved({RequestId=first.action,QueryId='other',Known=true,Ok=false,Code='REQUEST_NOT_STARTED'})
+            assert(view._T.chestPendingIntent~=nil)
+            view:OnChestObserved({RequestId=first.action,QueryId=proofs[1].query,Known=true,Ok=false,Code='REQUEST_NOT_STARTED'})
+            assert(view._T.chestPendingIntent==nil)
+            view:OnChestClicked(1);assert(#sent==4 and sent[4].action~=first.action and sent[4].slot==1)
+        ''')
+
+    def test_commit_uncertain_reply_is_queried_and_unknown_answers_are_asked_again(self):
+        self.h.lua.execute('''
+            view:OnChestClicked(2);local first=sent[1]
+            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function()
+                return {clientActionId=first.action,ok=false,code='ATOMIC_COMMIT_UNCERTAIN'}end}
+            view:OnRewardChestResult({Topic='REQUEST_RESULT',Action='PickLeagueRewardChest',PayloadJson='uncertain'})
+            assert(view._T.chestPendingIntent~=nil and #proofs==1 and #sent==1,'an uncertain commit is not a free chest')
+            view:OnChestObserved({RequestId=first.action,QueryId=proofs[1].query,Known=false,Ok=false})
+            view:OnUpdate(1);assert(#proofs==1)
+            _UtilLogic.ElapsedSeconds=130;view:OnUpdate(1);assert(#proofs==2 and proofs[2].id==first.action and #sent==1)
+            view:OnChestObserved({RequestId=first.action,QueryId=proofs[2].query,Known=true,Ok=false,Code='REQUEST_NOT_STARTED'})
+            assert(view._T.chestPendingIntent==nil)
+        ''')
+
+    def test_known_committed_pick_uses_confirmation_read(self):
+        self.h.lua.execute('''
+            reads={};_GameRequestBridgeLeagueLogic.RequestGetLeague=function(_,b,id)table.insert(reads,id)end
+            view:OnChestClicked(2);local first=sent[1]
+            view:OnUpdate(5);view:OnUpdate(5);view:OnUpdate(5)
+            view:OnChestObserved({RequestId=first.action,QueryId=proofs[1].query,Known=true,Ok=true,Code='OK'})
+            assert(#reads==1 and view._T.chestPendingIntent.confirmed and #sent==3)
+        ''')
+
+    def test_two_second_defer_retains_frozen_background_delivery_and_never_reopens(self):
+        self.h.lua.execute('''
+            view:OnChestClicked(2);local first=sent[1]
+            _UIRequestWaitLogic:Advance(2)
+            assert(not view.ChestPopup.Enable and view.PendingChestActionId=='' and deferred=='settlement-A')
+            view:OnChestClicked(1);assert(#sent==1)
+            view:OnUpdate(5);view:OnUpdate(5);view:OnUpdate(5);view:OnUpdate(100)
+            assert(#sent==3 and view._T.chestPendingIntent.stopped)
+            for _,r in ipairs(sent)do assert(r.id==first.id and r.slot==first.slot and r.action==first.action)end
+            result(true,first.action);assert(not view.ChestPopup.Enable and advanced==0 and celebrated==0)
+        ''')
+
+    def test_pending_receipt_stops_background_transmission_immediately(self):
+        self.h.lua.execute('''
+            view:OnChestClicked(3);local first=sent[1]
+            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function()
+                return {clientActionId=first.action,ok=false,code='LEAGUE_REWARD_PENDING'}end}
+            view:OnRewardChestResult({Topic='REQUEST_RESULT',Action='PickLeagueRewardChest',PayloadJson='pending'})
+            view:OnUpdate(100)
+            assert(#sent==1 and view._T.chestPendingIntent.stopped and not view.ChestPopup.Enable)
+            assert(deferred=='settlement-A' and advanced==0)
+        ''')
+
+    def test_animation_cleanup_exception_cannot_keep_popup_or_replay_late_success(self):
+        self.h.lua.execute('''
+            view:OnChestClicked(2);local first=sent[1]
+            view.HideRewardChestPopup=function()error('animation-cleanup')end
+            _UIRequestWaitLogic:Advance(2)
+            assert(not view.ChestPopup.Enable and view.PendingChestActionId=='' and deferred=='settlement-A')
+            result(true,first.action)
+            assert(not view.ChestPopup.Enable and advanced==0 and celebrated==0)
+        ''')
+
+    def test_retransmission_domain_barrier_keeps_frozen_selection_and_stops_delivery(self):
+        self.h.lua.execute('''
+            view:OnChestClicked(3);local first=sent[1];view:OnUpdate(5)
+            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function()
+                return {clientActionId=first.action,ok=false,code='PERSISTENCE_DOMAIN_UNAVAILABLE'}end}
+            view:OnRewardChestResult({Topic='REQUEST_RESULT',Action='PickLeagueRewardChest',PayloadJson='pending'})
+            view:OnUpdate(100);view:OnChestClicked(1)
+            assert(#sent==2 and view._T.chestPendingIntent.actionId==first.action and view._T.chestPendingIntent.stopped)
+        ''')
+
+    def test_off_keeps_display_cleanup_but_defers_confirmation_read_until_on(self):
+        self.h.lua.execute('''
+            local enabled=false;local reads=0
+            _ResiliencePolicyLogic.IsClientWaitRecoveryEnabled=function()return enabled end
+            _GameRequestBridgeLeagueLogic.RequestGetLeague=function()reads=reads+1 end
+            view:OnChestClicked(2);local first=sent[1];_UIRequestWaitLogic:Advance(2)
+            assert(not view.ChestPopup.Enable)
+            view:ObserveChestWriteConfirmation(first.action,'LEAGUE_REWARD_CHEST');view:OnUpdate(100)
+            assert(reads==0 and #sent==1)
+            enabled=true;view:OnUpdate(.1);view:OnUpdate(100)
+            assert(reads==1 and #sent==1 and not view.ChestPopup.Enable)
+        ''')
+
+    def test_closed_chest_proof_reads_once_and_absence_never_means_unreceived(self):
+        self.h.lua.execute('''
+            view:OnChestClicked(1);local first=sent[1];view:HideRewardChestPopup()
+            local reads=0
+            _GameRequestBridgeLeagueLogic.RequestGetLeague=function()reads=reads+1 end
+            view:ObserveChestWriteConfirmation('other','LEAGUE_REWARD_CHEST');assert(reads==0)
+            view:ObserveChestWriteConfirmation(first.action,'MARKET_BID_DEBIT');assert(reads==0)
+            view:ObserveChestWriteConfirmation(first.action,'LEAGUE_REWARD_CHEST')
+            view:ObserveChestWriteConfirmation(first.action,'LEAGUE_REWARD_CHEST');assert(reads==1)
+            _UIPresentationEventBusLogic={DecodeObject=function()return {league={settlement={settlementId='settlement-A',rewardChest={picked=false}}}}end}
+            view:ApplyChestConfirmationRead({ok=true,clientActionId=view._T.chestConfirmationReadId,payloadJson='snapshot'})
+            assert(view._T.chestPendingIntent~=nil and #sent==1)
+            _UIPresentationEventBusLogic.DecodeObject=function()return {league={settlement={settlementId='settlement-A',rewardChest={picked=true}}}}end
+            view:ApplyChestConfirmationRead({ok=true,clientActionId='later-ordinary-read',payloadJson='snapshot'})
+            assert(view._T.chestPendingIntent==nil and not view.ChestPopup.Enable and advanced==0 and #sent==1)
+        ''')
+
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('UIRequestWaitLogic')
+        self.h.load_class('UIScreenCoordinatorLogic', {'InstallResilienceWaitPorts'})
         self.h.load_class('LeagueMatchSettlementUILogic')
         source = (ROOT / 'RootDesk/MyDesk/League/UI/LeagueMatchSettlementUILogic.mlua').read_text(encoding='utf-8-sig')
-        source = source.replace('handler OnRewardChestResult(', 'method void OnRewardChestResult(')
-        _, _, body = next(row for row in method_bodies(source) if row[0] == 'OnRewardChestResult')
-        self.h.lua.globals()._LeagueMatchSettlementUILogic.OnRewardChestResult = self.h.lua.eval(
-            'function(self,event)\n' + body + '\nend')
+        for handler in ('OnRewardChestResult', 'OnChestObserved'):
+            source = source.replace('handler ' + handler + '(', 'method void ' + handler + '(')
+            _, _, body = next(row for row in method_bodies(source) if row[0] == handler)
+            self.h.lua.globals()._LeagueMatchSettlementUILogic[handler] = self.h.lua.eval(
+                'function(self,event)\n' + body + '\nend')
         self.h.lua.execute(r'''
             isvalid=function(v)return type(v)=='table' and v.destroyed~=true end
             ButtonClickEvent={}
@@ -42,8 +177,15 @@ class LeagueChestCloseTests(unittest.TestCase):
             sent={}
             _GameRequestBridgeLeagueLogic={RequestPickLeagueRewardChest=function(_,b,id,slot,action)
                 table.insert(sent,{id=id,slot=slot,action=action})end}
+            proofs={};_UtilLogic.ElapsedSeconds=100
+            _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,b,op,id,q)
+                table.insert(proofs,{operation=op,id=id,query=q})end}
             advanced=0
+            _UIScreenStateLogic={CurrentScreen='LEAGUE_MATCH_SETTLEMENT'}
+            _ResiliencePolicyLogic={IsClientWaitRecoveryEnabled=function()return true end}
+            _UIScreenCoordinatorLogic:InstallResilienceWaitPorts()
             _LeagueSettlementFlowLogic={ReplaceSettlement=function(_,s)latest=s end,
+                DeferUnconfirmedSettlement=function(_,id)deferred=id end,
                 OnStage1NextClicked=function()advanced=advanced+1 end}
             celebrated=0
             _RewardAcquireOverlayLogic={ShowDelayed=function()celebrated=celebrated+1 end}
@@ -74,7 +216,7 @@ class LeagueChestCloseTests(unittest.TestCase):
                         {slot=2,itemId='expedition_token',amount=100,iconRuid='token-icon',picked=true},
                         {slot=3,itemId='dimension_crystal_fragment',amount=10,iconRuid='fragment-icon',picked=false}}}}
                 _UIPresentationEventBusLogic={DecodePresentationEnvelope=function()
-                    return {clientActionId=action,ok=ok,code=ok and 'OK' or 'SAVE_FAILED',payloadJson='result'}end,
+                    return {clientActionId=action,ok=ok,code=ok and 'OK' or 'LEAGUE_REWARD_CHEST_GRANT_FAILED',payloadJson='result'}end,
                     DecodeObject=function()return {league={settlement=settlement}}end}
                 view:OnRewardChestResult({Topic='REQUEST_RESULT',Action='PickLeagueRewardChest',PayloadJson='envelope'})
             end
@@ -199,7 +341,7 @@ class LeagueChestCloseTests(unittest.TestCase):
             view:OnUpdate(5);view:OnUpdate(5);view:OnUpdate(5);view:OnUpdate(50)
             assert(#sent==3 and view.PendingChestActionId=='')
             for _,r in ipairs(sent) do assert(r.slot==3 and r.action==first.action and r.id==first.id) end
-            assert(view.ChestButtons[1].ButtonComponent.Enable and advanced==0)
+            assert(not view.ChestPopup.Enable and advanced==0 and view._T.chestPendingIntent.stopped)
             result(true,first.action);assert(view.CachedSettlement.rewardChest.picked)
         """)
 

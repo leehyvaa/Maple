@@ -501,7 +501,11 @@ script IllustratedLoadingLogic extends Logic
 			end
 			return
 		end
+		-- A covered hook or route may yield (a screen open waits a frame); later ticks must not route again.
+		if phase == "ROUTING" then return end
 		if phase == "COVERED" then
+			self._T.returnPhase = "ROUTING"
+			local generation = self.Generation
 			self.RoutePending = true
 			self.RoutedAction = self.QueuedAction
 			self.QueuedAction = ""
@@ -511,7 +515,7 @@ script IllustratedLoadingLogic extends Logic
 			else
 				_UIScreenStateLogic:Navigate(self.RoutedAction, self.QueuedPayload)
 			end
-			if self.Mode ~= "RETURN" then return end
+			if self.Mode ~= "RETURN" or self.Generation ~= generation then return end
 			self:RaiseReturnCover()
 			self.FadeElapsed = 0
 			self._T.returnFrames = 0
@@ -545,6 +549,40 @@ script IllustratedLoadingLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- The loading screen owns its 4 s minimum hold and 30 s timeout; a 2 s request-wait deadline must not lift it.
+		-- A callback exception still ends the cover and routes to the queued destination.
+		if self.Mode == "" then return end
+		local generation = self.Generation
+		local ok = pcall(function() self:AdvanceLoading(delta) end)
+		if not ok and self.Generation == generation then self:CancelSafely("LOADING_CALLBACK_ERROR") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseWaitVisual()
+		-- Remove raycast owners without confirming bootstrap, account data, a route, or a reward.
+		pcall(function() if isvalid(self.Root) then self.Root.Enable = false end end)
+		pcall(function() if isvalid(self.StartupBlackout) then self.StartupBlackout.Enable = false end end)
+		pcall(function() if self.Canvas ~= nil then self.Canvas.BlocksRaycasts = false end end)
+		pcall(function() if self.StartupBlackoutCanvas ~= nil then self.StartupBlackoutCanvas.BlocksRaycasts = false end end)
+		pcall(function() _UITransitionStatusLogic:SetBusy("ILLUSTRATED", false) end)
+		pcall(function() _UITransitionStatusLogic:SetCoverSettling(false) end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelSafely(string reason)
+		-- A failing cancel callback cannot retain the black cover or its input ownership.
+		local ok = pcall(function() self:Cancel(reason) end)
+		if not ok then
+			self.Generation += 1
+			self.Mode, self.Ticket = "", ""
+			pcall(function() self:RunCoveredHooks(reason) end)
+			log_warning("DE-UI LOADING_CANCEL_FAILED")
+		end
+		self:ReleaseWaitVisual()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AdvanceLoading(number delta)
 		-- Advance only the active loading mode; covered returns do not enter illustration warmup.
 		if self.Mode == "" then return end
 		if self.Mode == "RETURN" then
@@ -627,7 +665,8 @@ script IllustratedLoadingLogic extends Logic
 		-- Release the loading overlay and restore the destination screen's music.
 		if self.Mode == "" then return end
 		local expeditionLoading = self.Mode == "MANUAL" or self.Mode == "AUTO"
-		local recoveryAction = (reason == "TIMEOUT" or reason == "ASSET_FAILED") and self.QueuedAction or ""
+		local recoveryAction = (reason == "TIMEOUT" or reason == "ASSET_FAILED" or reason == "LOADING_CALLBACK_ERROR")
+			and (self.QueuedAction or "") or ""
 		local recoveryPayload = self.QueuedPayload
 		log("DE-LOADING END mode=" .. self.Mode .. " reason=" .. reason)
 		if self.Mode == "STARTUP" and reason ~= "SESSION_END" then

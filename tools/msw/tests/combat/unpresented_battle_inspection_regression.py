@@ -93,7 +93,9 @@ class UnpresentedBattleInspectionRegression(unittest.TestCase):
         return digest(result), published
 
     def test_skipping_inspection_keeps_every_outcome_and_captured_replay(self):
-        for seed, directive in ((7, "BOSS"), (5, "SAFE")):
+        # Each scenario must contain both captured (player) and uncaptured (NPC) battles. Under the current
+        # auto decision policy seed 5 SAFE lets the player settle without one fight, so seed 2 SAFE is used.
+        for seed, directive in ((7, "BOSS"), (2, "SAFE")):
             with self.subTest(seed=seed):
                 fast, fast_counts = self.simulate(False, seed, directive)
                 full, full_counts = self.simulate(True, seed, directive)
@@ -135,7 +137,10 @@ class UnpresentedBattleInspectionRegression(unittest.TestCase):
         flag = auto.index("encounter.skipInspection = not _AutoExplorationPartyIdentityLogic:ShouldCaptureAutoBattleReplay(run, party)")
         self.assertLess(flag, auto.index("_HeadlessCombatLogic:RunBattle(snapshotResult.snapshots, encounter, battleSeed)"))
         combat = (ROOT / "RootDesk/MyDesk/Combat/HeadlessCombatLogic.mlua").read_text(encoding="utf-8")
-        self.assertEqual(combat.count("EvaluateWinner(units, cues, tick, encounter.skipInspection == true)"), 4)
+        # Every winner evaluation passes the inspection flag; the tick loop now has one shared end check
+        # (2026-10-23, reinforcements keep a side alive until its last pending spawn).
+        self.assertEqual(combat.count("EvaluateWinner(units, cues, tick, encounter.skipInspection == true)"), 1)
+        self.assertEqual(combat.count("EvaluateWinner("), 1)
         self.assertNotIn("EvaluateWinner(units, cues, tick)\n", combat.replace("\r\n", "\n"))
 
 

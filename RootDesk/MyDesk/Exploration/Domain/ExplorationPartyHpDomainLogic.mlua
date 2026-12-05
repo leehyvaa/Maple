@@ -375,6 +375,28 @@ script ExplorationPartyHpDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ApplyMemberHealBp(table party, string characterId, integer healBp)
+		-- Heals one member (a healing potion, 2026-10-24); a member at 0 HP stands up again. The injury
+		-- ceiling still applies, and HP already above it is kept.
+		if type(healBp) ~= "number" or healBp ~= math.floor(healBp) or healBp < 1 then
+			return { ok = false, code = "MEMBER_HP_DELTA_INVALID" }
+		end
+		local basePlan = self:BuildPartyHpPlan(party, false, nil)
+		if not basePlan.ok then return basePlan end
+		local currentBp = basePlan.memberHpBp[characterId or ""]
+		if currentBp == nil then return { ok = false, code = "MEMBER_HP_UNKNOWN_CHARACTER" } end
+		local caps = self:BuildInjuryHealCaps(basePlan.snapshots)
+		local nextMap = { schemaVersion = 2 }
+		for _, id in ipairs(basePlan.canonical.orderedIds) do nextMap[id] = basePlan.memberHpBp[id] end
+		local afterBp = self:CapHealedHpBp(currentBp, math.min(self:BasisPointsFull(), currentBp + healBp),
+			caps[characterId] or self:BasisPointsFull())
+		nextMap[characterId] = afterBp
+		local committed = self:CommitPartyHpPlan(party, self:BuildCommitPlan(basePlan, nextMap))
+		if not committed.ok then return committed end
+		return { ok = true, code = "OK", beforeBp = currentBp, afterBp = afterBp }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildMemberHpFloorPlan(table party, integer floorBp)
 		-- Plans an exact per-member floor without modifying the source party.
 		if type(floorBp) ~= "number" or floorBp ~= math.floor(floorBp)

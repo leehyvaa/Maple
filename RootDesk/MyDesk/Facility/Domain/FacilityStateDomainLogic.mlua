@@ -16,7 +16,8 @@ script FacilityStateDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ResolveFacilityUpgradeRow(string facility, integer currentLevel)
 		-- Owns the supported facility, upgrade range, and catalog readiness contract shared by every quote.
-		if facility ~= "scout" and facility ~= "clinic" then
+		-- The mana refinery (2026-10-26) follows the same level curve as the scout office.
+		if facility ~= "scout" and facility ~= "clinic" and facility ~= "refinery" then
 			return nil
 		end
 		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then
@@ -75,7 +76,7 @@ script FacilityStateDomainLogic extends Logic
 		if state.appliedOps[operationId] == true then
 			return { ok = true, code = "OK", duplicate = true, level = state.facilities[facility] }
 		end
-		if facility ~= "scout" and facility ~= "clinic" then
+		if facility ~= "scout" and facility ~= "clinic" and facility ~= "refinery" then
 			return { ok = false, code = "FACILITY_INVALID" }
 		end
 		local facilityMax = _CharacterProgressionRepositoryLogic:GetLifecycleFacilityCount()

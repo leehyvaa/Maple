@@ -499,7 +499,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
             assert(previewRequest.caseId == "case-12345", "reclaim preview dropped the operator case id")
         ''')
 
-    def test_matching_approval_retries_with_the_same_operation_id(self):
+    def test_matching_approval_retains_original_id_without_replaying_unknown_effect(self):
         self.h.lua.execute(r'''
             install(1, "normal"); approve_reclaim("PROFILE01")
             workspace:CommitDraft()
@@ -509,11 +509,11 @@ class OperatorWorkspaceTests(unittest.TestCase):
             assert(commitCalls == 1, "in-flight click submitted the same mutation twice")
             ui.CommitRequestId = ""
             workspace:CommitDraft()
-            assert(commitCalls == 2 and sentCommitId == id)
+            assert(commitCalls == 1 and sentCommitId == id and _OperatorAssetActionUILogic:HasInFlight())
             local state = workspace:CaptureState()
             workspace:RestorePageState(state)
             workspace:CommitDraft()
-            assert(commitCalls == 2, "history restored a mutation authorization")
+            assert(commitCalls == 1, "history restored a mutation authorization")
         ''')
 
     def test_compensation_approval_is_owned_by_the_current_draft(self):
@@ -570,7 +570,8 @@ class OperatorWorkspaceTests(unittest.TestCase):
             assert(restoreCommits == 1, "duplicate click sent a second in-flight restore")
             workspace._T.restoreInFlight = false
             workspace:CommitDraft()
-            assert(restoreCommits == 2 and restoreCommitId == id and restoreCommit.previewId == "restore-approved")
+            assert(restoreCommits == 1 and restoreCommitId == id and restoreCommit.previewId == "restore-approved")
+            assert(_OperatorAssetActionUILogic:HasInFlight(),"display flag cannot settle the unknown restore")
         ''')
 
     def test_account_reclick_does_not_clear_rows_or_request_again(self):
@@ -848,7 +849,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
             local dropped = submittedPartId
             workspace:OnAction("PageHost/ExportPage/Next")
             assert(partCalls == 1)
-            workspace:OnUpdate(15)
+            _UIRequestWaitLogic:Advance(10)
             assert(workspace._T.exportRequest == "" and _OperatorWorkspaceViewSupportLogic:Input("PageHost/ExportPage/Data"):find("keep%-me"))
             _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + 16
             workspace:OnAction("PageHost/ExportPage/Next")

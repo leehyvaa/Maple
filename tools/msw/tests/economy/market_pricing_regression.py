@@ -41,24 +41,17 @@ class MarketPricingRegression(unittest.TestCase):
             end end
         ''')
 
-    def test_quote_reservation_and_old_reservation_retry(self):
+    def test_quote_has_payout_without_listing_terms(self):
+        # 2026-10-21: released members are no longer listed; the quote carries only the payout.
         self.lua.execute('''
             local quote=app:GetReleaseQuote(owner,'C1')
             assert(quote.ok)
             local payload=_HttpService:JSONDecode(quote.payloadJson)
             -- Lv1 (continuous scale) scores 50 for level plus the other authored terms.
-            assert(payload.releasePayout==2250 and payload.startPrice==4500)
-            local args={operationId='price-reserve',listingId='price-listing',
-                sellerProfileCode='seller',sellerExpeditionName='Seller',releaseFingerprint='price-fp',
-                character=characters:BuildMarketSnapshot('C1')}
+            assert(payload.releasePayout==2250 and payload.startPrice==nil and payload.retentionMs==nil)
             local state=market:CreateState()
-            local result=market:ApplyAction(state,'RESERVE_RELEASE',args,1000)
-            assert(result.ok and result.listing.releasePayout==2250 and result.listing.startPrice==4500)
-            -- An old durable reservation must retain both agreed amounts on replay.
-            result.listing.releasePayout=1400;result.listing.startPrice=2500
-            local again=market:ApplyAction(state,'RESERVE_RELEASE',args,1001)
-            assert(again.ok and again.duplicate)
-            assert(again.listing.releasePayout==1400 and again.listing.startPrice==2500)
+            local result=market:ApplyAction(state,'RESERVE_RELEASE',{listingId='price-listing'},1000)
+            assert(not result.ok and result.code=='MARKET_ACTION_INVALID' and state.listings['price-listing']==nil)
         ''')
 
     def test_actual_catalog_manifest_and_bid_ceiling(self):

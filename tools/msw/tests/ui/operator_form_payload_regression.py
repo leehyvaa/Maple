@@ -31,9 +31,13 @@ class OperatorFormPayloadTests(unittest.TestCase):
             "GetPolicy", "ShowArchiveResult", "ShowOperationControls", "RefreshResult",
         })
         self.h.load_class("OperationsAdminUILogic", {"BuildCommandDraft", "PrepareApply", "ConfirmApply",
-            "ReviewCommand", "PrepareDelete", "FindMailTemplate", "GetPolicy"})
+            "ReviewCommand", "PrepareDelete", "FindMailTemplate", "GetPolicy", "PrepareEndNew"})
         self.h.load_class("LiveOpsRuntimeCatalogSupportLogic", {"UpsertAnnouncement"})
         self.h.load_class("OperatorWorkspaceViewSupportLogic")
+        self.h.load_class("GlobalMailComposeUILogic")
+        # Request wait owners are separate logics since live4; SubmitForm and the read tabs go through them.
+        for name in ("UIRequestWaitLogic", "OperatorReadWaitLogic", "OperatorCommandWaitLogic"):
+            self.h.load_class(name)
         with (ROOT / "RootDesk/MyDesk/Data/Catalogs/CommandDefinitionData.csv").open(
                 encoding="utf-8-sig", newline="") as stream:
             self.lua.globals().commandRows = self.lua.table_from(
@@ -212,14 +216,83 @@ class OperatorFormPayloadTests(unittest.TestCase):
         self.lua.execute(r'''
             admin.AdminSnapshot = { mailTemplates = { { templateId = "welcome", title = "환영 우편" } } }
             configure_admin("MAIL", { "campaign-2026", "welcome" }, { "campaign_id", "template_id" })
+            local compose = _GlobalMailComposeUILogic
+            compose:Reset()
+            -- No recipient box checked: nothing is reviewed or sent.
+            admin:PrepareApply()
+            assert(not admin.ConfirmPopup.Enable and admin.PendingFormAction == "" and #campaigns == 0)
+            -- Both boxes are the released every-account campaign.
+            compose:ToggleAudience("EXISTING") compose:ToggleAudience("NEW")
             admin:PrepareApply()
             assert(admin.ConfirmPopup.Enable and #campaigns == 0)
+            assert(admin.PendingFormFields.audience == "ALL" and admin.PendingFormFields.contentJson == nil)
             admin:ConfirmApply()
             assert(response.ok and #campaigns == 1)
             assert(campaigns[1].template == "welcome" and campaigns[1].campaign == "campaign-2026")
             configure_admin("MAIL", { "campaign-2", "missing" }, { "campaign_id", "template_id" })
             admin:PrepareApply(); admin:ConfirmApply()
             assert(#campaigns == 1 and not admin.ConfirmPopup.Enable)
+        ''')
+
+    def test_hand_written_global_mail_sends_title_body_items_and_existing_only_audience(self):
+        self.lua.execute(r'''
+            local registered, built = {}, {}
+            _GlobalMailCampaignLogic.RegisterWithOptions = function(_, template, campaign, audience, snapshot)
+                table.insert(registered, { template = template, campaign = campaign, audience = audience })
+                return { ok = true, code = "OK" }
+            end
+            _OperatorCompensationMailLogic = { BuildGlobalCampaignSnapshot = function(_, template, content)
+                built = _HttpService:JSONDecode(content)
+                return { ok = true, snapshot = {} }
+            end }
+            admin.AdminSnapshot = { mailTemplates = {} }
+            configure_admin("MAIL", { "ticket-gift", "" }, { "campaign_id", "template_id" })
+            local compose = _GlobalMailComposeUILogic
+            compose:Reset()
+            compose.Editing = true
+            compose:ToggleAudience("EXISTING")
+            _OperatorWorkspaceViewSupportLogic:SetInput("Content/Editor/MailCompose/Custom/TitleInput", '외형 변경권 "선물"')
+            _OperatorWorkspaceViewSupportLogic:SetInput("Content/Editor/MailCompose/Custom/MessageInput", "첫 줄\n둘째 줄")
+            -- Without items the review is refused before any request.
+            admin:PrepareApply()
+            assert(not admin.ConfirmPopup.Enable and #registered == 0)
+            compose:AddAsset("WALLET", "appearance_token", 1, "외형 변경권")
+            compose:AddAsset("WALLET", "scout_ticket_free", 2, "무료 스카우트권")
+            compose:AddAsset("WALLET", "scout_ticket_free", 3, "무료 스카우트권")
+            admin:PrepareApply()
+            assert(admin.ConfirmPopup.Enable and admin.PendingFormFields.templateId == "OPERATOR_GLOBAL_CUSTOM")
+            assert(admin.PendingFormFields.audience == "EXISTING")
+            admin:ConfirmApply()
+            assert(response.ok, tostring(response.code))
+            assert(#registered == 1 and registered[1].campaign == "ticket-gift" and registered[1].audience == "EXISTING")
+            assert(built.title == '외형 변경권 "선물"' and built.message == "첫 줄\n둘째 줄")
+            assert(#built.assets == 2 and built.assets[2].id == "scout_ticket_free" and built.assets[2].quantity == "3",
+                "re-picking an item must replace its quantity")
+        ''')
+
+    def test_end_new_reviews_the_selected_active_campaign_and_sends_only_its_id(self):
+        self.lua.execute(r'''
+            local ended = {}
+            _GlobalMailCampaignLogic.EndNewAccounts = function(_, campaign)
+                table.insert(ended, campaign)
+                return { ok = true, code = "OK" }
+            end
+            configure_admin("MAIL", { "", "" }, { "campaign_id", "template_id" })
+            admin.GridRows = { { key = "spring", revoked = false, ended = false },
+                { key = "closed", revoked = false, ended = true }, { key = "gone", revoked = true } }
+            -- Ended and revoked rows cannot be reviewed again; nothing is sent.
+            for _, index in ipairs({ 2, 3 }) do
+                admin.SelectedIndex = index
+                admin:PrepareEndNew()
+                assert(not admin.ConfirmPopup.Enable and admin.PendingFormAction == "")
+            end
+            admin.SelectedIndex = 1
+            admin:PrepareEndNew()
+            assert(admin.ConfirmPopup.Enable and admin.PendingFormAction == "mailendnew")
+            assert(admin.PendingFormFields.campaignId == "spring")
+            admin:ConfirmApply()
+            assert(response.ok, tostring(response.code))
+            assert(#ended == 1 and ended[1] == "spring")
         ''')
 
     def test_invalid_schedule_stays_in_editor_without_mutation(self):
@@ -263,6 +336,36 @@ class OperatorFormPayloadTests(unittest.TestCase):
                 fields = { templateId = "", campaignId = "other-template campaign-123" } })
             assert(not result.ok and result.code == "ARGUMENT_INVALID", "missing template was accepted")
             assert(#campaigns == 0, "a different template was registered from campaign text")
+        ''')
+
+    def test_global_mail_audience_and_written_content_reach_registration_as_fields(self):
+        self.lua.execute(r'''
+            local options, built = {}, {}
+            _GlobalMailCampaignLogic.RegisterWithOptions = function(_, template, campaign, audience, snapshot)
+                table.insert(options, { template = template, campaign = campaign, audience = audience, snapshot = snapshot })
+                return { ok = true, code = "OK" }
+            end
+            _OperatorCompensationMailLogic = { BuildGlobalCampaignSnapshot = function(_, template, content)
+                table.insert(built, content)
+                return { ok = true, snapshot = { templateId = template } }
+            end }
+            -- Spaces, quotes and a line break stay inside one field; the console tokenizer never sees them.
+            local content = '{"title":"Gift \"A\"","message":"one\ntwo","assets":[]}'
+            local written = command:ExecuteStructured("operator", { actionId = "mailglobal", fields = {
+                templateId = "OPERATOR_GLOBAL_CUSTOM", campaignId = "gift-1", audience = "EXISTING", contentJson = content } })
+            assert(written.ok, tostring(written.code))
+            assert(#options == 1 and options[1].audience == "EXISTING" and options[1].snapshot.templateId == "OPERATOR_GLOBAL_CUSTOM")
+            assert(built[1] == content, "content changed between the form and the snapshot builder")
+            local template = command:ExecuteStructured("operator", { actionId = "mailglobal", fields = {
+                templateId = "TEMPLATE", campaignId = "new-only", audience = "NEW" } })
+            assert(template.ok and options[2].audience == "NEW" and options[2].snapshot == nil and #built == 1)
+            -- Both boxes (ALL) without content keeps the released two-argument registration.
+            assert(command:ExecuteStructured("operator", { actionId = "mailglobal", fields = {
+                templateId = "TEMPLATE", campaignId = "everyone", audience = "ALL" } }).ok)
+            assert(#campaigns == 1 and campaigns[1].campaign == "everyone" and #options == 2)
+            local audit = auditEvents[#auditEvents - 1].target
+            assert(string.find(audit, "mailglobal:TEMPLATE", 1, true) ~= nil)
+            assert(string.find(auditEvents[1].target, "gift-1:EXISTING", 1, true) ~= nil, auditEvents[1].target)
         ''')
 
     def test_case_update_passes_the_value_without_erasing_resolution(self):

@@ -22,48 +22,31 @@ script AutoExplorationTacticsLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean HasOwnIncidentTraces(table run, table party)
-		-- Inspect only this squad's footprints, using the same endpoint rule as REMOVE_TRACE.
-		for nodeId, traces in pairs(run.traces or {}) do
-			if type(traces) == "table" then
-				for _, trace in ipairs(traces) do
-					local fromId, toId = trace.fromNodeId or "", trace.toNodeId or ""
-					local incident = fromId == party.nodeId or toId == party.nodeId
-						or fromId == "" and toId == "" and nodeId == party.nodeId
-					local alive = type(trace.expiresTick) == "number" and trace.expiresTick > (run.elapsedTicks or 0)
-						or trace.expiresTick == nil and (trace.expiresTurn or 0) > (run.turn or 0)
-					if trace.partyId == party.partyId and incident and alive then return true end
-				end
-			end
-		end
-		return false
-	end
-
-	@ExecSpace("ServerOnly")
 	method table PrepareAmbush(table run, table party, string sourceKey, string reason)
-		-- Erase once through the command path, take the stance, then wait for a bounded recheck window.
+		-- Take the ambush stance through the command path; it consumes its normal turn. There is no wait and no
+		-- stand-still trace erasing any more (2026-10-25): once the stance stands the clue is handled and the squad moves on.
 		local memory = self:GetMemory(party)
 		if memory == nil or memory.lastHandledKey == sourceKey then return nil end
-		local nowTick = run.elapsedTicks or 0
 		if memory.sourceKey ~= sourceKey or memory.nodeId ~= party.nodeId then
 			memory.sourceKey, memory.nodeId, memory.holdUntilTick = sourceKey, party.nodeId, 0
 		end
-		local command = "WAIT"
-		if (memory.holdUntilTick or 0) > 0 then
-			if nowTick >= memory.holdUntilTick then
-				memory.lastHandledKey = sourceKey
-				return nil
-			end
-		elseif self:HasOwnIncidentTraces(run, party) then
-			command = "REMOVE_TRACE"
-		elseif party.ambushNodeId ~= party.nodeId then
-			command = "AMBUSH"
-		else
-			-- Start the hold only after AMBUSH actually applied; cleanup/stance each consume their normal turn.
-			memory.holdUntilTick = nowTick + _AutoExplorationPolicyCatalogLogic:GetInteger("PARTY_HUNT_RECHECK_TICKS")
+		if party.ambushNodeId == party.nodeId then
+			memory.lastHandledKey = sourceKey
+			return nil
 		end
-		return { status = "RUNNING", command = command, argument = "", nodeId = party.nodeId,
-			reason = reason .. "_" .. command }
+		return { status = "RUNNING", command = "AMBUSH", argument = "", nodeId = party.nodeId,
+			reason = reason .. "_AMBUSH" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table HoldPositionCommand(table run, table party, string reason)
+		-- A squad with no open road this turn stays put the way a player must (2026-10-25): it ambushes when a fresh
+		-- rival lead is close (a rival may walk in), otherwise it scouts. Both spend supply, so holding is never free.
+		local plan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(party ~= nil and party.strategyPlan or nil)
+		local lead = plan ~= nil and self:GetMemory(party) ~= nil and self:SelectLocalLead(run, party, plan) or nil
+		local command = lead ~= nil and not _ExplorationRunQueryLogic:IsAmbushing(party) and "AMBUSH" or "RECON"
+		return { status = "RUNNING", command = command, argument = "", nodeId = "",
+			reason = tostring(reason or "") .. "_HOLD_" .. command }
 	end
 
 	@ExecSpace("ServerOnly")

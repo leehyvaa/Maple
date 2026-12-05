@@ -16,6 +16,8 @@ class AutoExplorePolicyRegression(unittest.TestCase):
         self.h.load_class('AutoExplorationDecisionLogic', {
             'BtSeekBossVision', 'BtBalance', 'BtRecheckBoss', 'RememberBossSighting', 'BtRevisitReadyNode',
             'IsRevisitKind', 'RememberObservedNodeFunction'})
+        # The real "!" predicate the manual map shares (2026-10-22); its status read stays a port below.
+        self.h.load_class('ManualExplorationNodeFunctionLedgerSupportLogic', {'IsArrivalReady'})
         self.h.lua.execute('''
             decision=_AutoExplorationDecisionLogic
             Environment={IsPublishedPlay=function() return true end}
@@ -38,8 +40,9 @@ class AutoExplorePolicyRegression(unittest.TestCase):
                 AreAdjacentForRun=function(_,_,a,b) for _,v in ipairs(adj[a] or {}) do if v==b then return true end end return false end}
             _PlayerRunStateClientProjectionSupportLogic={IsBossEngagedForProjection=function() return engagedNow end}
             seat={}
-            _ManualExplorationNodeFunctionLedgerSupportLogic={GetNodeFunctionStatus=function(_,_,_,id)
-                return seat[id] or {applicable=true,available=true} end}
+            _ManualExplorationNodeFunctionLedgerSupportLogic.GetNodeFunctionStatus=function(_,_,_,id)
+                return seat[id] or {applicable=true,available=true} end
+            _HiddenBossAltarDomainLogic={OfferingState=function() return {flowerEnabled=false,crystalEnabled=false} end}
             moves={}
             decision.BtMoveToward=function(_,_,_,target,reason) table.insert(moves,target)
                 return {command='MOVE_PARTY',argument=target,reason=reason} end

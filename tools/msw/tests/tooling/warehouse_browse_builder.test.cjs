@@ -52,9 +52,10 @@ try {
   assert(b.hasComponent(w+'/WarehousePanels','MOD.Core.CanvasGroupComponent'));
   const edge=(key,sign)=>{const t=transform('WarehouseTabs/'+key);return t.anchoredPosition.x+sign*t.RectSize.x*t.UIScale.x/2};
   assert.equal(list.anchoredPosition.x-list.RectSize.x/2,edge('WEAPON',-1));
-  assert.equal(list.anchoredPosition.x+list.RectSize.x/2,edge('CONSUMABLE',1));
-  assert.equal(detail.anchoredPosition.x-detail.RectSize.x/2,edge('MATERIAL',-1));
-  assert.equal(detail.anchoredPosition.x+detail.RectSize.x/2,edge('SKILL_STONE',1));
+  // Seven tabs since soul stones (2026-10-22): five over the list, skill and soul stones over the detail card.
+  assert.equal(list.anchoredPosition.x+list.RectSize.x/2,edge('MATERIAL',1));
+  assert.equal(detail.anchoredPosition.x-detail.RectSize.x/2,edge('SKILL_STONE',-1));
+  assert.equal(detail.anchoredPosition.x+detail.RectSize.x/2,edge('SOUL_STONE',1));
   for(const p of ['EquipmentTab/EquipmentGridPanel','EquipmentTab/CurrentPanel','GrowthItemsTab/StorageGridPanel','GrowthItemsTab/GrowthItemTooltip'])
     assert.equal(b.getComponent(w+'/'+p,'MOD.Core.SpriteGUIRendererComponent').Enable,false);
   assert.equal(b.getComponent(w+'/EquipmentTab/EquipmentGridPanel/EquipmentGrid','MOD.Core.UITransformComponent').RectSize.y,704);

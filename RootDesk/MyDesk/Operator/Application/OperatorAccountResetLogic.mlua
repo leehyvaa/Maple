@@ -423,7 +423,7 @@ script OperatorAccountResetLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnAccountLogin(Entity owner)
-		-- Runs before gameplay requests open. A failed step leaves the job waiting for the next login.
+		-- Runs before gameplay requests open; only explicit transient proof reads can resume this hydrated login.
 		if not isvalid(owner) or owner.PlayerComponent == nil then return end
 		local enabled = _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_ACCOUNT_RESET_ENABLED")
 		if not enabled and _OperationalFlagLogic.LastVerifiedAt == 0 and _LiveOpsCatalogLogic:EnsureLoaded() then
@@ -445,12 +445,20 @@ script OperatorAccountResetLogic extends Logic
 		if not inbox.ok then
 			log_warning("DE-OPS RESET_LOGIN_BLOCKED reason=INBOX_READ_FAILED code=" .. tostring(inbox.code))
 			local failureCode = inbox.code == "RECORD_INVALID" and "ACCOUNT_RESET_INBOX_INVALID" or "ACCOUNT_RESET_INBOX_UNAVAILABLE"
+			pcall(function() _PersistenceBootstrapPortLogic:PreserveResetLoginFailure(owner,{reason=failureCode,
+				phase="INBOX_READ",code=inbox.code,nativeCode=inbox.nativeCode}) end)
 			if isvalid(manager) then manager:FailLoad(failureCode) end
 			return
 		end
-		if inbox.missing then return end
+		local completion=manager~=nil and manager._T.pendingResetLogin~=nil and manager._T.pendingResetLogin.completion or nil
+		if inbox.missing and completion==nil then return end
 		-- CopyJsonSafe drops empty arrays, so an inbox whose last id was unlinked has no operationIds field.
-		local operationIds = inbox.data.operationIds
+		local operationIds = not inbox.missing and inbox.data.operationIds or {}
+		if completion~=nil then
+			local ordered={completion.operationId}
+			for _,id in ipairs(operationIds or {}) do if id~=completion.operationId then table.insert(ordered,id) end end
+			operationIds=ordered
+		end
 		if operationIds == nil or #operationIds == 0 then return end
 		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		if manager == nil or manager.RequestReady or save == nil or save.Closing or save.WriteInProgress or save.OperationInProgress then
@@ -462,18 +470,47 @@ script OperatorAccountResetLogic extends Logic
 		save.OperationInProgress = true
 		local committedCleanupIncomplete = false
 		local appliedJob = nil
+		local readFailure = nil
+		local noteReadFailure=function(phase,loaded,operationId)
+			if readFailure==nil then readFailure={reason="ACCOUNT_RESET_INCOMPLETE",phase=phase,
+				code=loaded.missing and "RECORD_MISSING" or loaded.code,nativeCode=loaded.nativeCode,operationId=operationId} end
+		end
+		local noteCompletion=function(result)
+			if result.ok then return end
+			committedCleanupIncomplete=true
+			local proof=result.completion
+			local provenance=proof~=nil and proof.failure or nil
+			if readFailure==nil then readFailure={reason="ACCOUNT_RESET_INCOMPLETE",phase="COMMITTED_CLEANUP",
+				code=provenance~=nil and provenance.code or result.code,nativeCode=provenance~=nil and provenance.nativeCode or -1,
+				operationId=proof~=nil and proof.operationId or result.operationId,
+				completion=proof,retryable=provenance~=nil and provenance.retryable==true} end
+		end
 		local executed, failure = pcall(function()
 			for _, operationId in ipairs(operationIds) do
 				local loaded = storage:Read(storage:JobKey(operationId))
-				if not loaded.ok or loaded.missing then committedCleanupIncomplete = true break end
+				if not loaded.ok or loaded.missing then noteReadFailure("JOB_READ",loaded,operationId); committedCleanupIncomplete = true break end
+				if completion~=nil and (loaded.data.action~=self.Action or loaded.data.targetProfileCode~=profileCode) then
+					noteReadFailure("JOB_READ",{code="RESET_JOB_TARGET_MISMATCH"},operationId);committedCleanupIncomplete=true;break
+				end
+				if loaded.data.action==self.Action and loaded.data.targetProfileCode~=profileCode then
+					noteReadFailure("JOB_READ",{code="RESET_JOB_TARGET_MISMATCH"},operationId);committedCleanupIncomplete=true;break
+				end
 				if loaded.ok and not loaded.missing and loaded.data.action == self.Action and loaded.data.targetProfileCode == profileCode then
 					local state = loaded.data.state
 					log("DE-OPS RESET_LOGIN_JOB operation=" .. operationId .. " state=" .. tostring(state))
-					if state == "READY" or state == "WAITING_TARGET" or state == "BACKUP_PENDING" or state == "EXECUTION_RESERVED" or state == "UNKNOWN" then
+					if completion~=nil then
+						local receipt=_OperatorOperationReceiptLogic:Read(profileCode,_OperatorOperationReceiptLogic:Key(operationId,self.EffectKind))
+						if not receipt.ok or receipt.missing then noteReadFailure("RECEIPT_READ",receipt,operationId);committedCleanupIncomplete=true
+						else
+							local result=self:ResumeCompletion(owner,loaded.data,loaded.raw,receipt.value,completion)
+							noteCompletion(result)
+							if result.ok then manager._T.pendingResetLogin.completion=nil;completion=nil end
+						end
+					elseif state == "READY" or state == "WAITING_TARGET" or state == "BACKUP_PENDING" or state == "EXECUTION_RESERVED" or state == "UNKNOWN" then
 						if not enabled then
 							local receipt = _OperatorOperationReceiptLogic:Read(profileCode, _OperatorOperationReceiptLogic:Key(operationId, self.EffectKind))
-							if not receipt.ok then committedCleanupIncomplete = true
-							elseif not receipt.missing and not self:Finish(owner, loaded.data, loaded.raw, receipt.value).ok then committedCleanupIncomplete = true end
+							if not receipt.ok then noteReadFailure("RECEIPT_READ",receipt,operationId); committedCleanupIncomplete = true
+							elseif not receipt.missing then noteCompletion(self:Finish(owner,loaded.data,loaded.raw,receipt.value)) end
 						else
 							save._T.resetBackupPreparing = {}
 							self.PreparationPort.notify(loaded.data, "BACKUP_IN_PROGRESS", "")
@@ -488,21 +525,23 @@ script OperatorAccountResetLogic extends Logic
 								self.PreparationPort.notify(loaded.data, "BACKUP_FAILED", result.code or "RESET_FAILED")
 							end
 							if not result.ok then
+								if result.completion~=nil then noteCompletion(result) end
 								local receipt = _OperatorOperationReceiptLogic:Read(profileCode, _OperatorOperationReceiptLogic:Key(operationId, self.EffectKind))
+								if not receipt.ok then noteReadFailure("RECEIPT_READ",receipt,operationId) end
 								if not receipt.ok or not receipt.missing then committedCleanupIncomplete = true end
 							end
 						end
 					elseif state == "SHARED_CLEANUP_PENDING" or state == "EFFECT_COMMITTED_AUDIT_PENDING" then
 						local receipt = _OperatorOperationReceiptLogic:Read(profileCode, _OperatorOperationReceiptLogic:Key(operationId, self.EffectKind))
-						if not receipt.ok or receipt.missing or not self:Finish(owner, loaded.data, loaded.raw, receipt.value).ok then
-							committedCleanupIncomplete = true
-						end
+						if not receipt.ok or receipt.missing then
+							noteReadFailure("RECEIPT_READ",receipt,operationId);committedCleanupIncomplete=true
+						else noteCompletion(self:Finish(owner,loaded.data,loaded.raw,receipt.value)) end
 					elseif state == "CANCELED" or state == "COMPLETED" or state == "REVIEW_REQUIRED" then
 						-- A fenced reset never runs; the operator reviews a new plan instead.
 						storage:UnlinkInbox(profileCode, operationId)
 					end
 				end
-				if not isvalid(owner) then break end
+				if committedCleanupIncomplete or not isvalid(owner) then break end
 			end
 		end)
 		if appliedJob ~= nil and Environment:IsPublishedPlay() and isvalid(owner) and isvalid(manager) then
@@ -517,7 +556,12 @@ script OperatorAccountResetLogic extends Logic
 		end
 		if isvalid(save) then save._T.resetBackupPreparing = nil save._T.resetBackupReady = nil end
 		if not executed then log_error("DE-OPS RESET_LOGIN_EXCEPTION error=" .. tostring(failure)) end
-		if (committedCleanupIncomplete or not executed) and isvalid(manager) then manager:FailLoad("ACCOUNT_RESET_INCOMPLETE") end
+		if (committedCleanupIncomplete or not executed) and isvalid(manager) then
+			local detail=executed and readFailure or nil
+			pcall(function() _PersistenceBootstrapPortLogic:PreserveResetLoginFailure(owner,detail or {
+				reason="ACCOUNT_RESET_INCOMPLETE",phase="APPLICATION",code="RESET_EFFECT_UNCONFIRMED",nativeCode=-1}) end)
+			manager:FailLoad("ACCOUNT_RESET_INCOMPLETE")
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -687,7 +731,7 @@ script OperatorAccountResetLogic extends Logic
 				missing = snapshot == nil }
 		end
 		local loaded = _SharedStorageLogic:Get(storage.StorageName, key)
-		if not loaded.ok or loaded.stale == true then return { ok = false, code = loaded.code or "DIAMOND_STORAGE_STALE" } end
+		if not loaded.ok or loaded.stale == true then return { ok = false, code = loaded.code or "DIAMOND_STORAGE_STALE", nativeCode=loaded.nativeCode or tonumber(loaded.code) } end
 		local raw = loaded.value or ""
 		if raw ~= "" then
 			local decoded, snapshot = pcall(function() return _HttpService:JSONDecode(raw) end)
@@ -816,6 +860,100 @@ script OperatorAccountResetLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string ObserveCleanupFailure(table observation, string phase, table result)
+		-- Provenance is local to this invocation; no retry permission is inferred from a human-readable code.
+		local code=tostring(result.code or "RESET_CLEANUP_UNCONFIRMED")
+		local native=tonumber(result.nativeCode) or tonumber(result.code) or -1
+		local transient=native==1000001 or native==1000004 or native==1000005 or native==1000006
+		-- Diamond's legacy unconditioned publish has no frozen proof here; never blindly repeat it.
+		if phase=="DIAMOND_WRITE" then transient=false end
+		observation.failures=observation.failures or {}
+		table.insert(observation.failures,{phase=phase,code=code,nativeCode=native,retryable=transient})
+		return code
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCompletionProof(Entity owner, table job, string receiptRaw)
+		-- Bind only a fully identified committed reset; legacy incomplete metadata stays protected for review.
+		if not isvalid(owner) or owner.PlayerComponent==nil or job.targetProfileCode~=owner.PlayerComponent.ProfileCode
+			or job.action~=self.Action or type(job.plan)~="table" or type(job.plan.scopes)~="table" then return nil end
+		local decoded,receipt=pcall(function()return _HttpService:JSONDecode(receiptRaw)end)
+		local core=owner:GetComponent("script.PlayerCoreDataComponent")
+		local current=core~=nil and core:GetData() or nil
+		if not decoded or type(receipt)~="table" or receipt.kind~="DE_OPERATOR_RECEIPT" or receipt.operationId~=job.id
+			or receipt.effectKind~=self.EffectKind or receipt.ownerProfileCode~=job.targetProfileCode
+			or receipt.actorProfileCode~=job.actorProfileCode or type(job.actorProfileCode)~="string" or job.actorProfileCode==""
+			or type(job.plan.resetEpoch)~="number" or job.plan.resetEpoch~=math.floor(job.plan.resetEpoch)
+			or receipt.resetEpochBefore~=job.plan.resetEpoch or receipt.resetEpoch~=job.plan.resetEpoch+1
+			or current==nil or current.resetEpoch~=receipt.resetEpoch then return nil end
+		local scopes=_HttpService:JSONEncode(job.plan.scopes)
+		if _HttpService:JSONEncode(receipt.scopes)~=scopes then return nil end
+		local manager=owner:GetComponent("script.PlayerDBManagerComponent")
+		local pending=manager~=nil and manager._T.pendingResetLogin or nil
+		local previous=pending~=nil and pending.completion or nil
+		if previous~=nil then
+			if previous.owner~=owner or previous.operationId~=job.id or previous.actorProfileCode~=job.actorProfileCode
+				or previous.targetProfileCode~=job.targetProfileCode or previous.resetEpoch~=receipt.resetEpoch
+				or previous.scopes~=scopes or previous.receiptRaw~=receiptRaw then return nil end
+			return previous
+		end
+		return {owner=owner,operationId=job.id,actorProfileCode=job.actorProfileCode,targetProfileCode=job.targetProfileCode,
+			resetEpoch=receipt.resetEpoch,scopes=scopes,receiptRaw=receiptRaw,
+			coldAudit=job.state=="EFFECT_COMMITTED_AUDIT_PENDING",
+			coldDiamond=job.shared~=nil and job.shared.diamond~=nil and job.shared.diamond~="OK"}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CompletionFailure(table proof, table observation, string phase, table result)
+		-- A deterministic conflict wins over any transient sibling; unknown provenance never schedules a write.
+		if proof==nil then return nil end
+		if result~=nil then self:ObserveCleanupFailure(observation,phase,result) end
+		local failures=observation.failures or {}
+		local selected=failures[1]
+		for _,failure in ipairs(failures) do if not failure.retryable then selected=failure break end end
+		proof.failure=selected or {phase=phase,code="RESET_CLEANUP_UNCONFIRMED",nativeCode=-1,retryable=false}
+		return proof
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResumeCompletion(Entity owner, table job, string raw, string receiptRaw, table expected)
+		-- Automatic completion can only finish this committed receipt; it never calls ApplyAccount or Execute.
+		local proof=self:BuildCompletionProof(owner,job,receiptRaw)
+		if proof==nil or proof~=expected then return {ok=false,code="RESET_COMPLETION_PROOF_CHANGED"} end
+		local gate=self.PreparationPort.requireStoredActor(job)
+		if not gate.ok then return {ok=false,code=gate.code or "OPERATOR_FORBIDDEN"} end
+		local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if not isvalid(owner) or save==nil or save.Closing or self:BuildCompletionProof(owner,job,receiptRaw)~=expected then
+			return {ok=false,code="RESET_COMPLETION_OWNER_CHANGED"}
+		end
+		if job.state=="COMPLETED" and job.auditState=="RESULT_COMMITTED" then return {ok=true,code="COMPLETED"} end
+		return self:Finish(owner,job,raw,receiptRaw)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ConfirmCompletionAudit(table proof, table job, table observation)
+		-- A pre-existing result must prove this receipt and scope; a same-key different document is not success.
+		local loaded=_OperatorAccountAuditStorageLogic:ReadKey(job.actorProfileCode,
+			_OperatorAccountAuditStorageLogic:EventKey(job.id,"RESULT",self.EffectKind))
+		if not loaded.ok or loaded.missing then
+			self:ObserveCleanupFailure(observation,"AUDIT_VERIFY",loaded)
+			return false
+		end
+		local decoded,record=pcall(function()return _HttpService:JSONDecode(loaded.value)end)
+		if not decoded or type(record)~="table" or record.kind~="DE_OPERATOR_AUDIT" or record.schemaVersion~=1
+			or record.profileCode~=proof.actorProfileCode or record.operationId~=proof.operationId
+			or record.phase~="RESULT" or record.action~=self.Action or record.effectState~="COMMITTED"
+			or record.resetEpoch~=proof.resetEpoch or record.targetReceiptKey~=_OperatorOperationReceiptLogic:Key(job.id,self.EffectKind)
+			or type(record.backup)~="table" or record.backup.id~=job.backup.id or record.backup.mode~="COLLECTOR"
+			or _HttpService:JSONEncode(record.scopes)~=proof.scopes then
+			self:ObserveCleanupFailure(observation,"AUDIT_VERIFY",{code="RESET_AUDIT_PROOF_MISMATCH"})
+			return false
+		end
+		proof.auditRecord=record
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Finish(Entity owner, table job, string raw, string receiptRaw)
 		-- Shared rows are cleaned after the account commit; each part is retried until it reports done.
 		local decoded, committed = pcall(function() return _HttpService:JSONDecode(receiptRaw) end)
@@ -826,6 +964,8 @@ script OperatorAccountResetLogic extends Logic
 			or committed.backupMode ~= "COLLECTOR" then
 			return { ok = false, code = "RECEIPT_INVALID", operationId = job.id }
 		end
+		local completion=self:BuildCompletionProof(owner,job,receiptRaw)
+		local observation={completion=completion}
 		job.backup = { id = committed.backupId, mode = committed.backupMode }
 		local set = _OperatorAccountResetScopeLogic:ScopeSet(job.plan.scopes)
 		local shared = job.shared or {}
@@ -849,12 +989,12 @@ script OperatorAccountResetLogic extends Logic
 			shared.diamondVersion = committed.sharedDiamondVersion
 		end
 		-- A previous OK is not a fence: another writer may have added rows while another scope was pending.
-		if set.MARKET then shared.market = self:PurgeMarket(job, job.targetProfileCode, job.plan.scopes) end
+		if set.MARKET then shared.market = self:PurgeMarketObserved(job, job.targetProfileCode, job.plan.scopes,observation) end
 		if set.MAIL then
-			local userId = owner ~= nil and isvalid(owner) and owner.PlayerComponent ~= nil and owner.PlayerComponent.UserId or (shared.userId or "")
-			shared.mailQueue = userId ~= "" and self:PurgeMailQueue(job, userId) or "USER_ID_UNAVAILABLE"
+			local userId = shared.userId or ""
+			shared.mailQueue = userId ~= "" and self:PurgeMailQueueObserved(job,userId,observation) or "USER_ID_UNAVAILABLE"
 		end
-		if set.LEAGUE and shared.diamond ~= "OK" then shared.diamond = self:RetireDiamondRoster(job, shared.publicOwnerId or "", shared.diamondVersion or 0) end
+		if set.LEAGUE and shared.diamond ~= "OK" then shared.diamond = self:RetireDiamondRosterObserved(job,shared.publicOwnerId or "",shared.diamondVersion or 0,observation) end
 		job.shared = shared
 		local sharedDone = (not set.MARKET or shared.market == "OK") and (not set.MAIL or shared.mailQueue == "OK")
 			and (not set.LEAGUE or shared.diamond == "OK")
@@ -863,12 +1003,25 @@ script OperatorAccountResetLogic extends Logic
 			local result = { phase = "RESULT", operationId = job.id, action = job.action, effectState = "COMMITTED", scopes = job.plan.scopes,
 				resetEpoch = committed.resetEpoch, backup = { id = committed.backupId, mode = committed.backupMode }, shared = shared,
 				targetReceiptKey = _OperatorOperationReceiptLogic:Key(job.id, self.EffectKind), atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() }
-			local saved = _OperatorAccountAuditStorageLogic:Append(job.actorProfileCode, _OperatorAccountAuditStorageLogic:EventKey(job.id, "RESULT", self.EffectKind), result)
-			audited = saved.ok or saved.code == "PREVIEW_STALE"
+			if completion~=nil then
+				completion.auditRecord=completion.auditRecord or _MasterDataValueLogic:CopyJsonSafe(result)
+				result=completion.auditRecord
+			end
+			if completion~=nil and completion.coldAudit then
+				-- The old result's timestamp is not in the receipt. A cold UNKNOWN must observe, not invent bytes.
+				audited=self:ConfirmCompletionAudit(completion,job,observation)
+			else
+				local saved = _OperatorAccountAuditStorageLogic:Append(job.actorProfileCode, _OperatorAccountAuditStorageLogic:EventKey(job.id, "RESULT", self.EffectKind), result)
+				audited = saved.ok or (completion==nil and saved.code == "PREVIEW_STALE")
+				if not audited and completion~=nil and saved.code=="PREVIEW_STALE" then
+					audited=self:ConfirmCompletionAudit(completion,job,observation)
+				elseif not audited then self:ObserveCleanupFailure(observation,"AUDIT_APPEND",saved) end
+			end
 		end
 		if sharedDone and audited then
 			-- Final fresh reads define the per-store cleanup cutoff after the audit write has yielded.
 			local verified = self:VerifySharedCleanup(job, shared)
+			for _,failure in ipairs(verified.failures or {}) do self:ObserveCleanupFailure(observation,failure.phase,failure) end
 			if set.MARKET and verified.market ~= "OK" then shared.market = verified.market end
 			if set.MAIL and verified.mailQueue ~= "OK" then shared.mailQueue = verified.mailQueue end
 			if set.LEAGUE and verified.diamond ~= "OK" then shared.diamond = verified.diamond end
@@ -882,13 +1035,15 @@ script OperatorAccountResetLogic extends Logic
 		local moved = storage:Transition(storage:JobKey(job.id), raw, job)
 		if not moved.ok then
 			return { ok = false, code = moved.uncertain and "OPERATION_OUTCOME_UNKNOWN" or (moved.code or "STORAGE_CONFLICT"),
-				operationId = job.id, effectState = "UNKNOWN", shared = shared, backup = job.backup }
+				operationId = job.id, effectState = "UNKNOWN", shared = shared, backup = job.backup,
+				completion=self:CompletionFailure(completion,observation,"JOB_TRANSITION",moved) }
 		end
 		if moved.ok and job.state == "COMPLETED" then storage:UnlinkInbox(job.targetProfileCode, job.id) end
 		log("DE-OPS RESET_RESULT operation=" .. job.id .. " state=" .. job.state .. " market=" .. tostring(shared.market)
 			.. " mailQueue=" .. tostring(shared.mailQueue) .. " diamond=" .. tostring(shared.diamond) .. " jobWrite=" .. tostring(moved.ok))
 		return { ok = job.state == "COMPLETED", code = job.state, operationId = job.id, effectState = job.state,
-			auditState = job.auditState, scopes = job.plan.scopes, shared = shared, backup = job.backup or {} }
+			auditState = job.auditState, scopes = job.plan.scopes, shared = shared, backup = job.backup or {},
+			completion=job.state~="COMPLETED" and self:CompletionFailure(completion,observation,"CLEANUP_UNCONFIRMED",nil) or nil }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -897,13 +1052,13 @@ script OperatorAccountResetLogic extends Logic
 		local result = { market = "OK", mailQueue = "OK", diamond = "OK" }
 		if set.MARKET then
 			local loaded = _TransferMarketStorageLogic:LoadState(nil)
-			if not loaded.ok and loaded.code ~= "MARKET_STORAGE_MISSING" then result.market = tostring(loaded.code)
+			if not loaded.ok and loaded.code ~= "MARKET_STORAGE_MISSING" then result.market = self:ObserveCleanupFailure(result,"MARKET_VERIFY",loaded)
 			elseif loaded.ok then
 				local state = _TransferMarketLogic:NormalizeState(_MasterDataValueLogic:CopyValue(loaded.state))
 				local footprint = _OperatorAccountResetScopeLogic:MarketFootprint(state, job.targetProfileCode)
 				if footprint.listings > 0 or footprint.bids > 0 or footprint.mails > 0
 					or (set.CURRENCY and footprint.refunds > 0) or (set.ROSTER and footprint.acquisitions > 0) then
-					result.market = "MARKET_RECHECK_REQUIRED"
+					result.market = self:ObserveCleanupFailure(result,"VERIFY_CONFLICT",{code="MARKET_RECHECK_REQUIRED"})
 				end
 			end
 		end
@@ -912,19 +1067,19 @@ script OperatorAccountResetLogic extends Logic
 			if userId == "" then result.mailQueue = "USER_ID_UNAVAILABLE"
 			else
 				local queue = _PersonalMailQueueStorageLogic:LoadState(userId)
-				if not queue.ok then result.mailQueue = tostring(queue.code)
-				elseif queue.stale == true then result.mailQueue = "PERSONAL_MAIL_STALE"
-				elseif #(queue.data.deliveries or {}) > 0 then result.mailQueue = "MAIL_QUEUE_RECHECK_REQUIRED" end
+				if not queue.ok then result.mailQueue = self:ObserveCleanupFailure(result,"MAIL_VERIFY",queue)
+				elseif queue.stale == true then result.mailQueue = self:ObserveCleanupFailure(result,"MAIL_VERIFY",{code="PERSONAL_MAIL_STALE"})
+				elseif #(queue.data.deliveries or {}) > 0 then result.mailQueue = self:ObserveCleanupFailure(result,"VERIFY_CONFLICT",{code="MAIL_QUEUE_RECHECK_REQUIRED"}) end
 			end
 		end
 		if set.LEAGUE and (shared.diamondVersion or 0) > 0 then
 			local diamond = self:ReadDiamondForBackup(shared.publicOwnerId or "")
-			if not diamond.ok then result.diamond = diamond.code
-			elseif diamond.missing then result.diamond = "DIAMOND_RECHECK_REQUIRED"
+			if not diamond.ok then result.diamond = self:ObserveCleanupFailure(result,"DIAMOND_VERIFY",diamond)
+			elseif diamond.missing then result.diamond = self:ObserveCleanupFailure(result,"VERIFY_CONFLICT",{code="DIAMOND_RECHECK_REQUIRED"})
 			else
 				local snapshot = _HttpService:JSONDecode(diamond.raw)
 				if snapshot.active ~= false or (tonumber(snapshot.version) or 0) <= shared.diamondVersion then
-					result.diamond = "DIAMOND_RECHECK_REQUIRED"
+					result.diamond = self:ObserveCleanupFailure(result,"VERIFY_CONFLICT",{code="DIAMOND_RECHECK_REQUIRED"})
 				end
 			end
 		end
@@ -933,39 +1088,51 @@ script OperatorAccountResetLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string PurgeMarket(table job, string profileCode, table scopes)
+		-- Preserve the released string API; Finish supplies a private provenance sink.
+		return self:PurgeMarketObserved(job,profileCode,scopes,{})
+	end
+
+	@ExecSpace("ServerOnly")
+	method string PurgeMarketObserved(table job, string profileCode, table scopes, table observation)
 		-- Compare-and-swap on the single market document; another server's write is re-read, never overwritten.
 		for attempt = 1, 4 do
 			local loaded = _TransferMarketStorageLogic:LoadState(nil)
-			if not loaded.ok then return loaded.code == "MARKET_STORAGE_MISSING" and "OK" or tostring(loaded.code) end
+			if not loaded.ok then return loaded.code == "MARKET_STORAGE_MISSING" and "OK" or self:ObserveCleanupFailure(observation,"MARKET_READ",loaded) end
 			local state = _TransferMarketLogic:NormalizeState(_MasterDataValueLogic:CopyValue(loaded.state))
 			local purged = _OperatorAccountResetScopeLogic:PurgeMarket(state, profileCode, scopes, _UtcSchedulePolicyLogic:NowUtcMs())
 			if not purged.changed then return "OK" end
 			local backup = self:BackupShared(job, "MARKET_PURGE", { market = self:MarketBackupRows(loaded.state, profileCode) })
-			if not backup.ok then return backup.code end
+			if not backup.ok then return self:ObserveCleanupFailure(observation,"BACKUP",backup) end
 			local saved = _TransferMarketStorageLogic:CompareAndSwapRecovery(loaded.token, state)
 			if saved.ok then
 				log("DE-OPS RESET_MARKET listings=" .. tostring(purged.removedListings) .. " voidedBids=" .. tostring(purged.voidedBids)
 					.. " refunds=" .. tostring(purged.refundedBidders))
 				return "OK"
 			end
-			if saved.conflict ~= true then return tostring(saved.code) end
+			if saved.conflict ~= true then return self:ObserveCleanupFailure(observation,"MARKET_CAS",saved) end
 			if attempt < 4 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
 		end
-		return "MARKET_STORAGE_CONFLICT"
+		return self:ObserveCleanupFailure(observation,"MARKET_CAS",{code="MARKET_STORAGE_CONFLICT"})
 	end
 
 	@ExecSpace("ServerOnly")
 	method string PurgeMailQueue(table job, string userId)
+		-- Preserve the released string API; Finish supplies a private provenance sink.
+		return self:PurgeMailQueueObserved(job,userId,{})
+	end
+
+	@ExecSpace("ServerOnly")
+	method string PurgeMailQueueObserved(table job, string userId, table observation)
 		-- Pending deliveries are dropped; delivery receipts stay so nothing is delivered twice later.
 		local queue = _PersonalMailQueueStorageLogic
 		for attempt = 1, 3 do
 			local state = queue:LoadState(userId)
-			if not state.ok then return tostring(state.code) end
-			if state.stale == true then return "PERSONAL_MAIL_STALE" end
+			if not state.ok then return self:ObserveCleanupFailure(observation,"MAIL_READ",state) end
+			if state.stale == true then return self:ObserveCleanupFailure(observation,"MAIL_READ",{code="PERSONAL_MAIL_STALE"}) end
 			if state.raw == "" or #(state.data.deliveries or {}) == 0 then return "OK" end
 			local dropped = #state.data.deliveries
 			local backup = self:BackupShared(job, "MAIL_QUEUE_PURGE", { mailQueue = state.data.deliveries })
-			if not backup.ok then return backup.code end
+			if not backup.ok then return self:ObserveCleanupFailure(observation,"BACKUP",backup) end
 			local nextState = _MasterDataValueLogic:CopyValue(state.data)
 			nextState.deliveries = {}
 			nextState.revision = math.floor(tonumber(nextState.revision) or 0) + 1
@@ -974,23 +1141,53 @@ script OperatorAccountResetLogic extends Logic
 				log("DE-OPS RESET_MAIL_QUEUE dropped=" .. tostring(dropped))
 				return "OK"
 			end
-			if saved.retryable == false then return tostring(saved.code) end
+			if saved.conflict~=true then return self:ObserveCleanupFailure(observation,"MAIL_CAS",saved) end
 			if attempt < 3 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
 		end
-		return "PERSONAL_MAIL_CONFLICT"
+		return self:ObserveCleanupFailure(observation,"MAIL_CAS",{code="PERSONAL_MAIL_CONFLICT"})
 	end
 
 	@ExecSpace("ServerOnly")
 	method string RetireDiamondRoster(table job, string publicOwnerId, integer version)
+		-- Preserve the released string API; Finish supplies a private provenance sink.
+		return self:RetireDiamondRosterObserved(job,publicOwnerId,version,{})
+	end
+
+	@ExecSpace("ServerOnly")
+	method string RetireDiamondRosterObserved(table job, string publicOwnerId, integer version, table observation)
 		-- Republishes the public Diamond roster as inactive so rivals stop matching against the old team.
 		if version <= 0 then return "OK" end
-		if publicOwnerId == "" then return "DIAMOND_OWNER_MISSING" end
+		if publicOwnerId == "" then return self:ObserveCleanupFailure(observation,"DIAMOND_READ",{code="DIAMOND_OWNER_MISSING"}) end
+		local proof=observation.completion
+		if proof~=nil and proof.diamondPublication~=nil then
+			local attempt=proof.diamondPublication
+			local confirmed=_DiamondLeagueRosterStorageLogic:ConfirmPublication(attempt)
+			if confirmed.ok then return "OK" end
+			if confirmed.code=="DIAMOND_PUBLICATION_UNCONFIRMED" then confirmed.nativeCode=attempt.nativeCode end
+			local phase=string.match(confirmed.code or "","^DIAMOND_CONFIRM_")~=nil
+				or confirmed.code=="DIAMOND_PUBLICATION_UNCONFIRMED"
+			return self:ObserveCleanupFailure(observation,phase and "DIAMOND_CONFIRM" or "DIAMOND_FROZEN",confirmed)
+		end
 		local current = self:ReadDiamondForBackup(publicOwnerId)
-		if not current.ok then return current.code end
+		if not current.ok then return self:ObserveCleanupFailure(observation,"DIAMOND_READ",current) end
+		if proof~=nil and proof.coldDiamond then
+			-- A restarted instance has no original publication bytes. Only the stored inactive body may finish its index.
+			local prior=not current.missing and _HttpService:JSONDecode(current.raw) or nil
+			if type(prior)~="table" or prior.active~=false or type(prior.version)~="number" or prior.version<=version then
+				return self:ObserveCleanupFailure(observation,"DIAMOND_CONFIRM",{code="DIAMOND_RECOVERY_BYTES_UNAVAILABLE"})
+			end
+			local indexed=_EndgameSnapshotStorageLogic:CommitPowerIndex(_DiamondLeagueRosterStorageLogic.StorageName,
+				"snapshot:diamond:"..publicOwnerId,0,1)
+			if indexed.ok then return "OK" end
+			return self:ObserveCleanupFailure(observation,"DIAMOND_FROZEN",indexed)
+		end
 		local backup = self:BackupShared(job, "DIAMOND_RETIRE", { diamondRoster = current.raw, diamondRosterMissing = current.missing })
-		if not backup.ok then return backup.code end
+		if not backup.ok then return self:ObserveCleanupFailure(observation,"BACKUP",backup) end
 		if not current.missing then
 			local prior = _HttpService:JSONDecode(current.raw)
+			if type(prior.version)~="number" or prior.version<1 or prior.version~=math.floor(prior.version) then
+				return self:ObserveCleanupFailure(observation,"DIAMOND_READ",{code="DIAMOND_SNAPSHOT_INVALID"})
+			end
 			version = math.max(version, math.floor(tonumber(prior.version) or 0))
 		end
 		local now = DateTime.UtcNow.Elapsed
@@ -999,8 +1196,18 @@ script OperatorAccountResetLogic extends Logic
 		snapshot.snapshotId = "snapshot:diamond:" .. publicOwnerId
 		snapshot.active = false
 		snapshot.leagueTierId = ""
-		local result = _DiamondLeagueRosterStorageLogic:Publish(snapshot)
+		local result=nil
+		if proof~=nil then
+			local attempt=_DiamondLeagueRosterStorageLogic:PreparePublication(snapshot)
+			if not attempt.ok then return self:ObserveCleanupFailure(observation,"DIAMOND_FROZEN",attempt) end
+			local owner=proof.owner
+			local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+			attempt.alive=function()return isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent")==save
+				and save~=nil and not save.Closing end
+			proof.diamondPublication=attempt
+			result=_DiamondLeagueRosterStorageLogic:SubmitPublication(attempt)
+		else result=_DiamondLeagueRosterStorageLogic:Publish(snapshot) end
 		if result.ok then log("DE-OPS RESET_DIAMOND_RETIRED owner=" .. publicOwnerId) return "OK" end
-		return tostring(result.code)
+		return self:ObserveCleanupFailure(observation,proof~=nil and "DIAMOND_FROZEN" or "DIAMOND_WRITE",result)
 	end
 end

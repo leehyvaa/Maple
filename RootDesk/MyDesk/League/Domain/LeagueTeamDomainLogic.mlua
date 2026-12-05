@@ -76,21 +76,50 @@ script LeagueTeamDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildGhostRoster(table ghost, integer rosterSize)
-		-- Preserves the actual public combat loadout of the three Diamond-marked members.
-		if type(ghost.combatants) ~= "table" or not _RivalSquadGenerationLogic:IsValidCombatRoster(ghost.combatants) then return {} end
+	method table BuildGhostRoster(table ghost, integer rosterSize, integer gameIndex)
+		-- Preserves the actual public combat loadout of the marked members. gameIndex 0 reads a pre-revamp roster
+		-- (the first rosterSize combatants); a duel defence reads that game's formation: combatant slots plus the
+		-- cells registered on the owner's own (party) half, which the duel battle mirrors onto the enemy half.
+		if type(ghost.combatants) ~= "table" then return {} end
+		local slots, cells = {}, {}
+		if gameIndex > 0 then
+			local formation = type(ghost.formations) == "table" and ghost.formations[gameIndex] or nil
+			if type(formation) ~= "table" or type(formation.slots) ~= "table" or type(formation.cells) ~= "table"
+				or #formation.slots ~= rosterSize then return {} end
+			slots, cells = formation.slots, formation.cells
+		else
+			if not _RivalSquadGenerationLogic:IsValidCombatRosterOfSize(ghost.combatants, rosterSize) then return {} end
+			for slot = 1, rosterSize do slots[slot] = slot end
+		end
 		local members = {}
 		for slot = 1, rosterSize do
-			local source = ghost.combatants ~= nil and ghost.combatants[slot] or nil
-			if source == nil then
+			local combatantIndex = slots[slot]
+			local source = ghost.combatants[combatantIndex]
+			if type(source) ~= "table" then
 				return {}
 			end
 			local copied = _MasterDataValueLogic:CopyValue(source)
 			copied.memberIndex = slot
-			copied.characterId = "ghost:" .. ghost.publicOwnerId .. ":S" .. tostring(slot)
+			copied.characterId = "ghost:" .. ghost.publicOwnerId .. ":S" .. tostring(combatantIndex)
+			local cell = cells[slot]
+			copied.registeredCell = (_CoreSchemaLogic:IsFiniteInteger(cell, 1, _PlacementCombatGridLogic.CellCount)
+				and not _PlacementCombatGridLogic:IsReserved(cell)) and cell or nil
 			table.insert(members, copied)
 		end
 		return members
+	end
+
+	@ExecSpace("ServerOnly")
+	method void FixStandInCells(table members, integer seed)
+		-- A Diamond duel AI side fights in one formation for the whole season: the AI deployment rule
+		-- (tanks front, others random back) is applied once and stored as registered cells.
+		local expanded = {}
+		for index, rosterMember in ipairs(members) do
+			expanded[index] = _RivalSquadGenerationLogic:ExpandMember(rosterMember)
+			if expanded[index] == nil then return end
+		end
+		local cells = _LeagueDuelBattleDomainLogic:AutoPlaceCells(expanded, seed)
+		for index, rosterMember in ipairs(members) do rosterMember.registeredCell = cells[index] end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -222,26 +251,44 @@ script LeagueTeamDomainLogic extends Logic
 		local source = "GENERATED"
 		local ghostName = ""
 		local ghostEmblemId = ""
+		local ghostSnapshotId = nil
+		local ghostPower = 0
 		if request.tier.opponentSource == "USER_GHOST" then
 			local ghost = request.ghosts ~= nil and request.ghosts[rivalIndex] or nil
 			if ghost ~= nil and _RivalSquadGenerationLogic:IsForeignSnapshot(ghost, request.ownerId or "") then
-				members = self:BuildGhostRoster(ghost, rosterSize)
-				if #members == rosterSize then
+				-- A duel season keeps only the reference (2026-10-23): each game reads the owner's current
+				-- per-game formation, and a generated stand-in plays when that defence is gone. 11 inline
+				-- loadouts would exceed the League save budget.
+				local live = request.liveGhosts == true
+				local roster = {}
+				if not live then
+					roster = self:BuildGhostRoster(ghost, rosterSize, 0)
+				elseif ghost.snapshotId == "snapshot:diamond:" .. ghost.publicOwnerId and _LeagueRivalRosterLogic:IsDiamondDefence(ghost) then
+					roster = self:BuildGhostRoster(ghost, rosterSize, 1)
+				end
+				if #roster == rosterSize then
 					source = "USER_GHOST"
 					-- A ghost is a real account, so its own identity wins over a generated name
 					-- and an assigned crest. Blank fields fall through to the generated values.
 					ghostName = tostring(ghost.expeditionName or "")
 					ghostEmblemId = tostring(ghost.emblemId or "")
-				else
-					members = {}
+					if live then
+						ghostSnapshotId = ghost.snapshotId
+						ghostPower = self:SumRosterPower(roster)
+					else
+						members = roster
+					end
 				end
 			end
 		end
 		if #members ~= rosterSize then
-			local generated = _RivalSquadGenerationLogic:BuildSquad(request.growthReference or {},
-				request.anchorPower, teamSeed, "generated:league:" .. tostring(request.seasonSeed) .. ":" .. self:BuildTeamId(rivalIndex))
+			local generated = _RivalSquadGenerationLogic:BuildSquadOfSize(request.growthReference or {},
+				request.anchorPower, teamSeed, "generated:league:" .. tostring(request.seasonSeed) .. ":" .. self:BuildTeamId(rivalIndex),
+				rosterSize)
 			if not generated.ok then return nil end
 			members = _RivalSquadGenerationLogic:CompactRoster(generated.combatants)
+			-- Every Diamond duel AI (a referenced team's stand-in or a team with no user) keeps one formation.
+			if request.liveGhosts == true and request.tier.opponentSource == "USER_GHOST" then self:FixStandInCells(members, teamSeed) end
 		end
 		if #members ~= rosterSize then
 			return nil
@@ -254,7 +301,8 @@ script LeagueTeamDomainLogic extends Logic
 			isPlayer = false,
 			source = source,
 			publicOwnerId = source == "USER_GHOST" and request.ghosts[rivalIndex].publicOwnerId or "",
-			power = self:SumRosterPower(members),
+			snapshotId = ghostSnapshotId,
+			power = ghostSnapshotId ~= nil and ghostPower or self:SumRosterPower(members),
 			members = members
 		}
 	end
@@ -282,7 +330,8 @@ script LeagueTeamDomainLogic extends Logic
 			return { ok = false, code = "LEAGUE_TEAM_REQUEST_INVALID", teams = {} }
 		end
 		local teamCount = _LeagueCatalogLogic:GetRuleInteger("TEAM_COUNT")
-		local rosterSize = _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE")
+		-- A duel season sizes rosters by its tier; the pre-revamp dungeon season keeps ROSTER_SIZE.
+		local rosterSize = request.rosterSize or _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE")
 		if teamCount < 2 or rosterSize < 1 then
 			return { ok = false, code = "LEAGUE_RULE_UNAVAILABLE", teams = {} }
 		end
@@ -301,7 +350,9 @@ script LeagueTeamDomainLogic extends Logic
 		for _, ghost in ipairs(request.ghosts or {}) do
 			if type(ghost) == "table" and _RivalSquadGenerationLogic:IsForeignSnapshot(ghost, request.ownerId or "")
 				and ghost.active == true and ghost.leagueTierId == "DIAMOND" and not usedOwners[ghost.publicOwnerId]
-				and type(ghost.combatants) == "table" and _RivalSquadGenerationLogic:IsValidCombatRoster(ghost.combatants) then
+				and type(ghost.combatants) == "table"
+				and (request.liveGhosts == true and _LeagueRivalRosterLogic:IsDiamondDefence(ghost)
+					or request.liveGhosts ~= true and _RivalSquadGenerationLogic:IsValidCombatRosterOfSize(ghost.combatants, rosterSize)) then
 				usedOwners[ghost.publicOwnerId] = true
 				table.insert(ghosts, ghost)
 				if #ghosts >= rivalCount then break end
@@ -310,7 +361,8 @@ script LeagueTeamDomainLogic extends Logic
 		local build = { seasonSeed = request.seasonSeed, tier = request.tier, rosterSize = rosterSize,
 			ghosts = ghosts, playerPower = request.playerPower,
 			anchorPower = request.anchorPower or _LeagueRivalRosterLogic:GradeAnchor(request.tier.dungeonGrade),
-			growthReference = request.growthReference or {}, ownerId = request.ownerId or "" }
+			growthReference = request.growthReference or {}, ownerId = request.ownerId or "",
+			liveGhosts = request.liveGhosts == true }
 		local teams = { self:BuildPlayerTeam(build) }
 		for rivalIndex = 1, rivalCount do
 			local team = self:BuildRivalTeam(build, rivalIndex, teamNameIds[rivalIndex], emblemIds[rivalIndex])

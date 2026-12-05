@@ -202,7 +202,9 @@ class GlobalMailSnapshotRegression(unittest.TestCase):
             _UserService.UserEntities.Values = {owner}
             accountCode = 1000001
             assert(campaign:Register('TEST', 'frozen').ok)
-            assert(not manager.RequestReady and storedMail().mails['mail:campaign:frozen'] == nil)
+            -- An uncertain account write keeps login available but blocks the mailbox until it is confirmed.
+            assert(manager.RequestReady and coordinator:IsDirty() and coordinator:GetBlockedDomains().GeneralMail ~= nil)
+            assert(storedMail().mails['mail:campaign:frozen'] == nil)
             changedTemplate()
             accountCode = 0
             finishLogin()
@@ -254,12 +256,16 @@ class GlobalMailSnapshotRegression(unittest.TestCase):
         """)
 
     def test_admin_selected_campaign_displays_snapshot_and_new_draft_uses_current_template(self):
-        self.h.load_class("OperationsAdminUILogic", {"SelectTab", "UpdateTemplateSummary"})
+        self.h.load_class("OperationsAdminUILogic", {"SelectTab", "UpdateTemplateSummary", "ApplyMailMode"})
         self.lua.execute("""
             assert(campaign:Register('TEST', 'frozen').ok)
             changedTemplate()
             local view = _OperationsAdminUILogic
             local summary = {TextGUIRendererComponent={Text=''}}
+            -- Port of the hand-written compose leaf: only the mode switch and the audience label are observed.
+            composeShown = {}
+            _GlobalMailComposeUILogic = {Show=function(_, editing, custom) composeShown = {editing, custom} end,
+                AudienceText=function(_, audience) return 'audience:' .. audience end}
             view.Control = function() return summary end
             view.Copy = function(_, key) return key end
             view.ConfigureForm = function() end
@@ -273,8 +279,11 @@ class GlobalMailSnapshotRegression(unittest.TestCase):
                 mailTemplates={_MailCatalogLogic.MailTemplates.TEST}}
             view:SelectTab('MAIL')
             view.SelectedIndex = 2
-            view.KeyInput, view.ValueInput = {Text='frozen'}, {Text='TEST'}
+            view.KeyInput, view.ValueInput = {Text='frozen'}, {Text='TEST', Entity={Enable=true}}
             view:UpdateTemplateSummary()
+            -- A campaign registered without an audience is the legacy every-account send; viewing it is read-only.
+            assert(summary.TextGUIRendererComponent.Text:find('audience:ALL', 1, true))
+            assert(composeShown[1] == false and summary.Enable == true)
             assert(summary.TextGUIRendererComponent.Text:find('Campaign|System|7', 1, true))
             assert(summary.TextGUIRendererComponent.Text:find('25', 1, true))
             assert(not summary.TextGUIRendererComponent.Text:find('99', 1, true))
@@ -286,6 +295,93 @@ class GlobalMailSnapshotRegression(unittest.TestCase):
             view:UpdateTemplateSummary()
             assert(summary.TextGUIRendererComponent.Text:find('Changed|Later sender|42', 1, true))
             assert(summary.TextGUIRendererComponent.Text:find('99', 1, true))
+            assert(composeShown[1] == true and composeShown[2] == false, 'a chosen template is not the hand-written form')
+            view.ValueInput.Text = ''
+            view:ApplyMailMode()
+            assert(composeShown[1] == true and composeShown[2] == true and view.ValueInput.Entity.Enable == false)
+        """)
+
+
+    def use_ticket_gift_fixture(self):
+        """A hypothetical template in isolated RAM; production catalogs and mail are untouched."""
+        self.h.load_class("ScoutTicketPolicyLogic")
+        self.lua.execute("""
+            local attachment = {items={appearance_token=2,scout_ticket_free=3}}
+            assert(_ResourceLedgerCatalogLogic:FindInvalidAttachmentEntry(attachment) == '')
+            _MailCatalogLogic.MailTemplates.TICKET_GIFT = {enabled=true,title='Ticket gift fixture',
+                message='Local regression only',sender='Fixture',retentionDays=7,
+                attachmentJson=_HttpService:JSONEncode(attachment)}
+            local saved = resources:CreateWorkingCopy()
+            saved.wallet = saved.wallet or {schemaVersion=1}
+            saved.wallet.appearance_token, saved.wallet.scout_ticket_free, saved.wallet.scout_ticket = 4, 5, 6
+            saved.legacyExtension = {keep='existing-account'}
+            saved.appliedOps['prior-ticket-payout'] = true
+            resources:ReplaceData(saved)
+            persisted.Resources = resources.PayloadJson
+            function assertTicketWallet(appearance, free, paid)
+                local data=resources:GetData()
+                assert(data.wallet.appearance_token==appearance and data.wallet.scout_ticket_free==free
+                    and data.wallet.scout_ticket==paid, 'mail granted tickets into the wrong store or amount')
+                assert(data.legacyExtension.keep=='existing-account' and data.appliedOps['prior-ticket-payout'])
+            end
+        """)
+
+    def test_appearance_and_free_scout_gift_survive_reload_without_duplicate_payment(self):
+        self.use_ticket_gift_fixture()
+        self.lua.execute("""
+            _UserService.UserEntities.Values={owner}
+            assert(campaign:Register('TICKET_GIFT','ticket-gift').ok)
+            assertTicketWallet(4,5,6)
+            assert(_GeneralMailLogic:Claim(owner,'mail:campaign:ticket-gift','first-claim').ok)
+            assertTicketWallet(6,8,6)
+            local writes=accountWrites
+            assert(_GeneralMailLogic:Claim(owner,'mail:campaign:ticket-gift','different-request').code=='ALREADY_CLAIMED')
+            assert(accountWrites==writes)
+            finishLogin()
+            assert(manager.RequestReady)
+            assert(_GeneralMailLogic:Claim(owner,'mail:campaign:ticket-gift','after-reconnect').code=='ALREADY_CLAIMED')
+            assertTicketWallet(6,8,6)
+            local cost=_ScoutTicketPolicyLogic:SelectCost(resources:GetData().wallet,{scout_ticket=1},false)
+            assert(cost.ok and cost.costs.scout_ticket_free==1 and cost.costs.scout_ticket==nil)
+        """)
+
+    def test_ticket_gift_failed_claim_restores_both_balances_and_mail_before_retry(self):
+        self.use_ticket_gift_fixture()
+        self.lua.execute("""
+            _UserService.UserEntities.Values={owner}
+            assert(campaign:Register('TICKET_GIFT','ticket-gift').ok)
+            local beforeMail,beforeResources=persisted.GeneralMail,persisted.Resources
+            accountCode=1000001
+            local result=_GeneralMailLogic:Claim(owner,'mail:campaign:ticket-gift','failed-claim')
+            assert(not result.ok)
+            assert(persisted.GeneralMail==beforeMail and persisted.Resources==beforeResources)
+            assertTicketWallet(4,5,6)
+            assert(not mail:GetData().mails['mail:campaign:ticket-gift'].claimed)
+            accountCode=0;finishLogin()
+            assert(manager.RequestReady)
+            assert(_GeneralMailLogic:Claim(owner,'mail:campaign:ticket-gift','retry-claim').ok)
+            finishLogin();assertTicketWallet(6,8,6)
+            assert(_GeneralMailLogic:Claim(owner,'mail:campaign:ticket-gift','retry-again').code=='ALREADY_CLAIMED')
+        """)
+
+    def test_offline_existing_account_receives_ticket_gift_and_claim_all_only_once(self):
+        self.use_ticket_gift_fixture()
+        self.lua.execute("""
+            _UserService.UserEntities.Values={}
+            assert(campaign:Register('TICKET_GIFT','ticket-gift').ok)
+            assert(storedMail().mails['mail:campaign:ticket-gift']==nil)
+            _MailCatalogLogic.MailTemplates.TICKET_GIFT.attachmentJson='{"items":{"appearance_token":99}}'
+            now=now+2*86400000
+            DateTime.UtcNow.Elapsed=now+_UtcSchedulePolicyLogic.UnixEpochOffsetMs
+            finishLogin()
+            assert(manager.RequestReady and mail:GetData().mails['mail:campaign:ticket-gift']~=nil)
+            assertTicketWallet(4,5,6)
+            local claim=_GeneralMailLogic:ClaimAll(owner,'all-gifts')
+            assert(claim.ok and claim.claimedCount==2)
+            assertTicketWallet(6,8,6)
+            finishLogin()
+            assert(_GeneralMailLogic:ClaimAll(owner,'all-gifts-again').claimedCount==0)
+            assertTicketWallet(6,8,6)
         """)
 
 

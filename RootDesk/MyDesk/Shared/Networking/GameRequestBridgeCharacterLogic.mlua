@@ -97,6 +97,38 @@ script GameRequestBridgeCharacterLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestEquipSoulStone(GameRequestBridgeComponent s, string characterId, string soulStoneId, integer expectedVersion, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ characterId, soulStoneId, expectedVersion, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(expectedVersion) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestEquipSoulStone", function()
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "EquipSoulStone", userId, clientActionId, function()
+				return _SkillEquipmentApplicationLogic:EquipSoulStone(s.Entity, characterId,
+					soulStoneId, expectedVersion, clientActionId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestUnequipSoulStone(GameRequestBridgeComponent s, string characterId, string color, integer expectedVersion, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ characterId, color, expectedVersion, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(expectedVersion) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestUnequipSoulStone", function()
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "UnequipSoulStone", userId, clientActionId, function()
+				return _SkillEquipmentApplicationLogic:UnequipSoulStone(s.Entity, characterId,
+					color, expectedVersion, clientActionId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestUnequipItem(GameRequestBridgeComponent s, string characterId, string slot, integer expectedVersion, string clientActionId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
@@ -610,20 +642,6 @@ script GameRequestBridgeCharacterLogic extends Logic
 			_GameRequestBridgeSupportLogic:DispatchMetaMutation(s,"SaveAppearancePreset",callerUserId,clientActionId,function()
 				_CharacterMetaLogic:DispatchResult(_CharacterMetaApplicationLogic:HandleSaveAppearancePreset(callerUserId,characterId,
 					slot,expectedRevision,selectionCode,wingCosmeticId,useCurrent,clientActionId),callerUserId)
-			end)
-		end)
-	end
-
-	@ExecSpace("Server")
-	method void RequestCharacterMetaPersonality(GameRequestBridgeComponent s, string characterId, boolean applyCandidate, string clientActionId)
-		-- Verify the engine caller before accessing the client-supplied component reference.
-		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
-		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ characterId, applyCandidate, clientActionId }) then return end
-		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestCharacterMetaPersonality", function()
-			local userId = callerUserId
-			_GameRequestBridgeSupportLogic:DispatchMetaMutation(s, "Personality", userId, clientActionId, function()
-				_CharacterMetaLogic:HandleResolvePersonality(userId, characterId, applyCandidate, clientActionId)
 			end)
 		end)
 	end

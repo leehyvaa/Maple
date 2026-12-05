@@ -117,6 +117,10 @@ class OwnedItemVisibility(unittest.TestCase):
         h.load_class("PlayerInventoryComponent", only={
             "GetData", "CreateWorkingCopy", "RestorePayload", "ReplaceData", "ValidatePayload"})
         h.lua.execute("""
+            -- 32926403c: payload validation resolves equipment references through the loaded current catalog.
+            -- This payload holds stackables only, so no equipment template is ever looked up.
+            _EquipmentCatalogLogic = {EnsureLoaded=function() return true end,
+                GetOwned=function(_, id) error('unexpected equipment lookup ' .. tostring(id)) end}
             local inventory = _PlayerInventoryComponent
             local original = {
                 schemaVersion=2, dataVersion=4, capacity=200,
@@ -157,7 +161,7 @@ class OwnedItemVisibility(unittest.TestCase):
 
     def test_late_mastery_use_response_does_not_cover_another_screen(self):
         h = create_harness()
-        h.load_class("SkillMasteryUILogic", only={"Close", "SetOpen"})
+        h.load_class("SkillMasteryUILogic", only={"Close", "SetOpen", "ConsumeMasteryResult"})
         h.load_class("ExpeditionMaintenanceUILogic", only={"HandleChildSkillMutationResult"})
         h.load_class(
             "ExpeditionMaintenanceLifecycleSupportLogic",
@@ -228,9 +232,7 @@ class OwnedItemVisibility(unittest.TestCase):
         h.lua.execute("""
             _SkillStoneIconPresentationLogic={Clear=function() end, Apply=function() return false end}
             local policy = _ExpeditionMaintenanceGrowthItemPolicyLogic
-            policy.FindFragmentExchange = function() return nil end
             policy.FindAwakeningTier = function() return "" end
-            policy.AppendGrowthFragmentSlots = function() end
             policy.AppendGrowthAwakeningSlots = function() end
             policy.GradeLabel = function() return "" end
             _PresentationCopyCatalogLogic = { Text = function(_, key) return key end }

@@ -37,7 +37,7 @@ class PersonalMailAckRegression(unittest.TestCase):
                 DateTime.UtcNow.Elapsed = now + _UtcSchedulePolicyLogic.UnixEpochOffsetMs
             end
             enabled, catalogReady = true, true
-            _OperationalFlagLogic = { IsFeatureEnabled = function() return enabled end }
+            _OperationalFlagLogic = setmetatable({ IsFeatureEnabled = function() return enabled end }, {__index=_OperationalFlagLogic})
             _MailCatalogLogic = { EnsureLoaded = function() return catalogReady end,
                 MailTemplates = { TEST = { enabled = true, title = "Original",
                     message = "Original body", sender = "System",
@@ -53,8 +53,8 @@ class PersonalMailAckRegression(unittest.TestCase):
             personal = _PersonalMailDeliveryLogic
             saveAttempts, casAttempts, notifications = 0, 0, 0
             saveFails, concurrentAppend, loseAckResponse = false, false, false
-            coordinator = { WriteInProgress = false, MarkDomainDirty = function() end }
-            manager = { LoadComplete = true, LoadSucceeded = true,
+            coordinator = { _T={}, WriteInProgress = false, MarkDomainDirty = function() end }
+            manager = { _T={}, LoadComplete = true, LoadSucceeded = true,
                 MarkDomainsDirty = function() end }
             bridge = { NotifyGeneralMailChanged = function() notifications = notifications + 1 end }
             owner = { PlayerComponent = { UserId = "recipient" },
@@ -129,7 +129,17 @@ class PersonalMailAckRegression(unittest.TestCase):
             }
             _DataStorageService = { GetGlobalDataStorage = function() return globalStorage end }
             setQueue({ delivery("first") })
+            function enableSharedFaultTest()
+                -- This fixture explicitly opts into the Maker-only injection flag; other policy stays unchanged.
+                Environment.IsMakerPlay=function() return true end
+                local originalPolicy=_ResiliencePolicyLogic
+                _ResiliencePolicyLogic={IsEnabled=function(_,id)
+                    if id=='RESILIENCE_FAULT_INJECTION_ENABLED' then return true end
+                    return originalPolicy~=nil and originalPolicy:IsEnabled(id) or false
+                end}
+            end
             function exhaustAck()
+                enableSharedFaultTest()
                 assert(_SharedStorageLogic:ConfigureFailureInjection("CAS", 3))
                 personal:Ingest(owner, "recipient")
                 assert(saveAttempts == 1 and mailCount() == 1)
@@ -325,6 +335,7 @@ class PersonalMailAckRegression(unittest.TestCase):
         self.lua.execute("""
             setQueue({frozenDelivery('frozen-first'), frozenDelivery('frozen-second')})
             _GeneralMailLogic:GetOperationsPolicy().MAILBOX_ENTRIES_MAX = 1
+            enableSharedFaultTest()
             assert(_SharedStorageLogic:ConfigureFailureInjection('CAS', 3))
             local first = personal:Ingest(owner, 'recipient')
             assert(first.ok and first.code == 'DELIVERY_ACK_DEFERRED')

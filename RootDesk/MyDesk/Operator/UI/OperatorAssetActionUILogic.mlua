@@ -17,7 +17,8 @@ script OperatorAssetActionUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean HasInFlight()
-		return self.InFlight == true and self.CurrentActionId ~= ""
+		-- Unknown effects retain their business barrier after the presentation deadline.
+		return (self.InFlight == true or self.CurrentState == "UNCONFIRMED") and self.CurrentActionId ~= ""
 	end
 
 	@ExecSpace("ClientOnly")
@@ -38,7 +39,7 @@ script OperatorAssetActionUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string PrepareActionId(string kind, string targetProfileCode, string previewId)
 		-- One frozen review owns one receipt binding; a new review gets a new identity for the same target.
-		if self.InFlight and self.CurrentActionId ~= "" then
+		if self:HasInFlight() then
 			return self.CurrentActionId
 		end
 		if self.CurrentActionId == "" or self.CurrentPreviewId ~= previewId or self.CurrentIntentKind ~= kind or self.CurrentIntentTarget ~= targetProfileCode then
@@ -52,6 +53,7 @@ script OperatorAssetActionUILogic extends Logic
 			self.CurrentState = "PREPARED"
 			self.OperationId = ""
 			self.LastResult = nil
+			self._T.reference = nil
 		end
 		return self.CurrentActionId
 	end
@@ -59,43 +61,151 @@ script OperatorAssetActionUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void MarkInFlight(string actionId, string payloadJson)
 		-- Arm a client deadline without dropping the submitted identity or repeating its effect.
+		if self:HasInFlight() then return end
+		self:CloseObservation()
 		self.CurrentActionId = actionId
 		self.CurrentPayloadJson = payloadJson or ""
 		self.InFlight = true
 		self.CurrentState = "IN_FLIGHT"
 		self.RequestAge = 0
 		self.TimedOut = false
+		local pending = {owner={active=true}, actor=_UserService.LocalPlayer, actionId=actionId, queryIds={}}
+		self._T.mutationWait = pending
+		_UIRequestWaitLogic:Track(pending.owner, "OperatorAssetMutation", actionId, {
+			visual=function() self:MarkUnconfirmed(pending) end,
+			expired=function() self:MarkUnconfirmed(pending);self:ScheduleObservation(pending) end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindReference(table reference)
+		-- Only a server-issued preview/source identity is copied before the first mutation dispatch.
+		if self.CurrentState ~= "PREPARED" or type(reference) ~= "table" then return end
+		self._T.reference = {targetProfileCode=self.CurrentIntentTarget,kind=self.CurrentIntentKind,
+			operationId=reference.operationId,sourceOperationId=reference.sourceOperationId,deliveryId=reference.deliveryId}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void MarkUnconfirmed(table pending)
+		-- Returning the screen never proves that the server rejected or completed an effect.
+		if not self:IsCurrentObservation(pending) or not self:HasInFlight() then return end
+		local first = not self.TimedOut
+		self.TimedOut = true
+		self.CurrentState = "UNCONFIRMED"
+		if first then
+			local published=pcall(function() _UIPresentationEventBusLogic:Publish("OPERATOR_ASSET_TIMEOUT", pending.actionId, "") end)
+			if not published then log_warning("DE-OPS ASSET_TIMEOUT_DISPLAY_FAILED") end
+		end
+		self:ScheduleObservation(pending)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsCurrentObservation(table pending)
+		-- Native player identity is the lifetime boundary; navigation does not replace economic intent.
+		return pending ~= nil and self._T.mutationWait == pending and pending.actionId == self.CurrentActionId
+			and isvalid(pending.actor) and pending.actor == _UserService.LocalPlayer
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleObservation(table pending)
+		-- The shared two-read budget is consumed only on dispatch. No mutation closure is scheduled.
+		if not self:IsCurrentObservation(pending) or not self:HasInFlight() then return end
+		local reference = self._T.reference
+		if reference == nil or reference.targetProfileCode == "" then return end
+		if reference.kind == "RESTORE" and (reference.sourceOperationId or "") == "" then return end
+		if reference.kind == "RECLAIM" and (reference.operationId or "") == "" then return end
+		if reference.kind == "COMPENSATION" and (reference.deliveryId or "") == "" then return end
+		_UIRequestWaitLogic:DeferRead(pending.owner, {
+			current=function() return self:IsCurrentObservation(pending) and self:HasInFlight() end,
+			read=function()
+				---@type GameRequestBridgeComponent
+				local bridge = pending.actor:GetComponent("script.GameRequestBridgeComponent")
+				if not isvalid(bridge) then return end
+				local queryId = "asset-observe-" .. _UtilLogic:NewGuid()
+				if reference.kind == "COMPENSATION" then
+					pending.queryIds[queryId] = "GetOperatorCompensationStatus"
+					_GameRequestBridgeFeatureLogic:RequestGetOperatorCompensationStatus(bridge,
+						_HttpService:JSONEncode({targetProfileCode=reference.targetProfileCode,deliveryId=reference.deliveryId}),queryId)
+				else
+					pending.queryIds[queryId] = "GetOperatorOperation"
+					_GameRequestBridgeFeatureLogic:RequestGetOperatorOperation(bridge,
+						_HttpService:JSONEncode({kind="OBSERVE_" .. reference.kind,targetProfileCode=reference.targetProfileCode,
+							operationId=reference.operationId,sourceOperationId=reference.sourceOperationId}),queryId)
+				end
+			end})
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnObservation(UIPresentationEvent event)
+		-- Only the exact query's authoritative business proof can settle this original intent.
+		local pending = self._T.mutationWait
+		if event.Topic ~= "REQUEST_RESULT" or not self:IsCurrentObservation(pending) or not self:HasInFlight() then return end
+		if event.Action ~= "GetOperatorOperation" and event.Action ~= "GetOperatorCompensationStatus" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,event.Action,event.PayloadJson,"REQUEST_RESULT")
+		if envelope == nil or pending.queryIds[envelope.clientActionId] ~= event.Action or envelope.ok ~= true then return end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,event.Action)
+		local reference = self._T.reference
+		if type(payload) ~= "table" or payload.targetProfileCode ~= reference.targetProfileCode then return end
+		if reference.kind == "COMPENSATION" then
+			if payload.deliveryId ~= reference.deliveryId or (payload.stage ~= "QUEUED" and payload.stage ~= "DELIVERED" and payload.stage ~= "CLAIMED") then return end
+			payload.effectState = "QUEUE_CONFIRMED"
+		else
+			if payload.effectState ~= "COMMITTED" or type(payload.operationId) ~= "string" or payload.operationId == "" then return end
+			if reference.kind == "RESTORE" and (payload.referenceKind ~= "RESTORE" or payload.sourceOperationId ~= reference.sourceOperationId) then return end
+			if reference.kind == "RECLAIM" and payload.operationId ~= reference.operationId then return end
+		end
+		local actionId = pending.actionId
+		self:RecordResult(actionId,true,"EFFECT_CONFIRMED",payload)
+		local published=pcall(function() _UIPresentationEventBusLogic:Publish("OPERATOR_ASSET_STATUS",actionId,_HttpService:JSONEncode(payload)) end)
+		if not published then log_warning("DE-OPS ASSET_STATUS_DISPLAY_FAILED") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CloseObservation()
+		-- Release local callbacks without touching the server operation or any write fence.
+		local pending = self._T.mutationWait
+		if pending ~= nil then _UIRequestWaitLogic:Close(pending.owner) end
+		self._T.mutationWait = nil
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- An unanswered mutation remains correlated and blocked until an authoritative reply arrives.
-		if not self:HasInFlight() or self.TimedOut then return end
-		self.RequestAge += math.max(0, delta)
-		if self.RequestAge < _OperationsPolicyCatalogLogic:GetRules().OPS_UI_COMMAND_TIMEOUT_SECONDS then return end
-		self.TimedOut = true
-		self.CurrentState = "UNCONFIRMED"
-		_UIPresentationEventBusLogic:Publish("OPERATOR_ASSET_TIMEOUT", self.CurrentActionId, "")
+		-- Native actor replacement ends private client history, never server work or receipts.
+		local pending = self._T.mutationWait
+		if pending ~= nil and not self:IsCurrentObservation(pending) then self:OnEndPlay() end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RecordResult(string actionId, boolean ok, string code, table payload)
 		-- Preserve receipts for uncertain failures instead of calling them a rejection without effects.
 		if actionId == "" or actionId ~= self.CurrentActionId then return end
-		self.InFlight = false
-		self.TimedOut = false
+		local effect=payload~=nil and payload.effectState or ""
+		local uncertain=effect=="UNKNOWN" or effect=="UNCONFIRMED" or effect=="EXECUTION_RESERVED"
+			or code=="OPERATION_OUTCOME_UNKNOWN" or code=="OPERATOR_RESULT_UNCONFIRMED"
+		local confirmed = not uncertain and (ok == true or effect == "NOT_STARTED")
+		self.InFlight = not confirmed
+		self.TimedOut = not confirmed
 		self.RequestAge = 0
 		self.LastResult = payload
 		if payload ~= nil and type(payload.operationId) == "string" and payload.operationId ~= "" then
 			self.OperationId = payload.operationId
-			self.CurrentState = ok and "ACKNOWLEDGED" or "UNCONFIRMED"
-		elseif payload ~= nil and payload.effectState == "UNCONFIRMED" then
-			self.CurrentState = "UNCONFIRMED"
-		elseif not ok then
-			self.CurrentState = "REJECTED_NO_EFFECT"
-		else
-			self.CurrentState = "ACKNOWLEDGED"
 		end
+		self.CurrentState = confirmed and (ok and "ACKNOWLEDGED" or "REJECTED_NO_EFFECT") or "UNCONFIRMED"
+		if confirmed then
+			local pending = self._T.mutationWait
+			if pending ~= nil then _UIRequestWaitLogic:Resolve(pending.owner,actionId) end
+			self:CloseObservation()
+		else self:ScheduleObservation(self._T.mutationWait) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Clear private observer state at the native session boundary only.
+		self:CloseObservation()
+		self.InFlight = false
+		self.CurrentState = "NONE"
+		self:ClearTerminalIntent()
+		self._T.reference = nil
 	end
 
 	@ExecSpace("ClientOnly")

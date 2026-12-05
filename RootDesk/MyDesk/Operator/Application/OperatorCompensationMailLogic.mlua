@@ -39,6 +39,45 @@ script OperatorCompensationMailLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string CleanMailText(string value, boolean multiline)
+		-- Keeps line breaks only for the body; other control characters and markup brackets become spaces.
+		local text, ignoredCount = string.gsub(tostring(value or ""), "\r\n?", "\n")
+		local lines = {}
+		for line in string.gmatch(text .. "\n", "(.-)\n") do
+			local cleaned, _ = string.gsub(line, "[%c<>]", " ")
+			table.insert(lines, cleaned)
+		end
+		text = table.concat(lines, multiline and "\n" or " ")
+		text, ignoredCount = string.gsub(text, "^%s+", "")
+		text, ignoredCount = string.gsub(text, "%s+$", "")
+		return text
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildGlobalCampaignSnapshot(string templateId, string contentJson)
+		-- Freezes operator-written global mail. Items are rebuilt from registered ids, like custom reward mail.
+		if templateId ~= "OPERATOR_GLOBAL_CUSTOM" then return { ok = false, code = "MAIL_CAMPAIGN_INVALID" } end
+		local decoded, content = pcall(function() return _HttpService:JSONDecode(contentJson or "") end)
+		if not decoded or type(content) ~= "table" or type(content.title) ~= "string"
+			or (content.message ~= nil and type(content.message) ~= "string") or type(content.assets) ~= "table" then
+			return { ok = false, code = "MAIL_CONTENT_INVALID" }
+		end
+		-- Rejected when too long instead of cut, so a multibyte character is never split.
+		local title = self:CleanMailText(content.title, false)
+		local message = self:CleanMailText(content.message or "", true)
+		if title == "" or #title > 160 or #message > 1200 then return { ok = false, code = "MAIL_CONTENT_INVALID" } end
+		local built = _OperatorAccountFieldCatalogLogic:MailAttachment(content.assets)
+		if not built.ok then return built end
+		-- Campaign claims cannot pay energy or league passes; those stay on frozen personal mail.
+		if built.attachment.energy ~= nil or built.attachment.leagueTicket ~= nil then
+			return { ok = false, code = "MAIL_ATTACHMENT_ITEM_INVALID" }
+		end
+		return { ok = true, code = "OK", snapshot = { schemaVersion = 1, templateId = templateId, title = title,
+			message = message, sender = "mail.operator.sender", retentionDays = self:GetPolicy().OPS_MAIL_RETENTION_DAYS,
+			attachmentJson = _HttpService:JSONEncode(built.attachment) } }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table StorePayload(string operationId, table payload, string targetProfileCode, string recipientUserId)
 		payload.kind = "DE_OPERATOR_MAIL_PAYLOAD"
 		payload.schemaVersion = 1

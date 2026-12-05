@@ -71,6 +71,8 @@ def load_authored_handler(harness, class_name, handler_name):
 class UIRequestOwnershipRegressionTests(unittest.TestCase):
     def setUp(self):
         self.harness = create_harness()
+        self.harness.load_class('UIRequestWaitLogic')
+        self.harness.load_class('MaintenanceInstructorRequestRecoveryLogic', {'GetPending'})
         self.lua = self.harness.lua
         # Keep the authored diagnostic wrapper's request-ID passthrough and
         # failure isolation; diagnostic capture itself is not this fixture's subject.
@@ -456,7 +458,7 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             _UIScreenStateLogic = {
                 Navigate = function(self,action,payload) _test_navigation_calls=_test_navigation_calls+1 end
             }
-            _HeadquartersLeaguePresenterLogic.RenderLeagueResult = function()
+            _HeadquartersLeaguePresenterLogic.RenderLeague = function()
                 _test_render_calls=_test_render_calls+1
                 _UIScreenStateLogic:Navigate('OPEN_EXPEDITION_PROFILE','')
             end
@@ -600,12 +602,36 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         self.assertIsNone(view._T.hqMutationIds.RegisterSeason)
         self.lua.execute("_test_champion_season.leagues.TRACK_A.state='PRELIMINARY';_test_champion_season.playerRegistration={registered=true,league='TRACK_A',rosterMemberIds={'c1','c2','c3','c4','c5','c6','c7','c8','c9'}}")
         self.hq_champions.JoinQueue(self.hq_champions, context)
+        self.assertIsNone(ids.JoinChampionsQueue, 'Closing a view cannot authorize a second unconfirmed shared command')
+        # The original server success ends the private intent even after its old
+        # visual visit was retired. A reset itself is never business confirmation.
+        self.lua.execute("""
+            _UIPresentationEventBusLogic={}
+            _UIScreenStateLogic={CurrentScreen='PRODUCT_HOME'}
+            _UIPresentationEventBusLogic.DecodePresentationEnvelope=function()return _test_envelope end
+            _UIPresentationEventBusLogic.DecodeObject=function(_,raw)return _HttpService:JSONDecode(raw)end
+        """)
+        self.lua.globals()._test_envelope = self.lua.table_from(
+            {"ok": True, "code": "OK", "payloadJson": '{"season":{"seasonId":"fixture"}}',
+             "clientActionId": str(ids.RegisterSeason)})
+        view.CurrentScreen = "HOME"
+        view.OnHeadquartersRequestResult(view, self._event("RegisterSeason"))
+        self.assertIsNone(self.lua.globals()._ChampionsRequestRecoveryLogic.Intent)
+        view.CurrentScreen = "CHAMPIONS"
+        self.hq_champions.JoinQueue(self.hq_champions, context)
         self.assertIsNotNone(ids.JoinChampionsQueue)
         self.assertEqual(view._T.hqMutationIds.JoinChampionsQueue, ids.JoinChampionsQueue)
         self.hq_champions.SubmitRound(self.hq_champions, context)
         self.assertIsNone(ids.SubmitChampionsRound)
         view.ResetSession(view)
         self.assertIsNone(view._T.hqMutationIds.JoinChampionsQueue)
+        self.lua.globals()._test_envelope = self.lua.table_from(
+            {"ok": True, "code": "OK", "payloadJson": '{"season":{"seasonId":"fixture"}}',
+             "clientActionId": str(ids.JoinChampionsQueue)})
+        view.CurrentScreen = "HOME"
+        view.OnHeadquartersRequestResult(view, self._event("JoinChampionsQueue"))
+        self.assertIsNone(self.lua.globals()._ChampionsRequestRecoveryLogic.Intent)
+        view.CurrentScreen = "CHAMPIONS"
         view.ChampionsRosterIds = self.lua.table_from(["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"])
         self.lua.execute("_test_champion_season.playerMatch={matchId='m',roundIndex=1,active=true}")
         self.hq_champions.SubmitRound(self.hq_champions, context)
@@ -618,13 +644,14 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         self.lua.execute(
             """
             _UIScreenStateLogic = {
+                CurrentScreen = 'PRODUCT_HOME',
                 Navigate = function(self,action,payload) _test_navigation_calls=_test_navigation_calls+1 end
             }
             _UIPresentationEventBusLogic = {
                 DecodePresentationEnvelope = function() return _test_envelope end,
                 DecodeObject = function(self,payload,operation)
                     _test_decode_calls=_test_decode_calls+1
-                    return { championshipJob = { jobId='late', result={ replay={} } } }
+                    return { season=_test_champion_season, championshipJob = { jobId='late', result={ replay={} } } }
                 end
             }
             _HeadquartersUILogic.HandleHeadquartersSeasonResult = function(self,operation,result)
@@ -634,14 +661,16 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             """
         )
 
-        # A matching mutation response from the CHAMPIONS visit must not execute after Back -> HOME.
+        # A matching success validates its season DTO to settle the private intent,
+        # but must not render or navigate after Back -> HOME.
         view.CurrentScreen = "HOME"
         self.lua.globals()._test_envelope = self.lua.table_from(
             {"ok": True, "code": "OK", "payloadJson": "{}", "clientActionId": old_submit_id}
         )
         view.OnHeadquartersRequestResult(view, self._event("SubmitChampionsRound"))
         self.assertIsNone(view._T.hqMutationIds.SubmitChampionsRound)
-        self.assertEqual(self.lua.globals()._test_decode_calls, 0)
+        self.assertEqual(self.lua.globals()._test_decode_calls, 1)
+        self.assertIsNone(self.lua.globals()._ChampionsRequestRecoveryLogic.Intent)
         self.assertEqual(self.lua.globals()._test_champion_side_effects, 0)
         self.assertEqual(self.lua.globals()._test_navigation_calls, 0)
 
@@ -654,11 +683,11 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             {"ok": True, "code": "OK", "payloadJson": "{}", "clientActionId": current_submit_id}
         )
         view.OnHeadquartersRequestResult(view, self._event("SubmitChampionsRound"))
-        self.assertEqual(self.lua.globals()._test_decode_calls, 1)
+        self.assertEqual(self.lua.globals()._test_decode_calls, 2)
         self.assertEqual(self.lua.globals()._test_champion_side_effects, 1)
         self.assertEqual(self.lua.globals()._test_navigation_calls, 1)
         view.OnHeadquartersRequestResult(view, self._event("SubmitChampionsRound"))
-        self.assertEqual(self.lua.globals()._test_decode_calls, 1)
+        self.assertEqual(self.lua.globals()._test_decode_calls, 2)
         self.assertEqual(self.lua.globals()._test_champion_side_effects, 1)
         self.assertEqual(self.lua.globals()._test_navigation_calls, 1)
 
@@ -862,6 +891,8 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
 class MaintenanceLifecycleResponseOwnershipRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('UIRequestWaitLogic')
+        self.h.load_class('MaintenanceInstructorRequestRecoveryLogic')
         self.h.load_class('ExpeditionMaintenanceUILogic', {
             'TrackMaintenanceMutation', 'AcceptMaintenanceMutation', 'MaintenanceMutationContextStamp',
             'HandleChildSkillMutationResult'})
@@ -874,6 +905,7 @@ class MaintenanceLifecycleResponseOwnershipRegression(unittest.TestCase):
             'RequestAssignFirstInstructor'})
         self.lua = self.h.lua
         self.lua.execute('''
+            _MaintenanceInstructorRequestRecoveryLogic:OnEndPlay()
             maintenanceView=_ExpeditionMaintenanceUILogic
             local view=maintenanceView
             view.ScreenRoot={Enable=true};view.Bridge={};view._T={maintenanceRequestIds={}}
@@ -894,7 +926,7 @@ class MaintenanceLifecycleResponseOwnershipRegression(unittest.TestCase):
             _ExpeditionMaintenanceRosterPolicyLogic={FindInstructor=function(_,snapshot,id)return snapshot.lifecycle.instructors[id]end}
             _ExpeditionMaintenanceActionControllerLogic.TryAutoClaimPromotion=function()return false end
             _UtilLogic={NewGuid=function()return 'guid-'..tostring(#maintenanceCalls+1)end}
-            local context={StatusText=view.StatusText,
+            local context={StatusText=view.StatusText,ScreenRoot=view.ScreenRoot,
                 GetTemp=function()return view._T end,
                 SelectedInstructorAssignButton=view.SelectedInstructorAssignButton,
                 SelectedInstructorUnassignButton=view.SelectedInstructorUnassignButton,
@@ -909,7 +941,7 @@ class MaintenanceLifecycleResponseOwnershipRegression(unittest.TestCase):
                 TrackMutation=function(operation,id)view:TrackMaintenanceMutation(operation,id)end,
                 AcceptMutation=function(operation,id)return view:AcceptMaintenanceMutation(operation,id)end,
                 RefreshInstructorRequest=function()maintenanceRenders=maintenanceRenders+1 end,
-                TrackPromotionClaim=function()return true end}
+                TrackPromotionClaim=function()end,BeginPromotionGrowth=function()return false end}
             _ExpeditionMaintenanceLifecycleSupportLogic:Install('default',context)
             _ExpeditionMaintenanceActionControllerLogic:Install('default',context)
             function lifecycle_reply(operation,id,ok)
@@ -917,7 +949,9 @@ class MaintenanceLifecycleResponseOwnershipRegression(unittest.TestCase):
                     PayloadJson={clientActionId=id,ok=ok,code=ok and 'OK' or 'FAIL',payloadJson={marker=id}}})
             end
             function assert_tracked(operation,id)
-                assert(view._T.maintenanceRequestIds[operation]==id,'lifecycle RPC left before request ownership was recorded')
+                local instructor=_MaintenanceInstructorRequestRecoveryLogic.Intent
+                assert(view._T.maintenanceRequestIds[operation]==id or (instructor~=nil and instructor.operation==operation
+                    and instructor.requestId==id and instructor.submitted),'lifecycle RPC left before request ownership was recorded')
                 table.insert(maintenanceCalls,{operation=operation,id=id})
             end
             _GameRequestBridgeFacilityLogic={

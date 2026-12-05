@@ -1,0 +1,53 @@
+@Logic
+script GameRequestBridgeWorkshopLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that workshop-scoped bridge routing is registered before RPC handling begins.
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH GAME_REQUEST_BRIDGE_WORKSHOP_READY") end
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetWorkshop(GameRequestBridgeComponent s, string requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetWorkshop", function()
+			-- Routes the workshop read through the shared authorization template.
+			_GameRequestBridgeSupportLogic:DispatchRead(s, "GetWorkshop", callerUserId, requestId, function()
+				return _WorkshopApplicationLogic:GetWorkshop(s.Entity)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCraftTacticalGear(GameRequestBridgeComponent s, string gearId, integer quantity, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ gearId, quantity, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(quantity) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestCraftTacticalGear", function()
+			-- Routes one craft through the shared mutation authorization template.
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "CraftTacticalGear", callerUserId, clientActionId, function()
+				return _WorkshopApplicationLogic:CraftTacticalGear(s.Entity, gearId, quantity, clientActionId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCraftSoulStone(GameRequestBridgeComponent s, string color, integer quantity, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ color, quantity, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(quantity) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestCraftSoulStone", function()
+			-- Routes one blank soul stone craft through the shared mutation authorization template.
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "CraftSoulStone", callerUserId, clientActionId, function()
+				return _WorkshopApplicationLogic:CraftSoulStone(s.Entity, color, quantity, clientActionId)
+			end)
+		end)
+	end
+end

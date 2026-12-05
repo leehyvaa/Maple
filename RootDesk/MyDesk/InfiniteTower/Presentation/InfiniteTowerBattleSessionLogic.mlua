@@ -1,0 +1,230 @@
+@Logic
+script InfiniteTowerBattleSessionLogic extends Logic
+
+	-- Client flow of one tower attempt: "" (idle) -> PREPARE_REQUEST -> PREPARED -> START_REQUEST -> BATTLE -> "".
+	property string Phase = ""
+
+	property integer Floor = 0
+
+	-- The squad confirmed on the dispatch screen; both tower requests name it.
+	property string SquadId = ""
+
+	property string PendingId = ""
+
+	property integer TimeoutTimerId = 0
+
+	property table LastOutcome = nil
+
+	-- Reopens the placement board after a rejected start; handed over by the board with the start command.
+	property table Reopen = nil
+
+	@ExecSpace("ClientOnly")
+	method boolean IsActive()
+		-- True from the preparation request until the player is back on the dispatch screen.
+		return self.Phase ~= ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean OwnsPreparation()
+		-- The placement board's start button belongs to the tower while a tower preparation is on screen.
+		return self.Phase == "PREPARED"
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanRetreat()
+		-- Leaving is allowed only before the start request; a sent start always finishes on the server.
+		return self.Phase == "PREPARED"
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		-- The local player's request bridge, or nil before the player entity exists.
+		local player = _UserService.LocalPlayer
+		return isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Prepare(integer floor, string squadId)
+		-- Asks the server for the placement preview of the given floor; returns the request id ("" when refused).
+		-- Only a request still in flight blocks a new attempt; anything else is a flow the player already left.
+		if self.Phase == "PREPARE_REQUEST" or self.Phase == "START_REQUEST" then return "" end
+		local bridge = self:GetBridge()
+		if bridge == nil then return "" end
+		self.LastOutcome, self.Reopen = nil, nil
+		self.Phase, self.Floor, self.SquadId = "PREPARE_REQUEST", floor, squadId or ""
+		self.PendingId = "tower-prepare-" .. _UtilLogic:NewGuid()
+		self:ArmTimeout(20)
+		_GameRequestBridgeInfiniteTowerLogic:RequestPrepareInfiniteTower(bridge, floor, self.SquadId, self.PendingId)
+		log("[VRF] DE-TOWER PREPARE_REQUESTED floor=" .. tostring(floor))
+		return self.PendingId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Start(string cellsJson, table reopen)
+		-- Sends the confirmed formation; the board stays locked until the replay or a rejection arrives.
+		-- reopen.run() unlocks the board again; the composition root wraps the board's callback in it.
+		if self.Phase ~= "PREPARED" then return end
+		self.Reopen = reopen
+		local bridge = self:GetBridge()
+		if bridge == nil then
+			self:ReopenBoard()
+			return
+		end
+		self.Phase = "START_REQUEST"
+		self.PendingId = "tower-start-" .. _UtilLogic:NewGuid()
+		-- The floor is simulated in frame slices on the server; give a large roster time before giving up.
+		self:ArmTimeout(60)
+		_GameRequestBridgeInfiniteTowerLogic:RequestStartInfiniteTower(bridge, self.Floor, self.SquadId, cellsJson, self.PendingId)
+		log("[VRF] DE-TOWER START_REQUESTED floor=" .. tostring(self.Floor) .. " cells=" .. tostring(cellsJson))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ArmTimeout(number seconds)
+		-- A lost response must not leave the flow locked; the late answer is then ignored by its request id.
+		self:ClearTimeout()
+		local requestId = self.PendingId
+		self.TimeoutTimerId = _TimerService:SetTimerOnce(function()
+			self.TimeoutTimerId = 0
+			if self.PendingId ~= requestId then return end
+			log_warning("DE-TOWER REQUEST_TIMEOUT phase=" .. tostring(self.Phase))
+			self:Reject("REQUEST_TIMEOUT")
+		end, seconds)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearTimeout()
+		-- Stops the pending response timer.
+		if self.TimeoutTimerId > 0 then _TimerService:ClearTimer(self.TimeoutTimerId) end
+		self.TimeoutTimerId = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnTowerRequestResult(UIPresentationEvent event)
+		-- Accepts only the tower request this session still owns.
+		if event.Topic ~= "REQUEST_RESULT" then return end
+		if event.Action ~= "PrepareInfiniteTower" and event.Action ~= "StartInfiniteTower" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action,
+			event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or self.PendingId == "" or tostring(envelope.clientActionId or "") ~= self.PendingId then return end
+		self.PendingId = ""
+		self:ClearTimeout()
+		if envelope.ok ~= true then
+			self:Reject(tostring(envelope.code or "UNKNOWN"))
+			return
+		end
+		local decoded, outer = pcall(function()
+			return _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		end)
+		local payload = decoded and type(outer) == "table" and outer.data or nil
+		if type(payload) ~= "table" or type(payload.replay) ~= "table" then
+			self:Reject("PAYLOAD_INVALID")
+			return
+		end
+		if event.Action == "PrepareInfiniteTower" then
+			if _UIScreenStateLogic.CurrentScreen ~= "DUNGEON_EXPEDITION" then
+				-- The player left the tower tab while the board was being prepared; do not pull them back.
+				self.Phase = ""
+				log("DE-TOWER PREPARE_DROPPED screen=" .. tostring(_UIScreenStateLogic.CurrentScreen))
+				return
+			end
+			self.Phase = "PREPARED"
+			self.Floor = payload.floor or self.Floor
+			log("[VRF] DE-TOWER PREPARE_OK floor=" .. tostring(self.Floor) .. " cues=" .. tostring(#(payload.replay.cues or {})))
+			_UIScreenStateLogic:Navigate("START_TOWER_REPLAY", _HttpService:JSONEncode({ replay = payload.replay }))
+			return
+		end
+		self.Phase = "BATTLE"
+		self.Reopen = nil
+		self.LastOutcome = { floor = payload.floor or self.Floor, cleared = payload.cleared == true,
+			rewards = payload.rewards or {}, winner = payload.winner or "" }
+		log("[VRF] DE-TOWER START_OK floor=" .. tostring(self.Floor) .. " cleared=" .. tostring(payload.cleared == true)
+			.. " winner=" .. tostring(payload.winner) .. " cues=" .. tostring(#(payload.replay.cues or {})))
+		_UIScreenStateLogic:Navigate("START_TOWER_REPLAY", _HttpService:JSONEncode({ replay = payload.replay }))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Reject(string code)
+		-- A rejected preparation stays on the dispatch screen; a rejected start reopens the board, or leaves it
+		-- when the floor itself is no longer fightable (already cleared, edited away, closed).
+		local phase = self.Phase
+		self.PendingId = ""
+		self:ClearTimeout()
+		log_warning("DE-TOWER REQUEST_REJECTED phase=" .. tostring(phase) .. " code=" .. tostring(code))
+		local lost = phase == "START_REQUEST" and code == "REQUEST_TIMEOUT"
+		_ToastPresenterLogic:ShowText(lost and _PresentationCopyCatalogLogic:Text("ui.dispatch.tower.result_unknown")
+			or _PresentationCopyCatalogLogic:Format("ui.dispatch.tower.request_failed", { code }), {}, "WARNING", "infinite-tower", lost and 4 or 3)
+		if phase == "PREPARE_REQUEST" then
+			self.Phase = ""
+			return
+		end
+		if phase == "START_REQUEST" then
+			-- A start whose reply never came may still have been simulated and saved on the server; replaying the
+			-- board would hide that clear. Go back to the tab, whose fresh read shows the floor actually reached.
+			if code == "REQUEST_TIMEOUT" or code == "TOWER_FLOOR_ALREADY_CLEARED" or code == "TOWER_FLOOR_NOT_CURRENT"
+				or code == "TOWER_FLOOR_NOT_OPEN" then
+				self.Phase = "PREPARED"
+				self:Retreat()
+				return
+			end
+			self.Phase = "PREPARED"
+			self:ReopenBoard()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReopenBoard()
+		-- Hands the board back to the player after a start that never reached the battle.
+		local reopen = self.Reopen
+		self.Reopen = nil
+		if reopen ~= nil and reopen.run ~= nil then reopen.run() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBoardReleased(string reason)
+		-- The combat stage was torn down by any route (screen reset, forced base, end of play). A board that was
+		-- only prepared is gone with it, so the next placement board must not mistake itself for the tower's.
+		if self.Phase ~= "PREPARED" then return end
+		self.Phase = ""
+		self.Reopen = nil
+		log("DE-TOWER PREPARATION_RELEASED reason=" .. tostring(reason))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Retreat()
+		-- Leaves an unstarted board for the tower tab; nothing was simulated, so nothing is recorded.
+		if not self:CanRetreat() then return end
+		self.Phase = ""
+		self.LastOutcome = nil
+		self.Reopen = nil
+		-- Leaving the battle screen resets its session, which releases the prepared board.
+		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", _HttpService:JSONEncode({ purpose = "TOWER" }))
+		log("[VRF] DE-TOWER RETREAT floor=" .. tostring(self.Floor))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReturnToDispatch(string action)
+		-- Runs under the post-battle black cover once the board is released: back to the tower tab with the result.
+		local outcome = self.LastOutcome
+		self.Phase = ""
+		self.LastOutcome = nil
+		_UIScreenStateLogic:Navigate(action, _HttpService:JSONEncode({ purpose = "TOWER" }))
+		if outcome == nil then return end
+		-- A floor cleared again after a progress reset was paid before; the reply then lists no rewards.
+		local paid = type(outcome.rewards) == "table" and #outcome.rewards > 0
+		local text = outcome.cleared and paid
+			and _PresentationCopyCatalogLogic:Format("ui.dispatch.tower.cleared", { tostring(outcome.floor), _InfiniteTowerDispatchViewLogic:FormatRewards(outcome.rewards) })
+			or outcome.cleared and _PresentationCopyCatalogLogic:Format("ui.dispatch.tower.cleared_no_reward", { tostring(outcome.floor) })
+			or _PresentationCopyCatalogLogic:Format("ui.dispatch.tower.failed", { tostring(outcome.floor) })
+		_ToastPresenterLogic:ShowText(text, {}, outcome.cleared and "SUCCESS" or "INFO", "infinite-tower", 4)
+		log("[VRF] DE-TOWER RETURNED floor=" .. tostring(outcome.floor) .. " cleared=" .. tostring(outcome.cleared))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases the response timer with the session.
+		self:ClearTimeout()
+		self.Phase, self.PendingId = "", ""
+		self.Reopen = nil
+	end
+end

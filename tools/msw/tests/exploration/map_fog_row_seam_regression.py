@@ -82,6 +82,42 @@ class MapFogRowSeamRegression(unittest.TestCase):
             assert(soft>0)
         ''')
 
+    def test_light_breath_scales_one_layer_and_bands_meet_the_hole_exactly(self):
+        # 2026-10-25: resizing the six parts every frame let the hole and its bands land a radius step apart, which
+        # flashed a line the width of the circle; a 0.5px overlap then doubled the translucent shadow into dark
+        # stacked boxes. The parts are laid out once with edge pivots (shared edges exactly r, no overlap) and the
+        # breath only scales their common layer.
+        self.h.lua.execute('''
+            local F=_ManualExplorationFogPresenterLogic
+            _ClientDisplaySettingsLogic.IsReducedMotion=function() return false end
+            fogNumbers.MAP_FOG_LIGHT_BREATH=0.02;fogNumbers.MAP_FOG_LIGHT_BREATH_SECONDS=3.2
+            local radii={}
+            local function lo(tr,axis) return tr.anchoredPosition[axis]-tr.Pivot[axis]*tr.RectSize[axis] end
+            local function hi(tr,axis) return lo(tr,axis)+tr.RectSize[axis] end
+            local base=math.floor(fogNumbers.MAP_FOG_LIGHT_RADIUS+0.5)
+            local layer=F.LightLayer.UITransformComponent
+            for n=1,400 do
+                F.LightElapsed=n*0.016
+                F:ApplyLight(true)
+                local p=F.LightParts
+                local hole=p.Hole.UITransformComponent
+                local r=hole.RectSize.x/2
+                assert(r==base, 'the breath must not resize the parts')
+                assert(layer.UIScale.x==layer.UIScale.y and math.abs(layer.UIScale.x-1)<=0.02+1e-9)
+                radii[layer.UIScale.x]=true
+                local top,bottom=p.Top.UITransformComponent,p.Bottom.UITransformComponent
+                local left,right=p.Left.UITransformComponent,p.Right.UITransformComponent
+                assert(lo(top,'y')==hi(hole,'y') and hi(bottom,'y')==lo(hole,'y'), 'top/bottom bands must meet the hole exactly')
+                assert(hi(left,'x')==lo(hole,'x') and lo(right,'x')==hi(hole,'x'), 'side bands must meet the hole exactly')
+                assert(lo(top,'x')==hi(left,'x') and hi(top,'x')==lo(right,'x'), 'top band must fill the column between the sides')
+                assert(lo(bottom,'x')==hi(left,'x') and hi(bottom,'x')==lo(right,'x'), 'bottom band must fill the column between the sides')
+                assert(p.Glow.UITransformComponent.RectSize.x==2*r)
+            end
+            local count=0
+            for _ in pairs(radii) do count=count+1 end
+            assert(count>3, 'the breath must actually change the layer scale in this sweep')
+        ''')
+
     def test_reused_rectangle_tracks_the_authored_bleed(self):
         self.h.lua.execute('''
             local F=_ManualExplorationFogPresenterLogic

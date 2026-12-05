@@ -1,0 +1,302 @@
+@Logic
+script ResilienceMakerFaultFixtureLogic extends Logic
+
+	property table Current = nil
+	property integer Sequence = 0
+	@Sync
+	property boolean ClientProbeEnabled = false
+	@Sync
+	property number ClientProbeDelay = 3
+
+	@ExecSpace("ServerOnly")
+	method boolean Available()
+		-- A cached verified flag never overrides the native Published/Maker boundary.
+		if Environment:IsPublishedPlay() or not Environment:IsMakerPlay() then return false end
+		local ran,enabled=pcall(function() return _ResiliencePolicyLogic:IsEnabled("RESILIENCE_FAULT_INJECTION_ENABLED") end)
+		return ran and enabled==true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Alive(table state)
+		-- A closed callback has no native fallback, even after another fixture has started.
+		if state==nil or state~=self.Current or state.closed then return false end
+		if not self:Available() then self:Close("FLAG_OR_ENV_DISABLED");return false end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Close(string reason)
+		-- This retires only this independent test; it never saves or changes an account.
+		if self.Current~=nil then self.Current.closed=true;self.Current.closedReason=reason end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NewCase(string name, number delaySeconds)
+		-- Inputs select fixed synthetic fixtures, never arbitrary account values or a native handle.
+		if not self:Available() then return {ok=false,code="FAULT_INJECTION_FORBIDDEN"} end
+		local cases={INCIDENT_6916_COMMITTED=true,INCIDENT_6916_UNCOMMITTED=true,LATE_COMMIT=true,
+			QUOTA_REJECTED=true,READ_QUOTA=true,READ_INTERNAL=true,READ_TIMEOUT=true,PARTIAL_ACK=true,
+			WRITE_ACK_LOSS=true,WRITE_THROW=true,READ_THROW=true,CONFLICT=true,MALFORMED=true,
+			USER_LEAVE=true,USER_LEAVE_WRITE=true,DELAY_READ=true,DELAY_WRITE=true}
+		if not cases[name] or (delaySeconds~=0 and delaySeconds~=3 and delaySeconds~=10 and delaySeconds~=30) then
+			return {ok=false,code="FIXTURE_INPUT_INVALID"}
+		end
+		if self.Current~=nil and not self.Current.closed then return {ok=false,code="FIXTURE_BUSY"} end
+		self.Sequence+=1
+		local id="maker-resilience-"..tostring(self.Sequence)
+		local before={Resources='{"gold":100,"fixture":true}',League='{"fixtureChest":"UNOPENED"}'}
+		local values={Resources='{"gold":110,"fixture":true}',League='{"fixtureChest":"OPENED"}'}
+		local journal="opsjournal:"..id
+		values[journal]='{"fixtureOperation":"'..id..'"}'
+		local state={ok=true,name=name,id=id,before=before,values=values,journal=journal,
+			durable=_MasterDataValueLogic:CopyValue(before),closed=false,readCalls=0,writeCalls=0,
+			appliedTransitions=0,repeatedApplies=0,delay=delaySeconds,delayUsed=false,steps={},started=_UtilLogic.ElapsedSeconds}
+		state.request={code=1000001,nativeCompleted=true,allowReplay=true,values=_MasterDataValueLogic:CopyValue(values),
+			before=_MasterDataValueLogic:CopyValue(before),absentBefore={[journal]=true},journalKey=journal}
+		self.Current=state
+		if name=="INCIDENT_6916_COMMITTED" or name=="READ_QUOTA" or name=="READ_INTERNAL" or name=="READ_TIMEOUT"
+			or name=="DELAY_READ" then self:Apply(state,values) end
+		if name=="LATE_COMMIT" then state.request.code=1000004 end
+		if name=="QUOTA_REJECTED" then state.request.code=1000005;state.request.writeRejected=true end
+		if name=="CONFLICT" then state.durable[journal]="different synthetic receipt" end
+		return state
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SameValues(table left, table right)
+		-- Frozen physical strings are compared without decoding or recalculating a reward.
+		for key,raw in pairs(left) do if right[key]~=raw then return false end end
+		for key,_ in pairs(right) do if left[key]==nil then return false end end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Apply(table state, table values)
+		-- This durable map is a private RAM test copy, not platform persistence.
+		if not self:Alive(state) then return end
+		if not self:SameValues(state.values,values) then error("FIXTURE_FROZEN_VALUES_CHANGED") end
+		if self:SameValues(state.durable,values) then state.repeatedApplies=state.repeatedApplies+1;return end
+		state.durable=_MasterDataValueLogic:CopyValue(values)
+		state.appliedTransitions+=1
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Delay(table state, string phase)
+		-- Maker uses an actual yielding wait; host tests replace only the engine clock/wait boundary.
+		if not state.delayUsed and state.delay>0 and ((state.name=="DELAY_WRITE" and phase=="WRITE")
+			or (state.name~="DELAY_WRITE" and phase=="READ")) then
+			state.delayUsed=true
+			wait(state.delay)
+		end
+		return self:Alive(state)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Read(table state, table keys)
+		if not self:Alive(state) then return {code=-1,fixtureClosed=true} end
+		state.readCalls+=1
+		if not self:Delay(state,"READ") then return {code=-1,fixtureClosed=true} end
+		if state.name=="USER_LEAVE" then self:Close("USER_LEAVE");return {code=0,values={}} end
+		if state.name=="READ_THROW" then error("FIXTURE_READ_EXCEPTION") end
+		if state.name=="MALFORMED" then return {code=0} end
+		if state.readCalls==1 then
+			local errors={INCIDENT_6916_COMMITTED=1000006,INCIDENT_6916_UNCOMMITTED=1000006,
+				READ_QUOTA=1000005,READ_INTERNAL=1000001,READ_TIMEOUT=1000004}
+			if errors[state.name]~=nil then return {code=errors[state.name]} end
+		end
+		local values={}
+		for _,key in ipairs(keys) do if state.durable[key]~=nil then values[key]=state.durable[key] end end
+		return {code=0,values=values}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Write(table state, table values)
+		if not self:Alive(state) then return {code=-1,keys={},fixtureClosed=true} end
+		state.writeCalls+=1
+		if not self:SameValues(state.values,values) then error("FIXTURE_FROZEN_VALUES_CHANGED") end
+		if not self:Delay(state,"WRITE") then return {code=-1,keys={},fixtureClosed=true} end
+		if state.name=="WRITE_THROW" then error("FIXTURE_WRITE_EXCEPTION") end
+		self:Apply(state,values)
+		if state.name=="USER_LEAVE_WRITE" then self:Close("USER_LEAVE") end
+		if state.name=="PARTIAL_ACK" then return {code=0,keys={"Resources"}} end
+		if state.name=="WRITE_ACK_LOSS" then return {code=1000001,keys={}} end
+		local keys={};for key,_ in pairs(values) do table.insert(keys,key) end
+		return {code=0,keys=keys}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Ports(table state)
+		-- Never accepts, acquires or falls through to a native storage capability.
+		return {alive=function()return self:Alive(state)end,
+			read=function(keys)return self:Read(state,keys)end,
+			write=function(values)return self:Write(state,values)end}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Step(table state)
+		local result=_PersistenceRecoveryStepLogic:Resolve(state.request,self:Ports(state))
+		table.insert(state.steps,result)
+		if result.retries>0 then
+			state.request.code=result.writeCode
+			state.request.nativeCompleted=result.resolution~="WRITE_EXCEPTION"
+			state.request.writeRejected=result.writeRejected==true
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Finish(table state, table result)
+		local expectedFailure={WRITE_THROW="WRITE_EXCEPTION",READ_THROW="READ_EXCEPTION",CONFLICT="CONFLICT",
+			MALFORMED="READ_INVALID",USER_LEAVE="CLOSING",USER_LEAVE_WRITE="CLOSING"}
+		local wanted=expectedFailure[state.name]
+		local passed=wanted~=nil and not result.ok and result.resolution==wanted or wanted==nil and result.ok==true
+		passed=passed and state.appliedTransitions<=1 and state.repeatedApplies==0
+			and self:SameValues(state.request.values,state.values)
+		if result.ok then passed=passed and self:SameValues(state.durable,state.values) end
+		local summary={ok=passed,casePassed=passed,resolved=result.ok==true,case=state.name,scope="CURRENT_STEP_RAM_ONLY",requestId=state.id,
+			resolution=result.resolution,reads=state.readCalls,writes=state.writeCalls,steps=#state.steps,
+			appliedTransitions=state.appliedTransitions,repeatedApplies=state.repeatedApplies,
+			elapsedSeconds=math.max(0,_UtilLogic.ElapsedSeconds-state.started),nativeCapability=false}
+		self:Close("COMPLETE")
+		pcall(function() log("[VRF] RESILIENCE_MAKER_STEP ".._HttpService:JSONEncode(summary)) end)
+		return summary
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunCase(string name, number delaySeconds)
+		local state=self:NewCase(name,delaySeconds)
+		if not state.ok then return state end
+		local result=self:Step(state)
+		if name=="LATE_COMMIT" and self:Alive(state) then
+			-- The timeout's original operation arrives after an old-value read. Never replay it.
+			if result.ok or state.writeCalls~=0 then self:Close("INVALID_LATE_COMMIT");return {ok=false,code="FIXTURE_LATE_COMMIT_FAILED"} end
+			self:Apply(state,state.values)
+		end
+		local second={INCIDENT_6916_COMMITTED=true,INCIDENT_6916_UNCOMMITTED=true,LATE_COMMIT=true,
+			READ_QUOTA=true,READ_INTERNAL=true,READ_TIMEOUT=true,PARTIAL_ACK=true,WRITE_ACK_LOSS=true}
+		if second[name] and self:Alive(state) then result=self:Step(state) end
+		return self:Finish(state,result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Captured callbacks remain closed; no native route is restored because none was replaced.
+		self:ClearAccountCases()
+		self:Close("END_PLAY")
+		self.ClientProbeEnabled=false
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnableClientProbe(number delaySeconds)
+		-- The client SDK probe receives permission from the actual server guard, not a client flag override.
+		self.ClientProbeEnabled=false
+		if not self:Available() or (delaySeconds~=3 and delaySeconds~=10 and delaySeconds~=30) then return false end
+		self.ClientProbeDelay=delaySeconds
+		self.ClientProbeEnabled=true
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- Dormant fixture adds no native work; OFF revokes only its optional client probe.
+		if self.ClientProbeEnabled and not self:Available() then self.ClientProbeEnabled=false end
+	end
+
+	@ExecSpace("ServerOnly")
+	@EventSender("Service", "UserService")
+	handler HandleUserLeave(UserLeaveEvent event)
+		-- A Maker player leaving aborts only the independent fixture, never the platform session.
+		self:Close("USER_LEAVE")
+		self.ClientProbeEnabled=false
+	end
+	property table AccountFaults = {}
+
+	@ExecSpace("ServerOnly")
+	method boolean ArmAccountCase(string profile, string caseName)
+		-- Only explicitly named Maker virtual profiles can consume these one-shot failures.
+		if not self:Available() then return false end
+		local allowed={MFN22="NEW_ACCOUNT",MFL21="LEAGUE_CHEST",MFT21="TUTORIAL",MFR21="RESET_INBOX"}
+		if allowed[profile]~=caseName or self.AccountFaults[profile]~=nil then return false end
+		self.AccountFaults[profile]={profile=profile,caseName=caseName,armedAt=_UtilLogic.ElapsedSeconds,
+			writesMasked=0,nativeWrites=0,confirmationErrors=0,sharedErrors=0,absentRows=0,absentReads=0,reports={}}
+		log("[VRF] FAULT_INJECTION_ARM profile="..profile.." case="..caseName)
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AccountCase(string profile)
+		-- A dormant fixture does not read flags or acquire storage; Published always rejects armed state.
+		local state=self.AccountFaults[profile or ""]
+		if state==nil or not self:Available() then return nil end
+		return state
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MaskAccountWriteAck(Entity owner, string reason, table acknowledgement)
+		-- The native write has already completed. Drop only its ACK; never calculate or submit another grant.
+		local state=isvalid(owner) and owner.PlayerComponent~=nil and self:AccountCase(owner.PlayerComponent.ProfileCode) or nil
+		if state==nil then return acknowledgement end
+		local matches=(state.caseName=="LEAGUE_CHEST" and reason=="LEAGUE_REWARD_CHEST")
+			or (state.caseName=="TUTORIAL" and reason=="TUTORIAL_PROGRESS")
+		if not matches then return acknowledgement end
+		state.nativeWrites+=1
+		if acknowledgement.code~=0 or state.writesMasked>0 then return acknowledgement end
+		state.writesMasked=1;state.maskedAt=_UtilLogic.ElapsedSeconds
+		log("[VRF] FAULT_INJECTION_WRITE_ACK profile="..state.profile.." case="..state.caseName.." native=0 delivered=1000001")
+		return {code=1000001,keys={},faultInjection=true}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BeforeAccountConfirmation(Entity owner)
+		-- Bounded simulated read failures retain the actual native committed account and journal.
+		local state=isvalid(owner) and owner.PlayerComponent~=nil and self:AccountCase(owner.PlayerComponent.ProfileCode) or nil
+		if state==nil or state.writesMasked~=1 or state.confirmationErrors>=3 then return nil end
+		state.confirmationErrors+=1
+		log("[VRF] FAULT_INJECTION_CONFIRM profile="..state.profile.." code=1000006 attempt="..tostring(state.confirmationErrors))
+		return {code=1000006,faultInjection=true}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BeforeResetInboxRead(string storageName, string key)
+		-- Match one virtual account inbox, never operational flags, other users, or arbitrary shared keys.
+		local profile=string.match(key or "","^inbox:(.+)$")
+		local state=self:AccountCase(profile or "")
+		if state==nil or state.caseName~="RESET_INBOX" or state.sharedErrors>=1
+			or storageName~=_OperatorAccountFieldCatalogLogic:OperationStorageName() then return nil end
+		state.sharedErrors=1;state.failedAt=_UtilLogic.ElapsedSeconds
+		log("[VRF] FAULT_INJECTION_RESET_INBOX profile="..state.profile.." code=1000001")
+		return {ok=false,code="STORAGE_READ_FAILED",nativeCode=1000001,value="",retryable=true,injected=true}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ObserveNativeAbsence(Entity owner, table pageRead, boolean legacy)
+		-- Reproduce the released nil/*0 shape without manufacturing absence or replacing any stored value.
+		local state=isvalid(owner) and owner.PlayerComponent~=nil and self:AccountCase(owner.PlayerComponent.ProfileCode) or nil
+		if state==nil or state.caseName~="NEW_ACCOUNT" then return end
+		local absent,present=0,0
+		for _,item in ipairs(pageRead.items or {}) do
+			if item.Value==nil and item.KeyInfo.Version=="*0" then absent=absent+1 else present=present+1 end
+		end
+		state.absentRows=state.absentRows+absent;state.absentReads=state.absentReads+1;state.presentRows=(state.presentRows or 0)+present
+		log("[VRF] FAULT_INJECTION_NATIVE_ABSENCE profile="..state.profile.." absent="..tostring(absent).." present="..tostring(present).." legacy="..tostring(legacy))
+		if not legacy and absent>0 and present==0 then
+			_ResilienceReportLogic:Record(owner,{eventType="RETRY_RECOVERED",code="FAULT_INJECTION_NATIVE_ABSENCE",
+				ruleId="MAKER.NEW_ACCOUNT_ABSENCE",domain="Account",requestKind="FAULT_INJECTION",
+				requestOperation="NEW_ACCOUNT",requestPhase="NATIVE_READ",action="FAULT_INJECTION"})
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ObserveReport(table safe)
+		-- Capture only the reporter's already-sanitized events for the four virtual fixtures.
+		local state=type(safe)=="table" and self:AccountCase(safe.profileCode or "") or nil
+		if state~=nil and #state.reports<24 then table.insert(state.reports,_HttpService:JSONEncode(safe)) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ClearAccountCases()
+		-- Explicit cleanup works even after OFF; no account value, receipt, or native storage is changed.
+		self.AccountFaults={}
+	end
+
+end

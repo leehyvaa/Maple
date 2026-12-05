@@ -1,0 +1,219 @@
+@Logic
+script ManualSettlementRequestRecoveryLogic extends Logic
+
+	property table Owners = {}
+
+	@ExecSpace("ClientOnly")
+	method boolean Begin(string sessionKey, table view)
+		-- Freeze a claim's identity independently from the receipt window and its input state.
+		local runId=view.GetCurrentRunId()
+		if self.Owners[runId]~=nil then return false end
+		local owner={runId=runId,id=view.GetClaimRequestId(),sessionKey=sessionKey,view=view,active=true,observer={active=true},
+			legacy=not view.IsPendingSettlement(runId),screen=_UIScreenStateLogic.CurrentScreen}
+		self.Owners[runId]=owner
+		_UIRequestWaitLogic:Track(owner,"ManualSettlement_ClaimResult",owner.id,{
+			visual=function()owner.background=true;self:Release(owner);self:Schedule(owner)end,
+			expired=function()owner.background=true;self:Release(owner);self:Schedule(owner)end})
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Blocked(string runId)
+		-- A dismissed wait cannot grant permission to submit the original claim under a new ID.
+		return self.Owners[runId]~=nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Current(table owner)
+		-- Late completion must not take a reward screen back from another run or visit.
+		return owner.active~=false and owner.view.GetCurrentRunId()==owner.runId
+			and owner.view.GetClaimRequestId()==owner.id and (owner.view.IsPendingSettlement(owner.runId)
+				or (owner.legacy and _UIScreenStateLogic.CurrentScreen==owner.screen))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Release(table owner)
+		-- Remove presentation barriers only; the economic intent is retained separately.
+		local view=owner.view
+		if view.GetClaimRequestId()~=owner.id then return end
+		local released=pcall(function() view.SetClaimRequestPending(false) end)
+		local displayed=pcall(function() view.SetUiState("CONTENT","") end)
+		local shown=true
+		if self:Current(owner) then shown=pcall(function() view.ShowSettlementFailure(owner.runId,"REQUEST_PENDING") end) end
+		if not released or not displayed or not shown then
+			pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.18.RELEASE") end)
+			log_warning("DE-SETTLEMENT WAIT_DISPLAY_FAILED")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Schedule(table owner)
+		-- One metadata subscription and one current receipt snapshot, with no ClaimResult replay.
+		if self.Owners[owner.runId]~=owner then return end
+		if owner.confirmed and not self:Current(owner) then self:Finish(owner);return end
+		if owner.deliveryAttempted then return end
+		if not owner.confirmed and owner.queryId~=nil then return end
+		if owner.confirmed and owner.readId~=nil then return end
+		_UIRequestWaitLogic:DeferRead(owner.observer,{current=function()return self.Owners[owner.runId]==owner end,
+			read=function()
+				local bridge=owner.view.GetBridge()
+				if bridge==nil then return end
+				if owner.confirmed then
+					if not self:Current(owner) then self:Finish(owner);return end
+					owner.readId="manual-claim-state-" .. _UtilLogic:NewGuid()
+					_GameRequestBridgeExplorationLogic:RequestObserveManualClaim(bridge,owner.runId,owner.readId)
+				else
+					owner.queryId="manual-claim-proof-" .. _UtilLogic:NewGuid()
+					_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge,"ClaimResult",owner.id,owner.queryId)
+				end
+			end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Finish(table owner)
+		-- Release only this original claim; the server receipt remains authoritative and durable.
+		_UIRequestWaitLogic:Resolve(owner,owner.id)
+		_UIRequestWaitLogic:Close(owner.observer)
+		if self.Owners[owner.runId]==owner then self.Owners[owner.runId]=nil end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Confirm(table owner)
+		-- Replace a queued metadata read with the receipt observation without refunding its read budget.
+		owner.confirmed=true
+		_UIRequestWaitLogic:CancelRead(owner.observer)
+		self:Schedule(owner)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Consume(string operation, table envelope)
+		-- Deliver the exact fast response once; only late/unknown replies need observation.
+		if envelope==nil or (operation~="ClaimResult" and operation~="ManualClaimState") then return false end
+		for _,owner in pairs(self.Owners) do
+			if operation=="ManualClaimState" and owner.readId==envelope.clientActionId then
+				self:ApplySnapshot(owner,envelope);return true
+			end
+			if operation=="ClaimResult" and owner.id==envelope.clientActionId then
+				if envelope.ok then
+					local decoded,result=pcall(function() return _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,operation) end)
+					if not decoded then
+						result=nil
+						pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.18.CLAIM_DECODE") end)
+						log_warning("DE-SETTLEMENT CLAIM_DECODE_FAILED")
+					end
+					if not owner.background and self:Current(owner) and type(result)=="table" and type(result.run)=="table" and result.run.runId==owner.runId then
+						owner.confirmed=true
+						self:Deliver(owner,envelope);return true
+					end
+					self:Confirm(owner)
+				elseif not owner.confirmed and not _AutoRequestRecoveryLogic:Uncertain(envelope.code) then
+					self:Release(owner);self:Finish(owner)
+				else
+					owner.background=true;self:Release(owner);self:Schedule(owner)
+				end
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplySnapshot(table owner, table envelope)
+		-- Only a current, confirmed, matching completed receipt may reach the existing settlement presenter.
+		if not owner.confirmed or not self:Current(owner) then return end
+		local decoded,result=pcall(function()
+			return envelope.ok and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,"ManualClaimState") or nil
+		end)
+		if not decoded then
+			result=nil
+			pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.18.RECEIPT_DECODE") end)
+			log_warning("DE-SETTLEMENT RECEIPT_DECODE_FAILED")
+		end
+		if type(result)~="table" or type(result.run)~="table" or result.run.runId~=owner.runId or result.run.state~="CLAIMED" then
+			-- A confirmed claim with an unusable receipt remains protected until this view leaves.
+			owner.background=true;self:Release(owner);return
+		end
+		local response={ok=true,code="OK",clientActionId=owner.id,payloadJson=envelope.payloadJson,currentVersion=envelope.currentVersion}
+		self:Deliver(owner,response)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Deliver(table owner, table response)
+		-- Remove this observer only while the ordinary presenter consumes the same response.
+		-- Its reentry sees no owner, so it neither recurses nor creates an observation.
+		owner.deliveryAttempted=true
+		self:Finish(owner)
+		local delivered=pcall(function()
+			owner.view.SetClaimRequestPending(true)
+			_ExpeditionPresentationSupportLogic:SupportApplyExpeditionRequestEnvelope(owner.sessionKey,"ClaimResult",response)
+		end)
+		if not delivered then
+			-- The ordinary presenter must bypass this observer while consuming its exact response.
+			-- Restore only that same view's guard on delivery failure; never read or claim again.
+			if self.Owners[owner.runId]==nil and self:Current(owner) then
+				self.Owners[owner.runId]=owner
+				owner.background=true
+				self:Release(owner)
+			end
+			log_warning("DE-SETTLEMENT RECEIPT_DELIVERY_FAILED")
+			pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.18.DELIVERY") end)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close(string runId)
+		-- Closing the report cancels display ownership without canceling an in-flight settlement.
+		local owner=self.Owners[runId]
+		if owner==nil then return end
+		owner.background=true
+		_UIRequestWaitLogic:Close(owner)
+		self:Schedule(owner)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Existing observations resume after flag ON; totals and original request IDs do not reset.
+		for _,owner in pairs(self.Owners) do if owner.background or owner.confirmed then self:Schedule(owner) end end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnObservedResult(PersistenceObservedResultEvent event)
+		-- Exact metadata proves the request outcome; UNKNOWN never becomes successful empty data.
+		self:Observed(event.Operation,event.RequestId,event.QueryId,event.Known,event.Ok)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Observed(string operation, string requestId, string queryId, boolean known, boolean ok)
+		-- Consume only the subscribed original claim result and preserve monotonic success.
+		if operation~="ClaimResult" or not known then return end
+		for _,owner in pairs(self.Owners) do
+			if owner.id==requestId and owner.queryId==queryId then
+				if ok then self:Confirm(owner)
+				elseif not owner.confirmed then self:Release(owner);self:Finish(owner) end
+				return
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		-- Durable account proof enables reading the frozen receipt, never a second claim.
+		self:AccountProof(event.RequestId,event.RequestOperation)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AccountProof(string requestId, string operation)
+		-- Exact originating RPC guards unrelated account confirmations.
+		if operation~="RequestClaimResult" then return end
+		for _,owner in pairs(self.Owners) do if owner.id==requestId then self:Confirm(owner);return end end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Drop client callbacks only; leave-time storage remains the server's existing responsibility.
+		for _,owner in pairs(self.Owners) do _UIRequestWaitLogic:Close(owner);_UIRequestWaitLogic:Close(owner.observer) end
+		self.Owners={}
+	end
+end

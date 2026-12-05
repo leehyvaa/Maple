@@ -47,6 +47,10 @@ SELECTIONS = {
     "LiveAutoExplorationApplicationLogic": {"BuildRun"},
     # Settlement inventory grants skip dungeon-only identities through the authored predicate.
     "InventoryOperationCatalogLogic": {"IsDungeonOnlyItem", "IsDungeonOnlyFlower"},
+    # The claim button owns its original request through the authored client recovery guard.
+    "ManualSettlementRequestRecoveryLogic": {"Blocked", "Begin", "Consume", "OnEndPlay"},
+    "UIRequestWaitLogic": {"Track", "Advance", "Resolve", "Close", "DeferRead", "CancelRead", "OnEndPlay"},
+    "AutoRequestRecoveryLogic": {"Uncertain"},
 }
 
 SETUP = r'''
@@ -82,6 +86,8 @@ _PlayerRunStateClientProjectionSupportLogic.BuildClientGraphProjectionWithCache=
  _PlayerRunStateClientProjectionSupportLogic.BuildClientGraphProjection
 _ManualExplorationProjectionPolicyLogic.ProjectClientCombatDefeat=function() return {schemaVersion=1} end
 _ExplorationRunQueryLogic.BuildAvailableMoves=function() return {} end
+_ExplorationRunQueryLogic.GetBossNodeId=function() return "" end
+_ExplorationRunQueryLogic.GetNodeForRun=function(_,r,id) return r.frozenNodeLayout and r.frozenNodeLayout[id] or nil end
 _PlayerRunStateClientProjectionSupportLogic.ProjectClientNodeStates=function() return {schemaVersion=1} end
 _PlayerRunStateClientProjectionSupportLogic.ProjectClientEnvironment=function() return {schemaVersion=1} end
 for _,comp in ipairs({resources,inventory,characters}) do
@@ -170,9 +176,15 @@ view=setmetatable({SettlementShown=false,LeagueSettlementFlowOwnsResult=false,Cu
  ApplyResourceHud=function() end}, {__index=_ExpeditionPresentationUILogic})
 _ExpeditionPresentationViewRegistryLogic.InstalledContexts={}
 _ExpeditionPresentationViewRegistryLogic:Install('claim-check',view:BuildPresentationContext())
+-- OnResultClaim registers its original request with the production 'default' context.
+_ExpeditionPresentationViewRegistryLogic:Install('default',view:BuildPresentationContext())
+_ManualSettlementRequestRecoveryLogic:OnEndPlay();_UIRequestWaitLogic:OnEndPlay()
+_TimerService={SetTimerOnce=function()return 1 end,SetTimerRepeat=function()return 2 end,ClearTimer=function()end}
 _PostSettlementGrowthQueueLogic={Active=false,BeginWithSnapshotWithOptions=function() growthCalls=growthCalls+1 end,
  BeginWithLoadWithOptions=function() growthCalls=growthCalls+1 end}
-_SupportDiagnosticLogic={BeginRequest=function(_,action,id) return id end}
+-- A retry reuses the original request ID from the source, so the claim guard owns that same ID.
+claimIdOverride=nil
+_SupportDiagnosticLogic={BeginRequest=function(_,action,id) return claimIdOverride or id end}
 _ManualRewardSummaryHandoffLogic.PendingFinalSettlement=nil
 -- Operations observations are outside the archive/claim transaction under test.
 _OperatorAccountInspectionLogic={ObserveOperations=function() end,CaseObserveResponse=function(_,prior) return prior end}
@@ -195,10 +207,22 @@ function sendClaim(reuseId)
  local request=_GameRequestBridgeExplorationLogic.RequestClaimResult
  local args=nil
  _GameRequestBridgeExplorationLogic.RequestClaimResult=function(_,...) args={...} end
+ if reuseId then
+  -- An uncertain original claim cannot be resubmitted by the same client session.
+  if _ManualSettlementRequestRecoveryLogic:Blocked(view.CurrentRunId) then
+   view:OnResultClaim()
+   assert(args==nil,'uncertain claim was resubmitted in the same session')
+  end
+  -- The same-ID retry arrives from a later client session; the server receipt decides it.
+  _ManualSettlementRequestRecoveryLogic:OnEndPlay();_UIRequestWaitLogic:OnEndPlay()
+  view.ClaimRequestPending=false
+ end
+ claimIdOverride=reuseId
  view:OnResultClaim()
+ claimIdOverride=nil
  _GameRequestBridgeExplorationLogic.RequestClaimResult=request
  assert(args and view.uiState=='SUBMITTING')
-  if reuseId then args[4]=reuseId;view.ClaimRequestId=reuseId end
+ assert(reuseId==nil or (args[4]==reuseId and view.ClaimRequestId==reuseId))
  table.insert(requestFrames,{runId=args[2],version=args[3],requestId=args[4]})
  DateTime.UtcNow.Elapsed=DateTime.UtcNow.Elapsed+10000
  senderUserId='claim-user';local before=#responses
@@ -234,8 +258,11 @@ function assertReply(envelope,ok,code)
  assert(result.ok==ok and result.code==code,
   'payload result='..tostring(result.code)..' ok='..tostring(result.ok))
  if not ok then
-  assert(view.uiState=='ERROR' and not view.SettlementShown,
+  -- The claim guard releases the cover; only an uncertain reply keeps the original claim protected.
+  assert(view.uiState=='CONTENT' and not view.ClaimRequestPending and not view.SettlementShown,
    'failure view state='..tostring(view.uiState)..' shown='..tostring(view.SettlementShown))
+  assert(_ManualSettlementRequestRecoveryLogic:Blocked(view.CurrentRunId)==_AutoRequestRecoveryLogic:Uncertain(code),
+   'claim guard after '..tostring(code))
   assert(result.snapshot==nil and result.cargo==nil,'failure exposed snapshot/cargo')
  else
   assert(view.uiState=='CONTENT',

@@ -2,6 +2,13 @@
 script GameRequestBridgeSupportLogic extends Logic
 
 	property table OperationsPolicy = nil
+	property table ClientAvailabilityPort = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterClientAvailabilityPort(table port)
+		-- The UI composition root owns unavailable-domain presentation; transport handles only its callback.
+		self.ClientAvailabilityPort = port
+	end
 
 	method table GetOperationsPolicy()
 		-- Cache validated public operational values without storage calls.
@@ -73,11 +80,25 @@ script GameRequestBridgeSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string AuthorizeMutation(GameRequestBridgeComponent bridge, string userId, string clientActionId)
-		-- Centralizes mutation RPC caller validation for domain bridge entry points.
+		-- Centralizes mutation RPC caller validation and remembers whether this request identity was admitted.
+		local code = self:EvaluateMutationAdmission(bridge, userId, clientActionId)
+		pcall(function() bridge:NoteRequestAdmission(clientActionId, code) end)
+		return code
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EvaluateMutationAdmission(GameRequestBridgeComponent bridge, string userId, string clientActionId)
+		-- Applies the mutation admission gates in order; no business work runs here.
 		bridge._T.authorizedRequestId = clientActionId
+		bridge._T.authorizedReadId = ""
 		self:StartTiming(bridge,clientActionId)
 		local code = bridge:ValidateCaller(userId, clientActionId, true)
 		if code ~= "OK" then return code end
+		-- A proof query already answered "not started" for this identity; a late arrival must not run.
+		if bridge.IsRequestFenced ~= nil and bridge:IsRequestFenced(clientActionId) then return "REQUEST_FENCED" end
+		local save = bridge.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save ~= nil and save.IsRequestSuppressed ~= nil and save:IsRequestSuppressed(bridge._T.activeOperation or "") then return "REQUEST_TEMPORARILY_UNAVAILABLE" end
+		if _PersistenceDomainRegistryLogic:IsOperationUnavailable(bridge.Entity, bridge._T.activeOperation or "") then return "PERSISTENCE_DOMAIN_UNAVAILABLE" end
 		if not _OperationalRequestApplicationLogic:IsRequestAllowed(bridge._T.activeOperation or "") then return "FEATURE_DISABLED" end
 		local restriction=_OperatorRestrictionLogic:Check(bridge.Entity.PlayerComponent.ProfileCode,bridge._T.activeOperation or "")
 		if restriction~="OK" then return restriction end
@@ -86,10 +107,21 @@ script GameRequestBridgeSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string AuthorizeRead(GameRequestBridgeComponent bridge, string userId, string requestId)
-		-- Centralizes read RPC caller validation for domain bridge entry points.
+		-- Centralizes read RPC caller validation; reads are never proof-queried, so they stay out of the admission book.
+		return self:EvaluateReadAdmission(bridge, userId, requestId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EvaluateReadAdmission(GameRequestBridgeComponent bridge, string userId, string requestId)
+		-- Applies the read admission gates in order; no business work runs here.
 		bridge._T.authorizedRequestId = requestId
+		bridge._T.authorizedReadId = requestId
 		self:StartTiming(bridge,requestId)
-		return bridge:ValidateCaller(userId, requestId, true)
+		local code = bridge:ValidateCaller(userId, requestId, true)
+		local save = bridge.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if code == "OK" and save ~= nil and save.IsRequestSuppressed ~= nil and save:IsRequestSuppressed(bridge._T.activeOperation or "") then return "REQUEST_TEMPORARILY_UNAVAILABLE" end
+		if code == "OK" and _PersistenceDomainRegistryLogic:IsOperationUnavailable(bridge.Entity, bridge._T.activeOperation or "") then return "PERSISTENCE_DOMAIN_UNAVAILABLE" end
+		return code
 	end
 
 	@ExecSpace("ServerOnly")
@@ -253,6 +285,10 @@ script GameRequestBridgeSupportLogic extends Logic
 	method void ApplyResult(GameRequestBridgeComponent bridgeIn, string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId)
 		-- Commits one RPC result locally and preserves its exact request identity for screen ownership checks.
 		local bridge = bridgeIn
+		if not ok and code == "PERSISTENCE_DOMAIN_UNAVAILABLE" then
+			local port = self.ClientAvailabilityPort
+			if port ~= nil and port.unavailable ~= nil then port.unavailable() end
+		end
 		if ok and payloadJson ~= nil and payloadJson ~= "" and operation ~= "GetDispatchData" then
 			payloadJson = _GameRequestBridgeSupportLogic:MergeSnapshotStaticContent(bridge, payloadJson)
 		end
@@ -268,7 +304,9 @@ script GameRequestBridgeSupportLogic extends Logic
 		end
 		-- A terminal result (including retry exhaustion) must reach its exact UI owner.
 		if operation == "Load" then bridge:CancelLoadRetry(clientActionId) end
-		if operation == "Load" and ok and bridge:AcceptSnapshotLoadCache(clientActionId) then
+		local acceptedLoad = operation == "Load" and ok and bridge:AcceptSnapshotLoadCache(clientActionId)
+		if acceptedLoad then
+			bridge._T.bootstrapSnapshotAccepted = true
 			bridge.SnapshotCacheValid = true
 			bridge.CachedSnapshotJson = payloadJson or ""
 			bridge.CachedSnapshotVersion = currentVersion
@@ -285,6 +323,10 @@ script GameRequestBridgeSupportLogic extends Logic
 		bridge.LastResultCode = code
 		bridge.LastResultOk = ok
 		bridge.ResultSequence += 1
+		if ok and (operation ~= "Load" or acceptedLoad) then
+			local port = self.ClientAvailabilityPort
+			if port ~= nil and port.observe ~= nil then port.observe(operation, payloadJson or "") end
+		end
 			_UIPresentationBridgeSupportLogic:Publish("REQUEST_RESULT", operation, _HttpService:JSONEncode({
 			ok = ok, code = code, messageKey = messageKey or "", payloadJson = payloadJson or "",
 			currentVersion = currentVersion, clientActionId = clientActionId or "",
@@ -296,7 +338,9 @@ script GameRequestBridgeSupportLogic extends Logic
 		
 		if operation == "Load" then
 				local snapshot = _UIPresentationBridgeSupportLogic:DecodeObject(payloadJson, "Load")
-			log("DE-PH1 HOME_READY gold=" .. tostring(snapshot.gold) .. " productFlow=true")
+			if snapshot.availability ~= nil and snapshot.availability.protectedShell == true then
+				log("DE-PH1 HOME_PROTECTED productFlow=true")
+			else log("DE-PH1 HOME_READY gold=" .. tostring(snapshot.gold) .. " productFlow=true") end
 			-- The Maker startup smoke that follows a successful Load is issued by the bridge composition
 			-- root right after this call returns, so this support never names the session bridge.
 		end
@@ -414,6 +458,8 @@ script GameRequestBridgeSupportLogic extends Logic
 	method void RejectQueuedOperator(GameRequestBridgeComponent bridge, string userId, string operation, string requestId, string code)
 		-- Never reply through a departed or foreign bridge, and never imply that an effect executed.
 		if operation == nil or operation == "" or requestId == nil or requestId == "" or not self:IsCallerBridge(bridge, userId) then return end
+		-- Record the refusal first so the reply is not mistaken for an admitted run.
+		pcall(function() bridge:NoteRequestAdmission(requestId, code) end)
 		bridge:SendTrackedResult(operation, false, code, "", "", 0, requestId, userId)
 		log_warning("DE-OPS REQUEST_NOT_STARTED operation=" .. operation .. " code=" .. code)
 	end
@@ -462,30 +508,45 @@ script GameRequestBridgeSupportLogic extends Logic
 		local retryPolicy = _PersistenceRuntimePolicyCatalogLogic:GetClientLoadPollPolicy()
 		while #queue.items > 0 do
 			local work = table.remove(queue.items, 1)
+			local completed = false
 			local executed = pcall(function()
 				if self:IsCallerBridge(work.bridge, work.userId) then
+					work.bridge._T.observedResultCandidate = nil
 					work.bridge._T.authorizedRequestId = ""
+					work.bridge._T.authorizedReadId = ""
 					work.bridge._T.activeOperation = work.functionName
 					work.bridge._T.operatorReplyRequest = work.replyRequestId or ""
 					work.bridge._T.operatorReplyOperation = work.replyOperation or ""
 					work.bridge._T.operatorReplySent = false
+					-- Operator work carries its identity here; it may run without the shared admission helpers.
+					local operatorId = work.replyRequestId or ""
+					if operatorId ~= "" and work.bridge.IsRequestFenced ~= nil and work.bridge:IsRequestFenced(operatorId) then
+						self:RejectQueuedOperator(work.bridge, work.userId, work.replyOperation, operatorId, "REQUEST_FENCED")
+						return
+					end
 					local manager = work.owner:GetComponent("script.PlayerDBManagerComponent")
 					local coordinator = work.owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 					if coordinator ~= nil and coordinator.Closing then return end
+					-- Admit only once business code is about to run; earlier refusals stay provably unstarted.
+					local admit = function() if operatorId ~= "" then work.bridge:NoteRequestAdmission(operatorId, "OK") end end
 					-- These applications enter the TARGET account boundary themselves. Holding the
 					-- actor boundary here deadlocks self-service and reciprocal operator requests.
 					local targetOwned = work.functionName == "RequestCommitOperatorAction" or work.functionName == "RequestCommitOperatorRestore"
 						or work.functionName == "RequestCommitOperatorAccountReset"
 						or work.functionName == "RequestResumeOperatorOperation"
 					if targetOwned then
+						admit()
 						work.invoke()
+						completed = true
 					elseif manager ~= nil and manager.RequestReady and coordinator ~= nil then
 						local invoked = false
 						local result = coordinator:RunAccountOperation(work.functionName, true, function()
 							invoked = true
+							admit()
 							work.invoke()
 							return { ok = true }
 						end)
+						completed = invoked and (type(result) ~= "table" or result.ok ~= false)
 						if not invoked then
 							self:RejectQueuedOperator(work.bridge, work.userId, work.replyOperation, work.replyRequestId,
 								type(result) == "table" and result.code or "ACCOUNT_BUSY")
@@ -502,13 +563,16 @@ script GameRequestBridgeSupportLogic extends Logic
 						end
 					else
 						-- Bootstrap reads may reply NOT_READY; ordinary RPCs fail their readiness gate.
+						admit()
 						work.invoke()
+						completed = true
 					end
 				end
 			end)
 			local operatorReplied = isvalid(work.bridge) and work.bridge._T.operatorReplySent == true
 			-- Storage waits can outlive logout; stale handles must not interrupt queue cleanup.
 			if isvalid(work.bridge) then
+				pcall(function() work.bridge:FinalizeObservedResult(executed and completed) end)
 				work.bridge._T.authorizedRequestId = ""
 				work.bridge._T.activeOperation = ""
 				work.bridge._T.operatorReplyRequest = ""
@@ -519,8 +583,19 @@ script GameRequestBridgeSupportLogic extends Logic
 				-- An application may have mutated memory before throwing; do not autosave uncertain state.
 				local owner = work.owner
 				local manager = isvalid(owner) and owner:GetComponent("script.PlayerDBManagerComponent") or nil
-				if manager ~= nil then manager:BlockUnsafeSaves("RPC_APPLICATION_EXCEPTION") end
+				-- A throwing barrier must not skip queue cleanup below, or every later request would wait forever.
+				if manager ~= nil then pcall(function() manager:BlockUnsafeSaves("RPC_APPLICATION_EXCEPTION") end) end
 				if not operatorReplied then self:ReplyOperatorUnconfirmed(work.bridge, work.userId, work.replyOperation, work.replyRequestId) end
+				-- Account operations report their own catch; this one covers exceptions outside them.
+				-- The bridge's installed metric port records it, so this request layer never names report storage.
+				pcall(function()
+					local port = work.bridge ~= nil and work.bridge.ResilienceMetricPort or nil
+					if port == nil or port.exception == nil then return end
+					port.exception({ eventType = "REQUEST_EXCEPTION",
+						code = "RPC_APPLICATION_EXCEPTION", ruleId = "RPC.APPLICATION.EXCEPTION",
+						failureLocation = "Shared/Networking/GameRequestBridgeSupportLogic.mlua:RunQueuedRequest",
+						requestOperation = work.functionName, requestKind = "USER_MUTATION", severity = "SEV2" })
+				end)
 				log_error("DE-SECURITY RPC_APPLICATION_EXCEPTION function=" .. work.functionName)
 			end
 		end
@@ -528,6 +603,14 @@ script GameRequestBridgeSupportLogic extends Logic
 		if queue.dropped > 0 then
 			log_warning("DE-SECURITY RPC_QUEUE_LIMIT dropped=" .. tostring(queue.dropped))
 		end
+		-- A drained queue makes "never admitted" final for proof queries that arrived while work was queued.
+		if isvalid(bridge) then pcall(function() bridge:ResolveSilentWaiters() end) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasQueuedRequests(Entity owner)
+		-- True while this account's serialized request queue is still running or holding work.
+		return isvalid(owner) and self._T.requestQueues ~= nil and self._T.requestQueues[owner.Id] ~= nil
 	end
 
 	@ExecSpace("ServerOnly")
@@ -580,6 +663,11 @@ script GameRequestBridgeSupportLogic extends Logic
 		local queue = self._T.requestQueues ~= nil and self._T.requestQueues[owner.Id] or nil
 		if queue ~= nil then queue.items = {} end
 		local bridge=owner:GetComponent("script.GameRequestBridgeComponent")
+		if isvalid(bridge) then
+			bridge._T.observedResultCandidate, bridge._T.observedResults = nil, nil
+			bridge._T.observedResultWaiters = nil
+			bridge.ResilienceMetricPort = nil
+		end
 		local supportQueue=isvalid(bridge) and bridge._T.supportRequestQueue or nil
 		if supportQueue~=nil then
 			supportQueue.closed=true supportQueue.items={} supportQueue.bytes=0 bridge._T.supportRequestQueue=nil

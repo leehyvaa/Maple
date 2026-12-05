@@ -51,20 +51,40 @@ class ManualReplayRetentionFailureRegression(base._ManualReplayRetentionBacklogB
         ''')
 
     def test_failed_claim_commit_restores_reservation_after_cleanup(self):
+        # 922076a5d/5976426d5: an uncertain commit no longer fails the whole load. The
+        # domains stay protected until the original submission is confirmed late.
         self.lua.execute('''
+            local resilienceEnabled=_ResiliencePolicyLogic.IsEnabled
+            _ResiliencePolicyLogic.IsEnabled=function()return true end
+            _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds or 0
             assertReply(claimNext(21),true,'OK')
             freshFinished(22)
             local before=durable.RunHistory
             commitFails=true
             assertReply(sendClaim(),false,'SAVE_FAILED')
+            local requestId=requestFrames[#requestFrames].requestId
             assert(history.PayloadJson==before and durable.RunHistory==before)
-            assert(#deleteAttempts==1 and not manager.LoadComplete)
-            restoreDomains();manager.LoadComplete=true;manager.LoadSucceeded=true;manager.RequestReady=true
-            coordinator:Initialize();commitFails=false
-            assertReply(sendClaim(requestFrames[#requestFrames].requestId),true,'OK')
-            assert(#deleteAttempts==1 and missingDeletes==0) -- confirmed absence completes the retry without another Delete
+            assert(#deleteAttempts==1 and manager.LoadComplete and manager.RequestReady)
+            local pending=coordinator._T.pendingWriteRecovery;assert(pending~=nil)
+            assert(not coordinator:CanWriteDomains({'RunHistory'}))
+            -- The original native submission finishes late. Do not run Claim again to make it succeed.
+            for key,raw in pairs(pending.values)do
+                if retentionDescriptors[key]~=nil then
+                    durable[key]=key=='RunHistory' and decodeHistory(raw) or raw
+                    if key=='RunHistory' then durableStored.RunHistory=raw end
+                else records['manual-owner'][key]=raw end
+            end
+            commitFails=false;_UtilLogic.ElapsedSeconds=pending.nextCheckAt
+            coordinator:ResumeWriteRecovery(pending.incidentId)
+            assert(coordinator._T.pendingWriteRecovery==nil and manager.RequestReady)
+            assert(coordinator:CanWriteDomains({'RunHistory'}))
+            local count=aggregateAttempts
+            assertReply(sendClaim(requestId),true,'OK')
+            assert(aggregateAttempts==count,'completed request committed twice')
+            assert(#deleteAttempts==1 and missingDeletes==0) -- the retry completes without another Delete
             assert(reservationCount(durable.RunHistory)==1)
             assertRetainedReplays()
+            _ResiliencePolicyLogic.IsEnabled=resilienceEnabled
         ''')
 
     def test_rejected_and_duplicate_claims_do_not_delete(self):

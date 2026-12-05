@@ -59,17 +59,17 @@ script CombatSkillCatalogLogic extends Logic
 		if not self:EnsureLoaded() or uniqueSkillId == nil or uniqueSkillId == "" then
 			return ""
 		end
-		return _SkillDefinitionCatalogLogic:CanonicalUniqueSkillId(uniqueSkillId)
+		return _SkillDefinitionCatalogLogic:CanonicalOwnedUniqueSkillId(uniqueSkillId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table LookupSlotSkill(string skillId)
-		return _SkillDefinitionCatalogLogic:GetSkill(skillId)
+		return _SkillDefinitionCatalogLogic:GetOwnedSkill(skillId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table LookupUniqueSkill(string uniqueSkillId)
-		return _SkillDefinitionCatalogLogic:GetUniqueSkill(uniqueSkillId)
+		return _SkillDefinitionCatalogLogic:GetOwnedUniqueSkill(uniqueSkillId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -206,7 +206,7 @@ script CombatSkillCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildRuntimeSkill(string skillId, integer tickMs)
 		-- Builds runtime skill from validated input without changing authority.
-		local skill = _SkillDefinitionCatalogLogic:GetSkill(skillId)
+		local skill = _SkillDefinitionCatalogLogic:GetOwnedSkill(skillId)
 		if skill == nil then
 			return nil
 		end
@@ -485,7 +485,7 @@ script CombatSkillCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetHeadlessSkill(string skillId)
 		-- Returns headless skill for the current caller.
-		local definition = _SkillDefinitionCatalogLogic:GetSkill(skillId)
+		local definition = _SkillDefinitionCatalogLogic:GetOwnedSkill(skillId)
 		if definition == nil or definition.kind ~= "ACTIVE" then
 			return nil
 		end
@@ -532,7 +532,7 @@ script CombatSkillCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetSkill(string skillId)
 		-- Returns skill for the current caller.
-		local slot = _SkillDefinitionCatalogLogic:GetSkill(skillId)
+		local slot = _SkillDefinitionCatalogLogic:GetOwnedSkill(skillId)
 		if slot ~= nil then
 			local runtime = self:BuildRuntimeSkill(slot.id, self:RuntimeInteger("STEP_MS"))
 			local headless = self:GetHeadlessSkill(slot.id)
@@ -542,7 +542,7 @@ script CombatSkillCatalogLogic extends Logic
 			return runtime
 		end
 		local uniqueId = self:NormalizeUniqueSkillId(skillId)
-		local unique = _SkillDefinitionCatalogLogic:GetUniqueSkill(uniqueId)
+		local unique = _SkillDefinitionCatalogLogic:GetOwnedUniqueSkill(uniqueId)
 		if unique == nil then
 			return nil
 		end
@@ -557,7 +557,7 @@ script CombatSkillCatalogLogic extends Logic
 		-- Returns skill at level for the current caller.
 		local normalizedUniqueId = self:NormalizeUniqueSkillId(skillId)
 		if normalizedUniqueId ~= "" then
-			local unique = _SkillDefinitionCatalogLogic:GetUniqueSkill(normalizedUniqueId)
+			local unique = _SkillDefinitionCatalogLogic:GetOwnedUniqueSkill(normalizedUniqueId)
 			return { id = unique.id,
 				name = unique.name,
 				grade = unique.generation_grade,
@@ -565,7 +565,7 @@ script CombatSkillCatalogLogic extends Logic
 				effects = self:ResolveUniqueEffects(unique.id,
 				level) }
 		end
-		local slot = _SkillDefinitionCatalogLogic:GetSkill(skillId)
+		local slot = _SkillDefinitionCatalogLogic:GetOwnedSkill(skillId)
 		if slot ~= nil then
 			return self:BuildRuntimeSkill(slot.id, math.max(1, tickMs))
 		end
@@ -581,7 +581,7 @@ script CombatSkillCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ResolveUniqueEffects(string uniqueSkillId, integer level)
 		-- Performs resolve unique effects within the script's declared authority.
-		local skill = _SkillDefinitionCatalogLogic:GetUniqueSkill(self:NormalizeUniqueSkillId(uniqueSkillId))
+		local skill = _SkillDefinitionCatalogLogic:GetOwnedUniqueSkill(self:NormalizeUniqueSkillId(uniqueSkillId))
 		if skill == nil then
 			return {}
 		end

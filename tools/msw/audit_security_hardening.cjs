@@ -106,9 +106,10 @@ demand(bid.includes('BeginMarketBid') && !bid.includes('SpendGoldOnce'),'market 
 const reconcile=body(application,'ReconcileOneBid');
 demand(reconcile.includes('bid.bidRecorded ~= true') && reconcile.indexOf('ResolveMarketBid')>reconcile.indexOf('bid.bidRecorded ~= true'),'refund needs a persisted market decision');
 demand(reconcile.indexOf('"ACK_BID"')>reconcile.indexOf('"MARKET_BID_RESOLVE"'),'shared receipt ACK precedes terminal local save');
-demand(!body(application,'ReleaseCharacter_ActivateListing').includes('Rollback('),'committed release can restore an old snapshot');
-const release=body(application,'ReconcileReleaseOutbox');
-demand(release.indexOf(':Begin(')>release.indexOf('"ACTIVATE_RELEASE"'),'release rollback snapshot spans a yielding global activation');
+// 2026-10-21: a release no longer lists the member; neither path may write the shared market.
+demand(!body(application,'ReleaseCharacter').includes('ExecuteMarketCommand')
+  && !body(application,'ReleaseCharacter_CommitLocal').includes('ExecuteMarketCommand'),'release must not create a market listing');
+demand(!body(application,'ReconcileReleaseOutbox').includes('ExecuteMarketCommand'),'legacy release outbox is acknowledged without publishing');
 const storage=read('RootDesk/MyDesk/Market/Storage/TransferMarketStorageLogic.mlua');
 demand(!body(storage,'LoadState').includes('storage:SetAndWait('),'market initialization may overwrite another server');
 const result={ok:failures.length===0,serverRpcs:endpoints.size,rateRows:rates.length,failures};

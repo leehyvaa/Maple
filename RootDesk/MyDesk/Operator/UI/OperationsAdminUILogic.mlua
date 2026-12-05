@@ -93,6 +93,8 @@ script OperationsAdminUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ConfigureForm()
 		local tab = self.CurrentTab
+		-- Keep a hand-written global mail before the shared fields below are cleared.
+		_GlobalMailComposeUILogic:Detach()
 		local labels = {}
 		if tab == "EVENT" then labels = {"event_id", "preview", "start", "end", "close", "enabled"}
 		elseif tab == "MESSAGE" then labels = {"message_id", "start", "end", "interval", "duration", "priority", "message_text"}
@@ -110,22 +112,53 @@ script OperationsAdminUILogic extends Logic
 		end
 		local toggle = self:Control("Content/Editor/Toggle")
 		toggle.Enable = tab == "EVENT" or tab == "FLAG"
-		toggle.UITransformComponent.anchoredPosition = Vector2(126, tab == "EVENT" and -132 or 100)
+		-- The toggle takes the hidden input's place on the "enabled" label's row.
+		for i, label in ipairs(labels) do
+			if label == "enabled" then
+				local row = self:Control("Content/Editor/Label" .. tostring(i - 1)).UITransformComponent.anchoredPosition
+				toggle.UITransformComponent.anchoredPosition = Vector2(126, row.y)
+			end
+		end
 		self:SetToggle(true)
 		self.BodyText.Text = self:Copy("guide_" .. tab)
 			self.StatusText.Text = self:Copy("steps_review")
 		self.ApplyButton.Entity.Enable = tab ~= "AUDIT"
 		self.ApplyButton.Entity.TextGUIRendererComponent.Text = self:Copy("review")
 		self.DeleteButton.Entity.Enable = false
+		self:SetEndNewVisible(false)
 		self:Control("New").Enable = tab == "EVENT" or tab == "MESSAGE" or tab == "MAIL"
 		self:Control("New").TextGUIRendererComponent.Text = self:Copy("new_" .. tab)
 		self.ConfirmPopup.Enable = false
 		self.PendingCommand = ""
 		self.PendingFormAction = ""
 		self.PendingFormFields = {}
-		self:Control("Content/Editor/TemplatePicker").Enable = tab == "MAIL"
-		self:Control("Content/Editor/TemplateSummary").Enable = tab == "MAIL"
 			self:Control("Content/Editor/TemplateSummary").TextGUIRendererComponent.Text = self:Copy("template_summary_hint")
+		self:ApplyMailMode()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyMailMode()
+		-- A new send is written by hand unless a catalog template is chosen; existing campaigns show their frozen content.
+		local mail = self.CurrentTab == "MAIL"
+		local editing = mail and self.SelectedIndex == 0
+		local custom = editing and (self.ValueInput.Text or "") == ""
+		_GlobalMailComposeUILogic:Show(editing, custom)
+		-- The hand-written title takes the template-id row; an empty template id is what marks that form.
+		if mail then
+			self.ValueInput.Entity.Enable = not custom
+			self:Control("Content/Editor/Label1").Enable = not custom
+		end
+		self:Control("Content/Editor/TemplatePicker").Enable = editing
+		self:Control("Content/Editor/TemplateSummary").Enable = mail and not custom
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetEndNewVisible(boolean visible)
+		-- Shown only for a selected campaign that still issues to new accounts; it takes the hidden apply button's place.
+		local button = self:Control("Content/Editor/EndNewButton")
+		if not isvalid(button) then return end
+		button.Enable = visible
+		if visible then button.TextGUIRendererComponent.Text = self:Copy("end_new") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -169,10 +202,17 @@ script OperationsAdminUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void WireExtra(string path, string action)
 		local entity = self:Control(path)
+		if not isvalid(entity) then log_warning("DE-OPS EDITOR_CONTROL_MISSING path=" .. path) return end
 		local connection = entity:ConnectEvent(ButtonClickEvent, function()
 			-- Maker test tools moved to the workspace TEST_TOOLS page (RunTool); only editor controls remain here.
 			if action == "NEW" then self:NewEntry()
-			elseif action == "TOGGLE" then self:SetToggle(not self.ToggleValue) end
+			elseif action == "TOGGLE" then self:SetToggle(not self.ToggleValue)
+			elseif action == "MAIL_ADD" then _OperatorWorkspaceUILogic:BeginGlobalMailAsset()
+			elseif action == "MAIL_CUSTOM" then
+				-- Leaves the catalog template and returns to the hand-written fields.
+				self.ValueInput.Text = ""
+				self:UpdateTemplateSummary()
+			elseif action == "MAIL_END_NEW" then self:PrepareEndNew() end
 		end)
 		table.insert(self.ExtraBindings, { entity = entity, connection = connection })
 	end
@@ -198,6 +238,9 @@ script OperationsAdminUILogic extends Logic
 		self.GridRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity) self:UpdateGridCell(index, entity) end
 		self:WireExtra("New", "NEW")
 		self:WireExtra("Content/Editor/Toggle", "TOGGLE")
+		self:WireExtra("Content/Editor/MailCompose/Custom/AddItem", "MAIL_ADD")
+		self:WireExtra("Content/Editor/MailCompose/WriteCustom", "MAIL_CUSTOM")
+		self:WireExtra("Content/Editor/EndNewButton", "MAIL_END_NEW")
 		_OperatorWorkspaceUILogic:Install(self:BuildWorkspaceContext())
 		_OperatorPlayerManagementUILogic:Install(self:BuildPlayerContext())
 	end
@@ -286,10 +329,15 @@ script OperationsAdminUILogic extends Logic
 				label = self:FeatureName(item.flagId) .. " | " .. self:Copy(tostring(item.value) == "true" and "on_short" or "off_short"), key = item.flagId,
 				value = tostring(item.value), detail = item.clientSync and "PUBLIC" or "SERVER_ONLY" }) end
 		elseif tab == "MAIL" then
-			for _, item in ipairs(self.AdminSnapshot.campaigns or {}) do table.insert(self.GridRows, {
-				label = item.campaignId .. " | " .. self:Copy(item.revoked and "revoked" or "active"), key = item.campaignId,
+			for _, item in ipairs(self.AdminSnapshot.campaigns or {}) do
+				-- Ended campaigns still reach accounts created before the end; only new accounts stop receiving them.
+				local endedAt = tonumber(item.newAccountsEndedAtUtcMs) or 0
+				local status = item.revoked and "revoked" or endedAt > 0 and "mail_status_ended" or "active"
+				table.insert(self.GridRows, {
+				label = item.campaignId .. " | " .. self:Copy(status), key = item.campaignId,
 				value = item.templateId, revoked = item.revoked == true, templateSnapshot = item.templateSnapshot,
-				detail = item.revoked and "REVOKED" or "ACTIVE" }) end
+				audience = tostring(item.audience or "ALL"), ended = endedAt > 0, endedAtUtcMs = endedAt,
+				detail = item.revoked and "REVOKED" or endedAt > 0 and "ENDED" or "ACTIVE" }) end
 		elseif tab == "AUDIT" then
 			local auditRows = self.AdminSnapshot.audit
 			if self.AdminSnapshot.auditState == "UNAVAILABLE" then auditRows = self._T.adminAuditRows end
@@ -317,6 +365,19 @@ script OperationsAdminUILogic extends Logic
 		elseif self.CurrentTab == "MESSAGE" then self.PendingFormAction = "messagedelete" self.PendingFormFields = { messageId = row.key }
 		else self.PendingFormAction = "mailrevoke" self.PendingFormFields = { campaignId = row.key } end
 		self:ReviewCommand(self.PendingCommand, self:Copy("delete_" .. self.CurrentTab) .. "\n" .. row.key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareEndNew()
+		-- Review first: ending stops accounts created from now on; older accounts and sent mail are unchanged.
+		local row = self.GridRows[self.SelectedIndex]
+		if self.CurrentTab ~= "MAIL" or row == nil or (row.key or "") == "" or row.revoked or row.ended then
+			self.StatusText.Text = self:Copy("select_required") return
+		end
+		self.PendingCommand = "mailendnew " .. row.key
+		self.PendingFormAction = "mailendnew"
+		self.PendingFormFields = { campaignId = row.key }
+		self:ReviewCommand(self.PendingCommand, self:Copy("end_new_MAIL") .. "\n" .. row.key .. "\n" .. self:Copy("end_new_note"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -356,10 +417,10 @@ script OperationsAdminUILogic extends Logic
 		elseif self.CurrentTab == "FLAG" then self:SetToggle(row.value == "true")
 		elseif self.CurrentTab == "MAIL" then
 			self.ValueInput.Text = row.value
-			self:Control("Content/Editor/TemplatePicker").Enable = false
 			self:UpdateTemplateSummary()
 			self.ApplyButton.Entity.Enable = false
-			self.BodyText.Text = self:Copy(row.revoked and "mail_revoked" or "mail_active")
+			self.BodyText.Text = self:Copy(row.revoked and "mail_revoked" or row.ended and "mail_ended" or "mail_active")
+			self:SetEndNewVisible(not row.revoked and not row.ended)
 		else self.BodyText.Text = row.detail end
 		self.DeleteButton.Entity.Enable = self.CurrentTab == "EVENT" or self.CurrentTab == "MESSAGE" or (self.CurrentTab == "MAIL" and not row.revoked)
 		self.DeleteButton.Entity.TextGUIRendererComponent.Text = self:Copy(self.CurrentTab == "MAIL" and "revoke" or "delete")
@@ -375,7 +436,10 @@ script OperationsAdminUILogic extends Logic
 		if tab == "FLAG" then return "flag " .. key .. " " .. tostring(self.ToggleValue) end
 		if tab == "MAIL" then
 			local template = self.ValueInput.Text or ""
-			if self.SelectedIndex ~= 0 or string.match(template, "^[%w_%-%.]+$") == nil then return "" end
+			if self.SelectedIndex ~= 0 then return "" end
+			-- An empty template is the hand-written form; its content travels only as a structured field.
+			if template == "" then return "mailglobal OPERATOR_GLOBAL_CUSTOM " .. key end
+			if string.match(template, "^[%w_%-%.]+$") == nil then return "" end
 			return "mailglobal " .. template .. " " .. key
 		end
 		if tab ~= "EVENT" and tab ~= "MESSAGE" then return "" end
@@ -414,9 +478,20 @@ script OperationsAdminUILogic extends Logic
 		elseif self.CurrentTab == "MESSAGE" then self.PendingFormAction = "messageupsert" self.PendingFormFields = { messageId = key, schedule = schedule }
 		elseif self.CurrentTab == "FLAG" then self.PendingFormAction = "flag" self.PendingFormFields = { flagId = key, value = tostring(self.ToggleValue) }
 		elseif self.CurrentTab == "MAIL" then
-			local template = self:FindMailTemplate(self.ValueInput.Text or "")
-				if template == nil then self.StatusText.Text = self:Copy("mail_template_required") self.PendingCommand = "" return end
-			self.PendingFormAction = "mailglobal" self.PendingFormFields = { templateId = self.ValueInput.Text, campaignId = key }
+			local compose = _GlobalMailComposeUILogic
+			local audience = compose:Audience()
+			if audience == "" then self.StatusText.Text = compose:Copy("audience_required") self.PendingCommand = "" return end
+			if (self.ValueInput.Text or "") == "" then
+				local content = compose:BuildContentJson()
+				if content == "" then self.StatusText.Text = compose:Copy(compose:MissingReason()) self.PendingCommand = "" return end
+				self.PendingFormAction = "mailglobal"
+				self.PendingFormFields = { templateId = "OPERATOR_GLOBAL_CUSTOM", campaignId = key, audience = audience, contentJson = content }
+			else
+				local template = self:FindMailTemplate(self.ValueInput.Text or "")
+					if template == nil then self.StatusText.Text = self:Copy("mail_template_required") self.PendingCommand = "" return end
+				self.PendingFormAction = "mailglobal"
+				self.PendingFormFields = { templateId = self.ValueInput.Text, campaignId = key, audience = audience }
+			end
 		end
 		local summary = self:Copy("review_" .. self.CurrentTab)
 		for i, label in ipairs(self.FieldLabels) do
@@ -425,10 +500,15 @@ script OperationsAdminUILogic extends Logic
 		end
 			self.StatusText.Text = self:Copy("steps_review")
 		if self.CurrentTab == "MAIL" then
+			local compose = _GlobalMailComposeUILogic
+			local audienceLine = "\n" .. compose:AudienceText(self.PendingFormFields.audience or "ALL")
 			local template = self:FindMailTemplate(self.ValueInput.Text)
-				if template ~= nil then summary = summary .. "\n" .. _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("mail_review_title"), { tostring(template.title) })
-					.. "\n" .. self:Copy("mail_target_all")
-				.. _OperatorOperationPresenterLogic:MailAttachments(template.attachmentJson) end
+			if (self.ValueInput.Text or "") == "" then
+				summary = summary .. "\n" .. _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("mail_review_title"), { tostring(compose.Draft.title) })
+					.. audienceLine .. "\n" .. compose:Copy("attachments") .. ": " .. compose:AttachmentText()
+					.. "\n" .. tostring(compose.Draft.message or "")
+			elseif template ~= nil then summary = summary .. "\n" .. _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("mail_review_title"), { tostring(template.title) })
+				.. audienceLine .. _OperatorOperationPresenterLogic:MailAttachments(template.attachmentJson) end
 		end
 		self:ReviewCommand(self.PendingCommand, summary)
 	end
@@ -472,10 +552,18 @@ script OperationsAdminUILogic extends Logic
 			and selected.templateSnapshot ~= nil then template = selected.templateSnapshot end
 			local summary = self:Copy("mail_template_missing")
 			if template ~= nil then
-				summary = _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("mail_template_summary"), { tostring(template.title or ""), tostring(template.sender or ""), tostring(template.retentionDays or "") })
+				local sender = tostring(template.sender or "")
+				if sender == "mail.operator.sender" then sender = _PresentationCopyCatalogLogic:Text(sender) end
+				summary = _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("mail_template_summary"), { tostring(template.title or ""), sender, tostring(template.retentionDays or "") })
 					.. _OperatorOperationPresenterLogic:MailAttachments(template.attachmentJson) .. "\n" .. tostring(template.message or "")
 		end
+		if selected ~= nil and selected.key == self.KeyInput.Text then
+			local status = _GlobalMailComposeUILogic:AudienceText(selected.audience or "ALL")
+			if selected.ended then status = status .. "\n" .. string.format(self:Copy("mail_ended_at"), self:FormatDate(selected.endedAtUtcMs or 0)) end
+			summary = status .. "\n" .. summary
+		end
 		self:Control("Content/Editor/TemplateSummary").TextGUIRendererComponent.Text = summary
+		self:ApplyMailMode()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -490,6 +578,7 @@ script OperationsAdminUILogic extends Logic
 		self.AuthorizationRequestId = "admin-refresh:" .. _UtilLogic:NewGuid()
 		self.AuthorizationRequestAge = 0
 			self.StatusText.Text = self:Copy("refreshing_authorization")
+		self:TrackAuthorizationRequest()
 		_GameRequestBridgeFeatureLogic:RequestGetOperatorCommands(bridge, "", self.AuthorizationRequestId)
 	end
 
@@ -504,6 +593,12 @@ script OperationsAdminUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Opens the audited operator surface without bypassing authorization on mutations.
+		self:EndAuthorizationWait()
+		self.CanInspectAccount=false
+		self.AuthorizedCommandCandidates={}
+		self:ClearAdminAudit()
+		self.AdminSnapshot={}
+		_OperatorWorkspaceUILogic:RevokeReadAccess()
 		self.ScreenRoot.Enable = false
 		if isvalid(self.ConfirmPopup) then self.ConfirmPopup.Enable = false end
 		self.SnapshotRefresh = false
@@ -513,12 +608,14 @@ script OperationsAdminUILogic extends Logic
 		self.AuthorizationRequestId = "admin-auth:" .. _UtilLogic:NewGuid()
 		self.AuthorizationRequestAge = 0
 		local bridge = self:GetBridge()
-		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestGetOperatorCommands(bridge, "", self.AuthorizationRequestId)
+		if bridge ~= nil then self:TrackAuthorizationRequest();_GameRequestBridgeFeatureLogic:RequestGetOperatorCommands(bridge, "", self.AuthorizationRequestId)
 		else _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Close()
+		-- The private authorization observer belongs to this visit, never to the next open.
+		self:EndAuthorizationWait()
 		self.AuthorizationRetryDelay = 0
 		-- Returns to product home through canonical navigation.
 		self.AuthorizationRequestId = ""
@@ -530,6 +627,8 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		-- A closed visit cannot receive authority or republish old protected content.
+		self:EndAuthorizationWait()
 		self._T.authUnavailable = false
 		self.AuthorizationRetryDelay = 0
 		self.AuthorizationRetryCount = 0
@@ -545,12 +644,15 @@ script OperationsAdminUILogic extends Logic
 		self.PendingSupportProfile = ""
 		_OperatorWorkspaceUILogic:ResetSession()
 		_OperatorPlayerManagementUILogic:ResetSession()
+		_GlobalMailComposeUILogic:Reset()
 		self.GridRows = {}
 		self.KeyInput.Text = ""
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		-- End UI observers before native lifetime handlers disconnect.
+		self:EndAuthorizationWait()
 		self:ClearAdminAudit()
 		self.AuthorizationRetryDelay = 0
 		self.AuthorizationRetryCount = 0
@@ -588,18 +690,21 @@ script OperationsAdminUILogic extends Logic
 		self.AuthorizationRequestAge = 0
 		self.SnapshotRefresh = false
 		self._T.authUnavailable = true
-		if not self.ScreenRoot.Enable then
-			self.ScreenRoot.Enable = true
-			_OperatorWorkspaceUILogic:Enter()
-		end
-		local page = _OperatorWorkspaceUILogic.PageId
-		if page == "EVENTS" or page == "ANNOUNCEMENTS" or page == "FLAGS" or page == "GLOBAL_MAIL" then
-			-- ShowCatalog hid this content while waiting. A failed refresh must reveal the retained snapshot again.
-			_OperatorWorkspaceUILogic:Show(page)
-		end
-		_OperatorWorkspaceViewSupportLogic:SetOwnRoleState("unavailable")
-		_OperatorWorkspaceViewSupportLogic:SetText("PageHint", _PresentationCopyCatalogLogic:Text("ui.p2.admin2.own_role.retry_hint"))
-		if self.AuthorizationRetryCount < 3 then self.AuthorizationRetryDelay = self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS end
+		self:ScheduleAuthorizationRead()
+		local displayed=pcall(function()
+			if not self.ScreenRoot.Enable then
+				self.ScreenRoot.Enable = true
+				_OperatorWorkspaceUILogic:Enter()
+			end
+			local page = _OperatorWorkspaceUILogic.PageId
+			if page == "EVENTS" or page == "ANNOUNCEMENTS" or page == "FLAGS" or page == "GLOBAL_MAIL" then
+				-- ShowCatalog hid this content while waiting. A failed refresh retains its verified snapshot.
+				_OperatorWorkspaceUILogic:Show(page)
+			end
+			_OperatorWorkspaceViewSupportLogic:SetOwnRoleState("unavailable")
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHint", _PresentationCopyCatalogLogic:Text("ui.p2.admin2.own_role.retry_hint"))
+		end)
+		if not displayed then log_warning("DE-OPS AUTH_STATUS_DISPLAY_FAILED") end
 		log_warning("DE-OPS AUTH_READ_UNAVAILABLE retained=true")
 	end
 
@@ -607,45 +712,61 @@ script OperationsAdminUILogic extends Logic
 	@EventSender("LocalPlayer")
 	handler OnAuthorizationResult(UIPresentationEvent event)
 		-- Only the current authorization request may reveal or refresh this workspace.
-		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "GetOperatorCommands" or self.AuthorizationRequestId == "" then return end
+		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "GetOperatorCommands" then return end
+		local state=self._T.authorizationWait
+		if state~=nil and (not isvalid(state.player) or _UserService.LocalPlayer~=state.player) then return end
+		local expected=state~=nil and state.id or self.AuthorizationRequestId
+		if expected=="" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope == nil or envelope.clientActionId ~= self.AuthorizationRequestId then return end
+		if envelope == nil or envelope.clientActionId ~= expected then return end
+		if state~=nil then
+			_UIRequestWaitLogic:Resolve(state.owner,expected);_UIRequestWaitLogic:CancelRead(state.owner);state.id=""
+		end
 		self.AuthorizationRequestId = ""
 		self.AuthorizationRequestAge = 0
 		if not envelope.ok then
 			if envelope.code == "FORBIDDEN" or envelope.code == "OPERATOR_FORBIDDEN" or envelope.code == "FEATURE_DISABLED" then
-				self:ClearAdminAudit()
-				_OperatorWorkspaceUILogic:RevokeReadAccess()
+				self:EndAuthorizationWait()
+				self.CanInspectAccount=false;self.AuthorizedCommandCandidates={}
 				_FeatureClientLogic.AdminAuthorized = false
-				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+				-- A failed grid cleanup cannot keep authority or suppress private-data revocation.
+				local auditCleared=pcall(function() self:ClearAdminAudit() end)
+				local accessRevoked=pcall(function() _OperatorWorkspaceUILogic:RevokeReadAccess() end)
+				local navigated=pcall(function() _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") end)
+				if not auditCleared or not accessRevoked or not navigated then log_warning("DE-OPS AUTH_DENIED_DISPLAY_FAILED") end
 			else self:AuthorizationUnavailable() end
 			return
 		end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 		if payload == nil or payload.admin == nil then self:AuthorizationUnavailable() return end
+		if state~=nil then self.SnapshotRefresh=state.refresh end
+		self:EndAuthorizationWait()
 		self.AuthorizationRetryDelay = 0
 		self.AuthorizationRetryCount = 0
 		self:ApplyAdminSnapshot(payload.admin, payload.candidates or {})
-		_OperatorWorkspaceViewSupportLogic:SetOwnRole(payload.admin.ownRole)
-		if self._T.authUnavailable then
-			self._T.authUnavailable = false
-			_OperatorWorkspaceViewSupportLogic:SetText("PageHint", _PresentationCopyCatalogLogic:Text("ui.p2.admin2.own_role.recovered_hint"))
-		end
+		local recovered=self._T.authUnavailable
+		self._T.authUnavailable = false
 		self.AuthorizedCommandCandidates = payload.candidates or {}
 		local allowed = {}
 		for _, candidate in ipairs(self.AuthorizedCommandCandidates) do allowed[candidate.keyword] = true end
 		self.CanInspectAccount = allowed.accountinspect == true
 		if not self.CanInspectAccount then _OperatorWorkspaceUILogic:RevokeReadAccess() end
-		self.ScreenRoot.Enable = true
-		if self.SnapshotRefresh then
-			self.SnapshotRefresh = false
-			-- Applying a response must not issue another refresh or replace an unrelated form.
-			local page = _OperatorWorkspaceUILogic.PageId
-			if page == "EVENTS" or page == "ANNOUNCEMENTS" or page == "FLAGS" or page == "GLOBAL_MAIL" then
-				_OperatorWorkspaceUILogic:Show(page)
-			end
-		else _OperatorWorkspaceUILogic:Enter() end
-		if self.AdminSnapshot.auditState == "UNAVAILABLE" then self.StatusText.Text = self:AdminAuditWarning() end
+		local refresh=self.SnapshotRefresh
+		self.SnapshotRefresh = false
+		local displayed=pcall(function()
+			self.ScreenRoot.Enable = true
+			_OperatorWorkspaceViewSupportLogic:SetOwnRole(payload.admin.ownRole)
+			if recovered then _OperatorWorkspaceViewSupportLogic:SetText("PageHint", _PresentationCopyCatalogLogic:Text("ui.p2.admin2.own_role.recovered_hint")) end
+			if refresh then
+				-- Applying a response must not issue another refresh or replace an unrelated form.
+				local page = _OperatorWorkspaceUILogic.PageId
+				if page == "EVENTS" or page == "ANNOUNCEMENTS" or page == "FLAGS" or page == "GLOBAL_MAIL" then
+					_OperatorWorkspaceUILogic:Show(page)
+				end
+			else _OperatorWorkspaceUILogic:Enter() end
+			if self.AdminSnapshot.auditState == "UNAVAILABLE" then self.StatusText.Text = self:AdminAuditWarning() end
+		end)
+		if not displayed then log_warning("DE-OPS AUTH_READY_DISPLAY_FAILED") end
 		log("DE-OPS READY page=" .. _OperatorWorkspaceUILogic.PageId)
 	end
 
@@ -701,24 +822,50 @@ script OperationsAdminUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Bound authorization reads so lost replies cannot leave a hidden or stale workspace pending forever.
-		if self.AuthorizationRetryDelay > 0 then
-			self.AuthorizationRetryDelay = math.max(0, self.AuthorizationRetryDelay - delta)
-			if self.AuthorizationRetryDelay == 0 then
-				self.AuthorizationRetryCount += 1
-				self:RefreshSnapshot()
-			end
+		local state=self._T.authorizationWait
+		if state~=nil and (not isvalid(state.player) or _UserService.LocalPlayer~=state.player) then
+			self:EndAuthorizationWait();self.AuthorizationRequestId="";self.CanInspectAccount=false
+			self:ClearAdminAudit();_OperatorWorkspaceUILogic:RevokeReadAccess()
+			return
 		end
-		if self.AuthorizationRequestId ~= "" then
-			self.AuthorizationRequestAge += delta
-			if self.AuthorizationRequestAge > self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS then
-				self.AuthorizationRequestId = ""
-				self.AuthorizationRequestAge = 0
-				self.SnapshotRefresh = false
-				log_warning("DE-OPS WORKSPACE_AUTH_TIMEOUT")
-				self:AuthorizationUnavailable()
-				return
-			end
-		end
+		if state~=nil and state.retryWanted then self:ScheduleAuthorizationRead() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EndAuthorizationWait()
+		-- Release display/read callbacks only; server authority and in-flight commands are unchanged.
+		if self._T.authorizationWait~=nil then _UIRequestWaitLogic:Close(self._T.authorizationWait.owner) end
+		self._T.authorizationWait=nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TrackAuthorizationRequest()
+		-- A fresh visit starts without a grant; the same visit may retain its last confirmed read projection.
+		local state=self._T.authorizationReuse
+		if state==nil then self:EndAuthorizationWait();state={owner={active=true},player=_UserService.LocalPlayer} end
+		state.id=self.AuthorizationRequestId;state.retryWanted=false;state.refresh=self.SnapshotRefresh
+		self._T.authorizationWait=state
+		local id=state.id
+		_UIRequestWaitLogic:Track(state.owner,"GetOperatorCommands",id,{visual=function()
+			if self._T.authorizationWait==state and not self.ScreenRoot.Enable then self:ShowAuthorizationPending() end
+		end,expired=function()
+			if self._T.authorizationWait~=state or state.id~=id then return end
+			self:AuthorizationUnavailable()
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleAuthorizationRead()
+		-- Two optional current-visit reads; OFF still leaves the neutral shell and mandatory deadlines usable.
+		local state=self._T.authorizationWait
+		if state==nil or (state.owner.waitReads or 0)>=2 then return end
+		state.retryWanted=true
+		_UIRequestWaitLogic:DeferRead(state.owner,{current=function() return self._T.authorizationWait==state and isvalid(state.player) and _UserService.LocalPlayer==state.player end,read=function()
+			self._T.authorizationReuse=state
+			local ran=pcall(function() self:RefreshSnapshot() end)
+			self._T.authorizationReuse=nil
+			if not ran then state.retryWanted=false;self.AuthorizationRequestId="" end
+		end})
 	end
 
 	@ExecSpace("ClientOnly")
@@ -731,5 +878,8 @@ script OperationsAdminUILogic extends Logic
 		end
 		self.ApplyButton.Entity.TextGUIRendererComponent.Text = self:Copy("review")
 		self:SetToggle(self.ToggleValue)
+		local endNew = self:Control("Content/Editor/EndNewButton")
+		if isvalid(endNew) and endNew.Enable then endNew.TextGUIRendererComponent.Text = self:Copy("end_new") end
+		if _GlobalMailComposeUILogic.Editing then _GlobalMailComposeUILogic:RenderLabels() end
 	end
 end

@@ -66,7 +66,7 @@ script WarehousePresentationLogic extends Logic
 			enter = badge:ConnectEvent(UITouchEnterEvent,function() self:ShowAttackTypeHelp(true) end),
 			exit = badge:ConnectEvent(UITouchExitEvent,function() self:ShowAttackTypeHelp(false) end)
 		}
-		for _, category in ipairs({"WEAPON", "ARMOR", "ACCESSORY", "CONSUMABLE", "MATERIAL", "SKILL_STONE"}) do
+		for _, category in ipairs({"WEAPON", "ARMOR", "ACCESSORY", "CONSUMABLE", "MATERIAL", "SKILL_STONE", "SOUL_STONE"}) do
 			local selected = category
 			local entity = self:Control("WarehouseTabs/" .. selected)
 			table.insert(self.Connections, { entity = entity, connection = entity:ConnectEvent(ButtonClickEvent, function() self:SelectCategory(selected) end) })
@@ -181,7 +181,7 @@ script WarehousePresentationLogic extends Logic
 			self.BrowseFilters[self:BrowseCategory()] ~= nil and "ui.warehouse.browse.empty" or "ui.warehouse.empty")
 		if active then
 			local selected = ctx.getCurrentTab() == "EQUIPMENT" and ctx.getEquipmentBrowseSlot() or ctx.getStorageCategory()
-			for _, category in ipairs({"WEAPON", "ARMOR", "ACCESSORY", "CONSUMABLE", "MATERIAL", "SKILL_STONE"}) do
+			for _, category in ipairs({"WEAPON", "ARMOR", "ACCESSORY", "CONSUMABLE", "MATERIAL", "SKILL_STONE", "SOUL_STONE"}) do
 				local tabEntity = self:Control("WarehouseTabs/" .. category)
 				local isSelected = (category == selected)
 				if isvalid(tabEntity) then
@@ -293,7 +293,7 @@ script WarehousePresentationLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string BrowseCategory()
-		-- The six tabs retain independent filters and direction for the current client session.
+		-- The seven tabs retain independent filters and direction for the current client session.
 		return self.Context.getCurrentTab() == "EQUIPMENT" and self.Context.getEquipmentBrowseSlot() or self.Context.getStorageCategory()
 	end
 
@@ -305,6 +305,8 @@ script WarehousePresentationLogic extends Logic
 	method table FilterKeys(string category)
 		-- Weapon types are single-select; other item tabs use the existing visual grade bands.
 		if category == "WEAPON" then return {"ALL", "SWORD", "BOW", "STAFF"} end
+		-- Soul stones have no grade; they filter by color (2026-10-22).
+		if category == "SOUL_STONE" then return {"ALL", "RED", "BLUE", "GREEN"} end
 		return {"ALL", "COMMON", "RARE", "EPIC", "LEGENDARY", "ULTIMATE"}
 	end
 
@@ -329,7 +331,9 @@ script WarehousePresentationLogic extends Logic
 		local ranks, ordinal = {}, {}
 		for index, row in ipairs(rows or {}) do
 			local grade = ""
-			if not equipment then
+			if category == "SOUL_STONE" then
+				grade = row.color or ""
+			elseif not equipment then
 				grade = _GrowthItemCatalogLogic:ResolveItemGrade(row.itemId or "", row.kind or "", 0)
 			elseif category ~= "WEAPON" then
 				-- Weapon filtering uses its family and sorting uses its level, so no grade is needed.
@@ -338,7 +342,8 @@ script WarehousePresentationLogic extends Logic
 			local filterKey = category == "WEAPON" and self:WeaponFilterKind(row.weaponType) or grade
 			if self:IsFilterChecked(category, filterKey) then
 				table.insert(filtered, row)
-				ranks[row] = equipment and (row.equipmentLevel or 1) or _GrowthItemCatalogLogic:GradeOrder(grade)
+				ranks[row] = equipment and (row.equipmentLevel or 1)
+					or (category == "SOUL_STONE" and (row.engravedCount or 0) or _GrowthItemCatalogLogic:GradeOrder(grade))
 				ordinal[row] = index
 			end
 		end
@@ -431,7 +436,8 @@ script WarehousePresentationLogic extends Logic
 			local data = {}
 			for _, key in ipairs(keys) do
 				table.insert(data, {key = key, label = key == "ALL" and "ui.warehouse.browse.all_types"
-					or (category == "WEAPON" and ("ui.warehouse.browse." .. string.lower(key)) or ("skill.grade." .. string.lower(key)))})
+					or (category == "WEAPON" and ("ui.warehouse.browse." .. string.lower(key))
+					or (category == "SOUL_STONE" and ("ui.soulstone.name." .. string.lower(key)) or ("skill.grade." .. string.lower(key))))})
 			end
 			dropdown:SetDataList(data)
 		end
@@ -511,7 +517,8 @@ script WarehousePresentationLogic extends Logic
 		-- skeleton under the title; only the white background stays.
 		root:GetChildByName("EquipmentLevel").Enable = item ~= nil
 		root:GetChildByName("StatsScroll").Enable = item ~= nil
-		for index=1,3 do root:GetChildByName("Engraving"..tostring(index)).Enable = item ~= nil end
+		-- Equipment no longer carries engravings (soul stones, 2026-10-22), so its socket rows stay hidden.
+		for index=1,3 do root:GetChildByName("Engraving"..tostring(index)).Enable = false end
 		badge:GetChildByName("Label").TextGUIRendererComponent.Text = attackType == "PHYSICAL" and "P" or "M"
 		badge:GetChildByName("Tooltip").Enable = false
 		badge:GetChildByName("Tooltip"):GetChildByName("Label").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(attackType == "PHYSICAL" and "ui.warehouse.attack_physical_help" or "ui.warehouse.attack_magic_help")
@@ -533,8 +540,8 @@ script WarehousePresentationLogic extends Logic
 		end
 		ctx.equipButton.Entity.Enable = false
 		ctx.unequipButton.Entity.Enable = false
-		ctx.engravingButton.Enable = item ~= nil
-		ctx.engravingButton.Entity.Enable = item ~= nil
+		ctx.engravingButton.Enable = false
+		ctx.engravingButton.Entity.Enable = false
 		if isvalid(ctx.dismantleButton) then ctx.dismantleButton.Entity.Enable = item ~= nil end
 		log("DE-WAREHOUSE DETAIL item="..selectedItemId.." lines="..tostring(#lines).." sockets=3 owner="..ownerName)
 	end

@@ -1,0 +1,81 @@
+@Logic
+script GameRequestBridgeRefineryLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that mana-refinery bridge routing is registered before RPC handling begins.
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH GAME_REQUEST_BRIDGE_REFINERY_READY") end
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetManaRefinery(GameRequestBridgeComponent s, string requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetManaRefinery", function()
+			-- Routes the refinery read through the shared authorization template.
+			_GameRequestBridgeSupportLogic:DispatchRead(s, "GetManaRefinery", callerUserId, requestId, function()
+				return _ManaRefineryApplicationLogic:GetManaRefinery(s.Entity)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestEquipManaResonator(GameRequestBridgeComponent s, integer slotIndex, string resonatorId, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ slotIndex, resonatorId, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(slotIndex) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestEquipManaResonator", function()
+			-- Routes one resonator placement through the shared mutation authorization template.
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "EquipManaResonator", callerUserId, clientActionId, function()
+				return _ManaRefineryApplicationLogic:EquipManaResonator(s.Entity, slotIndex, resonatorId, clientActionId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestUnequipManaResonator(GameRequestBridgeComponent s, integer slotIndex, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ slotIndex, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(slotIndex) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestUnequipManaResonator", function()
+			-- Routes one resonator removal through the shared mutation authorization template.
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "UnequipManaResonator", callerUserId, clientActionId, function()
+				return _ManaRefineryApplicationLogic:UnequipManaResonator(s.Entity, slotIndex, clientActionId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestSellManaStones(GameRequestBridgeComponent s, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestSellManaStones", function()
+			-- Routes one stone sale through the shared mutation authorization template.
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "SellManaStones", callerUserId, clientActionId, function()
+				return _ManaRefineryApplicationLogic:SellManaStones(s.Entity, clientActionId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestUpgradeManaRefinery(GameRequestBridgeComponent s, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestUpgradeManaRefinery", function()
+			-- Routes one refinery level-up through the shared mutation authorization template.
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "UpgradeManaRefinery", callerUserId, clientActionId, function()
+				return _ManaRefineryApplicationLogic:UpgradeManaRefinery(s.Entity, clientActionId)
+			end)
+		end)
+	end
+end

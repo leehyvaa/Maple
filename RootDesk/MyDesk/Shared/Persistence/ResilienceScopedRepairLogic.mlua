@@ -1,0 +1,238 @@
+@Logic
+script ResilienceScopedRepairLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table IndexObject(table node)
+		-- Resolve escaped field names once and reject duplicate semantic names before changing a field.
+		if node == nil or node.kind ~= 2 then return nil end
+		local fields = {}
+		for _, field in ipairs(node.items) do
+			local name = _HttpService:JSONDecode("[" .. field.key .. "]")[1]
+			if type(name) ~= "string" or fields[name] ~= nil then return nil end
+			fields[name] = field
+		end
+		return fields
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SetScalar(table node, string name, string raw)
+		-- Only the explicitly named non-economic scalar changes; every unrelated lexical node is retained.
+		local fields = self:IndexObject(node)
+		if fields == nil then return false end
+		if fields[name] ~= nil then fields[name].value = { kind=0, raw=raw }
+		else
+			local wrapped = _HttpService:JSONEncode({name})
+			table.insert(node.items, { key=string.sub(wrapped,2,#wrapped-1), value={kind=0,raw=raw} })
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EconomicFingerprint(string raw)
+		-- Comparison retains unknown fields, nulls, array/object identity and numeric spelling outside settings.
+		local parsed = _PersistenceRecordShapeCodecLogic:ParseJson(raw)
+		if not parsed.ok then return "" end
+		local fields = self:IndexObject(parsed.root)
+		if fields == nil then return "" end
+		for _, name in ipairs({ "audioSettings", "displaySettings" }) do
+			if fields[name] ~= nil then fields[name].value = { kind=0, raw='"PRESENTATION_FIELD"' } end
+		end
+		return _PersistenceAccountLayoutLogic:RenderJson(parsed.root)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPayload(string original)
+		-- This planner repairs only known presentation fields in a current, otherwise strictly valid resource record.
+		local parsed = _PersistenceRecordShapeCodecLogic:ParseJson(original)
+		if not parsed.ok then return {ok=false,code="REPAIR_SOURCE_JSON"} end
+		local fields = self:IndexObject(parsed.root)
+		if fields == nil then return {ok=false,code="REPAIR_SOURCE_FIELDS"} end
+		local data = _HttpService:JSONDecode(original)
+		if type(data) ~= "table" or data.schemaVersion ~= 4 then return {ok=false,code="REPAIR_SOURCE_VERSION"} end
+		local checked = _PlayerResourceMigrationSupportLogic:SupportValidateStoredSettings(data)
+		if not checked.ok then return checked end
+		if #(checked.presentationRepairs or {}) == 0 then return {ok=false,code="REPAIR_NOT_NEEDED"} end
+		local flags = {}
+		for _, name in ipairs(checked.presentationRepairs) do
+			local field = fields[name]
+			if field == nil then return {ok=false,code="REPAIR_SOURCE_MISSING"} end
+			local node = field.value
+			if node.kind ~= 2 then node = {kind=2,items={}}; field.value = node end
+			if not self:SetScalar(node,"schemaVersion","1") then return {ok=false,code="REPAIR_DUPLICATE_SETTING"} end
+			if name == "audioSettings" then
+				table.insert(flags,"RESILIENCE_REPAIR_AUDIO_V1_ENABLED")
+				for _, setting in ipairs({ "masterVolume", "bgmVolume", "sfxVolume" }) do
+					local value = type(data.audioSettings) == "table" and data.audioSettings[setting] or nil
+					if type(value) ~= "number" or value ~= value then value = 1 end
+					value = math.max(0,math.min(1,value))
+					local wrapped = _HttpService:JSONEncode({value})
+					if not self:SetScalar(node,setting,string.sub(wrapped,2,#wrapped-1)) then return {ok=false,code="REPAIR_DUPLICATE_SETTING"} end
+				end
+			elseif name == "displaySettings" then
+				table.insert(flags,"RESILIENCE_REPAIR_DISPLAY_V1_ENABLED")
+				local value = type(data.displaySettings) == "table" and data.displaySettings.reducedMotion == true
+				if not self:SetScalar(node,"reducedMotion",value and "true" or "false") then return {ok=false,code="REPAIR_DUPLICATE_SETTING"} end
+			else return {ok=false,code="REPAIR_RULE_UNKNOWN"} end
+		end
+		local value = _PersistenceAccountLayoutLogic:RenderJson(parsed.root)
+		if self:EconomicFingerprint(original) ~= self:EconomicFingerprint(value) then return {ok=false,code="REPAIR_ECONOMIC_CHANGE"} end
+		local candidate = _HttpService:JSONDecode(value)
+		if not _PlayerResourceSupportLogic:SupportValidatePayload(candidate) then return {ok=false,code="REPAIR_VALIDATION_FAILED"} end
+		return {ok=true,value=value,flagIds=flags,fields=checked.presentationRepairs}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPlan(Entity owner)
+		-- Planning uses only this account's loaded bytes; normal accounts never add a storage request.
+		if not isvalid(owner) then return {ok=false,code="REPAIR_OWNER_MISSING"} end
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		local resource = owner:GetComponent("script.PlayerResourceComponent")
+		local reason = manager ~= nil and (manager._T.loadIsolatedDomains or {}).Resources or nil
+		if save == nil or resource == nil or reason == nil then return {ok=false,code="REPAIR_NOT_ISOLATED"} end
+		local built = self:BuildPayload(resource.PayloadJson)
+		if not built.ok then return built end
+		if not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED") then return {ok=false,code="REPAIR_RELOAD_DISABLED"} end
+		for _, flag in ipairs(built.flagIds) do
+			if not _ResiliencePolicyLogic:IsEnabled(flag) then return {ok=false,code="REPAIR_DISABLED"} end
+		end
+		local encoded = _PersistenceDomainRegistryLogic:EncodePayloads({Resources=built.value},{"Resources"})
+		if not encoded.ok then return encoded end
+		local layout = save._T.accountLayout
+		local physical = _PersistenceAccountLayoutLogic:Prepare(layout,encoded.values,{"Resources"},false)
+		if not physical.ok then return physical end
+		local before = {}
+		for _, key in ipairs(physical.keys) do
+			local raw = (layout.physicalConfirmed or {})[key]
+			if type(raw) ~= "string" or raw == "" then return {ok=false,code="REPAIR_PREIMAGE_MISSING"} end
+			before[key] = raw
+		end
+		local copies = _PersistenceBootstrapWriteBatchLogic:AddQuarantineCopies(physical,{"Resources"},layout,
+			layout.physicalConfirmed,_UtilLogic:NewGuid())
+		if not copies.ok then return copies end
+		local quarantineKey = copies.copies[1].key
+		local plan = { ruleId="PRESENTATION_SETTINGS_V1",flagId=built.flagIds[1],flagIds=built.flagIds,
+			domainKey="Resources",originalPayload=resource.PayloadJson,newPayload=built.value,
+			physical=physical,before=before,absentBefore={[quarantineKey]=true},quarantineKey=quarantineKey,
+			sourceIsolationIdentity={reason=reason,revision=resource._T.loadIsolationRevision or 0},
+			sourceBlockedDomains=_PersistenceDomainRegistryLogic:LoadIsolationBlockedDomains("Resources") }
+		return {ok=true,plan=plan}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidatePlan(Entity owner, table plan, boolean requireFlags)
+		-- Recheck the exact source and deterministic transformation; OFF never rejects already-confirmed data cleanup.
+		if not isvalid(owner) or type(plan) ~= "table" or plan.ruleId ~= "PRESENTATION_SETTINGS_V1"
+			or plan.domainKey ~= "Resources" or type(plan.sourceIsolationIdentity) ~= "table" then return false end
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		local resource = owner:GetComponent("script.PlayerResourceComponent")
+		if manager == nil or resource == nil or resource.PayloadJson ~= plan.originalPayload
+			or (manager._T.loadIsolatedDomains or {}).Resources ~= plan.sourceIsolationIdentity.reason
+			or (resource._T.loadIsolationRevision or 0) ~= plan.sourceIsolationIdentity.revision then return false end
+		local built = self:BuildPayload(plan.originalPayload)
+		if not built.ok or built.value ~= plan.newPayload then return false end
+		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save == nil or type(plan.physical) ~= "table" or type(plan.before) ~= "table"
+			or type(plan.absentBefore) ~= "table" or type(plan.quarantineKey) ~= "string"
+			or #plan.quarantineKey > 100 or string.sub(plan.quarantineKey,1,24) ~= "quarantine:presentation:" then return false end
+		local encoded = _PersistenceDomainRegistryLogic:EncodePayloads({Resources=built.value},{"Resources"})
+		if not encoded.ok then return false end
+		local expected = _PersistenceAccountLayoutLogic:Prepare(save._T.accountLayout,encoded.values,{"Resources"},false)
+		if not expected.ok or #plan.physical.keys ~= #expected.keys+1 or #plan.physical.keys > 20 then return false end
+		local source = expected.mapping.Resources
+		if plan.physical.values[plan.quarantineKey] ~= plan.before[source]
+			or plan.absentBefore[plan.quarantineKey] ~= true or type(plan.before[source]) ~= "string" then return false end
+		local count = 0
+		for key,raw in pairs(plan.physical.values) do
+			count += 1
+			if key ~= plan.quarantineKey and expected.values[key] ~= raw then return false end
+		end
+		if count ~= #plan.physical.keys then return false end
+		if type(plan.physical.selected) ~= "table" or type(plan.physical.mapping) ~= "table"
+			or type(plan.physical.bundles) ~= "table" then return false end
+		for key,raw in pairs(plan.physical.selected) do if key ~= "Resources" or expected.selected[key] ~= raw then return false end end
+		if plan.physical.selected.Resources ~= expected.selected.Resources then return false end
+		for key,target in pairs(plan.physical.mapping) do if key ~= "Resources" or target ~= source then return false end end
+		if plan.physical.mapping.Resources ~= source then return false end
+		for key,value in pairs(plan.physical.bundles) do if expected.bundles[key] ~= value then return false end end
+		for key,value in pairs(expected.bundles) do if plan.physical.bundles[key] ~= value then return false end end
+		for key,_ in pairs(plan.before) do if key ~= source then return false end end
+		for key,value in pairs(plan.absentBefore) do if key ~= plan.quarantineKey or value ~= true then return false end end
+		local seen = {}
+		for _,key in ipairs(plan.physical.keys) do
+			if seen[key] or plan.physical.values[key] == nil then return false end
+			seen[key] = true
+		end
+		if requireFlags then
+			for key,raw in pairs(plan.before) do if (save._T.accountLayout.physicalConfirmed or {})[key] ~= raw then return false end end
+		end
+		local blocked = _PersistenceDomainRegistryLogic:LoadIsolationBlockedDomains("Resources")
+		if type(plan.sourceBlockedDomains) ~= "table" or #plan.sourceBlockedDomains ~= #blocked then return false end
+		for index,key in ipairs(blocked) do if plan.sourceBlockedDomains[index] ~= key then return false end end
+		if requireFlags then
+			if not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED") then return false end
+			for _, flag in ipairs(built.flagIds) do if not _ResiliencePolicyLogic:IsEnabled(flag) then return false end end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyConfirmed(Entity owner, table plan)
+		-- Every fallible finalization step can repeat after a confirmed write; barriers are released last.
+		if not isvalid(owner) or type(plan) ~= "table" then return {ok=false,code="REPAIR_SOURCE_CHANGED"} end
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		local resource = owner:GetComponent("script.PlayerResourceComponent")
+		if manager == nil or save == nil or resource == nil then return {ok=false,code="REPAIR_COORDINATOR_MISSING"} end
+		local marker = resource._T.scopedRepairApply
+		local same = marker ~= nil and marker.plan.quarantineKey == plan.quarantineKey
+			and marker.plan.originalPayload == plan.originalPayload and marker.plan.newPayload == plan.newPayload
+		if same and marker.done then return {ok=true,code="OK",alreadyApplied=true,domainKey="Resources"} end
+		if same then
+			if (resource._T.loadIsolationRevision or 0) ~= marker.plan.sourceIsolationIdentity.revision
+				or (manager._T.loadIsolatedDomains or {}).Resources ~= marker.plan.sourceIsolationIdentity.reason
+				or (resource.PayloadJson ~= marker.plan.originalPayload and resource.PayloadJson ~= marker.plan.newPayload) then
+				return {ok=false,code="REPAIR_SOURCE_CHANGED"}
+			end
+		else
+			if not self:ValidatePlan(owner,plan,false) then return {ok=false,code="REPAIR_SOURCE_CHANGED"} end
+			-- Prepare balances from the proven resource string, never by temporarily opening its economic getter.
+			local data = _HttpService:JSONDecode(plan.newPayload)
+			local balances = {["Resources.gold"]=data.gold}
+			for key,value in pairs(data.wallet) do
+				if key ~= "schemaVersion" and type(value) == "number" then balances["Resources.wallet." .. key] = value end
+			end
+			marker = {plan=_MasterDataValueLogic:CopyValue(plan),balances=balances,
+				generation=(save.DomainGenerations.Resources or 0)+1,dataGeneration=(save.DataGeneration or 0)+1,done=false}
+			resource._T.scopedRepairApply = marker
+		end
+		local frozen = marker.plan
+		local retained = {}
+		for key, _ in pairs(manager._T.loadIsolatedDomains) do
+			if key ~= "Resources" then
+				for _, dependent in ipairs(_PersistenceDomainRegistryLogic:LoadIsolationBlockedDomains(key)) do retained[dependent]=true end
+			end
+		end
+		-- Hydrate or acknowledgement may throw after a partial cache update; the marker retains the proof to finish.
+		resource:Hydrate(frozen.newPayload)
+		_PersistenceAccountLayoutLogic:Acknowledge(save._T.accountLayout,frozen.physical,frozen.physical.keys)
+		save.DomainGenerations.Resources,save.SavedDomainGenerations.Resources = marker.generation,marker.generation
+		save.DataGeneration = math.max(save.DataGeneration or 0,marker.dataGeneration)
+		save._T.liveOpsBalances = save._T.liveOpsBalances or {}
+		for key,value in pairs(marker.balances) do save._T.liveOpsBalances[key] = value end
+		-- No externally supplied/fallible callback follows the release of the read and write barriers.
+		resource._T.loadIsolation, resource._T.loadIsolationView = nil,nil
+		manager._T.loadIsolatedDomains.Resources = nil
+		for _, key in ipairs(frozen.sourceBlockedDomains) do
+			if not retained[key] and save._T.isolatedDomains[key] == frozen.sourceIsolationIdentity.reason then
+				save._T.isolatedDomains[key] = nil
+			end
+		end
+		marker.done = true
+		-- Only durable proof reaches this finalizer; repeated finalization returns above without a second event.
+		pcall(function() _ResilienceReportLogic:Record(owner,{eventType="REPAIRED",ruleId="PRESENTATION_SETTINGS_V1",
+			domain="Resources",code="PRESENTATION_REPAIR_CONFIRMED",action="REPAIR_CONFIRMED",
+			itemPath="presentationSettings",evaluatedCount=1,isolatedCount=0}) end)
+		return {ok=true,code="OK",domainKey="Resources"}
+	end
+end

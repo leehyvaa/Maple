@@ -16,6 +16,8 @@ from native_localization_test_support import install_native_localization
 class MasteryRefundRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('UIRequestWaitLogic')
+        self.h.load_class('SkillChoiceRequestRecoveryLogic')
         self.lua = self.h.lua
         self.h.load_class('SkillGrowthRuleCatalogLogic', {'GetMasteryInvestedExp', 'GetMasteryMaxLevel', 'GetSlotPermission'})
         self.h.load_class('SkillCatalogCodecLogic', {'CopyValue'})
@@ -56,7 +58,7 @@ class MasteryRefundRegression(unittest.TestCase):
                 masteryStoneExp=values.MASTERY_STONE_EXP,probabilityBpScale=10000,maxSkillSlots=5}
             Vector2=function(x,y) return {x=x,y=y} end
             _UIScreenRequestSessionLogic={GetOperationsPolicy=function() return {UI_REQUEST_TIMEOUT_SECONDS=12} end}
-            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end}
+            _UniqueSkillEvolutionCatalogLogic={GetOwned=function(self,...) return self:Get(...) end,Get=function() return nil end}
         ''')
 
     def handler(self, name, script, handler):
@@ -90,7 +92,7 @@ class MasteryRefundRegression(unittest.TestCase):
         self.h.load_class('GrowthChoiceLogic', {'ResolveSkillChoice', 'IsOfferedCandidate', 'EnsureSkillSlotMetadata'})
         self.lua.execute('''
             _FacilityTrainingDomainLogic={NormalizeCharacter=function(_,c) return c end}
-            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end,
+            _UniqueSkillEvolutionCatalogLogic={GetOwned=function(self,...) return self:Get(...) end,Get=function() return nil end,
                 GetEquipped=function() return nil end}
             local canonicalAtLevel=_SkillDefinitionCatalogLogic.CanonicalUniqueSkillIdAtLevel
             _SkillDefinitionCatalogLogic={CanonicalSkillId=function(_,id)
@@ -240,7 +242,7 @@ class MasteryRefundRegression(unittest.TestCase):
     def test_loadout_distinguishes_replacement_same_unique_and_duplicate_book(self):
         self.h.load_class('SkillLoadoutUILogic', {'MasteryRefundConfirmation', 'Apply'})
         self.lua.execute('''
-            _UniqueSkillEvolutionCatalogLogic={Get=function(_,id) return id=='unique' and {} or nil end}
+            _UniqueSkillEvolutionCatalogLogic={GetOwned=function(self,...) return self:Get(...) end,Get=function(_,id) return id=='unique' and {} or nil end}
             _PresentationAssetCatalogLogic={GetSkillDisplayName=function(_,id) return id end}
             local view=_SkillLoadoutUILogic
             view.Snapshot={skillRules=rules} view.Character={skillSlots={slot5='old',slot1='monster'}}
@@ -351,11 +353,11 @@ class MasteryRefundRegression(unittest.TestCase):
             for _,refund in ipairs({false,{}, {stones=0}, {stones=-4}, {stones='bad'},
                     {stones=0,preserved=true}, {stones=10,preserved=true}, {stones=10,duplicate=true}}) do
                 choice.ScreenRoot={Enable=true}
-                choice:BeginOwnedRequest('ResolveSkillChoice','') choice.PendingRequestId='ours'
-                local envelope={ok=true,code='OK',clientActionId='ours',payloadJson={masteryRefund=refund}}
+                local id=choice:BeginOwnedRequest('ResolveSkillChoice','')
+                local envelope={ok=true,code='OK',clientActionId=id,payloadJson={masteryRefund=refund}}
                 choice:OnSkillChoiceRequestResult({Action='ResolveSkillChoice',PayloadJson=envelope})
                 assert(not choice.ScreenRoot.Enable)
-                loadout.PendingId='ours' loadout.PendingOperation='EquipFifthSlotUniqueSkill'
+                loadout.PendingId=id loadout.PendingOperation='EquipFifthSlotUniqueSkill'
                 loadout:OnResult({Action='EquipFifthSlotUniqueSkill',PayloadJson=envelope})
                 assert(loadout.PendingId=='' and #(_RewardAcquireOverlayLogic.Queue or {})==0)
             end

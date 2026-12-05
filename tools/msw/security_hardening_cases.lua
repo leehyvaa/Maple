@@ -141,7 +141,8 @@ local function resetMarket()
     savedPayload=resource.PayloadJson
     resource.Entity=owner
     resource.GetData=function(self) return _HttpService:JSONDecode(self.PayloadJson) end
-    local coordinator={WriteInProgress=false}
+    local coordinator={WriteInProgress=false,_T={},
+        QueueBusinessContinuation=function()end,ScheduleWriteRecovery=function()end}
     local pending={PayloadJson='{"jobs":"before"}',GetMarketReleaseOutbox=function() return {} end,
         GetData=function() return {jobs={schemaVersion=1}} end}
     local characters={GetData=function() return {characters={}} end,
@@ -267,18 +268,18 @@ check(resourceSupport:SupportAddGoldOnce(data,'refund:listing:one:abc',100).ok a
 check(not resourceSupport:SupportAddGoldOnce(data,'refund:listing:one:abc',101).ok, 'refund amount is bound to receipt')
 resourceMarket:AcknowledgeMarketRefunds(data,{['refund:listing:one:abc']=true})
 check(not data.appliedOps['refund:listing:one:abc'].marketAckPending, 'refund pin released only after acknowledgement')
-resetMarket()
-local localBefore=resource.PayloadJson
-app.ExecuteMarketCommand=function() return {ok=false,code='TIMEOUT'} end
-check(not app:ReleaseCharacter_ActivateListing('listing:one').ok and resource.PayloadJson==localBefore, 'uncertain release activation cannot restore an old snapshot')
+-- 2026-10-21: a legacy release outbox row is acknowledged locally; nothing is published to the market.
 local pending=resetMarket()
 pending.GetMarketReleaseOutbox=function() return {{listingId='listing:one'}} end
 pending.AckMarketRelease=function(self) self.PayloadJson='{"jobs":"acked"}'; return {ok=true} end
 pending.Hydrate=function(self,raw) self.PayloadJson=raw end
-app.ExecuteMarketCommand=function() pending.PayloadJson='{"jobs":"concurrent-progress"}'; return {ok=true,activatedIds={"listing:one"}} end
+pending.RestorePayload=pending.Hydrate
+local legacyMarketCalls=0
+app.ExecuteMarketCommand=function() legacyMarketCalls=legacyMarketCalls+1; return {ok=true} end
 failSaveReason='MARKET_RELEASE_OUTBOX_RECONCILE'
 check(not app:ReconcileReleaseOutbox(owner).ok, 'outbox save failure injected')
-check(pending.PayloadJson=='{"jobs":"concurrent-progress"}', 'rollback snapshot captured after yielding activation')
+check(pending.PayloadJson=='{"jobs":"before"}' and legacyMarketCalls==0, 'failed legacy ack restores the row and never touches the market')
+check(app:ReconcileReleaseOutbox(owner).ok and pending.PayloadJson=='{"jobs":"acked"}' and legacyMarketCalls==0, 'legacy outbox row acknowledged without publishing')
 
 
 -- Review regressions: use actual published storage methods with an explicit native CAS double.
@@ -404,9 +405,9 @@ do
             RestorePayload=function(self,p)self.PayloadJson=p end,
             GetMarketReleaseOutbox=function(self)return _HttpService:JSONDecode(self.PayloadJson).outbox end,
             ReleaseCharacterLinks=function()return{ok=true}end,
-            EnqueueMarketRelease=function(self,id)self.PayloadJson=_HttpService:JSONEncode({outbox={{listingId=id}}});return{ok=true}end,
             AckMarketRelease=function(self)self.PayloadJson='{"outbox":[]}';return{ok=true}end}
-        local characters={PayloadJson='{"characters":["character-one"]}',Hydrate=function(self,p)self.PayloadJson=p end,
+        -- Real Characters row shape: the owned-write policy checked by Commit (a68c9f651) decodes characterId rows.
+        local characters={PayloadJson='{"characters":[{"characterId":"character-one"}]}',Hydrate=function(self,p)self.PayloadJson=p end,
             RestorePayload=function(self,p)self.PayloadJson=p end,
             RemoveForMarket=function(self)self.PayloadJson='{"characters":[]}';return{ok=true,mutated=true}end,
             FindCharacter=function(self)return _HttpService:JSONDecode(self.PayloadJson).characters[1]end}
@@ -433,21 +434,36 @@ do
         storage.MakerState.appliedOps['release:owner-profile:release-action-001']=id
         return pending,characters,id,listing
     end
+    -- 2026-10-21: a release removes the member and pays once; it never lists the member on the market.
+    local payout=market:ReleasePayout({})
+    local releaseId='release:release-action-001'
+    local function listingCount()
+        local count=0;for key,_ in pairs(storage.MakerState.listings)do if key~='schemaVersion' then count=count+1 end end;return count
+    end
     local pending,characters,id,listing=releaseOwner()
     local foreign=makeListing('release:foreign')
     foreign.sourceType='USER_RELEASE';foreign.state='RELEASE_PENDING';foreign.sellerProfileCode='foreign-profile'
     storage.MakerState.listings[foreign.listingId]=foreign;table.insert(storage.MakerState.listingOrder,foreign.listingId)
     local active=copy(listing);active.listingId='release:active';active.state='LISTED'
     storage.MakerState.listings[active.listingId]=active;table.insert(storage.MakerState.listingOrder,active.listingId)
+    local running=copy(listing);running.listingId='release:running';running.state='BIDDING';running.currentBid=60
+    running.currentBidderProfileCode='bidder-profile';running.auctionEndsAtUtcMs=DateTime.UtcNow.Elapsed+3600000
+    storage.MakerState.listings[running.listingId]=running;table.insert(storage.MakerState.listingOrder,running.listingId)
+    local before=listingCount()
     failSaveReason='MARKET_RELEASE'
-    check(not app:ReleaseCharacter_CommitLocal(owner,'character-one',1,'release-action-001',id,{listing=listing}).ok,'release local commit failure injected')
-    check(characters.PayloadJson=='{"characters":["character-one"]}' and money()==1000 and #pending:GetMarketReleaseOutbox()==0,'failed release leaves original character balance and empty durable outbox')
-    check(app:ReconcileReleaseOutbox(owner).ok and storage.MakerState.listings[id]==nil,'orphan reservation removed without waiting for expiry')
-    check(storage.MakerState.appliedOps['release:owner-profile:release-action-001']==nil,'orphan operation index removed with character snapshot')
-    local retained=false;for _,key in ipairs(storage.MakerState.listingOrder)do if key==id then retained=true end end
-    check(not retained and storage.MakerState.listings[foreign.listingId].state=='RELEASE_PENDING','cleanup prunes listing order and preserves foreign reservation')
-    check(storage.MakerState.listings[active.listingId].state=='LISTED','cleanup never removes activated owned listing')
-    check(app:ReconcileReleaseOutbox(owner).ok,'orphan cleanup is idempotent')
+    check(not app:ReleaseCharacter_CommitLocal(owner,'character-one',1,'release-action-001',releaseId,{}).ok,'release local commit failure injected')
+    check(characters.PayloadJson=='{"characters":[{"characterId":"character-one"}]}' and money()==1000 and #pending:GetMarketReleaseOutbox()==0,'failed release leaves original character and balance')
+    check(app:ReleaseCharacter_CommitLocal(owner,'character-one',1,'release-action-001',releaseId,{}).ok,'release commits locally')
+    check(characters.PayloadJson=='{"characters":[]}' and money()==1000+payout and #pending:GetMarketReleaseOutbox()==0,'release removes the member and pays once without an outbox')
+    check(listingCount()==before,'release creates no market listing')
+    local duplicate=app:ReleaseCharacter(owner,'character-one',1,'release-action-001')
+    check(duplicate.ok and money()==1000+payout and string.find(duplicate.payloadJson,'"duplicate":true',1,true)~=nil,'retried release reports success without paying again')
+    check(app:ExecuteMarketCommand('REFRESH',{profileCode='owner-profile'}).ok,'market refresh closes legacy user listings')
+    local function closed(key) local row=storage.MakerState.listings[key];return row==nil or (row.state=='DELETED' and row.character==nil) end
+    check(closed(id) and closed(foreign.listingId) and closed(active.listingId),'legacy pending and unbid user listings close without a right')
+    check(storage.MakerState.listings[running.listingId].state=='BIDDING','legacy running auction keeps settling')
+    local acquisitions=storage.MakerState.acquisitions['bidder-profile'] or {}
+    check(#acquisitions==0,'closing legacy listings creates no acquisition')
 
     pending,characters,id,listing=releaseOwner()
     local committed=nil
@@ -459,25 +475,20 @@ do
         end
         savedPayload=resource.PayloadJson;return true
     end
-    check(not app:ReleaseCharacter_CommitLocal(owner,'character-one',1,'release-action-001',id,{listing=listing}).ok,'lost local release acknowledgement injected')
-    check(not app:ReconcileReleaseOutbox(owner).ok and storage.MakerState.listings[id].state=='RELEASE_PENDING','unsafe local save state cannot cancel a possibly committed reservation')
+    check(not app:ReleaseCharacter_CommitLocal(owner,'character-one',1,'release-action-001',releaseId,{}).ok,'lost local release acknowledgement injected')
     pending:Hydrate(committed.pending);characters:Hydrate(committed.characters);resource:Hydrate(committed.resources);manager.LoadSucceeded=true
-    check(app:ReconcileReleaseOutbox(owner).ok and storage.MakerState.listings[id].state=='LISTED','reconnect with durable outbox activates instead of cancelling')
-    check(#pending:GetMarketReleaseOutbox()==0 and characters.PayloadJson=='{"characters":[]}' and money()==1025,'confirmed release preserved and outbox acknowledged')
-    check(app:ReconcileReleaseOutbox(owner).ok and storage.MakerState.listings[id].state=='LISTED' and money()==1025,'release reconciliation never restores or pays twice')
+    check(characters.PayloadJson=='{"characters":[]}' and money()==1000+payout,'release that landed despite the lost acknowledgement is preserved')
+    check(app:ReleaseCharacter(owner,'character-one',1,'release-action-001').ok and money()==1000+payout,'reconnect retry never restores or pays twice')
 
-    port=publishedPort()
     pending,characters,id,listing=releaseOwner()
-    pending:EnqueueMarketRelease(id)
-    port.raw=_HttpService:JSONEncode(storage.MakerState)
+    pending.PayloadJson=_HttpService:JSONEncode({outbox={{listingId=id}}})
     local coordinator=owner:GetComponent('script.PlayerSaveCoordinatorComponent')
+    local legacyCalls=commandCount
     coordinator.WriteInProgress=true
-    check(not app:ReconcileReleaseOutbox(owner).ok and port.updates==0,'outbox reconciliation waits for active local writes')
+    check(not app:ReconcileReleaseOutbox(owner).ok and #pending:GetMarketReleaseOutbox()==1,'outbox reconciliation waits for active local writes')
     coordinator.WriteInProgress=false
-    port.failure='after'
-    check(not app:ReconcileReleaseOutbox(owner).ok and #pending:GetMarketReleaseOutbox()==1,'global activation acknowledgement loss retains durable outbox')
-    check(_HttpService:JSONDecode(port.raw).listings[id].state=='LISTED','lost acknowledgement may already have activated the release')
-    check(app:ReconcileReleaseOutbox(owner).ok and #pending:GetMarketReleaseOutbox()==0,'activation replay clears outbox only after global confirmation')
+    check(app:ReconcileReleaseOutbox(owner).ok and #pending:GetMarketReleaseOutbox()==0,'legacy outbox row is acknowledged')
+    check(commandCount==legacyCalls and storage.MakerState.listings[id].state=='RELEASE_PENDING','legacy outbox ack publishes nothing')
     Environment.IsPublishedPlay=function() return false end; useMakerPort()
     resetMarket()
 end
@@ -614,6 +625,8 @@ local projector = _PlayerClientSnapshotProjectorLogic
 _MasterDataValueLogic.CopyJsonSafe = function(self, value) return copy(value) end
 _FacilityScoutPolicyLogic = {BuildClientScoutRuleSnapshot=function() return {} end}
 _CombatDefinitionRepositoryLogic = {GetCombatInteger=function() return 0 end}
+-- Full snapshot also publishes the instructor capacity rule (ed663d9be); unrelated catalog port.
+_CharacterLifecycleCatalogLogic = _CharacterLifecycleCatalogLogic or {GetInstructorCapacity=function() return 0 end}
 projector.SupportProjectCharacterRoster = function(self, domains, data) return copy(data.characters) end
 local confidential = "CONFIDENTIAL_PERSISTENCE_MARKER"
 local privateResources = {gold=123, wallet={dimension_crystal=7},

@@ -15,7 +15,8 @@ h.load_class('OperatorAccountFieldCatalogLogic')
 h.load_class('OperatorOperationStorageLogic')
 h.load_class('OperatorAccountResetScopeLogic')
 h.load_class('PlayerResourceMarketDomainLogic', {'PendingBids'})
-h.load_class('OperatorAccountResetLogic', {'Preview', 'Commit', 'Cancel', 'OnAccountLogin', 'BuildImpact', 'NotifyOtherInstances'})
+h.load_class('OperatorAccountResetLogic', {'Preview', 'Commit', 'Cancel', 'OnAccountLogin', 'BuildImpact', 'NotifyOtherInstances',
+    'PurgeMarket','PurgeMailQueue','RetireDiamondRoster'})
 h.load_class('OperatorAccountResetPreparationLogic')
 h.load_class('OperatorOperationRecoveryLogic', {'OnAccountLogin'})
 h.lua.execute(r'''
@@ -344,7 +345,7 @@ local discovered = ''
 local normalExecute = reset.Execute
 reset.Execute = function(_, target, job) discovered = job.id return {ok=true} end
 local linkSave = {_T={}, Closing=false, WriteInProgress=false, OperationInProgress=false}
-local linkManager = {RequestReady=false}
+local linkManager = {_T={},RequestReady=false}
 local linkOwner = {PlayerComponent={ProfileCode='TARGET8', UserId='target-user-8'}, GetComponent=function(_, name)
   if name == 'script.PlayerSaveCoordinatorComponent' then return linkSave end
   if name == 'script.PlayerDBManagerComponent' then return linkManager end
@@ -450,7 +451,7 @@ _PersonalMailQueueStorageLogic.EncodeState = function() return 'encoded-empty-qu
 local queueCas = 0
 _SharedStorageLogic.CompareAndSwap = function(_, storageName, key, expected, raw)
   queueCas = queueCas + 1
-  if queueCas == 1 then table.insert(queueData.deliveries, {id='q2'}) return {ok=false, retryable=true} end
+  if queueCas == 1 then table.insert(queueData.deliveries, {id='q2'}) return {ok=false, retryable=true,conflict=true} end
   return {ok=true}
 end
 allowArchive = false

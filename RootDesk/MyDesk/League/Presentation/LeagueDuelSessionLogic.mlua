@@ -1,0 +1,745 @@
+@Logic
+script LeagueDuelSessionLogic extends Logic
+
+	-- Client flow of one league duel visit (2026-10-23), modelled on the infinite tower session:
+	-- "" -> ENTRY_READ (entry popup, entry read in flight) -> READY -> STAGING (versus intro) -> PREPARED (placement
+	-- board) -> START_REQUEST (countdown + server battle) -> BATTLE (replay) -> "".
+	-- Mode REGISTER reuses the same board for the Diamond defence: one formation per game, then one request.
+	-- The session owns state and requests only. LeagueDuelEntryPopupUILogic and LeagueDuelBoardUILogic read it and
+	-- call back into it; the placement board, the exit cover and the back key reach it through the ports that
+	-- UIScreenShellPortsLogic registers, so the session never names a screen.
+	property string Phase = ""
+
+	property string Mode = "MATCH"
+
+	property string ReadId = ""
+
+	property string PendingId = ""
+
+	property integer TimeoutTimerId = 0
+
+	-- The GetLeagueEntry league view the popup and the board were built from.
+	property table Entry = nil
+
+	-- What the entry popup should show: "" (closed), LOADING, MATCH or REGISTER, and the view it is drawn from.
+	property string PopupState = ""
+
+	property table PopupLeague = nil
+
+	property integer PopupSerial = 0
+
+	-- Placement slot -> characterId of the member standing in it (nil = slot empty); the cells live on the board.
+	property table SlotMembers = nil
+
+	property integer SlotCount = 0
+
+	-- Bumped when the board must be laid out again (next Diamond defence game) or was released by any route.
+	property integer BoardSerial = 0
+
+	property integer ReleaseSerial = 0
+
+	-- Last formation fielded per tier this session, offered again on the next board.
+	property table LastFormations = nil
+
+	property integer RegisterGame = 0
+
+	property table RegisterFormations = nil
+
+	property table Reopen = nil
+
+	-- The start reply waiting for the countdown to finish (or the finished game, after the replay).
+	property table Reply = nil
+
+	property number CountdownLeft = 0
+
+	property boolean CountdownActive = false
+
+	-- Seconds the revealed opponent stands before a reply that missed the countdown plays.
+	property number RevealHoldLeft = 0
+
+	property boolean Waiting = false
+
+	-- Opponent spawn cues to show on the board during the countdown (hidden tiers), with their serial.
+	property table RevealCues = nil
+
+	property integer RevealSerial = 0
+
+	-- Hidden tiers: the board spawned the opponent's preview out of sight under a fog; on the start the opponent
+	-- steps out, the fog clears for FogSeconds, then the countdown runs.
+	property boolean PreviewHidden = false
+
+	property number FogLeft = 0
+
+	property number FogSeconds = 0
+
+	-- Best-of-three games open with a "Round N!" banner; placement waits until the board has played it.
+	property boolean BannerActive = false
+
+	property integer BannerSerial = 0
+
+	-- A board actor released while dragging: { slot, point }; the board checks it against the card strip.
+	property table PendingDrop = nil
+
+	@ExecSpace("ClientOnly")
+	method boolean IsActive()
+		-- True from the entry popup until the player is back on the home screen.
+		return self.Phase ~= ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean OwnsPreparation()
+		-- The placement board's start button belongs to the league while a duel board is prepared or counting down.
+		return self.Phase == "PREPARED" or self.Phase == "START_REQUEST"
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanRetreat()
+		-- The board can be left until the start is sent; the pass is spent only by a started game.
+		return self.Phase == "PREPARED"
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		-- The local player's request bridge, or nil before the player entity exists.
+		local player = _UserService.LocalPlayer
+		return isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsDuelSeason(table league)
+		-- Every season since the 2026-10-23 revamp is a duel season; only a pre-revamp entry still finishing is not.
+		return league ~= nil and league.format == "DUEL_V1"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetPopup(string state, table league)
+		-- Publishes the popup content; the popup view picks it up and shows it once the home is settled.
+		self.PopupState = state
+		if league ~= nil then self.PopupLeague = league end
+		self.PopupSerial += 1
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenFromHome(table league)
+		-- Opens the entry popup with the cached view, then reads the authoritative entry board.
+		if self.Phase ~= "" and self.Phase ~= "READY" and self.Phase ~= "ENTRY_READ" then return end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		self.Phase = "ENTRY_READ"
+		self.Entry = nil
+		self.Mode = "MATCH"
+		self:SetPopup("LOADING", league or {})
+		self.ReadId = "league-duel-entry-" .. _UtilLogic:NewGuid()
+		self:ArmTimeout(self.ReadId, 15)
+		_GameRequestBridgeLeagueLogic:RequestGetLeagueEntry(bridge, self.ReadId)
+		log("[VRF] DE-LEAGUE-DUEL POPUP_OPEN round=" .. tostring(league ~= nil and league.currentRound or 0)
+			.. " opponent=" .. tostring(league ~= nil and league.nextOpponent ~= nil and league.nextOpponent.teamId or ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClosePopup()
+		-- The popup's X: nothing was sent that spends anything, so the visit simply ends.
+		if self.Phase ~= "ENTRY_READ" and self.Phase ~= "READY" then return end
+		self.Phase, self.ReadId = "", ""
+		self:ClearTimeout()
+		self:SetPopup("", nil)
+		log("DE-LEAGUE-DUEL POPUP_CLOSED")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyEntry(table league)
+		-- The authoritative entry read: a pending settlement plays first, Diamond may need its defence first.
+		if league.settlement ~= nil and league.settlement.available == true then
+			self.Phase = ""
+			self:SetPopup("", nil)
+			if not _LeagueSettlementFlowLogic:TryStartSettlementFlowWithReturn(league, nil, "OPEN_PRODUCT_HOME") then
+				_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Text("ui.league.duel.settlement_pending"), {}, "WARNING", "league-duel", 3)
+			end
+			return
+		end
+		if not self:IsDuelSeason(league) then
+			-- Only a pre-revamp dungeon entry still finishing (an auto job saved before the update) keeps the old
+			-- format; its settlement migrates the season. Nothing can be played until then.
+			self.Phase = ""
+			self:SetPopup("", nil)
+			_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Text("ui.league.038"), {}, "WARNING", "league-duel", 3)
+			log("[VRF] DE-LEAGUE-DUEL LEGACY_ENTRY_OPEN pendingMatch=" .. tostring(league.pendingMatchOpen == true))
+			return
+		end
+		self.Entry = league
+		self.Mode = league.diamondRosterRequired == true and "REGISTER" or "MATCH"
+		self.Phase = "READY"
+		self:SetPopup(self.Mode, league)
+		local board = league.duelBattle
+		log("[VRF] DE-LEAGUE-DUEL ENTRY_READY mode=" .. self.Mode .. " board=" .. tostring(board ~= nil)
+			.. " size=" .. tostring(board ~= nil and board.battleSize or 0) .. " game=" .. tostring(board ~= nil and board.gameIndex or 0)
+			.. " revealed=" .. tostring(board ~= nil and board.revealed == true)
+			.. " preview=" .. tostring(board ~= nil and board.replay ~= nil) .. " candidates=" .. tostring(#(league.candidates or {})))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildVersus()
+		-- Both sides of the versus intro: name, mark and the small caption under the name.
+		local league = self.Entry or {}
+		local profile = league.profile or {}
+		local opponent = league.nextOpponent or {}
+		local myName = tostring(profile.name or "")
+		if myName == "" then myName = _PresentationCopyCatalogLogic:Text("ui.league.duel.my_team") end
+		return {
+			left = { name = myName, emblemRuid = _LeagueEmblemCatalogLogic:GetEmblemRuid(tostring(profile.emblemId or "")),
+				caption = _PresentationCopyCatalogLogic:Format("ui.league.duel.rank_caption", { tostring(league.playerRank or 0) }) },
+			right = { name = self:OpponentName(opponent), emblemRuid = _LeagueEmblemCatalogLogic:GetEmblemRuid(tostring(opponent.emblemId or "")),
+				caption = _PresentationCopyCatalogLogic:Format("ui.league.duel.rank_caption", { tostring(opponent.rank or 0) }) } }
+	end
+
+	@ExecSpace("ClientOnly")
+	method string OpponentName(table opponent)
+		-- The opponent's expedition name, the generated team name, or the neutral fallback.
+		if opponent == nil then return _PresentationCopyCatalogLogic:Text("ui.league.duel.opponent_unknown") end
+		local name = tostring(opponent.displayName or "")
+		if name == "" and (opponent.teamNameId or "") ~= "" then
+			name = _PresentationCopyCatalogLogic:ContentText("league_team", opponent.teamNameId, opponent.teamNameId)
+		end
+		return name ~= "" and name or _PresentationCopyCatalogLogic:Text("ui.league.duel.opponent_unknown")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginMatch()
+		-- 대전 시작: the versus intro covers the home, and the board route waits behind it until full black.
+		if self.Phase ~= "READY" or self.Entry == nil then return end
+		local board = self.Entry.duelBattle
+		if self.Mode == "MATCH" and board == nil then return end
+		local series = self.Entry.series or {}
+		local ticket = self.Entry.ticket or {}
+		if self.Mode == "MATCH" and (series.gameIndex or 1) <= 1 and (ticket.balance or 0) < 1 then
+			_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Text("ui.league.011"), {}, "WARNING", "league-duel", 3)
+			return
+		end
+		self:SetPopup("", nil)
+		self.RegisterGame = self.Mode == "REGISTER" and 1 or 0
+		self.RegisterFormations = {}
+		self:StageBoard(self.Mode == "MATCH")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StageBoard(boolean withIntro)
+		-- Routes to the placement board of the current game, behind the versus intro or the cover already running.
+		local board = self.Entry ~= nil and self.Entry.duelBattle or nil
+		self.Phase = "STAGING"
+		self.Reply = nil
+		local preview = board ~= nil and board.replay or nil
+		if type(preview) ~= "table" or type(preview.cues) ~= "table" or #preview.cues == 0 or self.Mode == "REGISTER" then
+			-- No preview (a failed live read) and the defence registration open an empty enemy half. No cues key:
+			-- JSONEncode refuses a nested empty table (LEA-3001), and every board reader takes cues as optional.
+			preview = { preparation = true, presentationKind = "RIVAL", leagueDuel = true, themeId = "",
+				dungeonId = board ~= nil and (board.dungeonId or "") or "" }
+		end
+		-- A hidden tier's preview is loaded with the board but stays out of sight under the fog until the start.
+		self.PreviewHidden = self.Mode == "MATCH" and board ~= nil and board.revealed ~= true and preview.cues ~= nil
+		local payloadJson = _HttpService:JSONEncode({ replay = preview })
+		local started = false
+		if withIntro then
+			started = _BattleTransitionOverlayLogic:BeginVersusIntro("LEAGUE_DUEL", {
+				pending = function() return self.Phase == "STAGING" end,
+				aborted = function() self:OnIntroAborted() end
+			}, self:BuildVersus())
+		end
+		log("[VRF] DE-LEAGUE-DUEL BOARD_REQUESTED mode=" .. self.Mode .. " intro=" .. tostring(started)
+			.. " game=" .. tostring(board ~= nil and board.gameIndex or 0) .. " enemies=" .. tostring(#(preview.cues or {}))
+			.. " hidden=" .. tostring(self.PreviewHidden))
+		-- With the intro running the route is queued behind it; otherwise the black cover takes it.
+		_UIScreenStateLogic:Navigate("START_LEAGUE_DUEL_REPLAY", payloadJson)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnIntroAborted()
+		-- The intro could not hand over (the route was refused); the home is still underneath.
+		if self.Phase ~= "STAGING" then return end
+		self.Phase = ""
+		log_warning("DE-LEAGUE-DUEL INTRO_ABORTED")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ClaimBoard()
+		-- Runs inside the board route, before the preview spawns: claims the board and sizes the formation.
+		if self.Phase ~= "STAGING" then return false end
+		self.Phase = "PREPARED"
+		local board = self.Entry ~= nil and self.Entry.duelBattle or nil
+		local count = board ~= nil and (board.battleSize or 0) or 0
+		if self.Mode == "REGISTER" or count < 1 then count = 5 end
+		self.SlotCount = count
+		self.SlotMembers = {}
+		self.PendingDrop = nil
+		-- Every game of a best-of-three opens with its "Round N!" banner before the placement.
+		self.BannerActive = self.Mode == "MATCH" and (self.Entry ~= nil and self.Entry.roundsToWin or 1) > 1
+		if self.BannerActive then self.BannerSerial += 1 end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishBanner()
+		-- The board played the round banner; the placement opens.
+		self.BannerActive = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer PlacedCount()
+		-- Members currently standing on the board.
+		local count = 0
+		for slot = 1, self.SlotCount do
+			if self.SlotMembers ~= nil and self.SlotMembers[slot] ~= nil then count += 1 end
+		end
+		return count
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FindCandidate(string characterId)
+		-- One entry candidate by id.
+		for _, candidate in ipairs(self.Entry ~= nil and (self.Entry.candidates or {}) or {}) do
+			if candidate.characterId == characterId then return candidate end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer FindSlot(string characterId)
+		-- The slot a member stands in, or 0.
+		for slot = 1, self.SlotCount do
+			if self.SlotMembers ~= nil and self.SlotMembers[slot] == characterId then return slot end
+		end
+		return 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method table InitialFormation()
+		-- Diamond pre-fills the formation of the previous game; otherwise the saved formation of this game, else the
+		-- last one fielded in this tier this session.
+		local board = self.Entry ~= nil and self.Entry.duelBattle or nil
+		local game = board ~= nil and (board.gameIndex or 1) or 1
+		if self.Mode == "REGISTER" then
+			game = self.RegisterGame
+			local previous = self.RegisterFormations ~= nil and self.RegisterFormations[game - 1] or nil
+			if previous ~= nil then return previous end
+		end
+		local saved = board ~= nil and type(board.savedFormations) == "table" and board.savedFormations[game] or nil
+		if type(saved) == "table" then return saved end
+		local tier = tostring(self.Entry ~= nil and self.Entry.tierId or "")
+		return self.LastFormations ~= nil and self.LastFormations[tier] or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsCellInRange(integer cell)
+		-- A real grid cell index.
+		return cell >= 1 and cell <= _CombatGridGeometryLogic.CellCount
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer PickCell(table candidate, table blocked)
+		-- Tankers take the front column, everyone else the back; rows fill from the middle outward.
+		-- blocked[cell] = true marks cells the board already uses (members, reserved cells).
+		local role = string.upper(tostring(candidate ~= nil and candidate.roleTag or ""))
+		local front = string.find(role, "TANK") ~= nil or string.find(role, "GUARD") ~= nil
+		local columns = front and { 3, 2, 1, 0 } or { 1, 0, 2, 3 }
+		for _, column in ipairs(columns) do
+			for _, row in ipairs({ 3, 2, 4, 1, 5, 0, 6 }) do
+				local cell = row * _CombatGridGeometryLogic.Columns + column + 1
+				if self:IsCellInRange(cell) and blocked[cell] ~= true then return cell end
+			end
+		end
+		return 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method string PlacementBlock(string characterId)
+		-- Why a card cannot place its member: "" (placeable), PLACED, UNKNOWN, UNAVAILABLE or FULL.
+		if self.Phase ~= "PREPARED" then return "UNKNOWN" end
+		local candidate = self:FindCandidate(characterId)
+		if candidate == nil then return "UNKNOWN" end
+		if self:FindSlot(characterId) > 0 then return "PLACED" end
+		if candidate.available ~= true then return "UNAVAILABLE" end
+		if self:PlacedCount() >= self.SlotCount then return "FULL" end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer AssignSlot(string characterId)
+		-- Puts one member into the first empty slot and returns it (0 = side full).
+		if self.SlotMembers == nil or self:FindSlot(characterId) > 0 then return 0 end
+		for slot = 1, self.SlotCount do
+			if self.SlotMembers[slot] == nil then
+				self.SlotMembers[slot] = characterId
+				return slot
+			end
+		end
+		return 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseSlot(integer slot)
+		-- Takes one member off the formation.
+		if self.SlotMembers ~= nil then self.SlotMembers[slot] = nil end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean DropToHand(integer slot, Vector2 screenPoint)
+		-- Port of the board drag: the released actor settles on its cell; the board then checks the card strip.
+		if self.Phase ~= "PREPARED" or self.SlotMembers == nil or self.SlotMembers[slot] == nil then return false end
+		self.PendingDrop = { slot = slot, point = screenPoint }
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanStart()
+		-- The battle (or the next registration step) needs the whole side on the board.
+		return self.Phase == "PREPARED" and not self.BannerActive and self.SlotCount > 0
+			and self:PlacedCount() == self.SlotCount
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CollectFormation(string cellsJson)
+		-- The placed members with their board cells (cellsJson lists the cell of every slot), in slot order.
+		local ok, cells = pcall(function() return _HttpService:JSONDecode(cellsJson or "[]") end)
+		if not ok or type(cells) ~= "table" then cells = {} end
+		local memberIds, placed = {}, {}
+		for slot = 1, self.SlotCount do
+			local characterId = self.SlotMembers ~= nil and self.SlotMembers[slot] or nil
+			local cell = math.floor(tonumber(cells[slot]) or 0)
+			if characterId ~= nil and cell > 0 then
+				table.insert(memberIds, characterId)
+				table.insert(placed, cell)
+			end
+		end
+		return { memberIds = memberIds, cells = placed }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Start(string cellsJson, table reopen)
+		-- 전투하기 (board start port): sends the game and runs the countdown meanwhile. Registration stores one game.
+		local formation = self:CollectFormation(cellsJson)
+		if not self:CanStart() or #formation.memberIds ~= self.SlotCount then
+			if reopen ~= nil and reopen.run ~= nil then reopen.run() end
+			return
+		end
+		self.Reopen = reopen
+		if self.Mode == "REGISTER" then
+			self:StoreRegisterFormation(formation)
+			return
+		end
+		local bridge = self:GetBridge()
+		if bridge == nil then self:ReopenBoard() return end
+		local tier = tostring(self.Entry.tierId or "")
+		if self.LastFormations == nil then self.LastFormations = {} end
+		self.LastFormations[tier] = formation
+		self.Phase = "START_REQUEST"
+		self.Reply, self.Waiting, self.RevealCues = nil, false, nil
+		self.PendingId = "league-duel-" .. _UtilLogic:NewGuid()
+		-- Duel games are simulated on the server in frame slices (AI pairs too when the series ends).
+		self:ArmTimeout(self.PendingId, 60)
+		_GameRequestBridgeLeagueLogic:RequestStartLeagueDuel(bridge, _HttpService:JSONEncode({ memberIds = formation.memberIds,
+			cells = formation.cells, expectedEntryVersion = self.Entry.entryVersion }), self.PendingId)
+		local seconds = self.Entry.duelBattle ~= nil and (self.Entry.duelBattle.countdownSeconds or 3) or 3
+		self.CountdownLeft = math.max(1, seconds)
+		-- The hidden opponent loaded with the board steps out under the fog; the countdown waits for it to clear.
+		self.FogSeconds = self.PreviewHidden and math.max(0, _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_DUEL_FOG_CLEAR_SECONDS")) or 0
+		self.FogLeft = self.FogSeconds
+		self.CountdownActive = self.FogLeft <= 0
+		if self.PreviewHidden then self.RevealSerial += 1 end
+		log("[VRF] DE-LEAGUE-DUEL START_REQUESTED members=" .. tostring(#formation.memberIds)
+			.. " cells=" .. _HttpService:JSONEncode(formation.cells) .. " countdown=" .. tostring(self.CountdownLeft))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StoreRegisterFormation(table formation)
+		-- One Diamond defence game is set; the last one sends all three in one registration.
+		self.RegisterFormations[self.RegisterGame] = formation
+		local games = 3
+		if self.RegisterGame < games then
+			self.RegisterGame += 1
+			self.SlotMembers = {}
+			self.BoardSerial += 1
+			self:ReopenBoard()
+			log("[VRF] DE-LEAGUE-DUEL REGISTER_STEP game=" .. tostring(self.RegisterGame))
+			return
+		end
+		local bridge = self:GetBridge()
+		if bridge == nil then self:ReopenBoard() return end
+		local formations = {}
+		for game = 1, games do formations[game] = self.RegisterFormations[game] end
+		self.Phase = "REGISTER_REQUEST"
+		self.PendingId = "league-duel-roster-" .. _UtilLogic:NewGuid()
+		self:ArmTimeout(self.PendingId, 20)
+		_GameRequestBridgeLeagueLogic:RequestRegisterLeagueDuelRoster(bridge, _HttpService:JSONEncode({ formations = formations }), self.PendingId)
+		log("[VRF] DE-LEAGUE-DUEL REGISTER_REQUESTED games=" .. tostring(games))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReopenBoard()
+		-- Hands the board back to the player after a start that never reached the battle.
+		local reopen = self.Reopen
+		self.Reopen = nil
+		if self.Phase == "START_REQUEST" or self.Phase == "REGISTER_REQUEST" then self.Phase = "PREPARED" end
+		self.CountdownActive, self.Waiting, self.RevealHoldLeft, self.FogLeft = false, false, 0, 0
+		if reopen ~= nil and reopen.run ~= nil then reopen.run() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ArmTimeout(string requestId, number seconds)
+		-- A lost response must not leave the flow locked; the late answer is then ignored by its request id.
+		self:ClearTimeout()
+		self.TimeoutTimerId = _TimerService:SetTimerOnce(function()
+			self.TimeoutTimerId = 0
+			if self.ReadId ~= requestId and self.PendingId ~= requestId then return end
+			log_warning("DE-LEAGUE-DUEL REQUEST_TIMEOUT phase=" .. tostring(self.Phase))
+			self:Reject(requestId, "REQUEST_TIMEOUT")
+		end, seconds)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearTimeout()
+		-- Stops the pending response timer.
+		if self.TimeoutTimerId > 0 then _TimerService:ClearTimer(self.TimeoutTimerId) end
+		self.TimeoutTimerId = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnDuelRequestResult(UIPresentationEvent event)
+		-- Accepts only the entry read, game start or registration this session still owns.
+		if event.Topic ~= "REQUEST_RESULT" then return end
+		local operation = event.Action
+		if operation ~= "GetLeagueEntry" and operation ~= "StartLeagueDuel" and operation ~= "RegisterLeagueDuelRoster" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, operation, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil then return end
+		local requestId = tostring(envelope.clientActionId or "")
+		if requestId == "" or (requestId ~= self.ReadId and requestId ~= self.PendingId) then return end
+		self:ClearTimeout()
+		local decoded, result = pcall(function() return _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation) end)
+		if envelope.ok ~= true or not decoded or type(result) ~= "table" then
+			self:Reject(requestId, tostring(envelope.code or "UNKNOWN"))
+			return
+		end
+		if operation == "GetLeagueEntry" then
+			self.ReadId = ""
+			if self.Phase ~= "ENTRY_READ" or type(result.league) ~= "table" then return end
+			self:ApplyEntry(result.league)
+		elseif operation == "StartLeagueDuel" then
+			self.PendingId = ""
+			self:AcceptStartReply(result)
+		else
+			self.PendingId = ""
+			self:AcceptRegistration(result)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AcceptStartReply(table result)
+		-- The game is decided and saved. It plays once the countdown ends; a hidden opponent steps out now.
+		if self.Phase ~= "START_REQUEST" then return end
+		if result.duplicate == true or type(result.replay) ~= "table" then
+			-- An earlier session already played this game; its outcome is in the returned league view.
+			self.Reply = { league = result.league, seriesDone = result.league ~= nil and result.league.settlement ~= nil
+				and result.league.settlement.available == true }
+			self:LeaveBoard("DUPLICATE")
+			return
+		end
+		self.Reply = { replay = result.replay, league = result.league, seriesDone = result.seriesDone == true, won = result.won == true }
+		-- A board that opened without a preview (its live read failed) shows the opponent from the reply now.
+		local board = self.Entry ~= nil and self.Entry.duelBattle or nil
+		if board ~= nil and not self.PreviewHidden and (type(board.replay) ~= "table" or type(board.replay.cues) ~= "table"
+			or #board.replay.cues == 0) then
+			local cues = {}
+			for _, cue in ipairs(result.replay.cues or {}) do
+				if string.upper(cue.type or "") == "SPAWN" and cue.team ~= "PARTY" then table.insert(cues, cue) end
+			end
+			self.RevealCues = cues
+			self.RevealSerial += 1
+		end
+		log("[VRF] DE-LEAGUE-DUEL START_OK seriesDone=" .. tostring(result.seriesDone == true) .. " winner=" .. tostring(result.replay.winner)
+			.. " cues=" .. tostring(#(result.replay.cues or {})) .. " reveal=" .. tostring(self.RevealCues ~= nil and #self.RevealCues or 0)
+			.. " countdownLeft=" .. tostring(self.CountdownLeft) .. " fogLeft=" .. tostring(self.FogLeft))
+		if self.CountdownActive or self.FogLeft > 0 then return end
+		local hold = _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_DUEL_LATE_REVEAL_HOLD_SECONDS")
+		if self.RevealCues ~= nil and #self.RevealCues > 0 and hold > 0 then
+			-- The reply missed the countdown: the hidden opponent still steps out before the battle plays.
+			self.Waiting = true
+			self.RevealHoldLeft = hold
+			return
+		end
+		self:PlayReply()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnCountdownFinished()
+		-- The board counted down; the battle plays now if its reply is in, else as soon as it arrives.
+		if not self.CountdownActive then return end
+		self.CountdownActive = false
+		log("DE-LEAGUE-DUEL COUNTDOWN_DONE replyReady=" .. tostring(self.Reply ~= nil and self.Reply.replay ~= nil))
+		if self.Reply ~= nil and self.Reply.replay ~= nil then
+			self:PlayReply()
+		else
+			self.Waiting = true
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlayReply()
+		-- Plays the finished game on the prepared board.
+		if self.Phase ~= "START_REQUEST" or self.Reply == nil or self.Reply.replay == nil then return end
+		self.Phase = "BATTLE"
+		self.Waiting, self.RevealHoldLeft = false, 0
+		_UIScreenStateLogic:Navigate("START_LEAGUE_DUEL_REPLAY", _HttpService:JSONEncode({ replay = self.Reply.replay }))
+		log("[VRF] DE-LEAGUE-DUEL REPLAY_START won=" .. tostring(self.Reply.won) .. " seriesDone=" .. tostring(self.Reply.seriesDone))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AcceptRegistration(table result)
+		-- The Diamond defence is registered; the popup offers the match itself once the home is back.
+		if self.Phase ~= "REGISTER_REQUEST" then return end
+		_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Text("ui.league.duel.register_done"), {}, "SUCCESS", "league-duel", 3)
+		log("[VRF] DE-LEAGUE-DUEL REGISTER_OK duplicate=" .. tostring(result.duplicate == true))
+		self.Reply = { reopen = true }
+		self:LeaveBoard("REGISTERED")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Reject(string requestId, string code)
+		-- Entry reads close the popup; a refused game reopens the board unless the board itself is out of date.
+		local phase = self.Phase
+		self:ClearTimeout()
+		log_warning("DE-LEAGUE-DUEL REQUEST_REJECTED phase=" .. tostring(phase) .. " code=" .. tostring(code))
+		if requestId == self.ReadId then
+			self.ReadId = ""
+			if phase == "ENTRY_READ" then
+				self.Phase = ""
+				self:SetPopup("", nil)
+				_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Format("ui.league.duel.request_failed", { code }), {}, "WARNING", "league-duel", 3)
+			end
+			return
+		end
+		self.PendingId = ""
+		if phase ~= "START_REQUEST" and phase ~= "REGISTER_REQUEST" then return end
+		local lost = code == "REQUEST_TIMEOUT"
+		_ToastPresenterLogic:ShowText(lost and _PresentationCopyCatalogLogic:Text("ui.league.duel.result_unknown")
+			or _PresentationCopyCatalogLogic:Format("ui.league.duel.request_failed", { code }), {}, "WARNING", "league-duel", lost and 4 or 3)
+		-- A start whose reply never came may already be saved; a stale board cannot be retried as it is.
+		local stale = { REQUEST_TIMEOUT = true, LEAGUE_ENTRY_VERSION_MISMATCH = true, LEAGUE_ENTRY_STATE_CHANGED = true,
+			LEAGUE_TICKET_EMPTY = true, LEAGUE_SEASON_COMPLETE = true, LEAGUE_SETTLEMENT_PENDING = true,
+			LEAGUE_REGISTRATION_REQUIRED = true, LEAGUE_LEGACY_ENTRY_PENDING = true }
+		if stale[code] then
+			self.Reply = nil
+			self:LeaveBoard("REJECTED")
+			return
+		end
+		self:ReopenBoard()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Retreat()
+		-- 후퇴 / back on an unstarted board: home again, nothing spent.
+		if not self:CanRetreat() then return end
+		self.Reply = nil
+		self:LeaveBoard("RETREAT")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void LeaveBoard(string reason)
+		-- Leaves the board for the home under the slow black cover; leaving the battle screen releases the board.
+		self.Phase = "LEAVING"
+		self.CountdownActive, self.Waiting, self.RevealHoldLeft, self.FogLeft = false, false, 0, 0
+		local leave = function() self:ReturnHome("OPEN_PRODUCT_HOME") end
+		local out = _UIPresentationRuleCatalogLogic:GetNumber("DUNGEON_BATTLE_EXIT_COVER_SECONDS")
+		local reveal = _UIPresentationRuleCatalogLogic:GetNumber("DUNGEON_BATTLE_EXIT_REVEAL_SECONDS")
+		if not _IllustratedLoadingLogic:BeginCoveredRoute("OPEN_PRODUCT_HOME", "", out > 0 and out or 0.6, reveal > 0 and reveal or 0.6,
+			{ covered = leave }) then leave() end
+		log("[VRF] DE-LEAGUE-DUEL LEAVE reason=" .. reason)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBoardReleased(string reason)
+		-- Exit port: any route that tears the combat stage down also ends the duel board.
+		self.CountdownActive, self.Waiting, self.RevealHoldLeft, self.FogLeft = false, false, 0, 0
+		self.SlotMembers, self.PendingDrop, self.RevealCues = nil, nil, nil
+		self.PreviewHidden, self.BannerActive = false, false
+		self.ReleaseSerial += 1
+		if self.Phase == "PREPARED" or self.Phase == "STAGING" then
+			self.Phase = ""
+			self.Reopen = nil
+		end
+		log("DE-LEAGUE-DUEL BOARD_RELEASED reason=" .. tostring(reason))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReturnHome(string action)
+		-- Exit port, under the black cover: a decided series plays its settlement, an open one (Diamond best of three)
+		-- lays out its next game on the same board, and a defence registration reopens the popup on the home.
+		local reply = self.Reply
+		self.Reply = nil
+		self.Phase = ""
+		self.Reopen = nil
+		self.PreviewHidden, self.BannerActive = false, false
+		if reply ~= nil and reply.replay ~= nil and reply.seriesDone ~= true and self:ContinueSeries(reply.league) then return end
+		if reply ~= nil and reply.seriesDone == true and reply.league ~= nil then
+			if _LeagueSettlementFlowLogic:TryStartSettlementFlowWithReturn(reply.league, nil, "OPEN_PRODUCT_HOME") then
+				log("[VRF] DE-LEAGUE-DUEL SETTLEMENT_STARTED won=" .. tostring(reply.won))
+				return
+			end
+		end
+		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+		local reopen = reply ~= nil and (reply.reopen == true or (reply.replay ~= nil and reply.seriesDone ~= true))
+		if reopen then self:OpenFromHome(reply.league or self.Entry) end
+		log("[VRF] DE-LEAGUE-DUEL RETURNED action=" .. tostring(action) .. " reopen=" .. tostring(reopen == true))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ContinueSeries(table league)
+		-- The next game of an open series, routed onto a fresh board while the exit cover is still black. The reply
+		-- view carries that game's board and entry version; the entry-only parts (candidates, rosters, presets)
+		-- carry over from the board just played. False (the home and its popup instead) when no board came back.
+		if type(league) ~= "table" or type(league.duelBattle) ~= "table" or self.Entry == nil then return false end
+		for key, value in pairs(self.Entry) do
+			if league[key] == nil then league[key] = value end
+		end
+		self.Entry = league
+		self.Mode = "MATCH"
+		self:StageBoard(false)
+		log("[VRF] DE-LEAGUE-DUEL SERIES_NEXT game=" .. tostring(league.duelBattle.gameIndex)
+			.. " score=" .. tostring(league.series ~= nil and league.series.playerWins or 0) .. "-"
+			.. tostring(league.series ~= nil and league.series.opponentWins or 0))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Runs the fog clearing, then the start countdown; the battle begins when it reaches zero and the reply is in.
+		if self.RevealHoldLeft > 0 then
+			self.RevealHoldLeft = math.max(0, self.RevealHoldLeft - delta)
+			if self.RevealHoldLeft <= 0 then self:PlayReply() end
+			return
+		end
+		if self.FogLeft > 0 then
+			if self.Phase ~= "START_REQUEST" then
+				self.FogLeft = 0
+				return
+			end
+			self.FogLeft = math.max(0, self.FogLeft - delta)
+			if self.FogLeft <= 0 then
+				self.CountdownActive = true
+				log("DE-LEAGUE-DUEL FOG_CLEARED countdown=" .. tostring(self.CountdownLeft))
+			end
+			return
+		end
+		if not self.CountdownActive then return end
+		self.CountdownLeft = math.max(0, self.CountdownLeft - delta)
+		if self.CountdownLeft <= 0 then self:OnCountdownFinished() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases the response timer with the session.
+		self:ClearTimeout()
+		self.Phase, self.PendingId, self.ReadId = "", "", ""
+		self.Reopen, self.Reply = nil, nil
+		self.CountdownActive, self.RevealHoldLeft, self.FogLeft = false, 0, 0
+		self.PreviewHidden, self.BannerActive = false, false
+	end
+end

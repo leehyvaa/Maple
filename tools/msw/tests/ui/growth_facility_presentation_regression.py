@@ -225,6 +225,10 @@ class ProgressPresentationRegression(unittest.TestCase):
         ''')
 
     def test_unrelated_facility_response_cannot_close_or_unlock_clinic_dialog(self):
+        # A later dialog must open through the authored open path (which refuses while a request is
+        # still owned and clears ownership before opening). Only node placement is a display port.
+        self.h.lua.execute("_FacilityClinicUILogic.ShowDialog=function(self) self:Show('FacilityDialog',true) end")
+        self.h.load_class('FacilityClinicUILogic', {'OpenUpgrade'})
         self.h.lua.execute('''
             local view=_FacilityManagementUILogic
             local clinic=_FacilityClinicUILogic
@@ -273,14 +277,28 @@ class ProgressPresentationRegression(unittest.TestCase):
             clinic.DialogMode='SELECT';clinicVisible=true
             clinic:BeginRequestOwnership('StartLifecycleJob','clinic-start-closed')
             assert(clinic:CloseDialog())
-            clinic.DialogMode='SELECT';clinicVisible=true
-            view:OnFacilityPresentationResult({Topic='REQUEST_RESULT',Action='StartLifecycleJob',
-                PayloadJson={clientActionId='clinic-start-closed',ok=true,payloadJson={}}})
-            assert(clinic.DialogMode=='SELECT' and clinicVisible and not clinic.Busy)
+            -- 37542912c: closing hides and unlocks the dialog but keeps the exact request owned
+            -- so its unknown outcome can still be proven; no later dialog may open meanwhile.
+            assert(clinic.DialogMode=='' and not clinicVisible and not clinic.Busy)
+            assert(clinic.PendingActionId=='clinic-start-closed')
+            clinic:OpenUpgrade('clinic')
+            assert(clinic.DialogMode=='' and not clinicVisible)
+            local lateClosed={Topic='REQUEST_RESULT',Action='StartLifecycleJob',
+                PayloadJson={clientActionId='clinic-start-closed',ok=true,payloadJson={}}}
+            view:OnFacilityPresentationResult(lateClosed)
+            assert(clinic.DialogMode=='' and not clinicVisible and not clinic.Busy and clinic.PendingActionId=='')
+            -- A later dialog opened through the real path is never closed or unlocked by that response.
+            clinic:OpenUpgrade('clinic')
+            assert(clinic.DialogMode=='UPGRADE' and clinicVisible and not clinic.Busy)
+            view:OnFacilityPresentationResult(lateClosed)
+            assert(clinic.DialogMode=='UPGRADE' and clinicVisible and not clinic.Busy)
 
             clinic.DialogMode=''
             clinic:BeginRequestOwnership('ClaimLifecycleJob','clinic-claim-closed')
-            assert(not clinic:CloseDialog() and not clinic.Busy and clinic.PendingActionId=='')
+            assert(not clinic:CloseDialog() and not clinic.Busy and clinic.PendingActionId=='clinic-claim-closed')
+            view:OnFacilityPresentationResult({Topic='REQUEST_RESULT',Action='ClaimLifecycleJob',
+                PayloadJson={clientActionId='clinic-claim-closed',ok=true,payloadJson={}}})
+            assert(clinic.DialogMode=='' and not clinic.Busy and clinic.PendingActionId=='')
 
             view.GetBridge=function() return {} end
             clinic.DialogMode='CANCEL';clinic.SelectedJob='job-inline';clinicVisible=true
@@ -321,6 +339,9 @@ class ProgressPresentationRegression(unittest.TestCase):
             clinic.Show=function(self,path,visible) if path=='FacilityDialog' then clinicVisible=visible end end
             clinic.RenderDialog=function() inlineRender=(inlineRender or 0)+1 end
             clinic.Text=function() end
+            -- f45d4c543: the batch path re-renders the picker button through Node(); the native
+            -- scene lookup is a display port with no authored control in this fixture.
+            _EntityService={GetEntityByPath=function() return nil end}
             clinic.Character=function(self,id) return {characterId=id,injury={severity='HEAVY'}} end
             clinic.Eligible=function() return true end
             _FacilityProgressPresentationLogic.Show=function() end

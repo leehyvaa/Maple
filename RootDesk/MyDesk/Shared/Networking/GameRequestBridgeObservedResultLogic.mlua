@@ -1,0 +1,32 @@
+@Logic
+script GameRequestBridgeObservedResultLogic extends Logic
+	@ExecSpace("Server")
+	method void RequestObservedResult(GameRequestBridgeComponent bridge, string operation, string originalRequestId, string queryId)
+		-- Query only this caller's recorded result; an absent entry never executes or retries the original operation.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({operation, originalRequestId, queryId}) then return end
+		if #operation > 96 or string.match(operation, "^[%w_]+$") == nil or #originalRequestId > 128 or #queryId > 128 then return end
+		if not _GameRequestBridgeSupportLogic:AdmitRequest(bridge.Entity, "RequestObservedResult") then return end
+		local started, phase = _UtilLogic.ElapsedSeconds, "OBSERVE"
+		local completed, failure = pcall(function()
+			local proof = bridge:ObserveResultUntilKnown(operation, originalRequestId, queryId)
+			phase = "RESPONSE"
+			bridge:ReceiveObservedResult(queryId, operation, originalRequestId, proof.known, proof.ok, proof.code,
+				proof.version, proof.sequence, senderUserId)
+		end)
+		local port = bridge.ResilienceMetricPort
+		if port ~= nil and port.response ~= nil then
+			pcall(function() port.response("RequestObservedResult", math.max(0, _UtilLogic.ElapsedSeconds-started)*1000, not completed) end)
+		end
+		if completed then return end
+		-- The observer owns no economic mutation. Keep its frozen proof and contain reporting failures locally.
+		log_error("DE-SECURITY PROOF_RPC_EXCEPTION phase=" .. phase .. " errorType=" .. type(failure))
+		if port ~= nil and port.exception ~= nil then
+			pcall(function() port.exception({eventType="REQUEST_EXCEPTION",code="PROOF_RPC_EXCEPTION",
+				ruleId="PERSIST.REQUEST.EXCEPTION",requestKind="USER_QUERY",requestOperation="RequestObservedResult",
+				requestPhase=phase,requestId=originalRequestId,action=operation,exceptionType=type(failure),
+				ruleLocation="Shared/Networking/GameRequestBridgeObservedResultLogic.mlua:RequestObservedResult",
+				failureLocation="Shared/Networking/GameRequestBridgeObservedResultLogic.mlua:RequestObservedResult"}) end)
+		end
+	end
+end

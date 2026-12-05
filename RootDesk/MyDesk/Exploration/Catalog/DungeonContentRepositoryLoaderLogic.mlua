@@ -410,18 +410,33 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 		-- gradeOrder is indexed alongside the theme because the dimensional boss pool is keyed by grade
 		-- rather than theme; without it that pool could only be validated against the theme it retired.
 		state.DungeonGradeOrders = {}
+		-- Merged dungeons own no content rows: they read their inner (higher) source's pools by default and the
+		-- band-aware callers pass a source id explicitly, so they stay out of the per-dungeon coverage checks.
+		state.DungeonContentAliases = {}
 		for row = 1, dungeonData:GetRowCount() do
 			local dungeonId = _DungeonContentRepositoryParseLogic:ReadRequiredString(dungeonData, row, "dungeonId")
+			local innerSourceDungeonId = _DungeonContentRepositoryParseLogic:ReadRequiredString(dungeonData, row,
+				"innerSourceDungeonId")
 			local themeId = _DungeonContentRepositoryParseLogic:NormalizeContentTheme(
 				_DungeonContentRepositoryParseLogic:ReadRequiredString(dungeonData, row, "themeId"), state.ContentThemeAliases)
 			local gradeOrder = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(dungeonData, row, "gradeOrder", 1, 4)
 			if dungeonId == "" or not _DungeonContentRepositoryParseLogic:IsKnownContentTheme(
 				themeId, state.ContentThemes, false) or state.DungeonThemes[dungeonId] ~= nil
-				or gradeOrder == nil then
+				or gradeOrder == nil or state.DungeonContentAliases[dungeonId] ~= nil then
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
-			state.DungeonThemes[dungeonId] = themeId
-			state.DungeonGradeOrders[dungeonId] = gradeOrder
+			if innerSourceDungeonId ~= "" then
+				state.DungeonContentAliases[dungeonId] = innerSourceDungeonId
+			else
+				state.DungeonThemes[dungeonId] = themeId
+				state.DungeonGradeOrders[dungeonId] = gradeOrder
+			end
+		end
+		for mergedId, sourceId in pairs(state.DungeonContentAliases) do
+			if state.DungeonThemes[sourceId] == nil then
+				log_error("DE-DATA MERGED_CONTENT_SOURCE_MISSING dungeon=" .. tostring(mergedId))
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+			end
 		end
 		return { ok = _MasterDataValueLogic:Count(state.DungeonThemes) > 0 }
 	end
@@ -633,7 +648,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 		-- Loads the canonical monster, encounter, event, and trap authority once per session.
 		local state = {
 			Monsters = {}, DungeonMonsterPools = {}, MonsterEncounterPools = {},
-			DungeonThemes = {}, DungeonGradeOrders = {}, DungeonHiddenBossPools = {}, DungeonDimensionalBossPools = {}, MonsterDropEntries = {},
+			DungeonThemes = {}, DungeonGradeOrders = {}, DungeonContentAliases = {}, DungeonHiddenBossPools = {}, DungeonDimensionalBossPools = {}, MonsterDropEntries = {},
 			Events = {}, EventOrder = {}, EventChoicesByEvent = {}, EventPools = {},
 			Traps = {}, TrapPools = {},
 			ContentThemes = nil, ContentThemeAliases = nil, ContentThemeOrder = nil
@@ -706,7 +721,8 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			trapPools = state.TrapPools,
 			contentThemes = state.ContentThemes,
 			contentThemeAliases = state.ContentThemeAliases,
-			contentThemeOrder = state.ContentThemeOrder
+			contentThemeOrder = state.ContentThemeOrder,
+			dungeonContentAliases = state.DungeonContentAliases
 		}
 	end
 

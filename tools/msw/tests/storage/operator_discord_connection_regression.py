@@ -57,7 +57,8 @@ class DiscordConnectionTests(unittest.TestCase):
             end
             function run(verb,input)
                 _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+3
-                local result=_OperatorConnectionLogic:Execute('operator',{verb=verb,token=input,target='DISCORD',environment='SPOOFED'})
+                local result=_OperatorConnectionLogic:Execute('operator',{verb=verb,token=input,target='DISCORD',environment='SPOOFED'},
+                    {discord=function(user,v,token) return _OperatorDiscordConnectionLogic:ExecuteBody(user,v,token) end})
                 assert(not string.find(_HttpService:JSONEncode(result),secret,1,true),'credential in client DTO')
                 assert(not string.find(_HttpService:JSONEncode(evidence),secret,1,true),'credential in audit/diagnostics')
                 return result

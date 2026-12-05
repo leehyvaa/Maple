@@ -34,6 +34,13 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 			self:WithdrawChoiceTutorials()
 			return
 		end
+		-- 2026-10-21: an unavoidable ambush has nothing to answer, so it goes straight to the battle intro without
+		-- the notice. The popup returns only as a fallback when the automatic confirm could not reach the server.
+		if dto.variant == "AMBUSH" and self:ConfirmAmbushWithoutNotice(facadeView, playerParty) then
+			facadeView.GetNodeFunctionChoiceRoot().Enable = false
+			facadeView.SetNodeFunctionChoiceOpen( false)
+			return
+		end
 		self:ApplyChoiceDto(facadeView, dto)
 		self.RestNoticeOpen = restNotice
 		if facadeView.GetRequestPhase() == "IDLE" then
@@ -47,6 +54,57 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 		-- The first sight of each find explains this popup before the map behind it (2026-10-09).
 		local trigger = self:ChoiceTutorialTrigger(dto, facadeView.GetAutoReplayActive() == true)
 		if trigger ~= "" then _FeatureIntroCardLogic:RaiseTrigger(trigger) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ConfirmAmbushWithoutNotice(table facadeView, table playerParty)
+		-- Sends the ambush's only answer (USE) one frame after the arrival render, once per run version; the press
+		-- path is the popup's own ChooseNodeFunctionChoice, so the battle intro and button locks stay identical.
+		-- True keeps the notice hidden. False shows it: watched runs, or an attempt that never reached the server.
+		if _LiveAutoExplorationHandoffLogic:HasLiveJob() or facadeView.GetAutoReplayActive() == true then return false end
+		local run = facadeView.GetRun()
+		local manual = facadeView.GetManual()
+		if run == nil or manual == nil then return false end
+		local walkFrom = manual.presentationObservationNodeId or ""
+		local key = tostring(run.runId or "") .. "|" .. tostring(playerParty.nodeId or "") .. "|" .. tostring(run.version or "")
+		local attempt = self._T.ambushConfirm
+		if attempt ~= nil and attempt.key == key then
+			if attempt.state == "SENT" and facadeView.GetRequestPhase() == "IDLE" then
+				-- The answer settled but the server still holds the ambush: let the player confirm it by hand.
+				attempt.state = "FAILED"
+				log("DE-MANUAL AMBUSH_AUTO_CONFIRM_FALLBACK key=" .. key)
+			end
+			return attempt.state ~= "FAILED"
+		end
+		-- The walk to the node and any other request finish first. The move's last render runs before its request is
+		-- released, so OnUpdate renders this key again once both are done (2026-10-25: the ambush used to wait for the
+		-- next tap, which the server rejected before finally starting the fight).
+		if walkFrom ~= "" and walkFrom ~= playerParty.nodeId or facadeView.GetRequestPhase() ~= "IDLE" then
+			self._T.ambushRetryKey = key
+			return true
+		end
+		attempt = { key = key, state = "SCHEDULED" }
+		self._T.ambushConfirm = attempt
+		local presenter = self
+		_TimerService:SetTimerOnce(function()
+			local view = _ManualExplorationViewRegistryLogic:GetContext("default")
+			local party = view ~= nil and view.GetPlayerParty() or nil
+			local current = view ~= nil and view.GetRun() or nil
+			if presenter._T.ambushConfirm ~= attempt then return end
+			if party == nil or current == nil
+				or tostring(current.runId or "") .. "|" .. tostring(party.nodeId or "") .. "|" .. tostring(current.version or "") ~= key
+				or _ManualExplorationMapViewPolicyLogic:BuildNodeFunctionChoice(party).variant ~= "AMBUSH" then
+				-- Nothing was sent: a later render of this same key shows the notice instead of hiding it forever.
+				attempt.state = "FAILED"
+				if party ~= nil then view.RenderNodeFunctionChoice(party) end
+				return
+			end
+			view.ChooseNodeFunctionChoice("USE")
+			attempt.state = view.GetRequestPhase() ~= "IDLE" and "SENT" or "FAILED"
+			log("[VRF] DE-MANUAL AMBUSH_AUTO_CONFIRM node=" .. tostring(party.nodeId or "") .. " state=" .. attempt.state)
+			if attempt.state == "FAILED" then view.RenderNodeFunctionChoice(party) end
+		end, 0)
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -78,11 +136,12 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 		end
 		facadeView.GetNodeFunctionChoiceBody().Text = dto.body
 		self:ApplyLook(facadeView.GetNodeFunctionChoiceRoot(), dto)
-		facadeView.GetNodeFunctionChoiceYesButton().Entity.TextGUIRendererComponent.Text =
-			_PresentationCopyCatalogLogic:Text(dto.singleConfirm == true and "ui.manual.node_function_choice_confirm"
+		-- A choice may name its answers (monster evasion: 전투한다/회피한다); otherwise 예/아니오 or 확인.
+		facadeView.GetNodeFunctionChoiceYesButton().Entity.TextGUIRendererComponent.Text = dto.yesLabel
+			or _PresentationCopyCatalogLogic:Text(dto.singleConfirm == true and "ui.manual.node_function_choice_confirm"
 				or "ui.manual.node_function_choice_yes")
-		facadeView.GetNodeFunctionChoiceNoButton().Entity.TextGUIRendererComponent.Text =
-			_PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_no")
+		facadeView.GetNodeFunctionChoiceNoButton().Entity.TextGUIRendererComponent.Text = dto.noLabel
+			or _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_no")
 		facadeView.GetNodeFunctionChoiceNoButton().Entity.Enable = dto.singleConfirm ~= true
 		-- The unmodified NO position supplies the responsive horizontal spacing for normal choices; the pair
 		-- mirrors around the question's column (the window center before the 2026-10-09 picture layout).
@@ -116,8 +175,9 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 		if runId ~= "" and sequence > (self._T.restSequence or 0) then
 			self._T.restSequence = sequence
 			local live = _LiveAutoExplorationHandoffLogic:HasLiveJob()
-			-- Live automatic exploration shows the same notice and closes it itself; archived replays do not.
-			if live or facadeView.GetAutoReplayActive() ~= true then
+			-- Only live automatic exploration shows the notice and closes it itself (2026-10-19): the manual player
+			-- has just answered the supply question, and archived replays do not show it.
+			if live then
 				self.RestNoticeKey = key
 				self.RestNoticeAutoCloseRemaining = live and 3 or 0
 				log("DE-MANUAL REST_ARRIVAL_NOTICE node=" .. nodeId .. " sequence=" .. tostring(sequence))
@@ -145,6 +205,8 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- A deferred ambush confirm renders again as soon as the walk and the request it waited for are over.
+		if self._T.ambushRetryKey ~= nil then self:RetryDeferredAmbush() end
 		-- Automatic exploration never waits for the viewer to acknowledge an informational rest notice.
 		if not self.RestNoticeOpen or self.RestNoticeAutoCloseRemaining <= 0 then return end
 		self.RestNoticeAutoCloseRemaining = math.max(0, self.RestNoticeAutoCloseRemaining - delta)
@@ -159,6 +221,28 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 		self.RestNoticeAutoCloseRemaining = 0
 		self._T.restRunId = nil
 		self._T.restSequence = nil
+		self._T.ambushConfirm = nil
+		self._T.ambushRetryKey = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RetryDeferredAmbush()
+		-- Renders the held ambush once the map is idle again; a different run, node or version drops the retry.
+		local view = _ManualExplorationViewRegistryLogic:GetContext("default")
+		local party = view ~= nil and view.GetPlayerParty() or nil
+		local run = view ~= nil and view.GetRun() or nil
+		local manual = view ~= nil and view.GetManual() or nil
+		if party == nil or run == nil or manual == nil or _UIScreenStateLogic.CurrentScreen ~= "MANUAL_DUNGEON"
+			or tostring(run.runId or "") .. "|" .. tostring(party.nodeId or "") .. "|" .. tostring(run.version or "")
+				~= self._T.ambushRetryKey then
+			self._T.ambushRetryKey = nil
+			return
+		end
+		local walkFrom = manual.presentationObservationNodeId or ""
+		if walkFrom ~= "" and walkFrom ~= party.nodeId or view.GetRequestPhase() ~= "IDLE" then return end
+		self._T.ambushRetryKey = nil
+		log("[VRF] DE-MANUAL AMBUSH_AUTO_CONFIRM_RETRY node=" .. tostring(party.nodeId or ""))
+		view.RenderNodeFunctionChoice(party)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -215,6 +299,7 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 		if _LiveAutoExplorationHandoffLogic:HasLiveJob() or autoReplayActive then return "" end
 		if dto.variant == "FARMING" then return "MANUAL_DUNGEON:CHOICE_FARMING" end
 		if dto.variant == "REST" then return "MANUAL_DUNGEON:CHOICE_REST" end
+		-- The monster film teaches [예] on the old hunt question; evasion (전투한다/회피한다) needs no film.
 		if dto.variant == "MONSTER" then return "MANUAL_DUNGEON:CHOICE_MONSTER" end
 		return ""
 	end

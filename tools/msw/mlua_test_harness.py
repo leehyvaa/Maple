@@ -414,7 +414,8 @@ def create_harness():
     end
     _MasterDataValueLogic = { CopyValue = function(self, value) return copy(value) end }
     DateTime = { UtcNow = { Elapsed = 1000 } }
-    Environment = { IsPublishedPlay = function() return false end }
+    -- Host fixtures are neither a published world nor Maker play unless a test opts in.
+    Environment = { IsPublishedPlay = function() return false end, IsMakerPlay = function() return false end }
     -- Operational storage is a port for unrelated use-case fixtures. Live-release tests
     -- replace it with the authored flag implementation and failing storage responses.
     _OperationalFlagLogic = { IsFeatureEnabled = function() return true end }
@@ -445,7 +446,42 @@ def create_harness():
     _UtilLogic = { NewGuid = function() sequence = sequence + 1; return 'server-guid-' .. sequence end }
     _PersistenceDomainRegistryLogic = { ResourcesKey = 'Resources', PendingJobsKey = 'PendingJobs', CharactersKey = 'Characters', InventoryKey = 'Inventory', SquadsKey = 'Squads' }
     _PersistenceRuntimePolicyCatalogLogic = { GetInteger = function() return 64 end }
+    -- Tactical gear (2026-10-22) is a port for fixtures that carry no gear: nothing is carried, no trap
+    -- springs, no scout reveal or retreat is active. tactical_gear_regression.py loads the authored classes.
+    _TacticalGearRunDomainLogic = {
+        ParseLoadout = function() return { ok = true, code = 'OK', gearIds = {}, slots = {}, costs = {} } end,
+        BuildPartyGear = function() return nil end,
+        TriggerTrapOnArrival = function() return nil end,
+        GetActiveScout = function() return nil end,
+        ProjectClientOwnTraps = function() return nil end,
+        ProjectClientGear = function() return nil end,
+        CanPlaceTrapHere = function() return false end,
+        ApplyMapGear = function() return { ok = false, code = 'TACTICAL_GEAR_STATE_INVALID' } end }
+    _TacticalGearLedgerSupportLogic = {
+        ChargeLoadout = function() return { ok = true, code = 'OK', mutated = false, operationId = '' } end,
+        RefundLoadout = function() return { ok = true, code = 'OK', mutated = false } end }
+    _TacticalGearCombatDomainLogic = {
+        IsRetreatMovePending = function() return false end,
+        ConsumeRetreatMove = function() return false end }
+    _TacticalGearAutoLogic = {
+        BuildCombatRules = function() return nil end,
+        ApplyCombatUses = function() end,
+        MergeScoutTypes = function(_, _, discovered) return discovered end,
+        BeforeAutoMapAction = function() end,
+        CheckSharedBoss = function() end,
+        ResolveAutoRetreat = function() return 'NONE' end }
+    local tacticalUiPort = { __index = function() return function() return nil end end }
+    _TacticalLoadoutUILogic = setmetatable({}, tacticalUiPort)
+    _TacticalBagUILogic = setmetatable({}, tacticalUiPort)
+    _TacticalHandUILogic = setmetatable({}, tacticalUiPort)
     ''')
+    # New isolation checks execute the authored pure read policy even in unrelated fixtures.
+    # Keep this as a focused dependency port; a later full registry load still gets the full implementation.
+    isolation_methods = ('IsLoadIsolated', 'IsOperationUnavailable', 'IsLoginHookUnavailable')
+    # Keep authored read helpers and composition-wired callbacks together; a full later load replaces the port.
+    authored_registry = load_class('PersistenceDomainRegistryLogic', only=isolation_methods)
+    lua.globals()._PersistenceDomainRegistryLogic = authored_registry
+    classes.pop('PersistenceDomainRegistryLogic')
     # Native catalog access is a test port; use the authored mapping instead of weakening UoW ownership.
     with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv').open(encoding='utf-8-sig', newline='') as rows:
         descriptors = {row['domainKey']: {'componentType': row['componentType'],
@@ -494,10 +530,37 @@ def create_harness():
             'GetRowCount': lambda _, rows=records: len(rows),
             'GetCell': lambda _, index, column, rows=records: rows[int(index) - 1][column],
         })
-    lua.globals()._DataService = lua.table_from({'GetTable': lambda _, name: catalog_tables.get(name)})
+    def catalog_table(_, name):
+        # Canonical compatibility tables use actual authored rows; no released catalog set exists.
+        if name not in catalog_tables and name == 'PersistenceCodecAliasData':
+            path = ROOT / 'RootDesk/MyDesk/Data/Catalogs' / (name + '.csv')
+            if path.is_file():
+                with path.open(encoding='utf-8-sig', newline='') as stream:
+                    records = list(csv.DictReader(stream))
+                catalog_tables[name] = lua.table_from({
+                    'GetRowCount': lambda _, rows=records: len(rows),
+                    'GetCell': lambda _, index, column, rows=records: rows[int(index)-1].get(column, ''),
+                })
+        return catalog_tables.get(name)
+    lua.globals()._DataService = lua.table_from({'GetTable': catalog_table})
+    if source_inventory.matches('CatalogResiliencePortLogic'):
+        load_class('CatalogResiliencePortLogic')
+        load_class('PersistenceCompositionLogic', {'InstallCatalogResiliencePorts'})
+        lua.execute('_PersistenceCompositionLogic:InstallCatalogResiliencePorts()')
+    load_class('GameDataRepositoryLogic')
     load_class('MasterDataValueLogic')
     # Both clocks and roaming drivers share the authored, storage-free placement queries.
-    load_class('ExplorationRunQueryLogic', {'GetPlayerPreparationStopReason', 'IsBossMovementLocked'})
+    load_class('ExplorationRunQueryLogic', {'GetPlayerPreparationStopReason', 'IsBossMovementLocked',
+                                            'GetMainBossNodeId'})
+    # Merged dungeons (2026-10-24): the authored policy answers "not merged" for every classic fixture run
+    # (its catalog row names no inner source), so classic paths keep their own grade, power and clocks.
+    load_class('MergedDungeonPolicyLogic')
+    load_class('MergedMidBossDomainLogic')
+    # The central boss guard (2026-10-26) acts only in shared-boss runs with a squad near the boss seat;
+    # released-tree fixtures that predate it simply do not have it.
+    if source_inventory.matches('ManualExplorationBossGuardDomainLogic'):
+        load_class('ManualExplorationBossGuardDomainLogic')
+    load_class('ExpeditionWaveSelectionLogic')
     # Runtime policy merges formula-owned integers; execute that production merge
     # so focused combat/event fixtures see the same catalog as the full power host.
     load_class('CombatDefinitionRepositoryLogic', {'GetCombatInteger'})
@@ -515,6 +578,8 @@ def create_harness():
     load_class('ScoutTicketPolicyLogic')
     # PendingJobs load/save now share the authored lifecycle schema invariant, including empty legacy branches.
     load_class('FacilityStatePolicyLogic')
+    if source_inventory.matches('EntitlementPayloadPolicyLogic'):
+        load_class('EntitlementPayloadPolicyLogic')
     # Character load/save and metadata backfill use the same real compatibility policy.
     load_class('CharacterPersistencePolicyLogic')
     load_class('PaidRandomConsumablePolicyLogic')
@@ -523,6 +588,9 @@ def create_harness():
     load_class('RandomConsumablePresentationLogic')
     for name in ['AppearancePresetPolicyLogic', 'SkillPlacementPolicyLogic', 'EquipmentOptimizationPolicyLogic', 'CharacterRosterValuePolicyLogic', 'EquipmentOptimizationPresenterLogic', 'SnapshotMatchingPolicyLogic', 'ExplorationModifierPolicyLogic', 'ExplorationMobilityPolicyLogic', 'MonsterSkillExecutionPolicyLogic', 'LiveOpsBoardProjectionLogic', 'AccountExportReadLogic', 'CombatGridGeometryLogic', 'CombatUnitLookupLogic', 'MonsterSkillImpactPolicyLogic', 'CombatDamageCalculationLogic', 'CombatSkillPrimitiveLogic', 'CombatSkillEffectStateLogic', 'CombatSkillRangePolicyLogic', 'InventoryEquipmentBindingPolicyLogic', 'InventoryCreationEquipmentPolicyLogic', 'InventoryDefaultDataDomainLogic']:
         load_class(name)
+    # Soul stones (2026-10-22); released-tree fixtures that predate the policy simply do not have it.
+    if source_inventory.matches('SoulStonePolicyLogic'):
+        load_class('SoulStonePolicyLogic')
     load_class('SkillEffectSchemaLogic')
     load_class('UniqueSkillLifecycleLogic')
     load_class('SkillInheritanceCatalogLogic')
@@ -572,6 +640,38 @@ def create_harness():
     load_class('PlayerClientSnapshotProjectorLogic', {'CopyValue', 'ProjectInventory', 'ProjectPendingJobs', 'BuildScreenDataJson', 'BuildJson', 'BuildExpeditionHeader', 'ProjectClinicQuotes'})
     # Aggregates, the save coordinator and the DB manager reach the layers above only through this hub.
     load_class('PersistenceHooksLogic')
+    if source_inventory.matches('PersistenceResiliencePortLogic'):
+        load_class('PersistenceResiliencePortLogic')
+        if source_inventory.matches('ReleasedOwnedWritePolicyLogic'):
+            load_class('ReleasedOwnedWritePolicyLogic')
+            load_class('PersistenceCompositionLogic', {'InstallResilienceRecoveryPorts'})
+            lua.execute('_PersistenceCompositionLogic:InstallResilienceRecoveryPorts()')
+    # New memory-only contracts are real authored dependencies; old exported releases lack them.
+    if source_inventory.matches('ResiliencePolicyLogic'):
+        for name in ('LiveOpsCatalogLogic', 'OperationalFlagLogic', 'ResiliencePolicyLogic'):
+            load_class(name)
+    # Node loot, dungeon equipment and soul stone rules are authored dependencies of exploration,
+    # settlement and the engraving screens (2026-10-22); exported releases before them lack the sources.
+    for name in ('NodeLootDomainLogic', 'DungeonEquipmentDomainLogic', 'SoulStonePolicyLogic', 'SoulStonePresentationLogic'):
+        if source_inventory.matches(name):
+            load_class(name)
+    # The infinite tower's saved-progress check and combat reinforcements (2026-10-23) are authored dependencies of
+    # the Resources load validation and the combat engine; exported releases before them lack the sources.
+    for name in ('InfiniteTowerProgressDomainLogic', 'CombatReinforcementLogic'):
+        if source_inventory.matches(name):
+            load_class(name)
+    for name in ('UIRequestWaitLogic', 'ManualRequestRecoveryLogic', 'FacilityRequestRecoveryLogic', 'HeadquartersLeagueRequestLogic', 'CharacterAppearanceRequestRecoveryLogic', 'ExpeditionDispatchRequestRecoveryLogic', 'LeagueEntryRequestRecoveryLogic', 'ChampionsRequestRecoveryLogic', 'ChampionsCommandRecoveryLogic', 'ChampionsRoundRecoveryLogic', 'ChampionsFrozenWriteStorageLogic', 'ChampionsFrozenReplayStorageLogic', 'EphemeralTakeoverRecoveryLogic', 'ResilienceRequestDomainPolicyLogic', 'AccountAvailabilityPresentationLogic', 'LegacyTerminalReferenceStorageLogic', 'LegacyTerminalMigrationLogic',
+                 'PersistenceRecoverySupportLogic', 'PersistenceWritePipelineLogic'):
+        if source_inventory.matches(name):
+            load_class(name)
+
+    if source_inventory.matches('PersistenceBootstrapPortLogic'):
+        load_class('PersistenceBootstrapPortLogic')
+        load_class('PlayerBootstrapWorkflowSupportLogic')
+        if list(ROOT.glob('RootDesk/MyDesk/**/PlayerBootstrapCommitSupportLogic.mlua')):
+            load_class('PlayerBootstrapCommitSupportLogic')
+        load_class('PersistenceCompositionLogic', {'InstallBootstrapWorkflowPorts'})
+        lua.execute('_PersistenceCompositionLogic:InstallBootstrapWorkflowPorts()')
 
     from types import SimpleNamespace
     return SimpleNamespace(lua=lua, classes=classes, load_class=load_class, compiled=lambda: compiled)

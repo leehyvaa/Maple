@@ -49,6 +49,13 @@ class MarketTransactionInvariantsRegression(unittest.TestCase):
                 who.components=components
                 who.GetComponent=function(self,key)return self.components[key]end
                 local db=who:GetComponent('script.PlayerDBManagerComponent')
+                db.Entity=who;db._T=db._T or {}
+                local nativeCoordinator=who:GetComponent('script.PlayerSaveCoordinatorComponent')
+                nativeCoordinator._T=nativeCoordinator._T or {}
+                nativeCoordinator.QueueBusinessContinuation=nativeCoordinator.QueueBusinessContinuation or function()end
+                nativeCoordinator.ScheduleWriteRecovery=nativeCoordinator.ScheduleWriteRecovery or function()end
+                local wallet=who:GetComponent('script.PlayerResourceComponent')
+                wallet.Entity=who;wallet._T=wallet._T or {}
                 db.owner=who;db.saves=0;db.maxResourceBytes=0;db.failReason=''
                 function db:SaveDomainsAtomicAndWait(keys,reason)
                     if reason==self.failReason then self.failReason='';return false end
@@ -99,7 +106,7 @@ class MarketTransactionInvariantsRegression(unittest.TestCase):
                 end
             end
             function beginPersistedBid()
-                seedRelease('listing:reset-test','seller','LISTED')
+                seedSystem('listing:reset-test','LISTED')
                 local clientId,intent=intentFor(900,'owner-profile','listing:reset-test',500)
                 local prepared=app:PrepareBid(intent);assert(prepared.ok,prepared.code)
                 intent.marketVersion,intent.listingVersion=prepared.marketVersion,prepared.listingVersion
@@ -111,7 +118,7 @@ class MarketTransactionInvariantsRegression(unittest.TestCase):
 
     def test_repeated_real_bids_keep_wallet_bounded_and_replay_does_not_charge_again(self):
         self.lua.execute('''
-            setGlobalState(market:CreateState());seedRelease('listing:active','seller','LISTED')
+            setGlobalState(market:CreateState());seedSystem('listing:active','LISTED')
             seedWalletHistory(48)
             for i=100,175 do
                 local listing=readState().listings['listing:active']
@@ -152,7 +159,7 @@ class MarketTransactionInvariantsRegression(unittest.TestCase):
 
     def test_new_bid_with_no_resolution_headroom_is_refused_before_debit_save(self):
         self.lua.execute('''
-            setGlobalState(market:CreateState());seedRelease('listing:active','seller','LISTED')
+            setGlobalState(market:CreateState());seedSystem('listing:active','LISTED')
             local data=resources:GetData();data.futureField=string.rep('x',24600)
             resources:RestorePayload(_HttpService:JSONEncode(data))
             local before=resources.PayloadJson;local saves=manager.saves
@@ -179,89 +186,73 @@ class MarketTransactionInvariantsRegression(unittest.TestCase):
             assert(app:ClaimMarketAcquisition(owner,refundId).ok and resources:GetData().gold==before+3000)
         ''')
 
-    def test_release_is_published_by_other_user_without_seller_reconnect(self):
+    def test_release_saves_once_and_lists_nothing_for_any_viewer(self):
+        # 2026-10-21: released members are no longer listed on the transfer market.
         self.lua.execute('''
-            local execute=app.ExecuteMarketCommand
-            app.ExecuteMarketCommand=function(self,action,args)
-                if action=='ACTIVATE_RELEASE' then return {ok=false,code='MARKET_STORAGE_UPDATE_1000005'} end
-                return execute(self,action,args)
-            end
+            local before=resources:GetData().gold
             local r=app:ReleaseCharacter(owner,'C1',1,'release-publication')
-            assert(not r.ok and r.code=='MARKET_RELEASE_ACTIVATION_PENDING')
-            local id=pending:GetMarketReleaseOutbox()[1].listingId
-            local gold=resources:GetData().gold
-            assert(characters:FindCharacter('C1')==nil and userArchive['owner-profile'].PendingJobs)
-            app.ExecuteMarketCommand=execute
+            assert(r.ok,r.code)
+            local payout=_HttpService:JSONDecode(r.payloadJson).releasePayout
+            assert(characters:FindCharacter('C1')==nil and userArchive['owner-profile'].Resources)
+            assert(resources:GetData().gold==before+payout and #pending:GetMarketReleaseOutbox()==0)
             DateTime.UtcNow.Elapsed=1000+8*86400000
             local q=app:ExecuteMarketCommand('REFRESH',{profileCode='other-user'})
-            assert(q.ok and #q.market.listings==1)
-            local listing=readState().listings[id]
-            assert(listing.state=='LISTED' and listing.acceptUntilUtcMs==DateTime.UtcNow.Elapsed+604800000)
-            assert(q.market.listings[1].listingId==id and #pending:GetMarketReleaseOutbox()==1)
-            local deadline=listing.acceptUntilUtcMs
-            assert(app:ReconcileReleaseOutbox(owner).ok and #pending:GetMarketReleaseOutbox()==0)
-            assert(readState().listings[id].acceptUntilUtcMs==deadline and resources:GetData().gold==gold)
+            assert(q.ok and #q.market.listings==0)
+            reloadWallet(owner)
+            local retry=app:ReleaseCharacter(owner,'C1',1,'release-publication')
+            assert(retry.ok and resources:GetData().gold==before+payout,'reload then retry never pays twice')
         ''')
 
-    def test_uncommitted_or_unknown_outbox_cannot_publish_or_delete_foreign_member(self):
+    def test_refresh_never_reads_seller_accounts_and_closes_legacy_reservations(self):
+        # Shared REFRESH no longer looks for release proof in any seller's saved account; a legacy reservation
+        # closes without a right whatever that account holds (missing, corrupt, future, foreign or packed).
         self.lua.execute('''
-            seedRelease('listing:foreign','seller','RELEASE_PENDING')
-            enqueue('listing:foreign','uncommitted-memory')
+            local packed=_PersistencePayloadCodecLogic:EncodePayload(_HttpService:JSONEncode({schemaVersion=1,dataVersion=7,
+                futureField=string.rep('existing account data ',1000),
+                marketReleaseOutbox={schemaVersion=1,['listing:foreign']={listingId='listing:foreign',state='ACTIVATE_PENDING'}}}),
+                _PersistenceDomainRegistryLogic:GetDescriptor('PendingJobs'))
+            assert(packed.ok and packed.storedJson:find('PENDING_JOBS_PACKED_8191_1',1,true))
+            local accountReads=0
+            local baseUserStorage=userStorage
+            userStorage=function(profile)
+                local port=baseUserStorage(profile);local get=port.GetAndWait
+                port.GetAndWait=function(self,key)
+                    if key=='PendingJobs' then accountReads=accountReads+1 end
+                    return get(self,key)
+                end
+                return port
+            end
             for _,raw in ipairs({'', '{invalid', '{"schemaVersion":99}',
                 '{"schemaVersion":1,"marketReleaseOutbox":{"schemaVersion":99}}',
-                '{"schemaVersion":1,"marketReleaseOutbox":{"listing:foreign":{"listingId":"wrong","state":"ACTIVATE_PENDING"}}}'}) do
+                '{"schemaVersion":1,"marketReleaseOutbox":{"listing:foreign":{"listingId":"wrong","state":"ACTIVATE_PENDING"}}}',
+                packed.storedJson}) do
+                setGlobalState(market:CreateState())
+                for i=1,11 do seedRelease('L'..i,'seller-'..i,'RELEASE_PENDING') end
+                seedRelease('listing:foreign','seller','RELEASE_PENDING')
                 userArchive.seller={PendingJobs=raw}
-                app._T.releaseRecoveryChecked={}
                 local q=app:ExecuteMarketCommand('REFRESH',{profileCode='stranger'})
                 assert(q.ok and #q.market.listings==0)
-                assert(readState().listings['listing:foreign'].state=='RELEASE_PENDING')
-                assert(userArchive.seller.PendingJobs==raw)
+                local row=readState().listings['listing:foreign']
+                assert(row==nil or (row.state=='DELETED' and row.character==nil))
+                assert(userArchive.seller.PendingJobs==raw and accountReads==0)
+                for _,rights in pairs(readState().acquisitions or {}) do
+                    assert(type(rights)~='table' or #rights==0)
+                end
             end
+            userStorage=baseUserStorage
         ''')
 
-    def test_packed_release_evidence_uses_existing_codec_without_rewriting_account(self):
-        self.lua.execute('''
-            seedRelease('listing:packed','seller','RELEASE_PENDING')
-            local raw=_HttpService:JSONEncode({schemaVersion=1,dataVersion=7,
-                futureField=string.rep('existing account data ',1000),
-                marketReleaseOutbox={schemaVersion=1,['listing:packed']={listingId='listing:packed',state='ACTIVATE_PENDING'}}})
-            local encoded=_PersistencePayloadCodecLogic:EncodePayload(raw,_PersistenceDomainRegistryLogic:GetDescriptor('PendingJobs'))
-            assert(encoded.ok and encoded.storedJson:find('PENDING_JOBS_PACKED_8191_1',1,true))
-            userArchive.seller={PendingJobs=encoded.storedJson}
-            local r=app:ExecuteMarketCommand('REFRESH',{profileCode='buyer'})
-            assert(r.ok and readState().listings['listing:packed'].state=='LISTED')
-            assert(userArchive.seller.PendingJobs==encoded.storedJson)
-        ''')
-
-    def test_publication_is_idempotent_and_does_not_extend_first_bid_deadline(self):
+    def test_former_release_commands_are_refused_without_mutation(self):
         self.lua.execute('''
             local state=market:CreateState()
             state.listings.L=releaseListing('L','seller','RELEASE_PENDING');table.insert(state.listingOrder,'L')
-            local first=market:ApplyAction(state,'ACTIVATE_RELEASE',{listingId='L'},100000)
-            assert(first.ok and first.mutated and first.listing.acceptUntilUtcMs==100000+604800000)
             local version=state.version
-            local again=market:ApplyAction(state,'ACTIVATE_RELEASE',{listingId='L'},200000)
-            assert(again.ok and not again.mutated and state.version==version)
-            assert(market:ApplyBid(state,{listingId='L',bidderProfileCode='A',bidderExpeditionName='A',amount=100,expectedDebit=100},300000).ok)
-            local deadline=state.listings.L.auctionEndsAtUtcMs
-            local amount=100+market:BidIncrement(100)
-            assert(market:ApplyBid(state,{listingId='L',bidderProfileCode='B',bidderExpeditionName='B',amount=amount,expectedDebit=amount},400000).ok)
-            market:ApplyAction(state,'ACTIVATE_RELEASE',{listingId='L'},500000)
-            assert(deadline==300000+86400000 and state.listings.L.auctionEndsAtUtcMs==deadline)
-        ''')
-
-    def test_release_proof_reads_are_bounded_and_fair(self):
-        self.lua.execute('''
-            local s=market:CreateState()
-            for i=1,11 do s.listings['L'..i]=releaseListing('L'..i,'seller-'..i,'RELEASE_PENDING');table.insert(s.listingOrder,'L'..i) end
-            setGlobalState(s)
-            local reads=0;local read=storage.LoadReleaseOutbox
-            storage.LoadReleaseOutbox=function(self,profile)reads=reads+1;return read(self,profile)end
-            assert(app:ExecuteMarketCommand('REFRESH',{profileCode='buyer'}).ok and reads==8)
-            assert(app:ExecuteMarketCommand('REFRESH',{profileCode='buyer'}).ok and reads==11)
-            assert(app:ExecuteMarketCommand('REFRESH',{profileCode='buyer'}).ok and reads==11)
-            DateTime.UtcNow.Elapsed=31001
-            assert(app:ExecuteMarketCommand('REFRESH',{profileCode='buyer'}).ok and reads==19)
+            for _,action in ipairs({'RESERVE_RELEASE','ACTIVATE_RELEASE','CANCEL_RELEASE','RECONCILE_RELEASES'}) do
+                local r=market:ApplyAction(state,action,{listingId='L',sellerProfileCode='seller',
+                    operationId='release:seller:x',profileCode='seller',committedIds={L=true}},100000)
+                assert(not r.ok and r.code=='MARKET_ACTION_INVALID' and not r.mutated, action)
+            end
+            assert(state.version==version and state.listings.L.state=='RELEASE_PENDING')
         ''')
 
     def test_partial_staging_failures_reclaim_confirmed_keys_without_touching_head(self):
@@ -359,7 +350,7 @@ class MarketTransactionInvariantsRegression(unittest.TestCase):
 
     def test_two_bidders_conserve_money_through_outbids_lost_replies_claims_and_close(self):
         self.lua.execute('''
-            setGlobalState(market:CreateState());seedRelease('listing:competition','seller','LISTED')
+            setGlobalState(market:CreateState());seedSystem('listing:competition','LISTED')
             local first=resources:GetData();first.gold=100000000
             resources:RestorePayload(_HttpService:JSONEncode(first))
             local secondResource=setmetatable({PayloadJson=resources.PayloadJson,

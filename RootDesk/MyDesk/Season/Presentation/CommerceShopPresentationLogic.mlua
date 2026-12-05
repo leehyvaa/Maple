@@ -8,10 +8,12 @@ script CommerceShopPresentationLogic extends Logic
 		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
 		if bridge ~= nil then
 			bridge:InvalidateSnapshotCache("PAID_RANDOM_POLICY_CHANGED")
-			bridge:RequestLoadCached("random-policy-" .. _UtilLogic:NewGuid(), true)
+			self:RequestSnapshotRefresh("random-policy")
 		end
-		_UIPresentationEventBusLogic:Publish("COMMERCE", "SHOP_CHANGED", "")
-		_UIPresentationEventBusLogic:Publish("COMMERCE", "POLICY_CHANGED", "")
+		-- Independent consumers must not suppress each other's invalidation on an exception.
+		local shopPublished = pcall(function() _UIPresentationEventBusLogic:Publish("COMMERCE", "SHOP_CHANGED", "") end)
+		local policyPublished = pcall(function() _UIPresentationEventBusLogic:Publish("COMMERCE", "POLICY_CHANGED", "") end)
+		if not shopPublished or not policyPublished then log_warning("DE-COMMERCE NOTIFICATION_FAILED") end
 	end
 
 	@ExecSpace("Client")
@@ -19,8 +21,103 @@ script CommerceShopPresentationLogic extends Logic
 		-- Monthly-daily grants only need a fresh cached snapshot on the client; no Application owns client Bridge access.
 		local player = _UserService.LocalPlayer
 		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
-		if bridge ~= nil then bridge:RequestLoadCached("monthly-daily-" .. _UtilLogic:NewGuid(), true) end
-		_UIPresentationEventBusLogic:Publish("COMMERCE", "SHOP_CHANGED", "")
+		if bridge ~= nil then self:RequestSnapshotRefresh("monthly-daily") end
+		local published = pcall(function() _UIPresentationEventBusLogic:Publish("COMMERCE", "SHOP_CHANGED", "") end)
+		if not published then log_warning("DE-COMMERCE NOTIFICATION_FAILED") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestSnapshotRefresh(string reason)
+		-- Coalesce paid-policy/monthly projections; this never retries a purchase or a daily grant.
+		local player = _UserService.LocalPlayer
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge == nil then return end
+		local state = self._T.snapshotRefresh
+		if state ~= nil and state.player ~= player then self:FinishSnapshotRefresh() state=nil end
+		if state ~= nil then state.dirty=true;state.nextReason=reason;return end
+		state = {player=player,bridge=bridge,reason=reason,owner={active=true},requestId=""}
+		self._T.snapshotRefresh = state
+		self:SendSnapshotRefresh(state)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendSnapshotRefresh(table state)
+		-- Register the correlation before a synchronous cache reply can arrive.
+		if self._T.snapshotRefresh ~= state or not isvalid(state.player) or _UserService.LocalPlayer ~= state.player then return end
+		state.requestId = state.reason .. "-" .. _UtilLogic:NewGuid()
+		state.retryWanted = false
+		local requestId = state.requestId
+		_UIRequestWaitLogic:Track(state.owner,"Load",requestId,{expired=function()
+			if self._T.snapshotRefresh ~= state or state.requestId ~= requestId then return end
+			state.requestId=""
+			if isvalid(state.bridge) then pcall(function() state.bridge:CancelLoadRetry(requestId) end) end
+			self:ScheduleSnapshotRefresh(state)
+		end})
+		local sent = pcall(function() state.bridge:RequestLoadCached(requestId,true) end)
+		if not sent then log_warning("DE-COMMERCE SNAPSHOT_SEND_UNCONFIRMED") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleSnapshotRefresh(table state)
+		-- The optional two-read budget also stops after repeated failure; no projection remains permanently pending.
+		if self._T.snapshotRefresh ~= state or state.requestId ~= "" then return end
+		if not isvalid(state.player) or _UserService.LocalPlayer ~= state.player or (state.owner.waitReads or 0)>=2
+			or not _UIRequestWaitLogic:Enabled() then
+			self:FinishSnapshotRefresh()
+			return
+		end
+		state.retryWanted=true
+		_UIRequestWaitLogic:DeferRead(state.owner,{current=function() return self._T.snapshotRefresh==state and _UserService.LocalPlayer==state.player end,
+			read=function() self:SendSnapshotRefresh(state) end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishSnapshotRefresh()
+		-- Clear only this projection's native-client observation, never the server purchase/receipt state.
+		local state=self._T.snapshotRefresh
+		if state==nil then return end
+		local requestId=state.requestId
+		self._T.snapshotRefresh=nil
+		state.requestId=""
+		_UIRequestWaitLogic:Close(state.owner)
+		if isvalid(state.bridge) and requestId~="" then pcall(function() state.bridge:CancelLoadRetry(requestId) end) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnCommerceSnapshotResult(UIPresentationEvent event)
+		-- Projection completion is correlated only; this observer never uses currency payloads as write authority.
+		local state=self._T.snapshotRefresh
+		if state==nil or state.requestId=="" or event.Topic~="REQUEST_RESULT" or event.Action~="Load" then return end
+		local decoded,envelope=pcall(function()
+			return _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,event.Action,event.PayloadJson,"REQUEST_RESULT")
+		end)
+		if not decoded then log_warning("DE-COMMERCE SNAPSHOT_DECODE_FAILED") return end
+		if type(envelope)~="table" or envelope.clientActionId~=state.requestId then return end
+		if not isvalid(state.bridge) or _UserService.LocalPlayer~=state.player then self:FinishSnapshotRefresh() return end
+		_UIRequestWaitLogic:Resolve(state.owner,state.requestId)
+		local requestId=state.requestId
+		state.requestId=""
+		pcall(function() state.bridge:CancelLoadRetry(requestId) end)
+		if not envelope.ok then self:ScheduleSnapshotRefresh(state) return end
+		local dirty,reason=state.dirty,state.nextReason
+		self:FinishSnapshotRefresh()
+		if dirty and _UserService.LocalPlayer==state.player then self:RequestSnapshotRefresh(reason) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- No screen or input is owned. OFF pauses new optional reads without retaining an infinite pending id.
+		local state=self._T.snapshotRefresh
+		if state==nil then return end
+		if _UserService.LocalPlayer~=state.player then self:FinishSnapshotRefresh() return end
+		if state.retryWanted then self:ScheduleSnapshotRefresh(state) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Native client teardown clears local request observations only.
+		self:FinishSnapshotRefresh()
 	end
 
 	@ExecSpace("ServerOnly")

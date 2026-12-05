@@ -19,6 +19,10 @@ class PaidRandomCompositionRegression(unittest.TestCase):
         for name in ('ServerApplicationCompositionLogic', 'PaidRandomPolicyLogic'):
             self.h.load_class(name)
         self.h.load_class('CommerceShopPresentationLogic', {'NotifyPolicyChanged'})
+        self.h.load_class('UIRequestWaitLogic')
+        self.h.load_class('ResilienceClientMetricBridgeLogic', {'RegisterCounterPort'})
+        self.h.load_class('CharacterMetaLogic', {'RegisterObservedResultPort'})
+        self.h.load_class('TransferMarketApplicationLogic', {'RegisterMarketSnapshotPort'})
         self.lua = self.h.lua
         self.lua.execute('''
             callbacks, targets, clients, hooks, registrations = {}, {}, {}, {}, 0
@@ -52,6 +56,7 @@ class PaidRandomCompositionRegression(unittest.TestCase):
             end
             function user(id)
                 local bridge={invalidations=0,loads=0}
+                bridge.CancelLoadRetry=function()end
                 bridge.InvalidateSnapshotCache=function(self,reason)
                     assert(reason=='PAID_RANDOM_POLICY_CHANGED');self.invalidations=self.invalidations+1 end
                 bridge.RequestLoadCached=function(self,request,fresh)
@@ -173,8 +178,10 @@ class PaidRandomCompositionRegression(unittest.TestCase):
             assert.equal(incoming(injected).length,1,'negative root-edge control must be detectable');
             for(const role of ['POLICY','PRESENTATION','APPLICATION','BRIDGE','CATALOG','STORAGE','DOMAIN'])
                 assert(!roleAllows(allowances.map,role,'SERVER_COMPOSITION'),role+' must not reference root');
-            for(const role of ['UI','UI_COMPOSITION','STORAGE','DOMAIN','BRIDGE_COMPOSITION'])
+            for(const role of ['UI','UI_COMPOSITION','DOMAIN','BRIDGE_COMPOSITION'])
                 assert(!roleAllows(allowances.map,'SERVER_COMPOSITION',role),'unrelated permission '+role);
+            // The approved metric composition wires STORAGE's memory-only report capability.
+            assert(roleAllows(allowances.map,'SERVER_COMPOSITION','STORAGE'));
             assert(roleAllows(allowances.map,'SERVER_COMPOSITION','POLICY'));
             assert(roleAllows(allowances.map,'SERVER_COMPOSITION','PRESENTATION'));
             assert(!roleAllows(allowances.map,'POLICY','PRESENTATION'),'policy cannot name presentation directly');

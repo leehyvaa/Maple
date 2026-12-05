@@ -23,7 +23,149 @@ script LeagueSeasonDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table NewStandingsRow()
 		-- Builds one empty standings row so every team starts the season at zero.
-		return { points = 0, performance = 0, played = 0 }
+		return { points = 0, performance = 0, played = 0, wins = 0, losses = 0, roundsFor = 0, roundsAgainst = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsDuelSeason(table season)
+		-- Seasons created since the 2026-10-23 revamp are 1:1 placement battles instead of shared dungeon runs.
+		return type(season) == "table" and season.format == "DUEL_V1"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateDuelSeason(table request)
+		-- Creates one 12-team duel season: rosters sized by the tier, a back-to-back round robin and empty standings.
+		-- phase DUEL is unknown to pre-revamp servers, so a rollback reads the season but never plays or rewrites it.
+		if request == nil or request.tier == nil then
+			return { ok = false, code = "LEAGUE_SEASON_REQUEST_INVALID" }
+		end
+		local teamResult = _LeagueTeamDomainLogic:BuildSeasonTeams({ seasonSeed = request.seasonSeed,
+			tier = request.tier, ghosts = request.ghosts, playerPower = request.playerPower,
+			anchorPower = request.anchorPower, growthReference = request.growthReference, ownerId = request.ownerId,
+			playerEmblemId = request.playerEmblemId or "", rosterSize = request.tier.battleSize, liveGhosts = true })
+		if not teamResult.ok then
+			return { ok = false, code = teamResult.code }
+		end
+		local scheduleResult = _LeagueScheduleDomainLogic:BuildDuelSchedule(request.seasonSeed)
+		if not scheduleResult.ok then
+			return { ok = false, code = scheduleResult.code }
+		end
+		local standings = {}
+		for index = 1, #teamResult.teams do
+			standings[index] = self:NewStandingsRow()
+		end
+		local season = {
+			schemaVersion = 1,
+			format = "DUEL_V1",
+			tierId = request.tier.tierId,
+			seasonIndex = math.max(1, math.floor(request.seasonIndex or 1)),
+			seasonSeed = request.seasonSeed,
+			phase = "DUEL",
+			currentRound = 1,
+			playerTeamIndex = 1,
+			battleSize = request.tier.battleSize,
+			roundsToWin = request.tier.roundsToWin,
+			revealOpponents = request.tier.revealOpponents == true,
+			teams = teamResult.teams,
+			schedule = { rounds = scheduleResult.rounds },
+			standings = standings,
+			history = {},
+			createdAtUtcMs = math.max(0, math.floor(request.nowUtcMs or 0)),
+			-- Rival rosters are final at creation; the pre-revamp first-match regrowth never runs for a duel season.
+			rivalPolicyVersion = "LEAGUE_LOADOUT_V3",
+			rivalAnchorPower = request.anchorPower,
+			rosterGrowthFrozen = true
+		}
+		log("DE-LEAGUE DUEL_SEASON_CREATED tier=" .. tostring(season.tierId)
+			.. " index=" .. tostring(season.seasonIndex) .. " teams=" .. tostring(#season.teams)
+			.. " size=" .. tostring(season.battleSize) .. " rounds=" .. tostring(#season.schedule.rounds))
+		return { ok = true, code = "OK", season = season }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string PairResultKey(integer first, integer second)
+		-- Order-free key of one scheduled pair.
+		return tostring(math.min(first, second)) .. "-" .. tostring(math.max(first, second))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyDuelRound(table season, table results)
+		-- Commits every pair of the current duel round at once (the player's series plus the simulated AI ones)
+		-- and advances the cursor. A missing, extra or inconsistent result rejects the whole round unchanged.
+		local progress = self:GetMatchProgress(season)
+		if not progress.ok then return progress end
+		if progress.phase ~= "DUEL" or not progress.hasRemaining then
+			return { ok = false, code = "LEAGUE_ROUND_UNAVAILABLE" }
+		end
+		local roundIndex = progress.roundIndex
+		local round = _LeagueScheduleDomainLogic:ResolveDuelPairs(season, roundIndex)
+		if round == nil then return { ok = false, code = "LEAGUE_ROUND_GROUPS_MISSING" } end
+		local winPoints = _LeagueCatalogLogic:GetRuleInteger("WIN_POINTS")
+		local lossPoints = _LeagueCatalogLogic:GetRuleInteger("LOSS_POINTS")
+		local expected = {}
+		for _, pair in ipairs(round.pairs) do expected[self:PairResultKey(pair[1], pair[2])] = pair end
+		local byKey = {}
+		for _, result in ipairs(results or {}) do
+			local key = type(result) == "table" and _CoreSchemaLogic:IsFiniteInteger(result.homeTeamIndex, 1, #season.teams)
+				and _CoreSchemaLogic:IsFiniteInteger(result.awayTeamIndex, 1, #season.teams)
+				and self:PairResultKey(result.homeTeamIndex, result.awayTeamIndex) or ""
+			local pair = expected[key]
+			if pair == nil or byKey[key] ~= nil or type(result.games) ~= "table" or #result.games < 1
+				or (result.winnerTeamIndex ~= result.homeTeamIndex and result.winnerTeamIndex ~= result.awayTeamIndex) then
+				return { ok = false, code = "LEAGUE_DUEL_RESULT_INVALID" }
+			end
+			byKey[key] = result
+		end
+		for key, _ in pairs(expected) do
+			if byKey[key] == nil then return { ok = false, code = "LEAGUE_DUEL_RESULT_MISSING" } end
+		end
+		local beforeStandings = self:BuildStandings(season)
+		local playerResult = nil
+		local otherResults = {}
+		for _, pair in ipairs(round.pairs) do
+			local result = byKey[self:PairResultKey(pair[1], pair[2])]
+			for _, teamIndex in ipairs({ result.homeTeamIndex, result.awayTeamIndex }) do
+				local row = season.standings[teamIndex]
+				if row == nil then
+					row = self:NewStandingsRow()
+					season.standings[teamIndex] = row
+				end
+				local won = result.winnerTeamIndex == teamIndex
+				local isHome = teamIndex == result.homeTeamIndex
+				row.points = (row.points or 0) + (won and winPoints or lossPoints)
+				row.played = (row.played or 0) + 1
+				row.wins = (row.wins or 0) + (won and 1 or 0)
+				row.losses = (row.losses or 0) + (won and 0 or 1)
+				row.roundsFor = (row.roundsFor or 0) + (isHome and (result.homeWins or 0) or (result.awayWins or 0))
+				row.roundsAgainst = (row.roundsAgainst or 0) + (isHome and (result.awayWins or 0) or (result.homeWins or 0))
+				for _, game in ipairs(result.games) do
+					row.performance = (row.performance or 0) + math.max(0, math.floor(
+						tonumber(isHome and game.homeHpBp or game.awayHpBp) or 0))
+				end
+			end
+			if pair[1] == round.playerTeamIndex or pair[2] == round.playerTeamIndex then
+				playerResult = result
+			else
+				table.insert(otherResults, result)
+			end
+		end
+		local afterStandings = self:BuildStandings(season)
+		local won = playerResult.winnerTeamIndex == round.playerTeamIndex
+		season.currentRound = roundIndex + 1
+		season.series = nil
+		season.lastMatch = { roundIndex = roundIndex, phase = "DUEL", opponentTeamIndex = round.opponentTeamIndex,
+			won = won, points = won and winPoints or lossPoints, placement = self:FindPlayerRank(afterStandings),
+			result = playerResult, otherResults = otherResults,
+			beforeStandings = beforeStandings, afterStandings = afterStandings }
+		self:PushHistory(season, { roundIndex = roundIndex, phase = "DUEL", won = won,
+			opponentTeamIndex = round.opponentTeamIndex, points = season.lastMatch.points,
+			placement = season.lastMatch.placement })
+		log("DE-LEAGUE DUEL_ROUND_RESOLVED tier=" .. tostring(season.tierId) .. " round=" .. tostring(roundIndex)
+			.. " opponent=" .. tostring(round.opponentTeamIndex) .. " won=" .. tostring(won)
+			.. " rank=" .. tostring(season.lastMatch.placement))
+		return { ok = true, code = "OK", roundIndex = roundIndex, won = won, points = season.lastMatch.points,
+			playerResult = playerResult, otherResults = otherResults,
+			beforeStandings = beforeStandings, afterStandings = afterStandings }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -92,7 +234,7 @@ script LeagueSeasonDomainLogic extends Logic
 		if phase == "COMPLETE" then return { ok = true, phase = phase, hasRemaining = false } end
 		local progress = nil
 		local cursor = nil
-		if phase == "REGULAR" then
+		if phase == "REGULAR" or (phase == "DUEL" and self:IsDuelSeason(season)) then
 			progress = season.schedule
 			cursor = season.currentRound
 		elseif phase == "PLAYOFF" then
@@ -118,7 +260,7 @@ script LeagueSeasonDomainLogic extends Logic
 	method boolean HasRemainingRound(table season)
 		-- Reports whether the regular season still has a round left to play.
 		local progress = self:GetMatchProgress(season)
-		return progress.ok and progress.phase == "REGULAR" and progress.hasRemaining
+		return progress.ok and (progress.phase == "REGULAR" or progress.phase == "DUEL") and progress.hasRemaining
 	end
 
 	@ExecSpace("ServerOnly")
@@ -138,12 +280,19 @@ script LeagueSeasonDomainLogic extends Logic
 				power = team.power or 0,
 				points = row ~= nil and (row.points or 0) or 0,
 				performance = row ~= nil and (row.performance or 0) or 0,
-				played = row ~= nil and (row.played or 0) or 0
+				played = row ~= nil and (row.played or 0) or 0,
+				wins = row ~= nil and (row.wins or 0) or 0,
+				losses = row ~= nil and (row.losses or 0) or 0,
+				roundDiff = row ~= nil and ((row.roundsFor or 0) - (row.roundsAgainst or 0)) or 0
 			})
 		end
 		table.sort(rows, function(left, right)
 			if left.points ~= right.points then
 				return left.points > right.points
+			end
+			-- Pre-revamp rows carry no round counts, so this tie-break is neutral for them.
+			if left.roundDiff ~= right.roundDiff then
+				return left.roundDiff > right.roundDiff
 			end
 			if left.performance ~= right.performance then
 				return left.performance > right.performance

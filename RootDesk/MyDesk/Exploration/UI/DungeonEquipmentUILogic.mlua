@@ -1,0 +1,242 @@
+@Logic
+script DungeonEquipmentUILogic extends Logic
+	-- Dungeon member equipment window (2026-10-22). A player portrait tap on the map opens the member's weapon,
+	-- armor and accessory over the map's left side. A bag equipment cell dragged onto the window, or selected in
+	-- the bag followed by the equip button, sends EQUIP_ITEM; on PC a right-click on a bag equipment cell does the
+	-- same while the window is open. The unequip button puts the selected slot's piece into the bag. The window
+	-- draws only the server's projected memberEquipment.
+	property table Contexts = nil
+	property table Sessions = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(string sessionKey, table context)
+		-- Stores the manual view's facade context; the HUD portraits and the bag drag reach Open/DropBagRow through
+		-- the UI composition root (UIScreenShellPortsLogic).
+		if self.Contexts == nil then self.Contexts = {} end
+		if self.Sessions == nil then self.Sessions = {} end
+		self.Contexts[sessionKey] = context
+		self.Sessions[sessionKey] = { memberIndex = 0, selectedSlot = "", cells = {}, connections = {}, wired = nil }
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity GetPanel(table c)
+		if c == nil or not isvalid(c.InventoryRoot) or not isvalid(c.InventoryRoot.Parent) then return nil end
+		return c.InventoryRoot.Parent:GetChildByName("MemberEquipmentPanel", false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetMember(table c, integer memberIndex)
+		-- The HUD row for a portrait (characterId, displayName) and that member's worn pieces.
+		local party = c.GetPlayerParty()
+		if party == nil or type(party.memberEquipment) ~= "table" then return nil end
+		for _, row in ipairs(party.memberHud ~= nil and (party.memberHud.rows or {}) or {}) do
+			if row.memberIndex == memberIndex and (row.characterId or "") ~= "" then
+				return { characterId = row.characterId, displayName = row.displayName or "",
+					pieces = party.memberEquipment[row.characterId] or {} }
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WireButtons(string sessionKey, Entity panel)
+		local session = self.Sessions[sessionKey]
+		if session.wired == panel then return end
+		session.wired = panel
+		local bind = function(name, callback)
+			local button = panel:GetChildByName(name, false)
+			if isvalid(button) then button:ConnectEvent(ButtonClickEvent, callback) end
+		end
+		bind("CloseButton", function() self:Close(sessionKey) end)
+		bind("EquipButton", function() self:EquipSelectedBagItem(sessionKey) end)
+		bind("UnequipButton", function() self:UnequipSelectedSlot(sessionKey) end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open(string sessionKey, integer memberIndex)
+		-- Runs without the dungeon equipment rule (older runs) have no memberEquipment and open nothing.
+		local c = self.Contexts ~= nil and self.Contexts[sessionKey] or nil
+		local panel = self:GetPanel(c)
+		if not isvalid(panel) or not c.GetSessionActive() or self:GetMember(c, memberIndex) == nil then return end
+		local session = self.Sessions[sessionKey]
+		self:WireButtons(sessionKey, panel)
+		if session.memberIndex ~= memberIndex then session.selectedSlot = "" end
+		session.memberIndex = memberIndex
+		panel.Enable = true
+		_UILogic:SetSiblingIndex(panel.UITransformComponent, 1000000)
+		self:Render(sessionKey)
+		log("[VRF] DE-DUNGEON-EQUIP PANEL_OPEN member=" .. tostring(memberIndex))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close(string sessionKey)
+		local c = self.Contexts ~= nil and self.Contexts[sessionKey] or nil
+		local session = self.Sessions ~= nil and self.Sessions[sessionKey] or nil
+		if session == nil then return end
+		session.memberIndex = 0
+		session.selectedSlot = ""
+		local panel = self:GetPanel(c)
+		if isvalid(panel) then panel.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession(string sessionKey)
+		local session = self.Sessions ~= nil and self.Sessions[sessionKey] or nil
+		if session == nil then return end
+		self:Close(sessionKey)
+		for cell, connection in pairs(session.connections) do
+			if isvalid(cell) then cell:DisconnectEvent(ButtonClickEvent, connection) end
+		end
+		session.connections = {}
+		for _, cell in pairs(session.cells) do
+			if isvalid(cell) then cell:Destroy() end
+		end
+		session.cells = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Refresh(string sessionKey)
+		-- Follows every projection while open.
+		local session = self.Sessions ~= nil and self.Sessions[sessionKey] or nil
+		if session == nil or session.memberIndex == 0 then return end
+		local c = self.Contexts[sessionKey]
+		if self:GetMember(c, session.memberIndex) == nil then self:Close(sessionKey); return end
+		self:Render(sessionKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity EnsureCell(string sessionKey, Entity panel, string slot)
+		-- One bag cell clone per slot host, selected by a tap.
+		local session = self.Sessions[sessionKey]
+		local cell = session.cells[slot]
+		if isvalid(cell) then return cell end
+		local c = self.Contexts[sessionKey]
+		local host = panel:GetChildByName("Slot" .. slot, false)
+		if not isvalid(host) or not isvalid(c.InventoryItemTemplate) then return nil end
+		cell = _SpawnService:SpawnByEntity(c.InventoryItemTemplate, "EquipCell_" .. slot, Vector3.zero, host)
+		if not isvalid(cell) then return nil end
+		local transform = cell.UITransformComponent
+		transform.AnchorsMin = Vector2(0.5, 0.5)
+		transform.AnchorsMax = Vector2(0.5, 0.5)
+		transform.Pivot = Vector2(0.5, 0.5)
+		transform.anchoredPosition = Vector2(0, 0)
+		session.cells[slot] = cell
+		session.connections[cell] = cell:ConnectEvent(ButtonClickEvent, function() self:SelectSlot(sessionKey, slot) end)
+		return cell
+	end
+
+	@ExecSpace("ClientOnly")
+	method string PieceName(table piece)
+		if piece == nil then return "" end
+		if (piece.localeKey or "") ~= "" then return _PresentationCopyCatalogLogic:Text(piece.localeKey) end
+		return piece.templateId or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render(string sessionKey)
+		local c = self.Contexts[sessionKey]
+		local session = self.Sessions[sessionKey]
+		local panel = self:GetPanel(c)
+		local crew = self:GetMember(c, session.memberIndex)
+		if not isvalid(panel) or crew == nil then return end
+		local title = panel:GetChildByName("Title", false)
+		if isvalid(title) then title.TextGUIRendererComponent.Text = crew.displayName end
+		for _, slot in ipairs({ "WEAPON", "ARMOR", "ACCESSORY" }) do
+			local cell = self:EnsureCell(sessionKey, panel, slot)
+			local piece = crew.pieces[slot]
+			if isvalid(cell) then
+				local row = piece ~= nil and { kind = "EQUIPMENT", templateId = piece.templateId, quantity = 1,
+					itemLevel = piece.itemLevel } or nil
+				_ManualExplorationInventoryPresentationLogic:ApplyInventoryCell(sessionKey, cell, row)
+				-- Empty slots stay tappable so the unequip hint explains them; one piece needs no count.
+				if cell.ButtonComponent ~= nil then cell.ButtonComponent.Enable = true end
+				local quantity = cell:GetChildByName("Quantity", false)
+				if isvalid(quantity) then quantity.TextGUIRendererComponent.Text = "" end
+				_ManualExplorationInventoryPresentationLogic:ApplySelectionRing(cell, session.selectedSlot == slot)
+			end
+		end
+		local hint = panel:GetChildByName("Hint", false)
+		local selected = session.selectedSlot ~= "" and crew.pieces[session.selectedSlot] or nil
+		if isvalid(hint) then
+			hint.TextGUIRendererComponent.Text = selected ~= nil
+				and _PresentationCopyCatalogLogic:Format("ui.manual.equip.selected",
+					{ self:PieceName(selected), tostring(selected.itemLevel or 1) })
+				or _PresentationCopyCatalogLogic:Text("ui.manual.equip.hint")
+		end
+		local editable = _ManualExplorationBagUILogic:CanEdit(sessionKey)
+		local unequip = panel:GetChildByName("UnequipButton", false)
+		if isvalid(unequip) then unequip.ButtonComponent.Enable = editable and selected ~= nil end
+		local equip = panel:GetChildByName("EquipButton", false)
+		if isvalid(equip) then equip.ButtonComponent.Enable = editable and self:SelectedBagEquipment(c) ~= nil end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectSlot(string sessionKey, string slot)
+		self.Sessions[sessionKey].selectedSlot = slot
+		self:Render(sessionKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SelectedBagEquipment(table c)
+		-- The bag's selected cell, when it is an equipment kind.
+		local selectedId = c.GetSelectedInventoryResourceId() or ""
+		for _, row in ipairs(c.GetInventoryRows() or {}) do
+			if row.kind == "EQUIPMENT" and (row.itemKey == selectedId or row.resourceId == selectedId) then return row end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendEquip(string sessionKey, table row)
+		local c = self.Contexts[sessionKey]
+		local crew = self:GetMember(c, self.Sessions[sessionKey].memberIndex)
+		if crew == nil or row == nil or row.kind ~= "EQUIPMENT" or not _ManualExplorationBagUILogic:CanEdit(sessionKey) then return end
+		c.SendCommand("EQUIP_ITEM", _HttpService:JSONEncode({ characterId = crew.characterId, sourceKey = row.bagKey }))
+		log("[VRF] DE-DUNGEON-EQUIP EQUIP_REQUEST character=" .. crew.characterId .. " key=" .. tostring(row.bagKey))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EquipSelectedBagItem(string sessionKey)
+		self:SendEquip(sessionKey, self:SelectedBagEquipment(self.Contexts[sessionKey]))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UnequipSelectedSlot(string sessionKey)
+		local c = self.Contexts[sessionKey]
+		local session = self.Sessions[sessionKey]
+		local crew = self:GetMember(c, session.memberIndex)
+		if crew == nil or session.selectedSlot == "" or not _ManualExplorationBagUILogic:CanEdit(sessionKey) then return end
+		c.SendCommand("UNEQUIP_ITEM", _HttpService:JSONEncode({ characterId = crew.characterId, slot = session.selectedSlot }))
+		log("[VRF] DE-DUNGEON-EQUIP UNEQUIP_REQUEST character=" .. crew.characterId .. " slot=" .. session.selectedSlot)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("Service", "InputService")
+	handler OnKeyDown(KeyDownEvent event)
+		-- Right mouse button over a bag equipment cell equips it on the open window's member.
+		if event.key ~= KeyboardKey.Mouse1 or self.Sessions == nil then return end
+		for sessionKey, session in pairs(self.Sessions) do
+			local panel = self:GetPanel(self.Contexts[sessionKey])
+			if session.memberIndex ~= 0 and isvalid(panel) and panel.Enable then
+				local row = _ManualExplorationBagUILogic:RowAt(sessionKey, _InputService:GetCursorPosition())
+				if row ~= nil and row.kind == "EQUIPMENT" then self:SendEquip(sessionKey, row) end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean DropBagRow(string sessionKey, table row, Vector2 point)
+		-- A bag drag released over the open window equips that piece; returns whether the drop was taken.
+		local c = self.Contexts ~= nil and self.Contexts[sessionKey] or nil
+		local session = self.Sessions ~= nil and self.Sessions[sessionKey] or nil
+		local panel = self:GetPanel(c)
+		if session == nil or session.memberIndex == 0 or not isvalid(panel) or not panel.Enable then return false end
+		if not _ManualExplorationBagUILogic:Contains(panel, point) then return false end
+		if row.kind ~= "EQUIPMENT" then
+			c.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.equip.not_equipment")
+			return true
+		end
+		self:SendEquip(sessionKey, row)
+		return true
+	end
+end

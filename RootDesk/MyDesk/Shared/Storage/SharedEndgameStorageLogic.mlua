@@ -84,7 +84,7 @@ script SharedEndgameStorageLogic extends Logic
 		local code = storage:SetAndWait(storageKey, encoded)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 		return { ok = code == 0, code = code == 0 and "OK" or ("USER_JSON_SAVE_" .. tostring(code)),
-			value = safeValue }
+			value = safeValue, nativeCode = code, failureStage = code ~= 0 and "ARCHIVE_BODY_WRITE" or nil }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -104,11 +104,12 @@ script SharedEndgameStorageLogic extends Logic
 		if code ~= 0 or raw == nil or raw == "" then
 			-- Only a native missing result is absence; empty/corrupt values and read failures are not.
 			return { ok = false, code = "USER_JSON_LOAD_" .. tostring(code),
+				nativeCode=code,failureStage="USER_JSON_READ",
 				missing = code == 1000002 or (code == 0 and raw == nil) }
 		end
 		local decoded, value = pcall(function() return _HttpService:JSONDecode(raw) end)
-		if not decoded or type(value) ~= "table" then return { ok = false, code = "USER_JSON_INVALID" } end
-		return { ok = true, code = "OK", value = value }
+		if not decoded or type(value) ~= "table" then return { ok = false, code = "USER_JSON_INVALID",nativeCode=code,failureStage="USER_JSON_DECODE" } end
+		return { ok = true, code = "OK", value = value,nativeCode=code }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -215,9 +216,17 @@ script SharedEndgameStorageLogic extends Logic
 	method table PublishIndexedSnapshot(table snapshot, string storageName, table makerCache, integer indexValue, boolean retainBodyOnIndexFailure)
 		-- Stable membership bodies stay available for retry when their secondary index write fails.
 		if not self:EnsurePolicy() then return { ok = false, code = "STORAGE_POLICY_NOT_READY" } end
+		return self:PublishIndexedSnapshotWithin(snapshot, storageName, makerCache, indexValue, retainBodyOnIndexFailure,
+			self.MaxPayloadBytes)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PublishIndexedSnapshotWithin(table snapshot, string storageName, table makerCache, integer indexValue, boolean retainBodyOnIndexFailure, integer maxPayloadBytes)
+		-- PublishIndexedSnapshot with a caller-owned byte bound (Diamond duel defences carry several formations).
+		if not self:EnsurePolicy() then return { ok = false, code = "STORAGE_POLICY_NOT_READY" } end
 		-- Stores only the normalized public projection so Maker and durable paths share one schema.
 		self:EnsureMakerCaches()
-		local valid = self:ValidatePublicPayload(snapshot)
+		local valid = _SharedEndgameStorageSupportLogic:SupportValidatePublicPayload(maxPayloadBytes, self.MaxJsonDepth, snapshot)
 		if not valid.ok then
 			return valid
 		end
@@ -476,7 +485,9 @@ script SharedEndgameStorageLogic extends Logic
 		if updateCode == 2000000 then
 			return { ok = false, code = "ALLIANCE_STORAGE_CONFLICT", conflict = true, retryable = true, durable = true }
 		end
-		return { ok = false, code = "ALLIANCE_UPDATE_" .. tostring(updateCode), durable = true }
+		return { ok = false, code = "ALLIANCE_UPDATE_" .. tostring(updateCode), nativeCode=updateCode,
+			retryable=updateCode==1000001 or updateCode==1000004 or updateCode==1000006,
+			resourceExhausted=updateCode==1000005, durable = true }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -570,7 +581,7 @@ script SharedEndgameStorageLogic extends Logic
 			return { ok = true, code = "OK", token = tostring(revision + 1), durable = false }
 		end
 		return _ChampionsSeasonPartStorageLogic:CommitSeasonManifest(self.SeasonStorageName,
-			seasonId, expectedToken or "", payload.raw)
+			seasonId, expectedToken or "", payload.raw, nil)
 	end
 
 	@ExecSpace("ServerOnly")

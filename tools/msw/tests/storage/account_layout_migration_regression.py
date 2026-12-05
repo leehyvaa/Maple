@@ -72,8 +72,18 @@ class AccountLayoutMigrationRegression(AccountLayoutFixture):
                 failed = load_once(case, failure={'method': 'TransactSetAndWait',
                     'phase': 'BOOTSTRAP_COMMIT', 'code': 1000004, 'afterCommit': after})
                 self.assertFalse(failed['requestReady'])
-                self.assertTrue(failed['unsafeSession'])
-                self.assertEqual(failed['terminalReason'], 'BOOTSTRAP_WRITE_1000004')
+                self.assertFalse(failed['loadSucceeded'])
+                # f1142b5a6: an uncertain bootstrap commit no longer kicks as an unsafe session; it holds a
+                # protected shell with the exact pending commit for background reconcile (no blind replay).
+                manager = case.lua.globals().manager
+                self.assertTrue(manager._T.protectedShell)
+                self.assertIsNotNone(manager._T.pendingBootstrapCommit)
+                snapshot = manager._T.persistenceFailureSnapshot
+                self.assertEqual(snapshot.originEventType, 'WRITE_UNCERTAIN')
+                self.assertEqual(snapshot.nativeWriteCode, 1000004)
+                self.assertEqual(failed['kickCount'], 0)
+                commits = [e for e in failed['_events'] if e['phase'] == 'BOOTSTRAP_COMMIT']
+                self.assertEqual([e['method'] for e in commits], ['TransactSetAndWait'])
                 _, recovered = self.loaded(failed['_stores'])
                 self.assert_logical_equal(recovered['_logical'], self.initial['_logical'])
 
@@ -83,10 +93,23 @@ class AccountLayoutMigrationRegression(AccountLayoutFixture):
         bundle = json.loads(self.initial['_stored']['PlayerCore'])
         del bundle['domains']['Resources']
         stores[self.namespace]['PlayerCore'] = json.dumps(bundle)
-        failed = load_once(bootstrap_case(stores))
-        self.assertFalse(failed['requestReady'])
-        self.assertIn('ACCOUNT_BUNDLE', failed['terminalReason'])
+        source = copy.deepcopy(stores[self.namespace])
+        case = bootstrap_case(stores)
+        failed = load_once(case)
+        # ae92273ef/7e1ce194b: a corrupt core bundle isolates its members read-only instead of failing the
+        # whole login. The stale complete member key must still never hydrate or regain authority.
+        g = case.lua.globals()
+        registry = g._PersistenceDomainRegistryLogic
+        for key in ('PlayerCore', 'Resources'):
+            self.assertTrue(registry.IsLoadIsolated(registry, g.owner, key), key)
+            self.assertEqual(len(registry.FilterLoadWritable(registry, g.owner, case.lua.table_from([key]))), 0)
+        self.assertFalse(g.coordinator.CanWriteDomains(g.coordinator, case.lua.table_from(['Resources'])))
+        self.assertTrue(any('ACCOUNT_DOMAIN_ISOLATED key=Resources reason=ACCOUNT_BUNDLE' in row['message']
+                            for row in failed['_logs']))
+        self.assertNotEqual(failed['_logical'].get('Resources'), source['Resources'])
         self.assertFalse(any('Set' in e['method'] for e in failed['_events']))
+        self.assertEqual(failed['_stored']['PlayerCore'], source['PlayerCore'])
+        self.assertEqual(failed['_stored']['Resources'], source['Resources'])
 
 
 if __name__ == '__main__':

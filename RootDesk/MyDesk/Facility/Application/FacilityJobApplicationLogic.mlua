@@ -103,15 +103,24 @@ script FacilityJobApplicationLogic extends Logic
 		local rivalQuery = { ok = true, code = "SKIPPED_DUPLICATE", snapshots = {} }
 		if preflight.duplicate ~= true and squadId ~= _SquadRuleCatalogLogic:GetLeagueSquadId() then
 			local core = owner:GetComponent("script.PlayerCoreDataComponent")
+			-- Merged dungeons query at the chosen wave's power; classic dungeons keep their own.
+			local requestedWave = strategyPlan ~= nil and type(strategyPlan.expeditionWave) == "string"
+				and strategyPlan.expeditionWave or ""
 			rivalQuery = _SharedEndgameStorageLogic:QueryDungeonSnapshots(nowUtcMs,
 				core ~= nil and core:GetOrCreatePublicOwnerId() or "",
-				(_DungeonCatalogLogic:GetDungeon(dungeonId) or {}).recommendedPower or 0)
+				_MergedDungeonPolicyLogic:GetWaveRecommendedPower(_DungeonCatalogLogic:GetDungeon(dungeonId), requestedWave))
 		end
 		local rivalCandidates = rivalQuery.ok and (rivalQuery.snapshots or {}) or {}
 		local participants = {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		}
+		local deferKeys = { _PersistenceDomainRegistryLogic.PendingJobsKey, _PersistenceDomainRegistryLogic.ResourcesKey }
+		if strategyPlan ~= nil and type(strategyPlan.tacticalGearIds) == "string" and strategyPlan.tacticalGearIds ~= "" then
+			-- Carried tactical gear is charged from the inventory in the same unit of work.
+			table.insert(participants, { target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey })
+			table.insert(deferKeys, _PersistenceDomainRegistryLogic.InventoryKey)
+		end
 		-- Daily attempt missions count at settlement (GameplayFactOutboxLogic.StageExplorationAttempt); a cancelled
 		-- job refunds its energy and never counts.
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
@@ -125,13 +134,11 @@ script FacilityJobApplicationLogic extends Logic
 			-- Credit budget: the RAM-only job header and its entry charge ride the periodic/leave flush.
 			self:FinalizeUnitOfWork(unitOfWork, result,
 				{ reason = "AUTO_DISPATCH", failureDomain = "PendingJobs",
-					deferKeys = { _PersistenceDomainRegistryLogic.PendingJobsKey, _PersistenceDomainRegistryLogic.ResourcesKey } })
+					deferKeys = deferKeys })
 			if result.ephemeralToken ~= nil and result.job ~= nil then
 				if result.ok and result.saveOk then
-						if not _PendingJobSupportLogic:SupportPublishEphemeralAutoRuntime(pending:BuildSupportHandle(), result.job.jobId, result.ephemeralToken) then
-						owner:GetComponent("script.PlayerDBManagerComponent"):BlockUnsafeSaves("EPHEMERAL_AUTO_RUNTIME_PUBLISH_FAILED")
-						result.ok, result.code, result.saveOk = false, "RUNTIME_PUBLISH_FAILED", false
-					end
+					local published=_AutoRuntimeRecoveryLogic:Publish(owner,result,publicSnapshot)
+					if not published.ok then result.ok,result.code,result.saveOk=false,published.code,false end
 				else
 						_PendingJobSupportLogic:SupportDiscardEphemeralAutoDraft(pending:BuildSupportHandle(), result.job.jobId, result.ephemeralToken)
 				end
@@ -197,6 +204,31 @@ script FacilityJobApplicationLogic extends Logic
 			self:FinalizeUnitOfWork(refundWork, refund,
 				{ reason = "AUTO_ENERGY_REFUND", failureDomain = "Resources" })
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ObserveAutoExploration(Entity owner, string squadId)
+		-- Recovery observes the loaded state only: no legacy lazy completion, cleanup, shared query or save.
+		local pending=owner:GetComponent("script.PendingJobComponent")
+		local data=pending~=nil and pending:GetData() or nil
+		if data==nil then return self:Result({ok=false,code="LOAD_NOT_READY",mutated=false},"",0) end
+		local job=pending:GetAutoJobFromData(data,squadId)
+		if job~=nil and _PendingJobSupportLogic:SupportIsEphemeralAutoHeader(job) and job.state~="SETTLEMENT" then
+			local runtime=_PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending:BuildSupportHandle(),job.jobId)
+			if runtime==nil then return self:Result({ok=false,code="EPHEMERAL_RUN_NOT_AVAILABLE",mutated=false},"",job.version or 0) end
+			job=runtime.job
+		end
+		local projected=nil
+		if job==nil then projected={state="NONE",jobId="",squadId=squadId}
+		else projected=pending:ProjectAutoJobForClient(job,{includeReplay=false}) end
+		if projected==nil then return self:Result({ok=false,code="LOAD_NOT_READY",mutated=false},"",0) end
+		projected.squadId=squadId
+		if projected.snapshot~=nil then projected.snapshot.squadId=squadId end
+		local resource=owner:GetComponent("script.PlayerResourceComponent")
+		local resources=resource~=nil and resource:GetData() or nil
+		local payload={job=projected,serverNowUtcMs=DateTime.UtcNow.Elapsed}
+		if resources~=nil then payload.gold=resources.gold end
+		return self:Result({ok=true,code="OK",mutated=false},_HttpService:JSONEncode(payload),job~=nil and (job.version or 0) or 0)
 	end
 
 	@ExecSpace("ServerOnly")

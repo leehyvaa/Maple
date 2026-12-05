@@ -330,9 +330,9 @@ script PersistenceTextKeyCodecLogic extends Logic
 			or type(wrapper.payload) ~= "table" then
 			return { ok = false, code = "PERSIST_CODEC_WRAPPER", logicalJson = "", needsRewrite = false }
 		end
-		local propertyByAliasKey = _PersistenceCodecAliasCatalogLogic:GetPropertyByAliasKey(descriptor.codecId or "")
-		local aliasFingerprint = _PersistenceCodecAliasCatalogLogic:GetFingerprint(descriptor.codecId or "")
-		if propertyByAliasKey == nil or aliasFingerprint < 1 or wrapper.aliasFingerprint ~= aliasFingerprint then
+		local propertyByAliasKey = _PersistenceCodecAliasCatalogLogic:GetPropertyByFingerprint(
+			descriptor.codecId or "", wrapper.aliasFingerprint)
+		if propertyByAliasKey == nil then
 			return { ok = false, code = "PERSIST_CODEC_ALIAS_CATALOG", logicalJson = "", needsRewrite = false }
 		end
 		-- Mirror of the encode pass. aliasPrefix is drawn from a punctuation-only alphabet, so it is

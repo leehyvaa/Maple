@@ -40,15 +40,79 @@ script PlayerSaveCoordinatorComponent extends Component
 	property boolean WriteInProgress = false
 	property boolean OperationInProgress = false
 	property boolean Closing = false
+	property integer RecoveryTimerId = 0
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Runtime cleanup only; UserLeave remains the sole departure-save boundary.
+		if self.RecoveryTimerId > 0 then _TimerService:ClearTimer(self.RecoveryTimerId) end
+		self.RecoveryTimerId = 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetBlockedDomains()
+		-- A game-data write barrier is scoped to physical values, never to MSW session ownership.
+		local result = {}
+		for key, reason in pairs(self._T.isolatedDomains or {}) do result[key] = reason end
+		for key, reason in pairs(self._T.bootstrapBackupDomains or {}) do result[key] = reason end
+		local pending = self._T.pendingWriteRecovery
+		for key, _ in pairs(pending ~= nil and pending.blockedDomains or {}) do result[key] = "WRITE_UNCONFIRMED" end
+		for _, recovery in pairs(self._T.pendingWriteRecoveries or {}) do
+			for key, _ in pairs(recovery.blockedDomains or {}) do result[key] = "WRITE_UNCONFIRMED" end
+		end
+		local hooks = (self._T.pendingBusinessContinuations or {}).BOOTSTRAP_HOOKS
+		if hooks ~= nil and self._T.bootstrapHooksExecuting ~= true then
+			for key,_ in pairs(hooks.blockedDomains or {}) do result[key]="LOGIN_HOOK_DEFERRED" end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CanWriteDomains(table keys)
+		-- Reject before serialization or storage; a rejected domain must never leak through its bundle sibling.
+		local blocked = self:GetBlockedDomains()
+		for _, key in ipairs(keys or {}) do if blocked[key] ~= nil then return false end end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsolateUnrecoverableWrite(string reason, string operation)
+		-- Keep a loaded player online while protecting exactly the unconfirmed physical/domain dependency closure.
+		local attempt=self._T.activeWriteAttempt
+		local keys=attempt~=nil and attempt.domainKeys or nil
+		if keys==nil then
+			local policy=_ResilienceRequestDomainPolicyLogic~=nil and _ResilienceRequestDomainPolicyLogic:DomainsForOperation(operation or "") or nil
+			if policy~=nil and policy.known and #(policy.writes or {})>0 then keys=policy.writes end
+		end
+		self._T.isolatedDomains=self._T.isolatedDomains or {}
+		for key,_ in pairs(self:PhysicalDomainClosure(keys or self:GetStorageKeys())) do self._T.isolatedDomains[key]=reason end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PhysicalDomainClosure(table keys)
+		-- Include every logical member of a submitted physical key, including an unchanged PlayerCore sibling.
+		local layout = self._T.accountLayout or { bundles = {} }
+		local physical, result = {}, {}
+		for _, key in ipairs(keys or {}) do
+			local anchor = _PersistenceAccountLayoutLogic:Anchor(key)
+			physical[(layout.bundles or {})[anchor] and anchor or key] = true
+		end
+		for _, key in ipairs(self:GetStorageKeys()) do
+			local anchor = _PersistenceAccountLayoutLogic:Anchor(key)
+			if physical[(layout.bundles or {})[anchor] and anchor or key] then result[key] = true end
+		end
+		return result
+	end
 
 	@ExecSpace("ServerOnly")
 	method table RunAccountOperation(string reason, boolean waitForTurn, any invoke)
-		-- Holds account ownership across the entire yielding application, including rollback.
+		-- Serialize game mutations and retain the exact request-before state across yielding work.
 		local queueObservation = nil
 		pcall(function() queueObservation = _DiagnosticLogLogic:BeginStorageObservation("ACCOUNT_QUEUE", "Activity", nil, 0, reason, 1) end)
 		local elapsed = 0
 		while self.OperationInProgress or self.WriteInProgress do
-			if self.Closing or not waitForTurn or elapsed >= 30 then
+			if self.Closing or not waitForTurn or elapsed >= 1.5 then
 				pcall(function() _DiagnosticLogLogic:FinishStorageObservation(queueObservation, 1, "") end)
 				return { ok = false, code = "ACCOUNT_BUSY", mutated = false }
 			end
@@ -61,20 +125,132 @@ script PlayerSaveCoordinatorComponent extends Component
 			return { ok = false, code = "PROFILE_NOT_LOADED", mutated = false }
 		end
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(queueObservation, 0, "") end)
+		local failure = (self._T.requestFailures or {})[reason]
+		if failure ~= nil and failure.suppressed and string.sub(reason or "", 1, 7) ~= "Request" then
+			return { ok = false, code = "REQUEST_TEMPORARILY_UNAVAILABLE", mutated = false }
+		end
+		local blocked = self:GetBlockedDomains()
+		-- RPC admission runs in AuthorizeRead/Mutation after it knows the actual request id, so a
+		-- denied request can receive its correlated response instead of disappearing in this queue.
+		if next(blocked) ~= nil and string.sub(reason or "", 1, 7) ~= "Request" then
+			local policy = _ResilienceRequestDomainPolicyLogic ~= nil and _ResilienceRequestDomainPolicyLogic:DomainsForOperation(reason) or nil
+			if policy == nil or policy.known ~= true then return { ok = false, code = "PERSISTENCE_DOMAIN_UNAVAILABLE", mutated = false } end
+			for _, key in ipairs(policy.reads or {}) do
+				if blocked[key] ~= nil then return { ok = false, code = "PERSISTENCE_DOMAIN_UNAVAILABLE", domainKey = key, mutated = false } end
+			end
+		end
 		self.OperationInProgress = true
+		manager._T.persistenceFailureSnapshot = nil
+		manager._T.persistenceNativeCode = nil
+		manager._T.resilienceRequestContext = { requestKind = self._T.continuationExecuting and "BACKGROUND_RECOVERY" or "USER_MUTATION",
+			requestOperation = reason, requestPhase = "BEFORE_MUTATION" }
+		local requestContext = manager._T.resilienceRequestContext
+		self._T.requestUnits, self._T.requestCommittedDomains = {}, {}
+		local captured, before = pcall(function() return self:CaptureRequestState() end)
+		if not captured then before = nil end
+		local started = _UtilLogic.ElapsedSeconds
+		requestContext.startedAt = started
+		if not self._T.continuationExecuting then pcall(function() _ResilienceReportLogic:RecordCounter("request_inflight", reason, 1) end) end
 		local operationObservation = nil
 		pcall(function() operationObservation = _DiagnosticLogLogic:BeginStorageObservation("ACCOUNT_OPERATION", "Activity", nil, 0, reason, 1) end)
 		local executed, result = pcall(invoke)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(operationObservation,
 			executed and (type(result) ~= "table" or result.ok ~= false) and 0 or 1, "") end)
 		if not executed then
-			manager:BlockUnsafeSaves("ACCOUNT_OPERATION_EXCEPTION")
+			pcall(function() manager:CapturePersistenceFailure(reason, "REQUEST_EXCEPTION", "Shared/Persistence/PlayerSaveCoordinatorComponent.mlua:RunAccountOperation") end)
+			local restored = false
+			if _ResiliencePolicyLogic ~= nil and _ResiliencePolicyLogic:IsEnabled("RESILIENCE_REQUEST_EXCEPTION_GUARD_ENABLED") then
+				restored = self:RestoreFailedRequest(before)
+			end
+			if not restored then pcall(function() manager:BlockUnsafeSaves("ACCOUNT_OPERATION_EXCEPTION") end) end
+			pcall(function() self:NoteRequestException(reason) end)
+			pcall(function() _ResilienceReportLogic:Record(self.Entity, { eventType = "REQUEST_EXCEPTION",
+				code = "ACCOUNT_OPERATION_EXCEPTION", ruleId = "PERSIST.REQUEST.EXCEPTION",
+				requestOperation = reason, requestKind = "USER_MUTATION", userVisible = "REQUEST_FAILED" }) end)
 			-- Error values may contain account data or have an unsafe __tostring handler.
 			log_error("DE-PERSIST ACCOUNT_OPERATION_EXCEPTION reason=" .. reason .. " errorType=" .. type(result))
 		end
+		if executed and self._T.requestFailures ~= nil and (failure == nil or not failure.suppressed) then self._T.requestFailures[reason] = nil end
 		self.OperationInProgress = false
+		self._T.requestUnits, self._T.requestCommittedDomains = nil, nil
+		manager._T.resilienceRequestContext = nil
+		-- Background operations finish outside the RPC queue; answer proof queries that waited on them.
+		pcall(function() _PersistenceHooksLogic:ResolveRequestWaiters(self.Entity) end)
+		pcall(function() self:RecordRequestCompletion(requestContext,reason,not executed or (type(result)=="table" and result.ok==false)) end)
 		if not executed then return { ok = false, code = "ACCOUNT_OPERATION_EXCEPTION", mutated = false } end
 		return result or { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsRequestSuppressed(string operation)
+		-- A local failure barrier is checked after RPC authentication so denials carry the original request id.
+		local failure = (self._T.requestFailures or {})[operation]
+		if failure == nil or failure.suppressed ~= true then return false end
+		-- The barrier is a bounded cool-down, not a session lock: a later attempt re-evaluates the failure window.
+		if _UtilLogic.ElapsedSeconds - (failure.suppressedAt or failure.startedAt) >= 60 then
+			self._T.requestFailures[operation] = nil
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void NoteRequestException(string operation)
+		-- Suppress only the failing request kind; no global flag writes, account lease, or financial probe.
+		if _ResiliencePolicyLogic == nil or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_REQUEST_FAILURE_SUPPRESSION_ENABLED") then return end
+		self._T.requestFailures = self._T.requestFailures or {}
+		local now = _UtilLogic.ElapsedSeconds
+		local failure = self._T.requestFailures[operation]
+		if failure == nil or now - failure.startedAt > 60 then failure = { startedAt = now, count = 0 } end
+		failure.count = failure.count + 1
+		failure.suppressed = failure.count >= 3
+		if failure.count == 3 then failure.suppressedAt = now end
+		self._T.requestFailures[operation] = failure
+		if failure.count == 3 then
+			pcall(function() _ResilienceReportLogic:Record(self.Entity, { eventType = "REQUEST_EXCEPTION",
+				code = "REQUEST_FAILURE_SUPPRESSED", ruleId = "PERSIST.REQUEST.REPEATED_EXCEPTION", severity = "SEV2",
+				requestKind = "USER_MUTATION", requestOperation = operation, userVisible = "FEATURE_UNAVAILABLE" }) end)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CaptureRequestState()
+		-- Snapshot existing logical strings and dirty generations; never reconstruct from stale DB state.
+		local snapshot = { entries = {}, complete = true }
+		for _, key in ipairs(self:GetStorageKeys()) do
+			local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
+			local target = descriptor ~= nil and self.Entity:GetComponent(descriptor.componentType) or nil
+			if target ~= nil and type(target.PayloadJson) == "string" and target.RestorePayload ~= nil then
+				snapshot.entries[key] = { target = target, payload = target.PayloadJson,
+					generation = self.DomainGenerations[key], savedGeneration = self.SavedDomainGenerations[key] }
+			elseif (self:GetBlockedDomains())[key] == nil then snapshot.complete = false end
+		end
+		return snapshot
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RestoreFailedRequest(table snapshot)
+		-- Preserve already committed/deferred units and older progress; freeze only unresolved submitted writes.
+		if snapshot == nil or not snapshot.complete then return false end
+		local committed = self._T.requestCommittedDomains or {}
+		for _, unit in ipairs(self._T.requestUnits or {}) do
+			if unit.committed == true then
+				for _, entry in ipairs(unit.entries or {}) do committed[entry.domainKey] = true end
+			end
+		end
+		local blocked = self:GetBlockedDomains()
+		local restored = pcall(function()
+			for key, entry in pairs(snapshot.entries) do
+				if not committed[key] then
+					if entry.target.PayloadJson ~= entry.payload then entry.target:RestorePayload(entry.payload) end
+					if blocked[key] == nil then
+						self.DomainGenerations[key] = entry.generation
+						self.SavedDomainGenerations[key] = entry.savedGeneration
+					end
+				end
+			end
+		end)
+		return restored
 	end
 
 	@ExecSpace("ServerOnly")
@@ -196,6 +372,7 @@ script PlayerSaveCoordinatorComponent extends Component
 			and (manager.IsLoading or (manager.LoadSucceeded and not manager.RequestReady))) do
 			if elapsed >= 30 then
 				log_error("DE-PERSIST LEAVE_DRAIN_TIMEOUT")
+				self:ReportLeaveFailure("LEAVE_DRAIN_TIMEOUT")
 				return false
 			end
 			wait(0.05)
@@ -207,10 +384,21 @@ script PlayerSaveCoordinatorComponent extends Component
 			elapsed += 0.05
 		end
 		if not isvalid(playerEntity) or not isvalid(self) then return false end
+		if self.RecoveryTimerId > 0 then _TimerService:ClearTimer(self.RecoveryTimerId); self.RecoveryTimerId = 0 end
+		if not self:CanWriteDomains({ "ActiveRun", "PendingJobs" }) and manager ~= nil
+			and next(manager._T.loadIsolatedDomains or {}) ~= nil then
+			-- No settlement/abandonment may interpret an unavailable receipt ledger during leave.
+			local saved = self:SaveDirtyAndWait("USER_LEAVE_ISOLATED")
+			manager.RequestReady, manager.LoadComplete, manager.LoadSucceeded = false, false, false
+			log("[VRF] ACCOUNT_ISOLATED_LEAVE independentSaved=" .. tostring(saved))
+			if not saved then self:ReportLeaveFailure("LEAVE_ISOLATED_SAVE_FAILED") end
+			return saved
+		end
 		local fenced = self:FenceEphemeralTerminalsOnLeave()
 		if not fenced.ok then
 			if manager ~= nil then manager:BlockUnsafeSaves("EPHEMERAL_TERMINAL_FENCE_FAILED") end
 			log_error("DE-EPHEMERAL LEAVE_TERMINAL_FENCE_FAILED code=" .. tostring(fenced.code))
+			self:ReportLeaveFailure("LEAVE_TERMINAL_FENCE_FAILED")
 			return false
 		end
 		self:TrySettleFencedEphemeralRuns(fenced, leaveHooks)
@@ -218,6 +406,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		if not abandoned.ok then
 			if manager ~= nil then manager:BlockUnsafeSaves("EPHEMERAL_LEAVE_ABANDON_FAILED") end
 			log_error("DE-EPHEMERAL LEAVE_ABANDON_FAILED code=" .. tostring(abandoned.code))
+			self:ReportLeaveFailure("LEAVE_ABANDON_FAILED")
 			return false
 		end
 		-- MSW owns reconnect admission. This handler only completes our account work.
@@ -227,7 +416,22 @@ script PlayerSaveCoordinatorComponent extends Component
 		if manager ~= nil then
 			manager.RequestReady, manager.LoadComplete, manager.LoadSucceeded = false, false, false
 		end
+		if self._T.pendingWriteRecovery ~= nil then
+			log_warning("DE-PERSIST LEAVE_UNCONFIRMED_DOMAINS_PRESERVED")
+			self:ReportLeaveFailure("LEAVE_UNCONFIRMED_DOMAINS_PRESERVED")
+			return false
+		end
+		if not saved then self:ReportLeaveFailure("LEAVE_SAVE_FAILED") end
 		return saved
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReportLeaveFailure(string code)
+		-- The last save of a session is unconfirmed: record an incident and a direct alert. Reporting only; no extra write.
+		local reported = pcall(function()
+			_PersistenceIncidentLogic:Record(self.Entity, _UtilLogic:NewGuid(), "USER_LEAVE", -1, "LEAVE", "UNRESOLVED", {resolution=code})
+		end)
+		if not reported then log_warning("DE-PERSIST LEAVE_INCIDENT_CAPTURE_FAILED code=" .. code) end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -239,6 +443,11 @@ script PlayerSaveCoordinatorComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void Initialize()
 		-- Starts every persisted aggregate at generation zero after bootstrap hydration completes.
+		self._T.pendingWriteRecovery = nil
+		self._T.pendingWriteRecoveries = {}
+		self._T.pendingBusinessContinuations = {}
+		self._T.savedBusinessDiscovered = nil
+		self._T.isolatedDomains = self._T.isolatedDomains or {}
 		self.DomainGenerations = {}
 		self.SavedDomainGenerations = {}
 		for _, key in ipairs(self:GetStorageKeys()) do
@@ -432,61 +641,33 @@ script PlayerSaveCoordinatorComponent extends Component
 			return false
 		end
 		self.WriteInProgress = true
+		self._T.activeWriteAttempt = nil
 		local executed, saved = pcall(function()
-			if atomic then return self:WriteAtomicKeysAndWait(self:IncludeBufferedExploration(keys), reason, receipt, operatorReceipt, archiveWrites) end
+			if atomic then
+				-- The chest entitlement was frozen and committed by settlement already; unrelated later
+				-- exploration must not join this claim or become blocked by its uncertain response.
+				local participants = (reason == "LEAGUE_REWARD_CHEST" or reason == "LOAD_RUN_LOCK_RECONCILE")
+					and keys or self:IncludeBufferedExploration(keys)
+				if not self:CanWriteDomains(participants) then return false end
+				return self:WriteAtomicKeysAndWait(participants, reason, receipt, operatorReceipt, archiveWrites)
+			end
 			return self:WriteDirtyAndWait(reason)
 		end)
 		self.WriteInProgress = false
 		if not executed then
-			manager:BlockUnsafeSaves("SAVE_EXCEPTION")
+			local attempt = self._T.activeWriteAttempt
+			local held = attempt ~= nil and _PersistenceRecoverySupportLogic:HoldWriteRecovery(self:BuildPersistenceContext(), attempt, attempt.physical, attempt.domainKeys,
+				attempt.generations, attempt.inlinePreparation, { nextCheckDelay = 10 })
+			if not held then manager:BlockUnsafeSaves("SAVE_EXCEPTION") end
 			log_error("DE-PERSIST SAVE_EXCEPTION reason=" .. reason .. " errorType=" .. type(saved))
+			self._T.activeWriteAttempt = nil
 			return false
 		end
+		self._T.activeWriteAttempt = nil
+		if saved == true and self._T.requestCommittedDomains ~= nil then
+			for _, key in ipairs(keys or {}) do self._T.requestCommittedDomains[key] = true end
+		end
 		return saved == true
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean CanUseSingleKeyBatch(table keys, string reason, table receipt)
-		-- Reviewed one-value commits only. A changed operation, participant set, or paid receipt
-		-- falls back to Transact; callers cannot opt a financial multi-domain commit out of atomicity.
-		if keys == nil or #keys ~= 1 or receipt ~= nil then return false end
-		if keys[1] == _PersistenceDomainRegistryLogic.LeagueKey then
-			-- A normal round ACK only clears its presented settlement. Season reward grants include
-			-- Resources/Inventory and remain transactional; the caller cannot select this save mode.
-			return reason == "LEAGUE_SETTLEMENT_ACK"
-		end
-		if keys[1] == _PersistenceDomainRegistryLogic.ResourcesKey then
-			return reason == "AUDIO_SETTINGS" or reason == "DISPLAY_SETTINGS" or reason == "MUTATION_CONFIG"
-		end
-		if keys[1] == _PersistenceDomainRegistryLogic.PendingJobsKey then
-			-- Pending-battle takeover only reserves intent here; actual handoff includes
-			-- ActiveRun/Characters (and sometimes League) and therefore remains Transact.
-			return reason == "SCOUT_PREFERENCE" or reason == "AUTO_STEP"
-				or reason == "AUTO_ACK_REPLAY" or reason == "AUTO_TAKEOVER"
-		end
-		if keys[1] == _PersistenceDomainRegistryLogic.ActiveRunKey then
-			-- Command state, RNG, cargo, version and replay receipt live in this one value.
-			-- Cancelling/refunding, settlement and any extra participant still use Transact.
-			return reason == "MANUAL_COMMAND"
-		end
-		return false
-	end
-
-	@ExecSpace("ServerOnly")
-	method table PrepareInlineCheckpoints(table keys, boolean compactSettled)
-		-- Representation-only overflow escape; it cannot publish a new owner or bypass its atomic ACK.
-		for _, key in ipairs(keys) do
-			if key == _PersistenceDomainRegistryLogic.ActiveRunKey then
-				local runState = self.Entity:GetComponent("script.PlayerRunStateComponent")
-				if runState ~= nil and runState._T ~= nil and runState._T.bufferedBattleReplay ~= nil then
-					local replay = _ExplorationBattleReplayPersistenceLogic:FlushPending(self.Entity)
-					if not replay.ok then return replay end
-				end
-			end
-		end
-		-- Live-auto exploration is ephemeral: only a small header persists, so PendingJobs has no
-		-- inline checkpoint to materialize before a save. ActiveRun battle-replay flushing above stays.
-		return { ok = true }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -500,233 +681,45 @@ script PlayerSaveCoordinatorComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table CollectWritePayloads(table keys, string reason)
-		-- Shared final payload validation for batch and journaled writes.
-		local resourcesIncluded = false
-		for _, key in ipairs(keys) do
-			if key == _PersistenceDomainRegistryLogic.ResourcesKey then
-				resourcesIncluded = true
-				break
-			end
-		end
-		if resourcesIncluded then
-			self:PrepareResourcesForPersistence()
-		end
-		local collectionObservation = nil
-		pcall(function() collectionObservation = _DiagnosticLogLogic:BeginStorageObservation("PAYLOAD_COLLECTION", "Activity", nil, 0, reason, 1) end)
-		local collected = _PersistenceDomainRegistryLogic:CollectPayloadsResult(self.Entity, keys)
-		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(collectionObservation, collected.ok and 0 or 1, "") end)
-		if not collected.ok then
-			log_error("DE-PH3 PAYLOAD_CODEC_FAILED key=" .. tostring(collected.key)
-				.. " code=" .. tostring(collected.code))
-			return {ok=false}
-		end
-		local values = {}
-		for _, key in ipairs(keys) do
-			if collected.values[key] == nil then
-				log_error("DE-PH3 PAYLOAD_VALUE_MISSING key=" .. tostring(key))
-				return {ok=false}
-			end
-			values[key] = collected.values[key]
-		end
-		local report = self:BuildByteReport(values, keys)
-		if report.overLimitKey ~= "" then
-			log_error("DE-PH3 PAYLOAD_LIMIT_EXCEEDED keys=" .. table.concat(report.overLimitKeys, ",")
-				.. " byKey=" .. report.byKey)
-			return {ok=false}
-		end
-		if #report.warningKeys > 0 then
-			log_warning("DE-PH3 PAYLOAD_SIZE_WARNING keys=" .. table.concat(report.warningKeys, ","))
-		end
-		return {ok=true,values=values,report=report}
+	method void ScheduleWriteRecovery()
+		-- Delegate the bounded persistence workflow through explicit instance capabilities.
+		_PersistenceRecoverySupportLogic:ScheduleWriteRecovery(self:BuildPersistenceContext())
 	end
 
 	@ExecSpace("ServerOnly")
-	method table WriteJournalWithRecovery(table values, table journal, string reason)
-		-- Confirmation runs inside the existing account write gate; the first submission stays unchanged.
-		local owner = self.Entity
-		local before = self._T.accountLayout.physicalConfirmed or {}
-		local first = _LiveOpsJournalStorageLogic:Write(owner, values, journal, reason)
-		local expected, keys = {}, {}
-		for key, raw in pairs(values) do expected[key] = raw; table.insert(keys, key) end
-		expected[journal.key] = journal.raw
-		local hasJournal = false
-		for _, key in ipairs(keys) do if key == journal.key then hasJournal = true end end
-		if not hasJournal then table.insert(keys, journal.key) end
-		if first.code == 0 and _MasterDataValueLogic:ContainsEveryKey(first.keys, keys) then return first end
-		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
-		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
-		if manager ~= nil then
-			manager._T.persistenceNativeCode = first.code
-			manager._T.persistenceOperation = reason
-		end
-		local alive = function()
-			return isvalid(owner) and isvalid(save) and isvalid(manager) and not save.Closing
-				and save.WriteInProgress and manager.LoadComplete and manager.LoadSucceeded and not manager.UnsafeSession
-		end
-		if not alive() or (first.code ~= 1000001 and first.code ~= 1000004 and first.code ~= 0) then return first end
-		local incidentId = ""
-		pcall(function()
-			incidentId = _PersistenceIncidentLogic:Begin(owner, reason, first.code, "WRITE")
-			manager._T.persistenceIncidentId = incidentId
-		end)
-		local resolved, recovered = pcall(function() return _PersistenceWriteRecoveryLogic:Resolve({ code = first.code, reason = reason,
-			values = expected, before = before, journalKey = journal.key }, {
-			alive = alive,
-			pause = function(seconds) wait(seconds) end,
-			read = function(readKeys) return _LiveOpsJournalStorageLogic:ReadRecoveryValues(owner, readKeys) end,
-			write = function(frozen) return _LiveOpsJournalStorageLogic:Write(owner, frozen, journal, reason) end }) end)
-		if not resolved then
-			log_warning("DE-PERSIST RECOVERY_EXCEPTION operation=" .. reason)
-			recovered = { ok = false, resolution = "RECOVERY_EXCEPTION" }
-		end
-		pcall(function() _PersistenceIncidentLogic:Finish(owner, incidentId, reason, first.code, recovered) end)
-		if recovered.ok and isvalid(manager) and manager._T.persistenceIncidentId == incidentId then
-			manager._T.persistenceIncidentId = nil
-		end
-		if recovered.ok then return { code = 0, keys = recovered.keys } end
-		return first
+	method void OnUpdate(number delta)
+		-- Re-arm after an operator enables checks or timer allocation failed; this does no storage I/O.
+		if self.Closing or self.RecoveryTimerId > 0 then return end
+		self._T.recoveryScheduleAge = (self._T.recoveryScheduleAge or 0) + delta
+		if self._T.recoveryScheduleAge < 1 then return end
+		self._T.recoveryScheduleAge = 0
+		_PersistenceRecoverySupportLogic:DiscoverSavedBusinessContinuations(self:BuildPersistenceContext())
+		_PersistenceRecoverySupportLogic:ScheduleScopedRepair(self:BuildPersistenceContext())
+		self:ScheduleWriteRecovery()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SubmitScopedRepair(table plan)
+		-- Delegate the bounded persistence workflow through explicit instance capabilities.
+		return _PersistenceRecoverySupportLogic:SubmitScopedRepair(self:BuildPersistenceContext(), plan)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResumeWriteRecovery(string incidentId)
+		-- Delegate the bounded persistence workflow through explicit instance capabilities.
+		_PersistenceRecoverySupportLogic:ResumeWriteRecovery(self:BuildPersistenceContext(), incidentId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void QueueBusinessContinuation(table write)
+		-- Delegate the bounded persistence workflow through explicit instance capabilities.
+		_PersistenceRecoverySupportLogic:QueueBusinessContinuation(self:BuildPersistenceContext(), write)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean WriteAtomicKeysAndWait(table keys, string reason, table receipt, table operatorReceipt, table archiveWrites)
-		-- Commits the complete participant set after validation. Reviewed single-value writes use
-		-- a one-key Batch with the SAME complete-ACK, generation and uncertain-outcome protections.
-		if keys == nil or #keys == 0 then
-			return true
-		end
-		local inlinePreparation = self:PrepareInlineCheckpoints(keys, reason == "AUTO_SETTLEMENT")
-		if not inlinePreparation.ok then return false end
-		local ownerAttempted = false
-		local completed, result = pcall(function()
-		local prepared=self:CollectWritePayloads(keys,reason)
-		if not prepared.ok then return false end
-		local values,report=prepared.values,prepared.report
-		local savedGenerations=self:SnapshotGenerations(keys)
-		local committedKeys = {}
-		for _, key in ipairs(keys) do table.insert(committedKeys, key) end
-		if receipt ~= nil then
-			if #keys < 2 or values[_PersistenceDomainRegistryLogic.ResourcesKey] == nil
-				or values[_PersistenceDomainRegistryLogic.PlayerCoreKey] == nil
-				or receipt.ownerProfileCode ~= self.Entity.PlayerComponent.ProfileCode then return false end
-			local receiptKey = _PaidCrystalLedgerLogic:ReceiptKey(receipt.purchaseId)
-			local rawReceipt = _HttpService:JSONEncode(receipt)
-			if #receiptKey > 100 or #rawReceipt > 4000 then return false end
-			values[receiptKey] = rawReceipt
-			table.insert(committedKeys, receiptKey)
-		end
-		local operatorKeys = nil
-		if operatorReceipt ~= nil then
-			if _OperatorOperationReceiptLogic == nil then return false end
-			operatorKeys = _OperatorOperationReceiptLogic:Normalize(operatorReceipt)
-			if operatorKeys == nil then return false end
-			for _, entry in ipairs(operatorKeys) do
-				if type(entry.raw) ~= "string" or not _OperatorOperationReceiptLogic:ValidKey(entry.key) or values[entry.key] ~= nil then return false end
-				values[entry.key] = entry.raw
-				table.insert(committedKeys, entry.key)
-			end
-		end
-		if archiveWrites ~= nil and #archiveWrites > 0 then
-			-- Archive pages never share a write with paid or operator receipts and never replace a domain value.
-			if receipt ~= nil or operatorReceipt ~= nil then return false end
-			local setMaxBytes = _PersistenceRuntimePolicyCatalogLogic:GetDataStorageSetMaxBytes()
-			for _, write in ipairs(archiveWrites) do
-				if type(write.key) ~= "string" or write.key == "" or #write.key > 100 or type(write.raw) ~= "string"
-					or write.raw == "" or setMaxBytes < 1 or #write.raw > setMaxBytes or values[write.key] ~= nil
-					or _PersistenceDomainRegistryLogic:GetDescriptor(write.key) ~= nil
-					or _PersistenceAccountLayoutLogic:Anchor(write.key) ~= write.key then
-					log_error("DE-PERSIST ARCHIVE_WRITE_REJECTED reason=" .. reason)
-					return false
-				end
-				values[write.key] = write.raw
-				table.insert(committedKeys, write.key)
-				report.totalBytes = report.totalBytes + #write.raw
-				report.byKey = report.byKey .. ",archive=" .. tostring(#write.raw)
-			end
-		end
-		local journal = _LiveOpsJournalStorageLogic ~= nil
-			and _LiveOpsJournalStorageLogic:Prepare(self.Entity, self._T.liveOpsBalances or {}, keys, reason)
-			or { ok = true, changeCount = 0 }
-		if not journal.ok then log_error("DE-OPS JOURNAL_PREPARE_FAILED") return false end
-		local singleKeyBatch=self:CanUseSingleKeyBatch(committedKeys,reason,receipt) and journal.changeCount==0 and operatorReceipt == nil
-		self._T.accountLayout = self._T.accountLayout or { bundles = {}, confirmed = {} }
-		local physical = _PersistenceAccountLayoutLogic:Prepare(self._T.accountLayout, values, committedKeys, false)
-		if not physical.ok then log_error("DE-PERSIST ACCOUNT_LAYOUT_WRITE_REJECTED code=" .. tostring(physical.code)) return false end
-		values, committedKeys = physical.values, physical.keys
-		if #committedKeys > 20 then return false end
-		if not singleKeyBatch then
-			if #committedKeys>19 then return false end
-			table.insert(committedKeys,journal.key)
-			values[journal.key]=journal.raw
-			report.totalBytes=report.totalBytes+#journal.raw
-			report.byKey=report.byKey..",opsjournal="..tostring(#journal.raw)
-		end
-		local storageMethod = singleKeyBatch and "BatchSetAndWait"
-			or (string.sub(reason or "", 1, 8) == "PERIODIC" and "BatchSetByInfoAndWait" or "TransactSetByInfoAndWait")
-		log("DE-PH3 ATOMIC_SAVE_ATTEMPT reason=" .. reason .. " bytes=" .. tostring(report.totalBytes)
-			.. " byKey=" .. report.byKey .. " method=" .. storageMethod)
-		local storage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.ProfileCode)
-		local storageObservation = nil
-
-			local code, successKeys = 0, nil
-			if not isvalid(self) or not isvalid(self.Entity) then return false end
-			ownerAttempted = true
-			if self._T == nil then self._T = {} end
-			self._T.atomicOwnerWriteWitness = {}
-		if singleKeyBatch then
-			pcall(function() storageObservation=_DiagnosticLogLogic:BeginStorageObservation("PLAYER_ATOMIC",storageMethod,values,0,reason,1) end)
-			code,successKeys=storage:BatchSetAndWait(values)
-			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation,code,"") end)
-		else
-			-- The periodic flush only persists state that was already committed in memory; it does not need
-			-- a native transaction (credit x2). Business commits keep TransactSetByInfo.
-			local periodicFlush = string.sub(reason or "", 1, 8) == "PERIODIC"
-			local journalResult = _LiveOpsJournalStorageLogic ~= nil
-				and (periodicFlush and _LiveOpsJournalStorageLogic:WriteBatch(self.Entity, values, journal, reason)
-					or self:WriteJournalWithRecovery(values, journal, reason))
-				or { code = 0, keys = committedKeys }
-			code, successKeys = journalResult.code, journalResult.keys
-		end
-		if string.sub(reason or "", 1, 8) == "PERIODIC" and not singleKeyBatch
-			and (code == 1000006 or code == 1000005 or code == 1000003 or code == 1000002) then
-			-- A non-transactional periodic batch reports exactly which full documents landed. Acknowledge
-			-- those, keep the rest dirty for the next flush, and do not freeze the session's later saves.
-			if code == 1000006 and successKeys ~= nil then
-				local landed = _PersistenceAccountLayoutLogic:Acknowledge(self._T.accountLayout, physical, successKeys)
-				self:AcknowledgeSaved(landed, savedGenerations)
-				if _MasterDataValueLogic:ContainsEveryKey(successKeys, { journal.key }) then self._T.liveOpsBalances = journal.balances end
-			end
-			log_warning("DE-PH3 PERIODIC_BATCH_PARTIAL reason=" .. reason .. " code=" .. tostring(code))
-			return false
-		end
-		if reason == "LEAGUE_SETTLEMENT_ACK" and receipt == nil and operatorReceipt == nil
-			and code == 1000005 and successKeys ~= nil and #successKeys == 0 then
-			-- Explicit quota rejection saved no key. The ACK UoW restores its full participant set;
-			-- keep this session ready for a later confirmation instead of treating rejection as timeout.
-			log_warning("DE-LEAGUE SETTLEMENT_ACK_SAVE_REJECTED code=1000005 method=" .. storageMethod)
-			return false
-		end
-		if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(successKeys, committedKeys) then
-			log_error("DE-PH3 ATOMIC_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(code))
-			-- A timeout may have committed. Stop autosaves and reload on reconnect before any replay.
-			self.Entity:GetComponent("script.PlayerDBManagerComponent"):BlockUnsafeSaves("ATOMIC_COMMIT_UNCERTAIN")
-			return false
-		end
-		local logicalSuccess = _PersistenceAccountLayoutLogic:Acknowledge(self._T.accountLayout, physical, successKeys)
-		self:AcknowledgeSaved(logicalSuccess, savedGenerations)
-		self:ConfirmExplorationPreparation(inlinePreparation, logicalSuccess, savedGenerations)
-		self._T.liveOpsBalances=journal.balances
-		pcall(function() _PersistenceHooksLogic:NoteAccountChanged(self.Entity) end)
-		log("DE-PH3 ATOMIC_SAVE_OK reason="
-			.. reason
-			.. " keys="
-			.. tostring(#keys)
-			.. " dirtyAfter="
-			.. tostring(self:IsDirty()))
-		return true
-		end)
-		if not completed then error(result) end
-		return result
+		-- Delegate the bounded persistence workflow through explicit instance capabilities.
+		return _PersistenceWritePipelineLogic:WriteAtomicKeysAndWait(self:BuildPersistenceContext(), keys, reason, receipt, operatorReceipt, archiveWrites)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -740,69 +733,8 @@ script PlayerSaveCoordinatorComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean WriteDirtyAndWait(string reason)
-		-- Writes the current dirty set in one batch and enforces the one-call autosave budget.
-		local keys = self:GetDirtyKeys()
-		-- A balance-bearing dirty save needs the same atomic history guarantee as an explicit business commit.
-		if #keys>0 then
-			for _,key in ipairs(keys) do
-				if key==_PersistenceDomainRegistryLogic.ResourcesKey then
-					self:PrepareResourcesForPersistence()
-				end
-			end
-			local journal = _LiveOpsJournalStorageLogic ~= nil
-				and _LiveOpsJournalStorageLogic:Prepare(self.Entity, self._T.liveOpsBalances or {}, keys, reason)
-				or { ok = true, changeCount = 0 }
-			if not journal.ok then return false end
-			if journal.changeCount>0 then return self:WriteAtomicKeysAndWait(keys,reason,nil,nil,nil) end
-		end
-		if #keys == 0 then
-			return true
-		end
-		local inlinePreparation = self:PrepareInlineCheckpoints(keys, false)
-		if not inlinePreparation.ok then return false end
-		local ownerAttempted = false
-		local completed, result = pcall(function()
-		local prepared=self:CollectWritePayloads(keys,reason)
-		if not prepared.ok then return false end
-		self._T.accountLayout = self._T.accountLayout or { bundles = {}, confirmed = {} }
-		local physical = _PersistenceAccountLayoutLogic:Prepare(self._T.accountLayout, prepared.values, keys, false)
-		if not physical.ok then log_error("DE-PERSIST ACCOUNT_LAYOUT_WRITE_REJECTED code=" .. tostring(physical.code)) return false end
-		local values=physical.values
-		local savedGenerations = self:SnapshotGenerations(keys)
-		local storage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.ProfileCode)
-		local storageWriteCalls = 0
-		storageWriteCalls += 1
-		local storageObservation = nil
-		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
-			"PLAYER_DIRTY", "BatchSetAndWait", values, 0, reason, 1) end)
-		if not isvalid(self) or not isvalid(self.Entity) then return false end
-		ownerAttempted = true
-		local code, successKeys = storage:BatchSetAndWait(values)
-		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
-		local writeBudget = _PersistenceBootstrapWriteBatchLogic:ReportAutosaveWriteBudget(
-			storageWriteCalls, reason)
-		if not writeBudget.ok then
-			return false
-		end
-		-- PartialFailure explicitly identifies completed keys; a timeout/cancel/internal error does not.
-		-- Do not acknowledge an ambiguous response or allow the next save to race its late completion.
-		local completeAck = code == 0 and _MasterDataValueLogic:ContainsEveryKey(successKeys, physical.keys)
-		if completeAck or code == 1000006 then
-			local logicalSuccess = _PersistenceAccountLayoutLogic:Acknowledge(self._T.accountLayout, physical, successKeys)
-			self:AcknowledgeSaved(logicalSuccess, savedGenerations)
-			self:ConfirmExplorationPreparation(inlinePreparation, logicalSuccess, savedGenerations)
-		elseif code ~= 1000005 and code ~= 1000003 and code ~= 1000002 then
-			self.Entity:GetComponent("script.PlayerDBManagerComponent"):BlockUnsafeSaves("BATCH_COMMIT_UNCERTAIN")
-		end
-		if not completeAck then
-			log_error("DE-PH3 BATCH_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(code))
-			return false
-		end
-		log("DE-PH3 BATCH_SAVE_OK reason=" .. reason .. " keys=" .. tostring(#keys))
-		return true
-		end)
-		if not completed then error(result) end
-		return result
+		-- Delegate the bounded persistence workflow through explicit instance capabilities.
+		return _PersistenceWritePipelineLogic:WriteDirtyAndWait(self:BuildPersistenceContext(), reason)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -828,6 +760,47 @@ script PlayerSaveCoordinatorComponent extends Component
 		local ok = self:SaveDirtyAndWait(reason .. "_SERIALIZED")
 		if not ok then
 			log_warning("DE-PH3 SERIALIZED_SAVE_FAILED reason=" .. reason)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPersistenceContext()
+		-- Helpers receive volatile data handles and named capabilities, never this Component as an untyped proxy.
+		-- Scalar access stays live across native yields; MSW still owns entity/session lifetime.
+		return {owner=self.Entity,memory=self._T,generations=self.DomainGenerations,savedGenerations=self.SavedDomainGenerations,
+			alive=function() return isvalid(self) and isvalid(self.Entity) end,
+			closing=function() return self.Closing end,
+			operationBusy=function() return self.OperationInProgress end,
+			writeBusy=function() return self.WriteInProgress end,
+			timerId=function() return self.RecoveryTimerId end,
+			setWriteBusy=function(value) self.WriteInProgress=value end,
+			setTimerId=function(value) self.RecoveryTimerId=value end,
+			canWrite=function(keys) return self:CanWriteDomains(keys) end,
+			closure=function(keys) return self:PhysicalDomainClosure(keys) end,
+			acknowledge=function(keys,generations) self:AcknowledgeSaved(keys,generations) end,
+			confirmExploration=function(prepared,keys,generations) self:ConfirmExplorationPreparation(prepared,keys,generations) end,
+			runOperation=function(reason,waitForTurn,invoke) return self:RunAccountOperation(reason,waitForTurn,invoke) end,
+			dirtyKeys=function() return self:GetDirtyKeys() end,
+			prepareResources=function() self:PrepareResourcesForPersistence() end,
+			snapshotGenerations=function(keys) return self:SnapshotGenerations(keys) end,
+			byteReport=function(values,keys) return self:BuildByteReport(values,keys) end,
+			isDirty=function() return self:IsDirty() end}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordRequestCompletion(table requestContext, string reason, boolean failed)
+		-- Finish logical request counters without letting diagnostics change the business result.
+		if requestContext.requestKind ~= "USER_MUTATION" then return end
+		_ResilienceReportLogic:RecordCounter("request_inflight", reason, -1)
+		if not requestContext.responseRecorded then
+			requestContext.responseElapsedMs = math.max(0, _UtilLogic.ElapsedSeconds - requestContext.startedAt) * 1000
+			if requestContext.pendingCommit then
+				requestContext.pendingReported = true
+				_ResilienceReportLogic:RecordCounter("request_unknown", reason, 1)
+			else
+				_ResilienceReportLogic:ObserveResponse(reason, requestContext.responseElapsedMs,
+					failed)
+			end
 		end
 	end
 

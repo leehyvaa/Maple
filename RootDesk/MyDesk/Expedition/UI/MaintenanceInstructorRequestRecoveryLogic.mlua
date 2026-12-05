@@ -1,0 +1,254 @@
+@Logic
+script MaintenanceInstructorRequestRecoveryLogic extends Logic
+
+	property table Intent = nil
+
+	@ExecSpace("ClientOnly")
+	method table GetPending(string sessionKey)
+		-- The original instructor operation outlives a screen visit, but never the native client session.
+		return self.Intent ~= nil and self.Intent.sessionKey == sessionKey and self.Intent or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Current(table intent)
+		-- A late proof may settle identity without repainting a different member, instructor, or visit.
+		local context = intent.context
+		return self.Intent == intent and isvalid(context.ScreenRoot) and context.ScreenRoot.Enable and intent.screen == _UIScreenStateLogic.CurrentScreen
+			and intent.selectedInstructorId == context.GetSelectedInstructorId()
+			and intent.selectedCharacterId == context.GetSelectedCharacterId()
+			and intent.visit == context.GetTemp().maintenanceOpenedAt
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Begin(string sessionKey, table context, string operation, string instructorId, string characterId, string tendency)
+		-- Freeze identity before presentation or transport; no later click can replace an unresolved request.
+		if self.Intent ~= nil or context == nil or context.GetBridge() == nil then return false end
+		local intent = {sessionKey=sessionKey, context=context, operation=operation,
+			requestId="maintenance-instructor-" .. _UtilLogic:NewGuid(), instructorId=instructorId,
+			characterId=characterId, tendency=tendency, selectedInstructorId=context.GetSelectedInstructorId(),
+			selectedCharacterId=context.GetSelectedCharacterId(), screen=_UIScreenStateLogic.CurrentScreen,
+			visit=context.GetTemp().maintenanceOpenedAt, owner={active=true}, retryReady=false, submitted=false}
+		self.Intent = intent
+		context.GetTemp().instructorRequest = intent
+		_UIRequestWaitLogic:Track(intent.owner, operation, intent.requestId, {visual=function() self:ReleaseView(intent) end,
+			expired=function()
+				if self.Intent ~= intent then return end
+				intent.waitExpired = true
+				if not intent.submitted then self:Finish(intent, nil) else self:Observe(intent) end
+			end})
+		context.StatusText.Text = _PresentationCopyCatalogLogic:Text(operation == "InstructorTendency" and "ui.character.017"
+			or operation == "AssignLifecycleInstructor" and "ui.maintenance.201"
+			or operation == "ReleaseLifecycleInstructor" and "ui.maintenance.instructor.release_pending" or "ui.maintenance.202")
+		context.RefreshInstructorRequest(false)
+		self:Dispatch(sessionKey)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Dispatch(string sessionKey)
+		-- The legacy retry entry point cannot retransmit an already submitted mutation.
+		local intent = self:GetPending(sessionKey)
+		if intent == nil then return end
+		if intent.submitted then self:Observe(intent) return end
+		local bridge = intent.context.GetBridge()
+		if bridge == nil then return end
+		intent.submitted = true
+		if intent.operation == "AssignLifecycleInstructor" then
+			_GameRequestBridgeFacilityLogic:RequestAssignLifecycleInstructor(bridge, intent.instructorId, intent.characterId, intent.requestId)
+		elseif intent.operation == "UnassignLifecycleInstructor" then
+			_GameRequestBridgeFacilityLogic:RequestUnassignLifecycleInstructor(bridge, intent.characterId, intent.requestId)
+		elseif intent.operation == "ReleaseLifecycleInstructor" then
+			_GameRequestBridgeFacilityLogic:RequestReleaseLifecycleInstructor(bridge, intent.instructorId, intent.requestId)
+		else
+			_GameRequestBridgeCharacterLogic:RequestCharacterMetaInstructorTendency(bridge, intent.instructorId, intent.tendency, intent.requestId)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseView(table intent)
+		-- Remove only this request's picker and loading presentation; its original economy identity remains.
+		if self.Intent ~= intent then return end
+		intent.background = true
+		if not self:Current(intent) then return end
+		local released=pcall(function()
+			if intent.context.ReleaseInstructorWait ~= nil then intent.context.ReleaseInstructorWait() end
+			intent.context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.persistence_background")
+		end)
+		if not released then log_warning("DE-UI INSTRUCTOR_WAIT_DISPLAY_FAILED") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Observe(table intent)
+		-- One exact result query reserves the second automatic-read slot for a post-proof snapshot.
+		if self.Intent ~= intent or not intent.submitted or intent.confirmed or (intent.queryId or "") ~= "" then return end
+		intent.observeWanted = true
+		_UIRequestWaitLogic:DeferRead(intent.owner, {current=function() return self.Intent == intent and not intent.confirmed end, read=function()
+			intent.queryId = "instructor-proof-" .. _UtilLogic:NewGuid()
+			_GameRequestBridgeObservedResultLogic:RequestObservedResult(intent.context.GetBridge(), intent.operation, intent.requestId, intent.queryId)
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleSnapshot(table intent)
+		-- A confirmed operation refreshes only its unchanged view, at most within the original two-read budget.
+		if self.Intent ~= intent or not intent.confirmed then return end
+		if not self:Current(intent) then self:Finish(intent, nil) return end
+		if (intent.readId or "") ~= "" then return end
+		if (intent.owner.waitReads or 0) >= 2 then
+			-- The mutation is already proven; exhausted presentation reads do not become a permanent UI lock.
+			self:Finish(intent, nil)
+			intent.context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable")
+			return
+		end
+		intent.snapshotWanted = true
+		_UIRequestWaitLogic:DeferRead(intent.owner, {current=function() return self:Current(intent) end,
+			read=function() self:ReadSnapshot(intent) end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReadSnapshot(table intent)
+		-- The successful tendency path keeps its existing one normal Load; recovery never repeats a mutation.
+		if self.Intent ~= intent or not self:Current(intent) or (intent.readId or "") ~= "" then return end
+		intent.readId = "instructor-state-" .. _UtilLogic:NewGuid()
+		_UIRequestWaitLogic:Track(intent.owner, "Load", intent.readId, {visual=function() self:ReleaseView(intent) end,
+			expired=function()
+				if self.Intent ~= intent then return end
+				intent.readId = ""
+				self:ScheduleSnapshot(intent)
+			end})
+		intent.context.GetBridge():RequestLoadCached(intent.readId, true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Finish(table intent, table payload)
+		-- Exact proof clears identity; only a current readable full snapshot changes the visible roster.
+		if self.Intent ~= intent then return end
+		local current = self:Current(intent)
+		_UIRequestWaitLogic:Close(intent.owner)
+		if intent.context.GetTemp().instructorRequest == intent then intent.context.GetTemp().instructorRequest = nil end
+		self.Intent = nil
+		if not current then return end
+		-- The observation is complete; release its picker before any fallible roster rendering.
+		if intent.context.ReleaseInstructorWait ~= nil then pcall(intent.context.ReleaseInstructorWait) end
+		local rendered=pcall(function()
+			if payload ~= nil then
+				intent.context.SetSnapshot(payload)
+				if intent.operation == "ReleaseLifecycleInstructor" then intent.context.SetSelectedInstructorId("") end
+				intent.context.RefreshDynamicSelections()
+			end
+			intent.context.RefreshInstructorRequest(payload ~= nil)
+		end)
+		if not rendered then log_warning("DE-UI INSTRUCTOR_RESULT_DISPLAY_FAILED") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Consume(string operation, table envelope)
+		-- Only the original response or its owned read can settle the instructor workflow.
+		local intent = self.Intent
+		if intent == nil then return false end
+		local decoded,payload=pcall(function() return _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", operation) end)
+		if not decoded then payload=nil; log_warning("DE-UI INSTRUCTOR_RESULT_DECODE_FAILED") end
+		local requestId = operation == "InstructorTendency" and type(payload) == "table" and tostring(payload.requestId or "")
+			or tostring(envelope.clientActionId or "")
+		if operation == "Load" then
+			if requestId == "" or requestId ~= (intent.readId or "") then return false end
+			_UIRequestWaitLogic:Resolve(intent.owner, requestId)
+			intent.readId = ""
+			if envelope.ok and type(payload) == "table" and type(payload.lifecycle) == "table"
+				and type(payload.lifecycle.instructors) == "table" then self:Finish(intent, payload)
+			else self:ScheduleSnapshot(intent) end
+			return true
+		end
+		if operation ~= intent.operation or requestId ~= intent.requestId then return false end
+		if intent.confirmed and not envelope.ok then return true end
+		local code = tostring(envelope.code or "UNKNOWN")
+		if not envelope.ok and (code == "UNKNOWN" or code == "1000001" or code == "1000004" or code == "1000006"
+			or string.find(code, "SAVE", 1, true) ~= nil or string.find(code, "PERSIST", 1, true) ~= nil
+			or string.find(code, "EXCEPTION", 1, true) ~= nil or string.find(code, "ATOMIC", 1, true) ~= nil
+			or string.find(code, "PENDING", 1, true) ~= nil) then
+			self:ReleaseView(intent)
+			self:Observe(intent)
+			return true
+		end
+		_UIRequestWaitLogic:Resolve(intent.owner, requestId)
+		if not envelope.ok then
+			local current = self:Current(intent)
+			self:Finish(intent, nil)
+			if current then intent.context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. code end
+			return true
+		end
+		if not intent.confirmed then _UIRequestWaitLogic:CancelRead(intent.owner) end
+		intent.confirmed = true
+		if not self:Current(intent) then self:Finish(intent, nil) return true end
+		if operation == "InstructorTendency" then self:ReadSnapshot(intent) return true end
+		local instructors = type(payload) == "table" and type(payload.lifecycle) == "table" and payload.lifecycle.instructors or nil
+		local instructor = type(instructors) == "table" and instructors[intent.instructorId] or nil
+		local assigned = type(instructor) == "table" and (instructor.assignedCharacterId or "") or nil
+		local expected = operation == "AssignLifecycleInstructor" and intent.characterId or ""
+		if (operation == "ReleaseLifecycleInstructor" and type(instructors) == "table" and instructor == nil)
+			or (operation ~= "ReleaseLifecycleInstructor" and assigned == expected) then self:Finish(intent, payload)
+		else self:ReleaseView(intent) self:ScheduleSnapshot(intent) end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnObserved(PersistenceObservedResultEvent event)
+		-- UNKNOWN is not failure or completion; the server may push the same observer after finalization.
+		local intent = self.Intent
+		if intent == nil or intent.confirmed or event.RequestId ~= intent.requestId or event.Operation ~= intent.operation
+			or event.QueryId ~= (intent.queryId or "") or not event.Known then return end
+		_UIRequestWaitLogic:Resolve(intent.owner, intent.requestId)
+		if not event.Ok then self:Finish(intent, nil) return end
+		_UIRequestWaitLogic:CancelRead(intent.owner)
+		intent.confirmed = true
+		self:ScheduleSnapshot(intent)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		-- Instructor operations have only account effects; match both endpoint and durable operation reason.
+		local intent = self.Intent
+		if intent == nil or event.RequestId ~= intent.requestId then return end
+		local reasons = {AssignLifecycleInstructor="LIFECYCLE_INSTRUCTOR_ASSIGN", UnassignLifecycleInstructor="LIFECYCLE_INSTRUCTOR_UNASSIGN",
+			ReleaseLifecycleInstructor="LIFECYCLE_INSTRUCTOR_RELEASE", InstructorTendency="INSTRUCTOR_TENDENCY"}
+		local request = intent.operation == "InstructorTendency" and "RequestCharacterMetaInstructorTendency" or "Request" .. intent.operation
+		if event.RequestOperation ~= request or event.StorageOperation ~= reasons[intent.operation] then return end
+		_UIRequestWaitLogic:Resolve(intent.owner, intent.requestId)
+		if not intent.confirmed then _UIRequestWaitLogic:CancelRead(intent.owner) end
+		intent.confirmed = true
+		self:ReleaseView(intent)
+		self:ScheduleSnapshot(intent)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnPresentation(UIPresentationEvent event)
+		-- Receive final replies even after the old view closed; no stale view is reopened by this observer.
+		if self.Intent == nil or (event.Topic ~= "REQUEST_RESULT" and event.Topic ~= "CHARACTER_META_RESULT") then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, event.Topic)
+		if envelope ~= nil then self:Consume(event.Action, envelope) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Native lifetime clock owns cleanup; OFF pauses new optional reads without discarding original identity.
+		local intent = self.Intent
+		if intent == nil then return end
+		if not self:Current(intent) then intent.background = true end
+		if intent.confirmed and not self:Current(intent) then self:Finish(intent, nil) return end
+		if intent.confirmed and intent.snapshotWanted then self:ScheduleSnapshot(intent)
+		elseif intent.observeWanted then self:Observe(intent) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Client-only teardown leaves native account receipts and recovery untouched.
+		if self.Intent ~= nil then
+			_UIRequestWaitLogic:Close(self.Intent.owner)
+			if self.Intent.context.GetTemp().instructorRequest == self.Intent then self.Intent.context.GetTemp().instructorRequest = nil end
+		end
+		self.Intent = nil
+	end
+end

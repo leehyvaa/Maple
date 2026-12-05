@@ -62,7 +62,7 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer GetDeclaredRowCount()
 		-- Returns declared row count for the current caller.
-		local manifest = _DataService:GetTable("DataSetManifestData")
+		local manifest = _GameDataRepositoryLogic:GetTable("DataSetManifestData")
 		if manifest == nil then
 			return -1
 		end
@@ -96,69 +96,52 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
+		-- Released wire dictionaries are mandatory compatibility readers and writers, independent of mutable CSV edits.
+		if self.CatalogReady and self.OrderedByCodec ~= nil then return true end
+		local released = self:BuildReleasedDictionaries()
+		if released == nil then return self:FailLoad("PERSIST_CODEC_RELEASED_DICTIONARY_INVALID") end
+		local tried, loaded = pcall(function() return self:TryLoadCandidate() end)
+		local mismatch = not tried or loaded ~= true
+		if not mismatch then
+			for codec, fingerprint in pairs(released.fingerprints) do
+				if self.FingerprintsByCodec[codec] ~= fingerprint then mismatch = true end
+			end
+		end
+		local cause = not tried and "PERSIST_CODEC_ALIAS_LOAD_EXCEPTION"
+			or (loaded == true and "PERSIST_CODEC_ALIAS_RELEASED_CHANGED" or self.LastErrorCode)
+		self.OrderedByCodec = released.ordered
+		self.FingerprintsByCodec = released.fingerprints
+		self:BuildLookupMaps(released.ordered)
+		self.CatalogReady = true
+		self.LastErrorCode = mismatch and "PERSIST_CODEC_RELEASED_DICTIONARY_ACTIVE" or "OK"
+		if mismatch and not self._T.reportedReleasedDictionary then
+			self._T.reportedReleasedDictionary = true
+			log_warning("DE-DATA PERSIST_CODEC_RELEASED_DICTIONARY_ACTIVE cause=" .. tostring(cause))
+			pcall(function() _CatalogResiliencePortLogic:Record({ eventType = "CATALOG_FALLBACK",
+				code = "PERSIST_CODEC_RELEASED_DICTIONARY_ACTIVE", causeCode = cause,
+				domain = "PERSISTENCE_CODEC", ruleId = "CATALOG.RELEASED_CODEC_DICTIONARY",
+				ruleLocation = "Shared/Persistence/PersistenceCodecAliasCatalogLogic:EnsureLoaded" }) end)
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean TryLoadCandidate()
 		-- Ensures the loaded contract is loaded and valid before use.
 		if self.CatalogReady and self.OrderedByCodec ~= nil then
 			return true
 		end
-		local data = _DataService:GetTable("PersistenceCodecAliasData")
+		local data = _GameDataRepositoryLogic:GetTable("PersistenceCodecAliasData")
 		local declared = self:GetDeclaredRowCount()
 		if data == nil or declared < 1 or data:GetRowCount() ~= declared then
 			return self:FailLoad("PERSIST_CODEC_ALIAS_ROW_COUNT_INVALID")
 		end
-		local allowed = {
-			[self.CharactersCodecId] = true,
-			[self.LegacyCharactersCodecId] = true,
-			[self.ActiveRunCodecId] = true,
-			[self.NextActiveRunCodecId] = true,
-			[self.PreviousActiveRunCodecId] = true,
-			[self.LegacyActiveRunCodecId] = true,
-			[self.RunHistoryCodecId] = true
-		}
-		local ordered = {
-			[self.CharactersCodecId] = {},
-			[self.LegacyCharactersCodecId] = {},
-			[self.ActiveRunCodecId] = {},
-			[self.NextActiveRunCodecId] = {},
-			[self.PreviousActiveRunCodecId] = {},
-			[self.LegacyActiveRunCodecId] = {},
-			[self.RunHistoryCodecId] = {}
-		}
-		local seenPropertyByCodec = {
-			[self.CharactersCodecId] = {},
-			[self.LegacyCharactersCodecId] = {},
-			[self.ActiveRunCodecId] = {},
-			[self.NextActiveRunCodecId] = {},
-			[self.PreviousActiveRunCodecId] = {},
-			[self.LegacyActiveRunCodecId] = {},
-			[self.RunHistoryCodecId] = {}
-		}
-		local seenOrderByCodec = {
-			[self.CharactersCodecId] = {},
-			[self.LegacyCharactersCodecId] = {},
-			[self.ActiveRunCodecId] = {},
-			[self.NextActiveRunCodecId] = {},
-			[self.PreviousActiveRunCodecId] = {},
-			[self.LegacyActiveRunCodecId] = {},
-			[self.RunHistoryCodecId] = {}
-		}
-		local rowCounts = {
-			[self.CharactersCodecId] = 0,
-			[self.LegacyCharactersCodecId] = 0,
-			[self.ActiveRunCodecId] = 0,
-			[self.NextActiveRunCodecId] = 0,
-			[self.PreviousActiveRunCodecId] = 0,
-			[self.LegacyActiveRunCodecId] = 0,
-			[self.RunHistoryCodecId] = 0
-		}
-		local maximumOrders = {
-			[self.CharactersCodecId] = 0,
-			[self.LegacyCharactersCodecId] = 0,
-			[self.ActiveRunCodecId] = 0,
-			[self.NextActiveRunCodecId] = 0,
-			[self.PreviousActiveRunCodecId] = 0,
-			[self.LegacyActiveRunCodecId] = 0,
-			[self.RunHistoryCodecId] = 0
-		}
+		local allowed, ordered, seenPropertyByCodec, seenOrderByCodec, rowCounts, maximumOrders = {}, {}, {}, {}, {}, {}
+		for _, codecId in ipairs({self.CharactersCodecId, self.LegacyCharactersCodecId, self.ActiveRunCodecId,
+			self.NextActiveRunCodecId, self.PreviousActiveRunCodecId, self.LegacyActiveRunCodecId, self.RunHistoryCodecId}) do
+			allowed[codecId], ordered[codecId], seenPropertyByCodec[codecId], seenOrderByCodec[codecId] = true, {}, {}, {}
+			rowCounts[codecId], maximumOrders[codecId] = 0, 0
+		end
 		for row = 1, data:GetRowCount() do
 			local codecId = data:GetCell(row, "codecId") or ""
 			local aliasOrder = tonumber(data:GetCell(row, "aliasOrder"))
@@ -281,6 +264,24 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table GetPropertyByFingerprint(string codecId, integer fingerprint)
+		-- The wrapper selects an explicitly shipped dictionary, never whatever aliases happen to be current.
+		if not self:EnsureLoaded() or self.FingerprintsByCodec[codecId or ""] ~= fingerprint then return nil end
+		return self.PropertyByAliasKeyByCodec[codecId or ""]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EffectiveValidationSummary()
+		-- Content readiness validates the effective immutable wire definition, not a rejected editing candidate.
+		if not self:EnsureLoaded() then return { ok = false, code = self.LastErrorCode } end
+		local ids, count = {}, 0
+		for codec, rows in pairs(self.OrderedByCodec) do
+			for _, row in ipairs(rows) do ids[codec .. "\30" .. tostring(row.aliasOrder)] = true; count += 1 end
+		end
+		return { ok = true, count = count, ids = ids, source = "RELEASED_A23A64A6" }
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer GetFingerprint(string codecId)
 		-- Returns fingerprint for the current caller.
 		if not self:EnsureLoaded() then
@@ -293,6 +294,191 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 	method string GetLastErrorCode()
 		-- Returns last error code for the current caller.
 		return self.LastErrorCode or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildReleasedDictionaries()
+		-- Immutable a23a64a6 wire dictionaries. Adding aliases requires a new codec ID and reader-first rollout.
+		if self._T.releasedDictionaries ~= nil then return self._T.releasedDictionaries end
+		local definitions = {
+			["CHARACTERS_TEXT_KEYS_2"] = self:ReleasedCharactersTextKeys2(),
+			["CHARACTERS_TEXT_KEYS_3"] = self:ReleasedCharactersTextKeys3(),
+			["ACTIVE_RUN_TEXT_KEYS_2"] = self:ReleasedActiveRunTextKeys2(),
+			["ACTIVE_RUN_TEXT_KEYS_3"] = self:ReleasedActiveRunTextKeys3(),
+			["RUN_HISTORY_TEXT_KEYS_1"] = self:ReleasedRunHistoryTextKeys1(),
+			["ACTIVE_RUN_TEXT_KEYS_4"] = self:ReleasedActiveRunTextKeys4(),
+			["ACTIVE_RUN_TEXT_KEYS_5"] = self:ReleasedActiveRunTextKeys5(),
+		}
+		local result = { ordered = {}, fingerprints = {} }
+		for codec, definition in pairs(definitions) do
+			local rows, fingerprint = {}, 17
+			for name in string.gmatch(definition.names, "[^ ]+") do
+				local index = #rows + 1
+				rows[index] = { codecId = codec, aliasOrder = index, aliasKey = "$" .. tostring(index), propertyName = name }
+				local raw = tostring(index) .. ":" .. name .. ";"
+				for offset = 1, #raw do fingerprint = (fingerprint * 131 + string.byte(raw, offset)) % 2147483647 end
+			end
+			if #rows ~= definition.count or fingerprint ~= definition.fingerprint then return nil end
+			result.ordered[codec], result.fingerprints[codec] = rows, fingerprint
+		end
+		self._T.releasedDictionaries = result
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReleasedCharactersTextKeys2()
+		-- Exact a23a64a6 dictionary for this wire format; order and fingerprint are permanent.
+		return { fingerprint = 368394817, count = 103, names =
+			"schemaVersion relationshipCarryMilli level expeditionCount interactionCooldownAtUtcMs lastInteractionAtUtcMs lastCompletedAtUtcMs"
+			.. " unlockedConversation lastRunId healCompleteAtUtcMs faceAccessoryRuid earAccessoryRuid equipmentVersion eyeAccessoryRuid uniqueSkillLevel"
+			.. " identityVersion skillFailStreak points personalityTag resourceClears skillFragments lastDungeonId secondCharacterId subWeaponRuid"
+			.. " uniqueSkillId victoriesTogether firstCharacterId favorability growthPolicy instructorId longcoatRuid maxPromotion monsterKills victoryCount"
+			.. " characterId displayName offerId oneHandRuid outfitIndex overflowExp poolVersion twoHandRuid uniqueSkillGrade appearance milestones nameSource"
+			.. " skillSlots templateId faceIndex gloveRuid hairIndex pantsRuid potential promotion runLockId shoesRuid state bodyRuid bossWins capeRuid"
+			.. " coatRuid faceRuid hairRuid maxLevel severity slot1 ability capRuid earRuid retired roleTag FIRST_EXPEDITION career injury pendingLevelUps"
+			.. " pairKey sense slot2 slot3 slot4 slot5 stats kind luck seed offersById agi exp int str vit skillFragmentBalances originInstructorId count"
+			.. " skillSlotMetadata acquiredOfferId inheritedLevel skillId source appliedOpOrder grade high appliedOps" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReleasedCharactersTextKeys3()
+		-- Exact a23a64a6 dictionary for this wire format; order and fingerprint are permanent.
+		return { fingerprint = 1676144114, count = 104, names =
+			"schemaVersion relationshipCarryMilli level expeditionCount interactionCooldownAtUtcMs lastInteractionAtUtcMs lastCompletedAtUtcMs"
+			.. " unlockedConversation lastRunId healCompleteAtUtcMs faceAccessoryRuid earAccessoryRuid equipmentVersion eyeAccessoryRuid uniqueSkillLevel"
+			.. " identityVersion skillFailStreak points personalityTag resourceClears skillFragments lastDungeonId secondCharacterId subWeaponRuid"
+			.. " uniqueSkillId victoriesTogether firstCharacterId favorability growthPolicy instructorId longcoatRuid maxPromotion monsterKills victoryCount"
+			.. " characterId displayName offerId oneHandRuid outfitIndex overflowExp poolVersion twoHandRuid uniqueSkillGrade appearance milestones nameSource"
+			.. " skillSlots templateId faceIndex gloveRuid hairIndex pantsRuid potential promotion runLockId shoesRuid state bodyRuid bossWins capeRuid"
+			.. " coatRuid faceRuid hairRuid maxLevel severity slot1 ability capRuid earRuid retired roleTag FIRST_EXPEDITION career injury pendingLevelUps"
+			.. " pairKey sense slot2 slot3 slot4 slot5 stats kind luck seed offersById agi exp int str vit skillFragmentBalances originInstructorId count"
+			.. " skillSlotMetadata acquiredOfferId inheritedLevel skillId source appliedOpOrder grade high appliedOps baseName" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReleasedActiveRunTextKeys2()
+		-- Exact a23a64a6 dictionary for this wire format; order and fingerprint are permanent.
+		return { fingerprint = 1052553641, count = 197, names =
+			"schemaVersion encounterId fromNodeId restDistance toNodeId nodeId closeable characterId startSlot edgeId nodeType displayName level"
+			.. " physicalReductionBp cost statusReductionBp healingDoneBp magicReductionBp power sense stats rewardEligibleMonsterKills injuryResistBp"
+			.. " knowledgeDelta partyId luck slotId handlerKind supplyDelta agi discoveredNodeTypes int str vit rangeMilli traceDelta resourceScore value"
+			.. " bossContributionBp kind repeatMonsterKills exhaustionPenalty op portArrivalRested rareResourceCount restSupplyClaimed roleLabel"
+			.. " pendingEncounter publicSnapshotId activeAttackSkillDamageBp state exhaustionCount pendingActivity profileCodeHash messageKey knownPortNodes"
+			.. " resourceClears matchingPowerBreakdown mobTier hpPercent knowledge magicDamageBp x y activeSkillSlotCount personalityModifiers attack"
+			.. " commandIndex monsterKills visionRadius preferredRangeMilli actionGauge dungeonConvenience personalityApplied uniqueSkillEffects magic maxHp"
+			.. " allianceId lastNodeId memberHpBp sourceKind trapChecks activeCooldownBp attackIntervalMs criticalDamageBp equipmentBonuses equipmentVersion"
+			.. " uniqueSkillLevel uniqueSkillScore N09 detection dungeonId elementResistBp healingBp maxSupply modifiers ownerKind supply supplyStartFlat"
+			.. " values values_by_level ambushDamageBp elementShareBp equipmentScore injurySeverity personalityTag precisionHitBp shieldEffectBp"
+			.. " slotSkillScore uninjuredPower argument mobility value_pp attackElement autoSlotBonus combatSkillId injuryPowerBp supplyMaxFlat uniqueSkillId"
+			.. " failedGimmickRewardQualityBp command powerBp speedPerTick targets visited stat turn attackType criticalBp partyCount powerScore skillSlots"
+			.. " templateId weaponType monsterAttackIncreased monsterRewardIncreased N01 N03 N05 N07 promotion snapshots statScore trace ELECTRIC"
+			.. " firstStrikeDamageBp gimmickDifficultyBp injuryBp rangeTag values_pp_by_level defense dodgeBp effects roleTag statSum expedition_token"
+			.. " ownerProfileCode retreatScoreFlat POISON attackScoreFlat failureDamageBp resist rewardPenaltyBp runRulesVersion activationTurn ascension_core"
+			.. " promotion_seal requiresChoice startingSupply ambushBonusBp rare_resource slot1 slot2 slot3 slot4 slot5 total dungeonGrade dungeonTheme"
+			.. " retryAllowed settlementId trapDamageBp FIRE injuryCause slot retainedBp nodeCount nodeMapId high_ore low_ore outcome themeId version amount"
+			.. " reason status winner" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReleasedActiveRunTextKeys3()
+		-- Exact a23a64a6 dictionary for this wire format; order and fingerprint are permanent.
+		return { fingerprint = 1628085858, count = 213, names =
+			"schemaVersion encounterId fromNodeId restDistance toNodeId nodeId closeable characterId startSlot edgeId nodeType displayName level"
+			.. " physicalReductionBp cost statusReductionBp healingDoneBp magicReductionBp power sense stats rewardEligibleMonsterKills injuryResistBp partyId"
+			.. " luck slotId handlerKind supplyDelta agi discoveredNodeTypes int str vit rangeMilli traceDelta resourceScore value bossContributionBp kind"
+			.. " repeatMonsterKills exhaustionPenalty op portArrivalRested rareResourceCount restSupplyClaimed roleLabel pendingEncounter publicSnapshotId"
+			.. " activeAttackSkillDamageBp state exhaustionCount pendingActivity profileCodeHash messageKey knownPortNodes resourceClears"
+			.. " matchingPowerBreakdown mobTier hpPercent magicDamageBp x y activeSkillSlotCount personalityModifiers attack commandIndex monsterKills"
+			.. " visionRadius preferredRangeMilli actionGauge dungeonConvenience personalityApplied uniqueSkillEffects magic maxHp allianceId lastNodeId"
+			.. " memberHpBp sourceKind trapChecks activeCooldownBp attackIntervalMs criticalDamageBp equipmentBonuses equipmentVersion uniqueSkillLevel"
+			.. " uniqueSkillScore N09 dungeonId elementResistBp healingBp maxSupply modifiers ownerKind supply supplyStartFlat values values_by_level"
+			.. " ambushDamageBp elementShareBp equipmentScore injurySeverity personalityTag precisionHitBp shieldEffectBp slotSkillScore uninjuredPower"
+			.. " argument mobility value_pp attackElement autoSlotBonus combatSkillId injuryPowerBp supplyMaxFlat uniqueSkillId failedGimmickRewardQualityBp"
+			.. " command powerBp speedPerTick targets visited stat turn attackType criticalBp partyCount powerScore skillSlots templateId weaponType"
+			.. " monsterAttackIncreased monsterRewardIncreased N01 N03 N05 N07 promotion snapshots statScore trace ELECTRIC firstStrikeDamageBp"
+			.. " gimmickDifficultyBp injuryBp rangeTag values_pp_by_level defense dodgeBp effects roleTag statSum expedition_token ownerProfileCode"
+			.. " retreatScoreFlat POISON attackScoreFlat failureDamageBp resist rewardPenaltyBp runRulesVersion activationTurn ascension_core promotion_seal"
+			.. " requiresChoice startingSupply ambushBonusBp rare_resource slot1 slot2 slot3 slot4 slot5 total dungeonGrade dungeonTheme retryAllowed"
+			.. " settlementId trapDamageBp FIRE injuryCause slot retainedBp nodeCount nodeMapId high_ore low_ore outcome themeId version amount reason status"
+			.. " winner rivalIntelByPartyId intelEvents nextSequence proximity tier observedTurn observedTick traceCreatedTurn expiresTurn targetPartyId"
+			.. " sequence eventType eventDetails playerKnowsRival rivalKnowsPlayer equipmentEntries equipmentScanLimit uninjured rows" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReleasedRunHistoryTextKeys1()
+		-- Exact a23a64a6 dictionary for this wire format; order and fingerprint are permanent.
+		return { fingerprint = 1320096143, count = 68, names =
+			"amount ascension_core baseMeso basisPointsPerPercent bonusMeso cause characterId count dataVersion dimension_crystal"
+			.. " dimension_crystal_fragment displayName dungeonGrade dungeonId dungeonName endTick endTurn entries expPerCharacter expedition_token"
+			.. " explorationScore gainedLevels gold high_mana_stone high_ore items kind layoutFingerprint level low_mana_stone low_ore manaSettlement"
+			.. " maxEntries members mesoAmount mesoBonus mesoPerUnit messageKey mid_mana_stone mode multiplierBp nextSequence nodeLayoutVersion"
+			.. " pendingReplayDeletes promotion_seal quantity rare_resource recordedAtUtcMs replayAvailable replayStorageKey reportFacts resourceId retainedBp"
+			.. " rewardMode rows runId schemaVersion sequence settlementId settlementOutcome severity skillStones summary templateId totalMeso values"
+			.. " walletRewards winner" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReleasedActiveRunTextKeys4()
+		-- Exact a23a64a6 dictionary for this wire format; order and fingerprint are permanent.
+		return { fingerprint = 407196009, count = 254, names =
+			"schemaVersion encounterId fromNodeId restDistance toNodeId nodeId closeable characterId startSlot edgeId nodeType displayName level"
+			.. " physicalReductionBp cost statusReductionBp healingDoneBp magicReductionBp power sense stats rewardEligibleMonsterKills injuryResistBp partyId"
+			.. " luck slotId handlerKind supplyDelta agi discoveredNodeTypes int str vit rangeMilli traceDelta resourceScore value bossContributionBp kind"
+			.. " repeatMonsterKills exhaustionPenalty op portArrivalRested rareResourceCount restSupplyClaimed roleLabel pendingEncounter publicSnapshotId"
+			.. " activeAttackSkillDamageBp state exhaustionCount pendingActivity profileCodeHash messageKey knownPortNodes resourceClears"
+			.. " matchingPowerBreakdown mobTier hpPercent magicDamageBp x y activeSkillSlotCount personalityModifiers attack commandIndex monsterKills"
+			.. " visionRadius preferredRangeMilli actionGauge dungeonConvenience personalityApplied uniqueSkillEffects magic maxHp allianceId lastNodeId"
+			.. " memberHpBp sourceKind trapChecks activeCooldownBp attackIntervalMs criticalDamageBp equipmentBonuses equipmentVersion uniqueSkillLevel"
+			.. " uniqueSkillScore N09 dungeonId elementResistBp healingBp maxSupply modifiers ownerKind supply supplyStartFlat values values_by_level"
+			.. " ambushDamageBp elementShareBp equipmentScore injurySeverity personalityTag precisionHitBp shieldEffectBp slotSkillScore uninjuredPower"
+			.. " argument mobility value_pp attackElement autoSlotBonus combatSkillId injuryPowerBp supplyMaxFlat uniqueSkillId failedGimmickRewardQualityBp"
+			.. " command powerBp speedPerTick targets visited stat turn attackType criticalBp partyCount powerScore skillSlots templateId weaponType"
+			.. " monsterAttackIncreased monsterRewardIncreased N01 N03 N05 N07 promotion snapshots statScore trace ELECTRIC firstStrikeDamageBp"
+			.. " gimmickDifficultyBp injuryBp rangeTag values_pp_by_level defense dodgeBp effects roleTag statSum expedition_token ownerProfileCode"
+			.. " retreatScoreFlat POISON attackScoreFlat failureDamageBp resist rewardPenaltyBp runRulesVersion activationTurn ascension_core promotion_seal"
+			.. " requiresChoice startingSupply ambushBonusBp rare_resource slot1 slot2 slot3 slot4 slot5 total dungeonGrade dungeonTheme retryAllowed"
+			.. " settlementId trapDamageBp FIRE injuryCause slot retainedBp nodeCount nodeMapId high_ore low_ore outcome themeId version amount reason status"
+			.. " winner rivalIntelByPartyId intelEvents nextSequence proximity tier observedTurn observedTick traceCreatedTurn expiresTurn targetPartyId"
+			.. " sequence eventType eventDetails playerKnowsRival rivalKnowsPlayer equipmentEntries equipmentScanLimit uninjured rows deterministicSalt"
+			.. " createdAtUtcMs expiresAtUtcMs bossContributionForfeitReason avoidToken snapshotId directive dimension_crystal_fragment combatants"
+			.. " bossContributionForfeited huntToken strategyId averageMemberHpPercent revealAdjacentLinkRisk deferredNodeFunction gaugeFrozenUntilTick"
+			.. " treasureChestClears carriedRewardsMaterializedVersion bossRewardEligible deferredNodeReason eventNodeCooldowns recoveredResources"
+			.. " nodeFunctionCooldownRuleVersion dimension_crystal gaugeFrozenReason restNodeCooldowns appliedDropKeys high_mana_stone"
+			.. " nodeLayoutAlgorithmVersion liveCarriedRewardsVersion processedCombatDefeatKeys deferredNodeId grantedEventId low_mana_stone mid_mana_stone"
+			.. " recoveredItems DIMENSIONAL_BOSS_FAILURE frozenDungeonDefinition rivalPlunderAppliedKeys runtimeGraphSchemaReady carriedItemRuleVersion" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReleasedActiveRunTextKeys5()
+		-- Exact a23a64a6 dictionary for this wire format; order and fingerprint are permanent.
+		return { fingerprint = 1708091660, count = 268, names =
+			"schemaVersion encounterId fromNodeId restDistance toNodeId nodeId closeable characterId startSlot edgeId nodeType displayName level"
+			.. " physicalReductionBp cost statusReductionBp healingDoneBp magicReductionBp power sense stats rewardEligibleMonsterKills injuryResistBp partyId"
+			.. " luck slotId handlerKind supplyDelta agi discoveredNodeTypes int str vit rangeMilli traceDelta resourceScore value bossContributionBp kind"
+			.. " repeatMonsterKills exhaustionPenalty op portArrivalRested rareResourceCount restSupplyClaimed roleLabel pendingEncounter publicSnapshotId"
+			.. " activeAttackSkillDamageBp state exhaustionCount pendingActivity profileCodeHash messageKey knownPortNodes resourceClears"
+			.. " matchingPowerBreakdown mobTier hpPercent magicDamageBp x y activeSkillSlotCount personalityModifiers attack commandIndex monsterKills"
+			.. " visionRadius preferredRangeMilli actionGauge dungeonConvenience personalityApplied uniqueSkillEffects magic maxHp allianceId lastNodeId"
+			.. " memberHpBp sourceKind trapChecks activeCooldownBp attackIntervalMs criticalDamageBp equipmentBonuses equipmentVersion uniqueSkillLevel"
+			.. " uniqueSkillScore N09 dungeonId elementResistBp healingBp maxSupply modifiers ownerKind supply supplyStartFlat values values_by_level"
+			.. " ambushDamageBp elementShareBp equipmentScore injurySeverity personalityTag precisionHitBp shieldEffectBp slotSkillScore uninjuredPower"
+			.. " argument mobility value_pp attackElement autoSlotBonus combatSkillId injuryPowerBp supplyMaxFlat uniqueSkillId failedGimmickRewardQualityBp"
+			.. " command powerBp speedPerTick targets visited stat turn attackType criticalBp partyCount powerScore skillSlots templateId weaponType"
+			.. " monsterAttackIncreased monsterRewardIncreased N01 N03 N05 N07 promotion snapshots statScore trace ELECTRIC firstStrikeDamageBp"
+			.. " gimmickDifficultyBp injuryBp rangeTag values_pp_by_level defense dodgeBp effects roleTag statSum expedition_token ownerProfileCode"
+			.. " retreatScoreFlat POISON attackScoreFlat failureDamageBp resist rewardPenaltyBp runRulesVersion activationTurn ascension_core promotion_seal"
+			.. " requiresChoice startingSupply ambushBonusBp rare_resource slot1 slot2 slot3 slot4 slot5 total dungeonGrade dungeonTheme retryAllowed"
+			.. " settlementId trapDamageBp FIRE injuryCause slot retainedBp nodeCount nodeMapId high_ore low_ore outcome themeId version amount reason status"
+			.. " winner rivalIntelByPartyId intelEvents nextSequence proximity tier observedTurn observedTick traceCreatedTurn expiresTurn targetPartyId"
+			.. " sequence eventType eventDetails playerKnowsRival rivalKnowsPlayer equipmentEntries equipmentScanLimit uninjured rows deterministicSalt"
+			.. " createdAtUtcMs expiresAtUtcMs bossContributionForfeitReason avoidToken snapshotId directive dimension_crystal_fragment combatants"
+			.. " bossContributionForfeited huntToken strategyId averageMemberHpPercent revealAdjacentLinkRisk deferredNodeFunction gaugeFrozenUntilTick"
+			.. " treasureChestClears carriedRewardsMaterializedVersion bossRewardEligible deferredNodeReason eventNodeCooldowns recoveredResources"
+			.. " nodeFunctionCooldownRuleVersion dimension_crystal gaugeFrozenReason restNodeCooldowns appliedDropKeys high_mana_stone"
+			.. " nodeLayoutAlgorithmVersion liveCarriedRewardsVersion processedCombatDefeatKeys deferredNodeId grantedEventId low_mana_stone mid_mana_stone"
+			.. " recoveredItems DIMENSIONAL_BOSS_FAILURE frozenDungeonDefinition rivalPlunderAppliedKeys runtimeGraphSchemaReady carriedItemRuleVersion"
+			.. " HIDDEN_BOSS_FAILURE MONSTER_DEFEAT RIVAL_DEFEAT BOSS_FAILURE severeChanceBp resolvedCombatInjuries movementSchemaVersion"
+			.. " frozenEncounterLayout closureUnstableTicks selectedStartNodeId pendingInjuryCauses nodeSemanticVersion nodeResolutionCount rivalPlunderPolicy" }
 	end
 
 end

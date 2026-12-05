@@ -99,30 +99,39 @@ class RivalDefeatRecoveryRegression(unittest.TestCase):
         local decision=_AutoExplorationDecisionLogic:BtDefeatRecovery(r,p)
         assert(decision.command=='MOVE_PARTY' and decision.argument=='D')
         p.nodeId='D'
-        -- Arrival already rested; on the rest node the squad camps whatever the rest status (2026-10-16).
+        -- Camping was retired (2026-10-24): standing on the rest the squad steps off to re-enter it.
         _ManualExplorationNodeFunctionLedgerSupportLogic.GetNodeFunctionStatus=function()
             return {applicable=true,available=true} end
         decision=_AutoExplorationDecisionLogic:BtDefeatRecovery(r,p)
-        assert(decision.command=='WAIT' and decision.reason=='DEFEAT_RECOVERY_CAMP')
-        _ManualExplorationNodeFunctionLedgerSupportLogic.GetNodeFunctionStatus=function()
-            return {applicable=true,available=false} end
-        assert(_AutoExplorationDecisionLogic:BtDefeatRecovery(r,p).command=='WAIT')
+        assert(decision.command=='MOVE_PARTY' and decision.argument=='C' and decision.reason=='DEFEAT_RECOVERY_MOVE')
         p.hpPercent=100;p.averageMemberHpPercent=100;p.memberHpBp.c=9400
         assert(_AutoExplorationDecisionLogic:BtDefeatRecovery(r,p)~=nil)
         p.memberHpBp.c=9500
         assert(_AutoExplorationDecisionLogic:BtDefeatRecovery(r,p)==nil)
         """)
 
-    def test_no_rest_route_heals_in_safety_and_closed_edges_are_respected(self):
+    def test_no_rest_route_yields_to_shelter_rules_and_closed_edges_are_respected(self):
         self.h.lua.execute("""
         local r,p=recoveryRun();p.discoveredNodeTypes.D=nil
-        local d=_AutoExplorationDecisionLogic:BtDefeatRecovery(r,p)
-        assert(d.command=='MOVE_PARTY' and d.argument=='C')
-        p.nodeId='C';d=_AutoExplorationDecisionLogic:BtDefeatRecovery(r,p)
-        assert(d.command=='WAIT' and d.reason=='DEFEAT_RECOVERY_CAMP')
+        assert(_AutoExplorationDecisionLogic:BtDefeatRecovery(r,p)==nil,'no WAIT camp without a known rest')
+        p.discoveredNodeTypes.D='REST'
         p.nodeId='B';r.environment.closedEdges.BC=true
-        d=_AutoExplorationDecisionLogic:BtDefeatRecovery(r,p)
-        assert(d.command=='WAIT','boxed-in rival must heal, not enter known monster X')
+        assert(_AutoExplorationDecisionLogic:BtDefeatRecovery(r,p)==nil,'boxed-in rival must not enter known monster X')
+        """)
+
+    def test_a_rest_already_supplied_still_heals_on_entry(self):
+        # 2026-10-24: every arrival on a rest heals, so a rest the squad already supplied at stays a recovery
+        # target, while target scoring still treats its supply as depleted.
+        self.h.lua.execute("""
+        local r,p=recoveryRun()
+        p.restSupplyClaimed={schemaVersion=1,D=true}
+        local d=_AutoExplorationDecisionLogic:BtDefeatRecovery(r,p)
+        assert(d.command=='MOVE_PARTY' and d.argument=='C' and d.targetNodeId=='D', tostring(d.targetNodeId))
+        local kind=_AutoExplorationDecisionLogic:GetNodeEvaluationKind(r,p,'D')
+        assert(kind.kind=='DEPLETED' and kind.consumed==true)
+        p.restSupplyClaimed=nil
+        assert(_AutoExplorationDecisionLogic:GetNodeEvaluationKind(r,p,'D').kind=='REST')
+        assert(_AutoExplorationDecisionLogic:BtDefeatRecovery(r,p).targetNodeId=='D')
         """)
 
     def test_retreat_beats_hunt_and_player_or_healthy_squads_are_unchanged(self):

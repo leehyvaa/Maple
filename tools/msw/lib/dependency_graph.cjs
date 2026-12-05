@@ -104,6 +104,8 @@ function dataStorageSites(root) {
     const blocks = collectMethodBlocks(stripped);
     lines.forEach((line, lineIndex) => {
       for (const match of line.matchAll(DATA_STORAGE_CALL)) {
+        // HttpService shares the GetAndWait/PostAndWait names but is not a DataStorage request (2026-10-23).
+        if (/(?:^|[^\w])_HttpService\s*$/.test(line.slice(0, match.index))) continue;
         const block = blocks.find(b => lineIndex >= b.bodyStart - 1 && lineIndex <= b.end);
         sites.push({ className, method: block ? block.name : "<file>", api: match[1],
           mode: match[1].endsWith("AndWait") ? "AndWait" : "Async" });

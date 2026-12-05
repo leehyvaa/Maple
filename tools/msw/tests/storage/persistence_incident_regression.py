@@ -19,7 +19,7 @@ class IncidentTests(unittest.TestCase):
     def setUpClass(cls):
         cls.h = create_harness()
         cls.lua = cls.h.lua
-        for name in ('PersistenceIncidentLogic', 'AccountMaintenanceOverlayLogic'):
+        for name in ('PersistenceIncidentLogic', 'AccountMaintenanceOverlayLogic', 'ResilienceReportLogic'):
             cls.h.load_class(name)
         cls.h.load_class('PlayerDBManagerComponent', {'HandleTerminalLoadFailure', 'OnEndPlay', 'LoadAndBootstrap'})
         source = (ROOT / 'RootDesk/MyDesk/Shared/Persistence/PersistenceIncidentLogic.mlua').read_text(encoding='utf-8')
@@ -42,6 +42,7 @@ class IncidentTests(unittest.TestCase):
             overlay=_AccountMaintenanceOverlayLogic
             overlay.Claims,overlay.Retired,overlay.RetiredOrder={},{},{}
             overlay.Blocker={Enable=false};overlay.Message={Text=''}
+            overlay.RetryButton=nil
             incident=_PersistenceIncidentLogic
             incident.Pending={};incident.TimerId=0;incident.Flushing=false;incident.LifecycleGeneration=0;incident.ScheduleGeneration=0
             timers={};cleared={};sent={};saved={};kicks=0;deliver=true;storageCode=0
@@ -66,6 +67,22 @@ class IncidentTests(unittest.TestCase):
     def check(self, script):
         self.lua.execute(script)
 
+    def test_write_uncertain_keeps_pre_reset_readiness_and_native_codes(self):
+        self.check('''
+            manager._T.persistenceFailureSnapshot={originEventType='WRITE_UNCERTAIN',
+              preFailure={LoadComplete=true,LoadSucceeded=true,RequestReady=true,IsLoading=false,UnsafeSession=false,phase='PLAYING'},
+              requestKind='PickLeagueRewardChest',requestOperation='LEAGUE_REWARD_CHEST',
+              nativeWriteCode=1000001,confirmationReadCode=1000006,
+              ruleLocation='Shared/Persistence/SaveCoordinatorLogic.mlua:100',
+              terminalTransitionLocation='Shared/Persistence/PlayerDBManagerComponent.mlua:851'}
+            incident:Record(owner,'uncertain','LEAGUE_REWARD_CHEST',1000001,'TERMINAL','TERMINAL',{readCode=1000006})
+            local row=incident.Pending[1].document.incidents[1]
+            assert(row.originEventType=='WRITE_UNCERTAIN')
+            assert(row.loadComplete and row.requestReady and row.preFailure.RequestReady)
+            assert(not row.postTransition.RequestReady)
+            assert(row.nativeWriteCode==1000001 and row.confirmationReadCode==1000006)
+        ''')
+
     def test_success_releases_only_matching_barrier(self):
         self.check("overlay:ReceivePersistence('old','CHECKING');overlay:ReceivePersistence('new','CHECKING');overlay:ReceivePersistence('old','DONE');assert(overlay.Blocker.Enable);overlay:ReceivePersistence('new','DONE');assert(not overlay.Blocker.Enable)")
 
@@ -78,33 +95,33 @@ class IncidentTests(unittest.TestCase):
     def test_reset_and_recovery_do_not_dismiss_each_other(self):
         self.check("overlay:SetClaim('RESET','r','reset',150);overlay:ReceivePersistence('p','CHECKING');assert(overlay.Message.Text=='reset');overlay:Release('RESET','r');assert(overlay.Blocker.Enable);overlay:ReceivePersistence('p','DONE');assert(not overlay.Blocker.Enable)")
 
-    def test_reset_may_resume_same_job_after_failed_backup(self):
-        self.check("overlay:SetClaim('RESET','r','reset',150);overlay:Release('RESET','r');overlay:SetClaim('RESET','r','retry',150);assert(overlay.Blocker.Enable and overlay.Message.Text=='retry')")
+    def test_same_reset_job_progress_cannot_restart_retired_visual_barrier(self):
+        self.check("overlay:SetClaim('RESET','r','reset',150);overlay:Release('RESET','r');overlay:SetClaim('RESET','r','retry',150);assert(not overlay.Blocker.Enable and overlay.Claims.RESET==nil)")
 
-    def test_disconnect_is_delayed_once_and_bootstrap_cannot_reopen(self):
+    def test_essential_read_disconnect_is_delayed_once_and_bootstrap_cannot_reopen(self):
         self.check('''
-            manager:HandleTerminalLoadFailure('ATOMIC_COMMIT_UNCERTAIN')
+            manager:HandleTerminalLoadFailure('BATCH_GET_1000006_EXHAUSTED')
             assert(kicks==0 and manager.TerminalNoticeTimerId>0 and overlay.Blocker.Enable)
             local id=manager.TerminalNoticeTimerId;assert(timers[id].delay==5)
-            local total=#timers;manager:HandleTerminalLoadFailure('OTHER');assert(#timers==total)
+            local total=#timers;manager:HandleTerminalLoadFailure('BATCH_GET_1000006_EXHAUSTED');assert(#timers==total)
             manager:LoadAndBootstrap();assert(not manager.RequestReady)
             timers[id].fn();assert(kicks==1)
         ''')
 
     def test_destroyed_entity_prevents_late_kick(self):
-        self.check("manager:HandleTerminalLoadFailure('CORRUPT');local id=manager.TerminalNoticeTimerId;owner.destroyed=true;timers[id].fn();assert(kicks==0)")
+        self.check("manager:HandleTerminalLoadFailure('BATCH_GET_1000006_EXHAUSTED');local id=manager.TerminalNoticeTimerId;owner.destroyed=true;timers[id].fn();assert(kicks==0)")
 
     def test_early_ui_failure_cannot_skip_report_or_terminal_disconnect(self):
         self.check('''
             local notify=incident.Notify
             incident.Notify=function()error('UI not initialized')end
-            manager:HandleTerminalLoadFailure('BOOTSTRAP_PAYLOAD_INCOMPLETE')
+            manager:HandleTerminalLoadFailure('BATCH_GET_1000006_EXHAUSTED')
             incident.Notify=notify
             assert(#incident.Pending==1 and incident.Pending[1].urgent)
             assert(timers[incident.TimerId].delay==.01)
             assert(timers[manager.TerminalNoticeTimerId].delay==5)
             timers[incident.TimerId].fn()
-            assert(#sent==1 and sent[1].incidents[1].resolution=='BOOTSTRAP_PAYLOAD_INCOMPLETE')
+            assert(#sent==1 and sent[1].incidents[1].resolution=='BATCH_GET_1000006_EXHAUSTED')
             timers[manager.TerminalNoticeTimerId].fn();assert(kicks==1)
         ''')
 
@@ -207,7 +224,7 @@ class IncidentTests(unittest.TestCase):
     def test_discord_queue_exception_cannot_skip_report_or_kick(self):
         self.check('''
             _SupportDiscordStorageLogic.QueueIncident=function()error('notification unavailable')end
-            manager:HandleTerminalLoadFailure('BOOTSTRAP_EXCEPTION')
+            manager:HandleTerminalLoadFailure('BATCH_GET_1000006_EXHAUSTED')
             assert(#incident.Pending==1 and manager.TerminalNoticeTimerId>0)
             timers[incident.TimerId].fn();assert(#sent==1)
             timers[manager.TerminalNoticeTimerId].fn();assert(kicks==1)
@@ -272,7 +289,7 @@ class IncidentTests(unittest.TestCase):
         ''')
 
     def test_unavailable_timer_keeps_fail_closed_disconnect(self):
-        self.check("_TimerService.SetTimerOnce=function()return 0 end;manager:HandleTerminalLoadFailure('CORRUPT');assert(kicks==1 and not manager.RequestReady)")
+        self.check("_TimerService.SetTimerOnce=function()return 0 end;manager:HandleTerminalLoadFailure('BATCH_GET_1000006_EXHAUSTED');assert(kicks==1 and not manager.RequestReady)")
 
     def test_collector_first_avoids_failed_game_datastore(self):
         self.check("incident:Record(owner,'case','TUTORIAL_PROGRESS',1000001,'WRITE','UNRESOLVED',{});incident:Flush();assert(#sent==1 and #saved==0 and #incident.Pending==0)")

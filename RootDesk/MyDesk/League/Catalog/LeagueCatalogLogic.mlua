@@ -74,8 +74,17 @@ script LeagueCatalogLogic extends Logic
 					opponentPowerPercent = tonumber(handle:GetCell(row, "opponentPowerPercent")) or 0,
 					hasRelegation = handle:GetCell(row, "hasRelegation") == "true",
 					nextTierId = handle:GetCell(row, "nextTierId") or "",
-					prevTierId = handle:GetCell(row, "prevTierId") or ""
+					prevTierId = handle:GetCell(row, "prevTierId") or "",
+					battleSize = tonumber(handle:GetCell(row, "battleSize")),
+					roundsToWin = tonumber(handle:GetCell(row, "roundsToWin")),
+					revealOpponents = handle:GetCell(row, "revealOpponents") == "true"
 				}
+				-- One duel side fits the five party deployment cells; a series needs at most three games.
+				if not _CoreSchemaLogic:IsFiniteInteger(tier.battleSize, 1, 5)
+					or not _CoreSchemaLogic:IsFiniteInteger(tier.roundsToWin, 1, 2)
+					or (handle:GetCell(row, "revealOpponents") ~= "true" and handle:GetCell(row, "revealOpponents") ~= "false") then
+					return { ok = false, code = "LEAGUE_TIER_INVALID" }
+				end
 				for _, field in ipairs(rankFields) do
 					local cell = handle:GetCell(row, field)
 					local rank = (cell == nil or cell == "") and 0 or tonumber(cell)
@@ -133,7 +142,9 @@ script LeagueCatalogLogic extends Logic
 			"SCORE_ESCAPE_BASE", "SCORE_FAILED_BASE", "SCORE_RESOURCE_COEFFICIENT",
 			"SCORE_BOSS_BONUS", "SCORE_RIVAL_DEFEAT_COEFFICIENT",
 			"STANDINGS_VIEW_LIMIT", "RIVAL_ROSTER_VIEW_LIMIT", "REWARD_CHEST_COUNT", "REWARD_CHEST_MAX_TOKEN_REWARD",
-			"PLAYOFF_ENABLED" }
+			"PLAYOFF_ENABLED", "WIN_POINTS", "LOSS_POINTS", "BATTLE_MAX_TICKS", "DUEL_MATCH_REPEAT",
+			"DUEL_GHOST_CACHE_SECONDS", "DUEL_COUNTDOWN_SECONDS",
+			"DIAMOND_ROSTER_MAX_BYTES" }
 		for _, ruleKey in ipairs(required) do
 			if rules[ruleKey] == nil then
 				return { ok = false, code = "LEAGUE_RULE_MISSING" }
@@ -159,6 +170,14 @@ script LeagueCatalogLogic extends Logic
 		end
 		if rules.TEAM_COUNT ~= rules.MATCH_TEAM_COUNT * 2 then
 			return { ok = false, code = "LEAGUE_TEAM_COUNT_NOT_SPLITTABLE" }
+		end
+		-- The duel round robin pairs every team each matchday, so the group must be even.
+		if rules.TEAM_COUNT % 2 ~= 0 or rules.WIN_POINTS < rules.LOSS_POINTS or rules.LOSS_POINTS < 0
+			or rules.BATTLE_MAX_TICKS < 1 or rules.DUEL_MATCH_REPEAT < 1 or rules.DUEL_MATCH_REPEAT > 4
+			or rules.DUEL_GHOST_CACHE_SECONDS < 0 or rules.DUEL_GHOST_CACHE_SECONDS > 86400
+			or rules.DUEL_COUNTDOWN_SECONDS < 0 or rules.DUEL_COUNTDOWN_SECONDS > 10
+			or rules.DIAMOND_ROSTER_MAX_BYTES < 1 or rules.DIAMOND_ROSTER_MAX_BYTES > 262144 then
+			return { ok = false, code = "LEAGUE_RULE_INVALID" }
 		end
 		return { ok = true, code = "OK", rules = rules }
 	end
@@ -214,9 +233,9 @@ script LeagueCatalogLogic extends Logic
 			and self.CachedTeamNameIds ~= nil then
 			return true
 		end
-		local tierData = _DataService:GetTable(self.TierDataSetName)
-		local ruleData = _DataService:GetTable(self.RuleDataSetName)
-		local teamNameData = _DataService:GetTable(self.TeamNameDataSetName)
+		local tierData = _GameDataRepositoryLogic:GetTable(self.TierDataSetName)
+		local ruleData = _GameDataRepositoryLogic:GetTable(self.RuleDataSetName)
+		local teamNameData = _GameDataRepositoryLogic:GetTable(self.TeamNameDataSetName)
 		if tierData == nil or ruleData == nil or teamNameData == nil then
 			return self:FailLoad("LEAGUE_DATASET_MISSING")
 		end

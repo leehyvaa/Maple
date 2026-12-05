@@ -14,6 +14,11 @@ script HeadquartersLeaguePresenterLogic extends Logic
 			self.RegisteredContexts = {}
 		end
 		self.RegisteredContexts[sessionKey or ""] = context
+		_HeadquartersLeagueRequestLogic:Install({context=context,refresh=function()self:RefreshLeague(sessionKey)end,
+			render=function(result,announce)
+				self:RenderLeague(context,result.league)
+				if announce then context.ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.009")) end
+			end})
 		self:RenderButtons(context, context.GetLatestLeague())
 	end
 
@@ -112,6 +117,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		temp.hqReadScreens = temp.hqReadScreens or {}
 		temp.hqReadIds.GetLeague = requestId
 		temp.hqReadScreens.GetLeague = "HOME"
+		_HeadquartersLeagueRequestLogic:TrackRead(requestId)
 		_GameRequestBridgeLeagueLogic:RequestGetLeague(bridge, requestId)
 	end
 
@@ -137,8 +143,8 @@ script HeadquartersLeaguePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenLeagueEntry(string sessionKey)
-		-- Hands ownership to the league entry screen where the round's three members are chosen. The first
-		-- allowed press per account shows the league welcome film on HOME instead; closing it continues here.
+		-- Opens the league duel popup over the home. The first allowed press per account shows the league welcome
+		-- film on HOME instead; closing it continues here.
 		local context = self:GetContext(sessionKey)
 		if context == nil then
 			return
@@ -190,10 +196,10 @@ script HeadquartersLeaguePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void EnterLeagueEntry(table contextIn)
-		-- The button's navigation itself: HOME gives up ownership and the lineup screen opens.
+		-- The button's navigation itself: the entry popup opens over the home, which stays where it is (2026-10-23
+		-- duel revamp; the popup's own entry read also resumes a pending settlement or a pre-revamp entry).
 		local context = contextIn
-		context.ScreenRoot.Enable = false
-		_UIScreenStateLogic:Navigate("OPEN_LEAGUE_ENTRY", "")
+		_LeagueDuelSessionLogic:OpenFromHome(context.GetLatestLeague())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -283,29 +289,13 @@ script HeadquartersLeaguePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Reconcile a missing recharge acknowledgement by bounded serialized reads, never by charging again.
-		-- The league welcome film's continuation to entry is followed first (no-op unless it is pending).
 		self:UpdateLeagueWelcome(delta)
-		local context = self:GetContext("default")
-		if context == nil or not isvalid(context.ScreenRoot) or not context.ScreenRoot.Enable
-			or context.GetCurrentScreen() ~= "HOME" then return end
-		local temp = context.GetTemp()
-		if (temp.hqMutationIds or {}).RechargeLeagueTicket == nil or temp.leagueRechargePaused then return end
-		temp.leagueRechargeAge = (temp.leagueRechargeAge or 0) + math.max(0, delta)
-		if temp.leagueRechargeAge < _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS then return end
-		temp.leagueRechargeAge = 0
-		temp.leagueRechargeBudget = temp.leagueRechargeBudget or {}
-		if _UIScreenRequestSessionLogic:TakeAutomaticRecoveryRead(temp.leagueRechargeBudget) then
-			self:RefreshLeague("default")
-		else
-			temp.leagueRechargePaused = true
-			context.SetState("ERROR", _PresentationCopyCatalogLogic:Text("ui.skillchoice.request_timeout"))
-			log_warning("DE-LEAGUE TICKET_ACK_TIMEOUT")
-		end
+		_HeadquartersLeagueRequestLogic:Update()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RechargeTicket(string sessionKey)
+		if _HeadquartersLeagueRequestLogic:HasPending() then return end
 		-- Explains recharge limits on click; otherwise asks for confirmation in the purchase popup first.
 		local context = self:GetContext(sessionKey)
 		if context == nil then
@@ -343,6 +333,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SubmitTicketRecharge(string sessionKey)
+		if _HeadquartersLeagueRequestLogic:HasPending() then return end
 		-- Sends the confirmed recharge; the latest snapshot is re-checked and only one request may be pending.
 		local context = self:GetContext(sessionKey)
 		if context == nil then
@@ -366,6 +357,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		temp.leagueRechargeBudget = {}
 		temp.hqMutationIds.RechargeLeagueTicket = requestId
 		temp.hqMutationScreens.RechargeLeagueTicket = "HOME"
+		_HeadquartersLeagueRequestLogic:TrackPurchase(requestId)
 		_GameRequestBridgeLeagueLogic:RequestRechargeLeagueTicket(bridge, requestId)
 	end
 
@@ -566,6 +558,15 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		local rows = self:ResolveDisplayRows(league)
 		local zones = self:ResolveZones(league)
 		self:RenderZoneLegend(zones)
+		-- A duel season shows its win rate (single games) or game difference (series); the playoff race and a
+		-- pre-revamp season keep the exploration score (2026-10-24).
+		local metric = league ~= nil and rows == league.standings and tostring(league.standingsMetric or "") or ""
+		if metric ~= "WIN_RATE" and metric ~= "ROUND_DIFF" then metric = "PERFORMANCE" end
+		local scoreHeader = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/LeaguePanel/ColumnScore")
+		if isvalid(scoreHeader) and scoreHeader.TextGUIRendererComponent ~= nil then
+			scoreHeader.TextGUIRendererComponent.Text = _LeagueZonePresentationLogic:StandingsMetricHeader(metric,
+				"ui.league.column_score")
+		end
 		for index = 1, self.RowCount do
 			local zoneEntity = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index) .. "Zone")
 			local zone = rows[index] ~= nil and _LeagueZonePresentationLogic:ResolveZone(rows[index].rank or index, zones) or ""
@@ -637,7 +638,12 @@ script HeadquartersLeaguePresenterLogic extends Logic
 				pointsEntity.TextGUIRendererComponent.FontColor = textColor
 			end
 			if isvalid(scoreEntity) then
-				scoreEntity.TextGUIRendererComponent.Text = row ~= nil and self:FormatScore(row.performance or 0) or ""
+				local scoreText = ""
+				if row ~= nil then
+					scoreText = metric == "PERFORMANCE" and self:FormatScore(row.performance or 0)
+						or _LeagueZonePresentationLogic:FormatStandingsMetric(metric, row)
+				end
+				scoreEntity.TextGUIRendererComponent.Text = scoreText
 				scoreEntity.TextGUIRendererComponent.FontColor = textColor
 			end
 		end
@@ -730,7 +736,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 					if _UIScreenStateLogic.CurrentScreen == "PRODUCT_HOME" and isvalid(context.ScreenRoot)
 						and context.ScreenRoot.Enable == true and self._T.diamondPromptSeason ~= key then
 						self._T.diamondPromptSeason = key
-						_UIScreenStateLogic:Navigate("OPEN_LEAGUE_ENTRY", "")
+						_LeagueDuelSessionLogic:OpenFromHome(league)
 					end
 				end, 0.1)
 			end
@@ -746,14 +752,6 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		local context = self:GetContext(sessionKey)
 		if context == nil or result == nil then
 			return
-		end
-		if operation == "GetLeague" and type(result.league) == "table" then
-			local temp = context.GetTemp()
-			if (temp.hqMutationIds or {}).RechargeLeagueTicket ~= nil and (temp.leagueRechargeBudget or {}).automaticRecoveryReads ~= nil then
-				temp.hqMutationIds.RechargeLeagueTicket = nil
-				temp.leagueRechargeBudget = nil
-				context.SetState("CONTENT", "")
-			end
 		end
 		self:RenderLeague(context, result.league)
 		if operation == "RechargeLeagueTicket" then

@@ -97,6 +97,42 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
         row = self.bucket("BOOTSTRAP_READ")
         self.assertEqual((row["attemptedModelCredits"], row["missingKeys"], row["incompleteReads"]), (26, 2, 0))
 
+    def test_native_nil_value_rows_keep_minimum_credit_and_present_byte_tiers(self):
+        self.install_pages()
+        self.lua.execute("""
+            -- Native Maker BatchGet returns missing keys as Value=nil rows, too.
+            -- Put one first so the old early return loses the entire first page.
+            firstRows[1].Value=nil
+            firstRows[2].Value=string.rep('x',8001)
+            local d=_DiagnosticLogLogic
+            local o=d:BeginStorageObservation('BOOTSTRAP_READ','BatchGetAndWait',nil,#keys,'',1)
+            local code,pages=storage:BatchGetAndWait(keys)
+            d:FinishStorageObservation(o,code,''); d:TrackStorageReadPages(o,pages)
+            local result=_MasterDataValueLogic:ReadStoragePages(pages)
+            assert(result.ok and #result.items==26 and result.values[keys[1]]==nil)
+            assert(nativeCalls.get==1 and nativeCalls.page==1 and nativeCalls.current==2 and nativeCalls.move==1)
+        """)
+        row = self.bucket("BOOTSTRAP_READ")
+        self.assertEqual((row["observedKeys"], row["missingKeys"], row["incompleteReads"]), (25, 1, 0))
+        self.assertEqual((row["attemptedModelCredits"], row["returnedBytes"]), (29, 12025))
+
+    def test_all_native_nil_rows_are_missing_not_free_or_incomplete(self):
+        self.install_pages()
+        self.lua.execute("""
+            for _,row in ipairs(firstRows)do row.Value=nil end
+            for _,row in ipairs(secondRows)do row.Value=nil end
+            local d=_DiagnosticLogLogic
+            local o=d:BeginStorageObservation('BOOTSTRAP_READ','BatchGetAndWait',nil,#keys,'',1)
+            local code,pages=storage:BatchGetAndWait(keys)
+            d:FinishStorageObservation(o,code,''); d:TrackStorageReadPages(o,pages)
+            local result=_MasterDataValueLogic:ReadStoragePages(pages)
+            assert(result.ok and #result.items==26 and next(result.values)==nil)
+            assert(nativeCalls.get==1 and nativeCalls.page==1 and nativeCalls.current==2 and nativeCalls.move==1)
+        """)
+        row = self.bucket("BOOTSTRAP_READ")
+        self.assertEqual((row["observedKeys"], row["missingKeys"], row["incompleteReads"]), (0, 26, 0))
+        self.assertEqual((row["attemptedModelCredits"], row["returnedBytes"]), (26, 0))
+
     def test_page_failure_preserves_existing_error_and_does_not_invent_missing(self):
         self.install_pages()
         self.lua.execute("""
@@ -344,13 +380,16 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
         self.h.load_class("OperatorOperationReceiptLogic")
         self.h.load_class("LiveOpsJournalStorageLogic")
         self.h.load_class("PlayerSaveCoordinatorComponent")
+        self.h.load_class("PlayerDBManagerComponent", {"HoldUnconfirmedWrite", "ResumeConfirmedWriteRecovery"})
         self.h.load_class("PersistenceBootstrapWriteBatchLogic")
         self.lua.execute("""
             coordinator=_PlayerSaveCoordinatorComponent
-            manager={LoadComplete=true,LoadSucceeded=true,RequestReady=true,
+            manager={_T={},LoadComplete=true,LoadSucceeded=true,RequestReady=true,
                 BlockUnsafeSaves=function(self,reason)
                     self.blocked=reason; self.LoadComplete=false; self.LoadSucceeded=false; self.RequestReady=false
                 end}
+            setmetatable(manager,{__index=_PlayerDBManagerComponent})
+            manager.EnsureAutosaveTimer=function()end
             resources={PrepareForPersistence=function() end}
             owner={PlayerComponent={ProfileCode='private-owner'},GetComponent=function(self,name)
                 if name=='script.PlayerDBManagerComponent' then return manager end
@@ -544,12 +583,12 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
             assert(coordinator:SavePaidCrystalAndWait({'Resources','PlayerCore'},'AUDIO_SETTINGS',receipt))
             assert(transactWrites==4 and batchWrites==0 and writes==4)
             assert(sent['PaidCrystalV1:purchase-test']~=nil)
-            assert(not coordinator:CanUseSingleKeyBatch({'Resources'},'AUDIO_SETTINGS',receipt))
-            assert(not coordinator:CanUseSingleKeyBatch({},'AUDIO_SETTINGS',nil))
-            assert(not coordinator:CanUseSingleKeyBatch({'ActiveRun'},'MANUAL_CANCEL_BEFORE_ACTION',nil))
-            assert(not coordinator:CanUseSingleKeyBatch({'ActiveRun'},'MANUAL_RECOVERY_DISCARD',nil))
-            assert(not coordinator:CanUseSingleKeyBatch({'ActiveRun','Resources'},'MANUAL_COMMAND',nil))
-            assert(not coordinator:CanUseSingleKeyBatch({'Resources'},'MANUAL_COMMAND',nil))
+            assert(not _PersistenceWritePipelineLogic:CanUseSingleKeyBatch(coordinator:BuildPersistenceContext(), {'Resources'},'AUDIO_SETTINGS',receipt))
+            assert(not _PersistenceWritePipelineLogic:CanUseSingleKeyBatch(coordinator:BuildPersistenceContext(), {},'AUDIO_SETTINGS',nil))
+            assert(not _PersistenceWritePipelineLogic:CanUseSingleKeyBatch(coordinator:BuildPersistenceContext(), {'ActiveRun'},'MANUAL_CANCEL_BEFORE_ACTION',nil))
+            assert(not _PersistenceWritePipelineLogic:CanUseSingleKeyBatch(coordinator:BuildPersistenceContext(), {'ActiveRun'},'MANUAL_RECOVERY_DISCARD',nil))
+            assert(not _PersistenceWritePipelineLogic:CanUseSingleKeyBatch(coordinator:BuildPersistenceContext(), {'ActiveRun','Resources'},'MANUAL_COMMAND',nil))
+            assert(not _PersistenceWritePipelineLogic:CanUseSingleKeyBatch(coordinator:BuildPersistenceContext(), {'Resources'},'MANUAL_COMMAND',nil))
         """)
 
     def test_reviewed_batch_incomplete_ack_and_ambiguous_outcomes_keep_write_block(self):
@@ -600,7 +639,8 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
             resources.PayloadJson='{"gold":20}'
             nativeCode=1000004
             local result=_PersistenceUnitOfWorkLogic:Commit(work,{reason='AUDIO_SETTINGS'})
-            assert(not result.ok and resources.PayloadJson=='{"gold":10}' and not manager.RequestReady)
+            assert(not result.ok and resources.PayloadJson=='{"gold":10}' and manager.RequestReady)
+            assert(not coordinator:CanWriteDomains({'Resources'}) and coordinator._T.pendingWriteRecovery~=nil)
             assert(stored.Resources=='{"gold":20}', 'memory rollback must not pretend to undo uncertain durable write')
         """)
 
@@ -641,8 +681,9 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                     state.PayloadJson=after
                     local result=_PersistenceUnitOfWorkLogic:Commit(work,{reason='MANUAL_COMMAND'})
                     assert(not result.ok and state.PayloadJson==before and stored.ActiveRun==after,'memory/durable split')
-                    assert(not manager.RequestReady and coordinator:IsDirty(),'uncertain commit lost its save gate or dirty generation')
-                    assert(not coordinator:SaveDirtyAndWait('USER_LEAVE'))
+                    assert(manager.RequestReady and coordinator:IsDirty(),'uncertain commit lost readiness or dirty generation')
+                    assert(not coordinator:CanWriteDomains({'ActiveRun'}))
+                    assert(coordinator:SaveDirtyAndWait('PERIODIC_EMPTY')) -- blocked keys never enter this batch
                     assert(not coordinator:SaveAtomicKeysAndWait({'ActiveRun'},'MANUAL_COMMAND'))
                     assert(batchWrites==1 and transactWrites==0)
                     local cold=_HttpService:JSONDecode(stored.ActiveRun)
@@ -666,7 +707,7 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                 self.assertEqual(row["completions"], 0 if throw_native else 1)
                 self.assertEqual(row["attemptedModelCredits"], 8)
                 self.assertEqual(self.lua.globals().manager.blocked,
-                                 "SAVE_EXCEPTION" if throw_native else "ATOMIC_COMMIT_UNCERTAIN")
+                                 "ATOMIC_COMMIT_UNCERTAIN")
 
     def test_telemetry_fault_does_not_change_paid_save_or_generation_ack(self):
         self.install_coordinator()
@@ -760,8 +801,9 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                 self.lua.globals().hooksAccepted = accepted
                 self.lua.execute("""
                     manager=_PlayerDBManagerComponent; manager.Entity=owner
+                    Environment.IsMakerPlay=function()return false end
                     _ProjectReadinessLogic={EnsureReady=function()return true end}
-                    manager.GetLegacyStorageKeys=function()return {} end
+                    _PersistenceDomainRegistryLogic.GetLegacyStorageKeys=function()return {} end
                     manager.LoadBootstrapStoragePayloads=function(_,context)
                         _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+0.25
                         local values={Resources='{}',PlayerCore='{}',PendingJobs='{}',ActiveRun='{}'}
@@ -779,12 +821,13 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                     manager.EnsureAutosaveTimer=function()end
                     local get=owner.GetComponent
                     owner.GetComponent=function(self,name)
+                        if name=='script.PlayerDBManagerComponent' then return manager end
                         if name=='script.CharacterDataComponent' then return {ReconcileRunLocks=function()return {changed=false}end} end
                         if name=='script.PlayerRunStateComponent' then return {GetData=function()return {}end} end
                         return get(self,name)
                     end
-                    _AccountLoginHookRegistryLogic={RunLogin=function(_,entity,canContinue)
-                        assert(entity==owner and canContinue() and not manager.RequestReady)
+                    _AccountLoginHookRegistryLogic={RunLoginWithProgress=function(_,entity,control,progress)
+                        assert(entity==owner and control.canContinue() and progress.owner==owner and not manager.RequestReady)
                         _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+0.5
                         return hooksAccepted
                     end}

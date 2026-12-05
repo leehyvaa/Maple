@@ -132,11 +132,30 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 					_FeatureIntroCardLogic:RaiseTrigger("DUNGEON_EXPEDITION:MUTATION")
 				end)
 		end
+		if isvalid(context.TowerButton) then
+			handlers.tower = _UIScreenStateLogic:BindClick(handlers, context.TowerButton.Entity,
+				function()
+					-- Invokes SelectGrade with the infinite tower tab captured for this button.
+					context.SelectGrade("TOWER")
+				end)
+		end
 		if isvalid(context.EditDifficultyButton) then
 			handlers.editDifficulty = _UIScreenStateLogic:BindClick(handlers, context.EditDifficultyButton.Entity,
 				function()
 					-- Opens the mutation difficulty editor for the selected dungeon.
 					context.OpenDifficultyEdit()
+				end)
+		end
+		if isvalid(context.WaveAdvanceButton) and isvalid(context.WaveRearButton) then
+			handlers.waveAdvance = _UIScreenStateLogic:BindClick(handlers, context.WaveAdvanceButton.Entity,
+				function()
+					-- Chooses the advance wave for the selected merged dungeon.
+					context.SelectWave("ADVANCE")
+				end)
+			handlers.waveRear = _UIScreenStateLogic:BindClick(handlers, context.WaveRearButton.Entity,
+				function()
+					-- Chooses the rear wave for the selected merged dungeon.
+					context.SelectWave("REAR")
 				end)
 		end
 		local dungeonButtons = { context.Dungeon1Button, context.Dungeon2Button, context.Dungeon3Button,
@@ -173,6 +192,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		local context = self:GetContext(sessionKey)
 		if context == nil then return end
 		local temp = context.GetTemp()
+		_ExpeditionDispatchRequestRecoveryLogic:Install(context)
+		_ExpeditionDispatchRequestRecoveryLogic:Enter()
 		context.SetSessionActive(true)
 		temp.dispatchReadId = ""
 		temp.dispatchReadScope = ""
@@ -273,6 +294,9 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 					.. pageSuffix)
 					or _PresentationCopyCatalogLogic:Text("ui.dispatch.094"))
 		end
+		if isvalid(context.TowerButton) then
+			context.SetButtonText(context.TowerButton, _PresentationCopyCatalogLogic:Text("ui.dispatch.tower.tab"))
+		end
 		for index, button in ipairs(dungeonButtons) do
 			context.RenderDungeonButton(button, index)
 		end
@@ -291,6 +315,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			return
 		end
 		local temp = context.GetTemp()
+		_ExpeditionDispatchRequestRecoveryLogic:Enter()
 		context.SetSessionActive(false)
 		temp.dispatchReadId = ""
 		temp.dispatchReadScope = ""
@@ -365,25 +390,49 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 	method void RequestDispatchData(string sessionKey, GameRequestBridgeComponent bridge, string scope)
 		-- Record a unique visit/request identity and expected projection before dispatch.
 		local context = self:GetContext(sessionKey)
-		if context == nil then return end
+		if context == nil or bridge==nil then return end
+		_ExpeditionDispatchRequestRecoveryLogic:Install(context)
 		local temp = context.GetTemp()
 		local requestId = "dispatch-" .. _UtilLogic:NewGuid()
 		temp.dispatchSession = temp.dispatchSession or _UIScreenRequestSessionLogic:Begin()
-		if not _UIScreenRequestSessionLogic:Track(temp.dispatchSession, "GetDispatchData", requestId) then return end
+		local fresh=temp.dispatchReadCarry~=nil
+		if not _ExpeditionDispatchRequestRecoveryLogic:Track("GetDispatchData",requestId,scope) then return end
 		temp.dispatchReadId = requestId
 		temp.dispatchReadScope = scope
-		_GameRequestBridgeSessionLogic:RequestCachedDispatch(bridge, scope, requestId)
+		if fresh then _GameRequestBridgeSessionLogic:RequestScreenData(bridge,scope,requestId)
+		else _GameRequestBridgeSessionLogic:RequestCachedDispatch(bridge,scope,requestId) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyDispatchRequestResult(string sessionKey, UIPresentationEvent event, table envelope)
-		-- Applies one decoded dispatch response: which request this screen owns, the failure status,
-		-- and the step the screen lands on. The facade handler stays plumbing; state lives in context.
+		-- A consumed response must not leave the screen waiting when its display consumer fails.
 		local context = self:GetContext(sessionKey)
-		if context == nil or not context.GetSessionActive() then
-			return
-		end
-		local operation = event.Action
+		if context==nil then return end
+		local recovery=_ExpeditionDispatchRequestRecoveryLogic
+		local beforeRead,beforeIntent=recovery.ReadOwner,recovery.Intent
+		local owner=event.Action=="GetDispatchData" and beforeRead or beforeIntent
+		local applied=pcall(function() self:SupportApplyOwnedDispatchResult(sessionKey,event,envelope) end)
+		if applied then return end
+		log_warning("DE-UI DISPATCH_RESULT_CONSUMER_FAILED operation=" .. tostring(event.Action))
+		if owner==nil or owner.id~=envelope.clientActionId or owner.visit~=recovery.Visit or not context.GetSessionActive() then return end
+		-- A child claim or a replacement read already owns its own deadline; do not clear it.
+		if recovery.Intent~=nil and recovery.Intent~=beforeIntent then return end
+		if recovery.ReadOwner~=nil and recovery.ReadOwner~=beforeRead then return end
+		owner.nonblocking=true
+		local wasRecovering=owner.session.recovering
+		pcall(function() recovery:ReleaseDisplay(owner) end)
+		if owner.completed then owner.session.recovering=wasRecovering
+		else recovery:Recover(owner) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyOwnedDispatchResult(string sessionKey, UIPresentationEvent event, table envelope)
+		-- Apply only the original response; errors are caught by the public owner boundary above.
+		local context = self:GetContext(sessionKey)
+		if context==nil then return end
+		local operation=event.Action
+		if not _ExpeditionDispatchRequestRecoveryLogic:Accept(operation,envelope) then return end
+		if not context.GetSessionActive() then return end
 		if operation == "SaveDispatchPreset" then
 			_ExpeditionDispatchRosterViewSupportLogic:ApplyPresetResult(sessionKey, envelope)
 			return
@@ -442,7 +491,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			if payload == nil or payload.dispatchOverview ~= (temp.dispatchReadScope == "DISPATCH_OVERVIEW") then return false end
 		end
 		if not _UIScreenRequestSessionLogic:Accept(temp.dispatchSession, operation, envelope.clientActionId) then return false end
-		if envelope.ok then _UIScreenRequestSessionLogic:ConfirmRecovery(temp.dispatchSession) end
+		_ExpeditionDispatchRequestRecoveryLogic:ResolveRead(envelope.clientActionId)
+		if envelope.ok and _ExpeditionDispatchRequestRecoveryLogic.Intent==nil then _UIScreenRequestSessionLogic:ConfirmRecovery(temp.dispatchSession) end
 		temp.dispatchReadId = ""
 		return decodedDispatchPayload
 	end
@@ -509,7 +559,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code)
 			local recoveryBridge = context.GetBridge()
 			if recoveryBridge ~= nil then
-				recoveryBridge:RequestLoadCached("dispatch-manual-emergency-recovery-" .. _UtilLogic:NewGuid(), true)
+				context.RequestDispatchSnapshot("DISPATCH_OVERVIEW",0)
 			else
 				context.SetRequestPhase("IDLE")
 			end
@@ -521,12 +571,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.002")
 			return
 		end
-		context.SetRequestPhase("COMMAND:CLAIM_MANUAL_EMERGENCY")
-		local runId = context.GetPendingManualEmergencyRunId()
-		_GameRequestBridgeExplorationLogic:RequestClaimResult(claimBridge,
-			runId, envelope.currentVersion, _SupportDiagnosticLogic:BeginRequest("ClaimResult", "dispatch-manual-emergency-claim-" .. _UtilLogic:NewGuid(), "RUN", runId))
-		log("DE-DISPATCH MANUAL_EMERGENCY_ABANDONED runId=" .. tostring(runId)
-			.. " version=" .. tostring(envelope.currentVersion))
+		_ExpeditionDispatchRequestRecoveryLogic:ContinueEmergencyClaim(envelope.currentVersion)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -539,7 +584,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			or (_PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code))
 		local reloadBridge = context.GetBridge()
 		if reloadBridge ~= nil then
-			reloadBridge:RequestLoadCached("dispatch-manual-emergency-reload-" .. _UtilLogic:NewGuid(), true)
+			context.RequestDispatchSnapshot("DISPATCH_OVERVIEW",0)
 		else
 			context.SetRequestPhase("IDLE")
 		end
@@ -575,13 +620,17 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.088")
 			return
 		end
+		if _ExpeditionDispatchRequestRecoveryLogic:AfterRead(snapshot) then return end
 		context.ApplyMutationConfigs(snapshot.mutationConfigs or { schemaVersion = 1 })
 		if not context.LoadCatalog() then
 			context.SetRequestPhase("IDLE")
 			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.088")
 			return
 		end
-		if context.GetSelectedGrade() == "" then
+		local preferredGrade = context.TakePreferredGrade()
+		if preferredGrade ~= nil and context.GetCatalogByGrade()[preferredGrade] ~= nil then
+			context.SelectGrade(preferredGrade)
+		elseif context.GetSelectedGrade() == "" then
 			context.SelectGrade("LOWER")
 		end
 		if ownsSetSquad then
@@ -622,7 +671,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			local temp = context.GetTemp()
 			local requestId = "alliance-war-dispatch-" .. _UtilLogic:NewGuid()
 			temp.dispatchSession = temp.dispatchSession or _UIScreenRequestSessionLogic:Begin()
-			if not _UIScreenRequestSessionLogic:Track(temp.dispatchSession, "AllianceWarDispatch", requestId) then return end
+			if not _ExpeditionDispatchRequestRecoveryLogic:Track("AllianceWarDispatch",requestId,"DISPATCH_MEMBERS") then return end
 			context.SetRequestPhase("COMMAND:ALLIANCE_WAR")
 			_GameRequestBridgeAllianceLogic:RequestDispatchAllianceWar(bridge, context.GetDispatchAllianceId(), requestId)
 			log("DE-DUNGEON-UI RAID_DISPATCH_REQUESTED count=3")
@@ -634,6 +683,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		local squadRules = snapshot.squadRules or {}
 		log("DE-DUNGEON-UI MEMBER_SELECTION_SAVED squad=" .. context.GetSelectedSquadId()
 			.. " count=" .. tostring(squadRules.regularMemberRequired or 0))
+		local selected = context.GetSelectedDungeon()
+		if selected ~= nil and selected.grade == "TOWER" then context.StartTower() return end
 		if context.GetAutomaticExploration() then context.StartAuto() else context.StartManual() end
 	end
 

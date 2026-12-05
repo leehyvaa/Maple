@@ -28,6 +28,21 @@ class SharedBossPreparationPauseTests(unittest.TestCase):
                 r.stopReason='REPLAY'
                 return data
             end
+            -- 5ee0524f0: OnUpdate only collects time and schedules one account-serialized timer worker.
+            -- Deliver native timers after the authored frame returned (same port as shared_boss_map_clock).
+            local authoredFrameUpdate=_PlayerRunStateComponent.OnUpdate
+            local frameTimers,frameTimerId={},0
+            _TimerService={SetTimerOnce=function(_,callback)
+                frameTimerId=frameTimerId+1;frameTimers[frameTimerId]=callback;return frameTimerId end,
+                ClearTimer=function(_,id) frameTimers[id]=nil end}
+            _PlayerRunStateComponent.OnUpdate=function(self,delta)
+                -- The timer worker re-checks isvalid(self.Entity); a detached host owner stands in for it.
+                if self.Entity==nil then self.Entity={Id='detached-frame-owner'} end
+                authoredFrameUpdate(self,delta)
+                local batch=frameTimers;frameTimers={}
+                for _,callback in pairs(batch) do callback() end
+            end
+            function accountOperation(_,owner,reason,invoke) return invoke() end
             function roamingActor(node)
                 return {active=true,defeated=false,nodeId=node,hp=10000,maxHp=10000,
                     monsterId='boss_normal_mano',encounterState='ROAM',actionGauge=100,mobility=10}
@@ -132,7 +147,7 @@ class SharedBossPreparationPauseTests(unittest.TestCase):
                 local c=_PlayerRunStateComponent;c._T={};local id=data.run.runId
                 local dirty=0
                 _PersistenceHooksLogic={SaveCoordinatorState=function() return {present=true,requestReady=true} end,
-                    MarkDomainDirty=function() dirty=dirty+1 end}
+                    MarkDomainDirty=function() dirty=dirty+1 end,TryAccountOperation=accountOperation}
                 if ephemeral then
                     data.run.storageModel='EPHEMERAL_RUN_V1'
                     c._T.ephemeralRuns={[id]={data=data,mode='MANUAL',originMode='MANUAL',headerRevision=1}}
@@ -183,7 +198,8 @@ class SharedBossPreparationPauseTests(unittest.TestCase):
             local data=preparingBossData(5307);local c=_PlayerRunStateComponent
             c._T={};c:RestorePayload(_HttpService:JSONEncode(data));local saved=c.PayloadJson
             _PersistenceHooksLogic={SaveCoordinatorState=function() return {present=true,requestReady=true} end,
-                MarkDomainDirty=function() error('rejected preparation must not save') end}
+                MarkDomainDirty=function() error('rejected preparation must not save') end,
+                TryAccountOperation=accountOperation}
             local id=data.run.runId
             assert(c:ApplyManualCommand('fixture-owner',id,'START_COMBAT','[1,1,3]',7,'bad-cells',{}).code=='PLACEMENT_INVALID')
             assert(c:ApplyManualCommand('fixture-owner',id,'START_COMBAT','[1,2,3]',6,'stale',{}).code=='VERSION_CONFLICT')
@@ -203,7 +219,7 @@ class SharedBossPreparationPauseTests(unittest.TestCase):
             c._T.sharedBossFrameClock={runId=data.run.runId,pendingMs=7000}
             local busy,dirty=true,0
             _PersistenceHooksLogic={SaveCoordinatorState=function() return {present=true,requestReady=true,writeInProgress=busy} end,
-                MarkDomainDirty=function() dirty=dirty+1 end}
+                MarkDomainDirty=function() dirty=dirty+1 end,TryAccountOperation=accountOperation}
             local saved=c.PayloadJson
             c:OnUpdate(60)
             assert(c.PayloadJson==saved and dirty==0 and c:GetData().run.manual.clock.combatDebtMs==5000)
@@ -224,7 +240,7 @@ class SharedBossPreparationPauseTests(unittest.TestCase):
             r.clock={subTickMs=350,combatDebtMs=9000,advanceSequence=7,drive=false}
             local c=_PlayerRunStateComponent;c._T={};c:RestorePayload(_HttpService:JSONEncode(data))
             _PersistenceHooksLogic={SaveCoordinatorState=function() return {present=true,requestReady=true} end,
-                MarkDomainDirty=function() end}
+                MarkDomainDirty=function() end,TryAccountOperation=accountOperation}
             c:OnUpdate(60)
             local paused=c:GetData().run.manual
             assert(paused.clock.combatDebtMs==0 and paused.clock.subTickMs==350 and paused.preparedCombat)

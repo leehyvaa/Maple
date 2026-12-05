@@ -58,11 +58,15 @@ marker(defeat, "HIDDEN_BOSS_FAILURE = hiddenBoss.injuryRiskBp or 5000", "HIDDEN_
 marker(defeat, "BOSS = \"BOSS_FAILURE\", HIDDEN_BOSS = \"HIDDEN_BOSS_FAILURE\"", "BOSS_KINDS_IN_DEFEAT_PLAN");
 marker(bossDomain, "ApplyPlayerRegularCombatDefeat", "BOSS_DOMAIN_DELEGATES_DEFEAT");
 marker(bossDomain, "settled = false", "HIDDEN_BOSS_DEFEAT_NOT_SETTLED");
-marker(partyDomain, "ApplyWaitRecovery", "WAIT_RECOVERY_BOUNDARY");
-marker(partyDomain, "MANUAL_REST_NODE_WAIT_HEAL_BP", "WAIT_REST_NODE_VARIANT");
-marker(partyDomain, "ApplyRecoveryAttenuation", "WAIT_SHARED_ATTENUATION");
-marker(commandDomain, "MANUAL_WAIT_TRACE_REDUCTION", "WAIT_TRACE_ONCE");
-marker(commandDomain, "ApplyWaitRecovery", "WAIT_HEAL_ONCE");
+// WAIT no longer heals (camping retired 2026-10-24); entering a rest node restores the squad instead.
+assertThat(!partyDomain.includes("method table ApplyWaitRecovery"), "WAIT_RECOVERY_RETIRED");
+assertThat(!commandDomain.includes("ApplyWaitRecovery"), "WAIT_NO_HEAL");
+marker(partyDomain, "MANUAL_REST_NODE_WAIT_HEAL_BP", "WAIT_POLICY_SHAPE_KEPT");
+marker(partyDomain, "method table ApplyRestArrivalHeal", "REST_ARRIVAL_HEAL_BOUNDARY");
+marker(partyDomain, "ApplyRecoveryAttenuation", "REST_ARRIVAL_SHARED_ATTENUATION");
+// The WAIT command itself was retired (2026-10-25); its trace reduction row stays unread for old data.
+assertThat(!commandDomain.includes("MANUAL_WAIT_TRACE_REDUCTION"), "WAIT_COMMAND_RETIRED");
+marker(commandDomain, "ApplyRestArrivalHeal(run, party)", "REST_ARRIVAL_HEAL_ON_MOVE");
 marker(numericRules, "MANUAL_WAIT_HEAL_BP,2000,", "WAIT_20_PERCENT_DATA");
 marker(numericRules, "MANUAL_REST_NODE_WAIT_HEAL_BP,3000,", "WAIT_30_PERCENT_DATA");
 marker(numericRules, "MANUAL_COMBAT_LOSS_HP_FLOOR_BP,3000,", "V2_FLOOR_DATA");

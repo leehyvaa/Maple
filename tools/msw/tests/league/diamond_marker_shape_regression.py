@@ -17,7 +17,8 @@ class DiamondMarkerShape(unittest.TestCase):
     def setUpClass(cls):
         FIXTURE.LeagueTransactionReview.setUpClass()
         cls.h, cls.lua = FIXTURE.LeagueTransactionReview.harness, FIXTURE.LeagueTransactionReview.lua
-        cls.h.load_class('LeagueRivalRosterLogic', {'NeedsDiamondRegistration'})
+        cls.h.load_class('LeagueRivalRosterLogic', {'NeedsDiamondRegistration', 'HasDiamondMemberIds', 'DiamondSideSize',
+                                                    'DiamondGameCount', 'IsFormation', 'UnionMemberIds'})
         cls.h.load_class('DiamondLeagueRegistrationLogic', {'HasUsableMarker', 'IsRequired'})
 
     def setUp(self):
@@ -28,8 +29,15 @@ class DiamondMarkerShape(unittest.TestCase):
                 if key=='ROSTER_SIZE' then return 3 end
                 return original(self,key)
             end
+            local originalTier=_LeagueCatalogLogic.GetTier
+            _LeagueCatalogLogic.GetTier=function(self,id)
+                if id=='DIAMOND' then return {tierId='DIAMOND',battleSize=5,roundsToWin=2} end
+                return originalTier and originalTier(self,id) or nil
+            end
+            _PlacementCombatGridLogic=_PlacementCombatGridLogic or {CellCount=56,Columns=8,TeamColumns=4,
+                IsReserved=function(_,cell) return (cell-1)%8>=4 end}
             domains={characters={FindCharacter=function(_,id)
-                if id=='C1' or id=='C2' or id=='C3' then return {characterId=id,retired=false} end
+                if id=='C1' or id=='C2' or id=='C3' or id=='C4' or id=='C5' then return {characterId=id,retired=false} end
                 return nil
             end}}
         ''')
@@ -67,18 +75,22 @@ class DiamondMarkerShape(unittest.TestCase):
         ''')
 
     def test_valid_and_incomplete_legacy_markers_preserve_ids_receipts_and_readiness(self):
+        # 2026-10-23 duel contract: a usable marker is one formation per Diamond game (5 members plus cells each).
+        # Pre-revamp three-member markers still load with ids and receipts intact but must re-register.
         self.lua.execute('''
-            for _,ids in ipairs({{}, {'C1'}, {'C1','C2','C3'}}) do
+            for _,ids in ipairs({{}, {'C1'}, {'C1','C2','C3'}, {'C1','C2','C3','C4','C5'}}) do
                 local data=_HttpService:JSONDecode(league:BuildDefaultPayload())
-                data.diamondRoster={memberIds=ids,setupComplete=#ids==3,publicationPending=true,
+                data.diamondRoster={memberIds=ids,setupComplete=#ids>=3,publicationPending=true,
+                    formations=#ids==5 and {{memberIds=ids,cells={1,9,17,25,33}},{memberIds=ids,cells={1,9,17,25,33}},
+                        {memberIds=ids,cells={1,9,17,25,33}}} or nil,
                     registeredActionId='old-register',legacyReceipt={operationId='old-marker-receipt'}}
                 local raw=_HttpService:JSONEncode(data);league:Hydrate(raw)
                 local loaded=league:GetData();assert(loaded and league:ValidatePayload())
                 assert(loaded.diamondRoster.registeredActionId=='old-register')
                 assert(loaded.diamondRoster.legacyReceipt.operationId=='old-marker-receipt')
                 local state={season={tierId='DIAMOND'},diamondRoster=loaded.diamondRoster}
-                assert(_DiamondLeagueRegistrationLogic:IsRequired(state)==(#ids~=3))
-                assert(_DiamondLeagueRegistrationLogic:HasUsableMarker(domains,loaded.diamondRoster)==(#ids==3))
+                assert(_DiamondLeagueRegistrationLogic:IsRequired(state)==(#ids~=5))
+                assert(_DiamondLeagueRegistrationLogic:HasUsableMarker(domains,loaded.diamondRoster)==(#ids==5))
                 league:Store(loaded);league:Hydrate(league.PayloadJson)
                 assert(league:GetData().diamondRoster.memberIds[#ids]==ids[#ids])
             end

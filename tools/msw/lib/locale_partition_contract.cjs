@@ -44,6 +44,8 @@ const CONTRACT = Object.freeze({
       prefixes: Object.freeze([
         "ui.headquarters.", "ui.facility.", "ui.maintenance.", "ui.growthqueue.",
         "ui.engraving.",
+        // Soul stones (2026-10-22) replace equipment engraving and share its maintenance/warehouse screens.
+        "ui.soulstone.",
         "ui.p2.home.",
         "headquarters.", "facility.", "alliance.", "ui.alliance.",
         // Expedition league is the product-home core loop, so its copy lives with headquarters.

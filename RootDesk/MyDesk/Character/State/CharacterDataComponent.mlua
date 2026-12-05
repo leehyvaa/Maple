@@ -21,12 +21,15 @@ script CharacterDataComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
 		-- Loads validated persisted data into the owning component cache.
-		self:RestorePayload(payloadJson or "")
+		self.PayloadJson = payloadJson or ""
+		self.CachedJson, self.CachedData = "", nil
+		if self._T ~= nil then self._T.loadIsolationView = nil end
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
 		-- Decodes the authoritative character-domain payload, reusing the memo when it is unchanged.
+		if self._T ~= nil and self._T.loadIsolation then return nil end
 		local payloadJson = self.PayloadJson
 		local resolved = _PersistencePayloadCacheLogic:Resolve("Characters", payloadJson,
 			self.CachedJson, self.CachedData)
@@ -119,8 +122,13 @@ script CharacterDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidatePayload()
-		-- Validates payload before dependent work continues.
-		local data = self:GetData()
+		-- Validate the current authoritative read without publishing a detached compatibility draft.
+		return self:ValidateData(self:GetData())
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateData(table data)
+		-- The same invariants validate a detached loaded source before a memory-only recovery.
 		if type(data) ~= "table" or data.schemaVersion ~= 2
 			or not self:IsNonNegativeInteger(data.dataVersion) or data.dataVersion < 1
 			or type(data.characters) ~= "table" then
@@ -181,7 +189,13 @@ script CharacterDataComponent extends Component
 			changed = true
 		end
 		data.characters = data.characters or {}
+		local lifecycleRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
+		if lifecycleRule == nil then return { ok = false, code = "CATALOG_NOT_READY", changed = false } end
 		for _, character in ipairs(data.characters) do
+			-- Preserve unsupported earned progress before any migration can publish a changed draft.
+			if type(character.potential) == "number" and character.potential > lifecycleRule.promotionPotentialCap then
+				return { ok = false, code = "CHAR_POTENTIAL_UNAVAILABLE", changed = false }
+			end
 			if not _CharacterDomainLogic:IsSupportedLevelVersion(character) then
 				return { ok = false, code = "CHAR_LEVEL_VERSION_UNSUPPORTED", changed = false }
 			end
@@ -589,7 +603,7 @@ script CharacterDataComponent extends Component
 		local code = _UniqueSkillEvolutionCatalogLogic:ValidateFifthSlotSelection(character, skillId, hasActiveJob)
 		if code ~= "OK" then return { ok = false, code = code, version = data.dataVersion } end
 		local metadata = (character.skillSlotMetadata or {}).slot5 or {}
-		local existing = _UniqueSkillEvolutionCatalogLogic:Get(character.skillSlots.slot5 or "", metadata.inheritedLevel or 1)
+		local existing = _UniqueSkillEvolutionCatalogLogic:GetOwned(character.skillSlots.slot5 or "", metadata.inheritedLevel or 1)
 		if character.skillSlots.slot5 == skillId or (existing ~= nil and existing.stageSkillId == skillId) then
 			return { ok = true, code = "OK", version = data.dataVersion, mutated = false,
 				masteryRefundStones = 0, masteryPreserved = true }
@@ -617,6 +631,7 @@ script CharacterDataComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void RestorePayload(string payloadJson)
 		-- Restores exact persisted bytes and invalidates every decoded reference, even for identical bytes.
+		if self._T ~= nil and self._T.loadIsolation then error("PERSISTENCE_DOMAIN_UNAVAILABLE") end
 		self.PayloadJson = payloadJson or ""
 		self.CachedJson = ""
 		self.CachedData = nil
@@ -631,8 +646,30 @@ script CharacterDataComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table CreateWorkingCopy()
 		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
+		if self._T ~= nil and self._T.loadIsolation then return nil end
 		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
 		return _HttpService:JSONDecode(self.PayloadJson)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetIsolatedReadView()
+		-- Display only. A command cannot obtain this table through CreateWorkingCopy or save it.
+		if _ResiliencePolicyLogic == nil or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_ITEM_ISOLATION_ENABLED") then return nil end
+		if self._T.loadIsolationView == nil then
+			self._T.loadIsolationView = _PersistenceIsolatedReadViewLogic:Build("Characters", self.PayloadJson, function(row) return self:ValidateCharacter(row) end)
+			local view=self._T.loadIsolationView
+			local metrics=view~=nil and view.isolationMetrics or nil
+			if metrics~=nil then
+				view.isolationMetrics=nil
+				pcall(function()
+					_ResilienceReportLogic:RecordRuleEvaluation("PERSIST.ITEM.READ_VIEW",metrics.evaluatedCount)
+					if metrics.isolatedCount>0 then _ResilienceReportLogic:Record(self.Entity,{eventType="ITEM_ISOLATED",
+						ruleId="PERSIST.ITEM.READ_VIEW",domain="Characters",code="INVALID_ITEM_HIDDEN",action="HIDE_READ_VIEW",
+						itemPath=metrics.itemPath,evaluatedCount=metrics.evaluatedCount,isolatedCount=metrics.isolatedCount}) end
+				end)
+			end
+		end
+		return self._T.loadIsolationView
 	end
 
 end

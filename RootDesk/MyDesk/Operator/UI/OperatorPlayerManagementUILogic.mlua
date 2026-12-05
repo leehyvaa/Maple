@@ -1,5 +1,7 @@
 @Logic
 script OperatorPlayerManagementUILogic extends Logic
+	-- One persistent Lua table owns these wait slots; never pass native _T as a table argument.
+	property table RequestWaitScope = {}
 
 	property table PolicyRules = nil
 
@@ -77,6 +79,7 @@ script OperatorPlayerManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearDetailCache()
 		-- Drops the open detail request so a closed screen cannot accept its late response.
+		_OperatorReadWaitLogic:Close(self.RequestWaitScope,"detail")
 		self.DetailRequestId = ""
 		self.SnapshotId = ""
 		self.SnapshotProfileCode = ""
@@ -100,8 +103,10 @@ script OperatorPlayerManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearApproval()
 		-- Drops any reviewed preview approval.
+		_OperatorReadWaitLogic:Close(self.RequestWaitScope,"preview")
 		self.PreviewRequestId = ""
 		self._T.previewId = ""
+		self._T.previewOperationId = nil
 		self._T.highRisk = false
 	end
 
@@ -115,6 +120,7 @@ script OperatorPlayerManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearRequests()
 		-- Drops all outstanding read correlations.
+		_OperatorReadWaitLogic:CloseAll(self.RequestWaitScope)
 		self.ListRequestId = ""
 		self.DetailRequestId = ""
 		self.AuditRequestId = ""
@@ -127,6 +133,7 @@ script OperatorPlayerManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearPresence()
 		-- Invalidate only the ephemeral display query when the screen, view or operator session changes.
+		_OperatorReadWaitLogic:Close(self.RequestWaitScope,"presence")
 		self._T.presenceKey, self._T.presenceRequestId, self._T.presenceTargets = "", "", nil
 		self._T.presenceAge, self._T.presencePendingAge = 0, 0
 	end
@@ -168,6 +175,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		self._T.presenceAge, self._T.presencePendingAge = 0, 0
 		self._T.presenceTargets = targets
 		self._T.presenceRequestId = self:SafeId("player-presence")
+		self:TrackRead("presence","GetOperatorPlayerPresence",self._T.presenceRequestId)
 		_GameRequestBridgeFeatureLogic:RequestOperatorPlayerPresence(bridge, self:Encode({ profiles = targets.profiles }), self._T.presenceRequestId)
 	end
 
@@ -181,8 +189,10 @@ script OperatorPlayerManagementUILogic extends Logic
 		if ctx == nil or targets == nil or not ctx.ScreenEnabled() or not ctx.CanInspect() then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self._T.presenceRequestId then return end
+		local current=_OperatorReadWaitLogic:Resolve(self.RequestWaitScope,"presence",envelope.clientActionId)
 		self._T.presenceRequestId = ""
 		self._T.presenceAge = 0
+		if not current then return end
 		local payload = envelope.ok and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action) or nil
 		ctx.ApplyPresence(payload, targets.key)
 	end
@@ -193,27 +203,6 @@ script OperatorPlayerManagementUILogic extends Logic
 		local ctx = self.Context
 		if ctx == nil then return end
 		self:PollPresence(delta)
-		if self._T.readTimeouts == nil then self._T.readTimeouts = {} end
-		local reads = { list = self.ListRequestId, detail = self.DetailRequestId, audit = self.AuditRequestId, preview = self.PreviewRequestId }
-		for key, id in pairs(reads) do
-			if _OperatorWorkspaceViewSupportLogic:AdvanceReadTimeout(self._T.readTimeouts, key, id, delta, self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS) then
-				if key == "list" then
-					self.ListRequestId = ""
-					if self:ReadOwnerCurrent("list") then ctx.ApplyList(nil, false, "READ_TIMEOUT", self._T.listVisit or 0) end
-				elseif key == "detail" then
-					self.DetailRequestId = ""
-					if self:ReadOwnerCurrent("detail") then ctx.ApplyDetail(nil, false, "READ_TIMEOUT") end
-				elseif key == "audit" then
-					self.AuditRequestId = ""
-					ctx.ApplyAudit(nil, false, "READ_TIMEOUT")
-				else
-					self:ClearApproval()
-					ctx.ApplyPreview(nil, false, "READ_TIMEOUT")
-				end
-				ctx.SetStatus(ctx.Copy("account_timeout"))
-				log_warning("DE-OPS PLAYER_READ_TIMEOUT kind=" .. key)
-			end
-		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -280,6 +269,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		self._T.detailSection = self.ActiveSection
 		self._T.detailAbandoned = false
 		if self._T.detailOwner ~= nil then self._T.detailOwner.cursor = pageCursor end
+		self:TrackRead("detail","GetOperatorPlayerDetail",self.DetailRequestId)
 		_GameRequestBridgeFeatureLogic:RequestGetOperatorPlayerDetail(bridge, self:Encode({ targetProfileCode = profileCode,
 			section = self.ActiveSection, snapshotId = snapshotId, cursor = pageCursor, refreshMode = refreshMode }), self.DetailRequestId)
 		log("DE-OPS PLAYER_DETAIL_REQUEST section=" .. self.ActiveSection
@@ -299,20 +289,23 @@ script OperatorPlayerManagementUILogic extends Logic
 		if bridge == nil then return end
 		self.PreviewRequestId = "player-preview:" .. _UtilLogic:NewGuid()
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
+		self:TrackRead("preview","PreviewOperatorAssetAction",self.PreviewRequestId)
 		_GameRequestBridgeFeatureLogic:RequestPreviewOperatorAssetAction(bridge, self:Encode({ targetProfileCode = profileCode, reason = reasonText, caseId = caseId,
 			acknowledgeHighRisk = false, assets = { { kind = kind, id = assetId, quantity = quantity } } }), self.PreviewRequestId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RequestRestore(string sourceOperationId, string reasonText)
-		-- Requests an asset restore for a prior committed operation.
+		-- Submit a legacy restore once; its source and original request survive a missing reply.
 		local ctx = self.Context
 		local bridge = self:Bridge()
-		if bridge == nil then return end
-		self.RestoreRequestId = "player-restore:" .. _UtilLogic:NewGuid()
+		if bridge == nil or self.RestoreRequestId ~= "" or _OperatorAssetActionUILogic:HasInFlight() then return end
+		self.RestoreRequestId = _OperatorAssetActionUILogic:PrepareActionId("RESTORE",ctx ~= nil and ctx.ProfileCode() or "",sourceOperationId)
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
-		_GameRequestBridgeFeatureLogic:RequestRestoreOperatorAssets(bridge, self:Encode({
-			sourceOperationId = sourceOperationId, reason = reasonText }), self.RestoreRequestId)
+		local payload=self:Encode({sourceOperationId=sourceOperationId,reason=reasonText})
+		_OperatorAssetActionUILogic:BindReference({sourceOperationId=sourceOperationId})
+		_OperatorAssetActionUILogic:MarkInFlight(self.RestoreRequestId,payload)
+		_GameRequestBridgeFeatureLogic:RequestRestoreOperatorAssets(bridge,payload,self.RestoreRequestId)
 		if ctx ~= nil then ctx.SetStatus(ctx.Copy("account_loading")) end
 	end
 
@@ -323,8 +316,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		local bridge = self:Bridge()
 		if bridge == nil or previewId == nil or previewId == "" then return end
 		if self.CommitRequestId ~= "" then return end
-		if _OperatorAssetActionUILogic ~= nil and _OperatorAssetActionUILogic:HasInFlight()
-			and _OperatorAssetActionUILogic.CurrentActionId ~= self._T.commitActionId then return end
+		if _OperatorAssetActionUILogic ~= nil and _OperatorAssetActionUILogic:HasInFlight() then return end
 		local target = ctx ~= nil and ctx.ProfileCode() or ""
 		local actionId = ""
 		if _OperatorAssetActionUILogic ~= nil then
@@ -339,6 +331,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
 		local payload = self:Encode({ previewId = previewId, acknowledgeHighRisk = acknowledgeHighRisk })
 		if _OperatorAssetActionUILogic ~= nil then
+			_OperatorAssetActionUILogic:BindReference({operationId=self._T.previewOperationId})
 			_OperatorAssetActionUILogic:MarkInFlight(actionId, payload)
 		end
 		_GameRequestBridgeFeatureLogic:RequestCommitOperatorAction(bridge, payload, self.CommitRequestId)
@@ -479,6 +472,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		request.groupByOperation = true
 		self.AuditRequestId = "player-audit-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
+		self:TrackRead("audit","ListOperatorAudit",self.AuditRequestId)
 		_GameRequestBridgeFeatureLogic:RequestListOperatorAudit(bridge, self:Encode(request), self.AuditRequestId)
 		ctx.SetStatus(ctx.Copy("account_loading"))
 	end
@@ -490,7 +484,9 @@ script OperatorPlayerManagementUILogic extends Logic
 		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "ListOperatorPlayers" or self.ListRequestId == "" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.ListRequestId then return end
+		local currentRead=_OperatorReadWaitLogic:Resolve(self.RequestWaitScope,"list",envelope.clientActionId)
 		self.ListRequestId = ""
+		if not currentRead then return end
 		if not self:ReadOwnerCurrent("list") then return end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 		local ctx = self.Context
@@ -509,6 +505,7 @@ script OperatorPlayerManagementUILogic extends Logic
 				if bridge ~= nil then
 					self._T.listRefreshMode = "REUSE"
 					self.ListRequestId = self:SafeId("player-list") self.RequestStarted = _UtilLogic.ElapsedSeconds
+					self:TrackRead("list","ListOperatorPlayers",self.ListRequestId)
 					_GameRequestBridgeFeatureLogic:RequestListOperatorPlayers(bridge, self:Encode(retry), self.ListRequestId)
 					return
 				end
@@ -531,7 +528,9 @@ script OperatorPlayerManagementUILogic extends Logic
 		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "GetOperatorPlayerDetail" or self.DetailRequestId == "" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.DetailRequestId then return end
+		local currentRead=_OperatorReadWaitLogic:Resolve(self.RequestWaitScope,"detail",envelope.clientActionId)
 		self.DetailRequestId = ""
+		if not currentRead then return end
 		if not self:ReadOwnerCurrent("detail") then return end
 		local ctx = self.Context
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
@@ -565,7 +564,9 @@ script OperatorPlayerManagementUILogic extends Logic
 		local ctx = self.Context
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.PreviewRequestId then return end
+		local currentRead=_OperatorReadWaitLogic:Resolve(self.RequestWaitScope,"preview",envelope.clientActionId)
 		self.PreviewRequestId = ""
+		if not currentRead then return end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 		if not envelope.ok or payload == nil then
 			ctx.SetStatus(tostring(envelope.code))
@@ -573,6 +574,7 @@ script OperatorPlayerManagementUILogic extends Logic
 			return
 		end
 		self._T.previewId = payload.previewId
+		self._T.previewOperationId = payload.operationId
 		self._T.highRisk = payload.highRisk == true
 		ctx.ApplyPreview(payload, true, "OK")
 		log("DE-OPS RECLAIM_PREVIEW_READY id=" .. tostring(payload.previewId))
@@ -587,6 +589,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		if envelope == nil or envelope.clientActionId ~= self.RestoreRequestId then return end
 		self.RestoreRequestId = ""
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		_OperatorAssetActionUILogic:RecordResult(envelope.clientActionId,envelope.ok,envelope.code,payload)
 		ctx.SetStatus(tostring(envelope.code) .. " / " .. tostring(payload and payload.effectState or "")
 			.. " / " .. tostring(payload and payload.operationId or ""))
 		log("DE-OPS RESTORE_READY code=" .. tostring(envelope.code))
@@ -620,7 +623,9 @@ script OperatorPlayerManagementUILogic extends Logic
 		local ctx = self.Context
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.AuditRequestId then return end
+		local currentRead=_OperatorReadWaitLogic:Resolve(self.RequestWaitScope,"audit",envelope.clientActionId)
 		self.AuditRequestId = ""
+		if not currentRead then return end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 		if not envelope.ok or payload == nil then
 			ctx.SetStatus(tostring(envelope.code))
@@ -684,6 +689,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		if #self.Filters > 0 then payload.filters = self.Filters end
 		self._T.listRequestPayload = _OperatorWorkspaceViewSupportLogic:CopyDisplayTable(payload)
 		self._T.listRetryUsed = false
+		self:TrackRead("list","ListOperatorPlayers",self.ListRequestId)
 		_GameRequestBridgeFeatureLogic:RequestListOperatorPlayers(bridge, self:Encode(self._T.listRequestPayload), self.ListRequestId)
 	end
 
@@ -694,6 +700,40 @@ script OperatorPlayerManagementUILogic extends Logic
 		self._T.detailOwner = owner ~= nil and _OperatorWorkspaceViewSupportLogic:CopyDisplayTable(owner) or nil self._T.detailRefreshMode = refreshMode or "REUSE"
 		self._T.detailRetryUsed = false
 		self:SendDetail(profileCode, section, cursor, false)
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void TrackRead(string kind, string operation, string requestId)
+		-- Keep known rows at the display deadline; release only this exact read after the hard deadline.
+		local ctx=self.Context
+		local player=_UserService.LocalPlayer
+		local visit=ctx~=nil and ctx.VisitId~=nil and ctx.VisitId() or nil
+		local presence=self._T.presenceTargets
+		local delayed=false
+		local current=function()
+			if ctx==nil or self.Context~=ctx or not isvalid(player) or _UserService.LocalPlayer~=player or not ctx.ScreenEnabled() then return false end
+			if visit~=nil and ctx.VisitId()~=visit then return false end
+			if kind=="list" or kind=="detail" then return self:ReadOwnerCurrent(kind) end
+			return true
+		end
+		local visual=function()
+			delayed=true
+			if kind=="presence" then if presence~=nil then ctx.ApplyPresence(nil,presence.key) end
+			elseif kind=="list" then ctx.ApplyList(nil,false,"READ_TIMEOUT",self._T.listVisit or 0)
+			elseif kind=="detail" then ctx.ApplyDetail(nil,false,"READ_TIMEOUT")
+			elseif kind=="audit" then ctx.ApplyAudit(nil,false,"READ_TIMEOUT")
+			else ctx.ApplyPreview(nil,false,"READ_TIMEOUT") end
+			if kind~="presence" then ctx.SetStatus(ctx.Copy("account_timeout")) end
+		end
+		_OperatorReadWaitLogic:Begin(self.RequestWaitScope,kind,operation,requestId,{current=current,visual=visual,expired=function(isCurrent)
+			if kind=="list" then if self.ListRequestId~=requestId then return end;self.ListRequestId=""
+			elseif kind=="detail" then if self.DetailRequestId~=requestId then return end;self.DetailRequestId=""
+			elseif kind=="audit" then if self.AuditRequestId~=requestId then return end;self.AuditRequestId=""
+			elseif kind=="preview" then if self.PreviewRequestId~=requestId then return end;self.PreviewRequestId="";self._T.previewId="";self._T.highRisk=false
+			else if self._T.presenceRequestId~=requestId then return end;self._T.presenceRequestId="";self._T.presenceAge=0 end
+			if isCurrent and not delayed then visual() end
+		end})
 	end
 
 end

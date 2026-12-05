@@ -14,6 +14,8 @@ from mlua_test_harness import create_harness
 class GameplayDomainReviewExplorationProjectionRegression(unittest.TestCase):
     def test_live_hidden_boss_projects_percent_not_boolean(self):
         h = create_harness()
+        # Danger skulls (2026-10-24) are covered by exploration_danger_sense_regression.py.
+        h.lua.execute("_ExplorationDangerSensePolicyLogic = {BuildAdjacentDangerReads = function() return {tier = 'NONE', reads = {}} end}")
         h.load_class("PlayerRunStateClientProjectionSupportLogic", {"ProjectClientEnvironment", "IsBossEngagedForProjection", "CopyClientSafe"})
         h.lua.execute("""
             _ExplorationRuleCatalogLogic = {GetInteger=function(self, key)
@@ -45,7 +47,9 @@ class ResourceSiteFogProjectionRegression(unittest.TestCase):
 
     def setUp(self):
         self.h = create_harness()
-        self.h.load_class("ExplorationRunQueryLogic", {"GetNodeForRun", "IsRandomNode", "GetRandomNodeReveal"})
+        # Danger skulls (2026-10-24) are covered by exploration_danger_sense_regression.py.
+        self.h.lua.execute("_ExplorationDangerSensePolicyLogic = {BuildAdjacentDangerReads = function() return {tier = 'NONE', reads = {}} end}")
+        self.h.load_class("ExplorationRunQueryLogic", {"GetNodeForRun", "IsRandomNode", "GetRandomNodeReveal", "GetBossNodeId"})
         self.h.load_class("PlayerRunStateClientProjectionSupportLogic", {"ProjectClientManual"})
         self.h.load_class("PlayerRunStateComponent", {"BuildClientRun"})
         self.h.load_class("MasterDataValueLogic", {"CopyJsonSafe"})
@@ -58,6 +62,8 @@ class ResourceSiteFogProjectionRegression(unittest.TestCase):
             support.ProjectClientEnvironment = function() return { schemaVersion = 1 } end
             support.ProjectClientNodeStates = function() return { schemaVersion = 1 } end
             _ManualExplorationProjectionPolicyLogic = { ProjectClientCombatDefeat = function() return nil end }
+            -- The graph's "!" port; fog disclosure is what these tests judge.
+            _ManualExplorationNodeFunctionLedgerSupportLogic = { IsArrivalReady = function() return false end }
             _ExplorationRunQueryLogic.BuildAvailableMoves = function() return {} end
             function fogRun()
                 return { playerPartyId = 'P01', partyOrder = { 'P01' }, state = 'ACTIVE',

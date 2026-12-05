@@ -4,6 +4,8 @@ script UIScreenCoordinatorLogic extends Logic
 	property boolean StartupPending = true
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		self:InstallResilienceWaitPorts()
+		self:InstallClientAvailabilityPorts()
 		-- Registers navigation handlers before the presentation bus starts routing.
 		local coordinator = self
 		self.ActionHandlers = {}
@@ -21,6 +23,26 @@ script UIScreenCoordinatorLogic extends Logic
 		_UIScreenShellPortsLogic:VerifyComplete(coordinator:CountRouteHandlers())
 		log("DE-UI COORDINATOR_READY dependencyDirection=coordinator-to-screens routes="
 			.. tostring(coordinator:CountRouteHandlers()))
+	end
+	@ExecSpace("ClientOnly")
+	method void InstallResilienceWaitPorts()
+		-- Bind policy and telemetry separately; missing either capability never disables finite UI cleanup.
+		_UIRequestWaitLogic:RegisterPolicyPort({enabled = function()
+			return _ResiliencePolicyLogic:IsClientWaitRecoveryEnabled()
+		end})
+		_UIRequestWaitLogic:RegisterReportPort({send = function(sequence, rows)
+			_ResilienceClientMetricBridgeLogic:ReportWindow(sequence, rows)
+		end, allowRecovery = function(ruleId)
+			return _ResilienceClientMetricBridgeLogic:IsRecoveryRule(ruleId)
+		end})
+	end
+	@ExecSpace("ClientOnly")
+	method void InstallClientAvailabilityPorts()
+		-- Availability feedback belongs to the UI root, not to the lower network transport.
+		_GameRequestBridgeSupportLogic:RegisterClientAvailabilityPort({
+			unavailable=function() _ToastPresenterLogic:ShowLocalized("ui.support.domain_unavailable", nil, "WARNING", "persistence-domain-unavailable") end,
+			observe=function(operation, payloadJson) _AccountAvailabilityPresentationLogic:ObserveResult(operation, payloadJson) end
+		})
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportRegisterScreenActionHandlers(UIScreenCoordinatorLogic coordinator, table handlers)
@@ -199,14 +221,16 @@ script UIScreenCoordinatorLogic extends Logic
 		handlers.SHOW_BASE = function(payloadJson)
 			_UIScreenStateLogic:ForceBase(payloadJson)
 		end
-		handlers.START_MANUAL_REPLAY = function(payloadJson)
-			_ExpeditionPresentationUILogic:PrepareReplayOwner("MANUAL")
+		-- Manual battles and the infinite tower (2026-10-23) stage the same board: the first route shows the
+		-- placement preview, the second plays the finished battle on it. The owner's own flow sends the requests.
+		local function stagePlacementReplay(owner, action, payloadJson)
+			_ExpeditionPresentationUILogic:PrepareReplayOwner(owner)
 			-- Preparation already owns NODE: do not re-enable its common backdrop during startup.
 			if _UIScreenStateLogic.CurrentLayer ~= "BASE" or _UIScreenStateLogic.CurrentScreen ~= "NODE" then
 				_UIScreenStateLogic:ForceBase("NODE")
 			end
 			-- Claim MANUAL_REPLAY HUD ownership before StartReplay emits BEGIN + spawn HP cues.
-			local payload = _UIPresentationEventBusLogic:DecodeObject(payloadJson or "", "START_MANUAL_REPLAY")
+			local payload = _UIPresentationEventBusLogic:DecodeObject(payloadJson or "", action)
 			local replay = payload ~= nil and payload.replay or nil
 			local presentationKind = replay ~= nil and (replay.presentationKind or "MONSTER") or "MONSTER"
 			if replay ~= nil and replay.preparation == true then
@@ -214,11 +238,24 @@ script UIScreenCoordinatorLogic extends Logic
 				-- board's skill panel (playtest 2026-10-02 "좌상단 UI 사라짐").
 				_PartyStatusHudUILogic:EnterManualReplay("PLACEMENT", presentationKind)
 				_CombatReplayDirectorLogic:StopReplay()
+				-- A league duel sizes its formation before the board spawns, then fills it once the board is up.
+				if owner == "LEAGUE" then _LeagueDuelBoardUILogic:BeforePrepare() end
 				_PlacementCombatPresenterLogic:PreparePlacement("default", replay)
+				if owner == "LEAGUE" then _LeagueDuelBoardUILogic:AfterPrepare() end
 				return
 			end
 			_PartyStatusHudUILogic:EnterManualReplay("PREPARE", presentationKind)
 			_CombatReplayDirectorLogic:StartReplay(payloadJson)
+		end
+		handlers.START_MANUAL_REPLAY = function(payloadJson)
+			stagePlacementReplay("MANUAL", "START_MANUAL_REPLAY", payloadJson)
+		end
+		handlers.START_TOWER_REPLAY = function(payloadJson)
+			stagePlacementReplay("TOWER", "START_TOWER_REPLAY", payloadJson)
+		end
+		-- League duels (2026-10-23): the opponent preview board first, then the decided game on it.
+		handlers.START_LEAGUE_DUEL_REPLAY = function(payloadJson)
+			stagePlacementReplay("LEAGUE", "START_LEAGUE_DUEL_REPLAY", payloadJson)
 		end
 		handlers.SHOW_MANUAL_SETTLEMENT = function(payloadJson)
 			-- Completion goes directly to the same modern receipt surface for success and failure.
@@ -297,6 +334,9 @@ script UIScreenCoordinatorLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean PreservesExplorationSession(string action)
 		-- Identifies sub-navigation actions that preserve the active exploration session.
+		-- A tower battle starting on its own prepared board keeps that board (the preparation route does not).
+		if (action == "START_TOWER_REPLAY" or action == "START_LEAGUE_DUEL_REPLAY") and _UIScreenStateLogic.CurrentLayer == "BASE"
+			and _UIScreenStateLogic.CurrentScreen == "NODE" then return true end
 		return action == "START_MANUAL_REPLAY"
 			or action == "OPEN_CHARACTER_SKILLS"
 			or action == "OPEN_REWARD_SUMMARY"
@@ -320,6 +360,10 @@ script UIScreenCoordinatorLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RouteImmediate(string action, string payloadJson)
 		-- Owns the synchronous route mutation. UITransitionLogic calls this only while input is blocked.
+		if not _AccountAvailabilityPresentationLogic:CanNavigate(action) then
+			_ToastPresenterLogic:ShowLocalized("ui.support.domain_unavailable", nil, "WARNING", "persistence-domain-unavailable")
+			return
+		end
 		local routeFn = self.ActionHandlers ~= nil and self.ActionHandlers[action] or nil
 		if routeFn == nil then
 			log_warning("DE-UI ROUTE_UNKNOWN action=" .. tostring(action))
@@ -353,11 +397,14 @@ script UIScreenCoordinatorLogic extends Logic
 	method void RegisterScreenLifecycles()
 		_UIScreenRegistryLogic:Register("SUPPORT", "/ui/SupportInquiryUI/ScreenRoot", function() _SupportInquiryUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("SUPPORT_INBOX", "/ui/SupportInquiryUI/ScreenRoot", function() _SupportInquiryUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("WORKSHOP", "/ui/WorkshopUI/ScreenRoot", function() _WorkshopUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("MANA_REFINERY", "/ui/ManaRefineryUI/ScreenRoot", function() _ManaRefineryUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("SHOWCASE_MENU", "/ui/ShowcaseMenuUI/ScreenRoot", function() end)
 		_UIScreenRegistryLogic:Register("UI_TOUR", "/ui/UITourUI/ScreenRoot", function() _UITourUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("SKILL_SHOWCASE", "/ui/SkillShowcaseUI/ScreenRoot", function() _SkillShowcaseUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("SOUND_SHOWCASE", "/ui/SoundShowcaseUI/ScreenRoot", function() _SoundShowcaseUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("BACKGROUND_SHOWCASE", "/ui/BackgroundShowcaseUI/ScreenRoot", function() _BackgroundShowcaseUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("TOWER_EDITOR", "/ui/InfiniteTowerEditorUI/ScreenRoot", function() _InfiniteTowerEditorUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("MINIGAME_TEST", "/ui/MiniGameTestUI/ScreenRoot", function() _MiniGameTestUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("MINIGAME_TEST_RUN", "/ui/ManualExplorationUI/ScreenRoot", function() _MiniGameTestUILogic:StopPractice() end)
 		-- Defines each modal root together with its exit contract at the composition boundary.
@@ -391,7 +438,6 @@ script UIScreenCoordinatorLogic extends Logic
 		_UIScreenRegistryLogic:Register("OPERATOR_COMMAND", "/ui/OperatorCommandConsoleUI/ScreenRoot", function() _OperatorCommandConsoleUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("COMBAT_REPORT", "/ui/CombatReportUI/ScreenRoot", function() _CombatReportUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("RULE_CODEX", "/ui/RuleCodexUI/ScreenRoot", function() _RuleCodexUILogic:ResetSession() end)
-		_UIScreenRegistryLogic:Register("LEAGUE_ENTRY", "/ui/LeagueEntryUI/ScreenRoot", function() _LeagueEntryUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("LEAGUE_MATCH_SETTLEMENT", "/ui/LeagueMatchSettlementUI/ScreenRoot", function() _LeagueMatchSettlementUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("LEAGUE_STANDINGS_TRANSITION", "/ui/LeagueStandingsTransitionUI/ScreenRoot", function() _LeagueStandingsTransitionUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("EXPEDITION_PROFILE", "/ui/ExpeditionProfileUI/ScreenRoot", function() _ExpeditionProfileUILogic:ResetSession() end)

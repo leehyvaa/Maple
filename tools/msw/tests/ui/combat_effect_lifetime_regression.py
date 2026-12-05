@@ -28,6 +28,10 @@ class CombatEffectLifetime(unittest.TestCase):
                 ClearTimer=function(self,id) self.cleared[id]=true end,
                 SetTimerOnce=function(self,fn,delay) self.next=self.next+1; self.callbacks[self.next]=fn; return self.next end}
             p.RestoreLocomotion=function() end
+            -- 5cdc0d432: monster clip time scales by the authored species and shared base rates.
+            _CombatVisualPresetCatalogLogic={GetMonsterPlayRate=function() return 1 end}
+            _UIPresentationRuleCatalogLogic={GetNumber=function(_,key)
+                assert(key=='COMBAT_MONSTER_CLIP_BASE_RATE') return .5 end}
             record={entity={},hp=100,dead=false,chargeEffect={Enable=true},skillEffect={Enable=true},
                 motionKind='SKILL',motionFinished=true,motionElapsed=.4,motionOneShot=true,
                 motionSkillId='test',effectAge=.4,cueText={Enable=false,TextGUIRendererComponent={}}}
@@ -100,7 +104,7 @@ class CombatEffectLifetime(unittest.TestCase):
 class MissingBuffPresentation(unittest.TestCase):
     def test_missing_buffs_have_distinct_clips_without_overriding_source(self):
         h = create_harness()
-        h.load_class('SkillSourceCatalogLogic', only={'GetSourcePresentation', 'GetPresentationFallback'})
+        h.load_class('SkillSourceCatalogLogic', only={'GetSourcePresentation', 'GetPresentationFallback', 'EnsurePresentationFallbacks'})
         with (DATA / 'SkillSourcePresentationFallbackData.csv').open(encoding='utf-8-sig', newline='') as f:
             fallback_rows = list(csv.DictReader(f))
         fallbacks = {r['fallbackKey']: {
@@ -110,6 +114,7 @@ class MissingBuffPresentation(unittest.TestCase):
         h.lua.execute('''
             local c=_SkillSourceCatalogLogic
             c.PresentationFallbacks=fallbacks
+            c.PresentationFallbacksChecked=true;c.PresentationFallbacksReady=true
             c.EnsureLoaded=function() return true end
             local source={sourceSkillKey='test',sourceSkillId='2001003',displayName='Armor',skillKind='ACTIVE'}
             local clips={}

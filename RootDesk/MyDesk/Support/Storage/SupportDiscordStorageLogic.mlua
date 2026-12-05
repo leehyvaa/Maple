@@ -140,6 +140,21 @@ script SupportDiscordStorageLogic extends Logic
 		-- Keep the alert readable and searchable without attaching saved accounts or full diagnostic logs.
 		local reason = record.outcome == "TERMINAL" and "계정 데이터 확인 실패로 접속 종료 예정"
 			or (record.operation == "WORLD_ERROR_KICK" and "월드 오류로 접속 종료" or "서버에서 네트워크 연결 끊김 감지")
+		local title = "DungeonExplorers 접속 장애 알림"
+		if record.originEventType == "WRITE_UNCERTAIN" then
+			title = "DungeonExplorers 저장 결과 미확정 알림"
+			reason = "이미 진행 중인 플레이의 저장 결과 확인에 실패했습니다. 원시 쓰기와 확인 읽기를 구분해 조사하세요."
+		elseif record.originEventType == "REQUEST_EXCEPTION" then
+			title = "DungeonExplorers 요청 처리 예외 알림"
+			reason = "플레이 요청 처리 중 예외가 발생했습니다. 초기 로그인 실패와 구분해 조사하세요."
+		end
+		if record.stage == "LEAVE" then
+			title = "DungeonExplorers 퇴장 저장 실패 알림"
+			reason = "유저 퇴장 시 마지막 저장을 끝내지 못했습니다. 실패 사유를 확인하고 해당 계정의 다음 접속 상태를 점검하세요."
+		elseif record.stage == "LOAD" and record.outcome == "READ_ONLY" then
+			title = "DungeonExplorers 로그인 보호 모드 진입 알림"
+			reason = "계정을 정상 로드하지 못해 보호 모드(플레이 제한)로 들어갔습니다. 신규 계정이면 첫 접속 생성 실패일 수 있으니 실패 사유를 우선 확인하세요."
+		end
 		local fields = {
 			{name="오류 번호", value=self:IncidentField(record, "incidentId")},
 			{name="프로필 코드", value=self:IncidentField(record, "profileCode")},
@@ -158,7 +173,11 @@ script SupportDiscordStorageLogic extends Logic
 		if record.relatedIncidentId ~= nil and record.relatedIncidentId ~= "" and record.relatedIncidentId ~= record.incidentId then
 			table.insert(fields, {name="관련 오류 번호", value=self:IncidentField(record, "relatedIncidentId")})
 		end
-		local embeds = {{title="DungeonExplorers 접속 장애 알림", description=reason, color=15158332,
+		if record.originEventType ~= nil then
+			table.insert(fields, {name="원인 / 요청 종류", value=self:IncidentField(record, "originEventType") .. " / " .. self:IncidentField(record, "requestKind")})
+			table.insert(fields, {name="확인 읽기 코드 / 종료 전환 위치", value=self:IncidentField(record, "confirmationReadCode") .. " / " .. self:IncidentField(record, "terminalTransitionLocation")})
+		end
+		local embeds = {{title=title, description=reason, color=15158332,
 			fields=fields, footer={text="서버 자동 감지 · NEW는 게임 신규 계정이며 넥슨 가입 시각과 무관합니다. 상세 기록은 오류 번호로 조회하세요."}}}
 		return '{"allowed_mentions":{"parse":[]},"embeds":' .. _HttpService:JSONEncode(embeds) .. '}'
 	end
@@ -166,7 +185,11 @@ script SupportDiscordStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void QueueIncident(table record)
 		-- Capture a memory-only notification before the collector queue; this call does no storage or HTTP work.
-		if type(record) ~= "table" or (record.outcome ~= "TERMINAL" and not (record.stage == "CONNECTION"
+		-- A login that ends in the protected shell leaves the player unable to play; storage-credit exhaustion has its own alert.
+		local protectedLogin = type(record) == "table" and record.stage == "LOAD" and record.outcome == "READ_ONLY"
+			and not string.find(tostring(record.resolution or ""), "1000005", 1, true)
+		if type(record) ~= "table" or (record.outcome ~= "TERMINAL" and record.stage ~= "LEAVE" and not protectedLogin
+			and not (record.stage == "CONNECTION"
 			and (record.operation == "USER_DISCONNECTED" or record.operation == "WORLD_ERROR_KICK"))) then return end
 		local id, profile = record.incidentId, record.profileCode or ""
 		if type(id) ~= "string" or id == "" or #id > 120 or type(profile) ~= "string" then return end
@@ -320,6 +343,7 @@ script SupportDiscordStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Deliver(table cfg, string payload)
 		-- Native HTTP exposes the response body, not reliable status/headers; never log exceptions.
+		if _LiveOpsHttpBudgetLogic ~= nil and not _LiveOpsHttpBudgetLogic:TryAcquire("EXISTING") then return {ok=false,reason="HTTP_BUDGET_DEFERRED",nativeCode=-1} end
 		local generation=self._T.deliveryGeneration or 0
 		self._T.lastDeliveryAt=_UtilLogic.ElapsedSeconds
 		self._T.nextTick=math.max(self._T.nextTick or 0,_UtilLogic.ElapsedSeconds+self:GetPolicy().DISCORD_PROCESS_SECONDS)

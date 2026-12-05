@@ -20,14 +20,20 @@ class MutationEntryContracts(unittest.TestCase):
         self.h = create_harness()
         self.lua = self.h.lua
         tables = {}
-        for name in ('MutationDungeonData', 'MutationEncounterPoolData'):
+        # f9e6f4e3a: public (rotation/option/rule) and server-only mutation tables all read through the real
+        # GameDataRepositoryLogic, which delegates to the native _DataService; serve the authored CSVs there.
+        for name in ('MutationDungeonData', 'MutationEncounterPoolData', 'MutationRotationData',
+                     'MutationDifficultyOptionData', 'MutationRuleData'):
             with (ROOT / 'RootDesk/MyDesk/Data/Catalogs' / (name + '.csv')).open(encoding='utf-8-sig', newline='') as stream:
                 rows = list(csv.DictReader(stream))
             tables[name] = self.lua.table_from({
                 'GetRowCount': lambda _, rows=rows: len(rows),
                 'GetCell': lambda _, index, column, rows=rows: rows[int(index)-1][column],
             })
-        self.lua.globals()._GameDataRepositoryLogic = self.lua.table_from({'GetTable': lambda _, name: tables.get(name)})
+        native = self.lua.globals()._DataService
+        self.lua.globals()._DataService = self.lua.table_from({
+            'GetTable': lambda _, name: tables[name] if name in tables else native.GetTable(native, name)})
+        self.h.load_class('GameDataRepositoryLogic')
         self.h.load_class('PlayerResourceSettingsDomainLogic')
         for name, methods in {
             "AutoExplorationPolicyCatalogLogic": {"NormalizeStrategyPlan", "NormalizeTokenList",
@@ -337,7 +343,8 @@ class MutationEntryContracts(unittest.TestCase):
             writes=0;saveWorks=false
             local manager={LoadComplete=true,LoadSucceeded=true,MarkDomainsDirty=function()end,
                 SaveDomainsAtomicAndWait=function()writes=writes+1;return saveWorks end}
-            local components={['script.PlayerDBManagerComponent']=manager,['script.PlayerSaveCoordinatorComponent']={WriteInProgress=false},
+            -- _T is the engine per-instance table every component has; the UoW request-unit port (922076a5d) writes to it.
+            local components={['script.PlayerDBManagerComponent']=manager,['script.PlayerSaveCoordinatorComponent']={_T={},WriteInProgress=false},
                 ['script.PlayerResourceComponent']=resources}
             owner.GetComponent=function(_,name)return components[name]end;resources.Entity=owner
             local failed=_ManualExplorationApplicationLogic:SetMutationConfig(owner,'FOREST',{monsterAtk=2},'one')

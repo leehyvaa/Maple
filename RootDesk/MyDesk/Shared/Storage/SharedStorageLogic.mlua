@@ -17,6 +17,13 @@ script SharedStorageLogic extends Logic
 	property table Quarantine = {}
 	property table QuarantineOrder = {}
 	property table FailureInjection = {}
+	property table MakerFaultPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterMakerFaultPort(table port)
+		-- Persistence composition installs the Maker-only fault flag and fixture hook; absent means no injection.
+		self.MakerFaultPort = port
+	end
 
 	method integer MissingCode()
 		return 1000002
@@ -90,8 +97,19 @@ script SharedStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean CanInjectFailure()
+		-- Faults require both Maker and a fresh memory-only operator flag; Published always wins.
+		if Environment:IsPublishedPlay() or not Environment:IsMakerPlay() then return false end
+		local port = self.MakerFaultPort
+		if port == nil then return false end
+		local available, enabled = pcall(function() return port.enabled() end)
+		return available and enabled == true
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean ConfigureFailureInjection(string operation, integer count)
-		if Environment:IsPublishedPlay() then return false end
+		-- Refuse setup outside the explicit Maker-only fault-injection contract.
+		if not self:CanInjectFailure() then return false end
 		if operation ~= "GET" and operation ~= "SET" and operation ~= "CAS" then return false end
 		self.FailureInjection[operation] = math.max(0, math.min(10, count))
 		return true
@@ -99,8 +117,10 @@ script SharedStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean ShouldInjectFailure(string operation)
+		-- Recheck the guard at consumption too, including preloaded state and flag changes.
 		local remaining = self.FailureInjection[operation] or 0
 		if remaining <= 0 then return false end
+		if not self:CanInjectFailure() then return false end
 		self.FailureInjection[operation] = remaining - 1
 		if not Environment:IsPublishedPlay() then log("DE-P2 STORAGE_FAILURE_INJECTED operation=" .. operation .. " remaining=" .. tostring(remaining - 1)) end
 		return true
@@ -110,6 +130,11 @@ script SharedStorageLogic extends Logic
 	method table Get(string storageName, string key)
 		-- Reads one opaque Priority-2 shared value through the single adapter boundary.
 		storageName = self:ResolveStorageName(storageName)
+		local faultPort = self.MakerFaultPort
+		if faultPort ~= nil and Environment:IsMakerPlay() and not Environment:IsPublishedPlay() then
+			local ok,injected=pcall(function() return faultPort.beforeResetInboxRead(storageName,key) end)
+			if ok and injected~=nil then return injected end
+		end
 		if self:ShouldInjectFailure("GET") then
 			local injectedFallback = self.LastKnownGood[self:CacheKey(storageName, key)]
 			if injectedFallback ~= nil then return { ok = true, code = "LAST_KNOWN_GOOD", value = injectedFallback, stale = true, injected = true } end
@@ -166,7 +191,8 @@ script SharedStorageLogic extends Logic
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 		if code ~= 0 or pages == nil then return { ok = false, code = "ACCOUNT_READ_FAILED", nativeCode = code } end
 		pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation, pages) end)
-		local read = _MasterDataValueLogic:ReadStoragePages(pages)
+		-- Keep page byte accounting attached to this native request.
+		local read = _MasterDataValueLogic:ReadStoragePages(pages, observation)
 		if not read.ok then return read end
 		local expanded = _PersistenceAccountLayoutLogic:Expand(read.values, keys)
 		if not expanded.ok then return expanded end
@@ -281,7 +307,7 @@ script SharedStorageLogic extends Logic
 		if pages == nil then return { ok = false, code = "AUDIT_PARTITION_READ_INVALID", nativeCode = readCode,
 			retryable = false } end
 		pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation, pages) end)
-		local read = _MasterDataValueLogic:ReadStoragePages(pages)
+		local read = _MasterDataValueLogic:ReadStoragePages(pages, observation)
 		read.keys = keys
 		read.nativeCode = read.code
 		return read

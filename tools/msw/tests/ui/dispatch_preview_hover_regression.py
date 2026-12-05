@@ -32,8 +32,12 @@ class PreviewHover(unittest.TestCase):
         h.lua.globals().curve=h.lua.table_from(curve,recursive=True)
         h.lua.globals().runtime=h.lua.table_from(runtime)
         h.lua.execute('''
-            _SkillGrowthRuleCatalogLogic={GetMasteryLevel=function(_,level)return curve[level] end}
+            -- a68c9f651: mastery scaling reads exact current curve rows through GetOwnedMasteryLevel.
+            _SkillGrowthRuleCatalogLogic={GetMasteryLevel=function(_,level)return curve[level] end,
+                GetOwnedMasteryLevel=function(_,level)return curve[level] end}
             _CombatRuntimeCatalogLogic={GetInteger=function(_,key)assert(runtime[key]);return runtime[key]end}
+            -- The dispatch DTO also carries the infinite tower block; this preview contract does not read it.
+            _InfiniteTowerPresentationLogic={BuildDispatchTowerDto=function()return {schemaVersion=1,available=false} end}
             local c=_MonsterSkillCatalogLogic
             c.Rules=catalog_rules;c.Order={};c.EnsureLoaded=function()return true end
             for id in pairs(c.Rules) do table.insert(c.Order,id) end
@@ -77,6 +81,10 @@ class PreviewHover(unittest.TestCase):
             projector.ProjectPendingJobs=function()return {}end
             _CombatDefinitionRepositoryLogic={GetCombatInteger=function()return 10000 end}
             _SquadRuleCatalogLogic={BuildClientRuleSnapshot=function()return {}end}
+            -- The projector's dependency barrier sees every core domain readable (no isolation, no protected shell).
+            _PersistenceDomainRegistryLogic={ReadIsolationState=function()return {}end,
+                GetStorageKeys=function()return {'PlayerCore','Resources','Characters','Inventory','Squads','ActiveRun','PendingJobs'}end}
+            _PersistenceResiliencePortLogic={ReadResilienceState=function()return {}end}
             local components={
                 ['script.CharacterDataComponent']={GetData=function()return {characters={}}end},
                 ['script.PlayerInventoryComponent']={GetData=function()return {}end},
@@ -146,6 +154,8 @@ class PreviewHover(unittest.TestCase):
         h.load_class('SkillDescriptionPresenterLogic', {'Fill','ColorizeName','Num'})
         h.load_class('PresentationCopyCatalogLogic', {'FormatText','FormatLegacy'})
         h.load_class('WarehouseItemDialogLogic', {'ConfirmSelection'})
+        # 13f36c47d: the confirmation shares the picker's authored awakening range text.
+        h.load_class('ExpeditionMaintenanceGrowthItemPolicyLogic', {'AwakeningRequirementText'})
         def copy(path):
             with path.open(encoding='utf-8-sig',newline='') as f:
                 return {r['Key']:r['ko'] for r in csv.DictReader(f)}
@@ -200,7 +210,7 @@ class PreviewHover(unittest.TestCase):
             assert(controls['Confirm/Window'].UITransformComponent.RectSize.y==402)
             dialog.Stage='PICKER'
             dialog.ResolveUseSlot=function()return {usable=true,kind='AWAKENING',itemId='awakening_stone_low',name='각성석'}end
-            dialog.GetContext=function()return {GetSnapshot=function()return {skillRules={awakeningRules={{stoneId='awakening_stone_low',potentialCap=80}}}}end}end
+            dialog.GetContext=function()return {GetSnapshot=function()return {skillRules={awakeningRules={{stoneId='awakening_stone_low',potentialMin=0,potentialCap=80}}}}end}end
             dialog:ConfirmSelection()
             assert(string.find(controls['Confirm/Window/Message'].TextGUIRendererComponent.Text,'80 미만',1,true))
         ''')

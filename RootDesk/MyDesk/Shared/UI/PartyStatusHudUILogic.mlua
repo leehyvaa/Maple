@@ -18,12 +18,38 @@ script PartyStatusHudUILogic extends Logic
 	property table RequestedAppearanceSig = nil
 	property string HoveredHandlerKey = ""
 	property any MobilityTextPort = nil
+	property table PortraitClickPort = nil
+	property table PortraitClickHandlers = nil
 
 	@ExecSpace("ClientOnly")
 	method void RegisterMobilityTextPort(any callback)
 		-- The UI composition root supplies the exploration header's mobility label provider, so this HUD
 		-- never names the manual-exploration facade (ui_composition_ports.csv).
 		self.MobilityTextPort = callback
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterPortraitClickPort(table port)
+		-- The dungeon equipment window installs { open = function(memberIndex) }; this HUD never names it.
+		-- OnBeginPlay wires the cards and each tap reads this port, so registration order does not matter.
+		self.PortraitClickPort = port
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WirePortraitClicks()
+		-- Player portrait cards carry a ButtonComponent (patch_member_equipment_ui.cjs); wired once each.
+		if self.PortraitClickHandlers ~= nil or not isvalid(self.PlayerPartyRoot) then return end
+		self.PortraitClickHandlers = {}
+		for index = 1, 3 do
+			local card = self.PlayerPartyRoot:GetChildByName("Member" .. tostring(index))
+			if isvalid(card) and card.ButtonComponent ~= nil then
+				self.PortraitClickHandlers[index] = card:ConnectEvent(ButtonClickEvent, function()
+					-- Only the map owns the portrait tap; replays and other screens ignore it.
+					local port = self.PortraitClickPort
+					if port ~= nil and self.Owner == "MANUAL_MAP" then port.open(index) end
+				end)
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -49,6 +75,7 @@ script PartyStatusHudUILogic extends Logic
 		end
 		_PartyStatusHudPresenterLogic:HideTooltip(self:BuildPresentationContext())
 		self:BindPresentationSink()
+		self:WirePortraitClicks()
 		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH PARTY_STATUS_HUD_UI_READY") end
 	end
 
@@ -83,6 +110,7 @@ script PartyStatusHudUILogic extends Logic
 				self:EnterManualReplay(contextHint, presentationKind)
 			end,
 			clearCombatStatuses = function(reason) self:ClearCombatStatuses(reason) end,
+			resetSession = function(reason) self:ResetSession(reason) end,
 			presentBossSpawn = function(cue)
 				-- The boss card belongs to the manual combat replay/preparation only.
 				if self.Owner == "MANUAL_REPLAY" then _BossStatusCardPresenterLogic:Present(cue) end
@@ -104,6 +132,12 @@ script PartyStatusHudUILogic extends Logic
 		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self:BuildPresentationContext())
 		_PartyStatusHudPresenterLogic:HideTooltip(self:BuildPresentationContext())
 		_BossStatusCardPresenterLogic:ReleaseBindings()
+		for index, connection in pairs(self.PortraitClickHandlers or {}) do
+			local card = isvalid(self.PlayerPartyRoot) and self.PlayerPartyRoot:GetChildByName("Member" .. tostring(index)) or nil
+			if isvalid(card) and connection ~= nil then card:DisconnectEvent(ButtonClickEvent, connection) end
+		end
+		self.PortraitClickHandlers = nil
+		self.PortraitClickPort = nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -286,12 +320,16 @@ script PartyStatusHudUILogic extends Logic
 		for index = 1, 3 do
 			_PartyStatusHudPresenterLogic:ApplyStatuses("player", index, { schemaVersion = 1 }, self:BuildPresentationContext())
 		end
-		local rivalReplay = string.upper(presentationKind or "") == "RIVAL"
+		-- 2026-10-23: a league duel shows no top-right opponent portraits either; its fighters stand on the
+		-- board with HP under them. Dungeon rival encounters keep the strip.
+		local rivalReplay = string.upper(presentationKind or "") == "RIVAL" and not _LeagueDuelSessionLogic:IsActive()
 		if isvalid(self.RivalPartyRoot) then
 			self.RivalPartyRoot.Enable = rivalReplay
 		end
 		if rivalReplay then
 			log("DE-HUD RIVAL visible=true rows=3 scope=RIVAL_REPLAY")
+		elseif string.upper(presentationKind or "") == "RIVAL" then
+			log("[VRF] DE-HUD RIVAL visible=false scope=LEAGUE_DUEL")
 		end
 		log("DE-HUD OWNER=MANUAL_REPLAY hint=" .. tostring(contextHint or "")
 			.. " kind=" .. tostring(presentationKind or ""))
@@ -420,7 +458,8 @@ script PartyStatusHudUILogic extends Logic
 			self.ScreenRoot.Enable = true
 		end
 		if isvalid(self.RivalPartyRoot) then
-			self.RivalPartyRoot.Enable = true
+			-- The rows keep receiving values while a league duel keeps the strip hidden.
+			self.RivalPartyRoot.Enable = not _LeagueDuelSessionLogic:IsActive()
 		end
 		local hpRow = _PartyStatusHudViewPolicyLogic:BuildHpRowFromCue(currentHp, maxHp)
 		_PartyStatusHudPresenterLogic:ApplyMemberRow("rival", memberIndex, {

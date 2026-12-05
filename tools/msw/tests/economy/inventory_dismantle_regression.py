@@ -61,7 +61,7 @@ class InventoryDismantleRegression(unittest.TestCase):
         self.lua.execute('''
             app, inventory, resources = _SkillEquipmentApplicationLogic, _PlayerInventoryComponent, _PlayerResourceComponent
             characters = { marker = "unchanged" }
-            coordinator = { WriteInProgress = false, MarkDomainDirty = function() end }
+            coordinator = { _T = {}, WriteInProgress = false, MarkDomainDirty = function() end }
             manager = { LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end,
                 BuildClientSnapshotJson = function() return "{}" end }
             owner = { GetComponent = function(self, name)

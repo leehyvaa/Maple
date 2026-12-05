@@ -1,0 +1,60 @@
+@Logic
+script WorkshopPresentationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table BuildWorkshopDto(table owned, table wallet, integer gold, table blooms)
+		-- Projects the workshop screen: every enabled gear definition with its recipe and owned count,
+		-- plus the ore/bloom/meso balances the recipes read. Disabled rows stay listed only while still owned.
+		local gear = {}
+		for _, entry in ipairs(_TacticalGearCatalogLogic:List()) do
+			local count = math.floor(owned[entry.gearId] or 0)
+			if entry.enabled or count > 0 then
+				table.insert(gear, {
+					gearId = entry.gearId, kind = entry.kind, tier = entry.tier, useContext = entry.useContext,
+					effectBp = entry.effectBp, radius = entry.radius, durationActions = entry.durationActions,
+					moveCredits = entry.moveCredits, revealTraps = entry.revealTraps, iconRuid = entry.iconRuid,
+					craftable = entry.enabled, owned = count,
+					cost = { gold = entry.cost.gold, low_ore = entry.cost.low_ore,
+						high_ore = entry.cost.high_ore, rare_resource = entry.cost.rare_resource,
+						mana_bloom_green = entry.cost.mana_bloom_green, mana_bloom_blue = entry.cost.mana_bloom_blue,
+						mana_bloom_violet = entry.cost.mana_bloom_violet }
+				})
+			end
+		end
+		blooms = blooms or {}
+		return {
+			schemaVersion = 1,
+			gear = gear,
+			wallet = { gold = math.floor(gold or 0), low_ore = math.floor(wallet.low_ore or 0),
+				high_ore = math.floor(wallet.high_ore or 0), rare_resource = math.floor(wallet.rare_resource or 0),
+				mana_bloom_green = math.floor(blooms.mana_bloom_green or 0),
+				mana_bloom_blue = math.floor(blooms.mana_bloom_blue or 0),
+				mana_bloom_violet = math.floor(blooms.mana_bloom_violet or 0) },
+			stackMax = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_GEAR_STACK_MAX"),
+			craftMax = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_GEAR_CRAFT_MAX_QUANTITY"),
+			slotCount = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_GEAR_SLOT_COUNT"),
+			-- Healing potions of one tier the dispatch screen may put into the exploration bag (2026-10-24).
+			potionCarryMax = _ExplorationRuleCatalogLogic:GetInteger("HEALING_POTION_CARRY_MAX")
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSoulStoneRecipeDto(table recipes, table soulStones, number capacity)
+		-- Projects the blank soul stone recipes with the account's owned count per color and the shared capacity.
+		local ownedByColor, ownedTotal = { RED = 0, BLUE = 0, GREEN = 0 }, 0
+		for stoneId, stone in pairs(soulStones or {}) do
+			if stoneId ~= "schemaVersion" and type(stone) == "table" then
+				ownedTotal += 1
+				ownedByColor[stone.color or ""] = (ownedByColor[stone.color or ""] or 0) + 1
+			end
+		end
+		local rows = {}
+		for _, entry in ipairs(recipes or {}) do
+			table.insert(rows, { color = entry.color, iconRuid = entry.iconRuid, craftable = entry.enabled,
+				owned = ownedByColor[entry.color] or 0,
+				cost = { gold = entry.cost.gold, low_ore = entry.cost.low_ore,
+					high_ore = entry.cost.high_ore, rare_resource = entry.cost.rare_resource } })
+		end
+		return { schemaVersion = 1, recipes = rows, owned = ownedTotal, capacity = math.floor(capacity or 0) }
+	end
+end

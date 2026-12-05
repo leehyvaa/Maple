@@ -70,11 +70,15 @@ script GameRequestBridgeSupportInquiryLogic extends Logic
 			end
 		end
 		if isvalid(bridge) and bridge._T.supportRequestQueue==queue then bridge._T.supportRequestQueue=nil end
+		-- Proof queries parked behind this queue get their final answer once it is empty.
+		if isvalid(bridge) then pcall(function() bridge:ResolveSilentWaiters() end) end
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Process(GameRequestBridgeComponent bridge, string action, string input, string requestId)
 		-- Keep support storage failures isolated from gameplay saves; never accept session state over RPC.
+		if bridge.IsRequestFenced ~= nil and bridge:IsRequestFenced(requestId) then return {ok=false,code="REQUEST_FENCED"} end
+		pcall(function() bridge:NoteRequestAdmission(requestId,"OK") end)
 		local success,result=pcall(function()
 			if action=="SUBMIT" then
 				local data=_RequestPayloadCodecLogic:DecodeRequestJson(input)
@@ -85,6 +89,7 @@ script GameRequestBridgeSupportInquiryLogic extends Logic
 				return _SupportInquiryApplicationLogic:Submit(bridge.Entity,bridge._T,requestId,data)
 			elseif action=="READ" and #input<=1024 and string.sub(input,1,1)=="{" then
 				local query=_RequestPayloadCodecLogic:DecodeRequestJson(input)
+				if type(query)=="table" and query.kind=="SUBMISSION_STATUS" then return self:SubmissionStatus(bridge,query) end
 				if type(query)~="table" or query.kind~="CASE" then return {ok=false,code="INVALID_INPUT"} end
 				return _SupportCaseEvidenceLogic:Read(bridge.Entity,bridge._T,query)
 			elseif #input <= 100 then return _SupportInquiryApplicationLogic:ReadForOperator(bridge.Entity,bridge._T,action,input)
@@ -93,6 +98,58 @@ script GameRequestBridgeSupportInquiryLogic extends Logic
 		if not success or type(result) ~= "table" or type(result.ok) ~= "boolean" or type(result.code) ~= "string" then
 			return {ok=false,code="SUPPORT_UNAVAILABLE"}
 		end
+		if action=="SUBMIT" then pcall(function() self:RememberSubmission(bridge,input,requestId,result) end) end
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RememberSubmission(GameRequestBridgeComponent bridge, string input, string requestId, table result)
+		-- Keep bounded acknowledgement metadata only; body and diagnostic strings never enter this cache.
+		local data=_RequestPayloadCodecLogic:DecodeRequestJson(input)
+		if type(data)~="table" or requestId=="" or #requestId>128 then return end
+		local native=bridge.Entity.PlayerComponent
+		if native==nil then return end
+		local submissionId=data.kind=="SUPPORT_UPLOAD" and data.submissionId or requestId
+		local part=data.kind=="SUPPORT_UPLOAD" and data.part or 0
+		if type(submissionId)~="string" or #submissionId<16 or #submissionId>64
+			or type(part)~="number" or part<0 or part>70 or part%1~=0 then return end
+		local cache=bridge._T.supportSubmissionObservations
+		if cache==nil then cache={rows={},order={}} bridge._T.supportSubmissionObservations=cache end
+		if cache.rows[requestId]==nil then table.insert(cache.order,requestId) end
+		local proof=nil
+		if result.ok and type(result.ticketId)=="string" and result.ticketId~="" and #result.ticketId<=100 then proof={ticketId=result.ticketId}
+		elseif result.ok and type(result.upload)=="table" and result.upload.part==part
+			and type(result.upload.total)=="number" and result.upload.total>=part and result.upload.total<=70 and result.upload.total%1==0 then
+			proof={upload={part=part,total=result.upload.total}}
+		end
+		cache.rows[requestId]={submissionId=submissionId,part=part,proof=proof,
+			profileCode=native.ProfileCode,userId=native.UserId,at=_UtcSchedulePolicyLogic:NowUtcMs()}
+		while #cache.order>64 do cache.rows[table.remove(cache.order,1)]=nil end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SubmissionStatus(GameRequestBridgeComponent bridge, table query)
+		-- Existing authenticated READ exposes only this native actor's exact submission metadata, never operator data.
+		if type(query.submissionId)~="string" or #query.submissionId<16 or #query.submissionId>64
+			or type(query.requestId)~="string" or #query.requestId<1 or #query.requestId>128
+			or type(query.part)~="number" or query.part<0 or query.part>70 or query.part%1~=0 then return {ok=false,code="INVALID_INPUT"} end
+		local status={submissionId=query.submissionId,requestId=query.requestId,part=query.part,known=false}
+		local cache=bridge._T.supportSubmissionObservations
+		local row=cache~=nil and cache.rows[query.requestId] or nil
+		local native=bridge.Entity.PlayerComponent
+		if row==nil or row.submissionId~=query.submissionId or row.part~=query.part
+			or native==nil or row.profileCode~=native.ProfileCode or row.userId~=native.UserId
+			or _UtcSchedulePolicyLogic:NowUtcMs()-row.at>300000 then return {ok=true,code="OK",submissionStatus=status} end
+		local proof=row.proof
+		if proof==nil then
+			proof=_SupportInquiryApplicationLogic:ObserveUnconfirmedSubmission(bridge.Entity,bridge._T,query.submissionId)
+			if proof~=nil then row.proof=proof end
+		end
+		if proof~=nil then
+			status.known=true
+			status.ticketId=proof.ticketId
+			status.upload=proof.upload
+		end
+		return {ok=true,code="OK",submissionStatus=status}
 	end
 end

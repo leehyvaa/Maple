@@ -12,12 +12,15 @@ script PlayerInventoryComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
 		-- Loads validated persisted data into the owning component cache.
-		self:RestorePayload(payloadJson or "")
+		self.PayloadJson = payloadJson or ""
+		self.CachedJson, self.CachedData = "", nil
+		if self._T ~= nil then self._T.loadIsolationView = nil end
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
 		-- Returns data for the current caller, decoding only when the payload actually changed.
+		if self._T ~= nil and self._T.loadIsolation then return nil end
 		local payloadJson = self.PayloadJson
 		local resolved = _PersistencePayloadCacheLogic:Resolve("Inventory", payloadJson,
 			self.CachedJson, self.CachedData)
@@ -548,45 +551,37 @@ script PlayerInventoryComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table GetEquippedStatBonuses(string characterId)
 		-- Returns practical-combat stats, including template stats and 3-socket magic engravings.
+		return self:BuildEquippedStatBonusesForData(self:GetData(), characterId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEquippedStatBonusesForData(table data, string characterId)
+		-- Same rule over any inventory payload; the dungeon equipment handle passes its swapped copy.
 		local result = { str = 0, agi = 0, int = 0, vit = 0, sense = 0, luck = 0 }
-		local data = self:GetData()
 		if data == nil then
 			return result
 		end
-		local slots = data.equippedByCharacter[characterId]
-		if slots == nil then
-			return result
-		end
+		-- Soul stones still count for a member with no equipment binding row.
+		local slots = (data.equippedByCharacter or {})[characterId] or {}
 		for _, slot in ipairs({ "weapon", "armor", "accessory" }) do
 			local itemId = slots[slot]
 			if itemId ~= nil and itemId ~= "" then
 					local item = data.items[itemId]
 					if self:IsValidEquippedItem(item, characterId) and item.bonuses ~= nil then
 						item = _EquipmentCatalogLogic:ProjectCurrentItem(item)
+						if item == nil then continue end
 						result.str += item.bonuses.str or 0
 					result.agi += item.bonuses.agi or 0
 					result.int += item.bonuses.int or 0
 					result.vit += item.bonuses.vit or 0
 					result.sense += item.bonuses.sense or 0
 					result.luck += item.bonuses.luck or 0
-					_PlayerInventorySupportLogic:EnsureItemEngravingSockets(item)
-					if item.engravingSockets ~= nil then
-						for _, socket in ipairs(item.engravingSockets) do
-							if socket ~= nil and socket.occupied and socket.optionType ~= "" and socket.tier ~= "" then
-								local opt = socket.optionType
-								local val = socket.value or 0
-								if opt == "STAT_STR" or opt == "STR" then result.str += val
-								elseif opt == "STAT_AGI" or opt == "AGI" then result.agi += val
-								elseif opt == "STAT_INT" or opt == "INT" then result.int += val
-								elseif opt == "STAT_VIT" or opt == "VIT" then result.vit += val
-								elseif opt == "STAT_SENSE" or opt == "SENSE" then result.sense += val
-								elseif opt == "STAT_LUCK" or opt == "LUCK" then result.luck += val
-								end
-							end
-						end
-					end
 				end
 			end
+		end
+		-- Magic engraving STAT_* sockets: equipment before the soul stone move, worn soul stones after it.
+		for _, sockets in ipairs(_SoulStonePolicyLogic:CollectEngravingSocketSets(data, characterId)) do
+			_SoulStonePolicyLogic:AccumulateStatSockets(result, sockets)
 		end
 		return result
 	end
@@ -595,35 +590,8 @@ script PlayerInventoryComponent extends Component
 	method table GetEquippedEngravingStats(string characterId)
 		-- Isolates magic-engraving stats for the matching-power formula without counting template stats twice.
 		local result = { str = 0, agi = 0, int = 0, vit = 0, sense = 0, luck = 0 }
-		local data = self:GetData()
-		if data == nil or data.items == nil or data.equippedByCharacter == nil then
-			return result
-		end
-		local slots = data.equippedByCharacter[characterId]
-		if slots == nil then
-			return result
-		end
-		for _, slot in ipairs({ "weapon", "armor", "accessory" }) do
-			local itemId = slots[slot]
-			local item = itemId ~= nil and itemId ~= "" and data.items[itemId] or nil
-			if self:IsValidEquippedItem(item, characterId) then
-				local sockets = _InventoryEquipmentBindingPolicyLogic:BuildEngravingSocketView(item)
-				if sockets ~= nil then
-					for _, socket in ipairs(sockets) do
-						if socket ~= nil and socket.occupied and socket.optionType ~= "" and socket.tier ~= "" then
-							local opt = socket.optionType
-							local val = socket.value or 0
-							if opt == "STAT_STR" or opt == "STR" then result.str += val
-							elseif opt == "STAT_AGI" or opt == "AGI" then result.agi += val
-							elseif opt == "STAT_INT" or opt == "INT" then result.int += val
-							elseif opt == "STAT_VIT" or opt == "VIT" then result.vit += val
-							elseif opt == "STAT_SENSE" or opt == "SENSE" then result.sense += val
-							elseif opt == "STAT_LUCK" or opt == "LUCK" then result.luck += val
-							end
-						end
-					end
-				end
-			end
+		for _, sockets in ipairs(_SoulStonePolicyLogic:CollectEngravingSocketSets(self:GetData(), characterId)) do
+			_SoulStonePolicyLogic:AccumulateStatSockets(result, sockets)
 		end
 		return result
 	end
@@ -631,30 +599,68 @@ script PlayerInventoryComponent extends Component
 	@ExecSpace("ServerOnly")
 	method integer GetEquippedEngravingPowerScore(string characterId)
 		-- Reads normalized socket power without changing the aggregate cache or persisted ownership.
-		local totalPower = 0
+		local totals = _SoulStonePolicyLogic:NewCombatAccumulator()
+		for _, sockets in ipairs(_SoulStonePolicyLogic:CollectEngravingSocketSets(self:GetData(), characterId)) do
+			_SoulStonePolicyLogic:AccumulateCombatSockets(totals, sockets)
+		end
+		return totals.engravingPowerScore
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDungeonEquipmentView(string characterId)
+		-- Worn equipment at dungeon entry (2026-10-22): the run keeps template, level and source instance per slot.
+		local view = {}
 		local data = self:GetData()
-		if data == nil or data.items == nil or data.equippedByCharacter == nil then
-			return 0
-		end
-		local slots = data.equippedByCharacter[characterId]
-		if slots == nil then
-			return 0
-		end
-		for _, slot in ipairs({ "weapon", "armor", "accessory" }) do
-			local itemId = slots[slot]
-			local item = itemId ~= nil and itemId ~= "" and data.items[itemId] or nil
+		local slots = data ~= nil and (data.equippedByCharacter or {})[characterId] or nil
+		for field, slot in pairs({ weapon = "WEAPON", armor = "ARMOR", accessory = "ACCESSORY" }) do
+			local itemId = slots ~= nil and (slots[field] or "") or ""
+			local item = itemId ~= "" and data.items[itemId] or nil
 			if self:IsValidEquippedItem(item, characterId) then
-				local sockets = _InventoryEquipmentBindingPolicyLogic:BuildEngravingSocketView(item)
-				if sockets ~= nil then
-					for _, socket in ipairs(sockets) do
-						if socket ~= nil and socket.occupied and socket.optionType ~= "" and socket.tier ~= "" then
-							totalPower += _SkillEconomyCatalogLogic:ResolveEngravingPower(socket.optionType, socket.tier)
-						end
-					end
-				end
+				view[slot] = { templateId = item.templateId or "", itemLevel = item.equipmentLevel or 1,
+					sourceItemId = itemId, optimizedCharacterId = item.optimizedCharacterId or "" }
 			end
 		end
-		return totalPower
+		return view
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateEquipmentOverrideHandle(string characterId, table pieces)
+		-- A read-only inventory handle whose member wears the given dungeon pieces ({ WEAPON = piece, ... });
+		-- the character snapshot builder reads it like this component. Nothing is saved.
+		local data = self:CreateWorkingCopy()
+		if data == nil then return nil end
+		data.equippedByCharacter = data.equippedByCharacter or {}
+		local slots = { weapon = "", armor = "", accessory = "" }
+		for field, slot in pairs({ weapon = "WEAPON", armor = "ARMOR", accessory = "ACCESSORY" }) do
+			local piece = pieces[slot]
+			if piece ~= nil and (piece.templateId or "") ~= "" then
+				local itemId = piece.sourceItemId or ""
+				local item = itemId ~= "" and data.items[itemId] or nil
+				if item == nil then
+					itemId = "dungeon:" .. characterId .. ":" .. slot
+					item = _EquipmentCatalogLogic:BuildInventoryItem(itemId, piece.templateId, false)
+					if item == nil then return nil end
+					item.optimizedCharacterId = piece.optimizedCharacterId or ""
+					data.items[itemId] = item
+				end
+				item.boundCharacterId = characterId
+				slots[field] = itemId
+			end
+		end
+		data.equippedByCharacter[characterId] = slots
+		local owner = self
+		local handle = {}
+		handle.GetData = function(_) return data end
+		handle.GetEquippedStatBonuses = function(_, id) return owner:BuildEquippedStatBonusesForData(data, id) end
+		handle.ProjectCombatSnapshot = function(_, id, snapshot)
+			if snapshot == nil then return nil end
+			snapshot.equipmentBonuses = _PlayerInventorySupportLogic:BuildEquippedCombatBonuses(data, id)
+			snapshot.explorationModifiers = snapshot.explorationModifiers or {}
+			owner:MergeExplorationModifiers(snapshot.explorationModifiers,
+				owner:BuildEquipmentExplorationModifiers(snapshot.equipmentBonuses.masterOptions))
+			return snapshot
+		end
+		return handle
 	end
 
 	@ExecSpace("ServerOnly")
@@ -745,6 +751,17 @@ script PlayerInventoryComponent extends Component
 				changed = true
 			end
 		end
+		-- A departing member's soul stones return to the warehouse; stones are never sold with the member.
+		if type(data.equippedSoulStonesByCharacter) == "table" and data.equippedSoulStonesByCharacter[characterId] ~= nil then
+			data.equippedSoulStonesByCharacter[characterId] = nil
+			changed = true
+		end
+		for id, stone in pairs(type(data.soulStones) == "table" and data.soulStones or {}) do
+			if id ~= "schemaVersion" and type(stone) == "table" and stone.boundCharacterId == characterId then
+				stone.boundCharacterId = ""
+				changed = true
+			end
+		end
 		if changed then
 			data.dataVersion += 1
 			data.lastActionId = clientActionId
@@ -832,6 +849,56 @@ script PlayerInventoryComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table FindEngravable(string targetId)
+		-- Returns the current engraving target (a soul stone after the move) for caller-side version bumps.
+		return _PlayerInventorySupportLogic:FindEngravingTarget(self:GetData(), targetId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string FindSoulStoneOwner(string soulStoneId)
+		-- Returns the member currently wearing a soul stone.
+		return _SoulStonePolicyLogic:FindOwner(self:GetData(), soulStoneId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string FindPendingEngravingTargetId()
+		-- The engraving target of the unresolved chaos choice, or "".
+		local data = self:GetData()
+		local pending = data ~= nil and data.pendingEngravingChoice or nil
+		return type(pending) == "table" and (pending.itemInstanceId or "") or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplySoulStoneEquip(string characterId, string ownerCharacterId, string soulStoneId,
+			table targetCharacter, table ownerCharacter, integer expectedVersion, string clientActionId)
+		-- Persists a soul stone equip resolved by the application against the current owner.
+		local data = self:CreateWorkingCopy()
+		local result = _PlayerInventorySupportLogic:BuildApplySoulStoneEquip(data, targetCharacter, ownerCharacter,
+			characterId, ownerCharacterId, soulStoneId, expectedVersion, clientActionId)
+		if result.mutated then self:RestorePayload(_HttpService:JSONEncode(data)) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplySoulStoneUnequip(string characterId, string color, table character, integer expectedVersion, string clientActionId)
+		-- Persists one color's soul stone removal.
+		local data = self:CreateWorkingCopy()
+		local result = _PlayerInventorySupportLogic:BuildApplySoulStoneUnequip(data, character, characterId, color,
+			expectedVersion, clientActionId)
+		if result.mutated then self:RestorePayload(_HttpService:JSONEncode(data)) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GrantSoulStonesOnce(string operationId, string color, integer quantity, integer capacity)
+		-- Grants blank soul stones inside the caller's unit of work.
+		local data = self:CreateWorkingCopy()
+		local result = _PlayerInventorySupportLogic:SupportGrantSoulStonesOnce(data, operationId, color, quantity, capacity)
+		if result.mutated then self:RestorePayload(_HttpService:JSONEncode(data)) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ApplyEquip(string characterId, string itemInstanceId, integer expectedVersion, string clientActionId, any characterData)
 		-- Resolves aggregate collaborators, persists a successful equipment mutation, and bumps character equipment version.
 		local characterDataRows = characterData
@@ -905,6 +972,7 @@ script PlayerInventoryComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void RestorePayload(string payloadJson)
 		-- Restores exact persisted bytes and invalidates every decoded reference, even for identical bytes.
+		if self._T ~= nil and self._T.loadIsolation then error("PERSISTENCE_DOMAIN_UNAVAILABLE") end
 		self.PayloadJson = payloadJson or ""
 		self.CachedJson = ""
 		self.CachedData = nil
@@ -919,8 +987,30 @@ script PlayerInventoryComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table CreateWorkingCopy()
 		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
+		if self._T ~= nil and self._T.loadIsolation then return nil end
 		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
 		return _HttpService:JSONDecode(self.PayloadJson)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetIsolatedReadView()
+		-- Display only. A command cannot obtain this table through CreateWorkingCopy or save it.
+		if _ResiliencePolicyLogic == nil or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_ITEM_ISOLATION_ENABLED") then return nil end
+		if self._T.loadIsolationView == nil then
+			self._T.loadIsolationView = _PersistenceIsolatedReadViewLogic:Build("Inventory", self.PayloadJson, nil)
+			local view=self._T.loadIsolationView
+			local metrics=view~=nil and view.isolationMetrics or nil
+			if metrics~=nil then
+				view.isolationMetrics=nil
+				pcall(function()
+					_ResilienceReportLogic:RecordRuleEvaluation("PERSIST.ITEM.READ_VIEW",metrics.evaluatedCount)
+					if metrics.isolatedCount>0 then _ResilienceReportLogic:Record(self.Entity,{eventType="ITEM_ISOLATED",
+						ruleId="PERSIST.ITEM.READ_VIEW",domain="Inventory",code="INVALID_ITEM_HIDDEN",action="HIDE_READ_VIEW",
+						itemPath=metrics.itemPath,evaluatedCount=metrics.evaluatedCount,isolatedCount=metrics.isolatedCount}) end
+				end)
+			end
+		end
+		return self._T.loadIsolationView
 	end
 
 end

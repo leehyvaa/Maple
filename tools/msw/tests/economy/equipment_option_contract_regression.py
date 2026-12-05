@@ -652,6 +652,18 @@ class EquipmentOptionContract(unittest.TestCase):
             "key": descriptor["domainKey"], "componentType": descriptor["componentType"],
             "schemaVersion": int(descriptor["schemaVersion"]), "validate": descriptor["validate"] == "true"})
         self.h.lua.globals().sameLogicalInventoryJson = lambda left, right: json.loads(left) == json.loads(right)
+        # 32926403c: the compatibility gate resolves every owned EQUIPMENT row through the authored
+        # EquipmentCatalogLogic:GetOwned (current catalog only). Hydrate its ready cache from authored rows.
+        self.h.load_class("EquipmentCatalogLogic", only={"GetOwned"})
+        self.h.load_class("SkillCatalogCodecLogic", only={"CopyValue"})
+        with (root / "RootDesk/MyDesk/Data/Catalogs/EquipmentCatalogData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            templates = {row["templateId"]: {"id": row["templateId"], "slot": row["slot"]}
+                         for row in csv.DictReader(stream) if row["enabled"] == "true"}
+        self.assertEqual("WEAPON", templates["wp_rust_sword"]["slot"])
+        catalog = self.h.lua.globals()._EquipmentCatalogLogic
+        catalog.Templates = self.h.lua.table_from(templates, recursive=True)
+        catalog.IsReady = True
         self.h.lua.execute('''
             -- Native JSON/cache and unrelated catalog/conversion work are explicit ports.
             -- The authored compatibility, migration control flow and binding repair run unchanged.
@@ -672,7 +684,13 @@ class EquipmentOptionContract(unittest.TestCase):
             registry.CachedDescriptors={inventoryDescriptor}
             registry.CachedDescriptorsByKey={Inventory=inventoryDescriptor}
             registry.CachedStorageKeys={'Inventory'}
+            -- 7e1ce194b: the registry now reads the composition-wired load-isolation state port, which asks
+            -- the live save/DB authorities. This owner carries only the inventory component, so (like a native
+            -- Entity) those lookups return nil: nothing is isolated and isolation cannot be published, so an
+            -- invalid payload must still fail closed. Every payload read must resolve the descriptor component.
+            local authorities={['script.PlayerSaveCoordinatorComponent']=true,['script.PlayerDBManagerComponent']=true}
             local owner={GetComponent=function(_,name)
+                if authorities[name] then return nil end
                 assert(name==inventoryDescriptor.componentType)
                 return inventory
             end}
@@ -683,7 +701,7 @@ class EquipmentOptionContract(unittest.TestCase):
             end}
             local function fixture()
                 return {schemaVersion=2,dataVersion=7,growthDataVersion=3,capacity=200,
-                    items={schemaVersion=1,owned={kind='EQUIPMENT',slot='WEAPON',boundCharacterId='',
+                    items={schemaVersion=1,owned={kind='EQUIPMENT',templateId='wp_rust_sword',slot='WEAPON',boundCharacterId='',
                         optimizedCharacterId='hero',optimizationActionId='retained-item-receipt',
                         bonuses={str=99},engravingSockets={{occupied=true,optionType='STAT_STR',tier='T7',value=42}}}},
                     equippedByCharacter={schemaVersion=1},stackables={schemaVersion=1,mastery_stone=17},
@@ -712,7 +730,7 @@ class EquipmentOptionContract(unittest.TestCase):
                 assert(not direct.ok and direct.code==code)
                 assert(_HttpService:JSONEncode(data)==raw, 'failed preflight mutated detached data')
             end
-            for _,version in ipairs({4,99,'3',false,-1,0.5}) do
+            for _,version in ipairs({5,99,'3',false,-1,0.5}) do
                 local data=fixture();data.growthDataVersion=version
                 rejected(data,'INVENTORY_GROWTH_SCHEMA_UNSUPPORTED')
             end
@@ -729,6 +747,9 @@ class EquipmentOptionContract(unittest.TestCase):
             end
             local future=fixture();future.schemaVersion=3
             rejected(future,'INVENTORY_SCHEMA_FUTURE')
+            -- An owned item whose definition left the current catalog keeps its raw bytes and blocks the save.
+            local orphan=fixture();orphan.items.owned.templateId='not-current-equipment'
+            rejected(orphan,'INVENTORY_CONTENT_REFERENCE_UNRESOLVED')
             for _,rootVersion in ipairs({1,2}) do
                 local data=fixture();data.schemaVersion=rootVersion;data.appliedOps=nil
                 inventory:RestorePayload(_HttpService:JSONEncode(data))
@@ -738,7 +759,7 @@ class EquipmentOptionContract(unittest.TestCase):
                 assert(type(restored.appliedOps)=='table' and restored.appliedOps.schemaVersion==1)
                 assert(restored.itemUseBindings['old-use'].fingerprint=='held-binding')
                 assert(restored.pendingEngravingChoice.token=='held-choice' and restored.stackables.mastery_stone==17)
-                assert(restored.dataVersion==8)
+                assert(restored.dataVersion==(rootVersion==1 and 9 or 8))
                 local second=inventory:MigrateToCurrent()
                 assert(second.ok and not second.changed, 'ledger supplementation repeated')
             end
@@ -754,12 +775,20 @@ class EquipmentOptionContract(unittest.TestCase):
                     inventory:RestorePayload(saved)
                     assert(inventory:ValidatePayload())
                     local loaded=inventory:GetData()
-                    assert(loaded.items.owned.bonuses.str==99 and loaded.items.owned.engravingSockets[1].value==42)
+                    -- Soul stones (soulStoneDataVersion 1): the engraving moves to an unequipped stone, original kept.
+                    assert(loaded.items.owned.bonuses.str==99 and loaded.items.owned.engravingSockets[1].occupied==false)
+                    assert(loaded.soulStones['soul-migrated:owned'].engravingSockets[1].value==42)
+                    assert(loaded.soulStones['soul-migrated:owned'].color=='RED')
+                    assert(loaded.soulStones['soul-migrated:owned'].boundCharacterId=='')
+                    assert(loaded.soulStoneMigration.items.owned.sockets[1].value==42)
                     assert(loaded.items.owned.optimizationActionId=='retained-item-receipt')
                     assert(loaded.items.owned.optimizedCharacterId=='hero')
                     assert(loaded.stackables.mastery_stone==17 and loaded.appliedOps['old-grant']==true)
-                    assert(loaded.unknownOwnedField.held==23 and loaded.growthDataVersion==3)
+                    -- growthDataVersion stays 3 so live 24652947a still loads the account (2026-10-23).
+                    assert(loaded.unknownOwnedField.held==23 and loaded.growthDataVersion==3 and loaded.soulStoneDataVersion==1)
                     assert(loaded.pendingEngravingChoice.token=='held-choice')
+                    assert(loaded.pendingEngravingChoice.itemInstanceId=='soul-migrated:owned')
+                    assert(loaded.pendingEngravingChoice.targetKind=='SOUL_STONE')
                     assert(loaded.pendingEngravingChoice.candidateSocket.value==19)
                     assert(loaded.pendingEngravingChoice.costSnapshot.engraving_scroll_chaos_free==1)
                     assert(loaded.itemUseBindings['old-use'].fingerprint=='held-binding')
@@ -780,8 +809,9 @@ class EquipmentOptionContract(unittest.TestCase):
             row = next(item for item in csv.DictReader(stream) if item["templateId"] == "wp_rust_sword")
         self.h.load_class("CombatFormulaLogic", only={"NormalizeElementKey"})
         self.h.load_class("PersistencePayloadCacheLogic", only={"Resolve"})
+        # a68c9f651: owned-item reads during migration go through GetOwned (current catalog only).
         self.h.load_class("EquipmentCatalogLogic", only={
-            "Get", "BuildInventoryItem", "ApplyOption", "ElementKey"})
+            "Get", "GetOwned", "BuildInventoryItem", "ApplyOption", "ElementKey"})
         self.h.load_class("PlayerInventorySupportLogic", only={
             "BuildMigrateToCurrent", "EnsureItemEngravingSockets", "FindEquippedOwner"})
         self.h.load_class("PlayerInventoryComponent", only={
@@ -1369,7 +1399,8 @@ class EquipmentOptionContract(unittest.TestCase):
                 locale_key = "equipment.accessory." + item["legacyAlias"].rsplit("_", 1)[1]
                 self.assertEqual(locales[locale_key]["ko"], item["displayName"])
                 self.assertEqual(visual["avatarSlot"], "EAR_ACCESSORY")
-                self.assertEqual(visual["rendererContract"], "ICON_ONLY")
+                # 2026-10-21: equipped accessories draw their earring on the member's avatar.
+                self.assertEqual(visual["rendererContract"], "EQUIP_AND_ICON")
                 self.assertEqual(visual["avatarItemRuid"], source["avatarItemRuid"])
                 self.assertEqual(visual["iconImageRuid"], "thumbnail://" + source["avatarItemRuid"])
 

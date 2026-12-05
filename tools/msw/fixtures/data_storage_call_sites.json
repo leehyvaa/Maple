@@ -4,46 +4,66 @@
   "note": "Native DataStorage request sites. current must equal the live inventory (moves are reviewed as a diff); per-API totals may never exceed p0.",
   "p0": {
     "measuredAt": "2026-09-27",
-    "total": 111,
+    "total": 122,
     "byApi": {
-      "BatchDeleteAndWait": 5,
-      "BatchGetAndWait": 11,
+      "BatchDeleteAndWait": 7,
+      "BatchGetAndWait": 13,
       "BatchSetAndWait": 4,
       "BatchSetByInfoAndWait": 2,
       "DeleteAndWait": 5,
-      "GetAndWait": 32,
+      "GetAndWait": 36,
       "GetPagesAndWait": 10,
       "GetSortedAndWait": 1,
       "IncreaseAndWait": 6,
       "SetAndWait": 16,
-      "SetByInfoAndWait": 7,
+      "SetByInfoAndWait": 8,
       "TransactDeleteAndWait": 1,
-      "TransactSetAndWait": 3,
+      "TransactSetAndWait": 5,
       "TransactSetByInfoAndWait": 2,
-      "UpdateAndWait": 6
+      "UpdateAndWait": 6,
+      "UpdateByInfoAndWait": 1
     },
-    "note": "2026-09-28 raised BatchSetByInfoAndWait 1->2 (total 91->92): LiveOpsJournalStorageLogic:WriteBatch non-transactional periodic dirty flush (Stage3 credit optimization, user-approved). 2026-10-10 raised GetAndWait 24->32, UpdateAndWait 5->6, IncreaseAndWait 4->6, SetAndWait 11->16, GetPagesAndWait 8->10 (total 92->110): sites added by shipped features (Champions season manifest, operator connection/summary, support inquiry archive, skill showcase preset, transfer-market GlobalDataStorage initializer election) are kept as-is because consolidating live storage paths risks player data (user-approved). 2026-10-15 raised BatchGetAndWait 10->11 (total 110->111): RetiredCareerArchiveStorageLogic:EnsureLoaded reads a player's retired-career pages once per session, only when the pointer names pages, so the Characters value no longer grows with every retirement (user-approved)."
+    "note": "2026-09-28 raised BatchSetByInfoAndWait 1->2 (total 91->92): LiveOpsJournalStorageLogic:WriteBatch non-transactional periodic dirty flush (Stage3 credit optimization, user-approved). 2026-10-10 raised GetAndWait 24->32, UpdateAndWait 5->6, IncreaseAndWait 4->6, SetAndWait 11->16, GetPagesAndWait 8->10 (total 92->110): sites added by shipped features (Champions season manifest, operator connection/summary, support inquiry archive, skill showcase preset, transfer-market GlobalDataStorage initializer election) are kept as-is because consolidating live storage paths risks player data (user-approved). 2026-10-15 raised BatchGetAndWait 10->11 (total 110->111): RetiredCareerArchiveStorageLogic:EnsureLoaded reads a player's retired-career pages once per session, only when the pointer names pages, so the Characters value no longer grows with every retirement (user-approved). 2026-10-22 raised TransactSetAndWait 3->5, GetAndWait 32->36, BatchDeleteAndWait 5->7, BatchGetAndWait 11->13, UpdateByInfoAndWait 0->1, SetByInfoAndWait 7->8 (total 111->122): sites added by shipped live work (Champions frozen write/replay recovery, Diamond League roster publication, legacy terminal reference read, journal recovery/batch writes, operator collector/Discord configuration, persistence backup preservation, sound volume editor, transfer-market part retirement) are kept as-is because consolidating live storage paths risks player data (user-approved). 2026-10-23 current 122->119 (GetAndWait 36->33), P0 unchanged: the scanner no longer counts _HttpService:GetAndWait, which is an HTTP request, not DataStorage (OperatorDiscordConnectionLogic, SkillShowcasePresetBridgeLogic, SoundVolumeEditorLogic; the new Maker tower editor uses the same loopback pattern)."
   },
   "current": {
-    "total": 111,
+    "total": 119,
     "byApi": {
-      "BatchDeleteAndWait": 5,
-      "BatchGetAndWait": 11,
-      "BatchSetAndWait": 4,
+      "BatchDeleteAndWait": 7,
+      "BatchGetAndWait": 13,
+      "BatchSetAndWait": 3,
       "BatchSetByInfoAndWait": 2,
       "DeleteAndWait": 5,
-      "GetAndWait": 32,
+      "GetAndWait": 33,
       "GetPagesAndWait": 10,
       "GetSortedAndWait": 1,
       "IncreaseAndWait": 6,
       "SetAndWait": 16,
-      "SetByInfoAndWait": 7,
+      "SetByInfoAndWait": 8,
       "TransactDeleteAndWait": 1,
-      "TransactSetAndWait": 3,
+      "TransactSetAndWait": 5,
       "TransactSetByInfoAndWait": 2,
-      "UpdateAndWait": 6
+      "UpdateAndWait": 6,
+      "UpdateByInfoAndWait": 1
     },
     "sites": [
+      {
+        "className": "ChampionsFrozenReplayStorageLogic",
+        "method": "Submit",
+        "api": "TransactSetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "ChampionsFrozenWriteStorageLogic",
+        "method": "Recover",
+        "api": "GetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "ChampionsFrozenWriteStorageLogic",
+        "method": "Recover",
+        "api": "SetAndWait",
+        "mode": "AndWait"
+      },
       {
         "className": "ChampionsReplayArchiveStorageLogic",
         "method": "DeleteChampionshipReplay",
@@ -89,12 +109,6 @@
       {
         "className": "ChampionsSeasonPartStorageLogic",
         "method": "InitializeSeasonManifest",
-        "api": "GetAndWait",
-        "mode": "AndWait"
-      },
-      {
-        "className": "ChampionsSeasonPartStorageLogic",
-        "method": "InitializeSeasonManifest",
         "api": "IncreaseAndWait",
         "mode": "AndWait"
       },
@@ -106,8 +120,32 @@
       },
       {
         "className": "ChampionsSeasonPartStorageLogic",
-        "method": "InitializeSeasonManifest",
+        "method": "ReadSeasonKey",
+        "api": "GetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "ChampionsSeasonPartStorageLogic",
+        "method": "ResetRejectedInitializer",
         "api": "SetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "DiamondLeagueRosterStorageLogic",
+        "method": "ConfirmPublication",
+        "api": "GetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "DiamondLeagueRosterStorageLogic",
+        "method": "ReplaceRejectedPublication",
+        "api": "UpdateByInfoAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "DiamondLeagueRosterStorageLogic",
+        "method": "SubmitPublication",
+        "api": "SetByInfoAndWait",
         "mode": "AndWait"
       },
       {
@@ -165,6 +203,12 @@
         "mode": "AndWait"
       },
       {
+        "className": "LegacyTerminalReferenceStorageLogic",
+        "method": "Read",
+        "api": "BatchGetAndWait",
+        "mode": "AndWait"
+      },
+      {
         "className": "LiveOpsActivityStorageLogic",
         "method": "RecordDay",
         "api": "GetAndWait",
@@ -202,8 +246,20 @@
       },
       {
         "className": "LiveOpsJournalStorageLogic",
+        "method": "ReadRecoveryValues",
+        "api": "BatchGetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "LiveOpsJournalStorageLogic",
         "method": "VerifyArchiveDeletion",
         "api": "BatchGetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "LiveOpsJournalStorageLogic",
+        "method": "Write",
+        "api": "TransactSetAndWait",
         "mode": "AndWait"
       },
       {
@@ -216,6 +272,12 @@
         "className": "LiveOpsJournalStorageLogic",
         "method": "WriteBatch",
         "api": "BatchSetByInfoAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "LiveOpsJournalStorageLogic",
+        "method": "WriteValuesBatch",
+        "api": "BatchSetAndWait",
         "mode": "AndWait"
       },
       {
@@ -244,25 +306,25 @@
       },
       {
         "className": "OperatorConnectionStorageLogic",
-        "method": "Read",
+        "method": "ReadConfiguration",
         "api": "GetAndWait",
         "mode": "AndWait"
       },
       {
         "className": "OperatorConnectionStorageLogic",
-        "method": "Save",
+        "method": "SaveConfiguration",
         "api": "GetAndWait",
         "mode": "AndWait"
       },
       {
         "className": "OperatorConnectionStorageLogic",
-        "method": "Save",
+        "method": "SaveConfiguration",
         "api": "SetAndWait",
         "mode": "AndWait"
       },
       {
         "className": "OperatorConnectionStorageLogic",
-        "method": "Save",
+        "method": "SaveConfiguration",
         "api": "UpdateAndWait",
         "mode": "AndWait"
       },
@@ -333,26 +395,20 @@
         "mode": "AndWait"
       },
       {
+        "className": "PersistenceBootstrapWriteBatchLogic",
+        "method": "WriteFrozen",
+        "api": "TransactSetAndWait",
+        "mode": "AndWait"
+      },
+      {
         "className": "PersistenceRecoveryLogic",
-        "method": "Preserve",
+        "method": "BackupRead",
         "api": "GetAndWait",
         "mode": "AndWait"
       },
       {
         "className": "PersistenceRecoveryLogic",
-        "method": "Preserve",
-        "api": "GetAndWait",
-        "mode": "AndWait"
-      },
-      {
-        "className": "PersistenceRecoveryLogic",
-        "method": "Preserve",
-        "api": "SetAndWait",
-        "mode": "AndWait"
-      },
-      {
-        "className": "PersistenceRecoveryLogic",
-        "method": "Preserve",
+        "method": "BackupWrite",
         "api": "SetAndWait",
         "mode": "AndWait"
       },
@@ -384,24 +440,6 @@
         "className": "PersistenceRecoveryLogic",
         "method": "RehearseInMaker",
         "api": "SetAndWait",
-        "mode": "AndWait"
-      },
-      {
-        "className": "PlayerDBManagerComponent",
-        "method": "CommitBootstrapWrites",
-        "api": "TransactSetAndWait",
-        "mode": "AndWait"
-      },
-      {
-        "className": "PlayerSaveCoordinatorComponent",
-        "method": "WriteAtomicKeysAndWait",
-        "api": "BatchSetAndWait",
-        "mode": "AndWait"
-      },
-      {
-        "className": "PlayerSaveCoordinatorComponent",
-        "method": "WriteDirtyAndWait",
-        "api": "BatchSetAndWait",
         "mode": "AndWait"
       },
       {
@@ -573,12 +611,6 @@
         "mode": "AndWait"
       },
       {
-        "className": "SkillShowcasePresetBridgeLogic",
-        "method": "Request",
-        "api": "GetAndWait",
-        "mode": "AndWait"
-      },
-      {
         "className": "SupportDiscordStorageLogic",
         "method": "ReadDiscoveryPage",
         "api": "GetPagesAndWait",
@@ -658,6 +690,12 @@
       },
       {
         "className": "TransferMarketStorageLogic",
+        "method": "DiscardUnpublishedParts",
+        "api": "BatchDeleteAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "TransferMarketStorageLogic",
         "method": "InitializeState",
         "api": "GetAndWait",
         "mode": "AndWait"
@@ -706,11 +744,22 @@
       },
       {
         "className": "TransferMarketStorageLogic",
+        "method": "LoadState",
+        "api": "GetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "TransferMarketStorageLogic",
         "method": "ReadRetiredRecord",
         "api": "GetAndWait",
         "mode": "AndWait"
+      },
+      {
+        "className": "TransferMarketStorageLogic",
+        "method": "RetireReplacedParts",
+        "api": "BatchDeleteAndWait",
+        "mode": "AndWait"
       }
     ]
-  },
-  "reviewNote": "2026-10-01: actual owner/method inventory refreshed after season, Diamond and indexed snapshot changes. Four global reads and two global/user writes share SharedStorageBatchLogic; caller conditions, requests, payloads, page draining, acknowledgements and retries are unchanged. P0 ceilings unchanged. 2026-10-10: inventory refreshed to the live 110 sites (moves: LiveOpsJournal archive step/verify, PersistenceBootstrap ReadStoredAccount, SharedStorage initializer reset, market LoadState->InitializeState); request semantics unchanged. 2026-10-15: added RetiredCareerArchiveStorageLogic:EnsureLoaded (BatchGetAndWait, per-session page read); P0 BatchGetAndWait raised 10->11 (user-approved)."
+  }
 }

@@ -1,0 +1,122 @@
+@Logic
+script ChampionsFrozenWriteStorageLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Prepare(string seasonId, string expectedToken, table season)
+		-- Allocate immutable fragment keys once. Recovery never rebuilds the season or its rewards.
+		local source=_SharedEndgameStorageLogic
+		local payload=source:EncodeSeason(season)
+		if not payload.ok then return payload end
+		if season.seasonId~=seasonId or seasonId=="" or #seasonId>93 then return {ok=false,code="SEASON_ID_MISMATCH"} end
+		return {ok=true,seasonId=seasonId,key="season:"..seasonId,storageName=source.SeasonStorageName,
+			expectedToken=expectedToken or "",raw=payload.raw,values=payload.values,phase="PARTS",
+			durable=source:IsDurableRelease(),safeValue=payload.safeValue}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Submit(table write)
+		-- The caller retains this capability before native I/O. No confirmation read is added to success.
+		if not self:Alive(write) then return {ok=false,code="CHAMPIONS_OWNER_LEFT"} end
+		if write.phase=="PARTS" then
+			local ran,result=pcall(function() return _ChampionsSeasonPartStorageLogic:SupportWriteSeasonParts(
+				write.storageName,write.durable,{},write.values) end)
+			if not ran then return {ok=false,code="SEASON_PART_WRITE_EXCEPTION",nativeCode=-1,pending=true} end
+			if not result.ok then result.pending=true;return result end
+			write.phase="MANIFEST"
+		end
+		if not self:Alive(write) then return {ok=false,code="CHAMPIONS_OWNER_LEFT"} end
+		local ran,result=pcall(function() return _ChampionsSeasonPartStorageLogic:CommitSeasonManifest(
+			write.storageName,write.seasonId,write.expectedToken,write.raw,write) end)
+		if not ran then write.nativeCode=-1;return {ok=false,code="SEASON_WRITE_EXCEPTION",nativeCode=-1,pending=true} end
+		if result.ok then write.confirmed=true;return result end
+		result.pending=result.conflict~=true
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadParts(table write)
+		local keys={}
+		for key,_ in pairs(write.values) do table.insert(keys,key) end
+		if #keys==0 then return {ok=true,values={}} end
+		local observation=nil
+		pcall(function()observation=_DiagnosticLogLogic:BeginStorageObservation("SEASON_PART_READ","BatchGetAndWait",nil,#keys,"",1)end)
+		local response=_SharedStorageBatchLogic:ReadGlobal(write.storageName,keys)
+		pcall(function()_DiagnosticLogLogic:FinishStorageObservation(observation,response.code,"");_DiagnosticLogLogic:TrackStorageReadPages(observation,response.pages)end)
+		if response.code~=0 or response.pages==nil then return {ok=false,code="SEASON_PART_CONFIRM_"..tostring(response.code)} end
+		local decoded=_MasterDataValueLogic:ReadStoragePages(response.pages,observation)
+		if not decoded.ok then return {ok=false,code="SEASON_PART_CONFIRM_PAGE_"..tostring(decoded.code)} end
+		local values={}
+		for _,item in ipairs(decoded.items or {}) do values[item.KeyInfo.Key]=item.Value end
+		return {ok=true,values=values}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RecoverParts(table write)
+		-- GUID-addressed parts belong to this frozen plan; a different existing value is never overwritten.
+		local read=self:ReadParts(write)
+		if not read.ok then return read end
+		if not self:Alive(write) then return {ok=false,code="CHAMPIONS_OWNER_LEFT"} end
+		local missing={}
+		for key,raw in pairs(write.values) do
+			if read.values[key]==nil then missing[key]=raw
+			elseif read.values[key]~=raw then return {ok=false,code="SEASON_PART_CONFIRM_CONFLICT",requiresRepair=true} end
+		end
+		if next(missing)~=nil then
+			local saved=_ChampionsSeasonPartStorageLogic:SupportWriteSeasonParts(write.storageName,true,{},missing)
+			if not saved.ok then return saved end
+		end
+		write.phase="MANIFEST"
+		-- Parts-only failure never submitted the manifest; the following background round owns its first write.
+		return {ok=false,code="SEASON_MANIFEST_PENDING"}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Recover(table write)
+		if write.confirmed then return {ok=true,code="OK",durable=true} end
+		if not self:Alive(write) then return {ok=false,code="CHAMPIONS_OWNER_LEFT"} end
+		if write.phase=="PARTS" then return self:RecoverParts(write) end
+		local storage=_DataStorageService:GetGlobalDataStorage(write.storageName)
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("SEASON_CAS","GetAndWait",nil,1,"",1) end)
+		local code,raw=storage:GetAndWait(write.key)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,raw) end)
+		if code~=0 and code~=1000002 then return {ok=false,code="SEASON_CONFIRM_"..tostring(code),nativeCode=code} end
+		if not self:Alive(write) then return {ok=false,code="CHAMPIONS_OWNER_LEFT"} end
+		if raw==write.raw then return self:Confirm(write) end
+		local absent=code==1000002 or (code==0 and raw==nil)
+		if write.expectedToken~="" then
+			if raw~=write.expectedToken then return {ok=false,code="SEASON_CONFIRM_CONFLICT",conflict=true,observedToken=raw} end
+			-- Replaying identical CAS is safe even after an unknown ACK: at most one old-token transition can win.
+			return self:Submit(write)
+		end
+		if not absent then return {ok=false,code="SEASON_CONFIRM_CONFLICT",conflict=true,observedToken=raw} end
+		if write.initializerStage=="SET" then
+			if write.nativeCode~=1000005 or write.initializerTicket~=1 then return {ok=false,code="SEASON_INITIALIZATION_UNCONFIRMED"} end
+			-- A rejected Set cannot arrive later. Retain this already-elected ticket; never acquire another one.
+			write.nativeCode=-1
+			local observation=nil
+			pcall(function()observation=_DiagnosticLogLogic:BeginStorageObservation("SEASON_INITIALIZE","SetAndWait",{write.raw},1,"",2)end)
+			local saved=storage:SetAndWait(write.key,write.raw)
+			pcall(function()_DiagnosticLogLogic:FinishStorageObservation(observation,saved,"")end)
+			write.nativeCode=saved
+			if saved==0 then return self:Confirm(write) end
+			return {ok=false,code="SEASON_INITIALIZATION_UNCONFIRMED",nativeCode=saved}
+		end
+		if write.initializerStage=="TICKET" and write.nativeCode~=1000005 then
+			return {ok=false,code="SEASON_INITIALIZER_OWNERSHIP_UNKNOWN",requiresRepair=true}
+		end
+		return self:Submit(write)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Alive(table write)
+		return write.alive==nil or write.alive()==true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Confirm(table write)
+		write.confirmed=true
+		pcall(function()_ChampionsSeasonPartStorageLogic:NotifySeasonCommitted(write.seasonId)end)
+		return {ok=true,code="OK",durable=true,reconciled=true}
+	end
+end

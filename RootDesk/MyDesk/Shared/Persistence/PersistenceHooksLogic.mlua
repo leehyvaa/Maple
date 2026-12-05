@@ -12,6 +12,7 @@ script PersistenceHooksLogic extends Logic
 	property any ClaimFencedAutoPort = nil
 	property any AccountChangedPort = nil
 	property any SaveCoordinatorStatePort = nil
+	property any ResumeWriteRecoveryPort = nil
 	property any AccountOperationPort = nil
 	property any SetAccountLayoutPort = nil
 	property any InitializeSaveGenerationsPort = nil
@@ -64,6 +65,19 @@ script PersistenceHooksLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void RegisterSaveCoordinatorStatePort(any callback)
 		self.SaveCoordinatorStatePort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterResumeWriteRecoveryPort(any callback)
+		-- Composition supplies the existing account coordinator's explicit confirmation action.
+		self.ResumeWriteRecoveryPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResumeWriteRecovery(Entity owner, string incidentId)
+		-- This is a single user action, not a session lease or an automatic retry worker.
+		local port = self.ResumeWriteRecoveryPort
+		if port ~= nil then port(owner, incidentId) end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -130,6 +144,21 @@ script PersistenceHooksLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void RegisterSaveArchivePort(any callback)
 		self.SaveArchivePort = callback
+	end
+
+	property table RequestWaitersPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterRequestWaitersPort(table port)
+		-- Composition supplies the request bridge's waiter release so the save coordinator never names the bridge.
+		self.RequestWaitersPort = port
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResolveRequestWaiters(Entity owner)
+		-- Background operations finish outside the RPC queue; answer proof queries that waited on them.
+		local port = self.RequestWaitersPort
+		if port ~= nil then port.resolveSilent(owner) end
 	end
 
 	@ExecSpace("ServerOnly")

@@ -1,0 +1,78 @@
+@Logic
+script InfiniteTowerDispatchViewLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method table BuildRow(table tower)
+		-- The tower tab lists one row: the next floor to clear (towerFloor 0 once every authored floor is cleared or
+		-- the server could not offer one). The shape matches a dispatch dungeon row so the shared list renders it.
+		local available = tower.available == true
+		local floor = available and (tower.currentFloor or 0) or 0
+		local name = ""
+		if floor > 0 then
+			name = _PresentationCopyCatalogLogic:Format("ui.dispatch.tower.floor_name", { tostring(floor) })
+		elseif available then
+			name = _PresentationCopyCatalogLogic:Text("ui.dispatch.tower.all_cleared")
+		else
+			name = _PresentationCopyCatalogLogic:Text("ui.dispatch.tower.unavailable")
+		end
+		return { dungeonId = "INFINITE_TOWER", grade = "TOWER", themeId = "RUINS", dungeonName = name,
+			backdropDungeonId = tower.backdropDungeonId or "",
+			towerFloor = floor, bossFloor = tower.bossFloor == true, recommendedPower = 0, nodeCount = 0,
+			durationMs = 0, lifetimeTicks = 0, rivalCount = 0, encounters = tower.encounters or {},
+			rewards = tower.rewards or {}, placedCount = tower.placedCount or 0,
+			reinforcementCount = tower.reinforcementCount or 0, reinforcementMonsterId = tower.reinforcementMonsterId or "",
+			reinforcementDelaySeconds = tower.reinforcementDelaySeconds or 0, environmentSummary = "" }
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Summary(table row)
+		-- Right-hand line of the tower row: floor kind and how many monsters the floor fields in total.
+		local total = (row.placedCount or 0) + (row.reinforcementCount or 0)
+		return _PresentationCopyCatalogLogic:Format(row.bossFloor and "ui.dispatch.tower.summary_boss"
+			or "ui.dispatch.tower.summary", { tostring(total) })
+	end
+
+	@ExecSpace("ClientOnly")
+	method string MonsterName(table monster)
+		-- Localized monster name with the server display name as fallback.
+		return _PresentationCopyCatalogLogic:ContentText("monster", monster.monsterId or "", monster.displayName or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Description(table row)
+		-- Preview text: floor kind, every species with its count, the timed reinforcements and the floor reward.
+		if (row.towerFloor or 0) < 1 then return row.dungeonName or "" end
+		local lines = { _PresentationCopyCatalogLogic:Text(row.bossFloor and "ui.dispatch.tower.boss_floor"
+			or "ui.dispatch.tower.normal_floor") }
+		local species = {}
+		for _, monster in ipairs(row.encounters or {}) do
+			local placed = (monster.count or 0) - (monster.reinforcementCount or 0)
+			if placed > 0 then table.insert(species, self:MonsterName(monster) .. " x" .. tostring(placed)) end
+		end
+		table.insert(lines, table.concat(species, ", "))
+		if (row.reinforcementCount or 0) > 0 then
+			local reinforcementName = row.reinforcementMonsterId
+			for _, monster in ipairs(row.encounters or {}) do
+				if monster.monsterId == row.reinforcementMonsterId then reinforcementName = self:MonsterName(monster) end
+			end
+			table.insert(lines, _PresentationCopyCatalogLogic:Format("ui.dispatch.tower.reinforcement",
+				{ reinforcementName, tostring(row.reinforcementCount), tostring(row.reinforcementDelaySeconds or 0) }))
+		end
+		table.insert(lines, _PresentationCopyCatalogLogic:Format("ui.dispatch.tower.reward", { self:FormatRewards(row.rewards) }))
+		table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.dispatch.tower.once"))
+		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatRewards(table rewards)
+		-- "Gold 3000, Mastery Stone 2" in authored order through the client item catalog.
+		local snapshot = _GrowthItemCatalogLogic:GetSnapshot()
+		local parts = {}
+		for _, reward in ipairs(rewards or {}) do
+			local name = reward.itemId == "gold" and _PresentationCopyCatalogLogic:Text("ui.dispatch.tower.gold")
+				or _GrowthItemCatalogLogic:ItemName(snapshot, reward.itemId or "")
+			table.insert(parts, name .. " " .. tostring(reward.amount or 0))
+		end
+		return table.concat(parts, ", ")
+	end
+end

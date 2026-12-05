@@ -66,12 +66,7 @@ trans6 = {
   'ui.maintenance.047': { 'ja': '" / 魔法 "', 'zh-cn': '" / 魔法 "', 'zh-tw': '" / 魔法 "', 'es': '" / Mágico "' },
   'ui.maintenance.048': { 'ja': '"\n常時バフ含む · 物理 "', 'zh-cn': '"\n包含常驻增益 · 物理 "', 'zh-tw': '"\n包含常駐增益 · 物理 "', 'es': '"\nIncluye beneficio constante · Físico "' },
   'ui.maintenance.049': { 'ja': '"\n最終DR（上限80%） · 物理 "', 'zh-cn': '"\n最终减免（80%上限） · 物理 "', 'zh-tw': '"\n最終減免（80%上限） · 物理 "', 'es': '"\nRD final (límite 80%) · Físico "' },
-  'ui.maintenance.051': {
-    'ja': '破片ルール同期必要',
-    'zh-cn': '需要同步碎片规则',
-    'zh-tw': '需要同步碎片規則',
-    'es': 'Sincronización de reglas de fragmentos requerida'
-  },
+  'ui.maintenance.051': {'ja': 'スキルの破片の交換は廃止されました。', 'zh-cn': '技能碎片兑换已停用。', 'zh-tw': '技能碎片兌換已停用。', 'es': 'El intercambio de fragmentos de habilidad se ha retirado.'},
   'ui.maintenance.054': {
     'ja': 'サーバーが所持数・装備状態・要求条件を再検証します。使用後に最新データへ自動同期されます。',
     'zh-cn': '服务器将重新验证持有量、佩戴状态与需求条件。使用后会自动同步至最新数据。',
@@ -80,8 +75,8 @@ trans6 = {
   },
   'ui.maintenance.055': { 'ja': 'スキルストーン使用\n', 'zh-cn': '使用技能石\n', 'zh-tw': '使用技能石\n', 'es': 'Usar piedras de habilidad\n' },
   'ui.maintenance.056': { 'ja': 'スキルストーンなし', 'zh-cn': '无技能石', 'zh-tw': '無技能石', 'es': 'Sin piedras de habilidad' },
-  'ui.maintenance.057': { 'ja': '" 破片交換\n"', 'zh-cn': '" 碎片兑换\n"', 'zh-tw': '" 碎片兌換\n"', 'es': '" Intercambio de fragmentos\n"' },
-  'ui.maintenance.058': { 'ja': '交換可能な破片なし', 'zh-cn': '无可兑换碎片', 'zh-tw': '無可兌換碎片', 'es': 'Sin fragmentos intercambiables' },
+  'ui.maintenance.057': {'ja': 'スキルの破片の交換は廃止されました。', 'zh-cn': '技能碎片兑换已停用。', 'zh-tw': '技能碎片兌換已停用。', 'es': 'El intercambio de fragmentos de habilidad se ha retirado.'},
+  'ui.maintenance.058': {'ja': 'スキルの破片の交換は廃止されました。', 'zh-cn': '技能碎片兑换已停用。', 'zh-tw': '技能碎片兌換已停用。', 'es': 'El intercambio de fragmentos de habilidad se ha retirado.'},
   'ui.maintenance.059': { 'ja': '魔法刻印\n', 'zh-cn': '魔法铭刻\n', 'zh-tw': '魔法銘刻\n', 'es': 'Grabado mágico\n' },
   'ui.maintenance.060': { 'ja': '刻印呪文書なし', 'zh-cn': '无铭刻卷轴', 'zh-tw': '無銘刻卷軸', 'es': 'Sin pergaminos de grabado' },
   'ui.maintenance.061': { 'ja': '覚醒石使用\n', 'zh-cn': '使用觉醒石\n', 'zh-tw': '使用覺醒石\n', 'es': 'Usar piedra de despertar\n' },
@@ -92,12 +87,7 @@ trans6 = {
     'zh-tw': '正在請求使用技能石',
     'es': 'Solicitando uso de piedra de habilidad'
   },
-  'ui.maintenance.066': {
-    'ja': 'スキル破片交換リクエスト中',
-    'zh-cn': '正在请求兑换技能碎片',
-    'zh-tw': '正在請求兌換技能碎片',
-    'es': 'Solicitando intercambio de fragmentos de habilidad'
-  },
+  'ui.maintenance.066': {'ja': 'スキルの破片の交換は廃止されました。', 'zh-cn': '技能碎片兑换已停用。', 'zh-tw': '技能碎片兌換已停用。', 'es': 'El intercambio de fragmentos de habilidad se ha retirado.'},
   'ui.maintenance.067': {
     'ja': '魔法刻印リクエスト中',
     'zh-cn': '正在请求魔法铭刻',

@@ -1,0 +1,95 @@
+@Logic
+script AutoRuntimeRecoveryLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Publish(Entity owner, table result, table publicSnapshot)
+		-- The deferred job and charge are committed; retry only their original prepared runtime publication.
+		local pending=owner:GetComponent("script.PendingJobComponent")
+		local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		local state=pending~=nil and _PendingJobSupportLogic:SupportEnsureEphemeralAutoRuntimeState(pending:BuildSupportHandle()) or nil
+		local job=result.job
+		local draft=state~=nil and job~=nil and state.ephemeralAutoDrafts[job.jobId] or nil
+		if draft==nil or draft.token~=result.ephemeralToken or save==nil then return self:Blocked(owner,"AUTO_RUNTIME_DRAFT_MISSING") end
+		local existing=pending._T.autoRuntimeRecovery
+		if existing~=nil and not existing.done then return {ok=false,code="PERSISTENCE_RECOVERING"} end
+		local ran,published=pcall(function()
+			return _PendingJobSupportLogic:SupportPublishEphemeralAutoRuntime(pending:BuildSupportHandle(),job.jobId,result.ephemeralToken)
+		end)
+		if ran and published==true then return {ok=true,code="OK"} end
+		local identity=_PersistenceResiliencePortLogic:ReadRequestIdentity(owner)
+		local squadId=draft.job.snapshot.squadId
+		local header=pending:GetAutoJobFromData(pending:GetData(),squadId)
+		pending._T.autoRuntimeRecovery={owner=owner,jobId=job.jobId,squadId=squadId,token=result.ephemeralToken,draft=draft,
+			header=_MasterDataValueLogic:CopyValue(header),requestId=identity.requestId or "",requestOperation=identity.requestOperation or "",
+			publicSnapshot=_MasterDataValueLogic:CopyValue(publicSnapshot)}
+		save:QueueBusinessContinuation({kind="RUNTIME",committed=true,reason="AUTO_DISPATCH_RUNTIME",
+			requestId=identity.requestId or "",requestOperation=identity.requestOperation or "",incidentId=_UtilLogic:NewGuid()})
+		pcall(function()_ResilienceReportLogic:Record(owner,{eventType="REQUEST_EXCEPTION",ruleId="PERSIST.AUTO_RUNTIME.PUBLISH",
+			code="RUNTIME_PUBLISH_PENDING",requestKind="USER_MUTATION",requestOperation=identity.requestOperation or "",
+			action="RAM_CONTINUATION",userVisible="FEATURE_UNAVAILABLE"})end)
+		return {ok=false,code="PERSISTENCE_RECOVERING"}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Finalize(Entity owner)
+		-- Retain original job/session/random state and reservation; never dispatch, settle or charge again.
+		if not isvalid(owner) then return {ok=false,code="AUTO_RUNTIME_OWNER_LEFT"} end
+		local pending=owner:GetComponent("script.PendingJobComponent")
+		local manager=owner:GetComponent("script.PlayerDBManagerComponent")
+		local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		local record=pending~=nil and pending._T.autoRuntimeRecovery or nil
+		if manager==nil or save==nil or save.Closing or not manager.RequestReady or manager.IsLoading then
+			return {ok=false,code="AUTO_RUNTIME_OWNER_UNAVAILABLE"}
+		end
+		if record==nil or record.owner~=owner then return self:Blocked(owner,"AUTO_RUNTIME_CAPABILITY_MISSING") end
+		if record.done then return {ok=true,duplicate=true} end
+		local handle=pending:BuildSupportHandle()
+		local state=_PendingJobSupportLogic:SupportEnsureEphemeralAutoRuntimeState(handle)
+		local header=pending:GetAutoJobFromData(pending:GetData(),record.squadId)
+		if header==nil or header.jobId~=record.jobId then return self:Blocked(owner,"AUTO_RUNTIME_HEADER_REPLACED") end
+		local published=state.ephemeralAutoRuns[record.jobId]
+		if published~=nil and (published~=record.draft or published.token~=record.token) then
+			return self:Blocked(owner,"AUTO_RUNTIME_REPLACED")
+		end
+		if published==nil then
+			if not self:SameValue(header,record.header) then return self:Blocked(owner,"AUTO_RUNTIME_HEADER_CHANGED") end
+			local draft=state.ephemeralAutoDrafts[record.jobId]
+			if draft~=record.draft or draft.token~=record.token then return self:Blocked(owner,"AUTO_RUNTIME_DRAFT_CHANGED") end
+			if not _PendingJobSupportLogic:SupportPublishEphemeralAutoRuntime(handle,record.jobId,record.token) then
+				return {ok=false,code="AUTO_RUNTIME_PUBLISH_PENDING"}
+			end
+		end
+		if state.ephemeralAutoDrafts[record.jobId]==record.draft then
+			_PendingJobSupportLogic:SupportDiscardEphemeralAutoDraft(handle,record.jobId,record.token)
+		end
+		if record.publicSnapshot~=nil and not record.publicationAttempted then
+			record.publicationAttempted=true
+			pcall(function()_SharedEndgameStorageLogic:PublishSnapshot(record.publicSnapshot)end)
+		end
+		record.done=true;record.version=header.version or 0;record.draft=nil;record.publicSnapshot=nil
+		pcall(function()_ResilienceReportLogic:Record(owner,{eventType="REPAIRED",ruleId="PERSIST.AUTO_RUNTIME.PUBLISH",
+			code="AUTO_RUNTIME_PUBLISHED",requestKind="BACKGROUND_RECOVERY",requestOperation=record.requestOperation,
+			action="RAM_CONTINUATION",userVisible="NONE"})end)
+		return {ok=true,duplicate=false}
+	end
+
+	method boolean SameValue(table left, table right)
+		-- Headers are acyclic JSON values; compare fields without reserializing unrelated pending jobs.
+		if type(left)~="table" or type(right)~="table" then return false end
+		for key,value in pairs(left) do
+			if type(value)=="table" then
+				if not self:SameValue(value,right[key]) then return false end
+			elseif value~=right[key] then return false end
+		end
+		for key,_ in pairs(right) do if left[key]==nil then return false end end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Blocked(Entity owner, string code)
+		-- A different header or runtime is not permission to rebuild or infer a refund.
+		pcall(function()_ResilienceReportLogic:Record(owner,{eventType="DOMAIN_ISOLATED",ruleId="PERSIST.AUTO_RUNTIME.SOURCE",
+			code=code,domain="PendingJobs",action="RUNTIME_READ_ONLY",userVisible="FEATURE_UNAVAILABLE"})end)
+		return {ok=false,code=code,requiresRepair=true}
+	end
+end

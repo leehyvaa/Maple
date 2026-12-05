@@ -1,7 +1,8 @@
-"""League lineup 리그보상 card (2026-10-11): read-only projection from the live reward catalogs and its card fill.
+"""League entry reward-table and preset projections: read-only views from the live reward catalogs.
 
-Runs the authored LeagueRewardChestDomainLogic.BuildOddsView, LeagueSeasonRewardDomainLogic.BuildTableView,
-LeagueProjectionSupportLogic.BuildRewardTableView/BuildDispatchPresetView and LeagueRewardTablePresenterLogic.Render
+The lineup screen and its LeagueRewardTablePresenterLogic card were removed with the 2026-10-23 duel revamp;
+GetEntryOptions still ships these projections. Runs the authored LeagueRewardChestDomainLogic.BuildOddsView,
+LeagueSeasonRewardDomainLogic.BuildTableView and LeagueProjectionSupportLogic.BuildRewardTableView/BuildDispatchPresetView
 over the shipped LeagueRewardChestData / LeagueSeasonRewardData / LeagueRuleData CSVs. Nothing is rolled, granted
 or stored. Maker rendering and hover timing are outside this fixture.
 """
@@ -29,8 +30,7 @@ class LeagueLineupRewardTable(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
-        for name in ('MasterDataValueLogic', 'LeagueRewardChestDomainLogic', 'LeagueSeasonRewardDomainLogic',
-                     'LeagueRewardTablePresenterLogic'):
+        for name in ('MasterDataValueLogic', 'LeagueRewardChestDomainLogic', 'LeagueSeasonRewardDomainLogic'):
             self.h.load_class(name)
         self.h.load_class('LeagueProjectionSupportLogic', {'BuildRewardTableView', 'BuildDispatchPresetView'})
         install_native_localization(self.h)
@@ -98,66 +98,6 @@ class LeagueLineupRewardTable(unittest.TestCase):
             assert(stored.dispatchPresets['PRESET:1'].memberIds[1] == 'C1', 'projection aliases the stored preset')
             assert(next(_LeagueProjectionSupportLogic:BuildDispatchPresetView({})) == nil)
             assert(next(_LeagueProjectionSupportLogic:BuildDispatchPresetView(nil)) == nil)
-        ''')
-
-    def test_card_shows_catalog_odds_icons_and_current_tier(self):
-        self.lua.execute(r'''
-            isvalid = function(v) return type(v) == 'table' end
-            DataRef = function(id) return {DataId=id} end
-            -- Fixed authored slots only: GetChildByName never invents a child.
-            function slot(name, children)
-                local e = {Name=name, Enable=true, children=children or {}, TextGUIRendererComponent={Text=''},
-                    SpriteGUIRendererComponent={}}
-                function e:GetChildByName(child) return self.children[child] end
-                e.Children={ToTable=function()local all={} for _,child in pairs(e.children) do table.insert(all,child) end return all end}
-                return e
-            end
-            local card = slot('RewardPopup', {Header=slot('Header', {Title=slot('Title')}),
-                MatchTitle=slot('MatchTitle'), SeasonTitle=slot('SeasonTitle')})
-            for index = 1, 10 do
-                card.children['MatchSlot' .. index] = slot('MatchSlot' .. index, {
-                    Frame=slot('Frame', {Icon=slot('Icon')}), Amount=slot('Amount'),
-                    Chance=slot('Chance', {Text=slot('Text')})})
-            end
-            for tier = 1, 5 do
-                local row = slot('Tier' .. tier, {Name=slot('Name'), Current=slot('Current')})
-                local badges = slot('TierBadge')
-                for _,id in ipairs({'BRONZE','SILVER','GOLD','PLATINUM','DIAMOND'}) do badges.children[id]=slot(id) end
-                row.children.TierBadge=badges
-                for band = 1, 5 do
-                    local cell = slot('Band' .. band, {Rank=slot('Rank')})
-                    for item = 1, 4 do cell.children['Item' .. item] = slot('Item' .. item, {Icon=slot('Icon'), Amount=slot('Amount')}) end
-                    row.children['Band' .. band] = cell
-                end
-                card.children['Tier' .. tier] = row
-            end
-            local presenter = _LeagueRewardTablePresenterLogic
-            presenter.Table = _LeagueProjectionSupportLogic:BuildRewardTableView()
-            presenter.CurrentTierId = 'GOLD'
-            presenter:Render(card)
-            local rows = presenter.Table.match.rows
-            local first = card.children.MatchSlot1
-            assert(first.Enable and first.children.Frame.children.Icon.SpriteGUIRendererComponent.ImageRUID.DataId == rows[1].iconRuid)
-            local expected = presenter:FormatPercent(rows[1].weight, presenter.Table.match.totalWeight)
-            assert(first.children.Chance.children.Text.TextGUIRendererComponent.Text == expected, expected)
-            assert(card.children['MatchSlot' .. (#rows + 1)].Enable == false, 'unused chest cells stay hidden')
-            assert(card.children.MatchTitle.TextGUIRendererComponent.Text:find('3', 1, true))
-            assert(card.children.Tier3.children.Current.Enable and not card.children.Tier1.children.Current.Enable)
-            for index,tier in ipairs(presenter.Table.season.tiers) do
-                for _,badge in ipairs(card.children['Tier' .. index].children.TierBadge.Children:ToTable()) do
-                    assert(badge.Enable == (badge.Name == tier.tierId), 'badge must match the projected tier')
-                end
-            end
-            -- Rows may be rebound in another order: a previously visible icon must turn off.
-            presenter:RenderTierRow(card.children.Tier1,presenter.Table.season.tiers[5])
-            assert(card.children.Tier1.children.TierBadge.children.DIAMOND.Enable)
-            assert(not card.children.Tier1.children.TierBadge.children.BRONZE.Enable)
-            local goldFirst = card.children.Tier3.children.Band1
-            assert(goldFirst.children.Rank.TextGUIRendererComponent.Text == '1위', goldFirst.children.Rank.TextGUIRendererComponent.Text)
-            assert(card.children.Tier1.children.Band2.children.Rank.TextGUIRendererComponent.Text == '2~3위')
-            assert(goldFirst.children.Item4.Enable and goldFirst.children.Item1.children.Amount.TextGUIRendererComponent.Text:sub(1, 1) == 'x')
-            assert(goldFirst.children.Item4.children.Icon.Enable, 'fourth reward must be visible')
-            assert(presenter:FormatPercent(2400, 10000) == '24%' and presenter:FormatPercent(1, 3) == '33.33%')
         ''')
 
 

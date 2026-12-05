@@ -1,0 +1,225 @@
+@Logic
+script ManaRefineryApplicationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that the mana refinery application-service boundary is registered on the server.
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH MANA_REFINERY_APPLICATION_READY pattern=ApplicationService") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Result(table domainResult, string payloadJson)
+		-- Converts a refinery result into the stable RPC application envelope.
+		return { ok = domainResult.ok, code = domainResult.code, payloadJson = payloadJson or "", version = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer NowMs()
+		-- Server wall clock shared by every production count.
+		return math.floor(DateTime.UtcNow.Elapsed)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildPayloadJson(Entity owner, table lifecycle, string clientActionId)
+		-- Projects the refinery screen: slots, finished stones and their meso value, owned resonators, upgrade quote.
+		local rules = _ManaRefineryDomainLogic:GetRules()
+		local nowMs = self:NowMs()
+		---@type PlayerResourceComponent
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		---@type PlayerInventoryComponent
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local resourceData = resources ~= nil and resources:GetData() or nil
+		local wallet = resourceData ~= nil and (resourceData.wallet or {}) or {}
+		local level = _ManaRefineryDomainLogic:GetLevel(lifecycle)
+		local slotCount = _ManaRefineryDomainLogic:GetSlotCount(lifecycle, rules.maxSlots)
+		local state = lifecycle.manaRefinery or {}
+		local slots = {}
+		for index = 1, rules.maxSlots do
+			local slot = (state.slots or {})[tostring(index)]
+			local row = { index = index, unlocked = index <= slotCount, resonatorId = "", stoneId = "", produced = 0, nextMs = 0 }
+			if slot ~= nil then
+				row.resonatorId = slot.resonatorId
+				row.stoneId = _ManaRefineryDomainLogic.StoneByResonator[slot.resonatorId]
+				row.produced = _ManaRefineryDomainLogic:CountProduced(slot, nowMs, rules)
+				row.nextMs = _ManaRefineryDomainLogic:GetNextMs(slot, nowMs, rules)
+			end
+			table.insert(slots, row)
+		end
+		local pending = _ManaRefineryDomainLogic:CountPending(lifecycle, nowMs, rules)
+		local rates = {}
+		local pendingMeso = 0
+		for _, stoneId in ipairs(_ManaRefineryDomainLogic.StoneOrder) do
+			rates[stoneId] = _ManaStoneSettlementPolicyLogic:GetMesoPerUnit(stoneId)
+			pendingMeso += pending[stoneId] * rates[stoneId]
+		end
+		local owned = {}
+		for _, resonatorId in ipairs(_ManaRefineryDomainLogic.ResonatorOrder) do
+			owned[resonatorId] = inventory ~= nil and inventory:GetStackableAmount(resonatorId) or 0
+		end
+		---@type PlayerCoreDataComponent
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		local progression = core ~= nil and core:GetExpeditionProgression() or nil
+		local upgrade = { maxed = true }
+		local cost = _FacilityStateDomainLogic:GetFacilityUpgradeCost("refinery", level)
+		if cost ~= nil and level < rules.maxSlots then
+			upgrade = { maxed = false, cost = cost,
+				pointCost = _FacilityStateDomainLogic:GetFacilityUpgradePointCost("refinery", level) or 0,
+				requiredLevel = _FacilityStateDomainLogic:GetFacilityUpgradeRequiredExpeditionLevel("refinery", level) or 0 }
+		end
+		return _HttpService:JSONEncode({
+			schemaVersion = 1, level = level, slotCount = slotCount, maxSlots = rules.maxSlots, slotCap = rules.slotCap,
+			intervalMs = rules.intervalMs, slots = slots, pending = pending, rates = rates, pendingMeso = pendingMeso,
+			owned = owned, gold = resourceData ~= nil and math.floor(resourceData.gold or 0) or 0,
+			wallet = { low_ore = math.floor(wallet.low_ore or 0), high_ore = math.floor(wallet.high_ore or 0),
+				rare_resource = math.floor(wallet.rare_resource or 0) },
+			points = math.floor((lifecycle.retirementContributions or {}).totalPoints or 0),
+			expeditionLevel = progression ~= nil and math.floor(progression.level or 1) or 1,
+			upgrade = upgrade, clientActionId = clientActionId or "" })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadLifecycle(Entity owner)
+		-- Loads the lifecycle record and refuses a refinery record this build cannot read.
+		---@type PendingJobComponent
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local lifecycle = pending ~= nil and pending:EnsureLifecycle() or nil
+		if lifecycle == nil then return { ok = false, code = "LOAD_NOT_READY" } end
+		local code = _ManaRefineryDomainLogic:GetValidationCode(lifecycle.manaRefinery)
+		if code ~= "OK" then
+			log_error("DE-REFINERY STATE_REJECTED code=" .. code)
+			return { ok = false, code = code }
+		end
+		return { ok = true, code = "OK", pending = pending, lifecycle = lifecycle }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetManaRefinery(Entity owner)
+		-- Reads the refinery screen without touching any save domain.
+		local read = self:ReadLifecycle(owner)
+		if not read.ok then return self:Result(read, "") end
+		return self:Result({ ok = true, code = "OK" }, self:BuildPayloadJson(owner, read.lifecycle, ""))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PublishLifecycle(PendingJobComponent pending, table lifecycle, string clientActionId)
+		-- Writes the mutated lifecycle with its action receipt into the pending-jobs draft.
+		_FacilityStatePolicyLogic:MarkOperation(lifecycle, clientActionId)
+		local data = pending:CreateWorkingCopy()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY" } end
+		data.lifecycle = lifecycle
+		data.dataVersion = (data.dataVersion or 0) + 1
+		pending:ReplaceData(data)
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Mutate(Entity owner, string clientActionId, string reason, boolean needsResources, boolean needsInventory, any apply)
+		-- One refinery command inside one unit of work. A replayed action id returns the current screen unchanged.
+		---@type PendingJobComponent
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		---@type PlayerResourceComponent
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		---@type PlayerInventoryComponent
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		if pending == nil or resources == nil or inventory == nil or inventory:GetData() == nil then
+			return self:Result({ ok = false, code = "LOAD_NOT_READY" }, "")
+		end
+		local participants = { { target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey } }
+		if needsResources then table.insert(participants, { target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }) end
+		if needsInventory then table.insert(participants, { target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }) end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
+		if not unitOfWork.ok then return self:Result({ ok = false, code = unitOfWork.code }, "") end
+		local read = self:ReadLifecycle(owner)
+		if not read.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result(read, "")
+		end
+		local lifecycle = read.lifecycle
+		if (lifecycle.appliedOps or {})[clientActionId] == true then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			log("DE-REFINERY REPLAY reason=" .. reason .. " action=" .. tostring(clientActionId))
+			return self:Result({ ok = true, code = "OK" }, self:BuildPayloadJson(owner, lifecycle, clientActionId))
+		end
+		local applied = apply(lifecycle, resources, inventory)
+		if not applied.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result(applied, "")
+		end
+		local published = self:PublishLifecycle(pending, lifecycle, clientActionId)
+		if not published.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result(published, "")
+		end
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, { reason = reason, forceSave = false })
+		if not committed.ok then
+			log_error("DE-PERSIST MUTATION_ACK_FAILED domain=PendingJobs reason=" .. reason)
+			return self:Result({ ok = false, code = "SAVE_FAILED" }, "")
+		end
+		return self:Result({ ok = true, code = "OK", mutated = true }, self:BuildPayloadJson(owner, lifecycle, clientActionId))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EquipManaResonator(Entity owner, integer slotIndex, string resonatorId, string clientActionId)
+		-- Moves one owned resonator from the inventory into an open, empty slot.
+		if not _ManaRefineryDomainLogic:IsResonator(resonatorId) then
+			return self:Result({ ok = false, code = "MANA_RESONATOR_INVALID" }, "")
+		end
+		return self:Mutate(owner, clientActionId, "MANA_REFINERY_EQUIP", false, true, function(lifecycle, resources, inventory)
+			local equipped = _ManaRefineryDomainLogic:Equip(lifecycle, slotIndex, resonatorId, self:NowMs(),
+				_ManaRefineryDomainLogic:GetRules())
+			if not equipped.ok then return equipped end
+			local spent = _ResourceLedgerSupportLogic:Spend(resources, inventory, "mana-refinery-equip:" .. clientActionId,
+				{ [resonatorId] = 1 })
+			if not spent.ok then return spent end
+			if spent.mutated ~= true then return { ok = false, code = "ACTION_ID_REUSED" } end
+			log("DE-REFINERY EQUIP slot=" .. tostring(slotIndex) .. " resonator=" .. resonatorId)
+			return { ok = true, code = "OK" }
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UnequipManaResonator(Entity owner, integer slotIndex, string clientActionId)
+		-- Returns a slot's resonator to the inventory; its finished stones stay in the refinery.
+		return self:Mutate(owner, clientActionId, "MANA_REFINERY_UNEQUIP", false, true, function(lifecycle, resources, inventory)
+			local removed = _ManaRefineryDomainLogic:Unequip(lifecycle, slotIndex, self:NowMs(), _ManaRefineryDomainLogic:GetRules())
+			if not removed.ok then return removed end
+			local granted = _ResourceLedgerSupportLogic:Grant(resources, inventory, "mana-refinery-unequip:" .. clientActionId,
+				{ [removed.resonatorId] = 1 })
+			if not granted.ok then return granted end
+			log("DE-REFINERY UNEQUIP slot=" .. tostring(slotIndex) .. " resonator=" .. removed.resonatorId
+				.. " banked=" .. tostring(removed.banked))
+			return { ok = true, code = "OK" }
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SellManaStones(Entity owner, string clientActionId)
+		-- Sells every finished stone at the settlement exchange rates and pays the meso at once.
+		return self:Mutate(owner, clientActionId, "MANA_REFINERY_SELL", true, false, function(lifecycle, resources, inventory)
+			local stones = _ManaRefineryDomainLogic:Collect(lifecycle, self:NowMs(), _ManaRefineryDomainLogic:GetRules())
+			local meso = 0
+			for _, stoneId in ipairs(_ManaRefineryDomainLogic.StoneOrder) do
+				meso += stones[stoneId] * _ManaStoneSettlementPolicyLogic:GetMesoPerUnit(stoneId)
+			end
+			if meso <= 0 then return { ok = false, code = "MANA_REFINERY_EMPTY" } end
+			local granted = _ResourceLedgerSupportLogic:Grant(resources, nil, "mana-refinery-sell:" .. clientActionId, { gold = meso })
+			if not granted.ok then return granted end
+			log("DE-REFINERY SELL low=" .. tostring(stones.low_mana_stone) .. " mid=" .. tostring(stones.mid_mana_stone)
+				.. " high=" .. tostring(stones.high_mana_stone) .. " meso=" .. tostring(meso))
+			return { ok = true, code = "OK" }
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UpgradeManaRefinery(Entity owner, string clientActionId)
+		-- Uses the shared facility upgrade (cost, points and expedition-level gate), then shows the refinery again.
+		local upgraded = _FacilityJobApplicationLogic:UpgradeLifecycleFacility(owner, "refinery", clientActionId)
+		if upgraded == nil or upgraded.ok ~= true then
+			return self:Result({ ok = false, code = upgraded ~= nil and upgraded.code or "FACILITY_UPGRADE_FAILED" }, "")
+		end
+		local read = self:ReadLifecycle(owner)
+		if not read.ok then return self:Result(read, "") end
+		log("DE-REFINERY UPGRADE level=" .. tostring(_ManaRefineryDomainLogic:GetLevel(read.lifecycle)))
+		return self:Result({ ok = true, code = "OK", mutated = true }, self:BuildPayloadJson(owner, read.lifecycle, clientActionId))
+	end
+end

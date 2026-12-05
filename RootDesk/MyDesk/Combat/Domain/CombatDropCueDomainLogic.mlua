@@ -58,7 +58,14 @@ script CombatDropCueDomainLogic extends Logic
 		-- best drop is COMMON marks nothing, so ordinary loot never flashes.
 		local dungeonId = run ~= nil and (run.dungeonId or "") or ""
 		local dungeonEntry = _DungeonCatalogLogic:GetDungeon(dungeonId)
-		local top = self:TopDropGradeOrder(dungeonId, dungeonEntry ~= nil and (dungeonEntry.gradeOrder or 1) or 1)
+		local topGradeOrder = dungeonEntry ~= nil and (dungeonEntry.gradeOrder or 1) or 1
+		-- Merged runs flash against the source the fight's band reads.
+		local mergedSource = _MergedDungeonPolicyLogic:ResolveNodeSource(run, party ~= nil and (party.nodeId or "") or "")
+		if mergedSource ~= nil then
+			dungeonId = mergedSource.dungeonId
+			topGradeOrder = mergedSource.gradeOrder or 1
+		end
+		local top = self:TopDropGradeOrder(dungeonId, topGradeOrder)
 		local count, marked = 0, 0
 		for _, death in ipairs(deaths) do
 			for _, row in ipairs(death.drops or {}) do

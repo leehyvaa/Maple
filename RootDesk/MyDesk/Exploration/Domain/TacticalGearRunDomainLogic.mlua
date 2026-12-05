@@ -1,0 +1,407 @@
+@Logic
+script TacticalGearRunDomainLogic extends Logic
+
+	-- Tactical gear carried into one run (Docs/plan/Tactical_Gear_Workshop_20261022.md §2.3). The loadout
+	-- lives only on the player party as `party.tacticalGear`, a field the plunder plan and the settlement
+	-- cargo never read, so gear can neither be stolen nor turned back into account items at run end.
+	-- Runs started before this field existed simply carry no gear.
+
+	@ExecSpace("ServerOnly")
+	method table ParseLoadout(string loadoutCsv)
+		-- Validates a comma-separated loadout: known ids, distinct kinds, at most the slot count. Empty = no gear.
+		-- A bag item (healing potion, 2026-10-24) is written "gearId*count"; it takes no loadout slot, goes into
+		-- the exploration bag, and up to HEALING_POTION_CARRY_MAX of each tier may be carried.
+		local slotCount = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_GEAR_SLOT_COUNT")
+		local gearIds, kinds, costs, slots, bagItems = {}, {}, {}, {}, {}
+		local tokens = {}
+		for token in string.gmatch(loadoutCsv or "", "[^,]+") do
+			table.insert(tokens, token)
+		end
+		for _, token in ipairs(tokens) do
+			local gearId, countText = string.match(token, "^([^*]+)%*(%d+)$")
+			if gearId == nil then gearId = token end
+			local entry = _TacticalGearCatalogLogic:Get(gearId)
+			if entry == nil then return { ok = false, code = "TACTICAL_GEAR_UNKNOWN" } end
+			if entry.enabled ~= true then return { ok = false, code = "TACTICAL_GEAR_DISABLED" } end
+			if entry.useContext == "BAG" then
+				local count = math.floor(tonumber(countText or "1") or 0)
+				if count < 1 or count > _ExplorationRuleCatalogLogic:GetInteger("HEALING_POTION_CARRY_MAX") then
+					return { ok = false, code = "TACTICAL_BAG_COUNT_INVALID" }
+				end
+				if costs[gearId] ~= nil then return { ok = false, code = "TACTICAL_BAG_ITEM_DUPLICATE" } end
+				costs[gearId] = count
+				table.insert(gearIds, gearId)
+				table.insert(bagItems, { gearId = gearId, quantity = count })
+			else
+				if countText ~= nil then return { ok = false, code = "TACTICAL_GEAR_COUNT_INVALID" } end
+				if #slots >= slotCount then return { ok = false, code = "TACTICAL_LOADOUT_TOO_MANY" } end
+				if kinds[entry.kind] == true then return { ok = false, code = "TACTICAL_LOADOUT_KIND_DUPLICATE" } end
+				kinds[entry.kind] = true
+				costs[gearId] = 1
+				table.insert(gearIds, gearId)
+				table.insert(slots, { gearId = gearId, kind = entry.kind, tier = entry.tier,
+					useContext = entry.useContext, state = "READY" })
+			end
+		end
+		return { ok = true, code = "OK", gearIds = gearIds, slots = slots, costs = costs, bagItems = bagItems }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table WithoutBagItems(table parsed)
+		-- Automatic runs carry no bag potions: drops them from a parsed loadout before anything is charged.
+		if parsed == nil or #(parsed.bagItems or {}) == 0 then return parsed end
+		local gearIds, costs = {}, {}
+		for _, slot in ipairs(parsed.slots or {}) do
+			table.insert(gearIds, slot.gearId)
+			costs[slot.gearId] = 1
+		end
+		return { ok = parsed.ok, code = parsed.code, gearIds = gearIds, slots = parsed.slots, costs = costs, bagItems = {} }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StoreCarriedBagItems(table party, table parsed, string operationId)
+		-- Puts the charged potions into the player's exploration bag and records them for a cancel refund.
+		if party == nil or parsed == nil or #(parsed.bagItems or {}) == 0 then return { ok = true, code = "OK" } end
+		local carried = { schemaVersion = 1, operationId = operationId, items = {} }
+		for _, item in ipairs(parsed.bagItems) do
+			local added = _ManualProgressionCargoSupportLogic:AddRecoveredItem(party,
+				{ kind = "CONSUMABLE", templateId = item.gearId, quantity = item.quantity },
+				"carried-bag:" .. operationId .. ":" .. item.gearId)
+			if not added.ok then return added end
+			carried.items[item.gearId] = item.quantity
+		end
+		party.carriedBagItems = carried
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GrantRivalStartPotions(table run)
+		-- Every rival expedition enters with healing potions of its dungeon's grade (2026-10-24). They sit in its
+		-- bag like any carried item, so a beaten rival drops them. Node loot runs only (league runs keep old bags).
+		if run == nil or run.nodeLootRuleVersion == nil or run.leagueMatch == true then return { ok = true, code = "OK" } end
+		local count = _ExplorationRuleCatalogLogic:GetInteger("RIVAL_HEALING_POTION_COUNT")
+		if count < 1 then return { ok = true, code = "OK" } end
+		local dungeon = _DungeonCatalogLogic:GetDungeon(run.dungeonId or "")
+		local gradeOrder = dungeon ~= nil and math.floor(dungeon.gradeOrder or 1) or 1
+		local gearId = "healing_potion_" .. tostring(math.max(1, math.min(3, gradeOrder)))
+		local entry = _TacticalGearCatalogLogic:Get(gearId)
+		if entry == nil or entry.kind ~= "HEALING_POTION" then return { ok = true, code = "OK" } end
+		-- Merged runs: advance rivals match the inner source and carry its grade's potion.
+		local innerSource = _MergedDungeonPolicyLogic:ResolveInnerSource(run)
+		local advanceGearId = innerSource ~= nil
+			and "healing_potion_" .. tostring(math.max(1, math.min(3, math.floor(innerSource.gradeOrder or 1)))) or gearId
+		if _TacticalGearCatalogLogic:Get(advanceGearId) == nil then advanceGearId = gearId end
+		local granted = 0
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			if party ~= nil and partyId ~= run.playerPartyId then
+				local partyGearId = party.wave == "ADVANCE" and advanceGearId or gearId
+				local added = _ManualProgressionCargoSupportLogic:AddRecoveredItem(party,
+					{ kind = "CONSUMABLE", templateId = partyGearId, quantity = count }, "rival-start-potion:" .. partyId)
+				if not added.ok then return added end
+				granted += 1
+			end
+		end
+		log("DE-TACTICAL RIVAL_START_POTIONS gear=" .. gearId .. " advanceGear=" .. advanceGearId .. " count=" .. tostring(count) .. " parties=" .. tostring(granted))
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyBagPotion(table manual, string argument)
+		-- USE_BAG_POTION {sourceKey, characterId}: one healing potion from the bag heals one chosen member, even one
+		-- at 0 HP, up to the injury ceiling. A free action like the bag commands; a potion that would heal nothing
+		-- is refused so it is never wasted.
+		local party = manual ~= nil and manual.parties[manual.playerPartyId] or nil
+		if party == nil or party.state ~= "ACTIVE" or manual.autoMode == true then
+			return { ok = false, code = "BAG_STATE_INVALID" }
+		end
+		if party.bossEngaged == true or party.pendingNodeBattle ~= nil
+			or (party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD")
+			or (party.pendingActivity ~= nil and party.pendingActivity.kind ~= "NONE") then
+			return { ok = false, code = "BAG_STATE_INVALID" }
+		end
+		local request = _RequestPayloadCodecLogic:DecodeRequestJson(argument)
+		if type(request) ~= "table" or type(request.sourceKey) ~= "string" or type(request.characterId) ~= "string" then
+			return { ok = false, code = "BAG_ITEM_INVALID" }
+		end
+		local normalized = _ManualProgressionCargoSupportLogic:EnsureRecoveredItems(party)
+		if not normalized.ok then return normalized end
+		local target = nil
+		for _, item in ipairs(party.recoveredItems.rows or {}) do
+			if "I:" .. _ManualProgressionCargoSupportLogic:BuildRecoveredItemKey(item) == request.sourceKey then
+				target = item
+				break
+			end
+		end
+		if target == nil or target.kind ~= "CONSUMABLE" or (target.quantity or 0) < 1 then
+			return { ok = false, code = "BAG_ITEM_STALE" }
+		end
+		local entry = _TacticalGearCatalogLogic:Get(target.templateId or "")
+		if entry == nil or entry.kind ~= "HEALING_POTION" then return { ok = false, code = "BAG_ITEM_NOT_USABLE" } end
+		local healed = _ExplorationPartyHpDomainLogic:ApplyMemberHealBp(party, request.characterId, entry.effectBp)
+		if not healed.ok then return healed end
+		if healed.afterBp <= healed.beforeBp then return { ok = false, code = "BAG_POTION_NO_EFFECT" } end
+		target.quantity -= 1
+		if target.quantity < 1 then
+			local kept = {}
+			for _, item in ipairs(party.recoveredItems.rows or {}) do
+				if item ~= target then table.insert(kept, item) end
+			end
+			party.recoveredItems.rows = #kept > 0 and kept or nil
+		end
+		log("[VRF] DE-TACTICAL BAG_POTION_USED gear=" .. tostring(entry.gearId) .. " member=" .. request.characterId
+			.. " beforeBp=" .. tostring(healed.beforeBp) .. " afterBp=" .. tostring(healed.afterBp)
+			.. " left=" .. tostring(math.max(0, target.quantity)))
+		return { ok = true, code = "OK", stopReason = manual.stopReason or "USER_CHOICE" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildLoadoutOperationId(string clientActionId)
+		-- One receipt per dispatch request, so a retried start never charges the loadout twice.
+		return "tactical-loadout:" .. tostring(clientActionId or "")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPartyGear(table parsed, string operationId)
+		-- Builds the run-side loadout record; nil when nothing was carried so old and empty runs look alike.
+		if parsed == nil or #(parsed.slots or {}) == 0 then return nil end
+		return { schemaVersion = 1, slots = _MasterDataValueLogic:CopyValue(parsed.slots), loadoutOperationId = operationId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindReadySlot(table party, integer slotIndex, string useContext)
+		-- Returns one carried READY slot of the requested context, or nil.
+		local gear = party ~= nil and party.tacticalGear or nil
+		local slot = type(gear) == "table" and type(gear.slots) == "table" and gear.slots[slotIndex] or nil
+		if type(slot) ~= "table" or slot.state ~= "READY" or slot.useContext ~= useContext then return nil end
+		return slot
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyMapGear(table manual, string argument)
+		-- USE_TACTICAL_GEAR: a scout circle or trap kit used from the bag. Free action: no gauge, no turn.
+		local party = manual ~= nil and manual.parties[manual.playerPartyId] or nil
+		if party == nil or party.state ~= "ACTIVE" or manual.autoMode == true then
+			return { ok = false, code = "TACTICAL_GEAR_STATE_INVALID" }
+		end
+		if party.bossEngaged == true or party.pendingNodeBattle ~= nil or party.tacticalRetreat ~= nil
+			or (party.pendingEncounter ~= nil and party.pendingEncounter.kind ~= "NONE")
+			or (party.pendingActivity ~= nil and party.pendingActivity.kind ~= "NONE") then
+			return { ok = false, code = "TACTICAL_GEAR_STATE_INVALID" }
+		end
+		local slotIndex = tonumber(argument or "")
+		if slotIndex == nil or slotIndex ~= math.floor(slotIndex) then return { ok = false, code = "TACTICAL_GEAR_SLOT_INVALID" } end
+		local slot = self:FindReadySlot(party, math.floor(slotIndex), "MAP")
+		if slot == nil then return { ok = false, code = "TACTICAL_GEAR_SLOT_INVALID" } end
+		local entry = _TacticalGearCatalogLogic:Get(slot.gearId)
+		if entry == nil then return { ok = false, code = "TACTICAL_GEAR_UNKNOWN" } end
+		local applied = nil
+		if entry.kind == "SCOUT_CIRCLE" then
+			applied = self:ApplyScout(manual, party, entry)
+		elseif entry.kind == "TRAP_KIT" then
+			applied = self:PlaceTrap(manual, party, entry)
+		else
+			applied = { ok = false, code = "TACTICAL_GEAR_CONTEXT_INVALID" }
+		end
+		if not applied.ok then return applied end
+		slot.state = "USED"
+		slot.usedTurn = manual.turn or 0
+		slot.usedCommandIndex = party.commandIndex or 0
+		log("[VRF] DE-TACTICAL MAP_USE gear=" .. tostring(slot.gearId) .. " node=" .. tostring(party.nodeId)
+			.. " detail=" .. tostring(applied.detail or ""))
+		return { ok = true, code = "OK", stopReason = manual.stopReason or "USER_CHOICE" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyScout(table manual, table party, table entry)
+		-- Temporarily reveals node types, expeditions and (higher tiers) traps within the radius until the
+		-- player's next own action. Nothing is written into the permanent discovery maps.
+		local center = party.nodeId or ""
+		if center == "" then return { ok = false, code = "TACTICAL_GEAR_STATE_INVALID" } end
+		local queue = { { nodeId = center, distance = 0 } }
+		local seen = { [center] = true }
+		local nodeTypes = {}
+		local cursor = 1
+		while cursor <= #queue do
+			local row = queue[cursor]
+			if _ExplorationRunQueryLogic:GetNodeForRun(manual, row.nodeId) ~= nil then
+				nodeTypes[row.nodeId] = _ExplorationRunQueryLogic:GetDiscoveryNodeType(manual, row.nodeId)
+			end
+			if row.distance < entry.radius then
+				for _, target in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(manual, row.nodeId)) do
+					if seen[target] ~= true then
+						seen[target] = true
+						table.insert(queue, { nodeId = target, distance = row.distance + 1 })
+					end
+				end
+			end
+			cursor += 1
+		end
+		local expires = (party.commandIndex or 0) + math.max(1, entry.durationActions)
+		local traps = nil
+		if entry.revealTraps == true then
+			traps = self:CollectScoutTraps(manual, party, nodeTypes)
+		end
+		party.tacticalScoutReveal = { schemaVersion = 1, centerNodeId = center, radius = entry.radius, tier = entry.tier,
+			nodeTypes = nodeTypes, trapNodes = traps, expiresAtCommandIndex = expires }
+		local rivals = 0
+		party.rivalIntelByPartyId = party.rivalIntelByPartyId or {}
+		for _, otherId in ipairs(manual.partyOrder or {}) do
+			local other = manual.parties[otherId]
+			if other ~= nil and otherId ~= party.partyId and other.state == "ACTIVE" and nodeTypes[other.nodeId or ""] ~= nil then
+				local intel = party.rivalIntelByPartyId[otherId] or {}
+				intel.tactical = { nodeId = other.nodeId, expiresAtCommandIndex = expires }
+				party.rivalIntelByPartyId[otherId] = intel
+				rivals += 1
+			end
+		end
+		return { ok = true, code = "OK", detail = "rivals:" .. tostring(rivals) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CollectScoutTraps(table manual, table party, table nodeTypes)
+		-- Traps inside the scout radius: other expeditions' armed tactical traps and this party's dungeon trap rolls.
+		local result = nil
+		for nodeId, trap in pairs(manual.tacticalTraps or {}) do
+			if nodeId ~= "schemaVersion" and type(trap) == "table" and trap.state == "ARMED"
+				and trap.ownerPartyId ~= party.partyId and nodeTypes[nodeId] ~= nil then
+				result = result or {}
+				result[nodeId] = true
+			end
+		end
+		if #_DungeonContentRepositoryLogic:GetTrapPool(manual.dungeonTheme or "FOREST") > 0 then
+			local range = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRAP_ROLL_RANGE")
+			local threshold = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRAP_TRIGGER_THRESHOLD")
+			for nodeId, _ in pairs(nodeTypes) do
+				local node = _ExplorationRunQueryLogic:GetNodeForRun(manual, nodeId)
+				if node ~= nil and _ExplorationRunQueryLogic:GetResourceSiteKind(manual, node) ~= "NONE"
+					and _DungeonExplorationRulesLogic:HashDeterministic(manual.seed,
+						"TRAP_EXISTS:" .. nodeId .. ":" .. party.partyId) % range < threshold then
+					result = result or {}
+					result[nodeId] = true
+				end
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetActiveScout(table party)
+		-- The live scout reveal, or nil once the player has taken the actions it lasts for.
+		local reveal = party ~= nil and party.tacticalScoutReveal or nil
+		if type(reveal) ~= "table" or (party.commandIndex or 0) >= (reveal.expiresAtCommandIndex or 0) then return nil end
+		return reveal
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsTrapForbiddenNode(table manual, string nodeId)
+		-- Traps never go on the entrance, boss seat, escape ports or the central gate.
+		local node = _ExplorationRunQueryLogic:GetNodeForRun(manual, nodeId)
+		if node == nil then return true end
+		local nodeType = node.nodeType or ""
+		if nodeType == "START" or nodeType == "BOSS" or nodeType == "PORT" then return true end
+		return nodeId == _ExplorationRunQueryLogic:GetBossNodeId(manual)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PlaceTrap(table manual, table party, table entry)
+		-- Arms the current node once; another expedition moving onto it springs the trap.
+		local nodeId = party.nodeId or ""
+		if nodeId == "" or self:IsTrapForbiddenNode(manual, nodeId) then return { ok = false, code = "TACTICAL_TRAP_NODE_INVALID" } end
+		manual.tacticalTraps = manual.tacticalTraps or { schemaVersion = 1 }
+		local existing = manual.tacticalTraps[nodeId]
+		if type(existing) == "table" and existing.state == "ARMED" then return { ok = false, code = "TACTICAL_TRAP_NODE_INVALID" } end
+		manual.tacticalTraps[nodeId] = { ownerPartyId = party.partyId, gearId = entry.gearId, tier = entry.tier,
+			effectBp = entry.effectBp, placedTurn = manual.turn or 0, state = "ARMED" }
+		return { ok = true, code = "OK", detail = "trap:" .. nodeId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ComputeTrapDamageBp(table trap, table victim)
+		-- Max-HP share lost: tier maximum minus the victim's average agility reduction, never below the floor.
+		local total, count = 0, 0
+		for _, snapshot in ipairs(victim.snapshots or {}) do
+			local stats = type(snapshot) == "table" and snapshot.stats or nil
+			total += math.floor(stats ~= nil and (stats.agi or 0) or 0)
+			count += 1
+		end
+		local average = count > 0 and total / count or 0
+		local maxBp = trap.effectBp or 0
+		local floorBp = math.min(maxBp, _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_TRAP_DAMAGE_FLOOR_BP"))
+		local reduced = maxBp - math.floor(average * _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_TRAP_AGI_REDUCTION_BP_PER_POINT"))
+		return math.max(floorBp, math.min(maxBp, reduced))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table TriggerTrapOnArrival(table manual, table mover, string nodeId)
+		-- Springs an armed trap on a non-owner expedition that moved onto the node. Traps never kill: every
+		-- living member keeps at least the HP floor; a fallen member stays fallen.
+		local traps = manual ~= nil and manual.tacticalTraps or nil
+		local trap = traps ~= nil and traps[nodeId or ""] or nil
+		if type(trap) ~= "table" or trap.state ~= "ARMED" or mover == nil or trap.ownerPartyId == mover.partyId then return nil end
+		local damageBp = self:ComputeTrapDamageBp(trap, mover)
+		local plan = _ExplorationPartyHpDomainLogic:BuildPartyHpPlan(mover, false, nil)
+		if not plan.ok then return plan end
+		local floorBp = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_TRAP_HP_FLOOR_BP")
+		local nextMap = { schemaVersion = 2 }
+		for _, characterId in ipairs(plan.canonical.orderedIds) do
+			local current = plan.memberHpBp[characterId] or 0
+			nextMap[characterId] = current <= 0 and current or math.max(math.min(current, floorBp), current - damageBp)
+		end
+		local committed = _ExplorationPartyHpDomainLogic:CommitPartyHpPlan(mover,
+			_ExplorationPartyHpDomainLogic:BuildCommitPlan(plan, nextMap))
+		if not committed.ok then return committed end
+		trap.state = "TRIGGERED"
+		trap.victimPartyId = mover.partyId
+		trap.triggeredTurn = manual.turn or 0
+		local owner = manual.parties[trap.ownerPartyId or ""]
+		if owner ~= nil then
+			owner.tacticalTrapNoticeSequence = (owner.tacticalTrapNoticeSequence or 0) + 1
+		end
+		log("[VRF] DE-TACTICAL TRAP_TRIGGERED node=" .. tostring(nodeId) .. " victim=" .. tostring(mover.partyId)
+			.. " damageBp=" .. tostring(damageBp))
+		return { ok = true, code = "OK", damageBp = damageBp }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CanPlaceTrapHere(table manual, table party)
+		-- Server-decided trap button state for the bag (the client never judges node rules).
+		local nodeId = party ~= nil and party.nodeId or ""
+		if manual == nil or nodeId == "" or self:IsTrapForbiddenNode(manual, nodeId) then return false end
+		local existing = (manual.tacticalTraps or {})[nodeId]
+		return not (type(existing) == "table" and existing.state == "ARMED")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientOwnTraps(table manual, table party)
+		-- Armed traps this party placed, as a node set for the map marker. Nil when none.
+		local result = nil
+		for nodeId, trap in pairs(manual ~= nil and manual.tacticalTraps or {}) do
+			if nodeId ~= "schemaVersion" and type(trap) == "table" and trap.state == "ARMED" and trap.ownerPartyId == party.partyId then
+				result = result or {}
+				result[nodeId] = true
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientGear(table party)
+		-- Client view of the carried slots: id, kind, tier, context and READY/USED only. Nil when no gear.
+		local gear = party ~= nil and party.tacticalGear or nil
+		if type(gear) ~= "table" or type(gear.slots) ~= "table" or #gear.slots == 0 then return nil end
+		local slots = {}
+		for index, slot in ipairs(gear.slots) do
+			if type(slot) == "table" then
+				-- Effect numbers ride along so the bag and the battle cards describe the gear without a catalog read.
+				local entry = _TacticalGearCatalogLogic:Get(slot.gearId or "") or {}
+				-- The catalog kind wins so slots saved before the 2026-10-24 rename show the recovery circle.
+				table.insert(slots, { slotIndex = index, gearId = slot.gearId or "", kind = entry.kind or slot.kind or "",
+					tier = slot.tier or 1, useContext = slot.useContext or "", state = slot.state or "READY",
+					iconRuid = entry.iconRuid or "", effectBp = entry.effectBp or 0, radius = entry.radius or 0,
+					moveCredits = entry.moveCredits or 0, revealTraps = entry.revealTraps == true })
+			end
+		end
+		return #slots > 0 and slots or nil
+	end
+end

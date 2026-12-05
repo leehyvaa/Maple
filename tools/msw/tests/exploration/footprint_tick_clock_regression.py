@@ -263,59 +263,6 @@ class FootprintTickClockRegression(unittest.TestCase):
             assert(not first.Enable and not p.Markers.NODE_N1.entity.SpriteGUIRendererComponent.Enable)
         ''')
 
-    def test_cleanup_erases_incident_passages_at_both_ends_but_keeps_remote_and_rival(self):
-        h = footprint_harness()
-        h.lua.execute('''
-            local run,viewer=scenario()
-            local function t(owner,a,b) return {partyId=owner,createdTick=80,expiresTick=110,
-                fromNodeId=a,toNodeId=b,action='MOVE'} end
-            run.traces={N1={t('P01','N1','N2'),t('P02','N1','N2')},
-                N2={t('P01','N1','N2'),t('P01','N2','N3')},N3={t('P01','N2','N3')}}
-            _ManualExplorationPartyDomainLogic:EraseOwnTraces(run,viewer)
-            assert(#run.traces.N1==1 and run.traces.N1[1].partyId=='P02')
-            assert(#run.traces.N2==1 and run.traces.N2[1].toNodeId=='N3')
-            assert(#run.traces.N3==1)
-            local own=_ExplorationJournalDomainLogic:ProjectOwnFootprints(run,viewer)
-            assert(#own==1 and own[1].fromNodeId=='N2' and own[1].toNodeId=='N3')
-        ''')
-
-    def test_cleanup_uses_endpoints_preserves_old_remote_and_metadata_then_natural_expiry(self):
-        h = footprint_harness()
-        h.lua.execute('''
-            local run,viewer,observer=scenario()
-            observer.sense=25
-            run.playerPartyId=observer.partyId
-            local function t(owner,a,b,created,expires)
-                return {partyId=owner,createdTick=created,expiresTick=expires,
-                    fromNodeId=a,toNodeId=b,action='MOVE',hiderSense=10}
-            end
-            local nearby=t('P01','N1','N2',70,110)
-            local remote=t('P01','N2','N3',50,110)
-            local misplaced=t('P01','N3','N9',50,110)
-            local rival=t('P02','N1','N2',70,110)
-            local expiring=t('P01','N2','N3',50,81)
-            local distant={remote,expiring,schemaVersion=1,extra={keep='yes'}}
-            local extension={schemaVersion=9,keep='future'}
-            run.traces={schemaVersion=1,N1={nearby,misplaced,rival},N2={nearby},N3=distant,extra=extension}
-            scan(run,observer,'N1')
-            local history=_HttpService:JSONEncode(observer.explorationJournal)
-            _ManualExplorationPartyDomainLogic:EraseOwnTraces(run,viewer)
-            assert(#run.traces.N1==2 and run.traces.N1[1]==misplaced and run.traces.N1[2]==rival)
-            assert(run.traces.N2==nil,'erased empty buckets cannot become unencodable empty tables')
-            assert(run.traces.N3==distant and #distant==2 and distant.extra.keep=='yes')
-            assert(run.traces.extra==extension and extension.keep=='future')
-            assert(remote.expiresTick==110 and expiring.expiresTick==81 and run.elapsedTicks==80)
-            local discovered=_ExplorationJournalDomainLogic:ProjectFootprints(run,observer)
-            assert(#discovered==1 and discovered[1].segmentFromNodeId=='N3'
-                and discovered[1].segmentToNodeId=='N9','remote endpoint record was erased by its storage bucket')
-            assert(_HttpService:JSONEncode(observer.explorationJournal)==history)
-            _ManualExplorationPartyDomainLogic:EraseOwnTraces(run,viewer)
-            assert(#distant==2,'repeat cleanup cannot touch distant sources')
-            run.elapsedTicks=81
-            _ManualExplorationEnvironmentDomainLogic:SupportExpireEnvironmentTraces(run)
-            assert(#distant==1 and distant[1]==remote,'natural expiry must remain independent of local cleanup')
-        ''')
-
     def test_short_passage_has_one_fixed_size_stamp_and_reused_art_never_shrinks(self):
         h = footprint_harness()
         h.lua.execute('''

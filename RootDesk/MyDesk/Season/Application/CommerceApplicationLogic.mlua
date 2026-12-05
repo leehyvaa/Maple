@@ -389,7 +389,9 @@ script CommerceApplicationLogic extends Logic
 			resources:ReplaceData(resourceData)
 			core:ReplaceData(coreData)
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "WORLD_SHOP_CRYSTAL", forceSave = false, paidReceipt = result.receipt })
+				{ reason = "WORLD_SHOP_CRYSTAL", forceSave = false, paidReceipt = result.receipt,
+					readWitnesses = prior.found == false and {
+						[_PaidCrystalLedgerLogic:ReceiptKey(purchaseId)] = { absent = true } } or nil })
 			result.saveOk = committed.ok
 			if not committed.ok then
 				result.ok = false

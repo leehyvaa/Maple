@@ -6,6 +6,104 @@ script AccountMaintenanceOverlayLogic extends Logic
 	property table Claims = {}
 	property table Retired = {}
 	property table RetiredOrder = {}
+	property Entity RetryButton = "8ef17b64-ca43-4a92-b18b-1886d06f9172"
+	property TextGUIRendererComponent RetryLabel = "8ef17b64-ca43-4a92-b18b-1886d06f9172"
+	property string PendingRecoveryId = ""
+	property number RetryCooldown = 0
+	property number RetryWatchdog = 0
+	property boolean RetryChecking = false
+	property table SettlementDeferralPort = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterSettlementDeferralPort(table port)
+		-- The UI composition root installs the league settlement deferral so this overlay never names that flow.
+		self.SettlementDeferralPort = port
+		-- A notice that arrived before composition still defers its settlement once the port exists.
+		local pending = self._T.pendingDeferrals or {}
+		self._T.pendingDeferrals = nil
+		for _, settlementId in ipairs(pending) do port.defer(settlementId) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- A global logic wires the existing maintenance group even while its blocker is hidden.
+		if isvalid(self.RetryButton) then
+			self._T.retryHandler = self.RetryButton:ConnectEvent(ButtonClickEvent, function() self:RetryPersistence() end)
+			self.RetryButton.Enable = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string PersistenceMessage(string key, string incidentId)
+		-- Resolve presentation copy on the client; never send account data in recovery UI messages.
+		return _PresentationCopyCatalogLogic:Text(key) .. "\n"
+			.. _PresentationCopyCatalogLogic:Text("ui.support.persistence_incident") .. " " .. incidentId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RetryPersistence()
+		-- Legacy bound callback only: automatic server recovery owns the budget; the hidden button cannot restart it.
+		return
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveBackgroundRecovery(string incidentId, string settlementId)
+		-- A bounded server task protects the affected economy without owning the global input layer.
+		local first = not self.Retired["PERSISTENCE:" .. incidentId]
+		self:Release("PERSISTENCE", incidentId)
+		if first then
+			_ToastPresenterLogic:ShowLocalized("ui.support.persistence_background", {}, "WARNING", "persistence:" .. incidentId)
+		end
+		local deferral = self.SettlementDeferralPort
+		if deferral ~= nil then deferral.defer(settlementId)
+		else
+			self._T.pendingDeferrals = self._T.pendingDeferrals or {}
+			table.insert(self._T.pendingDeferrals, settlementId)
+		end
+		log("[VRF] PERSIST_BACKGROUND_NOTICE blocked=" .. tostring(_UIScreenStateLogic.AccountMaintenanceBlocked))
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveRecoveryPending(string incidentId, number retryAfterSeconds)
+		-- A bounded round ended without proof; stop the spinner and provide a deliberate retry.
+		if incidentId == "" or self.Retired["PERSISTENCE:" .. incidentId] then return end
+		self.PendingRecoveryId = incidentId
+		self.RetryCooldown = math.max(0, retryAfterSeconds)
+		self.RetryChecking, self.RetryWatchdog = false, 0
+		self:SetClaim("PERSISTENCE", incidentId, self:PersistenceMessage("ui.support.persistence_pending", incidentId), 100)
+		log("[VRF] PERSIST_RECOVERY_RETRY_AVAILABLE id=" .. incidentId .. " delay=" .. tostring(self.RetryCooldown))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- UI-only countdown; no automatic RPC, storage access, or hidden polling after exhaustion.
+		local expired = {}
+		local changed = false
+		for source, claim in pairs(self.Claims) do
+			if claim.waitRecoveryArmed then
+				claim.elapsed = (claim.elapsed or 0) + math.max(0, delta)
+				if claim.elapsed >= 2 and not claim.nonblocking then
+					claim.nonblocking = true
+					changed = true
+					pcall(function() _ToastPresenterLogic:ShowLocalized("ui.support.loading", {}, "INFO", "maintenance-wait:" .. claim.id) end)
+				end
+				if claim.elapsed >= 10 then table.insert(expired, {source=source, id=claim.id}) end
+			end
+		end
+		if changed then self:RenderSafely() end
+		for _, claim in ipairs(expired) do self:Release(claim.source, claim.id) end
+		if self.PendingRecoveryId == "" then return end
+		local before = math.ceil(self.RetryCooldown)
+		self.RetryCooldown = math.max(0, self.RetryCooldown - delta)
+		if self.RetryChecking then
+			self.RetryWatchdog = math.max(0, self.RetryWatchdog - delta)
+			if self.RetryWatchdog == 0 then
+				self.RetryChecking = false
+				self:SetClaim("PERSISTENCE", self.PendingRecoveryId,
+					self:PersistenceMessage("ui.support.persistence_pending", self.PendingRecoveryId), 100)
+			end
+		elseif before ~= math.ceil(self.RetryCooldown) then self:Render() end
+	end
 
 	@ExecSpace("ClientOnly")
 	method void SetClaim(string source, string claimId, string message, integer priority)
@@ -14,14 +112,19 @@ script AccountMaintenanceOverlayLogic extends Logic
 		local previous = self.Claims[source]
 		if previous ~= nil and previous.id == claimId and previous.priority > priority then return end
 		if previous ~= nil and previous.id ~= claimId then self:Retire(source, previous.id) end
-		self.Claims[source] = { id = claimId, message = message, priority = priority }
-		self:Render()
+		-- Display expiry is mandatory protection; the kill switch controls new automatic reads, not this cleanup.
+		local armed = true
+		local same = previous ~= nil and previous.id == claimId
+		self.Claims[source] = { id = claimId, message = message, priority = priority,
+			waitRecoveryArmed=same and previous.waitRecoveryArmed or armed,
+			elapsed=same and previous.elapsed or 0, nonblocking=same and previous.nonblocking or false }
+		self:RenderSafely()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Retire(string source, string claimId)
 		-- Bound late-RPC suppression to this client play session.
-		if source ~= "PERSISTENCE" then return end
+		if source ~= "PERSISTENCE" and source ~= "RESET" then return end
 		local key = source .. ":" .. claimId
 		if self.Retired[key] then return end
 		self.Retired[key] = true
@@ -33,8 +136,24 @@ script AccountMaintenanceOverlayLogic extends Logic
 	method void Release(string source, string claimId)
 		-- A late success only releases its matching claim, never a newer incident or account reset.
 		self:Retire(source, claimId)
+		if source == "PERSISTENCE" and self.PendingRecoveryId == claimId then
+			self.PendingRecoveryId, self.RetryCooldown, self.RetryWatchdog, self.RetryChecking = "", 0, 0, false
+		end
 		if self.Claims[source] ~= nil and self.Claims[source].id == claimId then self.Claims[source] = nil end
-		self:Render()
+		self:RenderSafely()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSafely()
+		-- A copy/layout callback failure must not retain a dead visual input owner.
+		local ok = pcall(function() self:Render() end)
+		if ok then return end
+		local blocked = false
+		for _, claim in pairs(self.Claims) do if not claim.nonblocking then blocked = true end end
+		pcall(function() _UIScreenStateLogic.AccountMaintenanceBlocked = blocked end)
+		pcall(function() _UIPresentationOverlayOrderLogic.AccountMaintenanceBlocked = blocked end)
+		pcall(function() if isvalid(self.Blocker) then self.Blocker.Enable = blocked end end)
+		log_warning("DE-UI MAINTENANCE_RENDER_FAILED blocked=" .. tostring(blocked))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -42,13 +161,27 @@ script AccountMaintenanceOverlayLogic extends Logic
 		-- Reuse the existing full-screen maintenance asset and its topmost input-blocking order.
 		local selected = nil
 		for _, claim in pairs(self.Claims) do
-			if selected == nil or claim.priority > selected.priority then selected = claim end
+			if not claim.nonblocking and (selected == nil or claim.priority > selected.priority) then selected = claim end
 		end
 		local blocked = selected ~= nil
 		_UIScreenStateLogic.AccountMaintenanceBlocked = blocked
 		_UIPresentationOverlayOrderLogic.AccountMaintenanceBlocked = blocked
 		if isvalid(self.Blocker) then self.Blocker.Enable = blocked end
 		if isvalid(self.Message) and selected ~= nil then self.Message.Text = selected.message end
+		local retryVisible = selected ~= nil and selected == self.Claims["PERSISTENCE"] and selected.priority == 100
+			and selected.id == self.PendingRecoveryId and self.PendingRecoveryId ~= ""
+		if selected ~= nil and selected.waitRecoveryArmed then retryVisible = false end
+		if isvalid(self.RetryButton) then
+			self.RetryButton.Enable = retryVisible
+			if self.RetryButton.ButtonComponent ~= nil then
+				self.RetryButton.ButtonComponent.Enable = retryVisible and not self.RetryChecking and self.RetryCooldown <= 0
+			end
+		end
+		if retryVisible and isvalid(self.RetryLabel) then
+			self.RetryLabel.Text = _PresentationCopyCatalogLogic:Text(self.RetryChecking
+				and "ui.support.persistence_retry_checking" or "ui.support.persistence_retry")
+			if self.RetryCooldown > 0 then self.RetryLabel.Text ..= " (" .. tostring(math.ceil(self.RetryCooldown)) .. ")" end
+		end
 		if blocked then _UIPresentationOverlayOrderLogic:EnsureGlobalOrder() end
 		log("[VRF] ACCOUNT_STATUS_OVERLAY blocked=" .. tostring(blocked) .. " id=" .. tostring(selected ~= nil and selected.id or ""))
 	end
@@ -57,6 +190,22 @@ script AccountMaintenanceOverlayLogic extends Logic
 	method void ReceivePersistence(string incidentId, string state)
 		-- Targeted server notification, independent of gameplay request readiness and modal navigation.
 		if state == "DONE" then self:Release("PERSISTENCE", incidentId); return end
+		if state == "PROTECTED" then
+			if incidentId == "" or self.Retired["PERSISTENCE:" .. incidentId] then return end
+			local previous = self.Claims.PERSISTENCE
+			if previous ~= nil and previous.id ~= incidentId then self:Retire("PERSISTENCE", previous.id) end
+			local same = previous ~= nil and previous.id == incidentId
+			local copied, message = pcall(function() return self:PersistenceMessage("ui.support.domain_unavailable", incidentId) end)
+			self.Claims.PERSISTENCE = { id=incidentId, priority=201, waitRecoveryArmed=true,
+				elapsed=same and previous.elapsed or 0, nonblocking=true,
+				message=copied and message or "" }
+			if self.PendingRecoveryId == incidentId then
+				self.PendingRecoveryId, self.RetryCooldown, self.RetryWatchdog, self.RetryChecking = "", 0, 0, false
+			end
+			self:RenderSafely()
+			pcall(function() _ToastPresenterLogic:ShowLocalized("ui.support.domain_unavailable", {}, "WARNING", "protected:" .. incidentId) end)
+			return
+		end
 		local key = state == "TERMINAL" and "ui.support.persistence_reconnect" or "ui.support.persistence_checking"
 		local message = _PresentationCopyCatalogLogic:Text(key) .. "\n"
 			.. _PresentationCopyCatalogLogic:Text("ui.support.persistence_incident") .. " " .. incidentId
@@ -66,6 +215,11 @@ script AccountMaintenanceOverlayLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- A barrier never carries into a later client session.
+		if isvalid(self.RetryButton) and self._T.retryHandler ~= nil then
+			self.RetryButton:DisconnectEvent(ButtonClickEvent, self._T.retryHandler)
+		end
+		self._T.retryHandler = nil
+		self.PendingRecoveryId, self.RetryCooldown, self.RetryWatchdog, self.RetryChecking = "", 0, 0, false
 		self.Claims, self.Retired, self.RetiredOrder = {}, {}, {}
 		self:Render()
 	end

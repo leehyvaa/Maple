@@ -1,0 +1,197 @@
+@Logic
+script TacticalBagUILogic extends Logic
+
+	-- The bag's tactical gear row (never plundered, gone at run end) and its detail panel. Map gear
+	-- (scout circle, trap kit) is used from here with USE_TACTICAL_GEAR; combat gear shows a hint only.
+
+	property table Bindings = {}
+
+	property integer DetailSlot = 0
+
+	property integer SeenTrapNotice = -1
+
+	property string SeenRunId = ""
+
+	property integer SeenRetreatMoves = 0
+
+	@ExecSpace("ClientOnly")
+	method Entity Control(string path)
+		-- Resolves one control below the bag panel by its authored path.
+		return _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/InventoryRoot/" .. path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetText(string path, string text)
+		-- Writes plain runtime text; a missing control only skips presentation.
+		local entity = self:Control(path)
+		if isvalid(entity) then entity.TextGUIRendererComponent.Text = text or "" end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Wire(string path, any callback)
+		-- Connects one button and remembers the connection for OnEndPlay.
+		local entity = self:Control(path)
+		if not isvalid(entity) then
+			log_warning("DE-TACTICAL BAG_CONTROL_MISSING path=" .. path)
+			return
+		end
+		local connection = entity:ConnectEvent(ButtonClickEvent, callback)
+		table.insert(self.Bindings, { entity = entity, connection = connection })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Wires the three gear slots and the detail panel once per session.
+		for index = 1, 3 do
+			self:Wire("Tactical/Slot" .. tostring(index), function() self:OpenDetail(index) end)
+		end
+		self:Wire("TacticalDetail/Use", function() self:UseSelected() end)
+		self:Wire("TacticalDetail/Close", function() self:CloseDetail() end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Disconnects every bag gear button at session end.
+		for _, binding in ipairs(self.Bindings or {}) do
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
+		end
+		self.Bindings = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetSlots()
+		-- Projected gear slots of the local squad, or an empty list.
+		local c = _ManualExplorationBagUILogic:GetContext("default")
+		local party = c ~= nil and c.GetPlayerParty() or nil
+		return party ~= nil and party.tacticalGear or {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FindSlot(integer index)
+		-- One projected slot by its server slot index.
+		for _, slot in ipairs(self:GetSlots()) do
+			if slot.slotIndex == index then return slot end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Paints the gear row from the last projection and surfaces a sprung-trap notice once.
+		local c = _ManualExplorationBagUILogic:GetContext("default")
+		local party = c ~= nil and c.GetPlayerParty() or nil
+		local run = c ~= nil and c.GetRun() or nil
+		local row = self:Control("Tactical")
+		if not isvalid(row) then return end
+		local slots = party ~= nil and party.tacticalGear or nil
+		row.Enable = slots ~= nil
+		self:SetText("Tactical/Title", _PresentationCopyCatalogLogic:Text("ui.manual.tactical_gear.title"))
+		for index = 1, 3 do
+			local path = "Tactical/Slot" .. tostring(index)
+			local slot = self:FindSlot(index)
+			local icon = self:Control(path .. "/Icon")
+			if isvalid(icon) then
+				icon.Enable = slot ~= nil
+				if slot ~= nil then
+					icon.SpriteGUIRendererComponent.ImageRUID = slot.iconRuid or ""
+					icon.SpriteGUIRendererComponent.Color = slot.state == "USED" and Color(0.45, 0.45, 0.45, 0.6) or Color(1, 1, 1, 1)
+				end
+			end
+			self:Control(path .. "/Empty").Enable = slot == nil
+			self:Control(path .. "/Used").Enable = slot ~= nil and slot.state == "USED"
+			self:SetText(path .. "/Tier", slot ~= nil and _PresentationCopyCatalogLogic:Text("ui.facility.workshop.tier." .. tostring(slot.tier)) or "")
+		end
+		local runId = run ~= nil and tostring(run.runId or "") or ""
+		-- A detail panel left open belongs to the previous run's slot of the same number.
+		if runId ~= self.SeenRunId and self.DetailSlot > 0 then self:CloseDetail() end
+		if self.DetailSlot > 0 then self:RenderDetail() end
+		local sequence = party ~= nil and (party.tacticalTrapNoticeSequence or 0) or 0
+		-- A smoke retreat hands out free moves that must be spent at once; say so the moment they appear
+		-- (also on the first paint after a reconnect, when the moves are already waiting).
+		local moves = party ~= nil and (party.tacticalRetreatMoves or 0) or 0
+		if moves > 0 and self.SeenRetreatMoves == 0 then
+			_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Format("ui.manual.tactical_gear.retreat_moves", { moves }),
+				"TACTICAL_RETREAT_MOVES")
+		end
+		self.SeenRetreatMoves = moves
+		if runId ~= self.SeenRunId then
+			self.SeenRunId, self.SeenTrapNotice = runId, sequence
+		elseif runId ~= "" and sequence > self.SeenTrapNotice then
+			self.SeenTrapNotice = sequence
+			_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.manual.tactical_gear.trap_triggered"), "TACTICAL_TRAP_TRIGGERED")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenDetail(integer index)
+		-- Shows one carried gear's effect; map gear gets a use button while the bag may be edited.
+		if self:FindSlot(index) == nil then return end
+		self.DetailSlot = index
+		local panel = self:Control("TacticalDetail")
+		if isvalid(panel) then panel.Enable = true end
+		self:RenderDetail()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CloseDetail()
+		-- Hides the detail panel.
+		self.DetailSlot = 0
+		local panel = self:Control("TacticalDetail")
+		if isvalid(panel) then panel.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanUse(table slot)
+		-- Map gear is usable on the same idle map moments as the bag commands; the server decides again.
+		if slot == nil or slot.state ~= "READY" or slot.useContext ~= "MAP" then return false end
+		if not _ManualExplorationBagUILogic:CanEdit("default") then return false end
+		local c = _ManualExplorationBagUILogic:GetContext("default")
+		local party = c ~= nil and c.GetPlayerParty() or nil
+		if party == nil or (party.tacticalRetreatMoves or 0) > 0 then return false end
+		return slot.kind ~= "TRAP_KIT" or party.canPlaceTrap == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderDetail()
+		-- Fills the detail panel for the open slot.
+		local slot = self:FindSlot(self.DetailSlot)
+		if slot == nil then
+			self:CloseDetail()
+			return
+		end
+		local snapshot = _GrowthItemCatalogLogic:GetSnapshot()
+		local icon = self:Control("TacticalDetail/Icon")
+		icon.SpriteGUIRendererComponent.ImageRUID = slot.iconRuid or ""
+		icon.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1)
+		self:SetText("TacticalDetail/Name", _GrowthItemCatalogLogic:ItemName(snapshot, slot.gearId))
+		self:SetText("TacticalDetail/Meta", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.tier." .. tostring(slot.tier))
+			.. " · " .. _PresentationCopyCatalogLogic:Text(slot.useContext == "COMBAT" and "ui.facility.workshop.use_combat" or "ui.facility.workshop.use_map"))
+		self:SetText("TacticalDetail/Effect", _WorkshopUILogic:EffectText(slot))
+		local note = ""
+		if slot.state == "USED" then
+			note = _PresentationCopyCatalogLogic:Text("ui.combat.tactical.used")
+		elseif slot.useContext == "COMBAT" then
+			note = _PresentationCopyCatalogLogic:Text("ui.manual.tactical_gear.combat_only")
+		elseif not self:CanUse(slot) then
+			note = _PresentationCopyCatalogLogic:Text("ui.manual.tactical_gear.unavailable")
+		end
+		self:SetText("TacticalDetail/Note", note)
+		local use = self:Control("TacticalDetail/Use")
+		if isvalid(use) then
+			use.Enable = slot.useContext == "MAP" and slot.state == "READY"
+			use.SpriteGUIRendererComponent.Color = self:CanUse(slot) and Color(1, 1, 1, 1) or Color(0.62, 0.66, 0.72, 1)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UseSelected()
+		-- Sends USE_TACTICAL_GEAR for the open map slot; the reply re-renders the map and the row.
+		local slot = self:FindSlot(self.DetailSlot)
+		if not self:CanUse(slot) then return end
+		local c = _ManualExplorationBagUILogic:GetContext("default")
+		if c == nil then return end
+		log("[VRF] DE-TACTICAL BAG_USE slot=" .. tostring(slot.slotIndex) .. " gear=" .. tostring(slot.gearId))
+		self:CloseDetail()
+		c.SendCommand("USE_TACTICAL_GEAR", tostring(slot.slotIndex))
+	end
+end

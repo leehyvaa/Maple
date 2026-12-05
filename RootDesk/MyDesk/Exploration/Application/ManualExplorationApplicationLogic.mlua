@@ -41,11 +41,14 @@ script ManualExplorationApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartRun(Entity owner, integer expectedVersion, string clientActionId, string requestContext, string dungeonId, string squadId)
+	method table StartRun(Entity owner, integer expectedVersion, string clientActionId, string requestContext, string dungeonId, string squadId, string tacticalLoadout)
 		-- Reconciles character locks from canonical ActiveRun inside the same dispatch transaction.
 		if not _HeadlessCombatLogic.IsReady then
 			return self:Failure("SIM_NOT_READY", "error.internal_error", expectedVersion)
 		end
+		-- A merged-dungeon start appends "|WAVE=<ADVANCE|REAR>" to the run context (2026-10-24).
+		local contextBase, expeditionWave = string.match(requestContext or "", "^(.*)|WAVE=(%u+)$")
+		if contextBase ~= nil then requestContext = contextBase else expeditionWave = "" end
 		local rewardMode = requestContext == "PRACTICE" and "PRACTICE" or "STANDARD"
 		local mutationDifficulty = nil
 		if string.sub(requestContext or "", 1, 9) == "MUTATION:" then
@@ -75,6 +78,13 @@ script ManualExplorationApplicationLogic extends Logic
 			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		}
+		local deferKeys = { _PersistenceDomainRegistryLogic.ActiveRunKey, _PersistenceDomainRegistryLogic.CharactersKey,
+			_PersistenceDomainRegistryLogic.ResourcesKey }
+		if (tacticalLoadout or "") ~= "" then
+			-- The carried tactical gear is deducted from the inventory in this same dispatch.
+			table.insert(participants, { target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey })
+			table.insert(deferKeys, _PersistenceDomainRegistryLogic.InventoryKey)
+		end
 		-- Daily attempt missions count at settlement (GameplayFactOutboxLogic.StageExplorationAttempt), not here.
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unitOfWork.ok then
@@ -93,7 +103,8 @@ script ManualExplorationApplicationLogic extends Logic
 			clientActionId = clientActionId, dungeonId = dungeonId, squadId = squadId, squadComponent = squads,
 			characterData = characters, inventory = inventory, pendingJobs = pending, resources = resources,
 			requestedRewardMode = rewardMode, rivalSnapshotCandidates = {},
-			mutationDifficulty = mutationDifficulty }
+			mutationDifficulty = mutationDifficulty, tacticalLoadout = tacticalLoadout or "",
+			expeditionWave = expeditionWave }
 		local preflight = runState:PreflightStartRun(manualStartRequest)
 		if not preflight.ok then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
@@ -108,9 +119,10 @@ script ManualExplorationApplicationLogic extends Logic
 			end
 			if squadId ~= _SquadRuleCatalogLogic:GetLeagueSquadId() then
 				local core = owner:GetComponent("script.PlayerCoreDataComponent")
+				-- Merged dungeons query at the chosen wave's power; classic dungeons keep their own.
 				rivalQuery = _SharedEndgameStorageLogic:QueryDungeonSnapshots(DateTime.UtcNow.Elapsed,
 					core ~= nil and core:GetOrCreatePublicOwnerId() or "",
-					(_DungeonCatalogLogic:GetDungeon(dungeonId) or {}).recommendedPower or 0)
+					_MergedDungeonPolicyLogic:GetWaveRecommendedPower(_DungeonCatalogLogic:GetDungeon(dungeonId), expeditionWave))
 			end
 		end
 			manualStartRequest.rivalSnapshotCandidates = rivalQuery.ok and (rivalQuery.snapshots or {}) or {}
@@ -149,8 +161,7 @@ script ManualExplorationApplicationLogic extends Logic
 				-- loss before that flush loses the RAM-only run together with its unsaved charge (never a
 				-- free reward); the run lock is re-derived from the header (ReconcileRunLocks).
 				local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, { reason = "MANUAL_DISPATCH", forceSave = false,
-					deferKeys = { _PersistenceDomainRegistryLogic.ActiveRunKey, _PersistenceDomainRegistryLogic.CharactersKey,
-						_PersistenceDomainRegistryLogic.ResourcesKey } })
+					deferKeys = deferKeys })
 				if not committed.ok then
 					if ephemeral ~= nil then runState:DiscardEphemeralRuntimeDraft(ephemeral.runId, ephemeral.token) end
 					result.ok = false
@@ -162,11 +173,9 @@ script ManualExplorationApplicationLogic extends Logic
 				result.replay = nil
 					publicSnapshot = nil
 					log_error("DE-PH1 MANUAL_DISPATCH_SAVE_FAILED")
-				elseif ephemeral ~= nil and not runState:PublishEphemeralRuntime(ephemeral.runId, ephemeral.token) then
-					log_error("DE-EPHEMERAL MANUAL_RUNTIME_PUBLISH_FAILED run=" .. tostring(ephemeral.runId))
-					owner:GetComponent("script.PlayerDBManagerComponent"):BlockUnsafeSaves("EPHEMERAL_RUNTIME_PUBLISH_FAILED")
-					result.ok = false
-					result.code = "RUNTIME_PUBLISH_FAILED"
+				elseif ephemeral ~= nil then
+					local published=_ManualRuntimeRecoveryLogic:Publish(owner,ephemeral,requestContext,clientActionId,publicSnapshot)
+					if not published.ok then result.ok=false;result.code=published.code end
 				end
 			end
 		if result.ok and publicSnapshot ~= nil then
@@ -235,7 +244,12 @@ script ManualExplorationApplicationLogic extends Logic
 			local manual = previous.run.manual
 			local party = manual ~= nil and manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
 			if party == nil then return self:Failure("PARTY_NOT_FOUND", "", previous.version) end
-			if party.bossEngaged == true then
+			local live = manual.liveCombat
+			if live ~= nil and replay.bossInstanceId == live.streamId then
+				-- A live monster/rival stream resumes from its retained cues; a faulted clock gets one more attempt.
+				local retried = runState:RetryLiveCombat(runId, live.streamId)
+				if not retried.ok then return self:Failure(retried.code, "", previous.version) end
+			elseif party.bossEngaged == true then
 				if replay.bossInstanceId ~= party.sharedBossReplayInstanceId or replay.combatId ~= party.sharedBossReplayCombatId then
 					return self:Failure("BATTLE_REPLAY_ID_MISMATCH", "", previous.version)
 				end

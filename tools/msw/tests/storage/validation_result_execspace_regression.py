@@ -13,13 +13,17 @@ from lupa.lua54 import LuaRuntime
 
 class ValidationResultExecSpaceRegression(unittest.TestCase):
     def setUp(self):
-        # Avoid the broad harness bootstrap: only these two authored classes are needed.
+        # Avoid the broad harness bootstrap: only these authored classes are needed.
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         helper = (ROOT / 'RootDesk/MyDesk/Shared/Common/ValidationResultLogic.mlua').read_text(
             encoding='utf-8-sig')
         caller = (ROOT / 'RootDesk/MyDesk/Shared/Presentation/Catalog/UIPresentationRuleCatalogLogic.mlua').read_text(
             encoding='utf-8-sig')
-        for name, source in (('ValidationResultLogic', helper), ('UIPresentationRuleCatalogLogic', caller)):
+        # f9e6f4e3a: the catalog reads its dataset through the authored repository boundary.
+        repository = (ROOT / 'RootDesk/MyDesk/Shared/Compat/GameDataRepositoryLogic.mlua').read_text(
+            encoding='utf-8-sig')
+        for name, source in (('ValidationResultLogic', helper), ('UIPresentationRuleCatalogLogic', caller),
+                             ('GameDataRepositoryLogic', repository)):
             obj = self.lua.table()
             self.lua.globals()['_' + name] = obj
             for field, expression in property_initializers(source):

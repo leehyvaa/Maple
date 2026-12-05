@@ -52,8 +52,9 @@ class RandomPolicyNotice(unittest.TestCase):
                 fixture(state,false,0)
                 _FacilityManagementUILogic:StartJob('SCOUT','1')
                 _ExpeditionMaintenanceUILogic:ToggleInheritanceBooster()
-                _MagicEngravingActionControllerLogic:ExecuteRefine({},snapshot,'blade',1,false,nil,{})
-                _MagicEngravingActionControllerLogic:ExecuteOptionChange({},snapshot,'blade',1,'engraving_scroll_chaos',nil,{})
+                local engravingSession={canMutate=function()return true end}
+                _MagicEngravingActionControllerLogic:ExecuteRefine({},snapshot,'blade',1,false,nil,engravingSession)
+                _MagicEngravingActionControllerLogic:ExecuteOptionChange({},snapshot,'blade',1,'engraving_scroll_chaos',nil,engravingSession)
                 _ShopUILogic:OpenPurchaseConfirm(1)
                 assert(#messages==5,tostring(#messages))
                 local expected='ui.random.restricted'

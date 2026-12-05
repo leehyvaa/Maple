@@ -302,7 +302,8 @@ script ExplorationCheckpointStorageLogic extends Logic
 				.. " bytes=" .. tostring(#raw) .. " expectedChunks=" .. tostring(count)
 				.. " writtenChunks=" .. tostring(written ~= nil and #written or 0))
 			self:DiscardUnpublished(owner, reference)
-			return { ok = false, code = "CHECKPOINT_SAVE_FAILED" }
+			return { ok = false, code = "CHECKPOINT_SAVE_FAILED", nativeCode = code,
+				failureStage = "ARCHIVE_CHUNK_WRITE", detailCode = code ~= 0 and "NATIVE_WRITE_FAILED" or "ACK_INCOMPLETE" }
 		end
 		local verified = {}
 		for index = 1, #written do
@@ -315,7 +316,8 @@ script ExplorationCheckpointStorageLogic extends Logic
 				log_warning("DE-STORAGE CHECKPOINT_WRITE_ACK_INVALID method=" .. methodName
 					.. " storageCode=" .. tostring(code) .. " index=" .. tostring(index) .. " chunks=" .. tostring(count))
 				self:DiscardUnpublished(owner, reference)
-				return { ok = false, code = "CHECKPOINT_SAVE_FAILED" }
+				return { ok = false, code = "CHECKPOINT_SAVE_FAILED", nativeCode = code,
+					failureStage = "ARCHIVE_CHUNK_WRITE", detailCode = "ACK_KEYS_INVALID" }
 			end
 			verified[key] = true
 		end

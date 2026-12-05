@@ -6,8 +6,9 @@ end
 local coordinatorClass = _PlayerSaveCoordinatorComponent
 local function account()
     local owner = {Id='review-owner'}
-    local manager = {LoadComplete=true, LoadSucceeded=true, RequestReady=true}
-    local coordinator = setmetatable({Entity=owner, Closing=false, OperationInProgress=false, WriteInProgress=false}, {__index=coordinatorClass})
+    local manager = {LoadComplete=true, LoadSucceeded=true, RequestReady=true, _T={}}
+    -- Each component instance owns its native transient table (_T), as in Maker.
+    local coordinator = setmetatable({Entity=owner, Closing=false, OperationInProgress=false, WriteInProgress=false, _T={}}, {__index=coordinatorClass})
     owner.GetComponent=function(self,name)
         if name=='script.PlayerDBManagerComponent' then return manager end
         if name=='script.PlayerSaveCoordinatorComponent' then return coordinator end
@@ -99,7 +100,6 @@ end
 do
     local view={SessionActive=true,RequestPhase='LOADING:REFRESH',_T={dispatchReadId='current',dispatchReadScope='DISPATCH_MEMBERS'},Snapshot={original=true},SelectedGrade='LOWER',SelectedDetailCharacterId=''}
     view._T.dispatchSession = _UIScreenRequestSessionLogic:Begin()
-    _UIScreenRequestSessionLogic:Track(view._T.dispatchSession,"GetDispatchData","current")
     view.LoadCatalog=function()return true end
     view.ApplyMutationConfigs=_ExpeditionDispatchUILogic.ApplyMutationConfigs
     view.RefreshDungeonSelection=function() end -- Rendering port only; mutation normalization/replacement is authored.
@@ -110,7 +110,12 @@ do
     _UIPresentationEventBusLogic={DecodeObject=function(self,payload)return payload end}
     local lifecycle=_ExpeditionDispatchLifecycleSupportLogic
     setmetatable(view,{__index=_ExpeditionDispatchUILogic})
-    lifecycle:Install('dispatch-review',view:BuildDispatchContext())
+    local context=view:BuildDispatchContext()
+    lifecycle:Install('dispatch-review',context)
+    -- 0c64c4058: the members read is owned like RequestDispatchData does (recovery owner + session).
+    local recovery=_ExpeditionDispatchRequestRecoveryLogic
+    recovery:Install(context)
+    check(recovery:Track('GetDispatchData','current','DISPATCH_MEMBERS'),'members read tracked')
     lifecycle:ApplyDispatchRequestResult('dispatch-review',{Action='GetDispatchData'},{ok=true,clientActionId='old',payloadJson={dispatchOverview=true}})
     check(view.Snapshot.original and view.RequestPhase=='LOADING:REFRESH','old visit cannot consume members read')
     check(view.MutationConfigs.FOREST.monsterAtk==1,'old visit cannot alter mutation config')
@@ -124,7 +129,7 @@ do
     ownedPayload.mutationConfigs.RUINS.monsterAtk=3
     check(view.MutationConfigs.RUINS.monsterAtk==2,'authored normalization detaches mutation config from payload')
     view.RequestPhase='LOADING:REFRESH'; view._T.dispatchReadId='next'; view._T.dispatchReadScope='DISPATCH_MEMBERS'
-    check(_UIScreenRequestSessionLogic:Track(view._T.dispatchSession,'GetDispatchData','next'),'next dispatch read tracked')
+    check(recovery:Track('GetDispatchData','next','DISPATCH_MEMBERS'),'next dispatch read tracked')
     lifecycle:ApplyDispatchRequestResult('dispatch-review',{Action='GetDispatchData'},{ok=true,clientActionId='next',payloadJson={dispatchOverview=false,inventory={},characters={1},mutationConfigs={schemaVersion=1}}})
     check(view.MutationConfigs.RUINS==nil and view.MutationConfigs.schemaVersion==1,'empty authoritative map clears prior mutation theme')
 end

@@ -8,7 +8,8 @@ function applyMaintenanceSkillIcons(b) {
   const slot = a + '/SkillBoxContainer/SkillBoxTemplate';
   const tip = 'ScreenRoot/SkillTooltip';
   const flat = 'c26a3cc43a2347979a54ad4d35292271';
-  b.patch(a+'/SkillBoxContainer',{pos:[500,-92],rect_size:[600,116]});
+  // Lowered from -92 for the soul stone row under the equipment slots (patch_soul_stone_ui.cjs, 2026-10-22).
+  b.patch(a+'/SkillBoxContainer',{pos:[500,-128],rect_size:[600,116]});
   b.upsertComponent(a+'/SkillBoxContainer',S,{ImageRUID:{DataId:flat},Type:0,Color:{r:.08,g:.13,b:.2,a:1},RaycastTarget:false});
   b.patch(slot,{anchor:'middle-center',pivot:[.5,.5],pos:[0,0],rect_size:[80,80]});
   // The existing slot palette tints only the exposed four-pixel outer rim.

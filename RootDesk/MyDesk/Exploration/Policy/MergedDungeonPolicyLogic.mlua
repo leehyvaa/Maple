@@ -1,0 +1,249 @@
+@Logic
+script MergedDungeonPolicyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms the merged-dungeon policy is registered before runs read band content.
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH MERGED_DUNGEON_POLICY_READY") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSources(string dungeonId)
+		-- Returns { dungeon, outer, inner } catalog rows for a merged dungeon, or nil for every other dungeon.
+		-- An empty id would resolve to the catalog's first row, so it is never merged. Cached per loaded catalog
+		-- (hot combat and farming paths ask per node); callers treat the rows as read-only.
+		if (dungeonId or "") == "" or string.sub(dungeonId, 1, 8) == "DUN_MUT_" then return nil end
+		local catalogSource = _DungeonCatalogLogic.DungeonOrder
+		if catalogSource == nil or self._T.sourcesCatalog ~= catalogSource then
+			self._T.sourcesCatalog = catalogSource
+			self._T.sourcesById = {}
+		end
+		local cached = self._T.sourcesById[dungeonId]
+		if cached ~= nil then return cached ~= false and cached or nil end
+		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId or "")
+		local result = false
+		if dungeon ~= nil and (dungeon.innerSourceDungeonId or "") ~= "" then
+			local outer = _DungeonCatalogLogic:GetDungeon(dungeon.outerSourceDungeonId)
+			local inner = _DungeonCatalogLogic:GetDungeon(dungeon.innerSourceDungeonId)
+			if outer ~= nil and inner ~= nil then result = { dungeon = dungeon, outer = outer, inner = inner } end
+		end
+		if catalogSource ~= nil then self._T.sourcesById[dungeonId] = result end
+		return result ~= false and result or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsMergedDungeon(string dungeonId)
+		-- True only for catalog rows that name an inner source.
+		return self:GetSources(dungeonId) ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetNodeBand(table run, string nodeId)
+		-- The band is frozen on the session layout seat; the catalog row is only a fallback for older copies.
+		local frozen = run ~= nil and run.frozenNodeLayout ~= nil and run.frozenNodeLayout[nodeId or ""] or nil
+		if frozen ~= nil and (frozen.depthBand or "") ~= "" then return frozen.depthBand end
+		local node = _DungeonCatalogLogic:GetNode(nodeId or "")
+		return node ~= nil and (node.depthBand or "") or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveNodeSource(table run, string nodeId)
+		-- Content source for one node of a merged run: INNER seats read the higher source, GATE and OUTER seats the
+		-- lower one. Returns nil for classic and mutation runs so their callers keep their own path untouched.
+		local sources = self:GetSources(run ~= nil and run.dungeonId or "")
+		if sources == nil then return nil end
+		local source = self:GetNodeBand(run, nodeId) == "INNER" and sources.inner or sources.outer
+		return self:BuildSourceView(source)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveInnerSource(table run)
+		-- Boss, hidden boss and dimensional invasion always read the higher source; nil outside merged runs.
+		local sources = self:GetSources(run ~= nil and run.dungeonId or "")
+		return sources ~= nil and self:BuildSourceView(sources.inner) or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveOuterSource(table run)
+		-- The mid-bosses are the lower source's boss; nil outside merged runs.
+		local sources = self:GetSources(run ~= nil and run.dungeonId or "")
+		return sources ~= nil and self:BuildSourceView(sources.outer) or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveCombatSource(table run, string nodeId, string encounterKind)
+		-- Combat content for a merged run: the boss, hidden boss and dimensional invasion read the inner source, a
+		-- mid-boss is the outer source's boss, and every other fight reads the source of the node's band.
+		-- Returns nil outside merged runs. repositoryKind is the kind the combat catalog builds.
+		local source = nil
+		local repositoryKind = encounterKind
+		if encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS" or encounterKind == "DIMENSIONAL_BOSS" then
+			source = self:ResolveInnerSource(run)
+		elseif encounterKind == "MID_BOSS" then
+			source = self:ResolveOuterSource(run)
+			repositoryKind = "BOSS"
+		else
+			source = self:ResolveNodeSource(run, nodeId)
+		end
+		if source == nil then return nil end
+		source.repositoryKind = repositoryKind
+		return source
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ResolveCombatGradeOrder(table run, string nodeId, string encounterKind)
+		-- Grade order of the source a merged fight reads; 0 outside merged runs so callers keep their own lookup.
+		local source = self:ResolveCombatSource(run, nodeId, encounterKind)
+		return source ~= nil and (source.gradeOrder or 1) or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSourceView(table source)
+		-- Flat view of the classic row a merged node reads.
+		return { dungeonId = source.dungeonId, grade = source.grade, gradeOrder = source.gradeOrder,
+			themeId = source.themeId, recommendedPower = source.recommendedPower }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveNodeDungeonId(table run, string nodeId)
+		-- Dungeon id whose content rows this node reads (the run's own id outside merged runs).
+		local source = self:ResolveNodeSource(run, nodeId)
+		return source ~= nil and source.dungeonId or (run ~= nil and (run.dungeonId or "") or "")
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveNodeGrade(table run, string nodeId)
+		-- Grade name this node's rewards use (the run's own grade outside merged runs).
+		local source = self:ResolveNodeSource(run, nodeId)
+		return source ~= nil and source.grade or (run ~= nil and (run.dungeonGrade or "") or "")
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveNodeGradeOrLower(table run, string nodeId)
+		-- ResolveNodeGrade with the LOWER fallback every grade-keyed rule lookup already uses.
+		local grade = self:ResolveNodeGrade(run, nodeId)
+		return grade ~= "" and grade or "LOWER"
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ResolveNodeGradeOrder(table run, string nodeId)
+		-- Grade order this node's drops use: the band source in merged runs, otherwise the run's catalog row (1 if unknown).
+		local source = self:ResolveNodeSource(run, nodeId)
+		if source ~= nil then return source.gradeOrder or 1 end
+		local dungeon = _DungeonCatalogLogic:GetDungeon(run ~= nil and run.dungeonId or "")
+		return (dungeon ~= nil and dungeon.gradeOrder ~= nil) and dungeon.gradeOrder or 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetCollapseTick(table dungeon)
+		-- Merged collapse = the inner source grade's collapse tick scaled by MERGED_TICK_SCALE_BP.
+		local inner = _DungeonCatalogLogic:GetDungeon(dungeon ~= nil and (dungeon.innerSourceDungeonId or "") or "")
+		local base = _ExplorationRuleCatalogLogic:GetCollapseTick(inner ~= nil and inner.grade or (dungeon or {}).grade or "")
+		return math.floor(base * _ExplorationRuleCatalogLogic:GetInteger("MERGED_TICK_SCALE_BP")
+			/ _ExplorationRuleCatalogLogic:GetInteger("BASIS_POINTS_FULL"))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetPortOpenTick(table dungeon)
+		-- Rest ports open at one third (MERGED_PORT_OPEN_DIVISOR) of the merged collapse clock.
+		return math.floor(self:GetCollapseTick(dungeon)
+			/ math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MERGED_PORT_OPEN_DIVISOR")))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetRearEntryTick(table dungeon)
+		-- The rear wave enters MERGED_REAR_ENTRY_DELAY_TICKS after the rest ports open.
+		return self:GetPortOpenTick(dungeon) + _ExplorationRuleCatalogLogic:GetInteger("MERGED_REAR_ENTRY_DELAY_TICKS")
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetPartyRearEntryTick(table run, integer baseTick, string partyId)
+		-- Each rear party (player included) enters at its own seeded tick inside a MERGED_REAR_ENTRY_SPREAD_TICKS
+		-- window centred on the rear entry tick (2026-10-25), so nobody can wait for the whole wave at one moment.
+		local spread = math.max(0, _ExplorationRuleCatalogLogic:GetInteger("MERGED_REAR_ENTRY_SPREAD_TICKS"))
+		if spread <= 0 then return baseTick end
+		local roll = _DeterministicRandomLogic:MixHashV2(_DeterministicRandomLogic:HashV1(
+			math.floor(run ~= nil and run.seed or 0), "REAR_ENTRY:" .. tostring(partyId)))
+		return math.max(1, baseTick - math.floor(spread / 2) + roll % (spread + 1))
+	end
+
+	@ExecSpace("ServerOnly")
+	method string PickRearSpawnNode(table run, table party)
+		-- Where an entering rear party appears (2026-10-25): a seeded pick among outer-band START and ore nodes
+		-- that are at least MERGED_REAR_SPAWN_MIN_DISTANCE links from every squad on the map. With none that far,
+		-- the farthest such nodes; with no candidate at all, "" (the party keeps its start node).
+		if run == nil or party == nil or run.graph == nil or run.graph.adjacency == nil then return "" end
+		local occupied = {}
+		local queue = {}
+		local distance = {}
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local other = run.parties[partyId]
+			if other ~= nil and other ~= party and other.state == "ACTIVE" and (other.nodeId or "") ~= ""
+				and distance[other.nodeId] == nil then
+				occupied[other.nodeId] = true
+				distance[other.nodeId] = 0
+				table.insert(queue, other.nodeId)
+			end
+		end
+		local head = 1
+		while head <= #queue do
+			local nodeId = queue[head]
+			head += 1
+			for _, nextId in ipairs(run.graph.adjacency[nodeId] or {}) do
+				if distance[nextId] == nil then
+					distance[nextId] = distance[nodeId] + 1
+					table.insert(queue, nextId)
+				end
+			end
+		end
+		local quake = run.environment ~= nil and run.environment.earthquakeState or nil
+		local collapsed = quake ~= nil and quake.closedNodes or {}
+		-- No squad on the map (or none connected) counts as farther than any real path.
+		local unreachable = #(run.graph.nodeOrder or {}) + 1
+		local candidates = {}
+		local bestDistance = -1
+		for _, nodeId in ipairs(run.graph.nodeOrder or {}) do
+			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+			local kind = node ~= nil and (node.nodeType or "") or ""
+			if node ~= nil and node.depthBand == "OUTER" and (kind == "START" or kind == "FARMING")
+				and node.eroded ~= true and not occupied[nodeId] and type(collapsed[nodeId]) ~= "number"
+				and not _ExplorationRunQueryLogic:IsRandomNode(run, nodeId) then
+				table.insert(candidates, { nodeId = nodeId, distance = distance[nodeId] or unreachable })
+				bestDistance = math.max(bestDistance, distance[nodeId] or unreachable)
+			end
+		end
+		if #candidates == 0 then return "" end
+		local minDistance = math.min(bestDistance, _ExplorationRuleCatalogLogic:GetInteger("MERGED_REAR_SPAWN_MIN_DISTANCE"))
+		local pool = {}
+		for _, candidate in ipairs(candidates) do
+			if candidate.distance >= minDistance then table.insert(pool, candidate.nodeId) end
+		end
+		local roll = _DeterministicRandomLogic:MixHashV2(_DeterministicRandomLogic:HashV1(
+			math.floor(run.seed or 0), "REAR_SPAWN:" .. tostring(party.partyId) .. ":" .. tostring(run.elapsedTicks or 0)))
+		return pool[roll % #pool + 1]
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetWavePartyCount(table dungeon, string wave)
+		-- Advance takes MERGED_ADVANCE_PARTY_COUNT of the graph's parties (player included), rear the rest.
+		local total = math.max(1, (dungeon or {}).partyCount or 0)
+		local advance = math.max(1, math.min(total - 1, _ExplorationRuleCatalogLogic:GetInteger("MERGED_ADVANCE_PARTY_COUNT")))
+		return self:NormalizeWave(wave) == "REAR" and (total - advance) or advance
+	end
+
+	@ExecSpace("ServerOnly")
+	method string NormalizeWave(string wave)
+		-- Anything but REAR is the advance wave, so a missing choice keeps the earliest entry.
+		return wave == "REAR" and "REAR" or "ADVANCE"
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetWaveRecommendedPower(table dungeon, string wave)
+		-- Advance rivals match the higher source, rear rivals the lower one.
+		local sources = self:GetSources(dungeon ~= nil and dungeon.dungeonId or "")
+		if sources == nil then return dungeon ~= nil and (dungeon.recommendedPower or 0) or 0 end
+		local source = self:NormalizeWave(wave) == "REAR" and sources.outer or sources.inner
+		return source.recommendedPower or 0
+	end
+
+end

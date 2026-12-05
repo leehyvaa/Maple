@@ -20,13 +20,22 @@ class TacticalActionAmbushRegression(unittest.TestCase):
                 resources[key] = value
         self.h.classes.pop('RivalEncounterPolicyLogic', None)
         self.h.load_class('RivalEncounterPolicyLogic',
-                          {'GetTuning', 'CanSenseAdjacentRival', 'GetKnownRivalNodeId', 'TraceIntelHasDirection'})
+                          {'GetTuning', 'CanSenseAdjacentRival', 'GetKnownRivalNodeId', 'TraceIntelHasDirection',
+                           # 497ed87bc: the encounter prompt also projects the real cooperation availability.
+                           'CanCooperateWithParty'})
         old_query = self.h.lua.globals()._ExplorationRunQueryLogic
         # Arrival intel also walks the run graph for sense-based port detection.
-        self.h.load_class('ExplorationRunQueryLogic', {'GetBestSense', 'GetRunNeighbors'})
+        # 2026-10-25: the ambush bonus lives in GetRivalSense (comparisons against other expeditions only).
+        sensing = ('GetBestSense', 'GetRivalSense', 'IsAmbushing', 'GetReconSense', 'GetRunNeighbors')
+        real_query = self.h.load_class('ExplorationRunQueryLogic', set(sensing))
         for key, value in old_query.items():
-            if key not in ('GetBestSense', 'GetRunNeighbors'):
+            if key not in sensing:
                 self.h.lua.globals()._ExplorationRunQueryLogic[key] = value
+        # The footprint fixture now replaces the already-loaded class global with a port that stubs
+        # GetBestSense (cb478401a/67c47e99a); load_class then returns the cached class without
+        # reinstalling it, so install the authored sensing/graph methods on the active global explicitly.
+        for key in sensing:
+            self.h.lua.globals()._ExplorationRunQueryLogic[key] = real_query[key]
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/ExplorationNumericRuleData.csv').open(encoding='utf-8-sig', newline='') as handle:
             rows = {row['ruleId']: int(row['value']) for row in csv.DictReader(handle)
                     if row['ruleId'].startswith('TACTICAL_AMBUSH_')}
@@ -112,7 +121,7 @@ class TacticalActionAmbushRegression(unittest.TestCase):
         snapshots2 = lua.globals().combatPrep2.snapshots
         self.assertIsNone(snapshots2[1].modifiers.damageDoneBp)
         self.assertIsNone(snapshots2[1].modifiers.damageReductionBp)
-        self.assertEqual(lua.eval('_ExplorationRunQueryLogic:GetBestSense(testParty)'), 10)
+        self.assertEqual(lua.eval('_ExplorationRunQueryLogic:GetRivalSense(testParty)'), 10)
 
     def test_ambush_buff_cleared_on_relocation(self):
         lua = self.h.lua
@@ -207,7 +216,8 @@ class TacticalActionAmbushRegression(unittest.TestCase):
                 snapshots={{characterId='C02',currentHpBp=5000,modifiers={}}},
                 memberHpBp={schemaVersion=2,C02=5000}
             }
-            campResult = _ManualExplorationPartyDomainLogic:ApplyWaitRecovery(recoveryRun,campParty)
+            -- Camping retired 2026-10-24: entering a rest restores the squad under the same mutation reduction.
+            campResult = _ManualExplorationPartyDomainLogic:ApplyRestArrivalHeal(recoveryRun,campParty)
             _ExplorationRunQueryLogic.GetNodeForRun = realGetNode
         """)
         self.assertTrue(lua.globals().restResult.ok)
@@ -215,7 +225,8 @@ class TacticalActionAmbushRegression(unittest.TestCase):
         self.assertEqual(lua.globals().restParty.memberHpBp.C01, 6500)
         self.assertEqual(lua.globals().restParty.supply, 50)
         self.assertTrue(lua.globals().campResult.ok)
-        self.assertEqual(lua.globals().campParty.memberHpBp.C02, 8000)
+        self.assertEqual(lua.globals().campResult.appliedBp, 5000)
+        self.assertEqual(lua.globals().campParty.memberHpBp.C02, 10000)
 
     def test_prepared_ambush_combat_plan_rejects_relocation_stale_state(self):
         lua = self.h.lua
@@ -254,7 +265,7 @@ class TacticalActionAmbushRegression(unittest.TestCase):
         self.assertIsNone(lua.globals().persistentPrep2.snapshots[1].modifiers.damageDoneBp)
         self.assertIsNone(lua.globals().persistentPrep2.snapshots[1].modifiers.damageReductionBp)
         self.assertEqual(lua.globals().resumedParty.ambushNodeId, 'N02')
-        self.assertEqual(lua.eval('_ExplorationRunQueryLogic:GetBestSense(resumedParty)'), 10)
+        self.assertEqual(lua.eval('_ExplorationRunQueryLogic:GetRivalSense(resumedParty)'), 10)
         self.assertIsNone(lua.globals().resumedPrep.snapshots[1].modifiers.damageDoneBp)
 
     def test_legacy_ambush_flag_has_no_combat_buff_and_preserves_passive(self):
@@ -272,7 +283,7 @@ class TacticalActionAmbushRegression(unittest.TestCase):
         self.assertEqual(snapshot.physicalReductionBp, 500)
         self.assertEqual(snapshot.magicReductionBp, 500)
         self.assertIsNone(snapshot.modifiers.damageReductionBp)
-        self.assertEqual(lua.eval('_ExplorationRunQueryLogic:GetBestSense(watchParty)'), 10)
+        self.assertEqual(lua.eval('_ExplorationRunQueryLogic:GetRivalSense(watchParty)'), 10)
 
     def test_reduce_own_trace_scoped_and_cleared(self):
         lua = self.h.lua
@@ -314,19 +325,21 @@ class TacticalActionAmbushRegression(unittest.TestCase):
             local run={turn=1,traces={}}
             assert(_RivalEncounterPolicyLogic:CanSenseAdjacentRival(q,p))
             assert(_ManualExplorationPartyDomainLogic:ApplyAmbush(run,p).ok)
-            assert(_ExplorationRunQueryLogic:GetBestSense(p)==20)
+            assert(_ExplorationRunQueryLogic:GetRivalSense(p)==20)
+            assert(_ExplorationRunQueryLogic:GetBestSense(p)==10, 'ambush never sharpens environment sensing')
+            assert(_ExplorationRunQueryLogic:GetReconSense(p)==10, 'ambush never sharpens danger skulls')
             assert(_RivalEncounterPolicyLogic:CanSenseAdjacentRival(p,q))
             assert(not _RivalEncounterPolicyLogic:CanSenseAdjacentRival(q,p))
             assert(p.snapshots[1].stats.sense==10)
             assert(_ManualExplorationPartyDomainLogic:ApplyAmbush(run,p).ok)
-            assert(_ExplorationRunQueryLogic:GetBestSense(p)==20)
+            assert(_ExplorationRunQueryLogic:GetRivalSense(p)==20)
             _ManualExplorationPartyDomainLogic:AfterPartyRelocated(run,p,'N1','N1')
-            assert(_ExplorationRunQueryLogic:GetBestSense(p)==20)
+            assert(_ExplorationRunQueryLogic:GetRivalSense(p)==20)
             _ManualExplorationPartyDomainLogic:ApplyAmbush(run,q)
             assert(_RivalEncounterPolicyLogic:CanSenseAdjacentRival(q,p))
             assert(_RivalEncounterPolicyLogic:CanSenseAdjacentRival(p,q))
             p.nodeId='N3'
-            assert(_ExplorationRunQueryLogic:GetBestSense(p)==10, 'stale node stance leaked')
+            assert(_ExplorationRunQueryLogic:GetRivalSense(p)==10, 'stale node stance leaked')
         """)
 
     def test_ambush_refreshes_nearby_sensing_and_flows_into_existing_surprise_choice(self):
@@ -344,7 +357,7 @@ class TacticalActionAmbushRegression(unittest.TestCase):
             _RivalEncounterPolicyLogic.ChooseEncounterActionDetail=function() return {action='ATTACK'} end
             _AutoExplorationDecisionLogic={BuildEncounterSituation=function() return {} end}
             _AppearanceCodeLogic={EnsureCode=function() return '' end,Decode=function() return {} end}
-            _AvatarEquipmentAppearanceLogic={BuildWithWeaponTemplate=function() return {} end}
+            _AvatarEquipmentAppearanceLogic={BuildWithWeaponTemplate=function() return {} end,BuildWithEquipment=function() return {} end}
             _CombatSpatialCatalogLogic={ GetDeploymentRules=function() return authoredCombatDeployment end,GetInteger=function() return 100 end}
             local run,p,q=scenario()
             run.autoDirective='SAFE'; p.snapshots[1].stats.sense=10
@@ -360,7 +373,8 @@ class TacticalActionAmbushRegression(unittest.TestCase):
             assert(encounter:ResolveEncounterChoice(run,p,'ATTACK')=='RIVAL_REPLAY')
             assert(run.started.ambush and run.started.attacker=='P01')
             -- Prior directional intel still counts: ambush is not guaranteed invisibility.
-            q.rivalIntelByPartyId.P01.trace={tier='EXACT_AGE_AND_DIRECTION',toNodeId='N1',
+            -- dac2f9ab1: a footprint is directional only with its observed node and both route endpoints.
+            q.rivalIntelByPartyId.P01.trace={tier='EXACT_AGE_AND_DIRECTION',nodeId='N2',fromNodeId='N2',toNodeId='N1',
                 traceCreatedTick=run.elapsedTicks or 0,expiresTick=(run.elapsedTicks or 0)+20}
             encounter:PrepareSquadEncounter(run,p,q,'NONE')
             assert(p.pendingEncounter.detectionState=='MUTUAL')

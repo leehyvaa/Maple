@@ -95,6 +95,9 @@ def connect_history_storage(h):
         checkpointDomains=function()
             checkpoint()
             durableStored.RunHistory=encodeHistory(durable.RunHistory)
+            -- Native loaded preimages are the inputs to the real write-recovery witness.
+            local stored=copy(durable);stored.RunHistory=durableStored.RunHistory
+            coordinator._T.accountLayout={bundles={},confirmed=copy(stored),physicalConfirmed=copy(stored)}
         end
         local collect=_PersistenceDomainRegistryLogic.CollectPayloadsResult
         _PersistenceDomainRegistryLogic.CollectPayloadsResult=function(self,entity,keys)
@@ -135,12 +138,22 @@ class _ManualReplayRetentionBacklogBase(unittest.TestCase):
         selections["PlayerSaveCoordinatorComponent"].update({
             "Initialize", "GetStorageKeys", "MarkDomainDirty", "MarkDomainsDirty", "IsDirty",
             "SnapshotGenerations", "AcknowledgeSaved", "BuildByteReport", "SaveAtomicKeysAndWait",
-            "RunSerializedSave", "CanUseSingleKeyBatch", "PrepareInlineCheckpoints",
+            "RunSerializedSave",
             "IncludeBufferedExploration", "GetDirtyKeys", "ConfirmExplorationPreparation",
-            "GetAtomicOwnerWriteWitness", "CollectWritePayloads", "PrepareResourcesForPersistence", "WriteAtomicKeysAndWait"})
+            "GetAtomicOwnerWriteWitness", "PrepareResourcesForPersistence", "WriteAtomicKeysAndWait"})
+        selections["PlayerSaveCoordinatorComponent"].add("IsolateUnrecoverableWrite")
+        selections["PlayerSaveCoordinatorComponent"].update({"ResumeWriteRecovery", "ScheduleWriteRecovery"})
+        selections["PersistenceWritePipelineLogic"] = {"WriteAtomicKeysAndWait", "CollectWritePayloads"}
+        selections["PersistenceRecoverySupportLogic"] = {"ResumeWriteRecovery"}
+        selections["PersistenceRecoveryStepLogic"] = {"Resolve"}
+        selections["PersistenceWriteRecoveryLogic"] = {"Resolve"}
+        selections["ManualSettlementRequestRecoveryLogic"] = {"Blocked", "Begin", "Consume", "OnEndPlay"}
+        selections["UIRequestWaitLogic"] = {"Track", "Advance", "Resolve", "Close", "DeferRead", "CancelRead"}
+        selections["AutoRequestRecoveryLogic"] = {"Uncertain"}
         selections["PlayerDBManagerComponent"] = {
-            "MarkDomainsDirty", "SaveDomainsAtomicAndWait", "BlockUnsafeSaves"}
-        selections["LiveOpsJournalStorageLogic"] = {"Balances", "Prepare", "Write"}
+            "MarkDomainsDirty", "SaveDomainsAtomicAndWait", "BlockUnsafeSaves", "CapturePersistenceFailure",
+            "HoldUnconfirmedWrite", "ResumeConfirmedWriteRecovery"}
+        selections["LiveOpsJournalStorageLogic"] = {"Balances", "Prepare", "Write", "ReadRecoveryValues"}
         selections["OperatorOperationReceiptLogic"] = {"Normalize"}
         cls.actual = {}
         for name, methods in selections.items():
@@ -298,7 +311,33 @@ class NativeJsonStringPortEquivalenceRegression(unittest.TestCase):
         compare(lua.eval("{value=string.char(255)}"))
 
 PORTS = r'''
+-- The current claim owner uses the production default view context. Native
+-- frames below retire completed waits; no recovery query is replaced or issued.
+_ManualSettlementRequestRecoveryLogic:OnEndPlay()
+_UIRequestWaitLogic.Entries={};_UIRequestWaitLogic.Retired={};_UIRequestWaitLogic.RetiredOrder={}
+_UIRequestWaitLogic.Counters={};_UIRequestWaitLogic.PendingReads={}
+_TimerService={SetTimerOnce=function()return 1 end,SetTimerRepeat=function()return 2 end,ClearTimer=function()end}
+_ExpeditionPresentationViewRegistryLogic:Install('default',view:BuildPresentationContext())
+local send=sendClaim
+sendClaim=function(reuseId)
+ local result=send(reuseId)
+ _UIRequestWaitLogic:Advance(10)
+ return result
+end
+local assertPriorReply=assertReply
+assertReply=function(envelope,ok,code)
+ if not ok and code=='SAVE_FAILED' then
+  assert(envelope and envelope.ok==false and envelope.code==code,'reply='..tostring(envelope and envelope.code))
+  local result=_HttpService:JSONDecode(envelope.payloadJson)
+  assert(result.ok==false and result.code==code and result.snapshot==nil and result.cargo==nil)
+  assert(view.uiState=='CONTENT' and not view.ClaimRequestPending and not view.SettlementShown)
+  assert(_ManualSettlementRequestRecoveryLogic:Blocked(view.CurrentRunId),'uncertain intent was forgotten')
+  return
+ end
+ return assertPriorReply(envelope,ok,code)
+end
 manager.Entity=owner;manager._T={};manager.AutosaveTimerId=0
+for name,fn in pairs(_PlayerDBManagerComponent)do if type(fn)=='function' then manager[name]=fn end end
 manager.MarkDomainsDirty=_PlayerDBManagerComponent.MarkDomainsDirty
 manager.SaveDomainsAtomicAndWait=_PlayerDBManagerComponent.SaveDomainsAtomicAndWait
 manager.HandleTerminalLoadFailure=function() end
@@ -318,6 +357,14 @@ _PersistenceDomainRegistryLogic.CollectPayloadsResult=function(_,entity,keys)
  for _,key in ipairs(keys) do values[key]=entity:GetComponent(retentionDescriptors[key].componentType).PayloadJson end
  return {ok=true,values=values}
 end
+_PersistenceDomainRegistryLogic.DecodePayloads=function(_,payloads,keys)
+ local values={}
+ for _,key in ipairs(keys)do
+  if key=='RunHistory' then values[key]=decodeHistory(payloads[key])
+  else values[key]=payloads[key] end
+ end
+ return {ok=true,values=values}
+end
 _CharacterLifecycleCatalogLogic.GetLifecycleRule=function() return {historyMaxEntries=retentionLimit} end
 resources.PrepareForPersistence=function() end
 coordinator:Initialize()
@@ -328,6 +375,14 @@ end
 local factory=_DataStorageService.GetUserDataStorage
 _DataStorageService.GetUserDataStorage=function(self,profile)
  local store=factory(self,profile)
+ store.BatchGetAndWait=function(_,keys)
+  local values={}
+  for _,key in ipairs(keys)do
+   local raw=key=='RunHistory' and durableStored.RunHistory or durable[key] or (records[profile] or {})[key]
+   if raw~=nil then table.insert(values,{KeyInfo={Key=key},Value=raw})end
+  end
+  return 0,{IsLastPage=true,GetCurrentPageDatas=function()return values end}
+ end
  store.TransactSetAndWait=function(_,values)
   aggregateAttempts=aggregateAttempts+1
   if commitFails then return 1000004,{} end

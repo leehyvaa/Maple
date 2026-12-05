@@ -24,6 +24,8 @@ class BossEffects(unittest.TestCase):
 
     def setUp(self):
         effects.V2Effects.setUp(self)
+        # a68c9f651: combat reads saved slot skills through GetOwnedSkill (a GetSkill wrapper).
+        self.h.lua.execute('_SkillDefinitionCatalogLogic.GetOwnedSkill=function(self,id) return self:GetSkill(id) end')
 
     def test_45_distinct_skills_have_observable_effects(self):
         for row in ADDITIONS:
@@ -199,6 +201,7 @@ class BossBattleLoop(unittest.TestCase):
             _CombatRuntimeCatalogLogic.EnsureLoaded=function() return true end
             _CombatRuntimeCatalogLogic.GetString=function(self,key) assert(key=='TIMEOUT_WINNER');return 'DEFENDER' end
             _SkillDefinitionCatalogLogic.GetSkill=function(self,id) return _MonsterSkillCatalogLogic:Get(id) end
+            _SkillDefinitionCatalogLogic.GetOwnedSkill=function(self,id) return self:GetSkill(id) end
             _SkillGrowthRuleCatalogLogic={GetDefaults=function() return {active_cast_sec=.2,active_recovery_sec=.3} end}
             function runBoss(id)
                 setupDuel('MONSTER',1000000)

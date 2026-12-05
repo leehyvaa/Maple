@@ -42,8 +42,15 @@ check([...roles.map].filter(([, role]) => role === "SERVER_COMPOSITION").map(([n
   === "ServerApplicationCompositionLogic", "SERVER_COMPOSITION_OWNER");
 const serverCapabilities = permissions.map.get("SERVER_COMPOSITION");
 check(serverCapabilities instanceof Set && [...serverCapabilities].sort().join("|")
-  === ["UTIL", "CATALOG", "APPLICATION", "BRIDGE", "POLICY", "PRESENTATION"].sort().join("|"),
+  === ["UTIL", "CATALOG", "APPLICATION", "BRIDGE", "POLICY", "PRESENTATION", "STORAGE", "COMPONENT"].sort().join("|"),
   "SERVER_COMPOSITION_CAPABILITIES");
+// These added capabilities wire authenticated counters and market badge snapshots; they do not
+// allow this startup root to reach arbitrary account/storage components.
+for (const dependency of graph.get("ServerApplicationCompositionLogic") || []) {
+  const role = roles.map.get(dependency) === "SUPPORT" ? contracts.map.get(dependency) : roles.map.get(dependency);
+  if (role === "STORAGE") check(dependency === "ResilienceReportLogic", `SERVER_COMPOSITION_STORAGE_BOUNDARY:${dependency}`);
+  if (role === "COMPONENT") check(["GameRequestBridgeComponent", "NotificationBadgeProjectionLogic"].includes(dependency), `SERVER_COMPOSITION_COMPONENT_BOUNDARY:${dependency}`);
+}
 for (const [name, dependencies] of graph) {
   check(!dependencies.has("ServerApplicationCompositionLogic"), `SERVER_COMPOSITION_BACK_REFERENCE:${name}`);
 }
@@ -60,12 +67,21 @@ for (const [name, entry] of scripts) {
     }
   }
   const lines = entry.stripped.split(/\r?\n/);
+  const rawLines = entry.source.split(/\r?\n/);
   for (const block of collectMethodBlocks(entry.stripped)) {
     const body = lines.slice(block.bodyStart, block.end + 1).join("\n");
+    const rawBody = rawLines.slice(block.bodyStart, block.end + 1).join("\n");
     const events = new Set([...body.matchAll(/local\s+(\w+)\s*=\s*UIPresentationEvent\s*\(/g)].map(x => x[1]));
     // Fixtures may model writes; production writers must go through the owning aggregate.
     for (const write of body.matchAll(/\b([A-Za-z_][\w.]*)\.PayloadJson\s*=(?!=)/g)) {
-      check(events.has(write[1]) || (hasPayload && write[1] === "self" && block.name === "RestorePayload"),
+      // Loading an opaque rejected source cannot call the gameplay RestorePayload
+      // guard (which must reject mutations while isolated). Permit only the owner's
+      // typed ServerOnly load entry and its exact unmodified input assignment.
+      const hydrate = hasPayload && write[1] === "self" && block.name === "Hydrate"
+        && block.params.trim() === "string payloadJson"
+        && /@ExecSpace\("ServerOnly"\)\s*$/.test(rawLines.slice(0, block.declarationLine - 1).join("\n"))
+        && /^self\.PayloadJson\s*=\s*payloadJson\s+or\s+""\s*$/.test(rawBody.slice(write.index).split("\n")[0]);
+      check(events.has(write[1]) || (hasPayload && write[1] === "self" && block.name === "RestorePayload") || hydrate,
         `PAYLOAD_WRITE_BYPASSES_OWNER:${name}:${block.name}`);
     }
   }

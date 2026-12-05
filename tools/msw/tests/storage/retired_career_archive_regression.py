@@ -277,15 +277,18 @@ class RetiredCareerArchiveRegression(unittest.TestCase):
     def test_unit_of_work_commits_archive_pages_only_with_their_domain(self):
         self.h.load_class("PersistenceUnitOfWorkLogic", {"Commit", "ChangedEntries", "Rollback", "CanBufferExploration"})
         self.run_lua(r'''
+            -- a68c9f651: Commit first runs the composed owned-write policy, which decodes real Characters JSON.
+            OLD = '{"schemaVersion":2,"characters":[]}'
+            NEW = '{"schemaVersion":2,"characters":[],"characterMeta":{"retiredCareers":{"archive":{"count":1}}}}'
             restored, saves = 0, {}
-            target = {PayloadJson = "new"}
+            target = {PayloadJson = NEW}
             function target:RestorePayload(raw) restored = restored + 1 self.PayloadJson = raw end
             manager = {MarkDomainsDirty = function() end,
                 SaveDomainsAtomicAndWait = function() error("archive writes must not use the plain save") end,
                 SaveDomainsWithArchiveAndWait = function(self, keys, reason, writes)
                     table.insert(saves, {keys = keys, reason = reason, writes = writes}) return saveResult end}
-            local function unit() target.PayloadJson = "new"
-                return {ok = true, manager = manager, entries = {{target = target, domainKey = "Characters", payloadJson = "old"}}} end
+            local function unit() target.PayloadJson = NEW
+                return {ok = true, manager = manager, entries = {{target = target, domainKey = "Characters", payloadJson = OLD}}} end
             local writes = {{key = "retiredcareer:v1:a:1", raw = "{}"}}
             saveResult = true
             local committed = _PersistenceUnitOfWorkLogic:Commit(unit(), {reason = "RETIREMENT_CLAIM", archiveWrites = writes})
@@ -293,21 +296,21 @@ class RetiredCareerArchiveRegression(unittest.TestCase):
             for _, options in ipairs({{deferKeys = {"Characters"}}, {operatorReceipt = {}}, {paidReceipt = {}}, {forceSave = true}}) do
                 options.archiveWrites = writes
                 local refused = _PersistenceUnitOfWorkLogic:Commit(unit(), options)
-                assert(not refused.ok and refused.code == "PERSISTENCE_ARCHIVE_COMMIT_INVALID" and target.PayloadJson == "old")
+                assert(not refused.ok and refused.code == "PERSISTENCE_ARCHIVE_COMMIT_INVALID" and target.PayloadJson == OLD)
             end
-            local unchanged = {ok = true, manager = manager, entries = {{target = target, domainKey = "Characters", payloadJson = "same"}}}
-            target.PayloadJson = "same"
+            local unchanged = {ok = true, manager = manager, entries = {{target = target, domainKey = "Characters", payloadJson = OLD}}}
+            target.PayloadJson = OLD
             assert(_PersistenceUnitOfWorkLogic:Commit(unchanged, {archiveWrites = writes}).code == "PERSISTENCE_ARCHIVE_COMMIT_INVALID",
                 "pages never land without the pointer that names them")
             saveResult = false
             local failed = _PersistenceUnitOfWorkLogic:Commit(unit(), {reason = "RETIREMENT_CLAIM", archiveWrites = writes})
-            assert(not failed.ok and failed.code == "SAVE_FAILED" and target.PayloadJson == "old", "rolled back")
+            assert(not failed.ok and failed.code == "SAVE_FAILED" and target.PayloadJson == OLD, "rolled back")
         ''')
 
     def test_coordinator_adds_pages_to_the_same_transaction_and_rejects_domain_keys(self):
         self.h.load_class("PlayerSaveCoordinatorComponent", {
-            "WriteAtomicKeysAndWait", "CollectWritePayloads", "PrepareResourcesForPersistence", "BuildByteReport",
-            "SnapshotGenerations", "CanUseSingleKeyBatch", "PrepareInlineCheckpoints", "AcknowledgeSaved",
+            "WriteAtomicKeysAndWait", "PrepareResourcesForPersistence", "BuildByteReport",
+            "SnapshotGenerations", "AcknowledgeSaved",
             "ConfirmExplorationPreparation", "IsDirty", "GetStorageKeys"})
         self.h.load_class("PersistenceAccountLayoutLogic", {"Groups", "Anchor"})
         self.run_lua(r'''
@@ -319,13 +322,15 @@ class RetiredCareerArchiveRegression(unittest.TestCase):
                     return known[key] and {maxBytes = 262144, warnBytes = 196608} or nil end,
                 CollectPayloadsResult = function(_, entity, keys)
                     local values = {} for _, k in ipairs(keys) do values[k] = '{"schemaVersion":2}' end
-                    return {ok = true, values = values} end}
+                    return {ok = true, values = values} end,
+                -- a68c9f651: Characters/Squads writes are decoded for the composed owned-write policy.
+                DecodePayloads = function(_, values, keys) return {ok = true, values = values} end}
             _PersistenceAccountLayoutLogic.Prepare = function(self, layout, values, keys) return {ok = true, values = values, keys = keys} end
             _PersistenceAccountLayoutLogic.Acknowledge = function(self, layout, physical, keys) return keys end
             _LiveOpsJournalStorageLogic = {
                 Prepare = function() return {ok = true, changeCount = 0, key = "opsjournal", raw = "{}", balances = {}} end}
             coord = _PlayerSaveCoordinatorComponent
-            coord.WriteJournalWithRecovery = function(self, values, journal, reason)
+            _LiveOpsJournalStorageLogic.Write = function(self, entity, values, journal, reason)
                 transacted = values
                 local keys = {} for key, _ in pairs(values) do table.insert(keys, key) end
                 return {code = 0, keys = keys}

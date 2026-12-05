@@ -25,7 +25,16 @@ script GameRequestBridgeOperatorLogic extends Logic
 			if kind == "events" then table.insert(encoded, "{\"eventId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.eventId or "") .. ",\"status\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.status) .. ",\"previewUtcMs\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.previewUtcMs) .. ",\"startUtcMs\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.startUtcMs) .. ",\"endUtcMs\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.endUtcMs) .. ",\"closeUtcMs\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.closeUtcMs) .. ",\"enabled\":" .. _GameRequestBridgeSupportLogic:JsonBoolean(row.enabled == true) .. "}")
 			elseif kind == "flags" then table.insert(encoded, "{\"flagId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.flagId or "") .. ",\"value\":" .. _GameRequestBridgeSupportLogic:JsonString(row.value or "") .. ",\"clientSync\":" .. _GameRequestBridgeSupportLogic:JsonBoolean(row.clientSync == true) .. "}")
 			elseif kind == "messages" then table.insert(encoded, "{\"messageId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.messageId or "") .. ",\"message\":" .. _GameRequestBridgeSupportLogic:JsonString(row.message or "") .. ",\"priority\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.priority) .. ",\"startUtcMs\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.startUtcMs) .. ",\"endUtcMs\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.endUtcMs) .. ",\"intervalSeconds\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.intervalSeconds) .. ",\"showSeconds\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.showSeconds) .. ",\"enabled\":" .. _GameRequestBridgeSupportLogic:JsonBoolean(row.enabled == true) .. "}")
-			elseif kind == "campaigns" then table.insert(encoded, "{\"campaignId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.campaignId or "") .. ",\"templateId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.templateId or "") .. ",\"createdAtUtcMs\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.createdAtUtcMs) .. ",\"revoked\":" .. _GameRequestBridgeSupportLogic:JsonBoolean(row.revoked == true) .. "}")
+			elseif kind == "campaigns" then
+				-- Active campaigns carry their frozen content: an operator-written mail has no catalog template to show.
+				local snapshot = row.templateSnapshot
+				local snapshotJson = ""
+				if not row.revoked and type(snapshot) == "table" then snapshotJson = ",\"templateSnapshot\":{\"title\":" .. _GameRequestBridgeSupportLogic:JsonString(tostring(snapshot.title or ""))
+					.. ",\"message\":" .. _GameRequestBridgeSupportLogic:JsonString(tostring(snapshot.message or "")) .. ",\"sender\":" .. _GameRequestBridgeSupportLogic:JsonString(tostring(snapshot.sender or ""))
+					.. ",\"retentionDays\":" .. _GameRequestBridgeSupportLogic:JsonNumber(tonumber(snapshot.retentionDays)) .. ",\"attachmentJson\":" .. _GameRequestBridgeSupportLogic:JsonString(tostring(snapshot.attachmentJson or "{}")) .. "}" end
+				table.insert(encoded, "{\"campaignId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.campaignId or "") .. ",\"templateId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.templateId or "") .. ",\"createdAtUtcMs\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.createdAtUtcMs) .. ",\"revoked\":" .. _GameRequestBridgeSupportLogic:JsonBoolean(row.revoked == true)
+					.. ",\"audience\":" .. _GameRequestBridgeSupportLogic:JsonString(type(row.audience) == "string" and row.audience or "ALL")
+					.. ",\"newAccountsEndedAtUtcMs\":" .. _GameRequestBridgeSupportLogic:JsonNumber(tonumber(row.newAccountsEndedAtUtcMs)) .. snapshotJson .. "}")
 			elseif kind == "audit" then table.insert(encoded, "{\"recordId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.recordId or "") .. ",\"action\":" .. _GameRequestBridgeSupportLogic:JsonString(row.action or "") .. ",\"target\":" .. _GameRequestBridgeSupportLogic:JsonString(row.target or "") .. ",\"ok\":" .. _GameRequestBridgeSupportLogic:JsonBoolean(row.ok == true) .. ",\"code\":" .. _GameRequestBridgeSupportLogic:JsonString(row.code or "") .. ",\"atUtcMs\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.atUtcMs) .. "}")
 			elseif kind == "mailTemplates" then table.insert(encoded, "{\"templateId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.templateId or "") .. ",\"title\":" .. _GameRequestBridgeSupportLogic:JsonString(row.title or "") .. ",\"message\":" .. _GameRequestBridgeSupportLogic:JsonString(row.message or "") .. ",\"sender\":" .. _GameRequestBridgeSupportLogic:JsonString(row.sender or "") .. ",\"retentionDays\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.retentionDays) .. ",\"attachmentJson\":" .. _GameRequestBridgeSupportLogic:JsonString(row.attachmentJson or "{}") .. "}")
 			elseif kind == "mailAssets" then table.insert(encoded, "{\"id\":" .. _GameRequestBridgeSupportLogic:JsonString(row.id or "")
@@ -188,9 +197,14 @@ script GameRequestBridgeOperatorLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void GetOperation(GameRequestBridgeComponent bridge, string userId, string operationId, string requestId)
+		-- Plain operation IDs retain their released contract; typed observations never create or resume work.
 		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
 		if authCode ~= "OK" then bridge:SendTrackedResult("GetOperatorOperation", false, authCode, "", "", 0, requestId, userId) return end
-		local result = _OperatorOperationLogic:GetOperation(userId, operationId)
+		local result=nil
+		if #operationId<=1024 and string.sub(operationId,1,1)=="{" then
+			local request=_GameRequestBridgeSupportLogic:DecodeRequestJson(operationId)
+			result=_OperatorEffectObservationLogic:Observe(userId,request)
+		else result=_OperatorOperationLogic:GetOperation(userId, operationId) end
 		bridge:SendTrackedResult("GetOperatorOperation", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, requestId, userId)
 	end
 
@@ -328,6 +342,25 @@ script GameRequestBridgeOperatorLogic extends Logic
 		if request == nil then bridge:SendTrackedResult("GetOperatorAccountExportPart", false, "ARGUMENT_INVALID", "", "", 0, requestId, userId) return end
 		local result = _OperatorDataExplorerLogic:ExportPart(userId, request.exportId or "", tonumber(request.page) or 1)
 		bridge:SendTrackedResult("GetOperatorAccountExportPart", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, requestId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TypedRepair(GameRequestBridgeComponent bridge, string userId, string operation, string payloadJson, string requestId)
+		-- Fixed preview/commit/status dispatch accepts no raw account payload or economic replacement.
+		local authCode="ARGUMENT_INVALID"
+		if operation=="CommitOperatorRepair" then authCode=_GameRequestBridgeSupportLogic:AuthorizeMutation(bridge,userId,requestId)
+		elseif operation=="PreviewOperatorRepair" or operation=="GetOperatorRepairStatus" then
+			authCode=_GameRequestBridgeSupportLogic:AuthorizeRead(bridge,userId,requestId)
+		end
+		if authCode~="OK" then bridge:SendTrackedResult(operation,false,authCode,"","",0,requestId,userId);return end
+		local request=_GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request==nil then bridge:SendTrackedResult(operation,false,"ARGUMENT_INVALID","","",0,requestId,userId);return end
+		local result=nil
+		if operation=="PreviewOperatorRepair" then result=_OperatorTypedRepairLogic:Preview(userId,request)
+		elseif operation=="CommitOperatorRepair" then request.clientActionId=requestId;result=_OperatorTypedRepairLogic:Commit(userId,request)
+		else result=_OperatorTypedRepairLogic:Status(userId,request) end
+		if not isvalid(bridge) or not isvalid(bridge.Entity) then return end
+		bridge:SendTrackedResult(operation,result.ok==true,result.code or "UNKNOWN","",bridge:EncodeJsonSafe(result),1,requestId,userId)
 	end
 
 end

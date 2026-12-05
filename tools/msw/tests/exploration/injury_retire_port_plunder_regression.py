@@ -141,12 +141,19 @@ class InjuryRetirePortPlunderRegression(unittest.TestCase):
             local winner={partyId='W',supply=0,maxSupply=100,recoveredResources={}}
             local loser={partyId='L',supply=17,recoveredResources={low_mana_stone=3,mid_mana_stone=2}}
             local built=plunder:BuildRivalPlunderPlan(run,winner,loser,'battle')
-            assert(built.ok and built.plan.itemUnits==5 and built.plan.supplyAmount==17)
+            -- 2026-10-20: supply is no longer transferred; the winner gains 50 and the loser loses 20 (clamped).
+            assert(built.ok and built.plan.itemUnits==5 and built.plan.supplyAmount==0)
+            assert(built.plan.winnerSupplyGain==50 and built.plan.loserSupplyLoss==17)
             assert(built.plan.resources.low_mana_stone==3 and built.plan.resources.mid_mana_stone==2)
             -- A run frozen with the old 50% policy keeps it.
             run.rivalPlunderPolicy.itemBp=5000
             built=plunder:BuildRivalPlunderPlan(run,winner,loser,'battle')
             assert(built.ok and built.plan.itemUnits==2)
+            -- A run frozen before the fixed amounts keeps moving the loser's supply to the winner.
+            run.rivalPlunderPolicy.winnerSupplyGain=nil;run.rivalPlunderPolicy.loserSupplyLoss=nil
+            assert(plunder:ValidateRivalPlunderPolicy(run.rivalPlunderPolicy).ok)
+            built=plunder:BuildRivalPlunderPlan(run,winner,loser,'battle')
+            assert(built.ok and built.plan.supplyAmount==17 and built.plan.winnerSupplyGain==nil)
         ''')
 
 

@@ -35,10 +35,18 @@ script GlobalMailCampaignLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ReconcileOnlineRevision()
 		-- One instance-level read recovers a lost world hint; campaign claims check separately.
+		if _PersistenceDomainRegistryLogic:IsLoginHookUnavailable(nil,"GLOBAL_MAIL") then return end
 		local state = self:LoadCampaignState()
-		if not state.ok or state.stale or state.data.revision <= self.LastObservedRevision then return end
-		self.LastObservedRevision = state.data.revision
-		for _, owner in ipairs(_UserService.UserEntities.Values) do self:TryReconcileOnline(owner) end
+		if not state.ok or state.stale then return end
+		local changed=state.data.revision>self.LastObservedRevision
+		if changed then self.LastObservedRevision=state.data.revision end
+		for _, owner in ipairs(_UserService.UserEntities.Values) do
+			local coordinator=isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
+			if changed or (coordinator~=nil and coordinator._T.globalMailRegistryFailureCode~=nil) then
+				if coordinator~=nil then coordinator._T.globalMailWaitRegistryRevision=nil end
+				self:TryReconcileOnline(owner)
+			end
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -49,8 +57,12 @@ script GlobalMailCampaignLogic extends Logic
 		if not coordinator.OperationInProgress then return {ok=false,code="ACCOUNT_BUSY"} end
 		local elapsed = _UtilLogic.ElapsedSeconds
 		local generation = coordinator._T.globalMailReconcileGeneration or 0
+		pcall(function() _ResilienceReportLogic:RecordRuleEvaluation("MAIL.LOGIN.REGISTRY",1) end)
 		local state = self:LoadCampaignState()
-		if not state.ok or state.stale then return {ok=false,code=state.stale and "MAIL_CAMPAIGN_STALE" or state.code} end
+		if not state.ok or state.stale then
+			self:RememberRegistryFailure(owner,state)
+			return {ok=false,code=state.stale and "MAIL_CAMPAIGN_STALE" or state.code}
+		end
 		local component = isvalid(owner) and owner:GetComponent("script.PlayerGeneralMailComponent") or nil
 		local beforePayload = component ~= nil and component.PayloadJson or ""
 		local delivery = self:ReconcileCampaigns(owner, state.data)
@@ -67,13 +79,48 @@ script GlobalMailCampaignLogic extends Logic
 		coordinator._T.globalMailWaitCatalogRevision = not changedDuringSave and delivery.waitCatalogRevision or nil
 		coordinator._T.globalMailRetryAtElapsedSeconds = not delivery.complete and not changedDuringSave
 			and elapsed + self:GetOperationsPolicy().MAIL_RECONCILE_SECONDS or 0
+		if delivery.complete and not changedDuringSave and coordinator._T.globalMailRegistryFailureCode~=nil then
+			coordinator._T.globalMailRegistryFailureCode,coordinator._T.globalMailWaitRegistryRevision=nil,nil
+			coordinator._T.globalMailRegistryFailureNative=nil
+			pcall(function() _ResilienceReportLogic:Record(owner,{eventType="ISOLATION_RELEASED",domain="GeneralMail",
+				code="MAIL_REGISTRY_RECONCILED",ruleId="MAIL.LOGIN.REGISTRY",requestKind="BACKGROUND_RECOVERY",
+				requestOperation="GLOBAL_MAIL_RECONCILE",userVisible="NONE"}) end)
+		end
 		return {ok=true,code="OK"}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RememberRegistryFailure(Entity owner, table state)
+		-- Campaign payouts already require a fresh registry. Preserve the mailbox and continue independent login.
+		local coordinator=isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
+		if coordinator==nil then return end
+		local code=state.stale and "MAIL_CAMPAIGN_STALE" or tostring(state.code or "MAIL_REGISTRY_UNAVAILABLE")
+		local native=tonumber(state.nativeCode) or -1
+		local transient=native==1000001 or native==1000004 or native==1000005 or native==1000006
+		coordinator._T.globalMailReconcilePending=true
+		coordinator._T.globalMailWaitCatalogRevision=nil
+		-- Deterministic shared-data failures wait for a validated revision; only infrastructure failures poll.
+		coordinator._T.globalMailWaitRegistryRevision=not transient and self.LastObservedRevision or nil
+		local delayOk,delay=pcall(function()return self:GetOperationsPolicy().MAIL_RECONCILE_SECONDS end)
+		if not delayOk or type(delay)~="number" or delay<1 then delay=300 end
+		coordinator._T.globalMailRetryAtElapsedSeconds=_UtilLogic.ElapsedSeconds+math.max(native==1000005 and 60 or 10,delay)
+		if coordinator._T.globalMailRegistryFailureCode~=code or coordinator._T.globalMailRegistryFailureNative~=native then
+			coordinator._T.globalMailRegistryFailureCode=code
+			coordinator._T.globalMailRegistryFailureNative=native
+			pcall(function() _ResilienceReportLogic:Record(owner,{eventType="LOAD_FAILED",domain="GeneralMail",
+				code=code,confirmationReadCode=native,ruleId="MAIL.LOGIN.REGISTRY",requestKind="LOGIN_BOOTSTRAP",
+				requestOperation="GLOBAL_MAIL",severity=native==1000005 and "SEV1" or "SEV2",userVisible="FEATURE_UNAVAILABLE"}) end)
+		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean TryReconcileOnline(Entity owner)
 		local coordinator = isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
 		if coordinator == nil then return false end
+		if coordinator._T.globalMailRegistryFailureCode~=nil then
+			if not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_RECHECK_ENABLED")
+				or coordinator._T.globalMailWaitRegistryRevision~=nil then return false end
+		end
 		coordinator._T.globalMailReconcilePending = true
 		coordinator._T.globalMailReconcileGeneration = (coordinator._T.globalMailReconcileGeneration or 0) + 1
 		coordinator._T.globalMailRetryAtElapsedSeconds = 0
@@ -96,13 +143,19 @@ script GlobalMailCampaignLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ReconcileCampaigns(Entity owner, table data)
+		-- Preserve unavailable input and external receipts before any side effects.
+		if _PersistenceDomainRegistryLogic:IsLoadIsolated(owner, "GeneralMail") then return { ok = false, changed = false, code = "PERSISTENCE_DOMAIN_UNAVAILABLE" } end
 		local component = isvalid(owner) and owner:GetComponent("script.PlayerGeneralMailComponent") or nil
 		if component == nil then return { complete = false } end
 		local revokedMailIds = {}
 		local complete, catalogOnly = true, true
 		for _, campaign in ipairs(data.campaigns or {}) do
-			if campaign.revoked then revokedMailIds["mail:campaign:" .. campaign.campaignId] = true
-			else
+			-- One read of revoked per campaign: the revocation scan stays linear.
+			local revoked = campaign.revoked
+			local audience = revoked and "YES" or self:ResolveAudience(owner, campaign)
+			if revoked then revokedMailIds["mail:campaign:" .. campaign.campaignId] = true
+			elseif audience == "UNKNOWN" then complete = false catalogOnly = false
+			elseif audience == "YES" then
 				local delivery = _GeneralMailLogic:TryDeliverTemplateSnapshot(owner, campaign.templateId,
 					"campaign:" .. campaign.campaignId, campaign.templateSnapshot)
 				if not delivery.ok then
@@ -128,6 +181,36 @@ script GlobalMailCampaignLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsAudience(string audience)
+		-- ALL is the legacy meaning of a campaign without an audience field.
+		return audience == "ALL" or audience == "EXISTING" or audience == "NEW"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveAudience(Entity owner, table campaign)
+		-- YES/NO from account creation versus registration and the new-account end; UNKNOWN retries instead of guessing.
+		local audience = campaign.audience
+		local endedAt = campaign.newAccountsEndedAtUtcMs
+		if (audience == nil or audience == "ALL") and endedAt == nil then return "YES" end
+		-- A value written by a newer build is not delivered here rather than widened to every account.
+		if audience ~= nil and audience ~= "ALL" and audience ~= "EXISTING" and audience ~= "NEW" then return "NO" end
+		local cutoff = campaign.createdAtUtcMs
+		if audience ~= nil and audience ~= "ALL" and type(cutoff) ~= "number" then return "NO" end
+		local core = isvalid(owner) and owner:GetComponent("script.PlayerCoreDataComponent") or nil
+		local data = core ~= nil and core:GetData() or nil
+		if type(data) ~= "table" then return "UNKNOWN" end
+		-- Accounts saved before createdAtUtcMs existed (2026-09-21) predate every audience campaign and every end.
+		local created = data.createdAtUtcMs
+		local known = type(created) == "number"
+		-- Ending new-account issuance keeps every account created before the end, including unclaimed mail.
+		if type(endedAt) == "number" and known and created >= endedAt then return "NO" end
+		if audience == nil or audience == "ALL" then return "YES" end
+		local existing = not known or created < cutoff
+		if (audience == "EXISTING") == existing then return "YES" end
+		return "NO"
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer CountActiveCampaigns(table campaigns)
 		-- Revoked IDs remain permanent retry/revocation evidence and do not consume active delivery slots.
 		local count = 0
@@ -137,10 +220,20 @@ script GlobalMailCampaignLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Register(string templateId, string campaignId)
+		-- Legacy entry point: every account, catalog template content.
+		return self:RegisterWithOptions(templateId, campaignId, "ALL", nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RegisterWithOptions(string templateId, string campaignId, string audience, table customSnapshot)
 		-- Freeze newly accepted content while preserving legacy rows and exact campaign IDs in the v1 envelope.
 		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		if campaignId == "" then return { ok = false, code = "MAIL_CAMPAIGN_INVALID" } end
-		local templateSnapshot = nil
+		if not self:IsAudience(audience) then return { ok = false, code = "MAIL_AUDIENCE_INVALID" } end
+		-- Operator-written content arrives already frozen; it never falls back to a catalog template.
+		if customSnapshot ~= nil and (not _GlobalMailCampaignStateStorageLogic:IsValidTemplateSnapshot(customSnapshot)
+			or customSnapshot.templateId ~= templateId) then return { ok = false, code = "MAIL_CAMPAIGN_INVALID" } end
+		local templateSnapshot = customSnapshot
 		for attempt = 1, 3 do
 			local state = self:LoadCampaignState()
 			if not state.ok or state.resourceExhausted or state.stale then return { ok = false,
@@ -162,12 +255,16 @@ script GlobalMailCampaignLogic extends Logic
 			end
 			local activeCount = self:CountActiveCampaigns(data.campaigns)
 			if activeCount >= self:GetOperationsPolicy().MAIL_CAMPAIGNS_MAX then return { ok = false, code = "MAIL_CAMPAIGN_LIMIT" } end
-			table.insert(data.campaigns, { campaignId = campaignId, templateId = templateId,
-				createdAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(), revoked = false, templateSnapshot = templateSnapshot })
+			-- createdAtUtcMs is the audience cutoff. ALL keeps the legacy row shape (no audience field).
+			local row = { campaignId = campaignId, templateId = templateId,
+				createdAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(), revoked = false, templateSnapshot = templateSnapshot }
+			if audience ~= "ALL" then row.audience = audience end
+			table.insert(data.campaigns, row)
 			data.revision += 1
 			local committed = _GlobalMailCampaignStateStorageLogic:SaveCampaignState(state, data)
 			if committed.ok then
-				log("[VRF] DE-MAIL CAMPAIGN_REGISTERED id=" .. campaignId .. " snapshot=true active=" .. tostring(activeCount + 1))
+				log("[VRF] DE-MAIL CAMPAIGN_REGISTERED id=" .. campaignId .. " snapshot=true active=" .. tostring(activeCount + 1)
+					.. " audience=" .. audience .. " custom=" .. tostring(customSnapshot ~= nil))
 				self.LastObservedRevision = data.revision
 				for _, owner in ipairs(_UserService.UserEntities.Values) do
 					if not self:TryReconcileOnline(owner) then
@@ -220,15 +317,49 @@ script GlobalMailCampaignLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table EndNewAccounts(string campaignId)
+		-- Stops issuing to accounts created from now on; accounts created earlier still receive and keep their mail.
+		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		for attempt = 1, 3 do
+			local state = self:LoadCampaignState()
+			if not state.ok or state.resourceExhausted or state.stale then return { ok = false,
+				code = (state.resourceExhausted or state.stale) and "STORAGE_READ_FAILED" or state.code,
+				nativeCode = state.nativeCode, resourceExhausted = state.resourceExhausted, retryable = state.retryable } end
+			local data = state.data
+			local target = nil
+			for _, campaign in ipairs(data.campaigns) do if campaign.campaignId == campaignId then target = campaign end end
+			if target == nil then return { ok = false, code = "MAIL_CAMPAIGN_NOT_FOUND" } end
+			if target.revoked then return { ok = false, code = "MAIL_CAMPAIGN_REVOKED" } end
+			if target.newAccountsEndedAtUtcMs ~= nil then return { ok = true, code = "ALREADY_ENDED", revision = data.revision } end
+			-- Still counts toward MAIL_CAMPAIGNS_MAX: older accounts that have not logged in yet still receive it.
+			target.newAccountsEndedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+			data.revision += 1
+			local committed = _GlobalMailCampaignStateStorageLogic:SaveCampaignState(state, data)
+			if committed.ok then
+				log("[VRF] DE-MAIL CAMPAIGN_NEW_ACCOUNTS_ENDED id=" .. campaignId .. " revision=" .. tostring(data.revision))
+				-- Online accounts already exist before the end, so their mailboxes do not change here.
+				self.LastObservedRevision = data.revision
+				if Environment:IsPublishedPlay() then _LiveOpsOverrideSupportLogic:NotifyRevision("GLOBAL_MAIL_CAMPAIGNS", data.revision) end
+				return { ok = true, code = "OK", revision = data.revision }
+			end
+			if committed.retryable == false or committed.code == "PAYLOAD_TOO_LARGE" then return { ok = false, code = committed.code,
+				nativeCode = committed.nativeCode, resourceExhausted = committed.resourceExhausted, retryable = false } end
+			if attempt < 3 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
+		end
+		return { ok = false, code = "MAIL_CAMPAIGN_CONFLICT" }
+	end
+
+	@ExecSpace("ServerOnly")
 	method void DeliverActiveCampaigns(Entity owner)
 		-- Require a current registry before login can expose a persisted mailbox for claims.
 		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return end
+		pcall(function() _ResilienceReportLogic:RecordRuleEvaluation("MAIL.LOGIN.REGISTRY",1) end)
 		local state = self:LoadCampaignState()
 		if not state.ok or state.stale then
 			local code = state.stale and "MAIL_CAMPAIGN_STALE" or state.code
 			log_error("DE-P2 GLOBAL_MAIL_RECONCILE_FAILED code=" .. tostring(code))
-			-- RunLogin catches hook errors and keeps request readiness closed.
-			error(code)
+			self:RememberRegistryFailure(owner,state)
+			return
 		end
 		local delivery = self:ReconcileCampaigns(owner, state.data)
 		if not delivery.complete then
@@ -263,6 +394,8 @@ script GlobalMailCampaignLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
+		-- The current validation barrier is memory-only and precedes policy access and campaign reads.
+		if _PersistenceDomainRegistryLogic:IsLoginHookUnavailable(nil,"GLOBAL_MAIL") then return end
 		self.RevisionPollDelta += delta
 		if self.RevisionPollDelta < self:GetOperationsPolicy().CATALOG_RECONCILE_SECONDS then return end
 		self.RevisionPollDelta = 0

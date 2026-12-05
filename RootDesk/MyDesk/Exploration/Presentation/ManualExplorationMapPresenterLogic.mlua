@@ -21,6 +21,9 @@ script ManualExplorationMapPresenterLogic extends Logic
 
 	property boolean PoolReadyLogged = false
 	property table AltarFlashTicks = {}
+	-- Pouch marks (2026-10-22): the loot window's opener port and each pooled mark's current node id.
+	property table LootMarkPort = nil
+	property table LootMarkNodeIds = {}
 	property Entity TerrainLayer = nil
 	property table TerrainTiles = {}
 	property string TerrainRuid = ""
@@ -125,6 +128,26 @@ script ManualExplorationMapPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RegisterLootMarkPort(table port)
+		-- The loot window installs its opener ({ open = function(nodeId) }); this presenter never names the window.
+		self.LootMarkPort = port
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WireLootMark(Entity lootMark, string nodeId)
+		-- One click subscription per pooled node clone; the clone's node id is re-read at click time.
+		if self.LootMarkNodeIds == nil then self.LootMarkNodeIds = {} end
+		local known = self.LootMarkNodeIds[lootMark] ~= nil
+		self.LootMarkNodeIds[lootMark] = nodeId
+		if known then return end
+		lootMark:ConnectEvent(ButtonClickEvent, function()
+			local port = self.LootMarkPort
+			local id = self.LootMarkNodeIds ~= nil and self.LootMarkNodeIds[lootMark] or nil
+			if port ~= nil and id ~= nil then port.open(id) end
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RegisterPoolTemplates(Entity nodeTemplateIn, Entity edgeTemplateIn, Entity rivalTemplateIn)
 		local nodeTemplate = nodeTemplateIn
 		local edgeTemplate = edgeTemplateIn
@@ -154,6 +177,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 		self:ResetTerrainBackdrop()
 		_ManualExplorationFogPresenterLogic:Release()
 		_ManualExplorationBrawlPresenterLogic:Release()
+		_ManualExplorationLandmarkPresenterLogic:Release()
 		for _, entity in ipairs(self.NodePoolList or {}) do
 			if isvalid(entity) then
 				entity:Destroy()
@@ -170,6 +194,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 			end
 		end
 		self.AltarFlashTicks = {}
+		self.LootMarkNodeIds = {}
 		self.NodeByKey = {}
 		self.EdgeByKey = {}
 		self.RivalByPartyId = {}
@@ -778,6 +803,17 @@ script ManualExplorationMapPresenterLogic extends Logic
 		end
 		if isvalid(headerMobilityTextIn) then
 			headerMobilityTextIn.Text = header.headerMobilityText or ""
+			-- The magnifier chip rides inside the mobility chip, so the party rail's reparent carries it along.
+			local senseChip = headerMobilityTextIn.Entity.Parent:GetChildByName("SenseChip", false)
+			local senseValue = isvalid(senseChip) and senseChip:GetChildByName("Value", false) or nil
+			if isvalid(senseValue) then
+				local senseText = header.headerSenseText or ""
+				senseChip.Enable = senseText ~= ""
+				if senseValue.TextGUIRendererComponent.Text ~= senseText then
+					senseValue.TextGUIRendererComponent.Text = senseText
+					log("[VRF] DE-HUD SENSE_CHIP text=" .. senseText)
+				end
+			end
 		end
 		if isvalid(headerClosureTextIn) then
 			headerClosureTextIn.Text = header.headerClosureText or ""
@@ -802,6 +838,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 		self:DisableAllPooledRivals()
 		_ManualExplorationFogPresenterLogic:Hide()
 		_ManualExplorationBrawlPresenterLogic:Hide()
+		_ManualExplorationLandmarkPresenterLogic:Hide()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -824,7 +861,9 @@ script ManualExplorationMapPresenterLogic extends Logic
 			canMove = dto.canMove, isCurrent = dto.isCurrent, wasVisited = dto.wasVisited, fogTier = dto.fogTier,
 			x = dto.position ~= nil and dto.position.x or 0, y = dto.position ~= nil and dto.position.y or 0,
 			discoveredType = dto.discoveredType, typeLabel = dto.typeLabel, eroded = dto.eroded,
-			randomReady = dto.randomReady == true,
+			quakeWarning = dto.quakeWarning == true, quakeClosed = dto.quakeClosed == true,
+			arrivalReady = dto.arrivalReady == true, restMark = dto.restMark == true, lootMark = dto.lootMark == true,
+			lootClickable = dto.lootClickable == true, dangerSkulls = dto.dangerSkulls or 0, dangerTier = dto.dangerTier or "",
 			altarFlashTick = dto.altarFlashTick, bossVisible = dto.bossVisible, bossTier = dto.bossTier,
 			bossDefeated = dto.bossDefeated, bossEngaged = dto.bossEngaged,
 			bossMonsterId = dto.bossMonsterId, bossHpPercent = dto.bossHpPercent, bossHpText = dto.bossHpText }
@@ -895,16 +934,40 @@ script ManualExplorationMapPresenterLogic extends Logic
 						typeText.TextGUIRendererComponent.Text = dto.typeLabel
 					end
 				end
+				-- The "!" child keeps its shipped RandomReadyMark name; it now marks every arrival-ready node.
 				local readyMark = node:GetChildByName("RandomReadyMark")
 				if isvalid(readyMark) then
-					readyMark.Enable = dto.randomReady == true
+					readyMark.Enable = dto.arrivalReady == true
+				end
+				-- Danger skulls under the node (patch_node_danger_ui.cjs authors DangerMark).
+				self:ApplyDangerMark(node:GetChildByName("DangerMark"), dto.dangerSkulls or 0, dto.dangerTier or "")
+				-- Oasis palm: this squad can still supply here (patch_manual_map_landmarks_ui.cjs authors RestMark).
+				local restMark = node:GetChildByName("RestMark")
+				if isvalid(restMark) then
+					restMark.Enable = dto.restMark == true
+				end
+				-- Pouch: items lie on this node (patch_node_loot_ui.cjs authors LootMark); a tap opens its loot window.
+				-- A remembered pouch on another node stays drawn but does not take taps (2026-10-25).
+				local lootMark = node:GetChildByName("LootMark")
+				if isvalid(lootMark) then
+					lootMark.Enable = dto.lootMark == true
+					if isvalid(lootMark.ButtonComponent) then lootMark.ButtonComponent.Enable = dto.lootClickable == true end
+					self:WireLootMark(lootMark, dto.nodeId)
 				end
 				_DungeonUISkinLogic:ApplyNodeStates(node, dto.bossVisible == true and dto.bossTier ~= "DIMENSIONAL" and dto.bossDefeated ~= true)
-				-- Tint every state sprite so selection and movement readiness preserve erosion.
+				-- Tint every state sprite so selection and movement readiness preserve erosion and the quake zone
+				-- (collapsed dark over the red warning over erosion purple).
+				local tint = Color.white
+				local quakeRgba = dto.quakeClosed == true and _ManualExplorationPresentationCatalogLogic:GetColor("NODE_QUAKE_CLOSED")
+					or dto.quakeWarning == true and _ManualExplorationPresentationCatalogLogic:GetColor("NODE_QUAKE_WARNING") or nil
+				if quakeRgba ~= nil then
+					tint = Color(quakeRgba.r, quakeRgba.g, quakeRgba.b, quakeRgba.a)
+				elseif dto.eroded == true then
+					tint = Color(0.66, 0.28, 0.90, 1)
+				end
 				for _, stateSprite in ipairs({ visual, visited, ready, current }) do
 					if isvalid(stateSprite) and isvalid(stateSprite.SpriteGUIRendererComponent) then
-						stateSprite.SpriteGUIRendererComponent.Color = dto.eroded == true
-							and Color(0.66, 0.28, 0.90, 1) or Color.white
+						stateSprite.SpriteGUIRendererComponent.Color = tint
 					end
 				end
 				local flash = node:GetChildByName("AltarFlash")
@@ -932,6 +995,31 @@ script ManualExplorationMapPresenterLogic extends Logic
 		self._T.nodeVisualWrites, self._T.nodeVisualReuses = written, reused
 		self:ReconcileBossMarkerMotion(nodeDTOs)
 		self:RaiseBossSighting(nodeDTOs)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyDangerMark(Entity mark, integer skulls, string tier)
+		-- Lights the first `skulls` slots centred on a plate sized to them; a weaker sense draws fainter skulls,
+		-- so the player sees how far to trust the read without a number.
+		if not isvalid(mark) then return end
+		mark.Enable = skulls > 0
+		if skulls <= 0 then return end
+		local spacing = _ManualExplorationPresentationCatalogLogic:GetNumber("DANGER_MARK_SKULL_SPACING")
+		local padding = _ManualExplorationPresentationCatalogLogic:GetNumber("DANGER_MARK_PLATE_PADDING")
+		local alpha = _ManualExplorationPresentationCatalogLogic:GetNumber("DANGER_MARK_ALPHA_"
+			.. (tier ~= "" and tier or "POOR"))
+		local plateSize = mark.UITransformComponent.RectSize
+		mark.UITransformComponent.RectSize = Vector2(skulls * spacing + padding * 2, plateSize.y)
+		for index = 1, 3 do
+			local skull = mark:GetChildByName("Skull" .. tostring(index))
+			if isvalid(skull) then
+				skull.Enable = index <= skulls
+				if index <= skulls then
+					skull.UITransformComponent.anchoredPosition = Vector2((index - (skulls + 1) / 2) * spacing, 0)
+					skull.SpriteGUIRendererComponent.Color = Color(1, 1, 1, alpha)
+				end
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1253,13 +1341,13 @@ script ManualExplorationMapPresenterLogic extends Logic
 			return
 		end
 		if isvalid(firstButton) and isvalid(firstButton.Entity) then
-			firstButton.Entity.Enable = dto.hideCombatActions ~= true
-				firstButton.Entity.TextGUIRendererComponent.Text = dto.firstVisible == false
-					and _PresentationCopyCatalogLogic:Text("ui.manual.node_function_none") or (dto.first or "")
+			-- Slot 1 shows only for layout recovery since camping was removed (2026-10-24).
+			firstButton.Entity.Enable = dto.hideCombatActions ~= true and dto.firstVisible ~= false
+			firstButton.Entity.TextGUIRendererComponent.Text = dto.first or ""
 			if dto.firstEnabled ~= nil then firstButton.Enable = dto.firstEnabled == true and dto.firstVisible ~= false end
-			-- The camp icon (authored by patch_tactical_menu_ui.cjs) only shows while slot 1 is 야영하기.
+			-- The old camp icon (authored by patch_tactical_menu_ui.cjs) stays off.
 			local campIcon = firstButton.Entity:GetChildByName("CampIcon", false)
-			if isvalid(campIcon) then campIcon.Enable = dto.firstKind == "CAMP" end
+			if isvalid(campIcon) then campIcon.Enable = false end
 		end
 		if isvalid(secondButton) and isvalid(secondButton.Entity) then
 			secondButton.Entity.Enable = dto.secondVisible ~= false

@@ -13,6 +13,8 @@ from ui_request_ownership_regression import load_authored_handler
 class RetirementJourney(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('UIRequestWaitLogic')
+        self.h.load_class('SkillChoiceRequestRecoveryLogic')
         self.h.load_class('SkillChoiceUILogic', {'OpenRetirement', 'SubmitRetirementMode',
             'BeginOwnedRequest', 'DispatchOwnedRequest', 'RetryOwnedRequest', 'AdvanceRequestTimeout',
             'OwnsRequestResult', 'InvalidatePendingRequest', 'Close', 'HandleRetirementResult'})
@@ -23,7 +25,11 @@ class RetirementJourney(unittest.TestCase):
             v.ScreenRoot={Enable=true};v.StatusText={Text=''};v.Mode='RETIREMENT'
             v.CharacterId='C1';v.OfferId='';v.SelectedSkillId='legacy';v.RequestVisit=1
             v.RetirementJobId='';v.PendingRetirementJobId='';v.RetirementMessage='';v._T={}
-            v.GetBridge=function()return {}end
+            local bridge={RequestLoadCached=function(_,id)table.insert(calls,{op='Load',id=id})end}
+            v.GetBridge=function()return bridge end
+            _UIRequestWaitLogic:RegisterPolicyPort({enabled=function()return true end})
+            _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,b,op,id,query)
+                table.insert(calls,{op='ObservedResult',original=id,id=query})end}
             v.Render=function()end;v.ConfigureGrowthLayout=function()end
             v.CloseSkillConfirmPopup=function()end;v.HideRetirementTooltip=function()end
             v.HideLearningSkillTooltip=function()end;v.GetSlotButtons=function()return {}end
@@ -35,7 +41,7 @@ class RetirementJourney(unittest.TestCase):
             _PresentationCopyCatalogLogic={Text=function(_,key)return key end,
                 FormatLegacy=function(_,text,args)return text..'|'..table.concat(args,',')end}
             _UIScreenRequestSessionLogic={GetOperationsPolicy=function()return {UI_REQUEST_TIMEOUT_SECONDS=2}end}
-            _UtilLogic={NewGuid=function()nextId=nextId+1;return tostring(nextId)end}
+            _UtilLogic={ElapsedSeconds=100,NewGuid=function()nextId=nextId+1;return tostring(nextId)end}
             _UIScreenStateLogic={CurrentLayer='MODAL',CurrentScreen='RETIREMENT',Navigate=function(_,action,payload)
                 table.insert(routes,{action=action,payload=payload})end}
             _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,payload)return payload end,
@@ -75,14 +81,17 @@ class RetirementJourney(unittest.TestCase):
             reply('ClaimLifecycleJob',claim,true,done());assert(#routes==1)
         ''')
 
-    def test_invalid_success_keeps_the_original_start_for_explicit_recheck(self):
+    def test_invalid_success_keeps_original_start_and_reads_without_replaying_it(self):
         self.h.lua.execute('''
             v:SubmitRetirementMode('slot1');local id=calls[1].id
             reply('StartRetirement',id,true,'broken')
             assert(#routes==0 and #calls==1 and v.ScreenRoot.Enable)
-            assert(v.PendingRetryReady and v.PendingRequestId==id)
+            assert(not v.PendingRetryReady and v.PendingRequestId==id)
             v:SubmitRetirementMode('slot1')
-            assert(#calls==2 and calls[2].id==id and calls[2].skill=='legacy')
+            assert(#calls==1)
+            _UIRequestWaitLogic:Advance(2)
+            assert(#calls==2 and calls[2].op=='Load' and not v.ScreenRoot.Enable)
+            assert(_SkillChoiceRequestRecoveryLogic.Intent.id==id)
         ''')
 
     def test_wrong_skill_or_malformed_lifecycle_never_claims_a_job(self):
@@ -90,10 +99,12 @@ class RetirementJourney(unittest.TestCase):
             v:SubmitRetirementMode('slot1');local id=calls[1].id
             local wrong=ready();wrong.lifecycle.jobs.JOB_7.legacySkillId='other'
             reply('StartRetirement',id,true,wrong)
-            assert(#calls==1 and #routes==0 and v.PendingRetryReady)
+            assert(#calls==1 and #routes==0 and not v.PendingRetryReady)
             v:SubmitRetirementMode('slot1')
             reply('StartRetirement',id,true,{lifecycle={jobs=3,instructors='invalid'}})
-            assert(#calls==2 and #routes==0 and v.PendingRetryReady)
+            assert(#calls==1 and #routes==0 and not v.PendingRetryReady)
+            _UIRequestWaitLogic:Advance(2)
+            assert(#calls==2 and calls[2].op=='Load')
         ''')
 
     def test_claim_failure_and_timeout_never_create_another_retirement(self):
@@ -101,14 +112,15 @@ class RetirementJourney(unittest.TestCase):
             v:SubmitRetirementMode('slot1')
             reply('StartRetirement',calls[1].id,true,ready())
             local claim=calls[2].id
-            v:AdvanceRequestTimeout(3);v:SubmitRetirementMode('slot1')
-            assert(calls[3].op=='ClaimLifecycleJob' and calls[3].id==claim and calls[3].job=='JOB_7')
-            reply('ClaimLifecycleJob',claim,false,nil,'SAVE_FAILED')
-            assert(v.ScreenRoot.Enable and #routes==0)
+            _UIRequestWaitLogic:Advance(2);_UIRequestWaitLogic:Advance(8);_UIRequestWaitLogic:Advance(2)
             v:SubmitRetirementMode('slot1')
-            assert(calls[4].op=='ClaimLifecycleJob' and calls[4].job=='JOB_7')
-            reply('ClaimLifecycleJob',calls[4].id,true,done())
-            assert(#routes==1)
+            assert(calls[3].op=='ObservedResult' and calls[3].original==claim and #calls==3)
+            reply('ClaimLifecycleJob',claim,false,nil,'SAVE_FAILED')
+            assert(not v.ScreenRoot.Enable and #routes==1)
+            v:SubmitRetirementMode('slot1')
+            assert(#calls==3 and _SkillChoiceRequestRecoveryLogic.Intent.id==claim)
+            reply('ClaimLifecycleJob',claim,true,done())
+            assert(#routes==1 and _SkillChoiceRequestRecoveryLogic.Intent==nil)
         ''')
 
     def test_server_level_refusal_names_the_required_level_and_allows_a_new_attempt(self):
@@ -213,6 +225,7 @@ class RetirementJourney(unittest.TestCase):
 class RetirementEntryLevel(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('UIRequestWaitLogic')
         self.h.load_class('ExpeditionMaintenanceLifecycleSupportLogic', {'Install', 'GetContext', 'SupportOpenRetirement'})
         self.h.load_class('ExpeditionMaintenanceRosterPolicyLogic', {'RetirementRequiredLevel', 'InstructorSeats'})
         self.h.lua.execute('''
@@ -260,6 +273,8 @@ class RetirementEntryLevel(unittest.TestCase):
 class InstructorJourney(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('UIRequestWaitLogic')
+        self.h.load_class('MaintenanceInstructorRequestRecoveryLogic')
         self.h.load_class('ExpeditionMaintenanceUILogic', {
             'TrackMaintenanceMutation', 'AcceptMaintenanceMutation', 'MaintenanceMutationContextStamp'})
         self.h.load_class('ExpeditionMaintenanceLifecycleSupportLogic', {
@@ -267,15 +282,19 @@ class InstructorJourney(unittest.TestCase):
             'SupportHandleInstructorResult', 'SupportAdvanceInstructorRequest', 'SupportInstructorSnapshotApplied'})
         self.h.load_class('MaintenanceInstructorLayoutLogic', {
             'Install', 'GetContext', 'EnsureWired', 'Render', 'CyclePicker', 'ConfirmTendency', 'CycleTendency',
-            'RefreshRequestPresentation', 'ApplyRequestButton', 'RenderCard'})
+            'RefreshRequestPresentation', 'ReleaseRequestWait', 'ApplyRequestButton', 'RenderCard'})
         self.h.load_class('ExpeditionMaintenanceRosterPolicyLogic', {
             'BuildInstructorSelections', 'FindInstructor', 'BuildInstructorView', 'CharacterNameById',
             'FindRetiredCareer', 'InstructorDisplayName', 'InstructorGradeName', 'InstructorTendencyName', 'HasInstructorAssignedTo'})
         load_authored_handler(self.h, 'ExpeditionMaintenanceUILogic', 'OnMaintenanceRequestResult')
         load_authored_handler(self.h, 'ExpeditionMaintenanceUILogic', 'OnMaintenanceInstructorMetaResult')
+        for name in ('OnObserved','OnWriteConfirmed','OnPresentation'):
+            load_authored_handler(self.h, 'MaintenanceInstructorRequestRecoveryLogic', name)
         self.h.lua.execute('''
+            waiters=_UIRequestWaitLogic;waiters:OnEndPlay();waiters:RegisterPolicyPort({enabled=function()return true end})
+            recovery=_MaintenanceInstructorRequestRecoveryLogic;recovery:OnEndPlay()
             v=_ExpeditionMaintenanceUILogic;support=_ExpeditionMaintenanceLifecycleSupportLogic
-            layout=_MaintenanceInstructorLayoutLogic;calls={};loads={};notices={};nextId=0
+            layout=_MaintenanceInstructorLayoutLogic;calls={};loads={};proofs={};notices={};nextId=0
             -- The picker pins its backdrop and frame under the content when it opens (2026-10-09).
             _UILogic={SetSiblingIndex=function() end}
             v.ScreenRoot={Enable=true};v.StatusText={Text=''};v._T={maintenanceRequestIds={}}
@@ -294,7 +313,7 @@ class InstructorJourney(unittest.TestCase):
             _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
             _PresentationAssetCatalogLogic={GetSkillDisplayName=function(_,id)return id end}
             _ExpeditionMaintenanceInteractionSupportLogic={SupportEquipmentConfirmGeneration=function()return 0 end}
-            _UtilLogic={NewGuid=function()nextId=nextId+1;return tostring(nextId)end}
+            _UtilLogic={ElapsedSeconds=100,NewGuid=function()nextId=nextId+1;return tostring(nextId)end}
             _UIPresentationEventBusLogic={DecodeObject=function(_,payload)return type(payload)=='table' and payload or nil end,
                 DecodePresentationEnvelope=function(_,topic,op,payload,want)return topic==want and payload or nil end}
             _NoticePopupLogic={Show=function(_,msg)table.insert(notices,msg)end}
@@ -322,6 +341,7 @@ class InstructorJourney(unittest.TestCase):
                 TrackMutation=function(op,id)v:TrackMaintenanceMutation(op,id)end,
                 AcceptMutation=function(op,id)return v:AcceptMaintenanceMutation(op,id)end,
                 RefreshInstructorRequest=function(done)layout:RefreshRequestPresentation(done)end,
+                ReleaseInstructorWait=function()layout:ReleaseRequestWait()end,
                 RetryInstructorRequest=function()return support:SupportRetryInstructorRequest('default')end,
                 ConfirmInstructorTendency=function(tendency)support:SupportBeginInstructorRequest('default','InstructorTendency','',tendency)end,
                 SelectCharacter=function(id)v.SelectedCharacterId=id;layout:Render()end,
@@ -333,7 +353,7 @@ class InstructorJourney(unittest.TestCase):
             layout:Install('detail',{Control=control,SetGalleryButton=function()end,SetCardSelection=function()end,
                 ArmGalleryReveal=function()end})
             local function sent(op,id,instructor,character,tendency)
-                assert(v._T.maintenanceRequestIds[op]==id)
+                assert(recovery.Intent.operation==op and recovery.Intent.requestId==id and recovery.Intent.submitted)
                 table.insert(calls,{op=op,id=id,instructor=instructor,character=character,tendency=tendency})
             end
             _GameRequestBridgeFacilityLogic={
@@ -341,6 +361,8 @@ class InstructorJourney(unittest.TestCase):
                 RequestUnassignLifecycleInstructor=function(_,bridge,character,id)sent('UnassignLifecycleInstructor',id,nil,character)end}
             _GameRequestBridgeCharacterLogic={RequestCharacterMetaInstructorTendency=function(_,bridge,instructor,tendency,id)
                 sent('InstructorTendency',id,instructor,nil,tendency)end}
+            _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,bridge,op,id,query)
+                table.insert(proofs,{op=op,id=id,query=query})end}
             control('MemberChrome/InstructorPicker').Enable=false
             layout:EnsureWired();layout:Render()
             function assignmentReply(call,ok,payload)
@@ -353,42 +375,45 @@ class InstructorJourney(unittest.TestCase):
             end
         ''')
 
-    def test_visible_assignment_button_serializes_and_rechecks_original_request(self):
+    def test_visible_assignment_button_serializes_and_observes_without_replay(self):
         self.h.lua.execute('''
             local assign=control('Gallery/Instructors/Detail/Assign')
             assign.click();assert(#calls==1 and not assign.ButtonComponent.Enable)
             assign.click();assert(#calls==1,'double click must not dispatch another request')
-            support:SupportAdvanceInstructorRequest('default',3)
-            assert(assign.ButtonComponent.Enable and assign.TextGUIRendererComponent.Text=='ui.skillchoice.retry_request')
-            assign.click();assert(#calls==2 and calls[2].id==calls[1].id and calls[2].character=='C1')
+            waiters:Advance(2);waiters:Advance(8);waiters:Advance(2)
+            assert(not assign.ButtonComponent.Enable and assign.TextGUIRendererComponent.Text=='ui.support.persistence_background')
+            assign.click();assert(#calls==1 and #proofs==1 and proofs[1].id==calls[1].id)
         ''')
 
-    def test_picker_stays_open_on_failed_save_and_closes_only_after_success(self):
+    def test_picker_wait_closes_on_uncertainty_without_repeating_assignment(self):
         self.h.lua.execute('''
             layout:CyclePicker(0);local picker=control('MemberChrome/InstructorPicker')
             picker:GetChildByName('Assign').click();assert(picker.Enable)
             assignmentReply(calls[1],false,nil)
-            assert(picker.Enable and picker:GetChildByName('Assign').ButtonComponent.Enable and #notices==1)
+            assert(not picker.Enable and not picker:GetChildByName('Assign').ButtonComponent.Enable and #notices==0)
             picker:GetChildByName('Assign').click()
             local snapshot=_HttpService:JSONDecode(_HttpService:JSONEncode(v.Snapshot))
             snapshot.lifecycle.instructors.I1.assignedCharacterId='C1'
-            assignmentReply(calls[2],true,snapshot)
+            assert(#calls==1)
+            assignmentReply(calls[1],true,snapshot)
             assert(not picker.Enable and v.Snapshot.lifecycle.instructors.I1.assignedCharacterId=='C1')
         ''')
 
-    def test_invalid_assignment_ack_keeps_original_identity_and_visible_recheck(self):
+    def test_invalid_assignment_ack_reads_authoritative_state_without_replay(self):
         self.h.lua.execute('''
             control('Gallery/Instructors/Detail/Assign').click();assignmentReply(calls[1],true,'broken')
-            assert(v._T.instructorRequest.retryReady)
+            assert(v._T.instructorRequest.confirmed and not v._T.instructorRequest.retryReady)
             control('Gallery/Instructors/Detail/Assign').click()
-            assert(#calls==2 and calls[2].id==calls[1].id)
+            waiters:Advance(2)
+            assert(#calls==1 and #loads==1)
         ''')
 
-    def test_success_without_matching_assignment_does_not_close_picker(self):
+    def test_success_without_matching_assignment_does_not_publish_unproven_snapshot(self):
         self.h.lua.execute('''
             layout:CyclePicker(0);control('MemberChrome/InstructorPicker/Assign').click()
             assignmentReply(calls[1],true,v.Snapshot)
-            assert(control('MemberChrome/InstructorPicker').Enable and v._T.instructorRequest.retryReady)
+            assert(not control('MemberChrome/InstructorPicker').Enable and v._T.instructorRequest.confirmed)
+            assert(v.Snapshot.lifecycle.instructors.I1.assignedCharacterId=='')
         ''')
 
     def test_old_instructor_response_does_not_replace_a_new_selection(self):
@@ -396,18 +421,19 @@ class InstructorJourney(unittest.TestCase):
             control('Gallery/Instructors/Detail/Assign').click()
             local original=v.Snapshot;v.SelectedInstructorId='I2'
             assignmentReply(calls[1],true,{lifecycle={instructors={}},marker='old'})
-            assert(v.Snapshot==original and v.SelectedInstructorId=='I2' and v._T.maintenanceNeedsReload)
+            assert(v.Snapshot==original and v.SelectedInstructorId=='I2' and #loads==0)
             assert(v._T.instructorRequest==nil)
         ''')
 
-    def test_leaving_pending_selection_recovers_by_read_instead_of_locking_new_tab(self):
+    def test_leaving_pending_selection_preserves_original_operation_without_redirecting_it(self):
         self.h.lua.execute('''
             control('Gallery/Instructors/Detail/Assign').click()
             v.SelectedCharacterId='C2'
             support:SupportAdvanceInstructorRequest('default',0.016)
-            assert(v._T.instructorRequest==nil and v._T.maintenanceNeedsReload and #calls==1)
+            assert(v._T.instructorRequest==recovery.Intent and #calls==1)
             assert(v._T.maintenanceRequestIds.AssignLifecycleInstructor==nil)
-            assert(control('Gallery/Instructors/Detail/Assign').ButtonComponent.Enable)
+            waiters:Advance(10);waiters:Advance(2)
+            assert(#calls==1 and #proofs==1 and proofs[1].id==calls[1].id)
         ''')
 
     def test_tendency_is_visible_and_owned_then_reloads_before_assignment(self):
@@ -419,10 +445,10 @@ class InstructorJourney(unittest.TestCase):
             assert(first.op=='InstructorTendency' and first.instructor=='I1' and first.tendency=='agi')
             assert(not cycle.ButtonComponent.Enable)
             tendencyReply(first,true);assert(#loads==1 and loads[1].fresh)
-            assert(v._T.instructorRequest.awaitingSnapshot)
+            assert(v._T.instructorRequest.confirmed)
             tendencyReply(first,true);assert(#loads==1,'duplicate ACK cannot restart the fresh read')
             v.Snapshot.lifecycle.instructors.I1.tendency='agi';v.Snapshot.lifecycle.instructors.I1.tendencyResolved=true
-            support:SupportInstructorSnapshotApplied('default');layout:Render()
+            recovery:Consume('Load',{clientActionId=loads[1].id,ok=true,payloadJson=v.Snapshot});layout:Render()
             assert(not cycle.Enable and not confirm.Enable and control('Gallery/Instructors/Detail/Record').Enable)
             control('Gallery/Instructors/Detail/Assign').click();assert(#calls==2 and calls[2].op=='AssignLifecycleInstructor')
         ''')
@@ -430,7 +456,7 @@ class InstructorJourney(unittest.TestCase):
     def test_tendency_read_timeout_rechecks_snapshot_without_reapplying_choice(self):
         self.h.lua.execute('''
             control('Gallery/Instructors/Detail/ConfirmTendency').click();tendencyReply(calls[1],true)
-            support:SupportAdvanceInstructorRequest('default',3)
+            waiters:Advance(2);waiters:Advance(8);waiters:Advance(2)
             control('Gallery/Instructors/Detail/ConfirmTendency').click()
             assert(#calls==1 and #loads==2 and loads[1].id~=loads[2].id)
         ''')
@@ -443,6 +469,17 @@ class InstructorJourney(unittest.TestCase):
             v.SelectedInstructorId='missing';layout:CyclePicker(0)
             assert(v.SelectedInstructorId=='I2')
             assert(control('MemberChrome/InstructorPicker/Unassign').ButtonComponent.Enable)
+        ''')
+
+    def test_unknown_assignment_keeps_other_instructors_browsable_without_retargeting(self):
+        self.h.lua.execute('''
+            control('Gallery/Instructors/Detail/Assign').click();local original=recovery.Intent
+            layout.ApplyPortrait=function()end -- Avatar renderer boundary is unrelated to request ownership.
+            local card=control('Gallery/Instructors/TestCard');layout:RenderCard(2,card)
+            assert(card.ButtonComponent.Enable)
+            card.click();assert(v.SelectedInstructorId=='I2' and recovery.Intent==original)
+            control('Gallery/Instructors/Detail/Assign').click()
+            assert(#calls==1 and calls[1].instructor=='I1' and calls[1].character=='C1')
         ''')
 
 

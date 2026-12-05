@@ -18,6 +18,7 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
+        self.h.load_class("UIRequestWaitLogic")
         self.h.load_class("UniqueSkillEvolutionCatalogLogic")
         source = (ROOT / "RootDesk/MyDesk/Skill/UI/SkillLoadoutUILogic.mlua").read_text(encoding="utf-8-sig")
         self.h.load_class("SkillLoadoutUILogic", {
@@ -25,6 +26,7 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
             "BuildCandidates", "HasActiveJob", "Status", "SelectSlot", "SelectStone",
             "TurnPage", "IsHeadquartersSkillEditParent", "CanChange", "MasteryRefundConfirmation", "Apply", "Close",
             "OnUpdate", "OnEndPlay", "DispatchPendingRequest", "RetryPendingRequest",
+            "TrackPendingWait", "ScheduleIntentProof", "FinishIntent",
             "SkillIconRuid", "RenderSkillIcon", "RenderCard", "CardText", "RenderCompare"})
         self.h.load_class("SkillRulePresentationLogic", {"PreviewMasteryRefundStones",
             "MasteryRefundPolicyText", "MasteryRefundAmountText", "ProjectedSkillId", "SameProjectedSkill", "SameProjectedSkillAtLevels"})

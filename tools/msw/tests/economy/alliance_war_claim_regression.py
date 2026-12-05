@@ -235,6 +235,8 @@ class AllianceWarClaimRegression(unittest.TestCase):
             end
             function reload_personal()
                 resources:RestorePayload(durable)
+                -- A fresh load starts without the previous session's scoped write barrier.
+                coordinator._T, manager._T = {}, {}
                 manager.RequestReady, manager.LoadComplete, manager.LoadSucceeded = true, true, true
                 manager.IsLoading = false
                 coordinator.Closing, coordinator.OperationInProgress, coordinator.WriteInProgress = false, false, false
@@ -453,10 +455,15 @@ class AllianceWarClaimRegression(unittest.TestCase):
                     if mode == "CODEC" then
                         assert(writes == 0 and manager.RequestReady)
                     else
-                        assert(writes == 1 and not manager.RequestReady
-                            and not manager.LoadComplete and not manager.LoadSucceeded)
-                        assert(claim("claim-blocked-0001").code == "LOAD_NOT_READY")
-                        assert(writes == 1)
+                        -- f1142b5a6: an uncertain personal write keeps the loaded session and
+                        -- isolates only the written domain until it is reconciled.
+                        assert(writes == 1 and manager.RequestReady
+                            and manager.LoadComplete and manager.LoadSucceeded)
+                        assert(not coordinator:CanWriteDomains({"Resources"}))
+                        local blocked = claim("claim-blocked-0001")
+                        assert(not blocked.ok and (blocked.code == "PERSISTENCE_DOMAIN_UNAVAILABLE"
+                            or blocked.code == "LOAD_NOT_READY"), tostring(blocked.code))
+                        assert(writes == 1 and shared_writes == 1)
                     end
                     local committed = mode:find("COMMITTED", 1, true) ~= nil
                     local expected_writes = (mode == "CODEC" or committed) and 1 or 2
@@ -481,7 +488,10 @@ class AllianceWarClaimRegression(unittest.TestCase):
                     local exception = shared_mode:find("EXCEPTION", 1, true) ~= nil
                     local failed = claim(nil, exception)
                     if exception then
-                        assert(not manager.RequestReady and not manager.LoadComplete and not manager.LoadSucceeded)
+                        -- f1142b5a6: an unknown request outcome now isolates the request's domains
+                        -- (scoped barrier) instead of dropping the whole loaded session.
+                        assert(manager.RequestReady and manager.LoadComplete and manager.LoadSucceeded)
+                        assert(not coordinator:CanWriteDomains({"Resources"}))
                     else
                         assert(not failed.ok and failed.code == "ALLIANCE_UPDATE_1000001")
                     end

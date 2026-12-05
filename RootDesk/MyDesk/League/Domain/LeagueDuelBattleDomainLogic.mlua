@@ -1,0 +1,288 @@
+@Logic
+script LeagueDuelBattleDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that league duel battle construction is available on the server.
+		log("DE-LEAGUE DUEL_BATTLE_DOMAIN_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BackdropDungeonId(string dungeonGrade)
+		-- Duels borrow the ruins arena of the tier's dungeon grade for the board backdrop and music.
+		local code = ({ LOWER = "LOW", INTERMEDIATE = "MID", UPPER = "UP", HIGHEST = "TOP" })[dungeonGrade or ""] or "LOW"
+		return "DUN_" .. code .. "_RUINS"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateLineup(table season, table memberIds, table cells)
+		-- Exactly battleSize distinct members on distinct whole cells of the party half, in matching order.
+		local size = season.battleSize
+		if type(memberIds) ~= "table" or type(cells) ~= "table" or not _CoreSchemaLogic:IsDenseArray(memberIds, size)
+			or not _CoreSchemaLogic:IsDenseArray(cells, size) or #memberIds ~= size or #cells ~= size then
+			return { ok = false, code = "LEAGUE_ROSTER_COUNT" }
+		end
+		local seenMembers, seenCells = {}, {}
+		for index = 1, size do
+			local memberId, cell = memberIds[index], cells[index]
+			if type(memberId) ~= "string" or memberId == "" or #memberId > _CoreSchemaLogic:StableIdMaximumLength() then
+				return { ok = false, code = "LEAGUE_ROSTER_MEMBER_EMPTY" }
+			end
+			if seenMembers[memberId] then return { ok = false, code = "LEAGUE_ROSTER_DUPLICATED" } end
+			if not _CoreSchemaLogic:IsFiniteInteger(cell, 1, _PlacementCombatGridLogic.CellCount)
+				or _PlacementCombatGridLogic:IsReserved(cell) or seenCells[cell] then
+				return { ok = false, code = "PLACEMENT_INVALID" }
+			end
+			seenMembers[memberId], seenCells[cell] = true, true
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer MirrorCell(integer cell)
+		-- Reflects a party-half cell onto the enemy half in the same row (column c becomes 7 - c).
+		local columns = _PlacementCombatGridLogic.Columns
+		local row = (cell - 1) // columns
+		local column = (cell - 1) % columns
+		return row * columns + (columns - 1 - column) + 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsTank(table snapshot, integer index)
+		-- The combat engine's own role owner decides the front line: owner 1 is the guardian/frontline role.
+		local profile = _HeadlessCombatLogic:ResolvePartyProfile(snapshot, index)
+		return profile ~= nil and profile.ownerIndex == 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AutoPlaceCells(table snapshots, integer seed)
+		-- AI deployment on the party half: tanks take the front column from the middle row outward, everyone
+		-- else takes a seeded random cell in the three back columns. Same seed, same cells.
+		local columns = _PlacementCombatGridLogic.Columns
+		local rows = _PlacementCombatGridLogic.CellCount // columns
+		local frontColumn = _PlacementCombatGridLogic.TeamColumns - 1
+		local middle = rows // 2
+		local frontRows = { middle }
+		for offset = 1, rows do
+			if middle - offset >= 0 then table.insert(frontRows, middle - offset) end
+			if middle + offset < rows then table.insert(frontRows, middle + offset) end
+		end
+		local backCells = {}
+		for row = 0, rows - 1 do
+			for column = 0, frontColumn - 1 do table.insert(backCells, row * columns + column + 1) end
+		end
+		local cells, used, frontCursor, state = {}, {}, 1, math.max(1, seed)
+		for index, snapshot in ipairs(snapshots) do
+			if self:IsTank(snapshot, index) and frontCursor <= #frontRows then
+				cells[index] = frontRows[frontCursor] * columns + frontColumn + 1
+				frontCursor += 1
+				used[cells[index]] = true
+			end
+		end
+		for index, _ in ipairs(snapshots) do
+			if cells[index] == nil then
+				local free = {}
+				for _, cell in ipairs(backCells) do
+					if not used[cell] then table.insert(free, cell) end
+				end
+				state = _DeterministicRandomLogic:NextV1(state, #free)
+				cells[index] = free[(state % #free) + 1]
+				used[cells[index]] = true
+			end
+		end
+		return cells
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExpandTeam(table team, integer size)
+		-- Full combat snapshots of one rival team; a roster of the wrong size or a lost loadout is refused.
+		if type(team) ~= "table" or type(team.members) ~= "table" or #team.members ~= size then return nil end
+		local combatants = {}
+		for _, rosterMember in ipairs(team.members) do
+			local expanded = _RivalSquadGenerationLogic:ExpandMember(rosterMember)
+			if expanded == nil then return nil end
+			expanded.placementCell = nil
+			table.insert(combatants, expanded)
+		end
+		return combatants
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveLiveTeams(table season, table teamIndexes, string ownerId)
+		-- The teams of one request as they fight now: a referenced user team carries its owner's current public
+		-- defence (liveDefence; GameTeam picks each game's formation); a vanished, demoted or malformed defence
+		-- leaves the stored stand-in. Only a failed storage read fails, so a game is never played against a
+		-- guessed side.
+		local teams, ids, wanted = {}, {}, {}
+		for _, teamIndex in ipairs(teamIndexes) do
+			local team = season.teams[teamIndex]
+			teams[teamIndex] = team
+			if type(team) == "table" and type(team.snapshotId) == "string" and not wanted[team.snapshotId] then
+				wanted[team.snapshotId] = true
+				table.insert(ids, team.snapshotId)
+			end
+		end
+		if #ids == 0 then return { ok = true, code = "OK", teams = teams, live = 0, standIn = 0 } end
+		local read = _DiamondLeagueRosterStorageLogic:ReadLiveRosters(ids)
+		if not read.ok then return { ok = false, code = "LEAGUE_RIVAL_READ_FAILED", detail = read.code } end
+		local live, standIn = 0, 0
+		for _, teamIndex in ipairs(teamIndexes) do
+			local team = teams[teamIndex]
+			if type(team) == "table" and type(team.snapshotId) == "string" then
+				local snapshot = read.snapshots[team.snapshotId]
+				if snapshot ~= nil and snapshot.publicOwnerId == team.publicOwnerId
+					and _DiamondLeagueRosterStorageLogic:IsUsableRoster(snapshot, ownerId, season.battleSize) then
+					local current = {}
+					for key, value in pairs(team) do current[key] = value end
+					current.liveDefence = snapshot
+					teams[teamIndex] = current
+					live += 1
+				else
+					standIn += 1
+					log("DE-LEAGUE DUEL_GHOST_STAND_IN team=" .. tostring(team.teamId)
+						.. " found=" .. tostring(snapshot ~= nil))
+				end
+			end
+		end
+		return { ok = true, code = "OK", teams = teams, live = live, standIn = standIn, read = read.read }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GameTeam(table team, integer gameIndex, integer size)
+		-- The side of one game: a live defence fields that game's formation, anything else its stored members.
+		if type(team) ~= "table" or team.liveDefence == nil then return team end
+		local members = _LeagueTeamDomainLogic:BuildGhostRoster(team.liveDefence, size, gameIndex)
+		if #members ~= size then return nil end
+		local current = {}
+		for key, value in pairs(team) do current[key] = value end
+		current.liveDefence = nil
+		current.members = members
+		return current
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveTeamCells(table season, table team, table combatants, integer roundIndex, integer gameIndex,
+			string salt)
+		-- A user team, and a Diamond AI side stored with fixed cells, fights in its registered formation; any other
+		-- AI team is auto placed. Player games seed the AI placement by round and game only (salt "") so the board
+		-- preview equals the battle -- hidden tiers included since 2026-10-23, whose board hides the preview.
+		local registered, seen = {}, {}
+		for index, rosterMember in ipairs(team.members or {}) do
+			local cell = rosterMember.registeredCell
+			if not _CoreSchemaLogic:IsFiniteInteger(cell, 1, _PlacementCombatGridLogic.CellCount)
+				or _PlacementCombatGridLogic:IsReserved(cell) or seen[cell] then
+				registered = nil
+				break
+			end
+			seen[cell] = true
+			registered[index] = cell
+		end
+		if registered ~= nil and #registered == #combatants then return registered end
+		local key = "DUEL_PLACE:" .. tostring(team.teamId) .. ":R" .. tostring(roundIndex) .. ":G" .. tostring(gameIndex)
+			.. (salt ~= "" and (":" .. salt) or "")
+		return self:AutoPlaceCells(combatants, _DeterministicRandomLogic:HashV1(season.seasonSeed, key))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEncounter(table awayCombatants, table awayCells)
+		-- The away side fights as the rival encounter on mirrored cells, under the duel clock and HP timeout rule.
+		local encounter = _ManualExplorationEncounterDomainLogic:BuildRivalCombatEncounter(awayCombatants)
+		for index, monster in ipairs(encounter.monsters or {}) do
+			monster.placementCell = self:MirrorCell(awayCells[index])
+		end
+		encounter.maxTicksOverride = _LeagueCatalogLogic:GetRuleInteger("BATTLE_MAX_TICKS")
+		encounter.timeoutRule = "HP_RATIO"
+		encounter.leagueDuel = true
+		return encounter
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer SideHpBp(table states)
+		-- Remaining share of the side's fielded max HP in basis points.
+		local hp, maxHp = 0, 0
+		for _, entry in ipairs(states or {}) do
+			hp += math.max(0, entry.hp or 0)
+			maxHp += math.max(0, entry.maxHp or 0)
+		end
+		if maxHp <= 0 then return 0 end
+		return math.floor(hp * _FixedPointMathLogic:BasisPointsFull() / maxHp)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunGame(table homeCombatants, table homeCells, table awayCombatants, table awayCells, integer seed)
+		-- One full-HP battle; the home side is the party, the away side the rival encounter (and wins a full tie).
+		local party = {}
+		for index, snapshot in ipairs(homeCombatants) do
+			local copy = _MasterDataValueLogic:CopyValue(snapshot)
+			copy.placementCell = homeCells[index]
+			copy.currentHpBp = nil
+			copy.currentHp = nil
+			table.insert(party, copy)
+		end
+		local battle = _HeadlessCombatLogic:RunBattle(party, self:BuildEncounter(awayCombatants, awayCells), math.max(1, seed))
+		if battle == nil or battle.winner == "INVALID" then return { ok = false, code = "LEAGUE_DUEL_BATTLE_INVALID" } end
+		return { ok = true, code = "OK", battle = battle, homeWon = battle.winner == "PARTY",
+			homeHpBp = self:SideHpBp(battle.partyStates), awayHpBp = self:SideHpBp(battle.rivalStates),
+			endTick = battle.endTick or 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GameSeed(table season, integer roundIndex, integer homeIndex, integer awayIndex, integer gameIndex,
+			string salt)
+		-- Battle seed of one game, stable for the season, round, pair and game.
+		return math.max(1, _DeterministicRandomLogic:HashV1(season.seasonSeed, "DUEL_GAME:R" .. tostring(roundIndex)
+			.. ":" .. tostring(homeIndex) .. "-" .. tostring(awayIndex) .. ":G" .. tostring(gameIndex)
+			.. (salt ~= "" and (":" .. salt) or "")))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GameRecord(table season, integer homeIndex, integer awayIndex, table game)
+		-- Persisted, replay-free summary of one game.
+		return { winnerTeamIndex = game.homeWon and homeIndex or awayIndex,
+			homeHpBp = game.homeHpBp, awayHpBp = game.awayHpBp, endTick = game.endTick }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSeriesResult(integer homeIndex, integer awayIndex, table games, integer roundsToWin)
+		-- Folds game records into one pair result; nil while neither side has reached roundsToWin.
+		local homeWins, awayWins = 0, 0
+		for _, game in ipairs(games) do
+			if game.winnerTeamIndex == homeIndex then
+				homeWins += 1
+			else
+				awayWins += 1
+			end
+		end
+		if homeWins < roundsToWin and awayWins < roundsToWin then return nil end
+		return { homeTeamIndex = homeIndex, awayTeamIndex = awayIndex,
+			winnerTeamIndex = homeWins >= roundsToWin and homeIndex or awayIndex,
+			homeWins = homeWins, awayWins = awayWins, games = games }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SimulateAiSeries(table season, integer roundIndex, integer homeIndex, integer awayIndex, table teams)
+		-- Plays a whole AI-vs-AI pair with the real combat engine, game by game until one side reaches roundsToWin.
+		-- teams carries the request's resolved sides (ResolveLiveTeams); nil plays the stored ones.
+		local size, roundsToWin = season.battleSize, season.roundsToWin
+		local homeSide = teams ~= nil and teams[homeIndex] or season.teams[homeIndex]
+		local awaySide = teams ~= nil and teams[awayIndex] or season.teams[awayIndex]
+		local games = {}
+		for gameIndex = 1, roundsToWin * 2 - 1 do
+			-- A live user defence may field a different formation in every game.
+			local homeTeam = self:GameTeam(homeSide, gameIndex, size)
+			local awayTeam = self:GameTeam(awaySide, gameIndex, size)
+			local home = self:ExpandTeam(homeTeam, size)
+			local away = self:ExpandTeam(awayTeam, size)
+			if home == nil or away == nil then return { ok = false, code = "LEAGUE_RIVAL_ROSTER_INVALID" } end
+			local game = self:RunGame(home, self:ResolveTeamCells(season, homeTeam, home, roundIndex, gameIndex, ""),
+				away, self:ResolveTeamCells(season, awayTeam, away, roundIndex, gameIndex, ""),
+				self:GameSeed(season, roundIndex, homeIndex, awayIndex, gameIndex, ""))
+			if not game.ok then return game end
+			table.insert(games, self:GameRecord(season, homeIndex, awayIndex, game))
+			local result = self:BuildSeriesResult(homeIndex, awayIndex, games, roundsToWin)
+			if result ~= nil then return { ok = true, code = "OK", result = result } end
+		end
+		return { ok = false, code = "LEAGUE_DUEL_SERIES_UNRESOLVED" }
+	end
+
+end

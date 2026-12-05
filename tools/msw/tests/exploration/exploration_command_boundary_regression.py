@@ -9,13 +9,17 @@ sys.path.insert(0, str(ROOT / "tools/msw/tests/exploration"))
 import manual_command_response_regression as base
 
 
-class ExplorationCommandBoundaryRegression(base.ManualCommandResponseRegression):
+class ExplorationCommandBoundaryRegression(unittest.TestCase):
+    # Reuse the manual-response fixture without re-running its tests; that file runs them itself.
     @classmethod
     def setUpClass(cls):
-        super().setUpClass()
+        base.ManualCommandResponseRegression.setUpClass.__func__(cls)
         cls.h.load_class("CoreSchemaLogic")
         cls.h.load_class("RequestPayloadCodecLogic")
         cls.h.load_class("LiveAutoExplorationApplicationLogic")
+
+    def setUp(self):
+        base.ManualCommandResponseRegression.setUp(self)
 
     def test_validate_exploration_command_limits(self):
         # 1. Direct validation helper tests

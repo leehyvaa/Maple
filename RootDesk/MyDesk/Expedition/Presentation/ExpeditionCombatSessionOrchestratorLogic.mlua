@@ -3,6 +3,9 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 
 	property table InstalledContexts = nil
 
+	-- Replay owners outside the dungeon flows (infinite tower) register how their finished battle leaves.
+	property table OwnerExits = nil
+
 	@ExecSpace("ClientOnly")
 	method void Install(string sessionKey, table context)
 		-- Stores the context the presentation view builds; this class never names that view.
@@ -19,6 +22,15 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			return nil
 		end
 		return self.InstalledContexts[sessionKey or ""]
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterOwnerExitPort(string owner, table port)
+		-- port.exit(action) runs under the black exit cover after the board is released; action names its route
+		-- (port.action, default OPEN_DUNGEON_EXPEDITION).
+		-- Optional port.release(reason) hears every release of that owner's board, whatever route caused it.
+		if self.OwnerExits == nil then self.OwnerExits = {} end
+		self.OwnerExits[string.upper(owner or "")] = port
 	end
 
 	@ExecSpace("ClientOnly")
@@ -53,7 +65,13 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		-- Full exploration exit leaves Release to ManualExploration SupportClose.
 		if owner == "MANUAL" then
 			_PartyStatusHudSinkLogic:ClearCombatStatuses("RELEASE_" .. tostring(reason))
+		elseif owner == "TOWER" or owner == "LEAGUE" then
+			-- The tower and league duels claim the combat HUD like a manual battle but return to a screen, not a map.
+			_PartyStatusHudSinkLogic:ResetSession("RELEASE_" .. owner .. "_" .. tostring(reason))
 		end
+		-- An owner flow that lives outside exploration (the tower) learns that its board is gone.
+		local ownerExit = self.OwnerExits ~= nil and self.OwnerExits[owner] or nil
+		if ownerExit ~= nil and ownerExit.release ~= nil then ownerExit.release(reason) end
 		ctx.SetReplayComplete(false)
 		ctx.SetReplayOwner("")
 		ctx.SetCombatPresentationKind("MONSTER")
@@ -77,7 +95,8 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			ctx.SetCombatPresentation(true)
 			ctx.GetBattlePanel().Enable = true
 		end
-		if ctx.GetReplayOwner() == "MANUAL" then
+		local owner = ctx.GetReplayOwner()
+		if owner == "MANUAL" or owner == "TOWER" or owner == "LEAGUE" then
 			_PartyStatusHudSinkLogic:EnterManualReplay("BEGIN", ctx.GetCombatPresentationKind())
 		end
 		_PlacementCombatPresenterLogic:BeginWithCompletion(sessionKey, replay, function()
@@ -154,6 +173,18 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 				self:ClaimManualPostCombatTransition(sessionKey, "AUTO_TIMER")
 				return
 			end
+			local ownerExit = self.OwnerExits ~= nil and self.OwnerExits[completedOwner] or nil
+			if ownerExit ~= nil then
+				-- port.action names the screen the owner returns to (the tower tab by default).
+				local exitAction = ownerExit.action or "OPEN_DUNGEON_EXPEDITION"
+				local leave = function()
+					_BattleTransitionOverlayLogic:HideResult(completedOwner .. "_HANDOFF")
+					self:ReleaseCombatPresentation(sessionKey, "POST_COMBAT_" .. completedOwner)
+					ownerExit.exit(exitAction)
+				end
+				if not self:BeginExitCover(exitAction, { covered = leave }) then leave() end
+				return
+			end
 			if completedOwner == "AUTO" then
 				local resume = function()
 					_BattleTransitionOverlayLogic:HideResult("AUTO_HANDOFF")
@@ -193,6 +224,10 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			ctx.PrepareReplayOwner("AUTO")
 		elseif event.Action == "START_MANUAL_REPLAY" then
 			ctx.PrepareReplayOwner("MANUAL")
+		elseif event.Action == "START_TOWER_REPLAY" then
+			ctx.PrepareReplayOwner("TOWER")
+		elseif event.Action == "START_LEAGUE_DUEL_REPLAY" then
+			ctx.PrepareReplayOwner("LEAGUE")
 		elseif event.Action == "SHOW_MANUAL_SETTLEMENT" then
 			local decodeOk, payload = pcall(function()
 				return _HttpService:JSONDecode(event.PayloadJson or "")
@@ -257,16 +292,32 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			if payload.terminal == true and type(payload.victory) == "table" then
 				_BossVictoryOverlayLogic:StageVictory(payload.victory)
 			end
+			self:StageLiveCombatResult(payload)
 		elseif event.Action == "CHUNK" or event.Action == "APPEND_CUES" then
 			-- Only a chunk accepted by the current replay may stage a recap for its outro.
 			local accepted = _CombatReplayDirectorLogic:AppendReplayCues(event.PayloadJson)
 			if accepted and event.Action == "CHUNK" and type(payload.victory) == "table" then _BossVictoryOverlayLogic:StageVictory(payload.victory) end
+			if accepted then self:StageLiveCombatResult(payload) end
 		elseif event.Action == "INTRO" then
 			_PlacementCombatPresenterLogic:BeginIntro(payload)
 		elseif event.Action == "INTRO_END" then
 			_PlacementCombatPresenterLogic:EndIntro()
 		elseif event.Action == "CUE" then
 			self:RouteReplayCue(sessionKey, payload)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StageLiveCombatResult(table payload)
+		-- A live monster/rival END arrives with its committed defeat text and reward summary, before the outro.
+		if payload.liveCombat ~= true or payload.terminal ~= true then return end
+		if type(payload.defeatPresentation) == "table" then
+			_PlacementCombatPresenterLogic.DefeatPresentation = payload.defeatPresentation
+		end
+		if type(payload.rewardSummary) == "table" then
+			local replay = _CombatReplayDirectorLogic.ReplayData
+			_ManualRewardSummaryHandoffLogic:StageForReplay(payload.rewardSummary,
+				replay ~= nil and (replay.ownedClientActionId or "") or "")
 		end
 	end
 
@@ -285,6 +336,11 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		end
 		if replay == nil or replay.streamMode ~= "LIVE" or replay.runId ~= envelope.runId then return end
 		local chunk = _UIPresentationEventBusLogic:DecodeObject(envelope.replayJson, "SHARED_BOSS_REPLAY")
+		if chunk ~= nil and type(chunk.tacticalGearResult) == "table" and chunk.bossInstanceId == replay.bossInstanceId then
+			-- A tactical card reply shares the live transport but is not a cue chunk; the hand listens on its topic.
+			_UIPresentationEventBusLogic:Publish("TACTICAL_GEAR", "USE_RESULT", _HttpService:JSONEncode(chunk.tacticalGearResult))
+			return
+		end
 		if chunk == nil or chunk.bossInstanceId ~= replay.bossInstanceId or chunk.combatId ~= replay.combatId then return end
 		_UIPresentationEventBusLogic:Replay("CHUNK", envelope.replayJson)
 	end

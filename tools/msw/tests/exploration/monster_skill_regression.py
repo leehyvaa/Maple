@@ -67,6 +67,8 @@ class MonsterSkills(unittest.TestCase):
             end}
             _SkillDefinitionCatalogLogic = {
                 GetSkill=function(self,id) return _MonsterSkillCatalogLogic:Get(id) end,
+                -- a68c9f651/32926403c: owned slot reads resolve the same current definition as GetSkill.
+                GetOwnedSkill=function(self,id) return _MonsterSkillCatalogLogic:Get(id) end,
                 HasNormalizedTag=function() return false end
             }
             _SkillGrowthRuleCatalogLogic = {GetDefaults=function() return {active_cast_sec=.2,active_recovery_sec=.3} end}
@@ -1137,7 +1139,10 @@ class MonsterV2Mastery(unittest.TestCase):
         h.lua.execute('''
             masteryParameters=_HttpService:JSONDecode(mastery_parameters_json)
             masteryCurves=_HttpService:JSONDecode(mastery_curves_json)
+            -- a68c9f651: mastery scaling reads the exact owned curve row (no clamp) via GetOwnedMasteryLevel.
             _SkillGrowthRuleCatalogLogic={GetMasteryLevel=function(self,level)
+                return masteryCurves[tostring(level)] end,
+                GetOwnedMasteryLevel=function(self,level)
                 return masteryCurves[tostring(level)] end}
             _CombatRuntimeCatalogLogic={GetInteger=function(self,key)
                 assert(key=='BASIS_POINTS');return 10000 end}

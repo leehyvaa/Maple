@@ -12,6 +12,7 @@ from mlua_test_harness import create_harness, lower_compound_assignments, lower_
 class AwakeningGrowthPresentation(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('UIRequestWaitLogic')
         self.lua = self.h.lua
         for name, methods in (
             ('CharacterGrowthPresentationLogic', None),

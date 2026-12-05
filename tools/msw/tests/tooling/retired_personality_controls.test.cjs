@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { UIBuilder } = require("../../builders/lib/project_ui_builder.cjs");
 const { removeRetiredPersonalityControls, RETIRED } = require("../../builders/remove_retired_personality_controls.cjs");
-test("retired personality controls are removed without touching promotion choice or other controls", () => {
+test("retired personality controls are removed without touching other controls", () => {
   const b = UIBuilder.read("ui/CharacterDetailUI.ui");
   for (const p of RETIRED) if (!b.find(p)) b.button(p, "retired", { rect_size: [264, 64] });
   const expected = structuredClone(b.build());
@@ -20,8 +20,7 @@ test("retired personality controls are removed without touching promotion choice
   const generator = fs.readFileSync("tools/msw/builders/build_character_detail_ui.cjs", "utf8");
   assert.doesNotMatch(generator, /PersonalityKeepButton|PersonalityApplyButton/);
   assert.match(generator, /removeRetiredPersonalityControls\(b\)/);
+  // 2026-10-21: personality is fixed at creation, so the promotion comparison popup is gone too.
   const promotion = UIBuilder.read("ui/ExpeditionMaintenanceUI.ui");
-  for (const name of ["KeepButton", "ApplyButton"]) {
-    assert.ok(promotion.listEntities().some(e => e.path.includes("/PromotionPersonalityPopup/") && e.name === name));
-  }
+  assert.ok(!promotion.listEntities().some(e => e.path.includes("/PromotionPersonalityPopup")));
 });

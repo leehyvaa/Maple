@@ -199,7 +199,7 @@ script PlayerResourceMigrationSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportValidateStoredSettings(table data)
-		-- Validate legacy-capable maps together; audio/display keep their stricter version and field contracts.
+		-- Economic maps remain strict; repairable presentation fields request an atomic source backup.
 		if not _DimensionCrystalSplitLogic:ValidateStoredPaidShare(data) then
 			return { ok = false, code = "RESOURCE_PAID_CRYSTAL_INVALID" }
 		end
@@ -212,6 +212,9 @@ script PlayerResourceMigrationSupportLogic extends Logic
 				table.insert(legacyMapKeys, key)
 			end
 		end
+		-- Existing entitlement evidence is never repaired from display state or a zero balance.
+		local rights = self:SupportValidateStoredRights(data)
+		if not rights.ok then return rights end
 		-- Dungeon unlock facts: a present clear map must be a readable version-1 map; it is never replaced here.
 		if type(data.dungeonProgress) == "table" then
 			local code = self:SupportStoredMapError(data.dungeonProgress, "bossClears")
@@ -222,6 +225,9 @@ script PlayerResourceMigrationSupportLogic extends Logic
 				end
 			end
 		end
+		-- Infinite tower progress (2026-10-23) is created by the first clear; a present value must stay readable.
+		local towerCode = _InfiniteTowerProgressDomainLogic:ValidateStored(data)
+		if towerCode ~= "" then return { ok = false, code = towerCode } end
 		-- Stored per-theme headers must be readable before the runtime DTO normalizer can interpret them.
 		if type(data.mutationConfigs) == "table" then
 			for key, config in pairs(data.mutationConfigs) do
@@ -231,24 +237,55 @@ script PlayerResourceMigrationSupportLogic extends Logic
 				end
 			end
 		end
+		pcall(function() _ResilienceReportLogic:RecordRuleEvaluation("PRESENTATION_SETTINGS_V1",1) end)
 		for _, key in ipairs({ "audioSettings", "displaySettings" }) do
 			local nested = data[key]
 			if type(nested) == "table" and type(nested.schemaVersion) == "number" and nested.schemaVersion > 1 then
 				return { ok = false, code = "RESOURCE_NESTED_SCHEMA_FUTURE_" .. key }
 			end
 		end
+		local presentationRepairs = {}
 		if data.audioSettings ~= nil then
 			local audio = data.audioSettings
 			if type(audio) ~= "table" or audio.schemaVersion ~= 1 or type(audio.masterVolume) ~= "number"
-				or type(audio.bgmVolume) ~= "number" or type(audio.sfxVolume) ~= "number" then
-				return { ok = false, code = "RESOURCE_AUDIO_SETTINGS_INVALID" }
+				or type(audio.bgmVolume) ~= "number" or type(audio.sfxVolume) ~= "number"
+				or not (audio.masterVolume >= 0 and audio.masterVolume <= 1)
+				or not (audio.bgmVolume >= 0 and audio.bgmVolume <= 1)
+				or not (audio.sfxVolume >= 0 and audio.sfxVolume <= 1) then
+				table.insert(presentationRepairs, "audioSettings")
 			end
 		end
 		if data.displaySettings ~= nil and (type(data.displaySettings) ~= "table"
 			or data.displaySettings.schemaVersion ~= 1 or type(data.displaySettings.reducedMotion) ~= "boolean") then
-			return { ok = false, code = "RESOURCE_DISPLAY_SETTINGS_INVALID" }
+			table.insert(presentationRepairs, "displaySettings")
 		end
-		return { ok = true, legacyMapKeys = #legacyMapKeys > 0 and legacyMapKeys or nil }
+		return { ok = true, legacyMapKeys = #legacyMapKeys > 0 and legacyMapKeys or nil,
+			presentationRepairs = presentationRepairs }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportValidateStoredRights(table data)
+		-- Missing historical fields retain their existing migration; present invalid evidence fails before mutation.
+		local tutorial = data.tutorialState
+		if type(tutorial) == "table" then
+			if tutorial.grantGeneration ~= nil and (not _PlayerResourceSupportLogic:SupportIsNonNegativeInteger(tutorial.grantGeneration)
+				or tutorial.grantGeneration < 1) then return {ok=false,code="RESOURCE_TUTORIAL_GENERATION_INVALID"} end
+			if tutorial.rewardGranted ~= nil and type(tutorial.rewardGranted) ~= "boolean" then
+				return {ok=false,code="RESOURCE_TUTORIAL_RECEIPT_INVALID"}
+			end
+		end
+		local pity = data.progressionPity
+		if type(pity) == "table" then
+			for _, key in ipairs({"midPromotionSealFailures","highAscensionCoreFailures"}) do
+				if pity[key] ~= nil and not _PlayerResourceSupportLogic:SupportIsNonNegativeInteger(pity[key]) then
+					return {ok=false,code="RESOURCE_PROGRESSION_PITY_INVALID"}
+				end
+			end
+		end
+		if not _AppearancePresetPolicyLogic:Validate(data.appearancePresets) then
+			return {ok=false,code="RESOURCE_APPEARANCE_PRESET_INVALID"}
+		end
+		return _EntitlementPayloadPolicyLogic:ValidateStoredConvenience(data.convenience)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -267,6 +304,16 @@ script PlayerResourceMigrationSupportLogic extends Logic
 		end
 		local settings = self:SupportValidateStoredSettings(data)
 		if not settings.ok then return settings end
+		for _, field in ipairs(settings.presentationRepairs) do
+			local flag = field == "audioSettings" and "RESILIENCE_REPAIR_AUDIO_V1_ENABLED"
+				or "RESILIENCE_REPAIR_DISPLAY_V1_ENABLED"
+			if _ResiliencePolicyLogic == nil or not _ResiliencePolicyLogic:IsEnabled(flag) then
+				-- OFF stops new repair writes. The loader retains this source behind its ordinary read-only barrier.
+				return { ok=false, code=field == "audioSettings" and "RESOURCE_AUDIO_REPAIR_DISABLED"
+					or "RESOURCE_DISPLAY_REPAIR_DISABLED" }
+			end
+		end
+		local preserveCurrentLedgers = data.schemaVersion == 4 and #settings.presentationRepairs > 0
 		if not _ResourceEconomyCatalogLogic:EnsureLoaded() then
 			return { ok = false, code = "RESOURCE_ECONOMY_CATALOG_INVALID" }
 		end
@@ -274,6 +321,7 @@ script PlayerResourceMigrationSupportLogic extends Logic
 		local rechargeIntervalMs = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_RECHARGE_INTERVAL_MS")
 		local energyCost = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_COST_PER_EXPEDITION")
 		local changed = self:SupportMigrateResourceSchemaVersions(data, energyMax, rechargeIntervalMs).changed
+			or #settings.presentationRepairs > 0
 		-- Complete the exact legacy headers accepted by validation; preserve every map entry.
 		for _, key in ipairs(settings.legacyMapKeys or {}) do
 			data[key].schemaVersion = 1
@@ -347,32 +395,24 @@ script PlayerResourceMigrationSupportLogic extends Logic
 			data.audioSettings = { schemaVersion = 1, masterVolume = 1, bgmVolume = 1, sfxVolume = 1 }
 			changed = true
 		else
-			local audio = data.audioSettings
-			local master = tonumber(audio.masterVolume)
-			local bgm = tonumber(audio.bgmVolume)
-			local sfx = tonumber(audio.sfxVolume)
-			if audio.schemaVersion ~= 1 or master == nil or bgm == nil or sfx == nil then
-				data.audioSettings = { schemaVersion = 1, masterVolume = 1, bgmVolume = 1, sfxVolume = 1 }
-				changed = true
-			else
-				local normalizedMaster = math.max(0, math.min(1, master))
-				local normalizedBgm = math.max(0, math.min(1, bgm))
-				local normalizedSfx = math.max(0, math.min(1, sfx))
-				if normalizedMaster ~= master or normalizedBgm ~= bgm or normalizedSfx ~= sfx then
-					audio.masterVolume = normalizedMaster
-					audio.bgmVolume = normalizedBgm
-					audio.sfxVolume = normalizedSfx
-					changed = true
-				end
+			local audio = type(data.audioSettings) == "table" and data.audioSettings or {}
+			audio.schemaVersion = 1
+			for _, field in ipairs({ "masterVolume", "bgmVolume", "sfxVolume" }) do
+				local value = audio[field]
+				if type(value) ~= "number" or value ~= value then value = 1 end
+				audio[field] = math.max(0, math.min(1, value))
 			end
+			data.audioSettings = audio
 		end
 		if data.displaySettings == nil then
 			data.displaySettings = { schemaVersion = 1, reducedMotion = false }
 			changed = true
 		else
-			local display = data.displaySettings
+			local display = type(data.displaySettings) == "table" and data.displaySettings or {}
 			if display.schemaVersion ~= 1 or type(display.reducedMotion) ~= "boolean" then
-				data.displaySettings = { schemaVersion = 1, reducedMotion = false }
+				display.schemaVersion = 1
+				if type(display.reducedMotion) ~= "boolean" then display.reducedMotion = false end
+				data.displaySettings = display
 				changed = true
 			end
 		end
@@ -429,10 +469,14 @@ script PlayerResourceMigrationSupportLogic extends Logic
 			end
 		end
 		if changed then
-			_PlayerResourceSupportLogic:SupportNormalizeAppliedLedger(data, ownerPinSet)
-			_PlayerResourceSupportLogic:SupportNormalizeFinancialLedger(data)
+			-- A UI repair is not a reason to prune an existing account's economic evidence.
+			if not preserveCurrentLedgers then
+				_PlayerResourceSupportLogic:SupportNormalizeAppliedLedger(data, ownerPinSet)
+				_PlayerResourceSupportLogic:SupportNormalizeFinancialLedger(data)
+			end
 			data.dataVersion = (data.dataVersion or 1) + 1
-			return { ok = true, changed = true, payloadJson = _PlayerResourceSupportLogic:SupportEncodePayload(data) }
+			return { ok = true, changed = true, payloadJson = _PlayerResourceSupportLogic:SupportEncodePayload(data),
+				presentationRepairs = settings.presentationRepairs }
 		end
 		return { ok = true, changed = false }
 	end

@@ -30,8 +30,14 @@ script ExpeditionDispatchUILogic extends Logic
 	property ButtonComponent HighestButton = "12a930c2-53ab-43f5-97ed-f8d8c446b661"
 
 	property ButtonComponent MutationButton = "d1c6031c-885a-4212-86e7-fbc36221cd83"
+	property ButtonComponent TowerButton = "d18be850-0999-4dcf-b6ce-80c7ab5608aa"
 
 	property ButtonComponent EditDifficultyButton = "d3d0b9b8-5e40-4d65-8824-b91b00785213"
+
+	-- Merged dungeons (2026-10-24): the advance/rear wave toggle in the dungeon preview.
+	property Entity WaveToggleEntity = "06cb7841-9bda-4280-b617-a8ad51c87d9b"
+	property ButtonComponent WaveAdvanceButton = "167b9d9a-ea57-4324-9730-43fc27ab7e28"
+	property ButtonComponent WaveRearButton = "45ab3187-232f-4e61-9498-654250fed13a"
 
 	property table MutationConfigs = {}
 
@@ -157,22 +163,7 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Retry only the authoritative read; never replay a timed-out formation or expedition command.
-		if not self.SessionActive then return end
-		if _UIScreenRequestSessionLogic:AdvanceTimeout(self._T.dispatchSession, delta) then
-			self._T.dispatchReadId = ""
-			self._T.pendingMutationTheme = ""
-			if not _UIScreenRequestSessionLogic:CanAutomaticRecoveryRead(self._T.dispatchSession) then
-				self.RequestPhase = "ERROR:REQUEST_TIMEOUT"
-				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. "REQUEST_TIMEOUT"
-				return
-			end
-			self.RequestPhase = self.CurrentStep == "MEMBERS" and "LOADING:REFRESH" or "LOADING:INITIAL"
-			local bridge = self:GetBridge()
-			if bridge ~= nil then
-				_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData("default", bridge, self._T.dispatchReadScope)
-			end
-		end
+		_ExpeditionDispatchRequestRecoveryLogic:OnUpdate(delta)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -190,6 +181,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if bindings.UpperButton ~= nil then self.UpperButton = bindings.UpperButton end
 		if bindings.HighestButton ~= nil then self.HighestButton = bindings.HighestButton end
 		if bindings.MutationButton ~= nil then self.MutationButton = bindings.MutationButton end
+		if bindings.TowerButton ~= nil then self.TowerButton = bindings.TowerButton end
 		if bindings.EditDifficultyButton ~= nil then self.EditDifficultyButton = bindings.EditDifficultyButton end
 		if bindings.Dungeon1Button ~= nil then self.Dungeon1Button = bindings.Dungeon1Button end
 		if bindings.Dungeon2Button ~= nil then self.Dungeon2Button = bindings.Dungeon2Button end
@@ -209,6 +201,7 @@ script ExpeditionDispatchUILogic extends Logic
 		-- nor reads this facade directly; the type edge back to the facade is removed.
 		local context = self:BuildDispatchContext()
 		_ExpeditionDispatchLifecycleSupportLogic:Install("default", context)
+		_ExpeditionDispatchRequestRecoveryLogic:Install(context)
 		_ExpeditionDispatchRosterViewSupportLogic:Install("default", context)
 		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
 		_ExpeditionDispatchLifecycleSupportLogic:SupportOnBeginPlay("default")
@@ -247,7 +240,10 @@ script ExpeditionDispatchUILogic extends Logic
 		c.UpperButton = view.UpperButton
 		c.HighestButton = view.HighestButton
 		c.MutationButton = view.MutationButton
+		c.TowerButton = view.TowerButton
 		c.EditDifficultyButton = view.EditDifficultyButton
+		c.WaveAdvanceButton = view.WaveAdvanceButton
+		c.WaveRearButton = view.WaveRearButton
 		c.Dungeon1Button = view.Dungeon1Button
 		c.Dungeon2Button = view.Dungeon2Button
 		c.Dungeon3Button = view.Dungeon3Button
@@ -382,14 +378,26 @@ script ExpeditionDispatchUILogic extends Logic
 		c.CancelMemberCascade = function() view:CancelMemberCascade() end
 		c.StartAuto = function() view:StartAuto() end
 		c.StartManual = function() view:StartManual() end
+		c.StartTower = function() view:StartTower() end
+		c.TakePreferredGrade = function()
+			local grade = view._T.preferredGrade
+			view._T.preferredGrade = nil
+			return grade
+		end
 		c.ToggleMember = function(index) view:ToggleMember(index) end
 		c.OpenDifficultyEdit = function() view:OpenDifficultyEdit() end
+		c.SelectWave = function(wave) view:SelectWave(wave) end
 		c.OpenEquipmentChange = function() view:OpenEquipmentChange() end
 		c.ConfirmCurrentStep = function() view:ConfirmCurrentStep() end
 		c.ConfirmManualEmergencyExit = function() view:ConfirmManualEmergencyExit() end
 		c.CloseManualEmergencyExit = function() view:CloseManualEmergencyExit() end
 		c.ToggleAutomaticExploration = function() view:ToggleAutomaticExploration() end
 		c.Back = function() view:Back() end
+		c.RequestDispatchSnapshot=function(scope,reads)
+			view._T.dispatchReadCarry=reads
+			view.RequestPhase=scope=="DISPATCH_MEMBERS" and "LOADING:REFRESH" or "LOADING:INITIAL"
+			_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData("default",view:GetBridge(),scope)
+		end
 		c.RequestDispatchMembers = function()
 			-- Reloads the member projection through the facade so the roster support never calls up.
 			view.RequestPhase = "LOADING:REFRESH"
@@ -413,6 +421,7 @@ script ExpeditionDispatchUILogic extends Logic
 		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		self.DispatchPurpose = ""
 		self.DispatchAllianceId = ""
+		self._T.preferredGrade = nil
 		_ExpeditionDispatchLifecycleSupportLogic:SupportOpen("default")
 	end
 
@@ -431,6 +440,8 @@ script ExpeditionDispatchUILogic extends Logic
 			self.DispatchPurpose = "ALLIANCE_WAR"
 			self.DispatchAllianceId = payload.allianceId
 		end
+		-- Returning from an infinite tower floor reopens on the tower tab.
+		self._T.preferredGrade = payload ~= nil and payload.purpose == "TOWER" and "TOWER" or nil
 		_ExpeditionDispatchLifecycleSupportLogic:SupportOpen("default")
 	end
 
@@ -443,15 +454,25 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		if self._T.dispatchCatalogRows == rows and self.CatalogByGrade ~= nil then return true end
 		self._T.dispatchCatalogRows = rows
-		self.CatalogByGrade = { LOWER = {}, INTERMEDIATE = {}, UPPER = {}, HIGHEST = {}, MUTATION = {} }
+		self.CatalogByGrade = { LOWER = {}, INTERMEDIATE = {}, UPPER = {}, HIGHEST = {}, MUTATION = {}, TOWER = {} }
+		-- The infinite tower tab (2026-10-23) lists only the next floor. A command response may omit the block, so
+		-- the last full read decides; an older server that never sends it leaves the tab hidden.
+		local tower = self.Snapshot.infiniteTower
+		if type(tower) == "table" then self._T.lastTowerBlock = tower else tower = self._T.lastTowerBlock end
+		if type(tower) == "table" then
+			table.insert(self.CatalogByGrade.TOWER, _InfiniteTowerDispatchViewLogic:BuildRow(tower))
+		end
 		for _, dungeon in ipairs(rows) do
 			local grade = dungeon.grade
 			local bucket = self.CatalogByGrade[grade]
 			if bucket == nil then
 				log_warning("DE-DISPATCH UNSUPPORTED_GRADE dungeon=" .. tostring(dungeon.dungeonId)
 					.. " grade=" .. tostring(grade))
-			elseif dungeon.enabled == true then
+			elseif dungeon.enabled == true and dungeon.dispatchable ~= false then
+				-- Retired classic rows (2026-10-24 merge) stay in the snapshot for running expeditions and history,
+				-- but take no new dispatch.
 				table.insert(bucket, { dungeonId = dungeon.dungeonId, grade = grade,
+					merged = (dungeon.innerSourceDungeonId or "") ~= "",
 					themeId = dungeon.themeId,
 					dungeonName = _PresentationCopyCatalogLogic:ContentText(
 						"dungeon", dungeon.dungeonId, dungeon.displayName),
@@ -660,11 +681,15 @@ script ExpeditionDispatchUILogic extends Logic
 		local version = active.version or run.version or 1
 		if active.state == "FINISHED_UNCLAIMED" then
 			self.RequestPhase = "COMMAND:CLAIM_MANUAL_EMERGENCY"
-			_GameRequestBridgeExplorationLogic:RequestClaimResult(bridge, run.runId, version, _SupportDiagnosticLogic:BeginRequest("ClaimResult", "dispatch-manual-emergency-claim-" .. _UtilLogic:NewGuid(), "RUN", run.runId))
+			local id="dispatch-manual-emergency-claim-".._UtilLogic:NewGuid()
+			if not _ExpeditionDispatchRequestRecoveryLogic:Track("ClaimResult",id,"DISPATCH_OVERVIEW") then return end
+			_GameRequestBridgeExplorationLogic:RequestClaimResult(bridge,run.runId,version,_SupportDiagnosticLogic:BeginRequest("ClaimResult",id,"RUN",run.runId))
 		else
 			self.RequestPhase = "COMMAND:ABANDON_MANUAL_EMERGENCY"
-			_GameRequestBridgeExplorationLogic:RequestManualCommand(bridge, run.runId, "ABANDON_RUN", "",
-				version, _SupportDiagnosticLogic:BeginRequest("ManualCommand", "dispatch-manual-emergency-abandon-" .. _UtilLogic:NewGuid(), "RUN", run.runId))
+			local id="dispatch-manual-emergency-abandon-".._UtilLogic:NewGuid()
+			if not _ExpeditionDispatchRequestRecoveryLogic:Track("ManualCommand",id,"DISPATCH_OVERVIEW") then return end
+			_GameRequestBridgeExplorationLogic:RequestManualCommand(bridge,run.runId,"ABANDON_RUN","",version,
+				_SupportDiagnosticLogic:BeginRequest("ManualCommand",id,"RUN",run.runId))
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.001")
 		self:RenderSquadOverview()
@@ -706,11 +731,14 @@ script ExpeditionDispatchUILogic extends Logic
 		name.Enable = available or locked
 		summary.Enable = available
 		name.TextGUIRendererComponent.Text = (available or locked) and dungeon.dungeonName or ""
-		summary.TextGUIRendererComponent.Text = available and (tostring(themes[dungeon.themeId] or dungeon.themeId)
+		local tower = dungeon.grade == "TOWER"
+		summary.TextGUIRendererComponent.Text = available and (tower and _InfiniteTowerDispatchViewLogic:Summary(dungeon)
+			or (tostring(themes[dungeon.themeId] or dungeon.themeId)
 			.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.recommended_power_prefix")
-			.. tostring(dungeon.recommendedPower)) or ""
+			.. tostring(dungeon.recommendedPower))) or ""
+		-- A tower without a fightable floor names why (all cleared / unavailable) instead of a closed day.
 		self:SetButtonText(button, (available or locked) and ""
-			or _PresentationCopyCatalogLogic:Text("ui.dispatch.closed_day"))
+			or (tower and dungeon.dungeonName or _PresentationCopyCatalogLogic:Text("ui.dispatch.closed_day")))
 		button.Entity.TextGUIRendererComponent.HorizontalAlignment = TextHorizontalAlignmentOption.Center
 		local lockIcon = button.Entity:GetChildByName("LockIcon")
 		if isvalid(lockIcon) then
@@ -746,6 +774,7 @@ script ExpeditionDispatchUILogic extends Logic
 	method boolean IsDungeonAvailable(table dungeon)
 		-- Uses the existing schedule and the progressive unlock for both rendering and click handling.
 		if dungeon == nil or self:IsDungeonLocked(dungeon) then return false end
+		if dungeon.grade == "TOWER" then return (dungeon.towerFloor or 0) > 0 end
 		return dungeon.grade ~= "MUTATION"
 			or _MutationSchedulePolicyLogic:IsDungeonOpenToday(dungeon.dungeonId, DateTime.UtcNow.Elapsed)
 	end
@@ -762,7 +791,10 @@ script ExpeditionDispatchUILogic extends Logic
 		if self.AutomaticExploration and not self:IsAutoAllowed(dungeon) then self:ShowAutoClearRequired() end
 		self:RefreshDungeonSelection()
 		self:RefreshAutoExploreToggle()
-		_ExpeditionDispatchBackgroundSupportLogic:ApplyDungeonSelectionBackground(self.SelectedDungeon ~= nil and (self.SelectedDungeon.dungeonId or "") or "")
+		-- A tower row borrows the arena backdrop of its floor; ordinary rows use their own dungeon id.
+		local backdropId = dungeon.backdropDungeonId ~= nil and dungeon.backdropDungeonId ~= "" and dungeon.backdropDungeonId
+			or (dungeon.dungeonId or "")
+		_ExpeditionDispatchBackgroundSupportLogic:ApplyDungeonSelectionBackground(backdropId)
 		log("DE-DISPATCH DUNGEON_VISUAL dungeon=" .. tostring(dungeon.dungeonId))
 		_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_DUNGEON_SELECTED")
 		_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_DUNGEON_SELECTED:" .. tostring(dungeon.dungeonId))
@@ -807,7 +839,7 @@ script ExpeditionDispatchUILogic extends Logic
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
 		local clientActionId = "mut-cfg-" .. _UtilLogic:NewGuid()
-		if not _UIScreenRequestSessionLogic:Track(self._T.dispatchSession, "SetMutationConfig", clientActionId) then return end
+		if not _ExpeditionDispatchRequestRecoveryLogic:Track("SetMutationConfig",clientActionId,"DISPATCH_OVERVIEW") then return end
 		self._T.pendingMutationTheme = themeKey
 		self.RequestPhase = "COMMAND:MUTATION_CONFIG"
 		if isvalid(self.ConfirmMembersEntity) then self.ConfirmMembersEntity.ButtonComponent.Enable = false end
@@ -817,6 +849,33 @@ script ExpeditionDispatchUILogic extends Logic
 			_HttpService:JSONEncode(normalized), clientActionId)
 		log("DE-DISPATCH MUTATION_CONFIG_REQUESTED theme=" .. tostring(themeKey)
 			.. " dungeon=" .. tostring(dungeonIdOrTheme))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectWave(string wave)
+		-- Records the advance/rear choice for the selected merged dungeon and repaints the toggle.
+		if self.SelectedDungeon == nil or self.SelectedDungeon.merged ~= true then return end
+		_ExpeditionWaveSelectionLogic:Select(self.SelectedDungeon.dungeonId, wave)
+		self:RefreshWaveToggle()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshWaveToggle()
+		-- The toggle shows on the dungeon step for a merged dungeon only, with the chosen wave highlighted.
+		if not isvalid(self.WaveToggleEntity) then return end
+		local dungeon = self.SelectedDungeon
+		local shown = dungeon ~= nil and dungeon.merged == true and self.CurrentStep == "DUNGEON"
+		self.WaveToggleEntity.Enable = shown
+		if not shown then return end
+		local wave = _ExpeditionWaveSelectionLogic:GetWave(dungeon.dungeonId)
+		if isvalid(self.WaveAdvanceButton) then
+			self:SetButtonText(self.WaveAdvanceButton, _PresentationCopyCatalogLogic:Text("ui.dispatch.wave.advance"))
+			self:SetChoiceButtonVisual(self.WaveAdvanceButton, wave ~= "REAR")
+		end
+		if isvalid(self.WaveRearButton) then
+			self:SetButtonText(self.WaveRearButton, _PresentationCopyCatalogLogic:Text("ui.dispatch.wave.rear"))
+			self:SetChoiceButtonVisual(self.WaveRearButton, wave == "REAR")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -846,10 +905,35 @@ script ExpeditionDispatchUILogic extends Logic
 		self:SetChoiceButtonVisual(self.IntermediateButton, self.SelectedGrade == "INTERMEDIATE")
 		self:SetChoiceButtonVisual(self.UpperButton, self.SelectedGrade == "UPPER")
 		self:SetChoiceButtonVisual(self.HighestButton, self.SelectedGrade == "HIGHEST")
+		-- The merged dungeons (2026-10-24) retired every HIGHEST row, so that tab shows only while it lists one.
+		self.HighestButton.Entity.Enable = self.CatalogByGrade == nil or #(self.CatalogByGrade.HIGHEST or {}) > 0
 		if isvalid(self.MutationButton) then
 			-- Mutation dungeons are not launch-verified: the grade tab shows only in Maker.
 			self.MutationButton.Entity.Enable = _LaunchFeatureGateLogic:IsMakerOnlyVisible()
 			self:SetChoiceButtonVisual(self.MutationButton, self.SelectedGrade == "MUTATION")
+		end
+		if isvalid(self.TowerButton) then
+			-- The tower tab shows once the server sends its block.
+			self.TowerButton.Entity.Enable = self.CatalogByGrade ~= nil and #(self.CatalogByGrade.TOWER or {}) > 0
+			self:SetChoiceButtonVisual(self.TowerButton, self.SelectedGrade == "TOWER")
+		end
+		-- Visible tabs fill the authored slots from the top, so a hidden tab never leaves a gap in the column.
+		local column = { self.LowerButton, self.IntermediateButton, self.UpperButton, self.HighestButton,
+			self.MutationButton, self.TowerButton }
+		if self._T.gradeTabSlots == nil then
+			self._T.gradeTabSlots = {}
+			for _, button in ipairs(column) do
+				if isvalid(button) then table.insert(self._T.gradeTabSlots, button.Entity.UITransformComponent.anchoredPosition.y) end
+			end
+		end
+		local slot = 0
+		for _, button in ipairs(column) do
+			if isvalid(button) and button.Entity.Enable then
+				slot += 1
+				local transform = button.Entity.UITransformComponent
+				local y = self._T.gradeTabSlots[slot] or transform.anchoredPosition.y
+				transform.anchoredPosition = Vector2(transform.anchoredPosition.x, y)
+			end
 		end
 	end
 
@@ -923,10 +1007,15 @@ script ExpeditionDispatchUILogic extends Logic
 		if isvalid(self.EditDifficultyButton) then
 			self.EditDifficultyButton.Entity.Enable = isMutation and isOpenToday and self.CurrentStep == "DUNGEON" and requestIdle
 		end
+		self:RefreshWaveToggle()
 		if self.SelectedDungeon == nil then
 			return
 		end
 		local dungeon = self.SelectedDungeon
+		if dungeon.grade == "TOWER" then
+			self.DetailText.Text = dungeon.dungeonName
+			return
+		end
 		local themes = { FOREST = _PresentationCopyCatalogLogic:Text("ui.dispatch.027"),
 			LAVA = _PresentationCopyCatalogLogic:Text("ui.dispatch.028"),
 			SNOW = _PresentationCopyCatalogLogic:Text("ui.dispatch.029"),
@@ -1154,6 +1243,9 @@ script ExpeditionDispatchUILogic extends Logic
 		-- authority. No selection yet, mutation rows (never cleared, not gated) and an older payload without the
 		-- cleared list stay allowed here.
 		if dungeon == nil or self.DispatchPurpose == "ALLIANCE_WAR" then return true end
+		-- An infinite tower floor is always fought on the placement board and hides the auto toggle; answering
+		-- "allowed" keeps the player's auto preference for the other tabs and shows no clear-first notice.
+		if dungeon.grade == "TOWER" then return true end
 		local dungeonId = tostring(dungeon.dungeonId or "")
 		if dungeon.grade == "MUTATION" or string.sub(dungeonId, 1, 8) == "DUN_MUT_" then return true end
 		local cleared = self:ReadClearedDungeonIds()
@@ -1182,7 +1274,9 @@ script ExpeditionDispatchUILogic extends Logic
 	method boolean IsAutoToggleAllowed()
 		-- The selected dungeon decides; before a pick, an ordinary grade with no cleared dungeon at all is locked.
 		if self.SelectedDungeon ~= nil then return self:IsAutoAllowed(self.SelectedDungeon) end
-		if self.DispatchPurpose == "ALLIANCE_WAR" or self.SelectedGrade == "MUTATION" then return true end
+		if self.DispatchPurpose == "ALLIANCE_WAR" or self.SelectedGrade == "MUTATION" or self.SelectedGrade == "TOWER" then
+			return true
+		end
 		local cleared = self:ReadClearedDungeonIds()
 		return cleared == nil or #cleared > 0
 	end
@@ -1203,6 +1297,7 @@ script ExpeditionDispatchUILogic extends Logic
 		local allowed = self:IsAutoToggleAllowed()
 		if not allowed then self.AutomaticExploration = false end
 		self.AutoExploreToggle.Enable = self.CurrentStep == "DUNGEON" and self.DispatchPurpose ~= "ALLIANCE_WAR"
+			and self.SelectedGrade ~= "TOWER"
 		self._T.autoToggleColors = self._T.autoToggleColors or {}
 		for _, name in ipairs({ "Label", "Box" }) do
 			local child = self.AutoExploreToggle:GetChildByName(name, false)
@@ -1313,12 +1408,24 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(self.Snapshot, "FORMATION_CHANGED",
 			self.SelectedSquadId, "dispatch-set-squad-")
-		if not _UIScreenRequestSessionLogic:Track(self._T.dispatchSession, "SetSquad", actionId) then
+		if not _ExpeditionDispatchRequestRecoveryLogic:Track("SetSquad",actionId,"DISPATCH_MEMBERS") then
 			self.RequestPhase = "IDLE"
 			return
 		end
 		_GameRequestBridgeCharacterLogic:RequestSetSquad(bridge,self.SelectedSquadId, self.SelectedMemberIds[1], self.SelectedMemberIds[2],
 			self.SelectedMemberIds[memberRequired], squad.version or 1, actionId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartTower()
+		-- The saved formation enters the selected infinite tower floor on the shared placement board.
+		local dungeon = self.SelectedDungeon
+		if dungeon == nil or dungeon.grade ~= "TOWER" or (dungeon.towerFloor or 0) < 1 then return end
+		if _InfiniteTowerBattleSessionLogic:Prepare(dungeon.towerFloor, self.SelectedSquadId) == "" then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.tower.busy")
+			return
+		end
+		log("[VRF] DE-DISPATCH TOWER_PREPARE floor=" .. tostring(dungeon.towerFloor))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1357,7 +1464,9 @@ script ExpeditionDispatchUILogic extends Logic
 		local payload = { squadId = self.SelectedSquadId, dungeonId = self.SelectedDungeon.dungeonId,
 			dungeonName = self.SelectedDungeon.dungeonName, grade = self.SelectedDungeon.grade,
 			themeId = self.SelectedDungeon.themeId, nodeCount = self.SelectedDungeon.nodeCount,
-			loadingTicket = "manual-entry-" .. _UtilLogic:NewGuid() }
+			loadingTicket = "manual-entry-" .. _UtilLogic:NewGuid(),
+			-- A manual start also carries the chosen healing potions into the exploration bag (2026-10-24).
+			tacticalGearIds = _TacticalLoadoutUILogic:ConsumeLoadoutCsv("DISPATCH", true) }
 		if self.SelectedDungeon.grade == "MUTATION" then
 			payload.mutationDifficulty = self:GetMutationConfig(self.SelectedDungeon.dungeonId)
 		end
@@ -1405,7 +1514,7 @@ script ExpeditionDispatchUILogic extends Logic
 			dungeonName = self.SelectedDungeon.dungeonName, grade = self.SelectedDungeon.grade,
 			themeId = self.SelectedDungeon.themeId, nodeCount = self.SelectedDungeon.nodeCount,
 			-- 탐험 시작 dispatches directly while the auto disposition picker is hidden (2026-10-16).
-			startIntent = true }
+			startIntent = true, tacticalGearIds = _TacticalLoadoutUILogic:ConsumeLoadoutCsv("DISPATCH", false) }
 		if self.SelectedDungeon.grade == "MUTATION" then
 			payload.mutationDifficulty = self:GetMutationConfig(self.SelectedDungeon.dungeonId)
 		end
@@ -1455,6 +1564,7 @@ script ExpeditionDispatchUILogic extends Logic
 			local isMutation = self.SelectedDungeon ~= nil and self.SelectedDungeon.grade == "MUTATION"
 			self.EditDifficultyButton.Entity.Enable = isMutation and step == "DUNGEON"
 		end
+		self:RefreshWaveToggle()
 		self.DetailText.Entity.Enable = false
 		_ExpeditionDispatchRosterViewSupportLogic:HideMonsterDrops()
 		-- Loading status belongs only in the centered footer; the header describes completed steps.
@@ -1469,6 +1579,9 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		if step == "MEMBERS" then
 			self:RenderMemberSelection()
+			_TacticalLoadoutUILogic:Refresh("DISPATCH")
+		else
+			_TacticalLoadoutUILogic:ClosePicker()
 		end
 		if turning then self:PlayPageTurn(step == "MEMBERS") end
 	end

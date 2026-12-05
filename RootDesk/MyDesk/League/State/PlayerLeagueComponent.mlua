@@ -65,13 +65,16 @@ script PlayerLeagueComponent extends Component
 		if type(data) ~= "table" or (data.schemaVersion ~= nil and data.schemaVersion ~= 1)
 			or (data.hasSeason ~= nil and type(data.hasSeason) ~= "boolean") then return false end
 		for _, field in ipairs({ "season", "ticket", "pendingMatch", "pendingSettlement", "seasonHistory",
-			"seasonRewards", "leagueMilestones", "diamondRoster" }) do
+			"seasonRewards", "leagueMilestones", "diamondRoster", "legacySeasonArchive" }) do
 			local record = data[field]
 			if record ~= nil then
 				if type(record) ~= "table" or (record.schemaVersion ~= nil and record.schemaVersion ~= 1) then return false end
 			end
 		end
 		if data.hasSeason == true and type(data.season) ~= "table" then return false end
+		-- The 2026-10-23 archive keeps the pre-revamp season it replaced; it must stay a readable season record.
+		local archive = data.legacySeasonArchive
+		if archive ~= nil and type(archive.season) ~= "table" then return false end
 		for _, field in ipairs({ "pendingMatch", "pendingSettlement" }) do
 			local pending = data[field]
 			if pending ~= nil and pending.active ~= nil and type(pending.active) ~= "boolean" then return false end
@@ -106,6 +109,20 @@ script PlayerLeagueComponent extends Component
 					if type(id) ~= "string" then return false end
 				end
 			end
+			-- Duel formations (2026-10-23): one { memberIds, cells } per Diamond game, paired by index.
+			if marker.formations ~= nil then
+				if not _CoreSchemaLogic:IsDenseArray(marker.formations, 8) then return false end
+				for _, formation in ipairs(marker.formations) do
+					if type(formation) ~= "table" or not _CoreSchemaLogic:IsDenseArray(formation.memberIds, 64)
+						or not _CoreSchemaLogic:IsDenseArray(formation.cells, 64) then return false end
+					for _, id in ipairs(formation.memberIds) do
+						if type(id) ~= "string" then return false end
+					end
+					for _, cell in ipairs(formation.cells) do
+						if not _CoreSchemaLogic:IsFiniteInteger(cell, 1, 9007199254740991) then return false end
+					end
+				end
+			end
 		end
 		local outbox = (data.seasonRewards or {}).outbox
 		if outbox ~= nil then
@@ -116,6 +133,8 @@ script PlayerLeagueComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
+		-- Unavailable view only: original PayloadJson remains intact and every writer rejects this domain.
+		if self._T ~= nil and self._T.loadIsolation then return _HttpService:JSONDecode(self:BuildDefaultPayload()) end
 		-- Returns a validated read cache; rejected bytes remain untouched for recovery and cannot become defaults.
 		local payloadJson = self.PayloadJson
 		local decodeOk, resolved = pcall(function()
@@ -188,6 +207,8 @@ script PlayerLeagueComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void Store(table data)
+		-- An unavailable aggregate cannot publish a new authoritative value.
+		if self._T ~= nil and self._T.loadIsolation then return  end
 		-- Commits league state and marks only its persistence domain dirty.
 		local safe = _MasterDataValueLogic:CopyJsonSafe(data)
 		if safe == nil then
@@ -315,12 +336,16 @@ script PlayerLeagueComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void ReplaceData(table data)
+		-- An unavailable aggregate cannot publish a new authoritative value.
+		if self._T ~= nil and self._T.loadIsolation then return  end
 		-- Publishes a completed working copy through the aggregate-owned serialization boundary.
 		self:RestorePayload(_HttpService:JSONEncode(data))
 	end
 
 	@ExecSpace("ServerOnly")
 	method table CreateWorkingCopy()
+		-- An unavailable aggregate cannot publish a new authoritative value.
+		if self._T ~= nil and self._T.loadIsolation then return nil end
 		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
 		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
 		return _HttpService:JSONDecode(self.PayloadJson)

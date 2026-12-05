@@ -34,10 +34,11 @@ def bind_handlers(harness, name):
 class OperatorUIFixture(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
-        for name in ['OperatorAccountFieldCatalogLogic', 'OperatorInspectionPolicyLogic',
+        for name in ['UIRequestWaitLogic', 'OperatorReadWaitLogic', 'OperatorCommandWaitLogic', 'OperatorAssetActionUILogic', 'OperatorAccountFieldCatalogLogic', 'OperatorInspectionPolicyLogic',
                      'OperatorPlayerDirectoryLogic', 'OperatorPlayerDetailLogic',
                      'OperatorAccountPresenterLogic', 'OperatorPlayerManagementUILogic',
-                     'OperatorWorkspaceUILogic', 'OperatorWorkspaceViewSupportLogic']:
+                     'OperatorWorkspaceUILogic', 'OperatorWorkspaceViewSupportLogic', 'GlobalMailComposeUILogic',
+                     'PaidRandomConsumablePolicyLogic']:
             self.h.load_class(name)
         self.h.load_class('OperationsAdminUILogic', {'SelectRow', 'ResetSession', 'Copy'})
         bind_handlers(self.h, 'OperatorPlayerManagementUILogic')
@@ -143,6 +144,7 @@ class OperatorUIFixture(unittest.TestCase):
                 GetPendingSupportProfile = function() return admin.PendingSupportProfile end,
                 SetPendingSupportProfile = function(value) admin.PendingSupportProfile = value end,
                 CanInspect = function() return admin.CanInspectAccount end,
+                ReadVisible = function() return admin.ScreenRoot.Enable and admin._T.authUnavailable~=true end,
                 SelectTab = function(tab) if admin.SelectTab ~= nil then admin:SelectTab(tab) end end,
                 OpenCommandConsole = function(draft) if admin.OpenCommandConsole ~= nil then admin:OpenCommandConsole(draft) end end,
                 RefreshSnapshot = function() if admin.RefreshSnapshot ~= nil then admin:RefreshSnapshot() end end,

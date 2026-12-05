@@ -9,6 +9,8 @@ from native_localization_test_support import install_native_localization
 class EventEffects(unittest.TestCase):
  def setUp(self):
   self.h=create_harness(); self.lua=self.h.lua
+  # Danger skulls (2026-10-24) are covered by exploration_danger_sense_regression.py.
+  self.h.lua.execute("_ExplorationDangerSensePolicyLogic = {BuildAdjacentDangerReads = function() return {tier = 'NONE', reads = {}} end}")
   for name,methods in {
    'DungeonEventLogic': {'RevealEventNode','RevealNearestElitePath','RevealNearby','RevealAll','ApplyCanonicalOperation','SupportApplyCanonicalResourceOp','SupportApplyCanonicalPartyEffectOp','SupportApplyCanonicalRevealOp','SupportApplyCanonicalEncounterOp'},
    'ExplorationResourceDeltaDomainLogic': None,
@@ -29,6 +31,9 @@ class EventEffects(unittest.TestCase):
    local getCombatInteger=_CombatRuntimeCatalogLogic.GetInteger
    _CombatRuntimeCatalogLogic.GetInteger=function(self,key) if key=="BASIS_POINTS" then return 10000 elseif key=="MONSTER_DEFAULT_SPEED" then return 170 end return getCombatInteger(self,key) end
    _ExplorationRuleCatalogLogic.NormalizeTheme=function(_,s) return s=="volcano" and "LAVA" or s end
+   -- The graph's "!" port; fog reveal is what these cases judge.
+   _ManualExplorationNodeFunctionLedgerSupportLogic=_ManualExplorationNodeFunctionLedgerSupportLogic or {}
+   _ManualExplorationNodeFunctionLedgerSupportLogic.IsArrivalReady=function() return false end
   ''')
  def test_reveal_and_timed_effects(self):
   self.lua.execute((ROOT/'tools/msw/fixtures/event_effect_visibility_cases.lua').read_text(encoding='utf-8'))
@@ -50,7 +55,7 @@ class EventEffects(unittest.TestCase):
  def test_portrait_projection_includes_all_active_targeted_effects(self):
   self.lua.execute('''
    _AppearanceCodeLogic={EnsureCode=function() return "" end,Decode=function() return {} end}
-   _AvatarEquipmentAppearanceLogic={BuildWithWeaponTemplate=function() return {} end}
+   _AvatarEquipmentAppearanceLogic={BuildWithWeaponTemplate=function() return {} end,BuildWithEquipment=function() return {} end}
    _ExplorationPartyHpDomainLogic={GetInjuryHealCapBp=function() return 10000 end}
    local p={eventEffectTick=10,snapshots={{characterId="front"},{characterId="back"}},eventEffects={
     TEMP_DAMAGE_DONE={valueBp=-1200,expiresTick=20},

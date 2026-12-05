@@ -1,0 +1,98 @@
+@Logic
+script CharacterAppearanceRequestRecoveryLogic extends Logic
+
+	property table Pending = {}
+
+	@ExecSpace("ClientOnly")
+	method table Track(string operation, string requestId, table ports)
+		-- This owns response observation only. Immutable business intent remains with its initiating screen.
+		local owner={operation=operation,id=requestId,active=true,ports=ports}
+		self.Pending[requestId]=owner
+		_UIRequestWaitLogic:Track(owner,operation,requestId,{
+			visual=function() if ports.visual~=nil then ports.visual() end end,
+			expired=function() if ports.expired~=nil then ports.expired() end; self:Recover(owner) end})
+		return owner
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Resolve(table owner)
+		if owner==nil then return end
+		_UIRequestWaitLogic:Resolve(owner,owner.id)
+		_UIRequestWaitLogic:CancelRead(owner)
+		self.Pending[owner.id]=nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close(table owner)
+		if owner==nil then return end
+		_UIRequestWaitLogic:Close(owner)
+		self.Pending[owner.id]=nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Recover(table owner)
+		if owner==nil or owner.done or owner.ports==nil then return end
+		local ports=owner.ports
+		if ports.current~=nil and not ports.current() then return end
+		if ports.read~=nil then
+			_UIRequestWaitLogic:DeferRead(owner,{current=ports.current,read=ports.read})
+		elseif owner.queryId==nil then
+			if (owner.waitReads or 0)<1 then
+				_UIRequestWaitLogic:DeferRead(owner,{current=ports.current,read=function() self:SendQuery(owner) end})
+			elseif _UIRequestWaitLogic:Enabled() then self:SendQuery(owner) end
+		elseif _UtilLogic.ElapsedSeconds-(owner.queriedAt or 0)>=30 and _UIRequestWaitLogic:Enabled() then
+			-- An unanswered or unknown answer is asked again at most every 30 s; it must not hold the intent for the session.
+			self:SendQuery(owner)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendQuery(table owner)
+		-- Metadata-only final-result query; it never resubmits the paid operation.
+		local bridge=owner.ports.bridge~=nil and owner.ports.bridge() or nil
+		if bridge==nil then return end
+		owner.queriedAt=_UtilLogic.ElapsedSeconds
+		owner.queryId="appearance-proof-".._UtilLogic:NewGuid()
+		_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge,owner.operation,owner.id,owner.queryId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Complete(table owner, boolean success)
+		if owner==nil or owner.done then return end
+		owner.done=true
+		self:Resolve(owner)
+		if owner.ports.confirmed~=nil then owner.ports.confirmed(success) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		for _,owner in pairs(self.Pending) do
+			if owner.ports.current~=nil and not owner.ports.current() then self:Close(owner)
+			elseif owner.nonblocking then self:Recover(owner) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnObserved(PersistenceObservedResultEvent event)
+		local owner=self.Pending[event.RequestId]
+		if owner==nil or event.Operation~=owner.operation or event.QueryId~=owner.queryId or not event.Known then return end
+		self:Complete(owner,event.Ok)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		local owner=self.Pending[event.RequestId]
+		if owner==nil then return end
+		local port=owner.ports
+		if port.storage~=event.StorageOperation or port.request~=event.RequestOperation then return end
+		self:Complete(owner,true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		for _,owner in pairs(self.Pending) do _UIRequestWaitLogic:Close(owner) end
+		self.Pending={}
+	end
+end

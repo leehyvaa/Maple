@@ -38,7 +38,8 @@ selections = {
     "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel",
         "GetEquipped", "NormalizeSelection", 'GetSkillIds', 'GetGenerationIdsForStage', 'RollGeneralUniqueSkill', 'GetUnlockedSkills', 'ValidateOwnership', 'GrantPromotionSkill'},
     "SkillCompatibilityCatalogLogic": None,
-    "MonsterSkillCatalogLogic": {"EnsureLoaded", "ValidateV2", "ParseSkillIdentity", "Get", "GetIds"},
+    # Retired-slot migration reads released-owned definitions (a68c9f651), not only the current catalog.
+    "MonsterSkillCatalogLogic": {"EnsureLoaded", "ValidateV2", "ParseSkillIdentity", "GetOwned", "Get", "GetIds"},
     "SkillDefinitionCatalogLogic": {"EnsureLoaded_StageUniqueSkillRow", "EnsureLoaded_ParseSkillRows",
         "EnsureLoaded_ParseAliasRows", "EnsureLoaded", "ValidateState"},
     "SkillCatalogCodecLogic": {"DecodeOptionalJsonCell"},
@@ -130,7 +131,8 @@ life.IsReady = True
 lua.execute("""
 app, pending, resources, inventory, characters = _FacilityJobApplicationLogic, _PendingJobComponent,
     _PlayerResourceComponent, _PlayerInventoryComponent, _CharacterDataComponent
-coordinator = {WriteInProgress = false, MarkDomainDirty = function() end}
+-- _T is the engine per-instance table every component has; the UoW request-unit port writes to it.
+coordinator = {_T = {}, WriteInProgress = false, MarkDomainDirty = function() end}
 manager = {LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end,
     BuildClientSnapshotJson = function() return "{}" end}
 components = {["script.PendingJobComponent"] = pending, ["script.PlayerResourceComponent"] = resources,

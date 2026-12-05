@@ -283,7 +283,6 @@ script CharacterMetaApplicationLogic extends Logic
 				renderAppearance = _AvatarEquipmentAppearanceLogic:Build(character.appearance,
 					character.characterId, inventoryData, character.templateId),
 				career = character.career, loyalty = character.loyalty,
-				pendingPersonalityChoice = character.pendingPersonalityChoice,
 				runLocked = character.runLockId ~= nil and character.runLockId ~= "" })
 		end
 		return characters
@@ -808,49 +807,6 @@ script CharacterMetaApplicationLogic extends Logic
 		return { operation = "PreviewAppearance", ok = code == "OK", code = code, payloadJson = payload }
 	end
 
-
-	@ExecSpace("ServerOnly")
-	method table HandleResolvePersonality(string userId, string characterId, boolean applyCandidate, string operationId)
-		-- Accepts or rejects a pending personality candidate in one character-meta transaction.
-		local code = self:ValidateRequest(userId, operationId)
-		local owner = code == "OK" and self:FindOwner(userId) or nil
-		if code == "OK" then
-			local characters = owner:GetComponent("script.CharacterDataComponent")
-			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-				{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
-			})
-			if not unitOfWork.ok then
-				code = unitOfWork.code
-			else
-				local data = characters:CreateWorkingCopy()
-				_CharacterMetaDomainLogic:NormalizeMeta(data, owner.PlayerComponent.ProfileCode)
-				local character = _CharacterMetaDomainLogic:FindCharacter(data, characterId)
-				if character == nil then
-					code = "CHARACTER_NOT_FOUND"
-				elseif data.characterMeta.appliedOps[operationId] == true then
-					-- A later promotion may have replaced the resolved choice; retain the original request's no-op.
-					code = "OK"
-				else
-					local result = _FacilityLogic:ResolvePersonalityChoice(character, applyCandidate, operationId)
-					code = result.code
-					if result.ok and not result.duplicate then
-						_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
-						data.dataVersion = (data.dataVersion or 1) + 1
-						characters:ReplaceData(data)
-		local committed = self:CommitUnitOfWork(unitOfWork,
-			{ reason = "PERSONALITY_CHOICE"})
-						if not committed.ok then
-							code = committed.code
-						end
-					end
-				end
-				if code ~= "OK" then
-					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-				end
-			end
-		end
-		return self:BuildResponse("Personality", code == "OK", code, owner, nil)
-	end
 
 	@ExecSpace("ServerOnly")
 	method table HandleResolveInstructorTendency(string userId, string instructorId, string tendency, string operationId)

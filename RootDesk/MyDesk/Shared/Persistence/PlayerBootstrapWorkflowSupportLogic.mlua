@@ -1,0 +1,569 @@
+@Logic
+script PlayerBootstrapWorkflowSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table MigratePayloads(PlayerDBManagerComponent manager, table storageContext, table payloads, table keys, table legacyKeys,
+			string ownerProfileCode)
+		-- Creates only genuinely empty profiles; returning profiles must retain every required domain.
+		manager._T.bootstrapShapeAllAbsent=false
+		manager._T.bootstrapStagedShapes=nil
+		manager._T.bootstrapStagedShapesAreNew=false
+		local batch = storageContext.batch
+		local foundCount = _PersistenceBootstrapWriteBatchLogic:CountPresentPayloads(payloads, keys)
+		local migratedKeyCount = 0
+		if foundCount == 0 and #(storageContext.originalRoots or {}) == 0
+			and next(manager._T.loadIsolatedDomains or {}) == nil then
+			manager._T.bootstrapAccountKind = "NEW"
+			-- This witness comes from successful input reads, before starter defaults replace the empty payload map.
+			manager._T.bootstrapShapeAllAbsent=true
+			manager._T.bootstrapMigrationStage = "FIRST_LOGIN"
+			payloads = manager:BuildFirstLoginPayloads(ownerProfileCode)
+			if _PersistenceBootstrapWriteBatchLogic:CountPresentPayloads(payloads, keys) ~= #keys then
+				-- BuildFirstLoginPayloads returns {} when the starter roster cannot be built. The old
+				-- code let that reach storage and surface as an opaque save-code failure.
+				return { ok = false, code = "BOOTSTRAP_PAYLOAD_INCOMPLETE", migratedKeyCount = 0 }
+			end
+			manager:StageBootstrapWrites(batch, payloads, keys, "firstLogin")
+			manager._T.analyticsAccountCreated = true
+			log("DE-PH3 FIRST_BOOTSTRAP characters="
+				.. tostring(#_CharacterProgressionRepositoryLogic:GetStarterRoster())
+				.. " squads=" .. tostring(_SquadRuleCatalogLogic:GetInteger("REGULAR_SQUAD_COUNT"))
+				.. " keys=" .. tostring(#keys))
+		else
+			manager._T.bootstrapAccountKind = "RETURNING"
+			-- An unversioned partial account is not evidence of an old account. Never replace
+			-- missing possessions/jobs/mail with defaults. Future domain introductions must use
+			-- an explicit account-format migration with a known required-key set.
+			if foundCount ~= #keys then
+				for _, key in ipairs(keys) do
+					if payloads[key] == nil or payloads[key] == "" then
+						if not _PersistenceDomainRegistryLogic:IsolateForLoad(manager.Entity, key, "DOMAIN_MISSING") then
+							return { ok = false, code = "ACCOUNT_DOMAIN_MISSING_RECOVERY_REQUIRED", migratedKeyCount = 0 }
+						end
+					end
+				end
+			end
+
+		end
+		return { ok = true, payloads = payloads, migratedKeyCount = migratedKeyCount }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureOwner(PlayerDBManagerComponent manager, table payloads, table batch)
+		-- Migrates the public projection identifier at the persistence orchestration boundary.
+		local key = _PersistenceDomainRegistryLogic.PlayerCoreKey
+		local raw = payloads[key]
+		if raw == nil or raw == "" then
+			return { ok = false, code = "PLAYER_CORE_MISSING", changed = false }
+		end
+		local data = _HttpService:JSONDecode(raw)
+		if type(data) ~= "table" then
+			return { ok = false, code = "PLAYER_CORE_INVALID", changed = false }
+		end
+		if data.publicOwnerId ~= nil and data.publicOwnerId ~= "" then
+			return { ok = true, code = "OK", changed = false }
+		end
+		data.publicOwnerId = _UtilLogic:NewGuid()
+		local migrated = _HttpService:JSONEncode(data)
+		local values = {}
+		values[key] = migrated
+		manager:StageBootstrapWrites(batch, values, { key }, "publicOwnerId")
+		payloads[key] = migrated
+		log("DE-PUBLIC OWNER_ID_CREATED source=bootstrap-migration")
+		return { ok = true, code = "OK", changed = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PreparePaidLedger(PlayerDBManagerComponent manager, table decodedPayloads, table batch)
+		-- Capture old purchase evidence before any domain migration can evict transient operations.
+		local coreKey = _PersistenceDomainRegistryLogic.PlayerCoreKey
+		if #_PersistenceDomainRegistryLogic:FilterLoadWritable(manager.Entity,
+			{ coreKey, _PersistenceDomainRegistryLogic.ResourcesKey }) == 2 then
+			manager._T.bootstrapMigrationStage = "PAID_LEDGER"
+			local coreData = nil
+			local ledgerRead, coreMigration = pcall(function()
+				coreData = _HttpService:JSONDecode(decodedPayloads[coreKey])
+				local oldResources = _HttpService:JSONDecode(decodedPayloads[_PersistenceDomainRegistryLogic.ResourcesKey])
+				return _PaidCrystalLedgerLogic:MigrateCore(coreData, oldResources, _UtcSchedulePolicyLogic:NowUtcMs())
+			end)
+			if not ledgerRead or type(coreMigration) ~= "table" or not coreMigration.ok then
+				local code = ledgerRead and type(coreMigration) == "table" and coreMigration.code or "PAID_LEDGER_DECODE_FAILED"
+				if not _PersistenceDomainRegistryLogic:IsolateForLoad(manager.Entity, coreKey, tostring(code)) then
+					return { ok=false, code=code }
+				end
+			elseif coreMigration.changed then
+				decodedPayloads[coreKey] = _HttpService:JSONEncode(coreData)
+				manager:StageBootstrapWrites(batch, decodedPayloads, { coreKey }, "paidLedger")
+				log("DE-PERSIST PAID_LEDGER_MIGRATED coverage=" .. coreData.paidCrystalLedger.coverage
+					.. " receipts=" .. tostring(coreData.paidCrystalLedger.receiptCount))
+			end
+		end
+		return {ok=true}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigrateStages(PlayerDBManagerComponent manager, table storageContext, table payloads, table keys)
+		-- Runs every decode/migrate/rewrite stage against the staged write batch, then commits once.
+		local batch = storageContext.batch
+		manager._T.bootstrapMigrationStage = "DECODE"
+		local decoded = _PersistenceDomainRegistryLogic:DecodePayloadsForLoad(manager.Entity, payloads, keys)
+		if not decoded.ok then
+			return { ok = false, code = "PAYLOAD_DECODE_" .. tostring(decoded.key)
+				.. "_" .. tostring(decoded.code) }
+		end
+		local decodedPayloads = decoded.values
+		pcall(function() self:StageInputShapes(manager,storageContext,payloads,decodedPayloads,keys) end)
+		self:RecordCodecCensus(manager, decoded, #keys, storageContext.player.ProfileCode)
+		-- Preserve already-frozen legacy terminal input before any economic migration can recalculate it.
+		local legacyTerminal = _LegacyTerminalMigrationLogic:Stage(manager.Entity,decodedPayloads,batch,storageContext)
+		if not legacyTerminal.ok then return legacyTerminal end
+		local paidLedger = self:PreparePaidLedger(manager, decodedPayloads, batch)
+		if not paidLedger.ok then return paidLedger end
+		local coreKey = _PersistenceDomainRegistryLogic.PlayerCoreKey
+		manager._T.bootstrapMigrationStage = "DOMAIN_MIGRATION"
+		local schemaMigration = manager:MigrateDomainPayloads(decodedPayloads, batch)
+		if not schemaMigration.ok then
+			return schemaMigration
+		end
+		batch.quarantineKeys = schemaMigration.quarantineKeys
+		-- Validate before codec rewriting so a future/invalid optional schema never fails its writer first.
+		manager._T.bootstrapMigrationStage = "HYDRATE_VALIDATE"
+		if not manager:HydrateDomains(decodedPayloads) then return { ok = false, code = "BOOTSTRAP_VALIDATION_FAILED" } end
+		manager._T.bootstrapMigrationStage = "CODEC_REWRITE"
+		local codecRewrite = manager:RewriteStorageCodecs(decodedPayloads, batch,
+			_PersistenceDomainRegistryLogic:FilterLoadWritable(manager.Entity, decoded.rewriteKeys))
+		if not codecRewrite.ok then
+			return { ok = false, code = codecRewrite.code }
+		end
+		manager._T.bootstrapMigrationStage = "PUBLIC_OWNER"
+		if #_PersistenceDomainRegistryLogic:FilterLoadWritable(manager.Entity, { coreKey }) == 1 then
+			local publicOwner = manager:EnsurePublicOwnerIdPayload(decodedPayloads, batch)
+			if not publicOwner.ok then
+				if not _PersistenceDomainRegistryLogic:IsolateForLoad(manager.Entity, coreKey, publicOwner.code) then
+					return { ok = false, code = publicOwner.code }
+				end
+			end
+		end
+		local layoutKeys = {}
+		if manager._T.loadIsolatedDomains == nil or next(manager._T.loadIsolatedDomains) == nil then
+			layoutKeys = _PersistenceAccountLayoutLogic:MigrationKeys(storageContext.layout)
+		end
+		manager:StageBootstrapWrites(batch, decodedPayloads, layoutKeys, "accountLayout")
+		-- Refresh staged identity changes (for example publicOwnerId) before collecting the commit payload.
+		-- The earlier pass isolated invalid schemas before codec rewriting; both passes preserve unavailable sources.
+		manager._T.bootstrapMigrationStage = "HYDRATE_VALIDATE"
+		if not manager:HydrateDomains(decodedPayloads) then return { ok = false, code = "BOOTSTRAP_VALIDATION_FAILED" } end
+		-- Unavailable aggregates and their dependencies must never enter bootstrap/codec/layout rewrites.
+		batch.keys = _PersistenceDomainRegistryLogic:FilterLoadWritable(manager.Entity, batch.keys)
+		-- A legacy conversion whose domain left the write set must not stay converted in memory without its copy.
+		local reverted = _LegacyTerminalMigrationLogic:RevertUnwritten(manager.Entity, batch, batch.keys,
+			"LEGACY_TERMINAL_DEPENDENCY_UNAVAILABLE")
+		if not reverted.ok then return reverted end
+		-- Live-auto exploration is ephemeral: only a small header persists, so PendingJobs bootstrap
+		-- has no inline checkpoint to materialize before the atomic write.
+		batch.ownerWriteAttempted = false
+		manager._T.bootstrapMigrationStage = "COLLECT_AND_COMMIT"
+		local completed, committed = pcall(function()
+			local validated = _PersistenceDomainRegistryLogic:CollectPayloadsResult(manager.Entity, batch.keys)
+			if not validated.ok then return { ok = false, code = validated.code } end
+			batch.values = validated.values
+			batch.validated = true
+			log("DE-PERSIST BOOTSTRAP_VALIDATED domains=" .. tostring(#keys))
+			return manager:CommitBootstrapWrites(storageContext, batch)
+		end)
+		if not completed then error(committed) end
+		if not committed.ok then
+			return { ok = false, code = committed.code }
+		end
+		return { ok = true, code = "OK", payloads = decodedPayloads, schemaMigration = schemaMigration, backupDeferred = committed.backupDeferred }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ObserveActivation(PlayerDBManagerComponent manager, table keys, integer migratedKeyCount, table schemaMigration)
+		-- Observe confirmed login only after readiness; reporting cannot roll back the activation.
+		pcall(function() self:PublishInputShapes(manager) end)
+		if manager._T.resilienceLoginCompleted ~= true then
+			manager._T.resilienceLoginCompleted = true
+			pcall(function()
+				_ResilienceReportLogic:RecordCounter("login_succeeded", "LOGIN_BOOTSTRAP", 1)
+				if next(manager._T.loadIsolatedDomains or {}) ~= nil then
+					_ResilienceReportLogic:RecordCounter("login_degraded", "LOGIN_BOOTSTRAP", 1)
+				end
+			end)
+		end
+		pcall(function()
+			if manager._T.persistenceIncidentId ~= nil then
+				_PersistenceIncidentLogic:Finish(manager.Entity, manager._T.persistenceIncidentId, "ACCOUNT_LOAD",
+					manager._T.persistenceNativeCode or -1, { ok = true, stage = "READ", reads = manager.LoadAttempt, resolution = "RELOADED" })
+				manager._T.persistenceIncidentId = nil
+			end
+		end)
+		pcall(function()
+			local core=manager.Entity:GetComponent("script.PlayerCoreDataComponent"):GetData()
+			_LiveOpsObservationLogic:ObserveLogin(manager.Entity,tonumber(core.createdAtUtcMs) or 0)
+			_LiveOpsActivityStorageLogic:RecordDay(manager.Entity,tonumber(core.createdAtUtcMs) or 0)
+			local profile = manager.Entity.PlayerComponent.ProfileCode or ""
+			_LiveOpsAnalyticsLogic:RecordCommitted("account_load_result", profile, { outcome = "OK", stage = "LOAD" })
+			_LiveOpsAnalyticsLogic:RecordCommitted("connection_observed", profile, { connection_id = "load" })
+			if manager._T.analyticsAccountCreated == true then
+				_LiveOpsAnalyticsLogic:RecordCommitted("account_created", profile, { created_at_utc_ms = tonumber(core.createdAtUtcMs) or 0 })
+				manager._T.analyticsAccountCreated = false
+			end
+		end)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(manager._T.loginStorageObservation, 0, ""); manager._T.loginStorageObservation = nil end)
+		manager._T.persistenceFailureSnapshot = nil
+		log("DE-PH3 LOAD_OK keys=" .. tostring(#keys) .. " migratedKeys=" .. tostring(migratedKeyCount)
+			.. " schemaMigrated=" .. tostring(schemaMigration.changedCount)
+			.. " storage=canonical owner=canonical")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StageInputShapes(PlayerDBManagerComponent manager, table context, table encoded, table decoded, table keys)
+		-- Retain only format projections of already-read input, before any migration; never retain extra raw copies.
+		manager._T.bootstrapStagedShapes={}
+		manager._T.bootstrapStagedShapesAreNew=false
+		if not _ResilienceReportLogic:Enabled("RESILIENCE_SHAPE_CAPTURE_ENABLED") then return end
+		if manager._T.bootstrapAccountKind=="NEW" then
+			if manager._T.bootstrapShapeAllAbsent~=true or next(manager._T.loadIsolatedDomains or {})~=nil then return end
+			local domains=_ResilienceShapeLogic:Contract().domains;local seen={};local count=0
+			for _,key in ipairs(keys) do
+				if domains[key]==nil or seen[key] then return end
+				seen[key]=true;count=count+1
+			end
+			for key,_ in pairs(domains) do if not seen[key] then return end end
+			if count~=13 then return end
+			local staged={}
+			for _,key in ipairs(keys) do table.insert(staged,_ResilienceShapeLogic:Capture(key,nil,"ABSENT","LEGACY_KEY")) end
+			manager._T.bootstrapStagedShapes=staged;manager._T.bootstrapStagedShapesAreNew=true
+			return
+		end
+		for _,key in ipairs(keys) do
+			if (manager._T.loadIsolatedDomains or {})[key]~=nil then continue end
+			if encoded[key]==nil or encoded[key]=="" or decoded[key]==nil or decoded[key]=="" then continue end
+			local ok,shape=pcall(function()
+				local data=decoded[key]~=nil and _HttpService:JSONDecode(decoded[key]) or nil
+				if data~=nil and type(data)~="table" then error("SHAPE_INPUT_NOT_OBJECT") end
+				local layout=context.layout or {};local anchor=_PersistenceAccountLayoutLogic:Anchor(key)
+				local bundle="LEGACY_KEY"
+				if (layout.bundles or {})[anchor] then
+					bundle=_ResilienceShapeLogic:StoredCodec((layout.physicalConfirmed or {})[anchor],true)
+				end
+				return _ResilienceShapeLogic:Capture(key,data,_ResilienceShapeLogic:StoredCodec(encoded[key],false),bundle)
+			end)
+			if ok and shape~=nil then table.insert(manager._T.bootstrapStagedShapes,shape)
+			else _ResilienceReportLogic:RecordCounter("shape_capture_failed","INPUT_SHAPE",1) end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PublishInputShapes(PlayerDBManagerComponent manager)
+		-- Only real successful activation publishes; isolated physical dependencies never become normal samples.
+		local shapes=manager._T.bootstrapStagedShapes;manager._T.bootstrapStagedShapes=nil
+		local newInput=manager._T.bootstrapStagedShapesAreNew==true;manager._T.bootstrapStagedShapesAreNew=false
+		local absentWitness=manager._T.bootstrapShapeAllAbsent==true;manager._T.bootstrapShapeAllAbsent=false
+		if not manager.RequestReady or not manager.LoadComplete or not manager.LoadSucceeded or shapes==nil then return end
+		local excluded={}
+		for key,reason in pairs(manager._T.loadIsolatedDomains or {}) do excluded[key]=reason end
+		local state=_PersistenceHooksLogic:SaveCoordinatorState(manager.Entity)
+		for key,reason in pairs(state.blockedDomains or {}) do excluded[key]=reason end
+		if newInput and (not absentWitness or manager._T.bootstrapAccountKind~="NEW" or #shapes~=13 or next(excluded)~=nil) then return end
+		manager._T.resilienceShapeMemo=manager._T.resilienceShapeMemo or {}
+		_ResilienceReportLogic:RecordShapes(manager._T.resilienceShapeMemo,shapes,excluded)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Activate(PlayerDBManagerComponent manager, table keys, integer migratedKeyCount, table schemaMigration)
+		-- Hydrate once; uncertain run-lock storage holds only its dependent domains while safety hooks finish.
+		manager._T.bootstrapActivation={owner=manager.Entity,keys=keys,migratedKeyCount=migratedKeyCount,schemaMigration=schemaMigration}
+		local lockRepair = { changed = false }
+		local save = _PersistenceHooksLogic:SaveCoordinatorState(manager.Entity)
+		local blocked = save.blockedDomains or {}
+		if save.present and blocked.Characters==nil and blocked.ActiveRun==nil and blocked.PendingJobs==nil then
+			lockRepair = manager.Entity:GetComponent("script.CharacterDataComponent"):ReconcileRunLocks(
+				manager.Entity:GetComponent("script.PlayerRunStateComponent"):GetData())
+		end
+		_PersistenceHooksLogic:InitializeSaveGenerations(manager.Entity)
+		if manager._T.pendingBootstrapCommit~=nil and manager._T.pendingBootstrapCommit.scoped then
+			_PersistenceBootstrapPortLogic:SetBackupBarrier(manager.Entity,manager._T.pendingBootstrapCommit,true)
+		end
+		manager.LoadSucceeded = true
+		manager.LoadComplete = true
+		manager.IsLoading = false
+
+		if lockRepair.changed then
+			-- C-1: reconcile only touches the roster, so persist that one domain instead of
+			-- re-serializing and re-writing all eight account aggregates.
+			manager:MarkDomainDirty(_PersistenceDomainRegistryLogic.CharactersKey)
+			manager.LoginReconcileWriteCalls += 1
+			manager._T.bootstrapRunLockActive = true
+			local priorContext=manager._T.resilienceRequestContext
+			manager._T.resilienceRequestContext={requestKind="LOGIN_BOOTSTRAP",requestOperation="LOAD_RUN_LOCK_RECONCILE",requestPhase="BEFORE_MUTATION"}
+			local saved = manager:SaveDomainsAtomicAndWait({ _PersistenceDomainRegistryLogic.CharactersKey }, "LOAD_RUN_LOCK_RECONCILE")
+			manager._T.bootstrapRunLockActive = nil
+			manager._T.resilienceRequestContext=priorContext
+			if not saved then
+				-- The write pipeline already retained the exact submitted bytes if submission was possible.
+				-- Validation/no-descriptor failure preserves the stored roster and isolates it without retrying.
+				if (_PersistenceHooksLogic:SaveCoordinatorState(manager.Entity).blockedDomains or {}).Characters==nil then
+					_PersistenceDomainRegistryLogic:IsolateForLoad(manager.Entity, "Characters", "RUN_LOCK_RECONCILE_SAVE_FAILED")
+				end
+				log_warning("DE-RUN_LOCK RECONCILE_DEFERRED scoped=true")
+			else
+				log("DE-RUN_LOCK RECONCILED count=" .. tostring(lockRepair.count) .. " runId=" .. tostring(lockRepair.runId))
+			end
+		end
+		-- A cost regression is an operational alert, not evidence that an acknowledged account failed to load.
+		local budgetObserved, writeBudget = pcall(function()
+			return _PersistenceBootstrapWriteBatchLogic:ReportLoginWriteBudget(
+				manager.LoginBootstrapWriteCalls, manager.LoginReconcileWriteCalls)
+		end)
+		if not budgetObserved or type(writeBudget) ~= "table" or writeBudget.ok ~= true then
+			pcall(function() _ResilienceReportLogic:Record(manager.Entity, {
+				eventType="WRITE_BUDGET_EXCEEDED", severity="SEV2",
+				code=budgetObserved and "LOGIN_WRITE_BUDGET_EXCEEDED" or "LOGIN_WRITE_BUDGET_OBSERVATION_FAILED",
+				ruleId="PERSIST.LOGIN.WRITE_BUDGET", requestKind="LOGIN_BOOTSTRAP",
+				requestOperation="ACCOUNT_LOAD", requestPhase="POST_COMMIT",
+				action="CONTINUE_CONFIRMED_LOGIN", userVisible="NONE"
+			}) end)
+		end
+		self:FinishLoginHooks(manager,keys,migratedKeyCount,schemaMigration)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PreserveResetLoginFailure(PlayerDBManagerComponent manager, table detail)
+		-- Capture only this hydrated entity's original strings. This is a retry witness, not a durable session token.
+		if manager==nil or not isvalid(manager) or not isvalid(manager.Entity) then return end
+		local owner=manager.Entity
+		local activation=manager._T.bootstrapActivation
+		if activation==nil or activation.owner~=owner or not manager.LoadComplete or not manager.LoadSucceeded then return end
+		local snapshot={}
+		local generations=_PersistenceHooksLogic:SaveCoordinatorState(owner).domainGenerations or {}
+		for _,key in ipairs(activation.keys) do
+			local descriptor=_PersistenceDomainRegistryLogic:GetDescriptor(key)
+			local target=descriptor~=nil and owner:GetComponent(descriptor.componentType) or nil
+			if target==nil or type(target.PayloadJson)~="string" then return end
+			snapshot[key]={target=target,raw=target.PayloadJson,generation=generations[key]}
+		end
+		local native=tonumber(detail.nativeCode) or -1
+		local transient=(detail.phase=="INBOX_READ" or detail.phase=="JOB_READ" or detail.phase=="RECEIPT_READ"
+			or (detail.phase=="COMMITTED_CLEANUP" and detail.completion~=nil and detail.retryable==true))
+			and (native==1000001 or native==1000004 or native==1000005 or native==1000006)
+		local previous=manager._T.pendingResetLogin
+		local completion=detail.completion or (previous~=nil and previous.completion or nil)
+		manager._T.pendingResetLogin={owner=owner,activation=activation,snapshot=snapshot,completion=completion,
+			nativeCode=native,reason=detail.reason,phase=detail.phase,operationId=detail.operationId or "",retryable=transient}
+		manager._T.persistenceNativeCode=native
+		pcall(function() manager:CapturePersistenceFailure(detail.reason,"LOAD_FAILED","Operator/Application/OperatorAccountResetLogic.mlua:OnAccountLogin") end)
+		local failurePhase=detail.phase=="COMMITTED_CLEANUP" and detail.completion~=nil
+			and detail.completion.failure~=nil and detail.completion.failure.phase or detail.phase
+		local writing=failurePhase=="MARKET_CAS" or failurePhase=="MAIL_CAS" or failurePhase=="AUDIT_APPEND"
+			or failurePhase=="JOB_TRANSITION" or failurePhase=="DIAMOND_FROZEN"
+		pcall(function() _ResilienceReportLogic:Record(owner,{eventType=transient and "LOAD_FAILED" or "DOMAIN_ISOLATED",
+			code=detail.reason,causeCode=detail.code or "",confirmationReadCode=not writing and native or nil,
+			nativeWriteCode=writing and native or nil,domain="PlayerCore",
+			ruleId="OPERATOR.RESET.LOGIN_PROOF",requestKind="LOGIN_BOOTSTRAP",requestOperation="OPERATOR_ACCOUNT_RESET",
+			requestPhase=detail.phase,userVisible="FEATURE_UNAVAILABLE",severity="SEV1"}) end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AcceptResetLoginWriteProof(PlayerDBManagerComponent manager, table proof)
+		-- Only a completed frozen write may advance its exact participants; unrelated state is never recaptured.
+		if manager==nil or not isvalid(manager) or not isvalid(manager.Entity) then return false end
+		local owner=manager.Entity
+		local pending=manager._T.pendingResetLogin
+		if pending==nil or not pending.retryable or pending.owner~=owner or pending.activation~=manager._T.bootstrapActivation
+			or owner:GetComponent("script.PlayerDBManagerComponent")~=manager then return false end
+		local state=_PersistenceHooksLogic:SaveCoordinatorState(owner)
+		if state.closing or manager._T.accountResetDisconnectPending==true then return false end
+		for key,entry in pairs(proof) do
+			local witness=pending.snapshot[key]
+			local descriptor=_PersistenceDomainRegistryLogic:GetDescriptor(key)
+			local target=descriptor~=nil and owner:GetComponent(descriptor.componentType) or nil
+			if witness==nil or target~=entry.target or target~=witness.target or witness.raw~=entry.before
+				or witness.generation~=entry.generation or entry.confirmedGeneration~=entry.generation
+				or (state.domainGenerations or {})[key]~=entry.confirmedGeneration or target.PayloadJson~=entry.after then return false end
+		end
+		for key,entry in pairs(proof) do
+			pending.snapshot[key].raw,pending.snapshot[key].generation=entry.after,entry.confirmedGeneration
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ResumeResetLogin(PlayerDBManagerComponent manager)
+		-- A sparse read retry resumes mandatory RESET first; it never reloads or grants an already-completed hook again.
+		if manager==nil or not isvalid(manager) or not isvalid(manager.Entity) then return false end
+		local owner=manager.Entity
+		local pending=manager._T.pendingResetLogin
+		if pending==nil or not pending.retryable or pending.owner~=owner or pending.activation~=manager._T.bootstrapActivation
+			or owner:GetComponent("script.PlayerDBManagerComponent")~=manager or manager.UnsafeSession then return false end
+		if not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_RECHECK_ENABLED") or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_LIVE_RELOAD_ENABLED") then return false end
+		local state=_PersistenceHooksLogic:SaveCoordinatorState(owner)
+		if state.closing or state.operationInProgress or state.writeInProgress or state.recoveryPending or manager._T.pendingBootstrapCommit~=nil
+			or manager._T.accountResetDisconnectPending==true then return false end
+		for key,witness in pairs(pending.snapshot) do
+			local descriptor=_PersistenceDomainRegistryLogic:GetDescriptor(key)
+			local target=descriptor~=nil and owner:GetComponent(descriptor.componentType) or nil
+			if target~=witness.target or target.PayloadJson~=witness.raw or (state.domainGenerations or {})[key]~=witness.generation then
+				pending.retryable=false
+				pcall(function() _ResilienceReportLogic:Record(owner,{eventType="DOMAIN_ISOLATED",code="RESET_LOGIN_SOURCE_CHANGED",
+					ruleId="OPERATOR.RESET.LOGIN_PROOF",domain=key,requestKind="LOGIN_BOOTSTRAP",severity="SEV1"}) end)
+				return false
+			end
+		end
+		if not _PersistenceResiliencePortLogic:SetProtectedShellBarrier(owner,false) then return false end
+		manager._T.protectedShell,manager._T.protectedShellReason,manager._T.persistenceTerminal=nil,nil,nil
+		manager.LoadComplete,manager.LoadSucceeded,manager.RequestReady,manager.IsLoading=true,true,false,false
+		manager._T.notifyProfileRecovered=true
+		local activation=pending.activation
+		self:FinishLoginHooks(manager,activation.keys,activation.migratedKeyCount,activation.schemaMigration)
+		log("[VRF] RESET_LOGIN_RECHECK_FINISHED ready="..tostring(manager.RequestReady))
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void FinishLoginHooks(PlayerDBManagerComponent manager, table keys, integer migratedKeyCount, table schemaMigration)
+		-- Resume ordered hooks without rehydrating, recomputing run locks, or repeating committed bootstrap writes.
+		local owner = manager.Entity
+		local canContinue = function()
+			return isvalid(manager) and isvalid(owner) and manager.LoadComplete and manager.LoadSucceeded
+				and manager._T.accountResetDisconnectPending ~= true
+				and not _PersistenceHooksLogic:SaveCoordinatorState(owner).closing
+		end
+		local hookObservation = nil
+		manager._T.bootstrapMigrationStage = "LOGIN_HOOKS"
+		pcall(function() hookObservation = _DiagnosticLogLogic:BeginStorageObservation("LOGIN_HOOKS", "Activity", nil, 0, "", 1) end)
+		manager._T.bootstrapHookProgress = manager._T.bootstrapHookProgress or {owner=owner}
+		local hooksSucceeded = _AccountLoginHookRegistryLogic:RunLoginWithProgress(owner, {canContinue=canContinue}, manager._T.bootstrapHookProgress)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(hookObservation, hooksSucceeded and 0 or 1, "") end)
+		-- A hook may already have blocked unsafe saves or lost its owner while storage was pending.
+		-- Preserve that terminal outcome instead of reopening readiness or replacing its reason.
+		if not isvalid(manager) or not isvalid(owner) or not manager.LoadComplete or not manager.LoadSucceeded then return end
+		if manager._T.accountResetDisconnectPending or _PersistenceHooksLogic:SaveCoordinatorState(owner).closing then return end
+		if not hooksSucceeded then
+			manager:FailLoad("LOGIN_HOOK_FAILED")
+			return
+		end
+		manager:EnsureAutosaveTimer()
+		manager.RequestReady = true
+		manager._T.bootstrapMigrationStage = "READY"
+		if manager._T.notifyProfileRecovered == true or manager._T.bootstrapAwaitingClient == true then
+			local recovered = manager._T.notifyProfileRecovered == true
+			manager._T.notifyProfileRecovered = nil
+			manager._T.bootstrapAwaitingClient = nil
+			pcall(function()
+				_PersistenceResiliencePortLogic:NotifyRecovery(owner,recovered and "PROFILE" or "BOOTSTRAP",{})
+			end)
+		end
+		self:ObserveActivation(manager, keys, migratedKeyCount, schemaMigration)
+		manager._T.pendingResetLogin,manager._T.bootstrapActivation=nil,nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResumeDeferredHooks(PlayerDBManagerComponent manager)
+		-- Resume only never-executed hooks for this native owner; no login fact or run-lock recalculation.
+		if manager==nil or not isvalid(manager) or not isvalid(manager.Entity) then return {ok=false,code="OWNER_GONE"} end
+		local owner=manager.Entity
+		local progress=manager._T.bootstrapHookProgress
+		if progress==nil or progress.owner~=owner then return {ok=false,code="LOGIN_PROGRESS_UNAVAILABLE",requiresRepair=true} end
+		local canContinue=function()
+			return isvalid(manager) and isvalid(owner) and manager.LoadComplete and manager.LoadSucceeded and manager.RequestReady
+				and manager._T.accountResetDisconnectPending~=true and not _PersistenceHooksLogic:SaveCoordinatorState(owner).closing
+		end
+		if not canContinue() then return {ok=false,code="LOGIN_NOT_READY"} end
+		local completed=_AccountLoginHookRegistryLogic:RunLoginWithProgress(owner,{canContinue=canContinue},progress)
+		if not completed then return {ok=false,code="LOGIN_HOOK_RECOVERY_FAILED",requiresRepair=next(progress.failed or {})~=nil} end
+		if progress.deferred.EPHEMERAL_EXPLORATION then return {ok=false,code="LOGIN_SETTLEMENT_PENDING"} end
+		-- Any still-unavailable hook is held by a separate domain barrier: this continuation's
+		-- own barrier is excluded only inside its serialized callback. Do not extend a mail
+		-- isolation into a permanent Characters barrier after the run-lock cleanup completed.
+		log("[VRF] BOOTSTRAP_DEFERRED_HOOKS_DONE repeatedLoginFacts=0")
+		return {ok=true,code="OK"}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResumeDeferredMailHooks(PlayerDBManagerComponent manager)
+		-- No new poll or storage read: the existing mail poll resumes these callbacks after explicit catalog validation.
+		if manager==nil or not isvalid(manager) or not isvalid(manager.Entity) then return {ok=false,code="OWNER_GONE"} end
+		local owner=manager.Entity
+		local progress=manager._T.bootstrapHookProgress
+		if progress==nil or progress.owner~=owner then return {ok=false,code="LOGIN_PROGRESS_UNAVAILABLE"} end
+		local canContinue=function()
+			if not isvalid(manager) or not isvalid(owner) then return false end
+			local state=_PersistenceHooksLogic:SaveCoordinatorState(owner)
+			return manager.LoadComplete and manager.LoadSucceeded and manager.RequestReady
+				and manager._T.accountResetDisconnectPending~=true and not state.closing and state.operationInProgress
+		end
+		if not canContinue() then return {ok=false,code="PROFILE_NOT_LOADED"} end
+		local only={MAILBOX_MAINTENANCE=true,GLOBAL_MAIL=true,PERSONAL_MAIL=true}
+		local completed=_AccountLoginHookRegistryLogic:RunLoginWithProgress(owner,{canContinue=canContinue,onlyHooks=only},progress)
+		if not completed then return {ok=false,code="LOGIN_MAIL_HOOK_FAILED"} end
+		for hookId,_ in pairs(only) do if progress.deferred[hookId] then return {ok=false,code="MAIL_CATALOG_UNAVAILABLE"} end end
+		log("[VRF] LOGIN_MAIL_HOOKS_RESUMED repeatedLoginFacts=0")
+		return {ok=true,code="OK"}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Begin(PlayerDBManagerComponent manager)
+		-- Coordinates idempotent account load, staged migration, hydration, and post-load activation.
+		if manager.UnsafeSession or manager._T.persistenceTerminal or _PersistenceHooksLogic:SaveCoordinatorState(manager.Entity).closing then return false end
+		if manager.IsLoading or manager.LoadComplete then
+			return false
+		end
+		if manager._T.resilienceLoginObserved ~= true then
+			manager._T.resilienceLoginObserved = true
+			pcall(function() _ResilienceReportLogic:RecordCounter("login_attempted", "LOGIN_BOOTSTRAP", 1) end)
+		end
+		pcall(function() manager._T.loginStorageObservation = _DiagnosticLogLogic:BeginStorageObservation("LOGIN_TOTAL", "Activity", nil, 0, "", 1) end)
+		manager.LoadAttempt += 1
+		manager._T.bootstrapMigrationStage = "LOAD"
+		manager._T.bootstrapAccountKind = "UNKNOWN"
+		manager._T.bootstrapShapeAllAbsent=false
+		manager._T.bootstrapStagedShapes=nil
+		manager._T.bootstrapStagedShapesAreNew=false
+		manager._T.bootstrapExceptionType, manager._T.bootstrapExceptionContext = "", ""
+		manager._T.persistenceFailureDomain, manager._T.persistenceFailureDetail = "", ""
+		manager.RequestReady = false
+		manager.IsLoading = true
+		manager.LoadComplete = false
+		manager.LoadSucceeded = false
+		manager.LoginBootstrapWriteCalls = 0
+		manager.LoginReconcileWriteCalls = 0
+		
+		local player = manager.Entity.PlayerComponent
+		if player == nil or player.ProfileCode == nil or player.ProfileCode == "" then
+			manager:FailLoad("PLAYER_ID_MISSING")
+			return false
+		end
+		-- Only storage-contract catalog failures prevent loading; unrelated feature catalogs retain their own guard.
+		local readinessOk, ready = pcall(function() return _ProjectReadinessLogic:EnsureReady() end)
+		if not readinessOk then
+			log_error("DE-PERSIST CATALOG_READINESS_EXCEPTION errorType=" .. type(ready))
+		end
+		if not readinessOk or (not ready and _ProjectReadinessLogic.BootstrapReady~=true) then
+			manager:FailLoad("CATALOG_NOT_READY")
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordCodecCensus(PlayerDBManagerComponent manager, table decodedPayloads, integer keyCount, string profileCode)
+		-- Emits the per-profile codec census that feeds tools/msw/codec_rewrite_completion.cjs.
+		-- Stable pseudonymous tokens let the parser deduplicate repeat loads without logging raw IDs.
+		local legacyKeys = decodedPayloads.legacyKeys or {}
+		local unwrappedKeys = decodedPayloads.unwrappedKeys or {}
+		local legacyCount = #legacyKeys
+		local profileState = "REWRITE_COMPLETE"
+		if legacyCount > 0 then
+			profileState = "LEGACY_PENDING"
+		end
+		log("DE-PERSIST CODEC_PROFILE_CENSUS state=" .. profileState
+			.. " keys=" .. tostring(keyCount)
+			.. " legacy=" .. tostring(legacyCount)
+			.. " unwrapped=" .. tostring(#unwrappedKeys)
+			.. " clean=" .. tostring(decodedPayloads.cleanCount or 0)
+			.. " legacyKeys=" .. table.concat(legacyKeys, "|"))
+	end
+
+end

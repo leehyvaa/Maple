@@ -1,0 +1,598 @@
+@Logic
+script LeagueDuelBoardUILogic extends Logic
+
+	-- League duel parts of the placement board (2026-10-23): the bottom card strip of every member, the match header,
+	-- the 3-2-1 start countdown, the Round N! banner and the hidden tiers' fog over the opponent half.
+	-- Built by tools/msw/builders/build_league_duel_board_ui.cjs.
+	-- The formation (slot -> member) and the flow belong to LeagueDuelSessionLogic; this view lays the members onto
+	-- the shared board actors (ExpeditionPresentationUILogic) and follows the session's countdown, reveal and release.
+	-- UIScreenCoordinatorLogic calls BeforePrepare/AfterPrepare around the board route of a duel.
+
+	property Entity Hand = "8f9d81d9-802a-4c15-9da6-08d7d4ee691f"
+	property Entity CardScroll = "c686b680-2401-4ef3-9d9d-cb10a2f05e89"
+	property TextGUIRendererComponent EmptyText = "17f304d3-c076-432f-92a5-3c70b3ef2545"
+	property TextGUIRendererComponent CountText = "5d3c808e-0c51-4c9f-9cee-c8fd44da12c3"
+	property TextGUIRendererComponent HintText = "c3951fa2-f50f-45b5-a0f6-a990ad1db83a"
+	property Entity Header = "a9d557ff-bf7d-43b4-9f1c-3aeeac681b4b"
+	property TextGUIRendererComponent HeaderTitle = "0de2baf9-ec7a-4ba3-b520-662029fe2b5b"
+	property Entity Countdown = "b21c9765-350f-4844-82e8-b6e409890ceb"
+	property TextGUIRendererComponent CountdownNumber = "a4f050d3-13a3-49c4-b69c-d441562151cb"
+	property TextGUIRendererComponent CountdownSub = "6c039a9d-5534-4431-a232-3aa005e52624"
+	property Entity CountdownWord = "9f015744-4889-4584-8980-59722318e114"
+	property TextGUIRendererComponent CountdownShade = "928b0039-79ed-4105-b3e7-82539ed3415d"
+	property Entity RoundBanner = "aef05be3-d4b0-4e33-b4d0-d255ca20d5fb"
+	property TextGUIRendererComponent RoundBannerText = "88f18687-b047-4005-9943-babab1528e3e"
+	property Entity RoundBannerWord = "8d9cfdc9-e66d-4068-9f1a-1703e5ae7e0e"
+	property TextGUIRendererComponent RoundBannerShade = "5bc9fbca-3af2-42bf-b08c-0d5e15370aa5"
+	property Entity Fog = "71c81f8c-e6a4-48ba-bf1a-c5000d7c14aa"
+	property ButtonComponent StartButton = "cc329348-e9e6-42de-80b9-9adbfc758482"
+	property ButtonComponent RetreatButton = "6f4f6b60-71d0-4b06-8fed-18a38da91f7b"
+	property any Recycler = nil
+	property table Members = nil
+	property table CellIndexes = nil
+	property table CellEntities = nil
+	property table CellBindings = nil
+	property table ButtonLayout = nil
+	property boolean Configured = false
+	property boolean Shown = false
+	property boolean InBattle = false
+	property integer SeenBoard = 0
+	property integer SeenRelease = 0
+	property integer SeenReveal = 0
+	property integer ShownNumber = 0
+	property number CountdownPulse = 0
+	property boolean Starting = false
+	-- The card strip was off screen: its avatars were not mounted and load when it shows again.
+	property boolean HandVisible = false
+	-- Fog layers with their authored place: { entity, position, direction }.
+	property table FogLayers = nil
+	property number FogClock = 0
+	property boolean OpponentsOut = false
+	property integer SeenBanner = 0
+	property boolean BannerPlaying = false
+	property number BannerElapsed = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Binds the strip recycler once; the parts stay off until a duel board opens.
+		self.CellIndexes, self.CellEntities, self.CellBindings = {}, {}, {}
+		if isvalid(self.CardScroll) and self.CardScroll.RecycleScrollView ~= nil then
+			self.Recycler = self.CardScroll.RecycleScrollView
+			-- The UI validator rejects a Vector2 Spacing in the authored data, so the card gap is set here.
+			self.Recycler.Spacing = Vector2(10, 0)
+			self.Recycler.onUpdateCell = function(index, entity) self:UpdateCell(index, entity) end
+		else
+			log_error("DE-LEAGUE-DUEL STRIP_RECYCLE_MISSING")
+		end
+		self:SetPartsEnabled(false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeforePrepare()
+		-- Inside the board route, before the preview spawns: the session claims the board and the actors are sized.
+		local session = _LeagueDuelSessionLogic
+		if not session:ClaimBoard() then return end
+		-- The next game of a series is laid out under the exit cover before this view saw the last board go.
+		if self.Configured or self.Shown then self:Release() end
+		_ExpeditionPresentationUILogic:ConfigurePlacementUnits(session.SlotCount, true, {})
+		self.Configured, self.InBattle = true, false
+		self.SeenBoard, self.SeenRelease, self.SeenReveal = session.BoardSerial, session.ReleaseSerial, session.RevealSerial
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AfterPrepare()
+		-- The board is up: the remembered formation stands on it and the card strip opens.
+		local session = _LeagueDuelSessionLogic
+		if not self.Configured or session.Phase ~= "PREPARED" then return end
+		self:Show()
+		self:ApplyFormation(session:InitialFormation())
+		-- A hidden tier's opponent is spawned with the board (its looks load now) but kept out of sight.
+		local hidden = session.PreviewHidden and _PlacementCombatPresenterLogic:SetOpponentsHidden(true) or 0
+		-- The round banner plays first; the card strip opens after it.
+		if session.BannerActive then self.Hand.Enable = false end
+		_FeatureIntroCardLogic:WithdrawTrigger("NODE:PLACEMENT")
+		log("[VRF] DE-LEAGUE-DUEL BOARD_READY mode=" .. session.Mode .. " slots=" .. tostring(session.SlotCount)
+			.. " placed=" .. tostring(session:PlacedCount()) .. " members=" .. tostring(#(self.Members or {}))
+			.. " hiddenOpponents=" .. tostring(hidden) .. " banner=" .. tostring(session.BannerActive))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetPartsEnabled(boolean enabled)
+		-- The strip, header and countdown belong to the duel board only.
+		if isvalid(self.Hand) then self.Hand.Enable = enabled end
+		if isvalid(self.Header) then self.Header.Enable = enabled end
+		if isvalid(self.Countdown) and not enabled then self.Countdown.Enable = false end
+		if isvalid(self.Fog) and not enabled then self.Fog.Enable = false end
+		if isvalid(self.RoundBanner) and not enabled then
+			self.RoundBanner.Enable = false
+			self.BannerPlaying = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void MoveButton(ButtonComponent button, Vector2 position, Vector2 size)
+		-- Slides one board button beside the strip, remembering its normal place for Hide.
+		if button == nil or not isvalid(button.Entity) then return end
+		local transform = button.Entity.UITransformComponent
+		local key = button.Entity.Name
+		if self.ButtonLayout[key] == nil then
+			self.ButtonLayout[key] = { position = transform.anchoredPosition, size = transform.RectSize }
+		end
+		transform.anchoredPosition = position
+		transform.RectSize = size
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RestoreButtons()
+		-- Puts the start and retreat buttons back where the other boards expect them.
+		for _, button in ipairs({ self.StartButton, self.RetreatButton }) do
+			if button ~= nil and isvalid(button.Entity) and self.ButtonLayout ~= nil then
+				local layout = self.ButtonLayout[button.Entity.Name]
+				if layout ~= nil then
+					button.Entity.UITransformComponent.anchoredPosition = layout.position
+					button.Entity.UITransformComponent.RectSize = layout.size
+				end
+			end
+		end
+		self.ButtonLayout = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Show()
+		-- Opens the duel parts for one board: header copy, the strip of every candidate, buttons beside the strip.
+		local session = _LeagueDuelSessionLogic
+		local entry = session.Entry or {}
+		local board = entry.duelBattle or {}
+		self.Shown = true
+		self:SetPartsEnabled(true)
+		if self.ButtonLayout == nil then self.ButtonLayout = {} end
+		self:MoveButton(self.StartButton, Vector2(760, 90), Vector2(260, 88))
+		self:MoveButton(self.RetreatButton, Vector2(-770, 90), Vector2(220, 88))
+		self:RenderHeader()
+		local members = {}
+		for _, candidate in ipairs(entry.candidates or {}) do
+			if candidate.available == true then table.insert(members, candidate) end
+		end
+		for _, candidate in ipairs(entry.candidates or {}) do
+			if candidate.available ~= true then table.insert(members, candidate) end
+		end
+		self.Members = members
+		self.EmptyText.Entity.Enable = #members == 0
+		self.EmptyText.Text = #members == 0 and _PresentationCopyCatalogLogic:Text("ui.league.duel.no_members") or ""
+		if self.Recycler ~= nil then self.Recycler:SetTotalCount(#members, true) end
+		self:RenderCount()
+		log("DE-LEAGUE-DUEL STRIP_SHOWN mode=" .. session.Mode .. " members=" .. tostring(#members)
+			.. " revealed=" .. tostring(board.revealed == true))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderHeader()
+		-- Match title (or the Diamond defence step) and the placing hint.
+		local session = _LeagueDuelSessionLogic
+		local entry = session.Entry or {}
+		local board = entry.duelBattle or {}
+		if session.Mode == "REGISTER" then
+			self.HeaderTitle.Text = _PresentationCopyCatalogLogic:Format("ui.league.duel.register_header",
+				{ tostring(session.RegisterGame), "3" })
+			self.HintText.Text = _PresentationCopyCatalogLogic:Text("ui.league.duel.register_hint")
+		else
+			self.HeaderTitle.Text = _PresentationCopyCatalogLogic:Format("ui.league.duel.board_header",
+				{ tostring(board.gameIndex or 1), session:OpponentName(entry.nextOpponent) })
+			self.HintText.Text = _PresentationCopyCatalogLogic:Text(board.revealed == true and "ui.league.duel.hint"
+				or "ui.league.duel.hint_hidden")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Hide()
+		-- Closes the duel parts and gives the board buttons their usual place back.
+		if not self.Shown then return end
+		self.Shown = false
+		self:SetPartsEnabled(false)
+		self:RestoreButtons()
+		self.Members = nil
+		if self.Recycler ~= nil then self.Recycler:SetTotalCount(0, true) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Release()
+		-- The combat stage is gone: the duel layout leaves the shared board for the next owner.
+		self:Hide()
+		if self.Configured then _ExpeditionPresentationUILogic:ResetPlacementUnits() end
+		self.Configured, self.InBattle = false, false
+		self.ShownNumber, self.Starting, self.HandVisible, self.OpponentsOut = 0, false, false, false
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BlockedCells()
+		-- Cells already in use on the player half: standing members and the board's reserved cells.
+		local blocked = {}
+		local session = _LeagueDuelSessionLogic
+		for slot = 1, session.SlotCount do
+			local cell = _ExpeditionPresentationUILogic:GetPlacementCell(slot)
+			if cell > 0 and session.SlotMembers ~= nil and session.SlotMembers[slot] ~= nil then blocked[cell] = true end
+		end
+		local count = _PlacementCombatPresenterLogic:GetCellCount()
+		for cell = 1, count do
+			if _PlacementCombatPresenterLogic:IsReservedCell(cell) then blocked[cell] = true end
+		end
+		return blocked
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Assign(string characterId, integer cell)
+		-- One member steps onto a cell: the session gives it a slot, the slot's board actor wears its look.
+		local session = _LeagueDuelSessionLogic
+		local slot = session:AssignSlot(characterId)
+		if slot == 0 then return end
+		_ExpeditionPresentationUILogic:SetPlacementCell(slot, cell)
+		local candidate = session:FindCandidate(characterId)
+		local avatar = _ExpeditionPresentationUILogic:GetPlacementAvatar(slot)
+		if not isvalid(avatar) then return end
+		if candidate ~= nil and candidate.renderAppearance ~= nil then _AvatarAppearanceUILogic:Apply(avatar, candidate.renderAppearance) end
+		avatar.UITransformComponent.RectSize = Vector2(122.4, 159.8)
+		avatar.AvatarGUIRendererComponent.PreserveAvatar = PreserveSpriteType.AspectOnly
+		avatar.AvatarGUIRendererComponent.FlipX = true
+		avatar.AvatarGUIRendererComponent.Color = Color(1, 1, 1, 1)
+		-- A new member appears on its cell instead of gliding in from wherever the pooled actor last stood.
+		local presenter = _PlacementCombatPresenterLogic
+		presenter:WriteActorPosition(avatar, presenter:Find("/GridSurface/PartyHP" .. tostring(slot)),
+			presenter:Find("/GridSurface/PartyCue" .. tostring(slot)), presenter:GetCellPosition(cell))
+		_AvatarMotionPresenterLogic:PlayBodyActionState(avatar, MapleAvatarBodyActionState.Stand, true, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseSlot(integer slot)
+		-- Takes one member off the board back into the card strip.
+		_LeagueDuelSessionLogic:ReleaseSlot(slot)
+		_ExpeditionPresentationUILogic:SetPlacementCell(slot, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyFormation(table formation)
+		-- Places every still-available member of a remembered formation on its remembered cell.
+		local session = _LeagueDuelSessionLogic
+		if type(formation) == "table" and type(formation.memberIds) == "table" then
+			for index, characterId in ipairs(formation.memberIds) do
+				local cell = type(formation.cells) == "table" and math.floor(tonumber(formation.cells[index]) or 0) or 0
+				if session:PlacementBlock(characterId) == "" and session:IsCellInRange(cell) and self:BlockedCells()[cell] ~= true then
+					self:Assign(characterId, cell)
+				end
+			end
+		end
+		self:RefreshBoard()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshBoard()
+		-- Repaints the board actors, the card strip and the start button after a formation change.
+		_ExpeditionPresentationUILogic:RefreshPlacementBoard()
+		self:RenderStrip()
+		_PlacementCombatPresenterLogic:RefreshStartButton()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnCardClicked(string characterId)
+		-- A card places its member on the best free cell; a placed member's card takes it off again.
+		local session = _LeagueDuelSessionLogic
+		if not _PlacementCombatDragLogic:CanInteract() then return end
+		local block = session:PlacementBlock(characterId)
+		if block == "PLACED" then
+			self:ReleaseSlot(session:FindSlot(characterId))
+			self:RefreshBoard()
+			log("DE-LEAGUE-DUEL CARD_RELEASED character=" .. characterId .. " placed=" .. tostring(session:PlacedCount()))
+			return
+		end
+		if block == "UNAVAILABLE" then
+			_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Text("ui.league.025"), {}, "INFO", "league-duel", 2)
+			return
+		end
+		if block == "FULL" then
+			_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Format("ui.league.duel.side_full",
+				{ tostring(session.SlotCount) }), {}, "INFO", "league-duel", 2)
+			return
+		end
+		if block ~= "" then return end
+		local cell = session:PickCell(session:FindCandidate(characterId), self:BlockedCells())
+		if cell == 0 then return end
+		self:Assign(characterId, cell)
+		self:RefreshBoard()
+		_AudioCueLogic:Play("UI_CLICK_PRIMARY")
+		log("[VRF] DE-LEAGUE-DUEL CARD_PLACED character=" .. characterId .. " cell=" .. tostring(cell)
+			.. " placed=" .. tostring(session:PlacedCount()) .. "/" .. tostring(session.SlotCount))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildEntry(table candidate)
+		-- One strip card: the lineup card row, "selected" while the member stands on the board.
+		local lock = ""
+		if candidate.available ~= true then
+			lock = _ExpeditionDispatchSelectionPolicyLogic:BlockedCodeLabel(tostring(candidate.blockedCode or ""))
+			if lock == "" then lock = _PresentationCopyCatalogLogic:Text("ui.league.041") end
+		end
+		return _ExpeditionDispatchSelectionPolicyLogic:BuildMemberCardEntry(candidate,
+			tostring(candidate.displayName or candidate.characterId or ""), lock,
+			_LeagueDuelSessionLogic:FindSlot(tostring(candidate.characterId or "")) > 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateCell(integer index, Entity entity)
+		-- Rebinds one physical strip card to its member; the click is wired once per physical card.
+		if not isvalid(entity) or self.Members == nil then return end
+		local key = tostring(entity.Id)
+		self.CellIndexes[key] = index
+		self.CellEntities[key] = entity
+		if self.CellBindings[key] == nil then
+			local connection = entity:ConnectEvent(ButtonClickEvent, function()
+				local current = self.CellIndexes[key]
+				local candidate = current ~= nil and self.Members ~= nil and self.Members[current] or nil
+				if candidate ~= nil then self:OnCardClicked(tostring(candidate.characterId or "")) end
+			end)
+			self.CellBindings[key] = { entity = entity, connection = connection }
+		end
+		local candidate = self.Members[index]
+		if candidate == nil then return end
+		_MemberSelectionPanelPresenterLogic:ApplyMemberCell(self:BuildEntry(candidate), entity, candidate, true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderStrip()
+		-- Selection-only repaint after a formation change; cards keep their avatars and scroll position.
+		if not self.Shown or self.Members == nil then return end
+		for key, entity in pairs(self.CellEntities) do
+			local index = self.CellIndexes[key]
+			local candidate = index ~= nil and self.Members[index] or nil
+			if candidate ~= nil and isvalid(entity) then
+				_MemberSelectionPanelPresenterLogic:RefreshMemberCard(self:BuildEntry(candidate), entity)
+			end
+		end
+		self:RenderCount()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderCount()
+		-- "배치 n / N", gold once the side is full.
+		local session = _LeagueDuelSessionLogic
+		local placed, total = session:PlacedCount(), session.SlotCount
+		self.CountText.Text = _PresentationCopyCatalogLogic:Format("ui.league.duel.placed_count", { tostring(placed), tostring(total) })
+		self.CountText.FontColor = placed >= total and Color(1, 0.88, 0.5, 1) or Color(1, 1, 1, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void NextRegisterStep()
+		-- Diamond defence: the next game starts from an empty board, pre-filled with the previous game's formation.
+		local session = _LeagueDuelSessionLogic
+		for slot = 1, session.SlotCount do _ExpeditionPresentationUILogic:SetPlacementCell(slot, 0) end
+		self:RenderHeader()
+		self:ApplyFormation(session:InitialFormation())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HandleDrop()
+		-- A board actor released over the card strip leaves the formation.
+		local session = _LeagueDuelSessionLogic
+		local drop = session.PendingDrop
+		session.PendingDrop = nil
+		if drop == nil or not self.Shown then return end
+		if not _PlacementCombatDragLogic:ContainsPoint(self.Hand, drop.point) then return end
+		self:ReleaseSlot(drop.slot)
+		self:RefreshBoard()
+		log("[VRF] DE-LEAGUE-DUEL DROP_TO_HAND slot=" .. tostring(drop.slot) .. " placed=" .. tostring(session:PlacedCount()))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Follows the session: release, next defence step, card-strip drops, countdown, reveal and the battle.
+		local session = _LeagueDuelSessionLogic
+		if session.ReleaseSerial ~= self.SeenRelease then
+			self.SeenRelease = session.ReleaseSerial
+			self:Release()
+			return
+		end
+		if not self.Shown then return end
+		if session.BoardSerial ~= self.SeenBoard then
+			self.SeenBoard = session.BoardSerial
+			self:NextRegisterStep()
+		end
+		if session.PendingDrop ~= nil then self:HandleDrop() end
+		local handVisible = self.Hand.EnabledInHierarchy
+		if handVisible and not self.HandVisible then self:RemountStrip() end
+		self.HandVisible = handVisible
+		if session.BannerActive or self.BannerPlaying then self:RenderBanner(delta) end
+		if session.RevealSerial ~= self.SeenReveal then
+			self.SeenReveal = session.RevealSerial
+			self:ShowReveal(session.RevealCues or {})
+		end
+		self:RenderFog(delta)
+		if session.Phase == "BATTLE" or session.Phase == "LEAVING" then
+			if not self.InBattle then self:EnterBattle() end
+			return
+		end
+		self:RenderCountdown(delta)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderCountdown(number delta)
+		-- 전투하기 pressed: the strip steps aside, a hidden tier's fog clears, then a big embossed 3-2-1 counts down;
+		-- each number lands big and settles in a quarter second.
+		local session = _LeagueDuelSessionLogic
+		local starting = session.Phase == "START_REQUEST" and (session.CountdownActive or session.Waiting or session.FogLeft > 0)
+		if not starting then
+			if self.Starting then
+				self.Starting = false
+				self.Countdown.Enable = false
+				self.Hand.Enable = true
+				self.ShownNumber = 0
+			end
+			return
+		end
+		if not self.Starting then
+			self.Starting = true
+			self.Hand.Enable = false
+			self.CountdownSub.Text = ""
+		end
+		self.Countdown.Enable = session.FogLeft <= 0
+		if session.FogLeft > 0 then return end
+		local number = math.max(1, math.ceil(session.CountdownLeft))
+		if not session.Waiting and number ~= self.ShownNumber then
+			self.ShownNumber = number
+			self.CountdownNumber.Text = tostring(number)
+			self.CountdownShade.Text = tostring(number)
+			self.CountdownPulse = 0
+			_AudioCueLogic:Play("UI_CLICK_PRIMARY")
+		end
+		self.CountdownWord.Enable = not session.Waiting
+		if session.Waiting then
+			self.CountdownSub.Text = _PresentationCopyCatalogLogic:Text(session.RevealHoldLeft > 0
+				and "ui.league.duel.revealed" or "ui.league.duel.waiting")
+			return
+		end
+		self.CountdownPulse += delta
+		local t = math.min(1, self.CountdownPulse / 0.25)
+		local u = 1 - t
+		local scale = 1 + 0.6 * u * u * u
+		local fraction = session.CountdownLeft - math.floor(session.CountdownLeft)
+		local alpha = math.min(1, t * 2) * (fraction > 0 and math.min(1, fraction / 0.2 + 0.25) or 1)
+		self.CountdownWord.UITransformComponent.UIScale = Vector3(scale, scale, 1)
+		self.CountdownWord.CanvasGroupComponent.GroupAlpha = alpha
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderFog(number delta)
+		-- Hidden tiers: fog over the opponent half while the board is prepared; after the start it thins, slides
+		-- apart and is gone when the countdown begins. A refused start brings the fog and the hidden opponent back.
+		local session = _LeagueDuelSessionLogic
+		local strength = 0
+		if session.PreviewHidden and session.Phase == "PREPARED" then
+			strength = 1
+		elseif session.PreviewHidden and session.Phase == "START_REQUEST" and session.FogLeft > 0 and session.FogSeconds > 0 then
+			strength = session.FogLeft / session.FogSeconds
+		end
+		if session.Phase == "PREPARED" and session.PreviewHidden and self.OpponentsOut then
+			self.OpponentsOut = false
+			_PlacementCombatPresenterLogic:SetOpponentsHidden(true)
+		end
+		if strength <= 0 then
+			if self.Fog.Enable then self.Fog.Enable = false end
+			return
+		end
+		if self.FogLayers == nil then
+			self.FogLayers = {}
+			for _, layer in ipairs(self.Fog.Children) do
+				local position = layer.UITransformComponent.anchoredPosition
+				-- Each bank leaves outward from the middle of the fog, leaning to the right edge of the board.
+				local direction = Vector2(position.x + 120, position.y)
+				local length = math.sqrt(direction.x * direction.x + direction.y * direction.y)
+				table.insert(self.FogLayers, { entity = layer, position = position,
+					direction = length > 0 and Vector2(direction.x / length, direction.y / length) or Vector2(1, 0) })
+			end
+		end
+		self.Fog.Enable = true
+		self.FogClock += delta
+		local cleared = 1 - strength
+		local drift = _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_DUEL_FOG_DRIFT_PIXELS") * cleared * cleared
+		local scale = 1 + 0.25 * cleared
+		for index, layer in ipairs(self.FogLayers) do
+			-- A slow sway keeps the resting fog alive; banks sway out of step with each other.
+			local sway = math.sin(self.FogClock * 0.6 + index * 1.7) * 14
+			layer.entity.UITransformComponent.anchoredPosition = Vector2(layer.position.x + layer.direction.x * drift + sway,
+				layer.position.y + layer.direction.y * drift)
+			layer.entity.UITransformComponent.UIScale = Vector3(scale, scale, 1)
+		end
+		self.Fog.CanvasGroupComponent.GroupAlpha = strength * strength * (3 - 2 * strength)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RemountStrip()
+		-- The strip came on screen: cards bound while it was hidden (the round banner, the black cover) load their
+		-- avatars now. Only cards the recycler shows are touched.
+		if self.Members == nil then return end
+		for key, entity in pairs(self.CellEntities) do
+			local index = self.CellIndexes[key]
+			if index ~= nil and index <= #self.Members and isvalid(entity) and entity.Enable then self:UpdateCell(index, entity) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderBanner(number delta)
+		-- Best of three: "Round N!" lands big at the top middle once the board is in view, rests, then flies up and
+		-- fades; the card strip and the start button open when it is gone.
+		local session = _LeagueDuelSessionLogic
+		if not self.BannerPlaying then
+			if self.SeenBanner == session.BannerSerial then return end
+			-- Wait for the versus intro or the black cover between games to clear the board.
+			if _BattleTransitionOverlayLogic:IsIntroActive() then return end
+			if _IllustratedLoadingLogic:IsCoveredRouteActive() and not _IllustratedLoadingLogic:IsCoveredRevealing() then return end
+			local board = (session.Entry or {}).duelBattle or {}
+			self.SeenBanner = session.BannerSerial
+			self.BannerPlaying, self.BannerElapsed = true, 0
+			self.RoundBannerText.Text = _PresentationCopyCatalogLogic:Format("ui.league.duel.round_banner",
+				{ tostring(board.gameIndex or 1) })
+			self.RoundBannerShade.Text = self.RoundBannerText.Text
+			self.RoundBanner.Enable = true
+			_AudioCueLogic:Play("BATTLE_INTRO_SLASH")
+			log("[VRF] DE-LEAGUE-DUEL ROUND_BANNER game=" .. tostring(board.gameIndex or 1))
+		end
+		local rules = _UIPresentationRuleCatalogLogic
+		local pop = rules:GetNumber("LEAGUE_DUEL_ROUND_BANNER_POP_SECONDS")
+		local hold = rules:GetNumber("LEAGUE_DUEL_ROUND_BANNER_HOLD_SECONDS")
+		local leave = rules:GetNumber("LEAGUE_DUEL_ROUND_BANNER_EXIT_SECONDS")
+		self.BannerElapsed += delta
+		local elapsed = self.BannerElapsed
+		local landed = pop > 0 and math.min(1, elapsed / pop) or 1
+		local gone = elapsed <= pop + hold and 0 or (leave > 0 and math.min(1, (elapsed - pop - hold) / leave) or 1)
+		local u = 1 - landed
+		local scale = 1 + (rules:GetNumber("LEAGUE_DUEL_ROUND_BANNER_POP_SCALE") - 1) * u * u * u
+		local text = self.RoundBannerWord.UITransformComponent
+		text.UIScale = Vector3(scale, scale, 1)
+		text.anchoredPosition = Vector2(0, rules:GetNumber("LEAGUE_DUEL_ROUND_BANNER_RISE_PIXELS") * gone * gone)
+		self.RoundBanner.CanvasGroupComponent.GroupAlpha = landed * (1 - gone)
+		if gone < 1 then return end
+		self.BannerPlaying = false
+		self.RoundBanner.Enable = false
+		text.UIScale = Vector3(1, 1, 1)
+		text.anchoredPosition = Vector2(0, 0)
+		session:FinishBanner()
+		if session.Phase == "PREPARED" then
+			self.Hand.Enable = true
+			_PlacementCombatPresenterLogic:RefreshStartButton()
+		end
+		log("[VRF] DE-LEAGUE-DUEL ROUND_BANNER_DONE placed=" .. tostring(session:PlacedCount()) .. "/" .. tostring(session.SlotCount))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowReveal(table cues)
+		-- Hidden tiers: the opponent's formation steps onto the board under the clearing fog -- the preview loaded
+		-- with the board, or (a board that opened without one) the spawns of the start reply.
+		local shown = 0
+		if _PlacementCombatPresenterLogic.Preparing then
+			shown = _PlacementCombatPresenterLogic:SetOpponentsHidden(false)
+			self.OpponentsOut = shown > 0
+			for _, cue in ipairs(cues) do
+				_PlacementCombatPresenterLogic:Spawn("default", cue)
+				shown += 1
+			end
+		end
+		if self.Countdown.Enable then self.CountdownSub.Text = _PresentationCopyCatalogLogic:Text("ui.league.duel.revealed") end
+		_AudioCueLogic:Play("BATTLE_INTRO_SLASH")
+		log("[VRF] DE-LEAGUE-DUEL OPPONENT_REVEALED units=" .. tostring(shown))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnterBattle()
+		-- The battle plays on the same board: every duel part steps aside.
+		self.InBattle = true
+		self:SetPartsEnabled(false)
+		self:RestoreButtons()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases the strip card connections.
+		for _, binding in pairs(self.CellBindings or {}) do
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
+		end
+		if self.Recycler ~= nil then self.Recycler.onUpdateCell = nil end
+		self.CellBindings, self.CellIndexes, self.CellEntities = nil, nil, nil
+	end
+end

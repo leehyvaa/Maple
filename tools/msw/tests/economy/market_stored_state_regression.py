@@ -133,25 +133,34 @@ class MarketStoredStateRegression(unittest.TestCase):
             assert(#storedAfterBid > 0)
         ''')
 
-    def test_seller_can_bid_to_win_back_its_released_member(self):
-        # 2026-10-10: releasing hands the member to the server market; the releaser may win it back by bidding.
+    def test_legacy_auction_led_by_its_releaser_still_returns_the_member(self):
+        # 2026-10-21: released members are no longer listed. A legacy auction the releaser already leads keeps
+        # settling to them; a legacy listing nobody bid on closes and refuses a first bid.
         self.lua.execute('''
             _SystemTextCatalogLogic = {Get=function(_, key) return key end, Format=function(_, key) return key end}
             DateTime.UtcNow.Elapsed = 2000
             local state = market:CreateState()
             setGlobalState(state)
-            seedRelease('listing:own', 'owner-profile', 'LISTED')
-            local fingerprint = _HttpService:JSONEncode({'owner-profile', 'listing:own', 100})
-            local placed = app:ExecuteMarketCommand('BID', {listingId='listing:own', bidderProfileCode='owner-profile',
-                bidderExpeditionName='Seller', amount=100, expectedDebit=100, operationId='bid-own-listing',
+            seedRelease('listing:own', 'owner-profile', 'BIDDING')
+            seedRelease('listing:unbid', 'owner-profile', 'LISTED')
+            state = globalState()
+            local own = state.listings['listing:own']
+            own.currentBid = 100; own.currentBidderProfileCode = 'owner-profile'
+            own.currentBidderExpeditionName = 'Seller'; own.auctionEndsAtUtcMs = 9000
+            setGlobalState(state)
+            local fingerprint = _HttpService:JSONEncode({'owner-profile', 'listing:unbid', 100})
+            local refused = app:ExecuteMarketCommand('BID', {listingId='listing:unbid', bidderProfileCode='owner-profile',
+                bidderExpeditionName='Seller', amount=100, expectedDebit=100, operationId='bid-unbid-listing',
                 fingerprint=fingerprint, expectedMarketVersion=globalState().version})
-            assert(placed.ok, placed.code)
+            assert(not refused.ok and refused.code == 'LISTING_NOT_AVAILABLE', refused.code)
             local stored = globalState().listings['listing:own']
             assert(stored.currentBidderProfileCode == 'owner-profile' and stored.currentBid == 100)
             local view = app:ExecuteMarketCommand('REFRESH', {profileCode='owner-profile'})
             local row = nil
             for _, listing in ipairs(view.market.listings) do if listing.listingId == 'listing:own' then row = listing end end
             assert(row ~= nil and row.isOwnListing and row.myHighestBid, 'the own listing shows as the top bid')
+            local unbid = globalState().listings['listing:unbid']
+            assert(unbid == nil or (unbid.state == 'DELETED' and unbid.character == nil), 'unbid legacy row closes')
             -- When the auction closes the releaser is the winner and gets the member back as an acquisition.
             DateTime.UtcNow.Elapsed = stored.auctionEndsAtUtcMs + 1
             local closed = app:ExecuteMarketCommand('REFRESH', {profileCode='owner-profile'})

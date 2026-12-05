@@ -1,0 +1,54 @@
+@Logic
+script TacticalGearLedgerSupportLogic extends Logic
+
+	-- Account-side half of the tactical gear loadout: charges and refunds the carried gear through the
+	-- resource ledger with the caller's player component handles. The run-side rules stay in
+	-- TacticalGearRunDomainLogic, which may not touch components.
+
+	@ExecSpace("ServerOnly")
+	method table ChargeLoadout(table parsed, PlayerResourceComponent resources, PlayerInventoryComponent inventory, string clientActionId)
+		-- Deducts one of each carried gear through the ledger inside the caller's dispatch unit of work.
+		if parsed == nil or #(parsed.gearIds or {}) == 0 then return { ok = true, code = "OK", mutated = false, operationId = "" } end
+		if inventory == nil then return { ok = false, code = "INVENTORY_NOT_READY" } end
+		local operationId = _TacticalGearRunDomainLogic:BuildLoadoutOperationId(clientActionId)
+		local affordable = _ResourceLedgerSupportLogic:CanAfford(resources, inventory, parsed.costs)
+		if not affordable.ok then return { ok = false, code = "TACTICAL_GEAR_NOT_OWNED" } end
+		local spent = _ResourceLedgerSupportLogic:Spend(resources, inventory, operationId, parsed.costs)
+		if not spent.ok then return { ok = false, code = spent.code or "TACTICAL_LOADOUT_CHARGE_FAILED" } end
+		if spent.mutated ~= true then return { ok = false, code = "ACTION_ID_REUSED" } end
+		return { ok = true, code = "OK", mutated = true, operationId = operationId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RefundLoadout(table party, PlayerResourceComponent resources, PlayerInventoryComponent inventory, string runId)
+		-- Returns every carried gear, used or not, when the run is cancelled before its first action. Carried bag
+		-- potions (2026-10-24) come back as far as they are still in the bag; one used or dropped stays spent.
+		local gear = party ~= nil and party.tacticalGear or nil
+		local amounts = {}
+		for _, slot in ipairs(type(gear) == "table" and type(gear.slots) == "table" and gear.slots or {}) do
+			if type(slot) == "table" and (slot.gearId or "") ~= "" then
+				amounts[slot.gearId] = (amounts[slot.gearId] or 0) + 1
+			end
+		end
+		local carried = party ~= nil and party.carriedBagItems or nil
+		if type(carried) == "table" and type(carried.items) == "table" then
+			local inBag = {}
+			local recovered = type(party.recoveredItems) == "table" and party.recoveredItems.rows or nil
+			for _, item in ipairs(recovered or {}) do
+				if type(item) == "table" and item.kind == "CONSUMABLE" then
+					inBag[item.templateId or ""] = (inBag[item.templateId or ""] or 0) + math.max(0, math.floor(item.quantity or 0))
+				end
+			end
+			for gearId, quantity in pairs(carried.items) do
+				local back = math.min(math.max(0, math.floor(quantity or 0)), inBag[gearId] or 0)
+				if back > 0 then amounts[gearId] = (amounts[gearId] or 0) + back end
+			end
+		end
+		if next(amounts) == nil then return { ok = true, code = "OK", mutated = false } end
+		if inventory == nil then return { ok = false, code = "INVENTORY_NOT_READY" } end
+		local granted = _ResourceLedgerSupportLogic:Grant(resources, inventory,
+			"tactical-loadout-refund:" .. tostring(runId or ""), amounts)
+		if not granted.ok then return { ok = false, code = granted.code or "TACTICAL_LOADOUT_REFUND_FAILED", mutated = granted.mutated == true } end
+		return { ok = true, code = "OK", mutated = granted.mutated == true }
+	end
+end

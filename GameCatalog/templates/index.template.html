@@ -58,6 +58,11 @@ h2.sec{font-size:19px;margin:26px 0 12px;display:flex;gap:10px;align-items:basel
 .ms{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.ms .card{text-align:center}.ms .pts{font-size:22px;color:var(--gold);font-weight:bold}
 .preview{float:right;width:64px;height:64px;object-fit:contain;margin-left:8px}
 .empty{padding:40px;text-align:center;color:var(--muted)}
+/* dungeon maps */
+.mapwrap{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:14px;align-items:start}.mapbox{background:#0c1011;border:1px solid var(--line);border-radius:12px;overflow:hidden}.mapbox svg{display:block;width:100%;height:auto}
+.legend{display:grid;gap:6px;font-size:13px}.legend .sw{display:inline-block;width:14px;height:14px;border-radius:50%;margin-right:6px;vertical-align:-2px;border:2px solid #0008}
+.mapnode text{font:bold 22px 'Malgun Gothic',sans-serif;paint-order:stroke;stroke:#000c;stroke-width:5px;fill:#fff;pointer-events:none}.mapnode:hover circle{stroke:#fff}
+@media(max-width:900px){.mapwrap{grid-template-columns:minmax(0,1fr)}}
 /* items */
 .refs{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}.ref{font:11px ui-monospace,monospace;color:#b9c4c1;background:var(--panel2);border:1px solid #2f383a;border-radius:5px;padding:0 6px}
 /* sounds */
@@ -85,6 +90,7 @@ pre{font-size:11px;white-space:pre-wrap;word-break:break-word;background:#0e1314
     <button class="tab" role="tab" id="tab-equipment" data-tab="equipment">장비<small id="c-equipment"></small></button>
     <button class="tab" role="tab" id="tab-items" data-tab="items">아이템<small id="c-items"></small></button>
     <button class="tab" role="tab" id="tab-dungeons" data-tab="dungeons">던전<small id="c-dungeons"></small></button>
+    <button class="tab" role="tab" id="tab-maps" data-tab="maps">던전 지도<small id="c-maps"></small></button>
     <button class="tab" role="tab" id="tab-skills" data-tab="skills">스킬<small id="c-skills"></small></button>
     <button class="tab" role="tab" id="tab-shop" data-tab="shop">상점<small id="c-shop"></small></button>
     <button class="tab" role="tab" id="tab-daily" data-tab="daily">일일임무<small id="c-daily"></small></button>
@@ -117,6 +123,11 @@ pre{font-size:11px;white-space:pre-wrap;word-break:break-word;background:#0e1314
 <section class="panel" id="panel-dungeons" role="tabpanel" hidden>
   <div class="bar"><input type="search" id="dg-search" placeholder="몬스터·스킬·드롭 아이템 이름으로 전체 던전 검색" aria-label="몬스터 검색"><label><input type="checkbox" id="dg-linkbad"> 인게임 연결 문제만 (몬스터·드롭·스킬)</label><span class="lkcount" id="dg-lk"></span><span class="count" id="dg-count"></span></div>
   <div class="wrap"><div class="matrix" id="dg-matrix"></div><div id="dg-detail"></div><div class="reserve" id="dg-reserve"></div></div>
+</section>
+
+<section class="panel" id="panel-maps" role="tabpanel" hidden>
+  <div class="bar"><label><input type="checkbox" id="mp-retired"> 출정 중지된 원본 던전 보기</label><label><input type="checkbox" id="mp-seats"> 작성 기준 역할로 칠하기</label><label><input type="checkbox" id="mp-ids"> 노드 ID 표시</label><label><input type="checkbox" id="mp-view" checked> 인게임 화면 크기 표시</label><span class="lkcount" id="mp-lk"></span><span class="count" id="mp-count"></span></div>
+  <div class="wrap"><div class="matrix" id="mp-matrix"></div><div id="mp-detail"></div></div>
 </section>
 
 <section class="panel" id="panel-skills" role="tabpanel" hidden>
@@ -208,12 +219,12 @@ $('c-sounds').textContent=SO.states.reduce((n,s)=>n+s.tracks.filter(t=>t.enabled
 for(const [k,id] of [['equipment','eq-lk'],['dungeons','dg-lk'],['skills','sk-lk'],['shop','sh-lk'],['achievements','ac-lk'],['items','it-lk'],['sounds','so-lk']])$(id).textContent=LP[k]?(['shop','achievements','items','sounds'].includes(k)?`⚠ 문제 있는 항목 ${LP[k]}건`:`⚠ 인게임 연결 문제 ${LP[k]}건`):'';
 
 // ---------- tabs
-const TABS=['events','equipment','items','dungeons','skills','shop','daily','achievements','competitive','sounds','bgm-candidates'];
+const TABS=['events','equipment','items','dungeons','maps','skills','shop','daily','achievements','competitive','sounds','bgm-candidates'];
 let activeTab='';
 function show(tab){tab=String(tab||'').split(':')[0];if(!TABS.includes(tab))tab='events';for(const t of TABS){$('panel-'+t).hidden=t!==tab;$('tab-'+t).setAttribute('aria-selected',String(t===tab));}
   if(tab==='events'){const f=document.querySelector('#panel-events iframe');if(!f.src)f.src=f.dataset.src;}
   if(tab!==activeTab&&playingKey)stopSound();activeTab=tab;
-  if(!rendered[tab]){rendered[tab]=true;({equipment:renderEquipment,items:renderItems,dungeons:renderDungeons,skills:renderSkills,shop:renderShop,daily:renderDaily,achievements:renderAchievements,competitive:renderCompetitive,sounds:renderSounds,'bgm-candidates':renderBgmCandidates})[tab]?.();}
+  if(!rendered[tab]){rendered[tab]=true;({equipment:renderEquipment,items:renderItems,dungeons:renderDungeons,maps:renderMaps,skills:renderSkills,shop:renderShop,daily:renderDaily,achievements:renderAchievements,competitive:renderCompetitive,sounds:renderSounds,'bgm-candidates':renderBgmCandidates})[tab]?.();}
   history.replaceState(null,'','#'+tab);try{localStorage.setItem('de-catalog-tab',tab)}catch{}}
 const rendered={};
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>show(b.dataset.tab));
@@ -280,6 +291,63 @@ function renderReserve(list){$('dg-reserve').innerHTML=`<h2 class="sec">던전�
 $('dg-matrix').addEventListener('click',ev=>{const b=ev.target.closest('[data-dungeon]');if(!b)return;current=b.dataset.dungeon;try{localStorage.setItem('de-catalog-dungeon',current)}catch{}$('dg-search').value='';
   document.querySelectorAll('.dbtn').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.dungeon===current)));renderDungeonBody();});
 $('dg-search').addEventListener('input',renderDungeonBody);$('dg-linkbad').addEventListener('change',renderDungeonBody);
+
+// ---------- dungeon maps
+// Same graph and terrain as the manual exploration map: graph y points up, terrain tiles of DM.tileSize sit centered on (0,0).
+const DM=D.dungeonMaps||{maps:[],graphs:{},tileSize:1384,viewport:{w:1384,h:744},roleLabels:{}};
+const MAPS=DM.maps||[];
+$('c-maps').textContent=MAPS.filter(d=>d.dispatchable!==false).length+lpText(LP.dungeonMaps);$('mp-lk').textContent=LP.dungeonMaps?`⚠ 지도 배경 연결 문제 ${LP.dungeonMaps}건`:'';
+const NODE_COLOR={START:'#5fb3ff',BOSS:'#e5484d',MID_BOSS:'#ff8a3d',MONSTER:'#d98b4a',ELITE:'#b06ce8',FARMING:'#6cc46c',EVENT:'#e8c24a',PORT:'#46d0c4',REST:'#46d0c4',TREASURE:'#f2d16b',ALTAR:'#c77dff',FIXED_ANCHOR:'#ff7aa8',VARIABLE:'#9aa4a6'};
+// Merged ring (2026-10-24): the seat outline shows which half's content it serves.
+const BAND_STROKE={INNER:'#f2d16b',GATE:'#ff8a3d',OUTER:'#101415'};
+let currentMap=null;
+// Dispatched dungeons by default; the retired source dungeons stay listed for stored runs behind the toggle.
+function shownMaps(){const retired=$('mp-retired').checked;return MAPS.filter(d=>retired?!d.dispatchable:d.dispatchable);}
+function renderMaps(){const list=shownMaps(),themes=[...new Set(list.map(d=>d.theme))],grades=[...new Set(list.map(d=>d.gradeOrder))].sort();
+  if(!currentMap||!list.some(d=>d.id===currentMap)){let saved='';try{saved=localStorage.getItem('de-catalog-map')||''}catch{}currentMap=list.some(d=>d.id===saved)?saved:list[0]?.id;}
+  $('mp-matrix').innerHTML='<div></div>'+themes.map(t=>`<div class="h">${esc(list.find(d=>d.theme===t).themeLabel)}</div>`).join('')+grades.map(g=>`<div class="h">${esc(list.find(d=>d.gradeOrder===g).gradeLabel)}</div>`+themes.map(t=>{const d=list.find(x=>x.theme===t&&x.gradeOrder===g);const gr=d&&DM.graphs[d.graphId];return d?`<button class="dbtn${bad(d)?' linkbad':''}" data-map="${esc(d.id)}" aria-pressed="${d.id===currentMap}">${esc(d.name)}<small>노드 ${gr?gr.nodes.length:'?'} · 출발 ${gr?gr.partyCount:'?'}${d.merged?' · 통합':''}</small></button>`:'<div></div>'}).join('')).join('');
+  renderMapBody();}
+// Dashed circles between the INNER/GATE/OUTER bands of a merged ring, centred on the boss at (0, 0).
+function bandRings(g,sx,sy){if(!g.merged)return '';const r={};for(const n of g.nodes){if(!n.band)continue;const d=Math.hypot(n.x,n.y);const b=r[n.band]||(r[n.band]={min:Infinity,max:0});b.min=Math.min(b.min,d);b.max=Math.max(b.max,d);}
+  const cuts=[];if(r.INNER&&r.GATE)cuts.push([(r.INNER.max+r.GATE.min)/2,'안쪽 ↔ 경계']);if(r.GATE&&r.OUTER)cuts.push([(r.GATE.max+r.OUTER.min)/2,'경계 ↔ 바깥']);
+  return cuts.map(([radius,t])=>`<circle cx="${sx(0)}" cy="${sy(0)}" r="${radius}" fill="none" stroke="#ffffff" stroke-opacity=".35" stroke-width="5" stroke-dasharray="30 18"><title>${t}</title></circle>`).join('');}
+function nodeFill(n,seats){if(n.boss)return NODE_COLOR.BOSS;if(n.start)return NODE_COLOR.START;if(n.hiddenAnchor)return NODE_COLOR.FIXED_ANCHOR;if(seats||n.fixed)return NODE_COLOR[n.type]||NODE_COLOR.VARIABLE;return NODE_COLOR.VARIABLE;}
+function renderMapBody(){const d=MAPS.find(x=>x.id===currentMap);const g=d&&DM.graphs[d.graphId];
+  if(!d||!g){$('mp-detail').innerHTML='<div class="empty">지도 데이터가 없습니다.</div>';$('mp-count').textContent='';return;}
+  const seats=$('mp-seats').checked,ids=$('mp-ids').checked,view=$('mp-view').checked;
+  $('mp-count').textContent=`${d.name} · 노드 ${g.nodes.length} · 통로 ${g.edges.length}`;
+  const pad=150,xs=g.nodes.map(n=>n.x),ys=g.nodes.map(n=>n.y);
+  const minX=Math.min(...xs,-DM.viewport.w/2*(view?1:0))-pad,maxX=Math.max(...xs,DM.viewport.w/2*(view?1:0))+pad,minY=Math.min(...ys)-pad,maxY=Math.max(...ys)+pad;
+  const W=maxX-minX,H=maxY-minY,T=DM.tileSize,byId=new Map(g.nodes.map(n=>[n.id,n]));
+  const sx=x=>x-minX,sy=y=>maxY-y; // graph y up → svg y down
+  let bg='';
+  if(d.backdrop&&d.repeat){const c0=Math.floor((minX+T/2)/T)-1,c1=Math.ceil((maxX-T/2)/T)+1,r0=Math.floor((minY+T/2)/T)-1,r1=Math.ceil((maxY-T/2)/T)+1;
+    for(let c=c0;c<=c1;c++)for(let r=r0;r<=r1;r++)bg+=`<image href="${esc(d.backdrop)}" x="${sx(c*T-T/2)}" y="${sy(r*T+T/2)}" width="${T}" height="${T}" preserveAspectRatio="none"/>`;}
+  else if(d.backdrop)bg=`<image href="${esc(d.backdrop)}" x="${sx(-DM.viewport.w/2)}" y="${sy(DM.viewport.h/2)}" width="${DM.viewport.w}" height="${DM.viewport.h}" preserveAspectRatio="xMidYMid slice"/>`;
+  const edges=g.edges.map(e=>{const a=byId.get(e.from),b=byId.get(e.to);if(!a||!b)return '';return `<line x1="${sx(a.x)}" y1="${sy(a.y)}" x2="${sx(b.x)}" y2="${sy(b.y)}" stroke="${e.closeable?'#f3e2b8':'#ffffff'}" stroke-width="${e.closeable?7:9}" stroke-opacity=".85" stroke-linecap="round"${e.closeable?' stroke-dasharray="18 10"':''}><title>${esc(e.id)} · ${esc(e.from)} ↔ ${esc(e.to)}${e.closeable?' · 닫힐 수 있는 통로(closeable): 테마의 지진 규칙이 이 중 일부를 막음':''}</title></line>`}).join('');
+  const BL=DM.bandLabels||{};
+  const nodes=g.nodes.map(n=>{const r=n.boss?44:n.start?36:30;const label=n.boss?'보스':n.start?'출발'+n.startOrder:n.hiddenAnchor?'히든':ids?n.id:(seats||n.fixed)?(DM.roleLabels[n.type]||n.type):'';
+    const stroke=g.merged&&n.band?BAND_STROKE[n.band]||'#101415':'#101415';
+    const source=!g.merged||!n.band?'':n.band==='INNER'?` · 안쪽: ${d.innerSourceName} 콘텐츠`:n.band==='OUTER'?` · 바깥: ${d.outerSourceName} 콘텐츠`:' · 경계: 중간보스 자리 후보';
+    return `<g class="mapnode"><circle cx="${sx(n.x)}" cy="${sy(n.y)}" r="${r}" fill="${nodeFill(n,seats)}" stroke="${stroke}" stroke-width="6"><title>${esc(n.id)} · 작성 역할 ${esc(DM.roleLabels[n.type]||n.type)}${n.fixed?' · 위치 고정':' · 탐험마다 다른 노드로 이동'}${n.hiddenAnchor?' · 히든 보스 자리':''}${n.band?' · '+esc(BL[n.band]||n.band):''}${esc(source)}</title></circle>${label?`<text x="${sx(n.x)}" y="${sy(n.y)+8}" text-anchor="middle">${esc(label)}</text>`:''}</g>`}).join('');
+  const frame=view?`<rect x="${sx(-DM.viewport.w/2)}" y="${sy(DM.viewport.h/2)}" width="${DM.viewport.w}" height="${DM.viewport.h}" fill="none" stroke="#dfbd7c" stroke-width="4" stroke-dasharray="24 14"><title>인게임 지도 창 크기 (확대 1배, 카메라는 소대를 따라 이동)</title></rect>`:'';
+  const counts=Object.entries(g.roleCounts).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<div><span class="sw" style="background:${NODE_COLOR[k]||NODE_COLOR.VARIABLE}"></span>${esc(DM.roleLabels[k]||k)} ${v}</div>`).join('');
+  const bandCounts=Object.entries(g.bandCounts||{}).map(([k,v])=>`<div><span class="sw" style="background:#0c1011;border-color:${BAND_STROKE[k]||'#101415'}"></span>${esc(BL[k]||k)} ${v}${k==='INNER'?` · ${esc(d.innerSourceName)}`:k==='OUTER'?` · ${esc(d.outerSourceName)}`:' · 중간보스 고리'}</div>`).join('');
+  const mergedFacts=d.merged?`<span><b>바깥 원본</b>${esc(d.outerSourceName)}</span><span><b>안쪽 원본</b>${esc(d.innerSourceName)}</span><span><b>보스·히든·차원 침략</b>안쪽 원본 기준</span>`:'';
+  const mergedNote=d.merged?`<p class="small">통합 던전: 안쪽 구역은 ${esc(d.innerSourceName)}, 바깥 구역은 ${esc(d.outerSourceName)}의 몬스터·채집·이벤트가 나옵니다. 보스는 안쪽 원본의 보스이고, 바깥 원본 보스는 경계 고리의 중간보스 2마리가 됩니다. 중간보스는 탐험마다 경계 고리의 마주 보는 두 자리에 놓이고, 쓰러진 자리에 포트가 열립니다. 보물 상자는 안쪽·바깥에 하나씩 서로 반대편에 놓입니다. 선발대가 먼저 들어가고 후발대는 휴식처 포트가 열린 뒤 진입합니다.</p>`:'';
+  const retiredNote=d.dispatchable?'':`<p class="small">출정이 중지된 원본 던전입니다. 진행 중이던 기존 탐험 기록과 해금 판정을 위해 데이터에 남아 있습니다.</p>`;
+  $('mp-detail').innerHTML=`<div class="dhead"><div class="tags"><span class="tag">${esc(d.gradeLabel)}</span><span class="tag">${esc(d.themeLabel)}</span><span class="tag">${esc(g.id)}</span>${d.merged?'<span class="tag">통합 던전</span>':''}${d.dispatchable?'':'<span class="tag warn">출정 중지</span>'}${d.enabled?'':'<span class="tag warn">비활성</span>'}</div><h2>${esc(d.name)}</h2><div class="id">${esc(d.id)}</div>${lk(d)}
+    <div class="facts"><span><b>노드</b>${g.nodes.length}</span><span><b>통로</b>${g.edges.length}</span><span><b>출발점</b>${g.partyCount}곳</span>${mergedFacts}<span><b>배경</b>${d.repeat?'반복 지형 타일':'고정 배경'}${d.backdropKey&&!d.backdropKey.startsWith(`DUNGEON.${d.id}.`)?' (테마 하급 그림 사용)':''}</span></div></div>
+    <div class="mapwrap" style="margin-top:12px"><div class="mapbox"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(d.name)} 지도">${bg}<rect width="${W}" height="${H}" fill="#000" fill-opacity=".18"/>${bandRings(g,sx,sy)}${edges}${nodes}${frame}</svg></div>
+    <div class="card"><div class="sub">노드 표시</div><div class="legend"><div><span class="sw" style="background:${NODE_COLOR.START}"></span>출발점 (탐험대마다 하나)</div><div><span class="sw" style="background:${NODE_COLOR.BOSS}"></span>보스</div>${g.merged?`<div><span class="sw" style="background:${NODE_COLOR.MID_BOSS}"></span>중간보스 (작성 기준 자리)</div>`:''}<div><span class="sw" style="background:${NODE_COLOR.FIXED_ANCHOR}"></span>히든 보스 자리 (고정)</div><div><span class="sw" style="background:${NODE_COLOR.VARIABLE}"></span>탐험마다 역할이 바뀌는 노드</div></div>
+    ${g.merged?`<div class="sub">구역 (노드 테두리)</div><div class="legend">${bandCounts}</div>`:''}
+    <div class="sub">통로</div><div class="legend"><div>━ 일반 통로</div><div>┅ 닫힐 수 있는 통로 (지진 규칙 대상 후보)</div></div>
+    <div class="sub">작성 기준 역할 수</div><div class="legend">${counts}</div>
+    <p class="small">몬스터·정예·채집·이벤트·휴식처·보물 역할은 탐험을 시작할 때마다 다른 노드로 섞입니다(휴식처는 서로 떨어지게, 이벤트 하나는 제단으로, 절반가량은 무작위 노드로). 위치와 통로 연결은 항상 이 지도와 같습니다. "작성 기준 역할로 칠하기"는 데이터에 적힌 기본 자리를 보여 줍니다.</p>${mergedNote}${retiredNote}</div></div>`;}
+$('mp-matrix').addEventListener('click',ev=>{const b=ev.target.closest('[data-map]');if(!b)return;currentMap=b.dataset.map;try{localStorage.setItem('de-catalog-map',currentMap)}catch{}
+  document.querySelectorAll('#mp-matrix .dbtn').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.map===currentMap)));renderMapBody();});
+['mp-seats','mp-ids','mp-view'].forEach(id=>$(id).addEventListener('change',renderMapBody));
+$('mp-retired').addEventListener('change',renderMaps);
 
 // ---------- skills
 function renderSkills(){const q=$('sk-search').value.trim().toLocaleLowerCase(),grade=$('sk-grade').value,kind=$('sk-kind').value,extra=$('sk-extra').checked,onlyBad=$('sk-linkbad').checked;

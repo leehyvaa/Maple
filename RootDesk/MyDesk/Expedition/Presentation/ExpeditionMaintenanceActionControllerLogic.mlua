@@ -93,22 +93,6 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		return { handled = true }
 	end
 
-	@ExecSpace("ClientOnly")
-	method table ExchangeAvailableFragments(any bridge, table snapshot, table character, TextGUIRendererComponent statusTextIn)
-		local statusText = statusTextIn
-		-- Performs exchange available fragments within the script's declared authority.
-		local exchange = character ~= nil
-			and _ExpeditionMaintenanceGrowthItemPolicyLogic:FindFragmentExchange(snapshot, character) or nil
-		if bridge == nil or exchange == nil then
-			return { handled = false }
-		end
-		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.066")
-		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "SKILL_UPGRADED", character.characterId, "ui-fragment-")
-		self:TrackMaintenanceRequest("ExchangeSkillFragments", actionId)
-		_GameRequestBridgeCharacterLogic:RequestExchangeSkillFragments(bridge, character.characterId, exchange.grade, exchange.skillId,
-			snapshot.inventory.dataVersion, actionId)
-		return { handled = true }
-	end
 
 	@ExecSpace("ClientOnly")
 	method table DispatchEngravingMutation(any bridge, table snapshot, string selectedCharacterId, table payload, TextGUIRendererComponent statusTextIn)
@@ -193,6 +177,13 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			return { handled = false }
 		end
 		local kind = slot.kind or ""
+		if kind == "SOUL_STONE" then
+			-- A warehouse soul stone opens the engraving screen on that stone; nothing is spent here.
+			local payloadJson = _HttpService:JSONEncode({ selectedItemId = slot.itemId or "",
+				selectedCharacterId = selectedCharacterId or "", parentScreen = "MANAGEMENT" })
+			_UIScreenStateLogic:Navigate("OPEN_MAGIC_ENGRAVING", payloadJson)
+			return { handled = true }
+		end
 		-- Fragment conversion belongs to the account wallet and has no character target.
 		if kind ~= "DIMENSION_FRAGMENT" and character == nil then return { handled = false } end
 		if kind == "DIMENSION_FRAGMENT" then
@@ -213,17 +204,6 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			_GameRequestBridgeCharacterLogic:RequestUseSkillStone(bridge, character.characterId, skillId,
 				payload.replaceSlot or _ExpeditionMaintenanceGrowthItemPolicyLogic:SkillStoneReplaceSlot(snapshot, character),
 				snapshot.inventory.dataVersion, snapshot.characterDataVersion, actionId)
-			return { handled = true }
-		elseif kind == "FRAGMENT" then
-			local payload = slot.actionPayload or {}
-			if (payload.grade or "") == "" or (payload.skillId or "") == "" then
-				return { handled = false }
-			end
-			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.066")
-			local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "SKILL_UPGRADED", character.characterId, "ui-fragment-")
-			self:TrackMaintenanceRequest("ExchangeSkillFragments", actionId)
-			_GameRequestBridgeCharacterLogic:RequestExchangeSkillFragments(bridge, character.characterId, payload.grade, payload.skillId,
-				snapshot.inventory.dataVersion, actionId)
 			return { handled = true }
 		elseif kind == "ENGRAVING" then
 			local payload = {
@@ -337,6 +317,36 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "EQUIPMENT_CHANGED", selectedCharacterId, "ui-unequip-")
 		self:TrackMaintenanceRequest("UnequipItem", actionId)
 		_GameRequestBridgeCharacterLogic:RequestUnequipItem(bridge, selectedCharacterId, selectedSlot,
+			snapshot.inventory.dataVersion, actionId)
+		return { handled = true }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table EquipSoulStone(any bridge, table snapshot, string characterId, string soulStoneId, TextGUIRendererComponent statusTextIn)
+		-- Sets one soul stone on a member; the server swaps it away from another wearer in the same request.
+		local statusText = statusTextIn
+		if bridge == nil or snapshot == nil or characterId == "" or soulStoneId == "" then
+			return { handled = false }
+		end
+		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.soulstone.equip_pending")
+		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "EQUIPMENT_CHANGED", characterId, "ui-soul-equip-")
+		self:TrackMaintenanceRequest("EquipSoulStone", actionId)
+		_GameRequestBridgeCharacterLogic:RequestEquipSoulStone(bridge, characterId, soulStoneId,
+			snapshot.inventory.dataVersion, actionId)
+		return { handled = true }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table UnequipSoulStone(any bridge, table snapshot, string characterId, string color, TextGUIRendererComponent statusTextIn)
+		-- Takes one color's soul stone off a member back into the warehouse.
+		local statusText = statusTextIn
+		if bridge == nil or snapshot == nil or characterId == "" or color == "" then
+			return { handled = false }
+		end
+		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.soulstone.unequip_pending")
+		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "EQUIPMENT_CHANGED", characterId, "ui-soul-unequip-")
+		self:TrackMaintenanceRequest("UnequipSoulStone", actionId)
+		_GameRequestBridgeCharacterLogic:RequestUnequipSoulStone(bridge, characterId, color,
 			snapshot.inventory.dataVersion, actionId)
 		return { handled = true }
 	end
@@ -524,7 +534,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		if bridge == nil or characterId == "" then return "ui.facility.030" end
 		if mode == "CLAIM" then
 			local requestId = "lifecycle-claim-" .. _UtilLogic:NewGuid()
-			if not context.TrackPromotionClaim(characterId, requestId) then return "ui.character.009" end
+			if context.TrackPromotionClaim(characterId, requestId) == false then return "ui.facility.034" end
 			self:TrackMaintenanceRequest("ClaimLifecycleJob", requestId)
 			_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(bridge, jobId, requestId)
 			return "ui.facility.034"
@@ -573,7 +583,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table OpenInstantPromotion(string sessionKey)
-		-- The quick panel's 완료: a finished promotion is claimed at once (level-up, then the personality choice);
+		-- The quick panel's 완료: a finished promotion is claimed at once (its level-up result follows);
 		-- a running one returns the Time Accelerator quote for the confirm popup. Nothing is spent here.
 		local context = self:GetContext(sessionKey)
 		if context == nil or context.GetBridge() == nil then return nil end
@@ -676,7 +686,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		local context = self:GetContext(sessionKey)
 		if context == nil then return false end
 		-- Only a zero-length start chains its claim. A Time Accelerator leaves the job READY for 완료: claiming
-		-- behind the player let the reply land after they left, and the personality choice was kept unseen (2026-10-17).
+		-- behind the player let the reply land after they left, and its level-up result was not shown (2026-10-17).
 		if operation ~= "StartLifecycleJob" or context.GetPendingCharacterAction() ~= "START_WAIT" then return false end
 		local readyId = self:FindClaimablePromotionJobId(context.GetSnapshot(), context.GetSelectedCharacterId())
 		if readyId == "" then return false end

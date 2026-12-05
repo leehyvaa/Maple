@@ -34,7 +34,8 @@ class OperatorToolsNavigationTests(unittest.TestCase):
             view:SelectTarget('DISCORD')
             assert(view.Target=='DISCORD' and token.Text=='' and not view.Authorized)
             assert(requests[#requests].verb=='STATUS' and requests[#requests].target=='DISCORD')
-            view.RequestId='pending-discord';token.Text='webhook-private'
+            -- The DISCORD switch's pending STATUS read (1bbd42c3d: navigation drops reads, keeps saves).
+            view.RequestId='pending-discord';view.RequestVerb='STATUS';token.Text='webhook-private'
             view:SelectTarget('COLLECTOR')
             assert(view.Target=='DISCORD' and view.RequestId=='pending-discord')
             workspace:NavigatePage('TOOLS')
@@ -48,7 +49,12 @@ class OperatorToolsNavigationTests(unittest.TestCase):
         self.h.lua.execute(r'''
             install(1, "normal")
             local view=_OperatorConnectionUILogic
-            view.Visible=true;view.RequestId='status-request';view.RequestVerb='STATUS'
+            local sent={}
+            _GameRequestBridgeFeatureLogic.RequestExecuteOperatorForm=function(_,b,raw,id) table.insert(sent,id) end
+            -- 1bbd42c3d: only a result owned by this visit/target/actor may schedule the retry,
+            -- so each request goes through the authored Request path instead of a hand-set id.
+            workspace:NavigatePage("OPS_CONNECTION")
+            assert(view.RequestVerb=='STATUS' and view.RequestId~='' and sent[#sent]==view.RequestId)
             _UIPresentationEventBusLogic.DecodePresentationEnvelope=function()
                 return {clientActionId=view.RequestId,ok=false,code='RATE_LIMITED'}
             end
@@ -56,15 +62,22 @@ class OperatorToolsNavigationTests(unittest.TestCase):
             view:OnConnectionResult(event)
             assert(view.StatusRetryAfter>2 and view.StatusRetryCount==1 and view.RequestId=='')
             local requests={}
+            local request=view.Request
             view.Request=function(_,verb)table.insert(requests,verb)end
             view:OnUpdate(2.2)
             assert(#requests==1 and requests[1]=='STATUS' and view.StatusRetryAfter==0)
-            view.RequestId='second-status';view.RequestVerb='STATUS'
+            view.Request=request
+            view:Request('STATUS')
+            assert(view.RequestVerb=='STATUS' and view.RequestId~='')
             view:OnConnectionResult(event)
-            assert(view.StatusRetryAfter==0 and view.StatusRetryCount==1)
-            view.StatusRetryCount=0;view.RequestId='save-request';view.RequestVerb='SAVE'
+            assert(view.StatusRetryAfter==0 and view.StatusRetryCount==1 and view.RequestId=='')
+            view.StatusRetryCount=0
+            view.Authorized=true;view._T.authorizationActor=_UserService.LocalPlayer
+            local before=#sent
+            view:Request('SAVE')
+            assert(view.RequestVerb=='SAVE' and view.RequestId~='' and #sent==before+1)
             view:OnConnectionResult(event)
-            assert(view.StatusRetryAfter==0 and #requests==1)
+            assert(view.StatusRetryAfter==0 and view.StatusRetryCount==0 and #requests==1 and #sent==before+1)
         ''')
 
     def test_tools_buttons_match_their_visible_actions_and_primary_navigation_stays_intact(self):

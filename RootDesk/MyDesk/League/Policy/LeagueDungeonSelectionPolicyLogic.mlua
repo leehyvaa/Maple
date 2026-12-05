@@ -12,7 +12,8 @@ script LeagueDungeonSelectionPolicyLogic extends Logic
 		-- Collects every enabled dungeon whose authored grade matches the league tier.
 		local candidates = {}
 		for _, dungeon in ipairs(_DungeonCatalogLogic:GetDungeons()) do
-			if dungeon.grade == dungeonGrade then
+			-- League rounds stay on the classic rows: a merged dungeon (2026-10-24) shares their grade but not their map.
+			if dungeon.grade == dungeonGrade and (dungeon.innerSourceDungeonId or "") == "" then
 				table.insert(candidates, { dungeonId = dungeon.dungeonId, themeId = dungeon.themeId or "",
 					gradeOrder = dungeon.gradeOrder or 0, recommendedPower = dungeon.recommendedPower or 0 })
 			end

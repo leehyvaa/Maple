@@ -1,0 +1,239 @@
+@Logic
+script AutoRequestRecoveryLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method boolean Uncertain(string code)
+		-- Submitted writes remain protected even if the result envelope itself was lost or malformed.
+		local uncertain={SAVE_FAILED=true,ATOMIC_COMMIT_UNCERTAIN=true,PERSISTENCE_RECOVERING=true,
+			PERSISTENCE_DOMAIN_UNAVAILABLE=true,REQUEST_EXCEPTION=true,INTERNAL_ERROR=true,INVALID_PAYLOAD=true}
+		return uncertain[code or ""]==true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Track(table state, table owner, table ports)
+		-- Display navigation never creates permission to submit a second economic intent.
+		local intent=state.intent
+		if owner.operation=="GetAuto" and (state.requests or {}).GetAuto~=nil and owner.readRoot==nil and owner.recovery==nil then return false end
+		if owner.operation~="GetAuto" and intent~=nil then return false end
+		if owner.operation=="GetAuto" and intent~=nil and intent.squadId==owner.squadId
+			and intent.dungeonId==owner.dungeonId then
+			intent.active,intent.visit=true,owner.visit
+			if not intent.confirmed and not intent.rejected then self:Schedule(state,intent,ports);return false end
+			owner.recovery=intent
+		end
+		if owner.operation~="GetAuto" then state.intent=owner;owner.observer={active=true} end
+		state.requests=state.requests or {}
+		state.requests[owner.operation]=owner
+		owner.active=true
+		owner.waitToken="auto-wait-" .. _UtilLogic:NewGuid()
+		_UIRequestWaitLogic:Track(owner,"Auto_" .. owner.operation,owner.waitToken,{
+			visual=function()
+				owner.background=true
+				if ports.current(owner) then ports.release(owner,false) end
+				if owner.operation~="GetAuto" then self:Schedule(state,owner,ports) end
+			end,
+			expired=function()
+				owner.expired=true
+				if ports.current(owner) then ports.release(owner,true) end
+				self:Schedule(state,owner.recovery or owner.readRoot or owner,ports)
+			end})
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Schedule(table state, table owner, table ports)
+		-- Retry observations only; the original mutation ID and a total two-read budget stay immutable.
+		if owner==nil or owner.invalid then return end
+		local readOnly=owner.operation=="GetAuto"
+		if not readOnly and state.intent~=owner then return end
+		local proofNeeded=not readOnly and not owner.confirmed and not owner.rejected
+		if not proofNeeded and (owner.active==false or not ports.current(owner)) then return end
+		if not readOnly and not owner.confirmed and not owner.rejected and owner.queryId~=nil then return end
+		if not readOnly and (owner.confirmed or owner.rejected) and owner.refreshSent then return end
+		local observer=owner.observer or owner
+		_UIRequestWaitLogic:DeferRead(observer,{current=function()
+			if not readOnly and state.intent~=owner then return false end
+			return (not readOnly and not owner.confirmed and not owner.rejected)
+				or (owner.active~=false and ports.current(owner))
+		end,read=function()
+			if readOnly or owner.confirmed or owner.rejected then
+				owner.refreshSent=not readOnly
+				ports.refresh(owner)
+			else
+				owner.queryId="auto-proof-" .. _UtilLogic:NewGuid()
+				ports.proof(owner.operation,owner.requestId,owner.queryId)
+			end
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Confirm(table state, table owner, table ports)
+		-- An exact terminal ACK/cancellation proof needs no inference from an empty job list.
+		if owner==nil or state.intent~=owner then return end
+		owner.confirmed=true
+		_UIRequestWaitLogic:Resolve(owner,owner.waitToken or "")
+		if owner.operation=="AcknowledgeAuto" or owner.operation=="CancelAuto" then
+			self:Finish(state,owner,ports)
+			return
+		end
+		self:Schedule(state,owner,ports)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Finish(table state, table owner, table ports)
+		-- Release only this exact intent; late metadata does not replay rewards or steal another visit.
+		local current=ports.current(owner)
+		_UIRequestWaitLogic:Resolve(owner,owner.waitToken or "")
+		_UIRequestWaitLogic:Close(owner)
+		if owner.observer~=nil then _UIRequestWaitLogic:Close(owner.observer) end
+		if state.intent==owner then state.intent=nil end
+		if (state.requests or {})[owner.operation]==owner then state.requests[owner.operation]=nil end
+		ports.finish(owner,current)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Consume(table state, string operation, table envelope, table ports)
+		-- Return true for recovery-owned responses; ordinary timely results retain their original presenter.
+		local owner=(state.requests or {})[operation]
+		local intent=state.intent
+		if intent~=nil and intent.operation==operation and intent.requestId==envelope.clientActionId then owner=intent end
+		if owner==nil or owner.requestId~=envelope.clientActionId then return false end
+		local payload=nil
+		if envelope.ok then
+			local decoded,value=pcall(function() return ports.decode(envelope.payloadJson,operation) end)
+			if decoded then payload=value end
+		end
+		if operation=="GetAuto" and envelope.ok and payload==nil then
+			owner.invalid=true
+			_UIRequestWaitLogic:Resolve(owner,owner.waitToken or "")
+			if ports.current(owner) then ports.unavailable(owner) end
+			return true
+		end
+		if operation=="AcknowledgeAuto" and not envelope.ok and not self:Uncertain(envelope.code) then
+			self:RejectAcknowledgement(state,owner,envelope.code or "",ports)
+			return true
+		end
+		if operation~="GetAuto" and envelope.ok and payload==nil then
+			owner.background=true
+			if ports.current(owner) then ports.release(owner,true) end
+			self:Confirm(state,owner,ports)
+			return true
+		end
+		if operation~="GetAuto" and (owner.background or owner.expired or not ports.current(owner)) then
+			if envelope.ok then self:Confirm(state,owner,ports)
+			elseif not self:Uncertain(envelope.code) then owner.rejected=true;self:Schedule(state,owner,ports) end
+			return true
+		end
+		if not ports.current(owner) then return true end
+		if operation~="GetAuto" and not envelope.ok and self:Uncertain(envelope.code) then
+			owner.background,owner.expired=true,true
+			ports.release(owner,true)
+			self:Schedule(state,owner,ports)
+			return true
+		end
+		if operation=="GetAuto" and owner.recovery~=nil then
+			local original=owner.recovery
+			if not original.confirmed and not original.rejected then return true end
+			if not envelope.ok then return true end
+			local job=payload~=nil and payload.job or nil
+			if job==nil or (job.state~="NONE" and original.jobId~="" and job.jobId~=original.jobId) then return true end
+			self:Finish(state,original,ports)
+		end
+		_UIRequestWaitLogic:Resolve(owner,owner.waitToken)
+		if state.intent==owner then state.intent=nil end
+		state.requests[operation]=nil
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DeliveryFailed(table state, table owner, boolean acknowledged, table ports)
+		-- Preserve the same consumed intent and read budget when a client consumer fails.
+		if owner==nil or not ports.current(owner) then return end
+		local retained=owner.recovery or owner.readRoot or owner
+		if state.intent~=nil and state.intent~=retained then return end
+		local active=(state.requests or {})[owner.operation]
+		if active~=nil and active~=owner then return end
+		retained.active,retained.background,retained.expired=true,true,true
+		if retained.observer~=nil then retained.observer.active=true end
+		if retained.operation~="GetAuto" then
+			state.intent=retained
+			if acknowledged then retained.confirmed=true end
+		end
+		state.requests=state.requests or {}
+		state.requests[retained.operation]=retained
+		ports.release(retained,true)
+		self:Schedule(state,retained,ports)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RejectAcknowledgement(table state, table owner, string code, table ports)
+		-- Only explicit admission rejection permits another submission of the same non-grant ACK.
+		owner.background=true
+		if ports.current(owner) then ports.release(owner,true) end
+		local transient=code=="ACCOUNT_BUSY" or code=="LOAD_NOT_READY" or code=="RATE_LIMITED" or code=="REQUEST_QUEUE_FULL"
+		owner.ackAttempts=owner.ackAttempts or 1
+		if transient and owner.ackAttempts<3 then owner.ackRetryIn=2;return end
+		owner.rejected=true
+		self:Finish(state,owner,ports)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Advance(table state, number delta, table ports)
+		-- A closed receipt does not prevent a bounded original-ID retry after a known pre-dispatch rejection.
+		local owner=state.intent
+		if owner==nil or owner.ackRetryIn==nil or not _UIRequestWaitLogic:Enabled() then return end
+		owner.ackRetryIn=math.max(0,owner.ackRetryIn-math.max(0,delta))
+		if owner.ackRetryIn>0 then return end
+		owner.ackRetryIn=nil
+		owner.ackAttempts+=1
+		ports.retryAck(owner)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Observed(table state, string queryId, string operation, string requestId, boolean known, boolean ok, string code, table ports)
+		-- Unknown proof stays unknown; the collector/status route cannot grant items.
+		local owner=state.intent
+		if owner==nil or owner.operation~=operation or owner.requestId~=requestId or owner.queryId~=queryId or not known then return end
+		if not ok and operation=="AcknowledgeAuto" then self:RejectAcknowledgement(state,owner,code,ports);return end
+		if ok then self:Confirm(state,owner,ports)
+		else owner.rejected=true;self:Schedule(state,owner,ports) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AccountProof(table state, string requestId, string requestOperation, table ports)
+		-- Account commit proof enables authoritative state reading, never a speculative completion.
+		local owner=state.intent
+		local rpc={StartAuto="RequestStartAutoExploration",ClaimAuto="RequestClaimAutoExploration",
+			CancelAuto="RequestCancelAutoExploration",AcknowledgeAuto="RequestAcknowledgeAutoExploration"}
+		if owner==nil or owner.requestId~=requestId or rpc[owner.operation]~=requestOperation then return end
+		self:Confirm(state,owner,ports)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RuntimeProof(table state, string requestId, string requestOperation, string storageOperation, string family, table ports)
+		-- Whole runtime completion permits one current read, without spending another mutation or resetting its budget.
+		local owner=state.intent
+		if owner==nil or owner.operation~="StartAuto" or owner.requestId~=requestId
+			or storageOperation~="AUTO_DISPATCH_RUNTIME" or family~="AUTO_RUNTIME"
+			or (requestOperation~="RequestStartAutoExploration" and requestOperation~="RequestStartPracticeAutoExploration") then return end
+		owner.rejected=nil
+		_UIRequestWaitLogic:CancelRead(owner.observer or owner)
+		self:Confirm(state,owner,ports)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Leave(table state)
+		-- Keep the original intent across visits but cancel all retired presentation callbacks.
+		for _,owner in pairs(state.requests or {}) do _UIRequestWaitLogic:Close(owner) end
+		if state.intent~=nil then state.intent.background=true;_UIRequestWaitLogic:Close(state.intent) end
+		state.requests={}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Discard(table state)
+		-- End-of-client-session also retires its separate bounded metadata observer.
+		self:Leave(state)
+		if state.intent~=nil and state.intent.observer~=nil then _UIRequestWaitLogic:Close(state.intent.observer) end
+		state.intent=nil
+	end
+end

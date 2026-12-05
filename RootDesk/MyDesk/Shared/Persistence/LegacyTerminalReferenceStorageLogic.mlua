@@ -1,0 +1,29 @@
+@Logic
+script LegacyTerminalReferenceStorageLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Read(table context, table keys)
+		-- Read only the bounded frozen terminal references supplied by the preservation planner.
+		local storage=context.sourceStorage or context.storage
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation(
+			"LEGACY_TERMINAL_READ","BatchGetAndWait",nil,#keys,"LEGACY_TERMINAL_MIGRATION",1) end)
+		local called,code,pages=pcall(function()
+			if storage==nil then storage=_DataStorageService:GetUserDataStorage(context.profileCode) end
+			return storage:BatchGetAndWait(keys)
+		end)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,called and code or -1,"") end)
+		if not called then return {ok=false,code="LEGACY_TERMINAL_READ_EXCEPTION",transient=true} end
+		if code~=0 or pages==nil then
+			return {ok=false,code="LEGACY_TERMINAL_READ_"..tostring(code),
+				transient=code==0 or code==1000001 or code==1000004 or code==1000005 or code==1000006}
+		end
+		local drained,result=pcall(function() return _MasterDataValueLogic:ReadStoragePages(pages,observation) end)
+		if not drained then return {ok=false,code="LEGACY_TERMINAL_READ_EXCEPTION",transient=true} end
+		if not result.ok then return {ok=false,code="LEGACY_TERMINAL_READ_"..tostring(result.code),
+			transient=result.code==1000001 or result.code==1000004 or result.code==1000005 or result.code==1000006} end
+		local values={}
+		for _,key in ipairs(keys) do values[key]=result.values[key] end
+		return {ok=true,values=values}
+	end
+end

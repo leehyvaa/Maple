@@ -50,6 +50,19 @@ script PlayerRunStateSupportLogic extends Logic
 			local carriedRecovery = _ManualProgressionCargoSupportLogic:EnsureCarriedRewardsCurrent(data.run.manual)
 			if not carriedRecovery.ok then return runStateHandle:Failure(carriedRecovery.code, data.version) end
 		end
+		-- A server clock/old run can have ended the party before its wrapper was finalized.
+		-- Complete that existing outcome once, without executing the stale client command.
+		local terminalParty = data.run.manual.parties ~= nil
+			and data.run.manual.parties[data.run.manual.playerPartyId] or nil
+		if terminalParty ~= nil and _ExplorationRunQueryLogic:IsPlayerTerminalForSettlement(terminalParty, data.run.manual) then
+			local terminal = { stopReason = "SETTLEMENT" }
+			-- Same markers as the replay-acknowledgement settlement.
+			data.run.manual.stopReason = "SETTLEMENT"
+			self:SupportFinalizeManualCommandSettlement(data, terminal, bpFull)
+			log("[VRF] DE-MANUAL TERMINAL_STATE_RECOVERED partyState=" .. tostring(terminalParty.state)
+				.. " command=" .. tostring(command))
+			return self:SupportBuildManualCommandResult(data, runStateHandle, terminal, nil, command, clientActionId)
+		end
 		local preparationRecovered = self:SupportRecoverFinishedBossPreparation(data)
 		if preparationRecovered and command == "START_COMBAT" then
 			return self:SupportBuildManualCommandResult(data, runStateHandle,
@@ -67,11 +80,49 @@ script PlayerRunStateSupportLogic extends Logic
 		end
 		
 		local cooperationContext = nil
+		if command == "USE_TACTICAL_GEAR" then
+			local gearResult = _TacticalGearRunDomainLogic:ApplyMapGear(data.run.manual, argument)
+			if not gearResult.ok then return runStateHandle:Failure(gearResult.code, data.version) end
+			-- Map gear is a free action like the bag commands: no dungeon time, supply or NPC turn.
+			return self:SupportBuildManualCommandResult(data, runStateHandle, gearResult, nil, command, clientActionId)
+		end
+		if command == "USE_BAG_POTION" then
+			-- A healing potion from the bag heals one chosen member; a free action like the bag commands (2026-10-24).
+			local potionResult = _TacticalGearRunDomainLogic:ApplyBagPotion(data.run.manual, argument)
+			if not potionResult.ok then return runStateHandle:Failure(potionResult.code, data.version) end
+			return self:SupportBuildManualCommandResult(data, runStateHandle, potionResult, nil, command, clientActionId)
+		end
+		if command == "LOOT_TAKE" or (command == "BAG_DISCARD" and _NodeLootDomainLogic:IsEnabled(data.run.manual)) then
+			-- Node loot is a free action like the bag commands: no dungeon time, supply or NPC turn.
+			local lootResult = _NodeLootDomainLogic:ApplyLootCommand(data.run.manual, command, argument)
+			if not lootResult.ok then return runStateHandle:Failure(lootResult.code, data.version) end
+			return self:SupportBuildManualCommandResult(data, runStateHandle, lootResult, nil, command, clientActionId)
+		end
+		if command == "EQUIP_ITEM" or command == "UNEQUIP_ITEM" then
+			-- Dungeon equipment swap: a free action; the member's snapshot is rebuilt from the account data.
+			local equipResult = _DungeonEquipmentDomainLogic:ApplyCommand(data.run.manual, command, argument,
+				self:SupportBuildEquipmentRebuildPort(ownerEntity))
+			if not equipResult.ok then return runStateHandle:Failure(equipResult.code, data.version) end
+			return self:SupportBuildManualCommandResult(data, runStateHandle, equipResult, nil, command, clientActionId)
+		end
 		if command == "BAG_SWAP" or command == "BAG_DISCARD" or command == "BAG_SORT" then
 			local bagResult = _ManualProgressionCargoSupportLogic:ApplyBagCommand(data.run.manual, command, argument)
 			if not bagResult.ok then return runStateHandle:Failure(bagResult.code, data.version) end
 			-- Sorting and discarding consume neither dungeon time nor supply and cannot trigger NPC actions.
 			return self:SupportBuildManualCommandResult(data, runStateHandle, bagResult, nil, command, clientActionId)
+		end
+		-- Smoke retreat moves must be spent at once: only a move, the bag or giving up the run is accepted meanwhile.
+		local retreatParty = data.run.manual.parties[data.run.manual.playerPartyId]
+		if _TacticalGearCombatDomainLogic:IsRetreatMovePending(retreatParty)
+			and retreatParty.pendingEncounter ~= nil and retreatParty.pendingEncounter.kind == "SQUAD" then
+			-- A squad that reached us first owns the next choice; the unspent moves are lost instead of locking
+			-- the run between "encounter choice required" and "retreat pending".
+			log("[VRF] DE-TACTICAL RETREAT_MOVES_LOST node=" .. tostring(retreatParty.nodeId) .. " reason=SQUAD_ENCOUNTER")
+			retreatParty.tacticalRetreat = nil
+		end
+		if command ~= "MOVE_PARTY" and command ~= "ABANDON_RUN"
+			and _TacticalGearCombatDomainLogic:IsRetreatMovePending(retreatParty) then
+			return runStateHandle:Failure("TACTICAL_RETREAT_PENDING", data.version)
 		end
 		if command == "ENCOUNTER_CHOICE" and argument == "COOPERATE" then
 			local proposer = data.run.manual.parties[data.run.manual.playerPartyId]
@@ -120,7 +171,10 @@ script PlayerRunStateSupportLogic extends Logic
 		local preservedRewardSummaryCandidate = applied.rewardSummaryCandidate
 		local playerPartyBeforeAdvance = data.run.manual.parties[data.run.manual.playerPartyId]
 		local rewardBeforeAdvance = playerPartyBeforeAdvance ~= nil and _ManualRewardSummaryDomainLogic:CaptureParty(playerPartyBeforeAdvance) or nil
-		if applied.stopReason == "NONE" or applied.stopReason == "BOSS_SESSION_WAITING" then
+		-- A smoke retreat waypoint spends no gauge, so other expeditions must not act before the next free move.
+		local retreatWaypoint = command == "MOVE_PARTY"
+			and _TacticalGearCombatDomainLogic:IsRetreatMovePending(data.run.manual.parties[data.run.manual.playerPartyId])
+		if (applied.stopReason == "NONE" or applied.stopReason == "BOSS_SESSION_WAITING") and not retreatWaypoint then
 			applied = _ManualExplorationLogic:AdvanceUntilStop(data.run.manual, data.run.manual.playerPartyId,
 				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_ADVANCE_MAX_STEPS"))
 			if not applied.ok then
@@ -163,6 +217,20 @@ script PlayerRunStateSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table SupportBuildEquipmentRebuildPort(Entity ownerEntity)
+		-- Rebuilds a member snapshot from the live account rows with the dungeon pieces worn; nothing is saved.
+		return { rebuild = function(characterId, pieces)
+			if not isvalid(ownerEntity) then return nil end
+			local characters = ownerEntity:GetComponent("script.CharacterDataComponent")
+			local inventory = ownerEntity:GetComponent("script.PlayerInventoryComponent")
+			if characters == nil or inventory == nil then return nil end
+			local handle = inventory:CreateEquipmentOverrideHandle(characterId, pieces)
+			if handle == nil then return nil end
+			return characters:BuildCombatantSnapshot(characterId, handle)
+		end }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportAcknowledgeBattleReplay(table data, table runStateHandle, string battleId, string clientActionId)
 		-- Acknowledgement only releases presentation; HP, loot and the battle result are already committed.
 		local run = data.run
@@ -183,6 +251,11 @@ script PlayerRunStateSupportLogic extends Logic
 			-- Closing an error screen cannot acknowledge an unfinished authoritative boss transition.
 			return runStateHandle:Failure("BATTLE_REPLAY_PENDING", data.version)
 		end
+		local live = waitingManual ~= nil and waitingManual.liveCombat or nil
+		if live ~= nil and live.completed ~= true then
+			-- A live monster or rival fight is still running on the server clock.
+			return runStateHandle:Failure("BATTLE_REPLAY_PENDING", data.version)
+		end
 		run.lastAcknowledgedBattleId = battleId
 		run.pendingBattle = nil
 		-- Shared combat ends on the server clock, outside the command finalizer. Refresh its
@@ -190,6 +263,16 @@ script PlayerRunStateSupportLogic extends Logic
 		local manual = run.manual
 		local party = manual ~= nil and manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
 		local applied = { stopReason = manual ~= nil and (manual.stopReason or "NONE") or "NONE" }
+		if live ~= nil then
+			-- The live outcome was committed by the clock; the ACK result carries its map follow-ups.
+			local outcome = live.outcome or {}
+			applied.rivalRetreated = outcome.rivalRetreated == true
+			applied.rivalRouted = outcome.rivalRouted
+			applied.rivalRetreat = outcome.rivalRetreat
+			applied.lastEventResult = outcome.lastEventResult
+			manual.liveCombat = nil
+			log("DE-LIVE-COMBAT ACK run=" .. tostring(run.runId) .. " stop=" .. tostring(applied.stopReason))
+		end
 		if party ~= nil then
 			run.currentNodeId = party.nodeId
 			local node = _ExplorationRunQueryLogic:GetNodeForRun(manual, party.nodeId)
@@ -328,6 +411,12 @@ script PlayerRunStateSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void SupportFinalizeManualCommandSettlement(table data, table applied, integer bpFull)
+		-- Every gain of this command has landed: kinds past the bag size fall onto each party's node before
+		-- a settlement could read the bag (node loot runs only). A fallen expedition first drops on its node.
+		local died = _DungeonEquipmentDomainLogic:DropDeadParties(data.run.manual)
+		if not died.ok then log_error("DE-LOOT DEATH_DROP_FAILED code=" .. tostring(died.code)) end
+		local capped = _NodeLootDomainLogic:EnforceAllBags(data.run.manual)
+		if not capped.ok then log_error("DE-LOOT BAG_CAP_FAILED code=" .. tostring(capped.code)) end
 		if applied.stopReason ~= "SETTLEMENT" then
 			return
 		end
@@ -359,6 +448,13 @@ script PlayerRunStateSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportBuildManualCommandResult(table data, table runStateHandle, table applied, table replay, string command, string clientActionId)
+		-- Every manual response (command, replay ACK, terminal recovery) leaves bags within their size.
+		if data.run.manual ~= nil then
+			local died = _DungeonEquipmentDomainLogic:DropDeadParties(data.run.manual)
+			if not died.ok then log_error("DE-LOOT DEATH_DROP_FAILED code=" .. tostring(died.code)) end
+			local capped = _NodeLootDomainLogic:EnforceAllBags(data.run.manual)
+			if not capped.ok then log_error("DE-LOOT BAG_CAP_FAILED code=" .. tostring(capped.code)) end
+		end
 		local nextVersion = data.version + 1
 		data.version = nextVersion
 		data.lastActionId = clientActionId
@@ -399,7 +495,7 @@ script PlayerRunStateSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportBuildManualRivalMatch(Entity ownerEntity, table snapshots, table dungeon, integer manualSeed,
-			integer nextVersion, table rivalSnapshotCandidates, string squadName, string startActionId)
+			integer nextVersion, table rivalSnapshotCandidates, string squadName, string startActionId, string expeditionWave)
 		-- Builds the rival roster and public snapshot for a manual run start.
 		local selectedPower = 0
 		local selectedMemberIds = {}
@@ -433,11 +529,23 @@ script PlayerRunStateSupportLogic extends Logic
 		local leagueMatch = _LeagueRivalRosterLogic:ResolveEntryRunMatch(leagueData, publicOwnerId, squadName,
 			{ dungeonId = dungeon ~= nil and dungeon.dungeonId or "", progressMode = "MANUAL",
 				memberIds = selectedMemberIds, clientActionId = startActionId })
+		-- Merged dungeons match the player's wave from the DB at that wave's power and generate the other wave.
+		local merged = leagueMatch == nil and dungeon ~= nil and _MergedDungeonPolicyLogic:IsMergedDungeon(dungeon.dungeonId)
+		local wave = _MergedDungeonPolicyLogic:NormalizeWave(expeditionWave or "")
+		local sameWaveRivals = merged and (_MergedDungeonPolicyLogic:GetWavePartyCount(dungeon, wave) - 1) or (partyCount - 1)
 		local matched = leagueMatch or _AsyncSnapshotLogic:BuildDungeonAnchoredMatch(eligibleRivals, generatedRivals,
-			nowUtcMs, partyCount - 1,
+			nowUtcMs, sameWaveRivals,
 			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PUBLIC_RIVAL_LIMIT"), selectedPower,
-			dungeon ~= nil and dungeon.recommendedPower or 0,
+			merged and _MergedDungeonPolicyLogic:GetWaveRecommendedPower(dungeon, wave)
+				or (dungeon ~= nil and dungeon.recommendedPower or 0),
 			{ reference = snapshots, ownerId = publicOwnerId, seed = manualSeed })
+		if merged then
+			local otherWave = wave == "REAR" and "ADVANCE" or "REAR"
+			matched = _DungeonRivalMatchingLogic:AppendOtherWave(matched, { nowUtcMs = nowUtcMs,
+				rivalCount = partyCount - 1 - sameWaveRivals, playerPower = selectedPower,
+				recommendedPower = _MergedDungeonPolicyLogic:GetWaveRecommendedPower(dungeon, otherWave),
+				reference = snapshots, ownerId = publicOwnerId, seed = manualSeed, wave = otherWave })
+		end
 		if leagueMatch ~= nil then partyCount = 1 + #(matched.parties or {}) end
 		for _, matchedParty in ipairs(matched.parties or {}) do
 			if leagueMatch == nil then matchedParty.squadName = nil; matchedParty.displayName = nil end
@@ -501,7 +609,7 @@ script PlayerRunStateSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportStartRun(table dataIn, Entity ownerEntity, table runStateHandle, string ownerProfileCode, integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs, any resources, string requestedRewardMode, table rivalSnapshotCandidates, table mutationDifficulty)
+	method table SupportStartRun(table dataIn, Entity ownerEntity, table runStateHandle, string ownerProfileCode, integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs, any resources, string requestedRewardMode, table rivalSnapshotCandidates, table mutationDifficulty, string tacticalLoadout, string expeditionWave)
 		local data = dataIn
 		local squadComponentHandle = squadComponent
 		local characterDataRows = characterData
@@ -548,13 +656,15 @@ script PlayerRunStateSupportLogic extends Logic
 		local activeSquad = squadValidation.activeSquad
 		local activeMemberIds = squadValidation.activeMemberIds
 		local snapshots = squadValidation.snapshots
+		local loadout = _TacticalGearRunDomainLogic:ParseLoadout(tacticalLoadout or "")
+		if not loadout.ok then return runStateHandle:Failure(loadout.code, data.version) end
 		
 		local rewardMode = requestedRewardMode == "PRACTICE" and "PRACTICE" or "STANDARD"
 		local nextVersion = data.version + 1
 		local manualSeed = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_SELECTION_SEED_OFFSET") + nextVersion
 		local runId = _UtilLogic:NewGuid()
 		local rivalMatch = self:SupportBuildManualRivalMatch(ownerEntity, snapshots, dungeon, manualSeed,
-			nextVersion, rivalSnapshotCandidates, activeSquad.squadId, clientActionId)
+			nextVersion, rivalSnapshotCandidates, activeSquad.squadId, clientActionId, expeditionWave or "")
 		if rivalMatch.matched.ok == false then return runStateHandle:Failure(rivalMatch.matched.code, data.version) end
 		local ownedPublic = rivalMatch.ownedPublic
 		local matched = rivalMatch.matched
@@ -569,6 +679,23 @@ script PlayerRunStateSupportLogic extends Logic
 		end
 		local manualRun = _ManualExplorationLogic:CreateRunWithRivals(
 			manualSeed, snapshots, matched.parties, rivalMatch.partyCount)
+		if matched.matchingRule == "LEAGUE_LOADOUT_V3" or activeSquad.squadId == _SquadRuleCatalogLogic:GetLeagueSquadId() then
+			-- League matches keep the bag rules from before node loot: no cap, drops, pickups or dungeon equipment.
+			manualRun.nodeLootRuleVersion = nil
+		end
+		-- Worn equipment at entry, so the dungeon can swap and drop it (node loot runs only).
+		---@type PlayerInventoryComponent
+		local entryInventory = inventory
+		local entryViews = {}
+		if entryInventory ~= nil then
+			for _, characterId in ipairs(activeMemberIds) do
+				entryViews[characterId] = entryInventory:BuildDungeonEquipmentView(characterId)
+			end
+		else
+			-- No entry record means settlement removes nothing from the account; only in-run swaps are lost.
+			log_warning("DE-DUNGEON-EQUIP ENTRY_VIEW_SKIPPED reason=INVENTORY_NOT_READY run=" .. tostring(runId))
+		end
+		_DungeonEquipmentDomainLogic:InitPartyEquipment(manualRun, (manualRun.parties or {})[manualRun.playerPartyId], entryViews)
 		manualRun.leagueMatch = matched.matchingRule == "LEAGUE_LOADOUT_V3"
 		-- Pinned at start so a settlement only applies the league score-only payout to runs begun under it.
 		local leagueRewardRule = _SquadRuleCatalogLogic:ResolveLeagueRewardRule(activeSquad.squadId, rewardMode)
@@ -588,6 +715,11 @@ script PlayerRunStateSupportLogic extends Logic
 		if configured.ok ~= true then
 			return runStateHandle:Failure(configured.code or "NODE_LAYOUT_INVALID", data.version)
 		end
+		-- Merged dungeons (2026-10-24) split the parties into advance and rear waves; classic runs skip both steps.
+		local mergedRun = manualRun.leagueMatch ~= true and _MergedDungeonPolicyLogic:IsMergedDungeon(dungeon.dungeonId)
+		if mergedRun then
+			_ManualExplorationRunDomainLogic:ApplyMergedWaves(manualRun, expeditionWave or "")
+		end
 		local chargeResult = self:SupportChargeAndLockStartRun(rewardMode, {
 				resources = resources,
 				resourcesHandle = resourcesHandle,
@@ -596,9 +728,38 @@ script PlayerRunStateSupportLogic extends Logic
 		if chargeResult.ok ~= true then
 			return chargeResult.result
 		end
+		-- Carried gear is charged in the same dispatch unit of work; a failure here is rolled back with it.
+		---@type PlayerResourceComponent
+		local gearResources = resourcesHandle
+		---@type PlayerInventoryComponent
+		local gearInventory = inventory
+		if rewardMode == "PRACTICE" or manualRun.nodeLootRuleVersion == nil or manualRun.leagueMatch == true then
+			-- Practice and league settlements bring no bag items home, so potions stay in the account uncharged.
+			loadout = _TacticalGearRunDomainLogic:WithoutBagItems(loadout)
+		end
+		local gearCharge = _TacticalGearLedgerSupportLogic:ChargeLoadout(loadout, gearResources, gearInventory, clientActionId)
+		if not gearCharge.ok then return runStateHandle:Failure(gearCharge.code, data.version) end
+		local partyGear = _TacticalGearRunDomainLogic:BuildPartyGear(loadout, gearCharge.operationId)
+		if partyGear ~= nil then manualRun.parties[manualRun.playerPartyId].tacticalGear = partyGear end
+		-- Carried healing potions go into the exploration bag; rivals enter with their grade's potions (2026-10-24).
+		local carriedBag = _TacticalGearRunDomainLogic:StoreCarriedBagItems(manualRun.parties[manualRun.playerPartyId],
+			loadout, gearCharge.operationId)
+		if not carriedBag.ok then return runStateHandle:Failure(carriedBag.code, data.version) end
+		local rivalPotions = _TacticalGearRunDomainLogic:GrantRivalStartPotions(manualRun)
+		if not rivalPotions.ok then return runStateHandle:Failure(rivalPotions.code, data.version) end
+		if gearCharge.mutated then
+			log("DE-TACTICAL LOADOUT_CHARGED run=" .. tostring(runId) .. " gear=" .. tostring(tacticalLoadout))
+		end
 		---@type PlayerResourceComponent
 		local invasionResources = resourcesHandle
 		_ExplorationTestOverrideLogic:ConsumeInvasion(invasionResources, manualRun.environment)
+		-- A rear-wave player enters with the rear wave: the advance wave's head start is played out first.
+		if mergedRun then
+			local waveEntry = _ManualExplorationSimulationDomainLogic:AdvanceUntilRearWaveEntry(manualRun,
+				_ExplorationRunVersionLogic.GraphSchemaVersion, _ExplorationRunVersionLogic.RunRuleVersion,
+				_ExplorationRunVersionLogic.RunRulesVersion)
+			if waveEntry.ok ~= true then return runStateHandle:Failure(waveEntry.code or "WAVE_ENTRY_FAILED", data.version) end
+		end
 		local created = self:SupportCreateManualRunRecord(data, runStateHandle, ownerProfileCode, nextVersion,
 			clientActionId, runId, manualSeed, activeSquad, activeMemberIds, dungeon, manualRun, rewardMode,
 			chargeResult.chargeOperationId)
@@ -744,6 +905,18 @@ script PlayerRunStateSupportLogic extends Logic
 			end
 			refundMutated = refund.mutated == true
 		end
+		-- Carried tactical gear comes back on the same rule as the entry charge (one receipt per run). A caller
+		-- wiring this path must also put the Inventory domain in its unit of work.
+		if party ~= nil and (party.tacticalGear ~= nil or party.carriedBagItems ~= nil) then
+			---@type PlayerResourceComponent
+			local gearResources = resourcesHandle
+			local owner = gearResources ~= nil and gearResources.Entity or nil
+			---@type PlayerInventoryComponent
+			local gearInventory = owner ~= nil and owner:GetComponent("script.PlayerInventoryComponent") or nil
+			local gearRefund = _TacticalGearLedgerSupportLogic:RefundLoadout(party, gearResources, gearInventory, data.run.runId)
+			if not gearRefund.ok then return runStateHandle:Failure(gearRefund.code, data.version) end
+			refundMutated = refundMutated or gearRefund.mutated == true
+		end
 		characterDataRows:ClearRunLock(data.run.runId)
 		local cancelledRunId = data.run.runId
 		local nextVersion = data.version + 1
@@ -887,15 +1060,38 @@ script PlayerRunStateSupportLogic extends Logic
 			if playerParty.pendingNodeBattle ~= nil and playerParty.pendingNodeBattle.eventEliteDropBonusBp == nil then
 				playerParty.pendingNodeBattle.eventEliteDropBonusBp = snapshotResult.eventEliteDropBonusBp or 0
 			end
-			replay = _HeadlessCombatLogic:RunBattle(snapshotResult.snapshots, combatEncounter, battleSeed)
-			if rivalBattleMeta ~= nil then
-				rivalBattleMeta.resolution = { schemaVersion = 1,
-					battle = _AsyncSnapshotLogic:CopyValue(replay),
-					publicSummary = { winner = replay.winner, endTick = replay.endTick,
-						partyDamageDealt = replay.partyDamageDealt or 0,
-						partyDamageTaken = replay.partyDamageTaken or 0 } }
+			if self:SupportIsLiveManualCombat(data) then
+				-- LIVE_V1: the server clock owns the fight; HP, rewards and defeat commit when it ends.
+				return self:SupportStartLiveCombat(data, applied, playerParty, snapshotResult.snapshots, combatEncounter,
+					battleSeed, { percentCap = percentCap, percentFull = percentFull, bpFull = bpFull,
+						rewardWindowBefore = rewardWindowBefore, rewardWindowSourceKind = rewardWindowSourceKind,
+						rewardBefore = rewardBefore, journalCombatNodeId = journalCombatNodeId,
+						dropBattleKey = dropBattleKey, currentNodeId = currentNode ~= nil and (currentNode.nodeId or "") or "" })
 			end
+			replay = _HeadlessCombatLogic:RunBattle(snapshotResult.snapshots, combatEncounter, battleSeed)
+			self:SupportStoreRivalResolution(rivalBattleMeta, replay)
 		end
+		return self:SupportApplyManualCombatOutcome(data, runStateHandle, applied, playerParty, replay, currentNode,
+			percentCap, percentFull, bpFull, rewardWindowBefore, rewardWindowSourceKind, rewardBefore,
+			journalCombatNodeId, dropBattleKey)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportStoreRivalResolution(table rivalBattleMeta, table replay)
+		-- Fixes a resolved rival battle so a recovery reuses it instead of fighting again.
+		if rivalBattleMeta == nil then return end
+		rivalBattleMeta.resolution = { schemaVersion = 1,
+			battle = _AsyncSnapshotLogic:CopyValue(replay),
+			publicSummary = { winner = replay.winner, endTick = replay.endTick,
+				partyDamageDealt = replay.partyDamageDealt or 0,
+				partyDamageTaken = replay.partyDamageTaken or 0 } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportApplyManualCombatOutcome(table data, table runStateHandle, table appliedIn, table playerParty, table replay, table currentNode, integer percentCap, integer percentFull, integer bpFull, table rewardWindowBefore, string rewardWindowSourceKind, table rewardBefore, string journalCombatNodeId, string dropBattleKey)
+		-- Commits one finished monster or rival battle: HP, theme action, defeat or spoils, drops and journal.
+		local applied = appliedIn
+		local rivalBattleMeta = applied.stopReason == "RIVAL_REPLAY" and data.run.manual.pendingRivalBattle or nil
 		replay.presentationKind = applied.stopReason == "RIVAL_REPLAY" and "RIVAL" or "MONSTER"
 		replay.ambushAgainstPlayer = (rivalBattleMeta ~= nil and rivalBattleMeta.ambushAgainstPlayer == true)
 			or (playerParty.pendingNodeBattle ~= nil and playerParty.pendingNodeBattle.ambushSide == "MONSTER")
@@ -980,6 +1176,149 @@ script PlayerRunStateSupportLogic extends Logic
 		_ExplorationJournalDomainLogic:RecordOutcome(data.run.manual, finalParty, rewardBefore,
 			journalCombatNodeId, journalKind)
 		return { ok = true, replay = replay, applied = applied }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportIsLiveManualCombat(table data)
+		-- Only runs stamped at start use the server-paced stream; older runs keep the one-shot battle.
+		local manual = data ~= nil and data.run ~= nil and data.run.manual or nil
+		return manual ~= nil and (manual.rules or {}).manualCombatPacing == "LIVE_V1"
+			and data.run.storageModel == "EPHEMERAL_RUN_V1"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportStartLiveCombat(table data, table applied, table playerParty, table snapshots, table encounter, integer battleSeed, table context)
+		-- Opens the battle state without simulating ahead; the client receives only the spawn cues.
+		local manual = data.run.manual
+		local state = _HeadlessCombatLogic:BeginLiveBattle(snapshots, encounter, battleSeed)
+		if state == nil then return { ok = false, code = "COMBAT_LIVE_INVALID", version = data.version } end
+		local savedApplied = {}
+		for key, value in pairs(applied) do
+			if key ~= "run" then savedApplied[key] = _AsyncSnapshotLogic:CopyValue(value) end
+		end
+		local kind = applied.stopReason == "RIVAL_REPLAY" and "RIVAL" or "MONSTER"
+		manual.liveCombat = { schemaVersion = 1, kind = kind, combatId = 1,
+			streamId = "live:" .. tostring(data.run.runId) .. ":" .. tostring(manual.turn or 0)
+				.. ":" .. tostring(playerParty.commandIndex or 0),
+			runtime = state, cursor = #state.cues, ready = false, completed = false,
+			applied = savedApplied, context = context, ownerActionId = "" }
+		data.run.combat = { status = "RUNNING", winner = "", resolutionMode = "LIVE_V1" }
+		local replay = self:SupportBuildLiveCombatReplay(data)
+		local rivalBattleMeta = kind == "RIVAL" and manual.pendingRivalBattle or nil
+		replay.ambushAgainstPlayer = (rivalBattleMeta ~= nil and rivalBattleMeta.ambushAgainstPlayer == true)
+			or (playerParty.pendingNodeBattle ~= nil and playerParty.pendingNodeBattle.ambushSide == "MONSTER")
+		replay.ambushByPlayer = rivalBattleMeta ~= nil and rivalBattleMeta.ambushByPlayer == true
+		replay.preBattleDamageBp = rivalBattleMeta ~= nil and (rivalBattleMeta.preBattleDamageBp or 0) or 0
+		log("[VRF] DE-LIVE-COMBAT START run=" .. tostring(data.run.runId) .. " kind=" .. kind
+			.. " stream=" .. manual.liveCombat.streamId .. " spawnCues=" .. tostring(#state.cues))
+		return { ok = true, replay = replay, applied = applied }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportBuildLiveCombatReplay(table data)
+		-- The live roster replay: every cue already streamed, with the shared live identity fields.
+		local live = data.run.manual.liveCombat
+		local cues = {}
+		for index = 1, math.min(live.cursor, #(live.runtime.cues or {})) do
+			local cue = _AsyncSnapshotLogic:CopyValue(live.runtime.cues[index])
+			cue.sequence = index
+			table.insert(cues, cue)
+		end
+		local stepMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
+		return { simRuleVersion = _HeadlessCombatLogic.SimRuleVersion, streamMode = "LIVE", liveCombat = true,
+			presentationKind = live.kind, boss = false, runId = data.run.runId, dungeonId = data.run.dungeonId or "",
+			themeId = (live.runtime.encounter or {}).themeId or "",
+			-- Live transport identity is shared with boss rounds; a monster stream carries its own id here.
+			bossInstanceId = live.streamId, combatId = live.combatId, roundSerial = live.combatId,
+			ownedClientActionId = live.ownerActionId or "",
+			stepSeconds = stepMs / _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND"),
+			cueLimit = _HeadlessCombatLogic.MaxCues, cues = cues, currentTick = live.runtime.currentTick or 0,
+			terminal = live.completed == true, winner = live.completed == true and (live.winner or "") or nil }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportTakeLiveCombatChunk(table data)
+		-- New cues since the last delivery; END is released only together with its committed outcome.
+		local live = data.run.manual.liveCombat
+		local cues = live.runtime.cues or {}
+		if live.cursor >= #cues then return nil end
+		local chunk = { bossInstanceId = live.streamId, combatId = live.combatId, liveCombat = true, cues = {},
+			terminal = live.completed == true, currentTick = live.runtime.currentTick or 0 }
+		for index = live.cursor + 1, #cues do
+			local cue = _AsyncSnapshotLogic:CopyValue(cues[index])
+			cue.sequence = index
+			table.insert(chunk.cues, cue)
+		end
+		live.cursor = #cues
+		if live.completed == true then
+			chunk.winner = live.winner or ""
+			chunk.defeatPresentation = live.defeatPresentation
+			chunk.rewardSummary = live.rewardSummary
+		end
+		return chunk
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportCompleteLiveCombat(table data, table runStateHandle)
+		-- Runs on the server clock once the fight is decided; commits exactly what the one-shot path commits.
+		local manual = data.run.manual
+		local live = manual.liveCombat
+		local playerParty = manual.parties[manual.playerPartyId]
+		if live == nil or live.completed == true or playerParty == nil then return { ok = false, code = "LIVE_COMBAT_NOT_ACTIVE" } end
+		local context = live.context or {}
+		local alreadySent = live.cursor
+		local replay = _HeadlessCombatLogic:FinishLiveBattle(live.runtime)
+		local applied = _AsyncSnapshotLogic:CopyValue(live.applied)
+		local outcome = nil
+		if replay.winner == "RETREAT" then
+			-- A smoke bomb ended the fight: no defeat, injury, plunder or reward (tactical gear §4.2).
+			outcome = _TacticalGearCombatDomainLogic:ApplyLiveRetreatOutcome(data, runStateHandle, playerParty, replay)
+		else
+			local rivalBattleMeta = live.kind == "RIVAL" and manual.pendingRivalBattle or nil
+			self:SupportStoreRivalResolution(rivalBattleMeta, replay)
+			local currentNode = _ManualExplorationLogic:GetNodeForRun(manual, context.currentNodeId or "")
+			outcome = self:SupportApplyManualCombatOutcome(data, runStateHandle, applied, playerParty, replay, currentNode,
+				context.percentCap, context.percentFull, context.bpFull, context.rewardWindowBefore,
+				context.rewardWindowSourceKind, context.rewardBefore, context.journalCombatNodeId or "",
+				context.dropBattleKey or "")
+		end
+		if not outcome.ok then return outcome end
+		-- The rival outcome commits through a replacement run table; continue on the committed one.
+		manual = data.run.manual
+		live = manual.liveCombat
+		self:SupportFinalizeManualCommandSettlement(data, outcome.applied, context.bpFull)
+		-- Drops are decided only now; cues already on the client carry them in the END cue instead.
+		local deathDrops = {}
+		for index = 1, math.min(alreadySent, #replay.cues) do
+			local cue = replay.cues[index]
+			if string.upper(cue.type or "") == "DEATH" and cue.drops ~= nil then
+				table.insert(deathDrops, { unitId = cue.unitId, drops = _AsyncSnapshotLogic:CopyValue(cue.drops) })
+			end
+		end
+		local endCue = replay.cues[#replay.cues]
+		if endCue ~= nil and string.upper(endCue.type or "") == "END" and #deathDrops > 0 then endCue.deathDrops = deathDrops end
+		local resolved = outcome.applied
+		live.completed = true
+		live.winner = replay.winner
+		live.outcome = { stopReason = resolved.stopReason, rivalRetreated = resolved.rivalRetreated == true,
+			rivalRouted = _AsyncSnapshotLogic:CopyValue(resolved.rivalRouted),
+			rivalRetreat = _AsyncSnapshotLogic:CopyValue(resolved.rivalRetreat),
+			lastEventResult = _AsyncSnapshotLogic:CopyValue(resolved.lastEventResult) }
+		local defeat = manual.combatDefeat ~= nil and manual.combatDefeat.latest or nil
+		live.defeatPresentation = replay.winner ~= "PARTY" and defeat ~= nil
+			and _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(defeat) or nil
+		if resolved.rewardSummaryCandidate ~= nil and (live.ownerActionId or "") ~= "" then
+			local finalized = _ManualRewardSummaryDomainLogic:FinalizeImmediateCandidate(resolved.rewardSummaryCandidate,
+				live.ownerActionId, data.run.runId, data.version)
+			if finalized.ok then live.rewardSummary = _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(finalized.summary) end
+		end
+		-- The decided state stays only until ACK; the result summary is all the run keeps.
+		live.runtime = { cues = live.runtime.cues, currentTick = live.runtime.currentTick, maxTicks = live.runtime.maxTicks,
+			terminal = true }
+		log("[VRF] DE-LIVE-COMBAT COMPLETE run=" .. tostring(data.run.runId) .. " kind=" .. tostring(live.kind)
+			.. " winner=" .. tostring(replay.winner) .. " endTick=" .. tostring(replay.endTick)
+			.. " stop=" .. tostring(resolved.stopReason) .. " drops=" .. tostring(#deathDrops))
+		return { ok = true, code = "OK", replay = replay }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -1077,6 +1416,12 @@ script PlayerRunStateSupportLogic extends Logic
 				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL"), bpFull,
 				prepared.rewardWindowBefore, prepared.rewardWindowSourceKind, cells)
 		if not result.ok then prepared.confirmed = false return result end
+		local live = data.run.manual.liveCombat
+		if live ~= nil and live.completed ~= true and (live.ownerActionId or "") == "" then
+			-- The reward summary finalized on the server clock belongs to this START_COMBAT request.
+			live.ownerActionId = clientActionId
+			if result.replay ~= nil then result.replay.ownedClientActionId = clientActionId end
+		end
 		party.lastPlacementByCharacterId = rememberedCells
 		data.run.manual.preparedCombat = nil
 		self:SupportFinalizeManualCommandSettlement(data, result.applied, bpFull)
@@ -1126,6 +1471,15 @@ script PlayerRunStateSupportLogic extends Logic
 				effectiveDungeonId = _MutationDifficultyPolicyLogic:ResolveEncounterDungeonId(dungeonId, mutationDifficulty.monsterTier)
 				effectiveGradeOrder = _MutationDifficultyPolicyLogic:ResolveEncounterGradeOrder(mutationDifficulty.monsterTier)
 			end
+			-- Merged dungeons read the band's source dungeon (the inner one for bosses, the outer boss as mid-boss).
+			local mergedCombat = _MergedDungeonPolicyLogic:ResolveCombatSource(data.run.manual,
+				playerParty.pendingNodeBattle ~= nil and (playerParty.pendingNodeBattle.nodeId or playerParty.nodeId)
+					or playerParty.nodeId, encounterKind)
+			if mergedCombat ~= nil then
+				effectiveDungeonId = mergedCombat.dungeonId
+				effectiveGradeOrder = mergedCombat.gradeOrder
+				repositoryKind = mergedCombat.repositoryKind
+			end
 			local combatEncounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
 				effectiveDungeonId, repositoryKind, data.run.seed + data.run.manual.turn,
 				effectiveGradeOrder,
@@ -1143,6 +1497,9 @@ script PlayerRunStateSupportLogic extends Logic
 		if encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS" or encounterKind == "DIMENSIONAL_BOSS" then
 			_ManualExplorationBossDomainLogic:ApplyPersistentBossHpToEncounter(
 				data.run.manual, combatEncounter, encounterKind)
+		elseif encounterKind == "MID_BOSS" then
+			_MergedMidBossDomainLogic:ApplyPersistentHpToEncounter(data.run.manual, combatEncounter,
+				_MergedMidBossDomainLogic:GetSeatId(playerParty.pendingNodeBattle, playerParty.nodeId))
 		end
 			local mutation = data.run.manual.environment.weeklyMutation
 			-- Custom mutation difficulty owns its exact +20/+40/+80% attack scaling below. Keep the
@@ -1293,6 +1650,8 @@ script PlayerRunStateSupportLogic extends Logic
 		log("DE-MANUAL RIVAL_PLUNDER_APPLIED battleKey=" .. tostring(keyResult.battleKey)
 			.. " outcome=" .. tostring(playerWon and "GAIN" or "LOSS")
 			.. " supply=" .. tostring(planned.plan.supplyAmount)
+			.. " supplyGain=" .. tostring(planned.plan.winnerSupplyGain or "")
+			.. " supplyLoss=" .. tostring(planned.plan.loserSupplyLoss or "")
 			.. " items=" .. tostring(planned.plan.itemUnits)
 			.. " progressionItems=" .. tostring(planned.plan.progressionItemUnits or 0))
 		return { ok = true, code = "OK", applied = applied }

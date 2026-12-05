@@ -1,5 +1,7 @@
 @Logic
 script OperatorWorkspaceUILogic extends Logic
+	-- One persistent Lua table owns these wait slots; never pass native _T as a table argument.
+	property table RequestWaitScope = {}
 
 	property table PolicyRules = nil
 	property number DataRefreshSeconds = 30
@@ -98,45 +100,89 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Advance display-only reads and action controls; mutations are never retried here.
+		-- Request lifetime belongs to the common observer; refresh never resubmits a mutation.
 		self:PollDataRefresh(delta)
 		self:RenderDraftActions()
-		if self._T.readTimeouts == nil then self._T.readTimeouts = {} end
-		for _, key in ipairs({ "mailRequest", "restorePreviewRequest" }) do
-			if _OperatorWorkspaceViewSupportLogic:AdvanceReadTimeout(self._T.readTimeouts, key, self._T[key] or "", delta, self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS) then
-				self:ClearApproval()
-				_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:Reason("READ_TIMEOUT"))
+		for _,slot in ipairs({"formRequest","resumeRequest","cancelRequest"}) do
+			local pending=_OperatorCommandWaitLogic:Current(self.RequestWaitScope,slot)
+			if pending~=nil and not pending.ports.currentActor() then _OperatorCommandWaitLogic:Discard(self.RequestWaitScope);break end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TrackMutation(string slot, string operation, string requestId)
+		-- Frozen page ownership controls display only; the private original mutation ID outlives navigation.
+		local visit,version,page=self.VisitId,self._T.pageVersion or 0,self.PageId
+		local actor=_UserService.LocalPlayer
+		local businessId=self._T.operationId or ""
+		local businessProfile=self._T.resultProfile or ""
+		local current=function()
+			return self.VisitId==visit and (self._T.pageVersion or 0)==version and self.PageId==page
+				and isvalid(actor) and actor==_UserService.LocalPlayer
+				and self.AdminContext~=nil and self.AdminContext.ReadVisible()
+		end
+		_OperatorCommandWaitLogic:Begin(self.RequestWaitScope,slot,operation,requestId,{
+			current=current,
+			businessId=businessId,businessProfile=businessProfile,
+			currentActor=function()return isvalid(actor) and actor==_UserService.LocalPlayer end,
+			canCompleteFailure=function(code,payload)return type(payload)=="table" and payload.effectState=="NOT_STARTED" end,
+			release=function(record,hard)
+				if hard and self._T[slot]==requestId then self._T[slot]="" end
+				if not current() then return end
+				local text=_PresentationCopyCatalogLogic:Text("ui.p2.command.result_timeout")
+				_OperatorWorkspaceViewSupportLogic:SetText("StatusText",text)
+				if page=="OPERATION_RESULT" then _OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/Body",text) end
+			end,
+			read=function(action,originalId,queryId)
+				if not isvalid(actor) or actor~=_UserService.LocalPlayer then return end
+				---@type GameRequestBridgeComponent
+				local bridge=actor:GetComponent("script.GameRequestBridgeComponent")
+				if not isvalid(bridge) then return end
+				if slot~="formRequest" and businessId~="" then
+					_GameRequestBridgeFeatureLogic:RequestGetOperatorOperation(bridge,businessId,queryId)
+				else _GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge,action,originalId,queryId) end
+			end,
+			complete=function(record,ok,code,metadata)
+				if self._T[slot]==requestId then self._T[slot]="" end
+				if not metadata or not current() then return end
+				local text=_PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter.generic_ok")
+				_OperatorWorkspaceViewSupportLogic:SetText("StatusText",text)
+				if page=="OPERATION_RESULT" then _OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/Body",text) end
+			end})
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnMutationObserved(PersistenceObservedResultEvent event)
+		-- Metadata proves only an original request acknowledgement, never a reconstructed report or asset grant.
+		for _,slot in ipairs({"formRequest","resumeRequest","cancelRequest"}) do
+			_OperatorCommandWaitLogic:Observed(self.RequestWaitScope,slot,event.QueryId,event.Operation,event.RequestId,event.Known,event.Ok,event.Code)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnMutationStatus(UIPresentationEvent event)
+		-- A terminal state of the exact existing job proves its business outcome, without Resume/Cancel replay.
+		if event.Topic~="REQUEST_RESULT" or event.Action~="GetOperatorOperation" then return end
+		local envelope=_UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,event.Action,event.PayloadJson,"REQUEST_RESULT")
+		if envelope==nil or not envelope.ok then return end
+		for _,slot in ipairs({"resumeRequest","cancelRequest"}) do
+			local pending=_OperatorCommandWaitLogic:Current(self.RequestWaitScope,slot)
+			if pending~=nil and pending.queries[envelope.clientActionId] and pending.ports.currentActor() then
+				local payload=_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,event.Action)
+				local job=type(payload)=="table" and payload.operation or nil
+				if type(job)~="table" or job.id~=pending.ports.businessId
+					or (pending.ports.businessProfile~="" and job.targetProfileCode~=pending.ports.businessProfile) then return end
+				local terminal=job.state=="CANCELED" or (slot=="resumeRequest" and (job.state=="COMPLETED" or job.state=="COMMITTED"))
+				if not terminal then return end
+				local visible=pending.ports.current()
+				_OperatorCommandWaitLogic:Response(self.RequestWaitScope,slot,pending.id,true,"OK",payload)
+				if visible then self:ApplyCommit({operationId=job.id,effectState=job.state,auditState=job.auditState,
+					targetProfileCode=job.targetProfileCode},true,"OK") end
+				return
 			end
 		end
-		for _, key in ipairs({ "formRequest", "resumeRequest", "cancelRequest" }) do
-			if _OperatorWorkspaceViewSupportLogic:AdvanceRequestTimeout(self._T.readTimeouts, key, self._T[key] or "", delta, self:GetPolicy().OPS_UI_COMMAND_TIMEOUT_SECONDS) then
-				-- A timeout is an unknown result. Keep its identity for a late reply, never resend it here.
-				local actions = { formRequest = "ExecuteOperatorForm", resumeRequest = "ResumeOperatorOperation", cancelRequest = "CancelOperatorOperation" }
-				self:TrackLateReply(self._T[key], actions[key])
-				self._T[key] = ""
-				_OperatorWorkspaceViewSupportLogic:SetText("StatusText", _PresentationCopyCatalogLogic:Text("ui.p2.command.result_timeout"))
-				if self.PageId == "OPERATION_RESULT" then
-					_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/Body", _PresentationCopyCatalogLogic:Text("ui.p2.command.result_timeout"))
-				end
-			end
-		end
-		local reads = { "caseListRequest", "caseReadRequest", "bulkListRequest", "auditDetailRequest", "restrictionRequest", "statusRequest", "deliveryRequest" }
-		for _, key in ipairs(reads) do
-			if _OperatorWorkspaceViewSupportLogic:AdvanceReadTimeout(self._T.readTimeouts, key, self._T[key] or "", delta, self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS) then
-				self._T[key] = ""
-				self._T.nextGridPage = nil
-				local path = "PageHost/GridPage/Coverage"
-				if key == "restrictionRequest" then path = "PageHost/ActionPage/ErrorText"
-				elseif key == "statusRequest" or key == "deliveryRequest" then path = "PageHost/ResultPage/Body" end
-				_OperatorWorkspaceViewSupportLogic:SetText(path, _OperatorWorkspaceViewSupportLogic:Reason("READ_TIMEOUT"))
-				log_warning("DE-OPS WORKSPACE_READ_TIMEOUT kind=" .. key)
-			end
-		end
-		if self.PageId ~= "ACCOUNT_EXPORT" or (self._T.exportRequest or "") == "" then return end
-		self._T.exportRequestAge = (self._T.exportRequestAge or 0) + delta
-		if self._T.exportRequestAge < self:GetPolicy().OPS_UI_EXPORT_TIMEOUT_SECONDS then return end
-		self._T.exportRequest = ""
-		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ExportPage/Info", _OperatorWorkspaceViewSupportLogic:W("export_timeout"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -153,6 +199,9 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		-- End display read callbacks for the discarded workspace visit.
+		_OperatorReadWaitLogic:CloseAll(self.RequestWaitScope)
+		_OperatorCommandWaitLogic:Discard(self.RequestWaitScope)
 		-- Evict protected display data at the client session boundary.
 		self:ClearReadCache()
 		-- Release input listeners and grid callbacks along with the existing button listeners.
@@ -216,8 +265,11 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ClearApproval()
+		-- End only preview read observers; mutation identities remain separate.
+		_OperatorReadWaitLogic:Close(self.RequestWaitScope,"mailRequest");_OperatorReadWaitLogic:Close(self.RequestWaitScope,"restorePreviewRequest")
 		-- A reviewed server plan authorizes one draft, not the next form using these controls.
 		self._T.previewId = "" self._T.highRisk = false
+		self._T.previewDeliveryId = nil
 		self._T.approvedKind = "" self._T.approvedTarget = ""
 		self._T.mailRequest = "" self._T.restorePreviewRequest = ""
 		if _OperatorPlayerManagementUILogic ~= nil and _OperatorPlayerManagementUILogic.ClearApproval ~= nil then
@@ -282,6 +334,7 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		_OperatorConnectionUILogic:ResetSession()
+		if _OperatorAccountRepairUILogic ~= nil then _OperatorAccountRepairUILogic:SetVisible(false) end
 		-- Invalidates the current workspace visit without disconnecting lifetime handlers or resubmitting mutations.
 		self:Invalidate()
 	end
@@ -318,6 +371,12 @@ script OperatorWorkspaceUILogic extends Logic
 		self.PageId = state.pageId or "ACCOUNTS"
 		self._T.customMailAsset = state.customMailAsset
 		self._T.customMailPicker = state.customMailPicker == true
+		-- A global mail quantity form is not restored by itself; Back returns to its item grid.
+		if self.PageId == "GLOBAL_MAIL_ASSET_PICK" or self.PageId == "GLOBAL_MAIL_ASSET_EDIT" then
+			self._T.customMailAsset = nil
+			self.PageId = "GLOBAL_MAIL_ASSET_PICK"
+			self:Show(self.PageId) self:FilterAssetGrid("ALL") return
+		end
 		if self.PageId == "COMPENSATION_PICK" and self._T.customMailPicker then
 			self.DraftKind="COMPENSATION" self._T.draftTarget=self.ProfileCode
 			self:Show(self.PageId) self:FilterAssetGrid("ALL") return
@@ -373,6 +432,10 @@ script OperatorWorkspaceUILogic extends Logic
 			and pageId ~= "COMPENSATION_REVIEW" and pageId ~= "COMPENSATION_PICK" and pageId ~= "RESTORE_REVIEW"
 			and pageId ~= "RESTRICT_EDIT" and pageId ~= "FLAG_EDIT" and pageId ~= "ROLE_EDIT"
 			and pageId ~= "CASE_CREATE" and pageId ~= "CASE_EDIT" and pageId ~= "BULK_EDIT" and pageId ~= "NOTICE_EDIT" and pageId ~= "GLOBAL_MAIL_EDIT" then self:ResetDraft() end
+		-- The hand-written global mail survives its own pickers and a failed send; any other page discards it.
+		local mailPages = { GLOBAL_MAIL = true, GLOBAL_MAIL_ASSET_PICK = true, GLOBAL_MAIL_ASSET_EDIT = true,
+			MAIL_TEMPLATE_PICK = true, OPERATION_RESULT = true }
+		if not mailPages[pageId] then _GlobalMailComposeUILogic:Reset() end
 		if pageId ~= self.PageId then self:ResetGrid() end
 		self.PageId = pageId
 		self:Show(pageId)
@@ -397,21 +460,24 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/AccountButton", self.ProfileCode ~= "")
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/AuditButton", true)
 		_OperatorWorkspaceViewSupportLogic:SetText("StatusText", "")
-		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/TemplatePicker", pageId == "BULK_EDIT")
+		local repairPage = _OperatorAccountRepairUILogic ~= nil and pageId == _OperatorAccountRepairUILogic.PageId
+		if _OperatorAccountRepairUILogic ~= nil then _OperatorAccountRepairUILogic:SetVisible(repairPage) end
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/TemplatePicker", pageId == "BULK_EDIT" or repairPage)
 		-- The paid/free checkbox belongs to the editable reclaim/mail drafts only; review pages show the result in the body.
-		local gradePage = pageId == "RECLAIM_EDIT" or pageId == "COMPENSATION_EDIT" or pageId == "BULK_EDIT"
+		local gradePage = pageId == "RECLAIM_EDIT" or pageId == "COMPENSATION_EDIT" or pageId == "BULK_EDIT" or pageId == "GLOBAL_MAIL_ASSET_EDIT"
 		_OperatorWorkspaceViewSupportLogic:ShowCrystalGrade(self.CrystalChoice and gradePage, self.CrystalGrade)
 		local grid = pageId == "CASE_LIST" or pageId == "CASE_FIELDS" or pageId == "BULK_JOBS" or pageId == "ACCOUNTS" or pageId == "AUDIT" or pageId == "EVENTS" or pageId == "ANNOUNCEMENTS"
 			or pageId == "FLAGS" or pageId == "GLOBAL_MAIL" or pageId == "COMPENSATION_PICK" or pageId == "MAIL_TEMPLATE_PICK" or (string.sub(pageId, 1, 8) == "ACCOUNT_" and pageId ~= "ACCOUNT_EXPORT")
 		local action = pageId == "CASE_CREATE" or pageId == "CASE_EDIT" or pageId == "RECLAIM_EDIT" or pageId == "RECLAIM_REVIEW" or pageId == "COMPENSATION_EDIT"
 			or pageId == "COMPENSATION_REVIEW" or pageId == "RESTORE_REVIEW" or pageId == "RESTRICT_EDIT"
-			or pageId == "FLAG_EDIT" or pageId == "ROLE_EDIT" or pageId == "BULK_EDIT" or pageId == "NOTICE_EDIT" or pageId == "GLOBAL_MAIL_EDIT"
+			or pageId == "FLAG_EDIT" or pageId == "ROLE_EDIT" or pageId == "BULK_EDIT" or pageId == "NOTICE_EDIT" or pageId == "GLOBAL_MAIL_EDIT" or repairPage
+			or pageId == "GLOBAL_MAIL_ASSET_EDIT"
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage", grid)
-		local assetPicker = pageId == "COMPENSATION_PICK" and self._T.customMailPicker == true
+		local assetPicker = (pageId == "COMPENSATION_PICK" and self._T.customMailPicker == true) or pageId == "GLOBAL_MAIL_ASSET_PICK"
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/AssetPage",assetPicker)
 		if assetPicker then _OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage",false) end
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage", action)
-		self:ShowMailAssetIcon(action and self._T.customMailAsset ~= nil and self.DraftKind == "COMPENSATION")
+		self:ShowMailAssetIcon(action and self._T.customMailAsset ~= nil and (self.DraftKind == "COMPENSATION" or self.DraftKind == "GLOBAL_MAIL_ASSET"))
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage", pageId == "OPERATION_RESULT")
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ExportPage", pageId == "ACCOUNT_EXPORT")
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/CancelPending", false)
@@ -444,14 +510,15 @@ script OperatorWorkspaceUILogic extends Logic
 			BULK_JOBS = _OperatorWorkspaceViewSupportLogic:W("title_bulk_jobs"), MAIL_TEMPLATE_PICK = _OperatorWorkspaceViewSupportLogic:W("title_mail_template_pick"), GLOBAL_MAIL = _OperatorWorkspaceViewSupportLogic:W("title_global_mail"), RECLAIM_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_reclaim_edit"), RECLAIM_REVIEW = _OperatorWorkspaceViewSupportLogic:W("title_reclaim_review"),
 			COMPENSATION_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_compensation_edit"), COMPENSATION_PICK = _OperatorWorkspaceViewSupportLogic:W("title_compensation_pick"), COMPENSATION_REVIEW = _OperatorWorkspaceViewSupportLogic:W("title_compensation_review"), RESTORE_REVIEW = _OperatorWorkspaceViewSupportLogic:W("title_restore_review"),
 			ACCOUNT_EXPORT = _OperatorWorkspaceViewSupportLogic:W("title_account_export"), OPERATION_RESULT = _OperatorWorkspaceViewSupportLogic:W("title_operation_result"), TOOLS = _OperatorWorkspaceViewSupportLogic:W("title_tools"), TEST_TOOLS = _OperatorWorkspaceViewSupportLogic:W("title_test_tools"), RESTRICT_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_restrictions"),
-			FLAG_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_flag_edit"), ROLE_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_role_edit"), BULK_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_bulk_edit"), NOTICE_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_notice_edit"), GLOBAL_MAIL_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_global_mail") }
+			FLAG_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_flag_edit"), ROLE_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_role_edit"), BULK_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_bulk_edit"), NOTICE_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_notice_edit"), GLOBAL_MAIL_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_global_mail"),
+			GLOBAL_MAIL_ASSET_PICK = _OperatorWorkspaceViewSupportLogic:W("title_global_mail_asset_pick"), GLOBAL_MAIL_ASSET_EDIT = _OperatorWorkspaceViewSupportLogic:W("title_global_mail_asset_edit") }
 		_OperatorWorkspaceViewSupportLogic:SetText("PageTitle", titles[pageId] or pageId)
 		_OperatorWorkspaceViewSupportLogic:SetText("Breadcrumb", account and string.format(_OperatorWorkspaceViewSupportLogic:W("breadcrumb_account"), self.ProfileCode, titles[pageId] or "")
 			or string.format(_OperatorWorkspaceViewSupportLogic:W("breadcrumb_ops"), titles[pageId] or pageId))
 		local hints = { CASE_LIST = _OperatorWorkspaceViewSupportLogic:W("hint_case_list"), CASE_FIELDS = _OperatorWorkspaceViewSupportLogic:W("hint_case_fields"), ACCOUNTS = _OperatorWorkspaceViewSupportLogic:W("hint_accounts"), ACCOUNT_OVERVIEW = _OperatorWorkspaceViewSupportLogic:W("hint_account_overview"), ACCOUNT_RESOURCES = _OperatorWorkspaceViewSupportLogic:W("hint_resources"),
 			ACCOUNT_CHARACTERS = _OperatorWorkspaceViewSupportLogic:W("hint_characters"), COMPENSATION_PICK = _OperatorWorkspaceViewSupportLogic:W("hint_compensation_pick"),
 			FLAGS = _OperatorWorkspaceViewSupportLogic:W("hint_flags"), EVENTS = _OperatorWorkspaceViewSupportLogic:W("hint_events"), ANNOUNCEMENTS = _OperatorWorkspaceViewSupportLogic:W("hint_announcements"), MAIL_TEMPLATE_PICK = _OperatorWorkspaceViewSupportLogic:W("hint_mail_template_pick"),
-			GLOBAL_MAIL = _OperatorWorkspaceViewSupportLogic:W("hint_global_mail") }
+			GLOBAL_MAIL = _OperatorWorkspaceViewSupportLogic:W("hint_global_mail"), GLOBAL_MAIL_ASSET_PICK = _OperatorWorkspaceViewSupportLogic:W("hint_global_mail_asset_pick") }
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHint", hints[pageId] or _OperatorWorkspaceViewSupportLogic:W("hint_back"))
 		local primary = account or pageId == "CASE_LIST" or pageId == "CASE_FIELDS"
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PrimaryAction", primary)
@@ -479,6 +546,7 @@ script OperatorWorkspaceUILogic extends Logic
 			_OperatorAccountResetUILogic:Enter()
 		end
 		if connectionPage then _OperatorConnectionUILogic:Enter() end
+		if repairPage then _OperatorAccountRepairUILogic:Enter(self.ProfileCode) end
 		self:RenderDraftActions()
 		self:RenderDataFreshness()
 	end
@@ -521,6 +589,12 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnAction(string action)
+		-- The fixed repair form owns its controls and cannot fall through to generic asset mutations.
+		if _OperatorAccountRepairUILogic ~= nil and self.PageId == _OperatorAccountRepairUILogic.PageId then
+			if action == "PageHost/ActionPage/ReviewButton" then _OperatorAccountRepairUILogic:Review() return end
+			if action == "PageHost/ActionPage/CommitButton" then _OperatorAccountRepairUILogic:Commit() return end
+			if action == "MAIL_TEMPLATE_PICK" then _OperatorAccountRepairUILogic:CycleRecipe() return end
+		end
 		if action == "CRYSTAL_PAID" or action == "CRYSTAL_FREE" then self:ChooseCrystalGrade(action == "CRYSTAL_PAID" and "PAID" or "FREE") return end
 		if string.sub(action, 1, 8) == "CATEGORY" then self:CategoryAction(tonumber(string.sub(action, 9)) or 0) return end
 		if string.sub(action, 1, 9) == "CODE_COPY" then self:SelectAccountCode(tonumber(string.sub(action, 10)) or 0) return end
@@ -569,6 +643,10 @@ script OperatorWorkspaceUILogic extends Logic
 		end
 		if self.PageId == "TEST_TOOLS" then self:RunTool(action) return end
 		if self.PageId == "TOOLS" then
+			if action == "PageHost/ToolsPage/Diagnostics" then
+				if _OperatorAccountRepairUILogic ~= nil and _OperatorAccountRepairUILogic:CanRepair() then self:NavigatePage(_OperatorAccountRepairUILogic.PageId) end
+				return
+			end
 			if action == "PageHost/ToolsPage/Console" then self:NavigatePage("OPS_CONNECTION") return end
 			if action == "PageHost/ToolsPage/Events" then self:ShowCatalog("FLAGS") return end
 			if action == "PageHost/ToolsPage/Notices" then self:BeginRole() return end
@@ -713,6 +791,8 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetGrid()
+		-- End display read callbacks for the discarded workspace visit.
+		_OperatorReadWaitLogic:CloseAll(self.RequestWaitScope)
 		-- Save public last-good presentation before invalidating the current query owner.
 		self:SaveReadView()
 		self._T.viewMeta = nil
@@ -1100,7 +1180,8 @@ script OperatorWorkspaceUILogic extends Logic
 	method void ChooseCrystalGrade(string grade)
 		-- Checks one box (the two are exclusive). A changed choice voids any earlier server review.
 		if not self.CrystalChoice then return end
-		if self.PageId ~= "RECLAIM_EDIT" and self.PageId ~= "COMPENSATION_EDIT" and self.PageId ~= "BULK_EDIT" then return end
+		if self.PageId ~= "RECLAIM_EDIT" and self.PageId ~= "COMPENSATION_EDIT" and self.PageId ~= "BULK_EDIT"
+			and self.PageId ~= "GLOBAL_MAIL_ASSET_EDIT" then return end
 		if self.CrystalGrade ~= grade then self:ClearApproval() end
 		self.CrystalGrade = grade
 		_OperatorWorkspaceViewSupportLogic:ShowCrystalGrade(true, grade)
@@ -1221,6 +1302,66 @@ script OperatorWorkspaceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void BeginGlobalMailAsset()
+		-- Opens the item grid for a hand-written global mail; the typed draft stays in the compose logic.
+		local admin = self.AdminContext
+		if admin.GetCurrentTab() ~= "MAIL" or admin.GetSelectedIndex() ~= 0 then return end
+		_GlobalMailComposeUILogic:Detach()
+		self:NavigatePage("GLOBAL_MAIL_ASSET_PICK")
+		self:FilterAssetGrid("ALL")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenGlobalMailAsset(table row)
+		-- Quantity form for one attachment line. Nothing is sent: the draft is reviewed as a whole later.
+		if row == nil then return end
+		self:NavigatePage("GLOBAL_MAIL_ASSET_EDIT")
+		self._T.customMailAsset = row
+		self.DraftKind = "GLOBAL_MAIL_ASSET"
+		self.DraftAssetId = row.id self.DraftAssetKind = row.kind
+		self.CrystalChoice = false self.CrystalGrade = ""
+		_OperatorWorkspaceViewSupportLogic:SetFieldLabels(_OperatorWorkspaceViewSupportLogic:W("field_quantity"), "", "")
+		for _, name in ipairs({ "Reason", "ReasonLabel", "CaseId", "CaseLabel" }) do
+			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/" .. name, false)
+		end
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Quantity", "1")
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W("global_mail_asset_body"),
+			self:MailAssetName(row), tostring(row.maxQuantity)))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("global_mail_attach"))
+		self:RenderDraftActions()
+		if row.id == "dimension_crystal" then self:BeginCrystalChoice() end
+		self:ShowMailAssetIcon(true)
+		log("DE-OPS GLOBAL_MAIL_ASSET_SELECTED kind=" .. tostring(row.kind) .. " id=" .. tostring(row.id))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AttachGlobalMailAsset()
+		-- Adds the line to the draft and returns to the editor with the typed title, body and checkboxes.
+		local row = self._T.customMailAsset
+		if row == nil then return end
+		local text = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Quantity")
+		local quantity = string.match(text, "^%d+$") ~= nil and tonumber(text) or nil
+		local maximum = tonumber(row.maxQuantity) or 0
+		if quantity == nil or quantity < 1 or (maximum > 0 and quantity > maximum) then
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", string.format(_OperatorWorkspaceViewSupportLogic:W("global_mail_quantity_invalid"), tostring(row.maxQuantity)))
+			return
+		end
+		local kind, id, name = tostring(row.kind), tostring(row.id), self:MailAssetName(row)
+		if self.CrystalChoice then
+			if self.CrystalGrade == "" then
+				_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:W("crystal_grade_required"))
+				return
+			end
+			-- Paid crystals use the same synthetic wallet id as personal mail; the server grants them only from an active campaign.
+			if self.CrystalGrade == "PAID" then kind, id, name = "WALLET", "paid_dimension_crystal", _OperatorWorkspaceViewSupportLogic:W("crystal_grade_paid_asset")
+			else name = _OperatorWorkspaceViewSupportLogic:W("crystal_grade_free_asset") end
+		end
+		_GlobalMailComposeUILogic:AddAsset(kind, id, math.floor(quantity), name)
+		self:NavigatePage("GLOBAL_MAIL")
+		self.AdminContext.NewEntry()
+	end
+
+	@ExecSpace("ClientOnly")
 	method void BeginRole()
 		self:ResetDraft()
 		self:NavigatePage("ROLE_EDIT")
@@ -1288,6 +1429,7 @@ script OperatorWorkspaceUILogic extends Logic
 			or (self._T.restorePreviewRequest or "") ~= "" then return end
 		if (_OperatorPlayerManagementUILogic.IsCommitPending and _OperatorPlayerManagementUILogic:IsCommitPending() or _OperatorPlayerManagementUILogic.CommitRequestId ~= "") or self._T.mailRequestInFlight == true or self._T.restoreInFlight == true then return end
 		if self.PageId == "CASE_CREATE" or self.PageId == "CASE_EDIT" then self:SaveCase() return end
+		if self.PageId == "GLOBAL_MAIL_ASSET_EDIT" then self:AttachGlobalMailAsset() return end
 		self:ClearApproval()
 		local reason = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Reason")
 		local quantity = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Quantity")
@@ -1316,6 +1458,7 @@ script OperatorWorkspaceUILogic extends Logic
 			local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 			if bridge == nil then return end
 			self._T.restorePreviewRequest = "restore-preview-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+			self:TrackRead("restorePreviewRequest","PreviewOperatorRestore",self._T.restorePreviewRequest)
 			_GameRequestBridgeFeatureLogic:RequestPreviewOperatorRestore(bridge, _HttpService:JSONEncode({
 				sourceOperationId = self._T.restoreSource or "", reason = reason }), self._T.restorePreviewRequest)
 			return
@@ -1469,6 +1612,7 @@ script OperatorWorkspaceUILogic extends Logic
 			request.templateId="OPERATOR_CUSTOM"
 			request.assets={{kind=selected.kind,id=selected.id,quantity=quantity}}
 		end
+		self:TrackRead("mailRequest","PreviewOperatorCompensation",self._T.mailRequest)
 		_GameRequestBridgeFeatureLogic:RequestPreviewOperatorCompensation(bridge, _HttpService:JSONEncode(request), self._T.mailRequest)
 	end
 
@@ -1482,7 +1626,7 @@ script OperatorWorkspaceUILogic extends Logic
 				local captured=path
 				self._T.assetInputHandlers[path]={entity=entity,connection=entity:ConnectEvent(TextInputValueChangeEvent,function()
 					if captured=="PageHost/AssetPage/Search" then
-						if self.PageId=="COMPENSATION_PICK" and self._T.customMailPicker then self:FilterAssetGrid(self._T.assetCategory or "ALL") end
+						if (self.PageId=="COMPENSATION_PICK" and self._T.customMailPicker) or self.PageId=="GLOBAL_MAIL_ASSET_PICK" then self:FilterAssetGrid(self._T.assetCategory or "ALL") end
 					else self:InvalidateAssetReview() end
 				end)}
 			end
@@ -1531,7 +1675,12 @@ script OperatorWorkspaceUILogic extends Logic
 			local visual=_PresentationAssetCatalogLogic:GetEquipmentVisual(row.id)
 			return visual ~= nil and (visual.displayName or visual.name or row.name or row.id) or (row.name or row.id)
 		end
-		return _OperatorOperationPresenterLogic:AssetName(row.id)
+		local name=_OperatorOperationPresenterLogic:AssetName(row.id)
+		-- Paid and free balances of one item are separate IDs with the same name and icon; say which one is granted.
+		local origin=_PaidRandomConsumablePolicyLogic.FreeIds[row.id]~=nil and "crystal_grade_paid"
+			or _PaidRandomConsumablePolicyLogic:IsFree(row.id) and "crystal_grade_free" or ""
+		if origin=="" then return name end
+		return string.format(_OperatorWorkspaceViewSupportLogic:W("asset_origin_format"),name,_OperatorWorkspaceViewSupportLogic:W(origin))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1549,7 +1698,8 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void FilterAssetGrid(string category)
 		-- Search the cached catalog and virtualize its cells; no account read or payment occurs here.
-		if self.PageId~="COMPENSATION_PICK" or not self._T.customMailPicker then return end
+		local globalMail=self.PageId=="GLOBAL_MAIL_ASSET_PICK"
+		if not globalMail and (self.PageId~="COMPENSATION_PICK" or not self._T.customMailPicker) then return end
 		self._T.assetCategory=category self._T.filteredAssets={}
 		local search=_OperatorWorkspaceViewSupportLogic:Control("PageHost/AssetPage/Search")
 		if isvalid(search) then search.TextGUIRendererInputComponent.PlaceHolder=_OperatorWorkspaceViewSupportLogic:W("asset_search") end
@@ -1559,7 +1709,9 @@ script OperatorWorkspaceUILogic extends Logic
 			local rowCategory=row.kind=="EQUIPMENT" and "EQUIPMENT" or row.category=="SKILL" and "SKILL"
 				or row.category=="CURRENCY" and "CURRENCY" or "ITEM"
 			local name=self:MailAssetName(row)
-			if (category=="ALL" or category==rowCategory) and (query=="" or string.find(string.lower(name.." "..row.id),query,1,true)~=nil) then
+			-- Campaign claims never pay energy or league passes (GrantAttachmentWithApproval), so they are not offered.
+			local offered=not globalMail or (row.kind~="ENERGY" and row.kind~="LEAGUE_TICKET")
+			if offered and (category=="ALL" or category==rowCategory) and (query=="" or string.find(string.lower(name.." "..row.id),query,1,true)~=nil) then
 				table.insert(self._T.filteredAssets,row)
 			end
 		end
@@ -1582,7 +1734,8 @@ script OperatorWorkspaceUILogic extends Logic
 		if self.Handlers[key]==nil then
 			self.Handlers[key]={entity=cell,connection=cell:ConnectEvent(ButtonClickEvent,function()
 				local selected=self._T.assetCellIndices[cell.Id]
-				if selected~=nil and self.PageId=="COMPENSATION_PICK" then self:OpenCompensationAsset(self._T.filteredAssets[selected]) end
+				if selected~=nil and self.PageId=="COMPENSATION_PICK" then self:OpenCompensationAsset(self._T.filteredAssets[selected])
+				elseif selected~=nil and self.PageId=="GLOBAL_MAIL_ASSET_PICK" then self:OpenGlobalMailAsset(self._T.filteredAssets[selected]) end
 			end)}
 		end
 		if row==nil then return end
@@ -1639,8 +1792,7 @@ script OperatorWorkspaceUILogic extends Logic
 	method void CommitCompensation()
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil or (self._T.mailActionId ~= nil and self._T.mailRequestInFlight == true) then return end
-		if _OperatorAssetActionUILogic ~= nil and _OperatorAssetActionUILogic:HasInFlight()
-			and _OperatorAssetActionUILogic.CurrentActionId ~= self._T.mailActionId then return end
+		if _OperatorAssetActionUILogic ~= nil and _OperatorAssetActionUILogic:HasInFlight() then return end
 		local actionId = ""
 		if _OperatorAssetActionUILogic ~= nil then
 			actionId = _OperatorAssetActionUILogic:PrepareActionId("COMPENSATION", self.ProfileCode, self._T.previewId)
@@ -1656,6 +1808,7 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.mailRequestInFlight = true
 		local payload = _HttpService:JSONEncode({ previewId = self._T.previewId })
 		if _OperatorAssetActionUILogic ~= nil then
+			_OperatorAssetActionUILogic:BindReference({deliveryId=self._T.previewDeliveryId})
 			_OperatorAssetActionUILogic:MarkInFlight(actionId, payload)
 		end
 		_GameRequestBridgeFeatureLogic:RequestCommitOperatorCompensation(bridge, payload, self._T.mailActionId)
@@ -1664,7 +1817,7 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SubmitForm(string actionId, table fields)
 		-- Omit empty fields: native JSONEncode cannot infer an empty Lua table's JSON type.
-		if self._T.formRequest ~= nil and self._T.formRequest ~= "" then return end
+		if (self._T.formRequest or "")~="" or _OperatorCommandWaitLogic:Current(self.RequestWaitScope,"formRequest")~=nil then return end
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		local action = "form-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
@@ -1672,6 +1825,7 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.formAction = actionId
 		self:NavigatePage("OPERATION_RESULT")
 		self._T.formRequestVersion = self._T.pageVersion or 0
+		self:TrackMutation("formRequest","ExecuteOperatorForm",action)
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/Body", _OperatorWorkspaceViewSupportLogic:W("processing_response"))
 		local payload = { actionId = actionId }
 		if fields ~= nil and next(fields) ~= nil then payload.fields = fields end
@@ -1687,6 +1841,7 @@ script OperatorWorkspaceUILogic extends Logic
 		self:NavigatePage("ACCOUNT_EXPORT")
 		self._T.exportRequest = "export-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
 		self._T.exportRequestAge = 0
+		self:TrackRead("exportRequest","BeginOperatorAccountExport",self._T.exportRequest)
 		_GameRequestBridgeFeatureLogic:RequestBeginOperatorAccountExport(bridge, _HttpService:JSONEncode({ targetProfileCode = self.ProfileCode }), self._T.exportRequest)
 		self._T.exportPart = nil
 		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ExportPage/Data", "")
@@ -1699,8 +1854,7 @@ script OperatorWorkspaceUILogic extends Logic
 	method void CommitRestore()
 		-- Prevents repeated clicks while retaining the same idempotency key after a response.
 		if self._T.restoreInFlight == true then return end
-		if _OperatorAssetActionUILogic ~= nil and _OperatorAssetActionUILogic:HasInFlight()
-			and _OperatorAssetActionUILogic.CurrentActionId ~= self._T.restoreActionId then return end
+		if _OperatorAssetActionUILogic ~= nil and _OperatorAssetActionUILogic:HasInFlight() then return end
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		local actionId = ""
@@ -1718,6 +1872,7 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.restoreInFlight = true
 		local payload = _HttpService:JSONEncode({ previewId = self._T.previewId })
 		if _OperatorAssetActionUILogic ~= nil then
+			_OperatorAssetActionUILogic:BindReference({sourceOperationId=self._T.restoreSource})
 			_OperatorAssetActionUILogic:MarkInFlight(actionId, payload)
 		end
 		_GameRequestBridgeFeatureLogic:RequestCommitOperatorRestore(bridge, payload, self._T.restoreActionId)
@@ -1760,6 +1915,7 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.auditDetailPage = self.PageId
 		self._T.auditDetailVisit = self.VisitId
 		self._T.auditDetailRequest = "audit-detail-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+		self:TrackRead("auditDetailRequest","GetOperatorAuditDetail",self._T.auditDetailRequest)
 		_GameRequestBridgeFeatureLogic:RequestGetOperatorAuditDetail(bridge, operationId, self._T.auditDetailRequest)
 	end
 
@@ -1782,8 +1938,9 @@ script OperatorWorkspaceUILogic extends Logic
 		local group = "ACCOUNTS"
 		if string.sub(pageId, 1, 5) == "CASE_" then group = "CASES"
 		elseif pageId == "EVENTS" or pageId == "ANNOUNCEMENTS" or pageId == "NOTICE_EDIT" then group = "EVENTS"
-		elseif pageId == "GLOBAL_MAIL" or pageId == "MAIL_TEMPLATE_PICK" or pageId == "BULK_EDIT" or pageId == "BULK_JOBS" then group = "MAIL"
-		elseif pageId == "TOOLS" or pageId == "TEST_TOOLS" or pageId == "FLAGS" or pageId == "ROLE_EDIT" or pageId == "OPS_CONNECTION" or pageId == _OperatorAccountResetUILogic.PageId then group = "TOOLS"
+		elseif pageId == "GLOBAL_MAIL" or pageId == "MAIL_TEMPLATE_PICK" or pageId == "BULK_EDIT" or pageId == "BULK_JOBS"
+			or pageId == "GLOBAL_MAIL_ASSET_PICK" or pageId == "GLOBAL_MAIL_ASSET_EDIT" then group = "MAIL"
+		elseif pageId == "TOOLS" or pageId == "TEST_TOOLS" or pageId == "FLAGS" or pageId == "ROLE_EDIT" or pageId == "OPS_CONNECTION" or pageId == _OperatorAccountResetUILogic.PageId or (_OperatorAccountRepairUILogic ~= nil and pageId == _OperatorAccountRepairUILogic.PageId) then group = "TOOLS"
 		elseif pageId == "AUDIT" or pageId == "OPERATION_RESULT" then group = "AUDIT" end
 		self._T.category = group
 		local tabs = {
@@ -1802,7 +1959,7 @@ script OperatorWorkspaceUILogic extends Logic
 			ownRole.UITransformComponent.anchoredPosition = Vector2(0, pageId == "TOOLS" and 0 or -48)
 		end
 		local selected = { CASE_LIST = 2, CASE_FIELDS = 2, CASE_EDIT = 2, CASE_CREATE = 3, ACCOUNTS = 1, EVENTS = 1, ANNOUNCEMENTS = 2, NOTICE_EDIT = 3, GLOBAL_MAIL = 1,
-			BULK_EDIT = 2, BULK_JOBS = 3, FLAGS = 1, ROLE_EDIT = 2, TEST_TOOLS = 3, TOOLS = 5, AUDIT = 1 }
+			GLOBAL_MAIL_ASSET_PICK = 1, GLOBAL_MAIL_ASSET_EDIT = 1, BULK_EDIT = 2, BULK_JOBS = 3, FLAGS = 1, ROLE_EDIT = 2, TEST_TOOLS = 3, TOOLS = 5, AUDIT = 1 }
 		for index = 1, 5 do
 			local visible = labels[index] ~= ""
 			if group == "TOOLS" and index == 3 then visible = Environment:IsMakerPlay() end
@@ -1893,6 +2050,7 @@ script OperatorWorkspaceUILogic extends Logic
 		if bridge == nil then return end
 		self._T.caseListRequest = "case-list-" .. _UtilLogic:NewGuid()
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("case_list_loading"))
+		self:TrackRead("caseListRequest","ExecuteOperatorForm",self._T.caseListRequest)
 		_GameRequestBridgeFeatureLogic:RequestExecuteOperatorForm(bridge, _HttpService:JSONEncode({ actionId = "opscase",
 			fields = { verb = "list", arg1 = cursor } }), self._T.caseListRequest)
 	end
@@ -1908,6 +2066,7 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PrimaryAction", false)
 		self._T.caseReadRequest = "case-read-" .. _UtilLogic:NewGuid()
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("case_record_loading"))
+		self:TrackRead("caseReadRequest","ExecuteOperatorForm",self._T.caseReadRequest)
 		_GameRequestBridgeFeatureLogic:RequestExecuteOperatorForm(bridge, _HttpService:JSONEncode({ actionId = "opscase",
 			fields = { verb = "read", arg1 = id } }), self._T.caseReadRequest)
 	end
@@ -2013,6 +2172,7 @@ script OperatorWorkspaceUILogic extends Logic
 		if bridge == nil then return end
 		self._T.bulkListRequest = "bulk-list-" .. _UtilLogic:NewGuid()
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("bulk_jobs_loading"))
+		self:TrackRead("bulkListRequest","ExecuteOperatorForm",self._T.bulkListRequest)
 		_GameRequestBridgeFeatureLogic:RequestExecuteOperatorForm(bridge, _HttpService:JSONEncode({
 			actionId = "opsbulk", fields = { verb = "list", arg1 = cursor } }), self._T.bulkListRequest)
 	end
@@ -2110,12 +2270,14 @@ script OperatorWorkspaceUILogic extends Logic
 		if bridge == nil then return end
 		if (self._T.deliveryId or "") ~= "" then
 			self._T.deliveryRequest = "delivery-status-" .. _UtilLogic:NewGuid()
+			self:TrackRead("deliveryRequest","GetOperatorCompensationStatus",self._T.deliveryRequest)
 			_GameRequestBridgeFeatureLogic:RequestGetOperatorCompensationStatus(bridge, _HttpService:JSONEncode({
 				targetProfileCode = self._T.resultProfile, deliveryId = self._T.deliveryId }), self._T.deliveryRequest)
 			return
 		end
 		if (self._T.operationId or "") == "" then return end
 		self._T.statusRequest = "status-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+		self:TrackRead("statusRequest","GetOperatorOperation",self._T.statusRequest)
 		_GameRequestBridgeFeatureLogic:RequestGetOperatorOperation(bridge, self._T.operationId, self._T.statusRequest)
 	end
 
@@ -2139,6 +2301,16 @@ script OperatorWorkspaceUILogic extends Logic
 	@EventSender("LocalPlayer")
 	handler OnWorkspaceResult(UIPresentationEvent event)
 		-- Timeout presentation belongs to this subscriber; stale identities cannot repaint another request.
+		if event.Topic == "OPERATOR_ASSET_STATUS" then
+			local intent=_OperatorAssetActionUILogic
+			if event.Action~=intent.CurrentActionId or intent.CurrentState~="ACKNOWLEDGED" then return end
+			if self._T.restoreActionId==event.Action then self._T.restoreInFlight=false end
+			if self._T.mailActionId==event.Action then self._T.mailRequestInFlight=false end
+			if _OperatorPlayerManagementUILogic.CommitRequestId==event.Action then _OperatorPlayerManagementUILogic.CommitRequestId="" end
+			if _OperatorPlayerManagementUILogic.RestoreRequestId==event.Action then _OperatorPlayerManagementUILogic.RestoreRequestId="" end
+			self:ApplyAssetCommit(intent.LastResult,true,"EFFECT_CONFIRMED")
+			return
+		end
 		if event.Topic == "OPERATOR_ASSET_TIMEOUT" then
 			local intent = _OperatorAssetActionUILogic
 			if event.Action == intent.CurrentActionId and intent:HasInFlight() and intent.TimedOut then
@@ -2163,6 +2335,8 @@ script OperatorWorkspaceUILogic extends Logic
 		for _, field in ipairs(fields) do
 			local id = self._T[field]
 			if type(id) == "string" and id ~= "" then expected[id] = true end
+			local pending=_OperatorCommandWaitLogic:Current(self.RequestWaitScope,field)
+			if pending~=nil and pending.operation==event.Action and pending.ports.currentActor() then expected[pending.id]=true end
 		end
 		for id, action in pairs(self._T.lateReplies or {}) do
 			if action == event.Action then expected[id] = true end
@@ -2175,9 +2349,28 @@ script OperatorWorkspaceUILogic extends Logic
 		if next(expected) == nil then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or expected[envelope.clientActionId or ""] ~= true then return end
+		for _,field in ipairs(fields) do
+			if self._T[field]==envelope.clientActionId and self.RequestWaitScope.operatorReadWait~=nil and self.RequestWaitScope.operatorReadWait[field]~=nil then
+				if not _OperatorReadWaitLogic:Resolve(self.RequestWaitScope,field,envelope.clientActionId) then self._T[field]="";return end
+				break
+			end
+		end
 		local payload = nil
 		if envelope.ok == true or (envelope.payloadJson ~= nil and envelope.payloadJson ~= "") then
 			payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		end
+		local mutationSlots={ExecuteOperatorForm="formRequest",ResumeOperatorOperation="resumeRequest",CancelOperatorOperation="cancelRequest"}
+		local mutationSlot=mutationSlots[event.Action]
+		local pending=mutationSlot~=nil and _OperatorCommandWaitLogic:Current(self.RequestWaitScope,mutationSlot) or nil
+		if pending~=nil and pending.id==envelope.clientActionId then
+			local visible=pending.ports.current()
+			_OperatorCommandWaitLogic:Response(self.RequestWaitScope,mutationSlot,envelope.clientActionId,envelope.ok,envelope.code,payload)
+			if not visible then
+				self._T.lastLateResult={action=event.Action,requestId=envelope.clientActionId,payload=payload,ok=envelope.ok,code=envelope.code}
+				return
+			end
+			-- Current late replies use their original handler; a closed visit never navigates or paints.
+			self._T[mutationSlot]=envelope.clientActionId
 		end
 		if (self._T.lateReplies or {})[envelope.clientActionId] == event.Action then
 			self._T.lateReplies[envelope.clientActionId] = nil
@@ -2258,6 +2451,7 @@ script OperatorWorkspaceUILogic extends Logic
 				if payload.targetProfileCode ~= self.ProfileCode then return end
 				self._T.previewId = payload.previewId
 				self._T.approvedKind = "COMPENSATION"
+				self._T.previewDeliveryId = payload.deliveryId
 				self._T.approvedTarget = self.ProfileCode
 				self._T.mailActionId = ""
 				self.DraftKind = "COMPENSATION"
@@ -2280,6 +2474,8 @@ script OperatorWorkspaceUILogic extends Logic
 		elseif event.Action == "ExecuteOperatorForm" and envelope.clientActionId == self._T.formRequest then
 			self._T.formRequest = ""
 			if self._T.formAction == "opsrole" and envelope.ok then self.AdminContext.RefreshSnapshot() end
+			-- ALREADY_REGISTERED is ok but sent nothing new, so the draft is kept for a new campaign id.
+			if self._T.formAction == "mailglobal" and envelope.ok and envelope.code == "OK" then _GlobalMailComposeUILogic:Reset() end
 			if self._T.formAction == "opscase" and envelope.ok and payload ~= nil and payload.report ~= nil then
 				local record = payload.report.record
 				if record == nil and self._T.caseRecord ~= nil and payload.report.id == self._T.caseRecord.id then
@@ -2400,6 +2596,7 @@ script OperatorWorkspaceUILogic extends Logic
 		if bridge == nil then return end
 		self._T.restrictionTarget = self.ProfileCode
 		self._T.restrictionRequest = "restriction-read-" .. _UtilLogic:NewGuid()
+		self:TrackRead("restrictionRequest","ExecuteOperatorForm",self._T.restrictionRequest)
 		_GameRequestBridgeFeatureLogic:RequestExecuteOperatorForm(bridge, _HttpService:JSONEncode({
 			actionId = "opsrestrict", fields = { profileCode = self.ProfileCode, scope = "read" } }), self._T.restrictionRequest)
 	end
@@ -2429,6 +2626,7 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.exportRequest = "export-part-" .. _UtilLogic:NewGuid()
 		self._T.exportRequestAge = 0
 		self._T.exportNextAllowed = _UtilLogic.ElapsedSeconds + 1.1
+		self:TrackRead("exportRequest","GetOperatorAccountExportPart",self._T.exportRequest)
 		_GameRequestBridgeFeatureLogic:RequestGetOperatorAccountExportPart(bridge, _HttpService:JSONEncode({
 			exportId = part.exportId, page = page }), self._T.exportRequest)
 	end
@@ -2438,11 +2636,12 @@ script OperatorWorkspaceUILogic extends Logic
 		-- The server permits cancellation only for this actor's not-yet-executed operation.
 		if self.PageId ~= "OPERATION_RESULT" or (self._T.operationId or "") == "" then return end
 		if self._T.resultEffect ~= "WAITING_TARGET" and self._T.resultEffect ~= "READY" then return end
-		if (self._T.cancelRequest or "") ~= "" then return end
+		if (self._T.cancelRequest or "") ~= "" or _OperatorCommandWaitLogic:Current(self.RequestWaitScope,"cancelRequest")~=nil then return end
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		self._T.cancelRequest = "cancel-" .. _UtilLogic:NewGuid()
 		self._T.cancelRequestVersion = self._T.pageVersion or 0
+		self:TrackMutation("cancelRequest","CancelOperatorOperation",self._T.cancelRequest)
 		_GameRequestBridgeFeatureLogic:RequestCancelOperatorOperation(bridge, self._T.operationId,
 			_OperatorWorkspaceViewSupportLogic:W("cancel_pending_reason"), self._T.cancelRequest)
 	end
@@ -2462,11 +2661,13 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResumeOperation()
 		-- Uncertain jobs only reconcile receipts; the server never repeats their effect.
-		if self.PageId ~= "OPERATION_RESULT" or self._T.operationResumeVisible ~= true or (self._T.resumeRequest or "") ~= "" then return end
+		if self.PageId ~= "OPERATION_RESULT" or self._T.operationResumeVisible ~= true or (self._T.resumeRequest or "") ~= ""
+			or _OperatorCommandWaitLogic:Current(self.RequestWaitScope,"resumeRequest")~=nil then return end
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		self._T.resumeRequest = "resume-" .. _UtilLogic:NewGuid()
 		self._T.resumeRequestVersion = self._T.pageVersion or 0
+		self:TrackMutation("resumeRequest","ResumeOperatorOperation",self._T.resumeRequest)
 		_GameRequestBridgeFeatureLogic:RequestResumeOperatorOperation(bridge, self._T.operationId, self._T.resumeRequest)
 	end
 
@@ -2480,6 +2681,7 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderDraftActions()
 		-- Every shared form owns visible and component-enabled actions explicitly.
+		if _OperatorAccountRepairUILogic ~= nil and self.PageId == _OperatorAccountRepairUILogic.PageId then _OperatorAccountRepairUILogic:Render() return end
 		local asset = self.DraftKind == "COMPENSATION" or self.DraftKind == "RECLAIM" or self.DraftKind == "RESTORE"
 		local pageAsset = self.PageId == "COMPENSATION_EDIT" or self.PageId == "COMPENSATION_REVIEW"
 			or self.PageId == "RECLAIM_EDIT" or self.PageId == "RECLAIM_REVIEW" or self.PageId == "RESTORE_REVIEW"
@@ -2513,6 +2715,7 @@ script OperatorWorkspaceUILogic extends Logic
 			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/CommitButton", _OperatorWorkspaceViewSupportLogic:W(labels[self.DraftKind]))
 		else
 			local labels = { NOTICE_EDIT = "notice_send", ROLE_EDIT = "role_save", FLAG_EDIT = "flag_save", GLOBAL_MAIL_EDIT = "mail_revoke",
+				GLOBAL_MAIL_ASSET_EDIT = "global_mail_attach",
 				RESTRICT_EDIT = "restriction_apply", BULK_EDIT = "bulk_prepare", CASE_CREATE = "case_create", CASE_EDIT = "case_save" }
 			if labels[self.PageId] ~= nil then _OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W(labels[self.PageId])) end
 		end
@@ -2836,6 +3039,37 @@ script OperatorWorkspaceUILogic extends Logic
 		if self.PageId == "ACCOUNTS" then self:RequestAccountsMode("", "AUTO")
 		else self:RequestSectionMode(self.Section, "", "AUTO") end
 		log("[VRF] OPS_AUTO_READ page=" .. self.PageId)
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void TrackRead(string key, string operation, string requestId)
+		-- Bound only authorized read presentation; no operation is inferred, resumed or canceled here.
+		local visit,page,version,profile=self.VisitId,self.PageId,self._T.pageVersion,self.ProfileCode
+		local player=_UserService.LocalPlayer
+		local current=function()
+			return self._T[key]==requestId and self.VisitId==visit and self.PageId==page and self._T.pageVersion==version
+				and self.ProfileCode==profile and isvalid(player) and _UserService.LocalPlayer==player
+				and self.AdminContext~=nil and self.AdminContext.ReadVisible()
+		end
+		local delayed=false
+		local visual=function()
+			delayed=true
+			local path="PageHost/GridPage/Coverage"
+			if key=="mailRequest" or key=="restorePreviewRequest" or key=="restrictionRequest" then path="PageHost/ActionPage/ErrorText"
+			elseif key=="statusRequest" or key=="deliveryRequest" then path="PageHost/ResultPage/Body"
+			elseif key=="exportRequest" then path="PageHost/ExportPage/Info" end
+			_OperatorWorkspaceViewSupportLogic:SetText(path,_OperatorWorkspaceViewSupportLogic:Reason("READ_TIMEOUT"))
+		end
+		_OperatorReadWaitLogic:Begin(self.RequestWaitScope,key,operation,requestId,{current=current,visual=visual,expired=function(isCurrent)
+			if self._T[key]~=requestId then return end
+			self._T[key]=""
+			if isCurrent then
+				if not delayed then visual() end
+				if key=="mailRequest" or key=="restorePreviewRequest" then self:ClearApproval() end
+				self._T.nextGridPage=nil
+			end
+		end})
 	end
 
 end

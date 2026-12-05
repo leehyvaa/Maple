@@ -1,0 +1,131 @@
+@Logic
+script InfiniteTowerPresentationLogic extends Logic
+
+	-- Per-floor dispatch tab fields, valid for one InfiniteTowerCatalogLogic.Revision.
+	property table PreviewCache = {}
+
+	property integer PreviewRevision = -1
+
+	@ExecSpace("ServerOnly")
+	method string ResolveBackdropDungeonId(table floor)
+		-- The tower borrows the ruins arena of the floor's stat grade for its board backdrop and music.
+		return _InfiniteTowerEncounterDomainLogic:StatDungeonId(floor ~= nil and floor.statGradeOrder or 1)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPreparationReplay(table floor, table cues, string simRuleVersion)
+		-- Spawn-only preview the placement board renders before the battle starts; nothing is simulated yet.
+		return { preparation = true, presentationKind = "MONSTER", dungeonId = self:ResolveBackdropDungeonId(floor),
+			themeId = "", simRuleVersion = simRuleVersion, towerFloor = floor.floor,
+			cues = _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(cues) or {} }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildBattleReplay(table floor, table battle)
+		-- The finished battle with the same client-safe filter as dungeon replays (seed and snapshots removed).
+		local replay = _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(battle) or {}
+		replay.presentationKind = "MONSTER"
+		replay.dungeonId = self:ResolveBackdropDungeonId(floor)
+		replay.themeId = ""
+		replay.towerFloor = floor.floor
+		return replay
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRewardRows(table rewards)
+		-- Authored reward order as plain rows the client names through its item catalog.
+		local rows = {}
+		for _, reward in ipairs(rewards or {}) do
+			table.insert(rows, { itemId = reward.itemId, amount = reward.amount })
+		end
+		return rows
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPrepareDto(table floor, table preview)
+		-- Preparation response: floor identity plus the spawn-only board.
+		return { schemaVersion = 1, floor = floor.floor, bossFloor = floor.bossFloor == true,
+			reinforcementMonsterId = floor.reinforcementMonsterId, reinforcementCount = floor.reinforcementCount,
+			replay = preview }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildBattleDto(table floor, table replay, boolean cleared, table rewards, integer highest,
+		integer floorCount, string clientActionId)
+		-- Battle response: the replay to play, and whether this floor was cleared and paid.
+		return { schemaVersion = 1, floor = floor.floor, bossFloor = floor.bossFloor == true, cleared = cleared,
+			winner = replay.winner or "", rewards = self:BuildRewardRows(rewards), highestClearedFloor = highest,
+			floorCount = floorCount, clientActionId = clientActionId or "", replay = replay }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDispatchTowerDto(table resourceData)
+		-- Dispatch tab block: only the next floor to clear and the species it fields. Unreadable progress or an
+		-- invalid catalog hides the floor instead of guessing (the start request is the authority anyway).
+		if not _InfiniteTowerCatalogLogic:EnsureLoaded() then return { schemaVersion = 1, available = false, code = "CATALOG" } end
+		if _InfiniteTowerProgressDomainLogic:ValidateStored(resourceData) ~= "" then
+			return { schemaVersion = 1, available = false, code = "PROGRESS" }
+		end
+		local highest = _InfiniteTowerProgressDomainLogic:GetHighestCleared(resourceData)
+		local dto = { schemaVersion = 1, available = true, highestClearedFloor = highest,
+			floorCount = _InfiniteTowerCatalogLogic:GetFloorCount(), currentFloor = 0 }
+		local fields = self:GetFloorPreview(highest + 1)
+		if fields == nil then return dto end
+		-- The cached preview is shared and read-only; the snapshot only encodes it.
+		for key, value in pairs(fields) do dto[key] = value end
+		return dto
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetFloorPreview(integer floorNumber)
+		-- The tab fields of one floor, built once per catalog revision: every snapshot projection reads it, and it
+		-- changes only when a player advances or the floor table is replaced. nil when the floor does not exist.
+		local revision = _InfiniteTowerCatalogLogic.Revision
+		if self.PreviewRevision ~= revision then
+			self.PreviewCache, self.PreviewRevision = {}, revision
+		end
+		local cached = self.PreviewCache[floorNumber]
+		if cached ~= nil then return cached.fields end
+		local floor = _InfiniteTowerCatalogLogic:GetFloor(floorNumber)
+		local fields = nil
+		if floor ~= nil and _InfiniteTowerEncounterDomainLogic:ValidateFloor(floor) ~= "" then
+			fields = { available = false, code = "FLOOR" }
+		elseif floor ~= nil then
+			fields = { currentFloor = floor.floor, bossFloor = floor.bossFloor == true,
+				backdropDungeonId = self:ResolveBackdropDungeonId(floor), placedCount = #floor.placements,
+				reinforcementCount = floor.reinforcementCount, reinforcementMonsterId = floor.reinforcementMonsterId,
+				reinforcementDelaySeconds = math.floor(_InfiniteTowerCatalogLogic:GetRule("REINFORCEMENT_DELAY_TICKS")
+					* _CombatRuntimeCatalogLogic:GetInteger("STEP_MS") / 1000),
+				rewards = self:BuildRewardRows(floor.rewards), encounters = self:BuildSpeciesPreview(floor) }
+		end
+		self.PreviewCache[floorNumber] = { fields = fields }
+		return fields
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSpeciesPreview(table floor)
+		-- One cell per species (boss first), with how many of it the floor fields in total.
+		local order, rows = {}, {}
+		local function add(monsterId, amount, reinforcement)
+			local row = rows[monsterId]
+			if row == nil then
+				local definition = _DungeonCombatCatalogLogic:MonsterDefinition(monsterId)
+				local role = definition ~= nil and definition.monsterKind == "BOSS" and "BOSS" or "NORMAL"
+				row = { monsterId = monsterId, displayName = definition ~= nil and definition.displayName or monsterId,
+					role = role, count = 0, reinforcementCount = 0, drops = {}, skills = {} }
+				if _MonsterSkillCatalogLogic:Get("skill_monster_" .. monsterId) ~= nil then
+					table.insert(row.skills, "skill_monster_" .. monsterId)
+				end
+				rows[monsterId] = row
+				if role == "BOSS" then table.insert(order, 1, monsterId) else table.insert(order, monsterId) end
+			end
+			row.count += amount
+			if reinforcement then row.reinforcementCount += amount end
+		end
+		for _, placement in ipairs(floor.placements or {}) do add(placement.monsterId, 1, false) end
+		if (floor.reinforcementCount or 0) > 0 then add(floor.reinforcementMonsterId, floor.reinforcementCount, true) end
+		local result = {}
+		for _, monsterId in ipairs(order) do table.insert(result, rows[monsterId]) end
+		return result
+	end
+end

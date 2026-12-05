@@ -37,12 +37,16 @@ class LeagueRivalV3Tests(unittest.TestCase):
         self.assertTrue(result['ok'],result)
         return result['season']
 
-    def ghost(self, owner):
-        generated=self.h.plain(self.h.call('RivalSquadGenerationLogic','BuildSquad',
-                                          copy.deepcopy(self.reference),7740,31,'fixture:ghost'))
+    def ghost(self, owner, size=3):
+        # Since the 2026-10-23 duel revamp the Diamond registry holds DIAMOND battleSize (5) members.
+        generated=self.h.plain(self.h.call('RivalSquadGenerationLogic','BuildSquadOfSize',
+                                          copy.deepcopy(self.reference),7740,31,'fixture:ghost',size))
         row=self.h.plain(self.h.call('AsyncSnapshotLogic','Publish',
                   dict(publicOwnerId=owner,combatants=generated['combatants'],power=7740),1000,10000,1))
         row.update(active=True,leagueTierId='DIAMOND')
+        if size==5:
+            # Duel defences publish one formation per Diamond game (slots into combatants plus cells).
+            row['formations']=[dict(slots=[1,2,3,4,5],cells=[4,12,1,9,17]) for _ in range(3)]  # distinct lists per game
         return row
 
     def test_fixed_rosters_migration_and_real_scheduled_encounters(self):
@@ -78,101 +82,6 @@ class LeagueRivalV3Tests(unittest.TestCase):
         self.assertEqual(len(match['parties']),5)
         self.assertTrue(all(sum(c['power'] for c in p['combatants'])==4580 for p in match['parties']))
         self.assertIsNone(self.h.call('LeagueRivalRosterLogic','ResolveRunMatch',{},'SELF','squad-regular'))
-
-    def test_rejected_first_entry_keeps_growth_unfrozen_until_success(self):
-        season=self.season()
-        season['rosterGrowthFrozen']=False
-        g=self.h.lua.globals()
-        g.fixtureSeason=self.h.table(season)
-        g.fixtureReference=self.h.table(copy.deepcopy(self.reference))
-        self.h.lua.globals()._LeagueApplicationLogic
-        self.h.lua.execute('''
-            fixtureBlock=''
-            fixtureDomains={league={GetData=function() return fixtureData end,
-                HasPendingSettlement=function() return false end,
-                SetPendingMatch=function(_,data,pending) data.pendingMatch=pending end,
-                Store=function(_,value) fixtureSaved=_MasterDataValueLogic:CopyValue(value) end},
-                core={GetOrCreatePublicOwnerId=function() return 'SELF' end,
-                    GetExpeditionProgression=function() return {level=2} end},
-                runState={GetData=function() return {version=1} end}}
-            _LeagueApplicationLogic.ResolveDomains=function() return fixtureDomains end
-            _LeagueApplicationLogic.EnsureSeason=function() return {ok=true,mutated=true} end
-            _LeagueApplicationLogic.ValidateRoster=function() return {ok=true,memberIds={'C1','C2','C3'},power=1600} end
-            _LeagueApplicationLogic.IsRunSlotFree=function() return fixtureBlock~='SLOT' end
-            _LeagueApplicationLogic.AssignLeagueSquad=function()
-                return {ok=fixtureBlock~='ASSIGN',code='ASSIGN_FAILED',squadId='squad-league'} end
-            _LeagueRivalRosterLogic.ReferenceRoster=function() return fixtureReference end
-            _LeagueDungeonSelectionPolicyLogic.SelectMatchDungeon=function()
-                return {ok=fixtureBlock~='DUNGEON',code='DUNGEON_FAILED',dungeonId='DUN_MID_FOREST',themeId='FOREST'} end
-            _LeagueTicketPolicyLogic.Consume=function(_,ticket)
-                if fixtureBlock=='TICKET' then return {ok=false,code='LEAGUE_TICKET_EMPTY'} end
-                ticket.balance=ticket.balance-1
-                return {ok=true}
-            end
-            _LeagueTicketPolicyLogic.Refund=function(_,ticket) ticket.balance=ticket.balance+1 end
-            _UtcSchedulePolicyLogic.NowUtcMs=function() return 1000 end
-            fixtureReset=function()
-                fixtureData={dataVersion=1,hasSeason=true,season=_MasterDataValueLogic:CopyValue(fixtureSeason),
-                    ticket={balance=1},pendingMatch={active=false},pendingSettlement={active=false}}
-                fixtureSaved=nil
-            end
-        ''')
-        for block in ('TICKET','SLOT','DUNGEON','ASSIGN'):
-            with self.subTest(block=block):
-                g.fixtureReset()
-                g.fixtureBlock=block
-                result=self.h.plain(self.h.call('LeagueApplicationLogic','BeginMatch',{},
-                    '{"entryIntent":"MATCH","expectedEntryVersion":1,"memberIds":["C1","C2","C3"]}', 'DENIED',False))
-                self.assertFalse(result['ok'],result)
-                saved=self.h.plain(g.fixtureSaved or g.fixtureData)
-                self.assertFalse(saved['season']['rosterGrowthFrozen'])
-                self.assertEqual(saved['season']['teams'],season['teams'])
-                self.assertEqual(saved['ticket']['balance'],1)
-        g.fixtureReset()
-        g.fixtureBlock=''
-        reference=copy.deepcopy(self.reference)
-        for snapshot in reference: snapshot.update(level=99,promotion=4)
-        g.fixtureReference=self.h.table(reference)
-        self.assertTrue(self.h.call('LeagueApplicationLogic','BeginMatch',{},
-            '{"entryIntent":"MATCH","expectedEntryVersion":1,"memberIds":["C1","C2","C3"]}', 'ACCEPTED',False).ok)
-        saved=self.h.plain(g.fixtureSaved)
-        self.assertTrue(saved['season']['rosterGrowthFrozen'])
-        self.assertTrue(all(c['level']==99 and c['promotion']==4 for t in saved['season']['teams'][1:] for c in t['members']))
-        self.assertEqual(saved['ticket']['balance'],0)
-
-    def test_direct_diamond_entry_reselects_retired_or_missing_marked_members(self):
-        g=self.h.lua.globals()
-        g.fixtureSeason=self.h.table(self.season('DIAMOND'))
-        self.h.lua.globals()._LeagueApplicationLogic
-        self.h.lua.execute('''
-            fixtureMissing=false
-            fixtureData={dataVersion=1,hasSeason=true,season=fixtureSeason,ticket={balance=1},pendingMatch={active=false},
-                diamondRoster={memberIds={'1','2','3'},setupComplete=true,publicationPending=false}}
-            fixtureDomains={league={GetData=function() return fixtureData end,
-                HasPendingSettlement=function() return false end},
-                core={GetExpeditionProgression=function() return {level=2} end},
-                characters={FindCharacter=function(_,id)
-                    if id=='1' then if fixtureMissing then return nil end; return {retired=true} end
-                    return {retired=false}
-                end}}
-            _LeagueApplicationLogic.ResolveDomains=function() return fixtureDomains end
-            _LeagueApplicationLogic.EnsureSeason=function() return {ok=true,mutated=false} end
-            _LeagueApplicationLogic.ValidateRoster=function() return {ok=true,memberIds={'4','5','6'},power=1600} end
-            _UtcSchedulePolicyLogic.NowUtcMs=function() return 1000 end
-            _DiamondLeagueRegistrationLogic.Register=function(_,owner,domains,data,ids,action)
-                assert(ids[1]=='4' and ids[3]=='6' and action=='REPLACE')
-                return {ok=true,registrationOnly=true}
-            end
-        ''')
-        for missing in (False, True):
-            with self.subTest(missing=missing):
-                g.fixtureMissing=missing
-                result=self.h.call('LeagueApplicationLogic','BeginMatch',{},
-                    '{"entryIntent":"REGISTER","expectedEntryVersion":1,"memberIds":["4","5","6"]}', 'REPLACE',False)
-                self.assertTrue(result.ok)
-                self.assertTrue(result.registrationOnly)
-                self.assertEqual(g.fixtureData.ticket.balance,1)
-                self.assertFalse(g.fixtureData.pendingMatch.active)
 
     def test_diamond_foreign_actual_rosters_and_storage_envelope(self):
         ghosts=[self.ghost('USER_'+str(i)) for i in range(11)]
@@ -272,7 +181,8 @@ class LeagueRivalV3Tests(unittest.TestCase):
     def test_registry_filters_self_inactive_other_tier_and_duplicates(self):
         storage=self.h.lua.globals()._DiamondLeagueRosterStorageLogic
         self.h.lua.execute('_SharedEndgameStorageLogic.IsDurableRelease=function() return false end')
-        rows=[self.ghost('SELF'),self.ghost('A'),self.ghost('A'),self.ghost('B'),self.ghost('C')]
+        rows=[self.ghost('SELF',5),self.ghost('A',5),self.ghost('A',5),self.ghost('B',5),self.ghost('C',5),
+              self.ghost('OLD_THREE')]
         rows[3]['active']=False
         rows[4]['leagueTierId']='PLATINUM'
         rows.append(dict(rows[0],publicOwnerId='BROKEN',combatants=3))
@@ -289,7 +199,25 @@ class LeagueRivalV3Tests(unittest.TestCase):
         self.assertEqual([t['publicOwnerId'] for t in season['teams'][1:]],[g['publicOwnerId'] for g in valid])
         self.assertTrue(all(t['source']=='USER_GHOST' for t in season['teams'][1:]))
 
-    def test_registration_retries_incomplete_setup_without_ticket_or_marker_loss(self):
+    def wire_registration_owner(self):
+        self.h.lua.execute('''
+            fixtureDomains.league._T={}
+            fixtureDomains.league.PayloadJson=_HttpService:JSONEncode(fixtureDomains.league:GetData())
+            local store=fixtureDomains.league.Store
+            fixtureDomains.league.Store=function(self,data)
+                store(self,data);self.PayloadJson=_HttpService:JSONEncode(self:GetData())
+            end
+            fixtureSave={Closing=false,CanWriteDomains=function()return true end,QueueBusinessContinuation=function()end}
+            _UtilLogic={NewGuid=function()return 'synthetic-diamond-continuation'end}
+            fixtureOwner={GetComponent=function(_,name)
+                if name=='script.PlayerSaveCoordinatorComponent'then return fixtureSave end
+                return nil
+            end}
+            _LeagueApplicationSupportLogic.ResolveDomains=function()return fixtureDomains end
+            _PersistenceResiliencePortLogic.ReadRequestIdentity=function()return {requestId='ACTION',requestOperation='RequestStartLeagueMatch'}end
+        ''')
+
+    def test_registration_recovers_frozen_setup_without_ticket_or_marker_loss(self):
         season=self.season('DIAMOND')
         g=self.h.lua.globals()
         g.fixtureSeason=self.h.table(season)
@@ -308,7 +236,7 @@ class LeagueRivalV3Tests(unittest.TestCase):
                     fixtureSaved.dataVersion=(data.dataVersion or 1)+1
                 end}
             fixtureDomains={league=fixtureLeague,
-                characters={BuildCombatantSnapshot=function(_,id) return fixtureReference[tonumber(id)] end,
+                characters={BuildCombatantSnapshot=function(_,id) return fixtureReference[((tonumber(id)-1)%3)+1] end,
                     FindCharacter=function(_,id) return {characterId=id,retired=false} end},
                 core={GetOrCreatePublicOwnerId=function() return 'SELF' end,
                     GetExpeditionProfile=function() return {name='Test',emblemId=''} end}, inventory={}}
@@ -321,14 +249,23 @@ class LeagueRivalV3Tests(unittest.TestCase):
             _DiamondLeagueRosterStorageLogic.Publish=function(_,snapshot)
                 fixturePublished=_MasterDataValueLogic:CopyValue(snapshot)
                 return {ok=not fixtureFailPublish,code=fixtureFailPublish and 'SAVE_FAILED' or 'OK'} end
+            _DiamondLeagueRosterStorageLogic.ConfirmPublication=function(_,attempt)
+                fixturePublished=_MasterDataValueLogic:CopyValue(attempt.snapshot)
+                return {ok=not fixtureFailPublish,code=fixtureFailPublish and 'SAVE_FAILED' or 'OK'} end
             fixtureBuild=_LeagueTeamDomainLogic.BuildSeasonTeams
             _LeagueTeamDomainLogic.BuildSeasonTeams=function(self,request)
                 if fixtureFailBuild then return {ok=false,code='BUILD_FAILED'} end
                 return fixtureBuild(self,request) end
         ''')
-        ids=['1','2','3']
+        self.wire_registration_owner()
+        ids=['1','2','3','4','5','6']
+        cells=[4,12,1,9,17]
+        # Game 2 swaps member 5 for member 6; memberIds is the distinct union in first-use order.
+        formations=[dict(memberIds=ids[:5],cells=list(cells)),dict(memberIds=['1','2','3','4','6'],cells=list(cells)),
+                    dict(memberIds=ids[:5],cells=list(cells))]
         def register():
-            return self.h.plain(self.h.call('DiamondLeagueRegistrationLogic','Register',{},g.fixtureDomains,g.fixtureData,ids,'ACTION'))
+            return self.h.plain(self.h.call('DiamondLeagueRegistrationLogic','Register',g.fixtureOwner,g.fixtureDomains,
+                                            g.fixtureData,ids,'ACTION',formations))
         first=register()
         self.assertFalse(first['ok'])
         self.assertEqual(self.h.plain(g.fixtureSaved.diamondRoster.memberIds),ids)
@@ -339,12 +276,11 @@ class LeagueRivalV3Tests(unittest.TestCase):
         g.fixtureFailBuild=True
         failed=register()
         self.assertFalse(failed['ok'])
-        # A durable publication retry must not finish the independently pending roster setup.
-        self.h.call('DiamondLeagueRegistrationLogic','FlushPublication',{},g.fixtureDomains,g.fixtureData)
-        self.assertFalse(g.fixtureData.diamondRoster.publicationPending)
+        # A request cannot replace the frozen plan; only the server continuation advances it.
+        self.assertFalse(self.h.call('DiamondLeagueRegistrationLogic','FlushPublication',g.fixtureOwner,g.fixtureDomains,g.fixtureData).ok)
+        self.assertTrue(g.fixtureData.diamondRoster.publicationPending)
         self.assertTrue(self.h.call('DiamondLeagueRegistrationLogic','IsRequired',g.fixtureData))
-        g.fixtureFailBuild=False
-        success=register()
+        success=self.h.plain(self.h.call('DiamondLeagueRegistrationLogic','Finalize',g.fixtureOwner))
         self.assertTrue(success['ok'],success)
         self.assertTrue(success['registrationOnly'])
         self.assertTrue(g.fixtureSaved.diamondRoster.setupComplete)
@@ -352,26 +288,33 @@ class LeagueRivalV3Tests(unittest.TestCase):
         self.assertEqual(self.h.plain(g.fixtureSaved.diamondRoster.memberIds),ids)
         self.assertTrue(g.fixtureSaved.season.rosterGrowthFrozen)
         self.assertTrue(all(c.get('characterId') is None for c in self.h.plain(g.fixturePublished.combatants)))
+        self.assertEqual(len(self.h.plain(g.fixturePublished.combatants)),6)
+        self.assertEqual(self.h.plain(g.fixturePublished.formations),
+                         [dict(slots=[1,2,3,4,5],cells=cells),dict(slots=[1,2,3,4,6],cells=cells),dict(slots=[1,2,3,4,5],cells=cells)])
         self.assertTrue(self.h.call('DiamondLeagueRegistrationLogic','HasUsableMarker',g.fixtureDomains,g.fixtureSaved.diamondRoster))
         self.h.lua.execute('fixtureDomains.characters.FindCharacter=function(_,id) return {retired=id=="1"} end')
         self.assertFalse(self.h.call('DiamondLeagueRegistrationLogic','HasUsableMarker',g.fixtureDomains,g.fixtureSaved.diamondRoster))
         self.h.lua.execute('fixtureDomains.characters.BuildCombatantSnapshot=function(_,id) return fixtureReference[((tonumber(id)-1)%3)+1] end')
         g.fixtureData=g.fixtureSaved
-        replacement=self.h.plain(self.h.call('DiamondLeagueRegistrationLogic','Register',{},g.fixtureDomains,
-                                              g.fixtureData,['4','5','6'],'REPLACE'))
+        g.fixtureFailBuild=False
+        replacement=self.h.plain(self.h.call('DiamondLeagueRegistrationLogic','Register',g.fixtureOwner,g.fixtureDomains,
+                                              g.fixtureData,['6','7','8','9','10'],'REPLACE',
+                                              [dict(memberIds=['6','7','8','9','10'],cells=list(cells)) for _ in range(3)]))
         self.assertTrue(replacement['ok'],replacement)
-        self.assertEqual(self.h.plain(g.fixtureSaved.diamondRoster.memberIds),['4','5','6'])
+        self.assertEqual(self.h.plain(g.fixtureSaved.diamondRoster.memberIds),['6','7','8','9','10'])
         self.assertEqual(g.fixtureSaved.diamondRoster.version,2)
 
     def test_publication_waits_for_durable_tier_and_retries_failures(self):
         g=self.h.lua.globals()
         self.h.lua.globals()._DiamondLeagueRegistrationLogic
         self.h.lua.execute('''
+            DateTime={UtcNow={Elapsed=1000}}
             fixtureMemory={dataVersion=2,season={tierId='PLATINUM'},diamondRoster={publicationPending=true,version=3}}
             fixtureDurable={season={tierId='DIAMOND'}}
             fixturePublishCalls=0; fixtureSaveFails=true; fixturePublicFails=false
-            fixtureDomains={league={GetData=function() return fixtureMemory end,
-                Store=function(_,data) fixtureMemory=_MasterDataValueLogic:CopyValue(data); fixtureMemory.dataVersion=(data.dataVersion or 1)+1 end}}
+            fixtureDomains={league={_T={},GetData=function() return fixtureMemory end,
+                Store=function(_,data) fixtureMemory=_MasterDataValueLogic:CopyValue(data); fixtureMemory.dataVersion=(data.dataVersion or 1)+1 end},
+                core={GetOrCreatePublicOwnerId=function()return 'SELF'end,GetExpeditionProfile=function()return {name='Test',emblemId=''}end}}
             _PersistenceDomainRegistryLogic={LeagueKey='League'}
             _PersistenceUnitOfWorkLogic={Begin=function() return {ok=true} end,
                 Commit=function(_,unit,options)
@@ -379,16 +322,18 @@ class LeagueRivalV3Tests(unittest.TestCase):
                     if fixtureSaveFails then return {ok=false,code='SAVE_FAILED'} end
                     fixtureDurable=_MasterDataValueLogic:CopyValue(fixtureMemory); return {ok=true}
                 end}
-            _DiamondLeagueRegistrationLogic.PublishMarker=function(_,domains,data)
-                assert(fixtureDurable.season.tierId==data.season.tierId)
+            _SharedEndgameStorageLogic.IsDurableRelease=function()return false end
+            local confirm=_DiamondLeagueRosterStorageLogic.ConfirmPublication
+            _DiamondLeagueRosterStorageLogic.ConfirmPublication=function(self,attempt)
+                assert(fixtureDurable.season.tierId=='PLATINUM')
                 fixturePublishCalls=fixturePublishCalls+1
                 if fixturePublicFails then return {ok=false,code='PUBLIC_FAILED'} end
-                data.diamondRoster.publicationPending=false
-                return {ok=true}
+                return confirm(self,attempt)
             end
         ''')
+        self.wire_registration_owner()
         data=g.fixtureMemory
-        def flush(): return self.h.call('DiamondLeagueRegistrationLogic','FlushPublication',{},g.fixtureDomains,data)
+        def flush(): return self.h.call('DiamondLeagueRegistrationLogic','FlushPublication',g.fixtureOwner,g.fixtureDomains,g.fixtureMemory)
         self.assertFalse(flush().ok)
         self.assertEqual(g.fixturePublishCalls,0)
         self.assertEqual(g.fixtureDurable.season.tierId,'DIAMOND')
@@ -399,8 +344,8 @@ class LeagueRivalV3Tests(unittest.TestCase):
         self.assertEqual(g.fixtureDurable.season.tierId,'PLATINUM')
         self.assertTrue(data.diamondRoster.publicationPending)
         g.fixturePublicFails=False
-        self.assertTrue(flush().ok)
-        self.assertFalse(data.diamondRoster.publicationPending)
+        self.assertTrue(self.h.call('DiamondLeagueRegistrationLogic','Finalize',g.fixtureOwner).ok)
+        self.assertFalse(g.fixtureMemory.diamondRoster.publicationPending)
         calls=g.fixturePublishCalls
         self.assertTrue(flush().ok)
         self.assertEqual(g.fixturePublishCalls,calls)
@@ -417,11 +362,13 @@ class LeagueRivalV3Tests(unittest.TestCase):
             DateTime={UtcNow={Elapsed=1000}}
             fixtureRetired=false;fixtureSaveFails=false;fixturePublicFails=false;fixtureSaveCalls=0
             fixtureData={dataVersion=1,hasSeason=true,season=fixtureSeason,ticket={balance=0},
-                diamondRoster={schemaVersion=1,memberIds={'1','2','3'},version=1,
+                diamondRoster={schemaVersion=1,memberIds={'1','2','3','4','5'},version=1,
+                    formations={{memberIds={'1','2','3','4','5'},cells={4,12,1,9,17}},
+                        {memberIds={'1','2','3','4','5'},cells={4,12,1,9,17}},{memberIds={'1','2','3','4','5'},cells={4,12,1,9,17}}},
                     setupComplete=true,publicationPending=false,publishedTier='DIAMOND'}}
             fixtureMemory=_MasterDataValueLogic:CopyValue(fixtureData)
             fixtureDurable=_MasterDataValueLogic:CopyValue(fixtureData)
-            fixtureDomains={league={GetData=function() return fixtureMemory end,
+            fixtureDomains={league={_T={},GetData=function() return fixtureMemory end,
                 Store=function(_,data) fixtureMemory=_MasterDataValueLogic:CopyValue(data);fixtureMemory.dataVersion=(data.dataVersion or 1)+1 end},
                 characters={FindCharacter=function(_,id) return {retired=fixtureRetired and id=='1'} end,
                     BuildCombatantSnapshot=function(_,id) return fixtureReference[((tonumber(id)-1)%3)+1] end},
@@ -437,38 +384,40 @@ class LeagueRivalV3Tests(unittest.TestCase):
                 end}
             _SharedEndgameStorageLogic.IsDurableRelease=function() return false end
             _DiamondLeagueRosterStorageLogic.MakerRosters={}
-            fixturePublish=_DiamondLeagueRosterStorageLogic.Publish
-            _DiamondLeagueRosterStorageLogic.Publish=function(self,snapshot)
+            fixturePublish=_DiamondLeagueRosterStorageLogic.ConfirmPublication
+            _DiamondLeagueRosterStorageLogic.ConfirmPublication=function(self,snapshot)
                 if fixturePublicFails then return {ok=false,code='PUBLIC_FAILED'} end
                 return fixturePublish(self,snapshot)
             end
         ''')
+        self.wire_registration_owner()
         self.assertTrue(self.h.call('DiamondLeagueRegistrationLogic','PublishMarker',g.fixtureDomains,g.fixtureData).ok)
         self.assertEqual(len(self.h.plain(self.h.call('DiamondLeagueRosterStorageLogic','Query','OTHER'))['snapshots']),1)
         g.fixtureRetired=True
         g.fixtureSaveFails=True
-        first=self.h.call('DiamondLeagueRegistrationLogic','FlushPublication',{},g.fixtureDomains,g.fixtureData)
+        first=self.h.call('DiamondLeagueRegistrationLogic','FlushPublication',g.fixtureOwner,g.fixtureDomains,g.fixtureData)
         self.assertFalse(first.ok)
         self.assertTrue(g.fixtureDurable.diamondRoster.setupComplete)
-        self.assertFalse(g.fixtureData.diamondRoster.setupComplete)
-        self.assertTrue(g.fixtureData.diamondRoster.publicationPending)
-        self.assertEqual(g.fixtureData.diamondRoster.version,2)
+        self.assertTrue(g.fixtureData.diamondRoster.setupComplete)
+        self.assertFalse(g.fixtureData.diamondRoster.publicationPending)
+        self.assertEqual(g.fixtureData.diamondRoster.version,1)
         g.fixtureSaveFails=False
         g.fixturePublicFails=True
-        self.assertFalse(self.h.call('DiamondLeagueRegistrationLogic','FlushPublication',{},g.fixtureDomains,g.fixtureData).ok)
-        self.assertEqual(g.fixtureData.diamondRoster.version,2)
+        self.assertFalse(self.h.call('DiamondLeagueRegistrationLogic','FlushPublication',g.fixtureOwner,g.fixtureDomains,g.fixtureData).ok)
+        self.assertEqual(g.fixtureMemory.diamondRoster.version,2)
         g.fixturePublicFails=False
-        self.assertTrue(self.h.call('DiamondLeagueRegistrationLogic','FlushPublication',{},g.fixtureDomains,g.fixtureData).ok)
-        self.assertFalse(g.fixtureData.diamondRoster.setupComplete)
-        self.assertTrue(self.h.call('DiamondLeagueRegistrationLogic','IsRequired',g.fixtureData))
+        self.assertTrue(self.h.call('DiamondLeagueRegistrationLogic','Finalize',g.fixtureOwner).ok)
+        self.assertFalse(g.fixtureMemory.diamondRoster.setupComplete)
+        self.assertTrue(self.h.call('DiamondLeagueRegistrationLogic','IsRequired',g.fixtureMemory))
         self.assertEqual(self.h.plain(self.h.call('DiamondLeagueRosterStorageLogic','Query','OTHER'))['snapshots'],{})
         calls=g.fixtureSaveCalls
-        self.assertTrue(self.h.call('DiamondLeagueRegistrationLogic','FlushPublication',{},g.fixtureDomains,g.fixtureData).ok)
+        self.assertTrue(self.h.call('DiamondLeagueRegistrationLogic','FlushPublication',g.fixtureOwner,g.fixtureDomains,g.fixtureMemory).ok)
         self.assertEqual(g.fixtureSaveCalls,calls)
         old_teams=copy.deepcopy(season['teams'])
-        replacement=self.h.call('DiamondLeagueRegistrationLogic','Register',{},g.fixtureDomains,g.fixtureData,['4','5','6'],'REPLACE')
+        replacement=self.h.call('DiamondLeagueRegistrationLogic','Register',g.fixtureOwner,g.fixtureDomains,g.fixtureMemory,
+                                ['6','7','8','9','10'],'REPLACE',[4,12,1,9,17])
         self.assertTrue(replacement.ok)
-        self.assertEqual(self.h.plain(g.fixtureMemory.diamondRoster.memberIds),['4','5','6'])
+        self.assertEqual(self.h.plain(g.fixtureMemory.diamondRoster.memberIds),['6','7','8','9','10'])
         self.assertEqual(self.h.plain(g.fixtureMemory.season.teams),old_teams)
         self.assertEqual(g.fixtureMemory.ticket.balance,0)
 
@@ -517,51 +466,12 @@ class LeagueRivalV3Tests(unittest.TestCase):
                 for key in ('level','promotion','characterId','displayName','appearanceCode'):
                     self.assertEqual(a[key],b[key],key)
 
-    def test_diamond_registration_ui_and_zero_ticket_entry(self):
-        self.h.lua.globals()._LeagueEntryUILogic
+    def test_diamond_registration_prompt_enters_with_zero_tickets(self):
+        # The lineup screen is gone (2026-10-23); the home button must still open the duel popup for registration.
         self.h.lua.globals()._HeadquartersLeaguePresenterLogic
-        self.h.lua.execute('''
-            _PresentationCopyCatalogLogic={Text=function(_,key) return key end}
-            local view=_LeagueEntryUILogic
-            view.HeaderText={Text=''}
-            view.AutoProgressButton={Entity={Enable=true}}
-            view.StartButton={Entity={TextGUIRendererComponent={Text=''}}}
-            view.RequiredMembers=function() return 3 end
-            view.RenderInfo=function() end
-            view.RenderSelection=function() end
-            view.RenderRival=function() end
-            view.RenderTeamList=function() end
-            view.RenderRivalPreview=function() end
-            view.PreloadPortraits=function() end
-            view.SetState=function(self,state) self.State=state end
-            view.ClearSelection=function(self) self.Selected={} end
-            fixtureRefreshes=0
-            view.Refresh=function() fixtureRefreshes=fixtureRefreshes+1 end
-            _UIScreenStateLogic={Navigate=function() error('registration must not navigate to exploration') end}
-            fixtureMakerOnly=true
-            _LaunchFeatureGateLogic={IsMakerOnlyVisible=function() return fixtureMakerOnly end}
-        ''')
-        view=self.h.lua.globals()._LeagueEntryUILogic
         self.h.call('HeadquartersLeaguePresenterLogic','ApplyExpeditionLevel',2)
         state=dict(diamondRosterRequired=True,ticket={'balance':0},candidates=[],rivalRosters=[])
-        self.h.call('LeagueEntryUILogic','ApplyEntryOptions',state)
-        self.assertEqual(view.HeaderText.Text,'ui.league.diamond_roster_prompt')
-        self.assertFalse(view.AutoProgressButton.Entity.Enable)
-        self.assertEqual(view.StartButton.Entity.TextGUIRendererComponent.Text,'ui.league.diamond_roster_confirm')
         self.assertTrue(self.h.call('HeadquartersLeaguePresenterLogic','CanEnterFromHome',state))
-        self.h.call('LeagueEntryUILogic','EnterStartedMatch',{'registrationOnly':True})
-        self.assertEqual(self.h.lua.globals().fixtureRefreshes,1)
-        self.h.call('LeagueEntryUILogic','ApplyEntryOptions',dict(state,diamondRosterRequired=False))
-        self.assertTrue(view.AutoProgressButton.Entity.Enable)
-        self.assertEqual(view.StartButton.Entity.TextGUIRendererComponent.Text,'ui.league.007')
-        # League auto progress is open in live (published) play too (2026-10-18; Maker-only from 2026-10-12).
-        self.h.lua.execute('fixtureMakerOnly=false')
-        self.h.call('LeagueEntryUILogic','ApplyEntryOptions',dict(state,diamondRosterRequired=False))
-        self.assertTrue(view.AutoProgressButton.Entity.Enable)
-        self.h.lua.execute('fixtureMakerOnly=true')
-        self.h.lua.execute("_GameRequestBridgeLeagueLogic={RequestStartLeagueMatch=function() error('entry read must not create or resume a match') end}")
-        self.h.call('LeagueEntryUILogic','ApplyEntryOptions',dict(state,pendingMatchOpen=True,diamondRosterRequired=False))
-        self.assertEqual(view.State,'CONTENT')
 
 
 if __name__=='__main__':

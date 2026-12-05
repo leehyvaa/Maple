@@ -11,6 +11,9 @@ from mlua_test_harness import create_harness
 class EngravingConfirmationTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('UIRequestWaitLogic')
+        self.h.load_class('UIScreenRequestSessionLogic')
+        self.h.load_class('EngravingRequestRecoveryLogic')
         self.h.load_class('EngravingInheritanceUILogic', {'Confirm', 'Render', 'Close'})
         self.h.load_class('EngravingInheritanceLogic', {'ApplyState'})
         self.h.lua.execute('''
@@ -23,7 +26,10 @@ class EngravingConfirmationTests(unittest.TestCase):
             snapshot={inventory=data}
             dialog.SnapshotProvider=function()return snapshot end
             dialog.SourceId='source';dialog.Candidates={'destination'};dialog.CandidateIndex=1
-            dialog.RequestSession={active=true}
+            dialog.RequestSession=_UIScreenRequestSessionLogic:Begin()
+            _EngravingRequestRecoveryLogic:Install(dialog.RequestSession,{current=function()return true end,
+                item=function()return 'destination' end,bridge=function()return {}end,release=function()end,
+                apply=function()end,unavailable=function()end,failed=function()end})
             dialog.Panel={Enable=true};dialog.SourceText={};dialog.DestinationText={};dialog.NoticeText={}
             dialog.ConfirmButton={Entity={TextGUIRendererComponent={}}}
             _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
@@ -32,8 +38,6 @@ class EngravingConfirmationTests(unittest.TestCase):
             _PlayerInventorySupportLogic={HasPendingEngravingChoice=function()return false end,
                 EnsureItemEngravingSockets=function()end}
             _OperationsPolicyCatalogLogic={GetRules=function()return {ENGRAVING_INHERITANCE_RECEIPTS_MAX=64}end}
-            _UIScreenRequestSessionLogic={CanRequest=function(_,session)return session.active end,
-                Track=function()return true end}
             local bridge={}
             _UserService.LocalPlayer={GetComponent=function(_,name)
                 assert(name=='script.GameRequestBridgeComponent');return bridge end}

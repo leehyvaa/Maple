@@ -86,7 +86,7 @@ script AutoExplorationUILogic extends Logic
 
 	property table ReplayCommandLabels = nil
 
-	property string SelectedDungeonId = "DUN_LOW_FOREST"
+	property string SelectedDungeonId = "DUN_NLOW_FOREST"
 
 	property string SelectedDungeonName = ""
 
@@ -420,13 +420,109 @@ script AutoExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void TrackAutoRequest(string operation, string requestId, string jobId)
-		-- Captures request and visit ownership before a synchronous result can arrive.
-		self._T.autoRequests = self._T.autoRequests or {}
-		self._T.autoRequests[operation] = { requestId = requestId, visit = self._T.autoVisit or 0,
-			squadId = self.SelectedSquadId, dungeonId = self.SelectedDungeonId,
-			jobId = jobId or "", ticket = self.LoadingTicket, elapsed = 0,
-			recovery = operation == "GetAuto" and self._T.autoRecovery or nil }
+	method boolean TrackAutoRequest(string operation, string requestId, string jobId)
+		-- Keep a submitted intent separate from the UI request dictionary reset by navigation.
+		self._T.autoResilience=self._T.autoResilience or {}
+		local owner={operation=operation,requestId=requestId,visit=self._T.autoVisit or 0,
+			squadId=self.SelectedSquadId,dungeonId=self.SelectedDungeonId,jobId=jobId or "",ticket=self.LoadingTicket,elapsed=0}
+		local readOwner=self._T.autoReadRecoveryOwner
+		self._T.autoReadRecoveryOwner=nil
+		if operation=="GetAuto" and readOwner~=nil then
+			if readOwner.operation=="GetAuto" then owner.readRoot=readOwner.readRoot or readOwner else owner.recovery=readOwner end
+		end
+		if not _AutoRequestRecoveryLogic:Track(self._T.autoResilience,owner,self:RecoveryPorts()) then return false end
+		self._T.autoRequests=self._T.autoRequests or {}
+		self._T.autoRequests[operation]=owner
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method table RecoveryPorts()
+		-- The helper receives explicit current-visit, transport and presentation capabilities.
+		return {
+			current=function(owner)
+				return owner.visit==(self._T.autoVisit or 0) and owner.squadId==self.SelectedSquadId
+					and owner.dungeonId==self.SelectedDungeonId and self:IsPresentationActive()
+			end,
+			release=function(owner,hard) self:ReleaseAutoWait(owner,hard) end,
+			proof=function(operation,requestId,queryId)
+				local bridge=self:GetBridge()
+				if bridge~=nil then _GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge,operation,requestId,queryId) end
+			end,
+			refresh=function(owner)
+				self._T.autoReadRecoveryOwner=owner
+				self:Refresh()
+			end,
+			decode=function(raw,operation)return _UIPresentationEventBusLogic:DecodeObject(raw,operation or "GetAuto")end,
+			unavailable=function(owner)
+				self:ReleaseAutoWait(owner,true)
+				self.DirectiveText.Text=_PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable")
+				self.WaitingText.Text=self.DirectiveText.Text
+			end,
+			retryAck=function(owner)
+				local bridge=self:GetBridge()
+				if bridge~=nil then _GameRequestBridgeExplorationLogic:RequestAcknowledgeAutoExploration(
+					bridge,owner.squadId,owner.jobId,owner.requestId) end
+			end,
+			finish=function(owner,current) self:FinishAutoRecovery(owner,current) end}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseAutoWait(table owner, boolean hard)
+		-- Return display control in two seconds while retaining the submitted job/entry intent.
+		if owner.operation~="GetAuto" then self._T.autoRecovery=owner end
+		self.StartRequestInFlight=false
+		self.CloseButton.Enable=true
+		if _IllustratedLoadingLogic.Mode=="AUTO" and _IllustratedLoadingLogic.Ticket==owner.ticket then
+			pcall(function() _IllustratedLoadingLogic:Cancel("REQUEST_PENDING") end)
+		end
+		pcall(function()
+		self.DirectiveText.Text=_PresentationCopyCatalogLogic:Text("ui.support.loading")
+		self.WaitingText.Text=self.DirectiveText.Text
+		end)
+		if owner.operation=="AcknowledgeAuto" and self:OwnsFinalSettlement() then
+			-- The receipt was already shown; only its slot-release acknowledgement is pending.
+			self.ScreenRoot.Enable=false
+			_UIScreenStateLogic:Navigate(self.ReturnHomeAfterAutoAck and "OPEN_PRODUCT_HOME" or "OPEN_DUNGEON_EXPEDITION","")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishAutoRecovery(table owner, boolean current)
+		-- Exact proof clears the original local guard without replaying rewards in another visit.
+		if self._T.autoRecovery==owner then self._T.autoRecovery=nil end
+		if (self._T.autoRequests or {})[owner.operation]==owner then self._T.autoRequests[owner.operation]=nil end
+		self.StartRequestInFlight,self.AutoAckInFlight,self.SettlementHandoffInFlight=false,false,false
+		if owner.confirmed and (owner.operation=="AcknowledgeAuto" or owner.operation=="CancelAuto") and current then
+			self.ScreenRoot.Enable=false
+			_UIScreenStateLogic:Navigate(self.ReturnHomeAfterAutoAck and "OPEN_PRODUCT_HOME" or "OPEN_DUNGEON_EXPEDITION","")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnAutoObservedResult(PersistenceObservedResultEvent event)
+		-- A metadata event cannot apply an old snapshot or duplicate a reward presentation.
+		if self._T.autoResilience==nil then return end
+		_AutoRequestRecoveryLogic:Observed(self._T.autoResilience,event.QueryId,event.Operation,event.RequestId,
+			event.Known,event.Ok,event.Code,self:RecoveryPorts())
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnAutoWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		-- Match the original RPC before releasing the acknowledgement or requesting current job state.
+		if self._T.autoResilience==nil then return end
+		_AutoRequestRecoveryLogic:AccountProof(self._T.autoResilience,event.RequestId,event.RequestOperation,self:RecoveryPorts())
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnAutoRuntimeConfirmed(PersistenceBusinessConfirmedEvent event)
+		-- A runtime continuation must finish before a dispatch may be shown as playable.
+		if self._T.autoResilience==nil then return end
+		_AutoRequestRecoveryLogic:RuntimeProof(self._T.autoResilience,event.RequestId,event.RequestOperation,
+			event.StorageOperation,event.Family,self:RecoveryPorts())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -443,45 +539,17 @@ script AutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Reconcile uncertain outcomes by reads; never replay a paid start with a new ID.
-		if not self:IsPresentationActive() then return end
-		local cancel = self._T.leagueCancel
-		if cancel ~= nil then
-			cancel.elapsed += math.max(0, delta)
-			if cancel.elapsed >= 10 then
-				cancel.elapsed = 0
-				if cancel.retries >= 2 then
-					self._T.leagueCancel = nil
-					self.DirectiveText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError("REQUEST_TIMEOUT")
-				else
-					local bridge = self:GetBridge()
-					if bridge ~= nil then
-						cancel.retries += 1
-						_GameRequestBridgeLeagueLogic:RequestStartLeagueMatch(bridge,
-							_HttpService:JSONEncode({ entryIntent = "CANCEL_UNSTARTED", entryActionId = cancel.entryId }), true, cancel.actionId)
-					end
-				end
-			end
+		-- Shared frame deadlines survive disabled auto reads and a hidden receipt; no mutation timeout loop.
+		local state=self._T.autoResilience
+		if state==nil then return end
+		local ports=self:RecoveryPorts()
+		_AutoRequestRecoveryLogic:Advance(state,delta,ports)
+		if state.intent~=nil and (state.intent.expired or state.intent.confirmed or state.intent.rejected) then
+			_AutoRequestRecoveryLogic:Schedule(state,state.intent,ports)
 		end
-		if self._T.autoRecoveryPaused == true then return end
-		for operation, owner in pairs(self._T.autoRequests or {}) do
-			owner.elapsed += math.max(0, delta)
-			if operation == "GetAuto" and owner.elapsed >= self._T.requestTimeoutSeconds and self._T.autoRecovery == nil then self:RequestAutomaticRecovery() return end
-			if operation ~= "GetAuto" and owner.elapsed >= self._T.requestTimeoutSeconds then
-				self._T.autoRequests[operation] = nil
-				self._T.autoRecovery = owner
-				owner.operation = operation
-				self._T.autoRecoveryElapsed = 0
-				if _IllustratedLoadingLogic.Mode == "AUTO" and _IllustratedLoadingLogic.Ticket == owner.ticket then
-					_IllustratedLoadingLogic:Cancel("REQUEST_TIMEOUT")
-				end
-				self:RequestAutomaticRecovery()
-				return
-			end
-		end
-		if self._T.autoRecovery ~= nil then
-			self._T.autoRecoveryElapsed = (self._T.autoRecoveryElapsed or 0) + math.max(0, delta)
-			if self._T.autoRecoveryElapsed >= self._T.requestTimeoutSeconds then self:RequestAutomaticRecovery() end
+		local read=(state.requests or {}).GetAuto
+		if state.intent==nil and read~=nil and read.expired then
+			_AutoRequestRecoveryLogic:Schedule(state,read.readRoot or read,ports)
 		end
 	end
 
@@ -490,8 +558,7 @@ script AutoExplorationUILogic extends Logic
 		-- Opens ordinary auto-exploration state, including an in-progress timer or settlement report.
 		self:ResetSession()
 		self._T.autoHandoff = nil
-		self._T.leagueEntryActionId = ""
-		self._T.leagueCancel = nil
+		self._T.tacticalGearIds = ""
 		if payloadJson ~= nil and payloadJson ~= "" then
 			local selection = _HttpService:JSONDecode(payloadJson)
 			self.SelectedDungeonId = selection.dungeonId or self.SelectedDungeonId
@@ -500,7 +567,7 @@ script AutoExplorationUILogic extends Logic
 			self.SelectedSquadId = selection.squadId or self.SelectedSquadId
 			self.SelectedLoadingTheme = selection.themeId or "FOREST"
 			self.MutationDifficulty = selection.mutationDifficulty
-			self._T.leagueEntryActionId = tostring(selection.leagueEntryActionId or "")
+			self._T.tacticalGearIds = tostring(selection.tacticalGearIds or "")
 			-- A dispatch-flow start (탐험 시작) goes straight out with the fixed disposition once the slot is read.
 			self._T.autoSubmitPending = not self.StrategyPickerEnabled and selection.startIntent == true
 		end
@@ -653,46 +720,12 @@ script AutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Close()
-		-- Reserved league entries cancel before leaving; started jobs retain their ordinary no-refund policy.
+		-- Leaves the auto screen; started jobs retain their ordinary no-refund policy.
 		if self.StartRequestInFlight then return end
-		if (self._T.leagueEntryActionId or "") ~= "" and (self.Job == nil or self.Job.state == "NONE") then
-			self:CancelReservedLeagueEntry(true) return
-		end
 		self:ClearTimer()
+		if self._T.autoResilience~=nil then _AutoRequestRecoveryLogic:Leave(self._T.autoResilience) end
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
-	end
-
-	@ExecSpace("ClientOnly")
-	method void CancelReservedLeagueEntry(boolean leaveAfter)
-		-- Send exact-entry cancellation through the existing admitted league mutation endpoint.
-		local entryId = self._T.leagueEntryActionId or ""
-		if entryId == "" or self._T.leagueCancel ~= nil then return end
-		local bridge = self:GetBridge()
-		if bridge == nil then return end
-		local actionId = "league-cancel-" .. _UtilLogic:NewGuid()
-		self._T.leagueCancel = { actionId = actionId, entryId = entryId, visit = self._T.autoVisit or 0,
-			leaveAfter = leaveAfter, squadId = self.SelectedSquadId, dungeonId = self.SelectedDungeonId, elapsed = 0, retries = 0 }
-		_GameRequestBridgeLeagueLogic:RequestStartLeagueMatch(bridge,
-			_HttpService:JSONEncode({ entryIntent = "CANCEL_UNSTARTED", entryActionId = entryId }), true, actionId)
-	end
-
-	@ExecSpace("ClientOnly")
-	@EventSender("LocalPlayer")
-	handler OnReservedLeagueCancelResult(UIPresentationEvent event)
-		-- Only this visit and exact cancellation owner may release the reservation or navigate.
-		if event.Action ~= "CancelLeagueEntry" then return end
-		local owned = self._T.leagueCancel
-		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if owned == nil or envelope == nil or envelope.clientActionId ~= owned.actionId
-			or owned.visit ~= (self._T.autoVisit or 0) or owned.entryId ~= self._T.leagueEntryActionId
-			or owned.squadId ~= self.SelectedSquadId or owned.dungeonId ~= self.SelectedDungeonId or not self.ScreenRoot.Enable then return end
-		self._T.leagueCancel = nil
-		if envelope.ok ~= true then self.DirectiveText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError(envelope.code or "") self:Refresh() return end
-		self._T.leagueEntryActionId = ""
-		self:ClearTimer()
-		self.ScreenRoot.Enable = false
-		_UIScreenStateLogic:Navigate("OPEN_LEAGUE_ENTRY", "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -719,7 +752,6 @@ script AutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SubmitAutoDispatch()
 		-- Sends the authoritative dispatch; success returns immediately to the squad board.
-		if self._T.leagueCancel ~= nil then return end
 		if self._T.autoRecovery ~= nil then self:Refresh() return end
 		if not self.AutoStateReady or (self.Job ~= nil and self.Job.state ~= "NONE") then
 			self:Refresh()
@@ -738,16 +770,27 @@ script AutoExplorationUILogic extends Logic
 		if isvalid(self.DispatchButton) then
 			self.DispatchButton.Enable = false
 		end
-		local entryId = self._T.leagueEntryActionId or ""
-		local actionId = entryId ~= "" and (entryId .. "-auto") or ("auto-start-" .. _UtilLogic:NewGuid())
+		local actionId = "auto-start-" .. _UtilLogic:NewGuid()
 		self.LoadingTicket = actionId
-		self:TrackAutoRequest("StartAuto", actionId, "")
+		if not self:TrackAutoRequest("StartAuto", actionId, "") then self.StartRequestInFlight=false;return end
 		_IllustratedLoadingLogic:Begin("AUTO", self.SelectedLoadingTheme, actionId)
 		log("DE-AUTO START_REQUEST_SENT action=" .. actionId
 			.. " squad=" .. tostring(self.SelectedSquadId)
 			.. " dungeon=" .. tostring(self.SelectedDungeonId))
 		self:ApplyForcedDefaultStrategy()
 		local planJson = _StrategyPlanSelectionLogic:EncodePlanJson(self:EnsureStrategySelection(), self.MutationDifficulty)
+		if (self._T.tacticalGearIds or "") ~= "" then
+			-- The dispatch loadout travels with the plan; the server re-validates and charges it.
+			local plan = _HttpService:JSONDecode(planJson)
+			plan.tacticalGearIds = self._T.tacticalGearIds
+			planJson = _HttpService:JSONEncode(plan)
+		end
+		if _ExpeditionWaveSelectionLogic:GetWave(self.SelectedDungeonId) == "REAR" then
+			-- A merged dungeon's rear-wave choice travels with the plan (2026-10-24); the server defaults to advance.
+			local plan = _HttpService:JSONDecode(planJson)
+			plan.expeditionWave = "REAR"
+			planJson = _HttpService:JSONEncode(plan)
+		end
 		_GameRequestBridgeExplorationLogic:RequestStartAutoExploration(bridge, self.SelectedSquadId,
 			self.SelectedDungeonId,
 			planJson, _SupportDiagnosticLogic:BeginRequest("StartAuto", actionId, "DUNGEON", self.SelectedDungeonId))
@@ -756,33 +799,26 @@ script AutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestAutomaticRecovery()
-		-- Keep uncertain mutation guards, but stop replacing read IDs forever after repeated timeouts.
-		self._T.autoRecoveryBudget = self._T.autoRecoveryBudget or {}
-		if not _UIScreenRequestSessionLogic:TakeAutomaticRecoveryRead(self._T.autoRecoveryBudget) then
-			self._T.autoRecoveryPaused = true
-			self.DirectiveText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError("REQUEST_TIMEOUT")
-			self.WaitingText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError("REQUEST_TIMEOUT")
-			self:ShowFinalSettlementRetry("REQUEST_TIMEOUT")
-			return
-		end
-		self:Refresh()
+		-- Observation budget belongs to the original intent and is never reset by the refresh button.
+		local state=self._T.autoResilience
+		if state==nil then return end
+		local owner=state.intent or (state.requests or {}).GetAuto
+		_AutoRequestRecoveryLogic:Schedule(state,owner,self:RecoveryPorts())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Refresh()
 		-- Updates client presentation state for refresh.
-		if self._T.autoRecoveryPaused == true then
-			self._T.autoRecoveryPaused = false
-			self._T.autoRecoveryBudget = {}
-		end
+		local observation=self._T.autoReadRecoveryOwner~=nil
 		self.AutoStateReady = false
 		self.DispatchButton.Enable = false
 		local bridge = self:GetBridge()
 		if bridge ~= nil then
 			local requestId = "auto-get-" .. _UtilLogic:NewGuid()
-			self:TrackAutoRequest("GetAuto", requestId, "")
+			if not self:TrackAutoRequest("GetAuto", requestId, "") then return end
 			self._T.autoRecoveryElapsed = 0
-			_GameRequestBridgeExplorationLogic:RequestGetAutoExploration(bridge,self.SelectedSquadId, requestId)
+			if observation then _GameRequestBridgeExplorationLogic:RequestObserveAutoExploration(bridge,self.SelectedSquadId,requestId)
+			else _GameRequestBridgeExplorationLogic:RequestGetAutoExploration(bridge,self.SelectedSquadId,requestId) end
 		end
 	end
 
@@ -794,7 +830,7 @@ script AutoExplorationUILogic extends Logic
 		end
 		if self._T.autoRecovery ~= nil or (self._T.autoRequests or {}).ClaimAuto ~= nil then return end
 		local requestId = "auto-claim-" .. _UtilLogic:NewGuid()
-		self:TrackAutoRequest("ClaimAuto", requestId, self.Job.jobId)
+		if not self:TrackAutoRequest("ClaimAuto", requestId, self.Job.jobId) then return end
 		_GameRequestBridgeExplorationLogic:RequestClaimAutoExploration(self:GetBridge(), self.SelectedSquadId,
 			self.Job.jobId, _SupportDiagnosticLogic:BeginRequest("ClaimAuto", requestId, "JOB", self.Job.jobId))
 		self.WaitingText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.049")
@@ -808,7 +844,7 @@ script AutoExplorationUILogic extends Logic
 		end
 		if self._T.autoRecovery ~= nil or (self._T.autoRequests or {}).CancelAuto ~= nil then return end
 		local requestId = "auto-cancel-" .. _UtilLogic:NewGuid()
-		self:TrackAutoRequest("CancelAuto", requestId, self.Job.jobId)
+		if not self:TrackAutoRequest("CancelAuto", requestId, self.Job.jobId) then return end
 		_GameRequestBridgeExplorationLogic:RequestCancelAutoExploration(self:GetBridge(),
 			self.SelectedSquadId, self.Job.jobId, requestId)
 		self.WaitingText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.050")
@@ -979,7 +1015,7 @@ script AutoExplorationUILogic extends Logic
 			if bridge == nil then return end
 			self.AutoAckInFlight = true
 			local requestId = "auto-ack-" .. _UtilLogic:NewGuid()
-			self:TrackAutoRequest("AcknowledgeAuto", requestId, self.Job.jobId)
+			if not self:TrackAutoRequest("AcknowledgeAuto", requestId, self.Job.jobId) then self.AutoAckInFlight=false;return end
 			_GameRequestBridgeExplorationLogic:RequestAcknowledgeAutoExploration(bridge, self.SelectedSquadId, self.Job.jobId, requestId)
 			self.WaitingText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.016")
 			return
@@ -989,7 +1025,9 @@ script AutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases runtime resources owned by auto exploration ui logic.
+		if self._T.autoResilience~=nil then _AutoRequestRecoveryLogic:Discard(self._T.autoResilience) end
 		self:ResetSession()
+		self._T.autoResilience=nil
 		self._T.autoHandoff = nil
 		self:ClearTimer()
 		self.StartRequestInFlight = false
@@ -1104,18 +1142,10 @@ script AutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ShowFinalSettlementRetry(string code)
-		-- Retry only the existing job ACK/read; never replay its rewards or create another claim.
+		-- Compatibility entry: no retry popup and no caller-driven replay of a possibly submitted ACK.
 		if not self:OwnsFinalSettlement() then return end
-		local jobId = self.Job.jobId
-		local generation = self._T.finalSettlementGeneration
-		_NoticePopupLogic:ShowNotice({ message = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError(code),
-			confirmText = _PresentationCopyCatalogLogic:Text("ui.expedition.003"),
-			reason = "AUTO_SETTLEMENT_ACK_RETRY", dedupKey = "AUTO_SETTLEMENT_ACK_RETRY:" .. jobId,
-			resetPolicy = "DROP", onConfirm = function()
-				if not self:OwnsFinalSettlement() or self.Job.jobId ~= jobId
-					or self._T.finalSettlementGeneration ~= generation then return end
-				if self._T.autoRecovery ~= nil then self:Refresh() else self:ReturnToSquad() end
-			end })
+		self.WaitingText.Text=_ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError(code)
+		self:RequestAutomaticRecovery()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1168,6 +1198,12 @@ script AutoExplorationUILogic extends Logic
 			and operation ~= "ClaimAuto" and operation ~= "CancelAuto" and operation ~= "AcknowledgeAuto" then
 			return
 		end
+		if operation=="StartAuto" and _IllustratedLoadingLogic.Mode=="" then
+			local pending=(self._T.autoRequests or {}).StartAuto
+			if pending~=nil then pending.background=true end
+		end
+		if self._T.autoResilience~=nil and _AutoRequestRecoveryLogic:Consume(
+			self._T.autoResilience,operation,envelope,self:RecoveryPorts()) then return end
 		local owner = (self._T.autoRequests or {})[operation]
 		if owner == nil or tostring(envelope.clientActionId or "") ~= owner.requestId
 			or owner.visit ~= (self._T.autoVisit or 0) or owner.squadId ~= self.SelectedSquadId
@@ -1176,6 +1212,8 @@ script AutoExplorationUILogic extends Logic
 		if _IllustratedLoadingLogic.Mode ~= "" and (_IllustratedLoadingLogic.Mode ~= "AUTO"
 			or _IllustratedLoadingLogic.Ticket ~= owner.ticket) then return end
 		if operation == "StartAuto" and _IllustratedLoadingLogic.Mode == "" then return end
+		local responseScreen=_UIScreenStateLogic.CurrentScreen
+		local delivered=pcall(function()
 		self._T.autoRequests[operation] = nil
 		if operation == "StartAuto" then
 			self.StartRequestInFlight = false
@@ -1201,12 +1239,7 @@ script AutoExplorationUILogic extends Logic
 			end
 			self.DirectiveText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError(envelope.code or "")
 			self.WaitingText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError(envelope.code or "")
-			if operation == "StartAuto" and (self._T.leagueEntryActionId or "") ~= "" then
-				-- The server decides whether this failure preceded Job creation; a created Job is never refunded.
-				self:CancelReservedLeagueEntry(false)
-			end
-			if operation == "StartAuto" and envelope.code == "AUTO_CLEAR_REQUIRED" and not self.StrategyPickerEnabled
-				and (self._T.leagueEntryActionId or "") == "" then
+			if operation == "StartAuto" and envelope.code == "AUTO_CLEAR_REQUIRED" and not self.StrategyPickerEnabled then
 				-- No job exists for an uncleared dungeon: the hidden-picker window has nothing to offer, so the
 				-- rejection feedback plays over the dungeon list instead (2026-10-18).
 				log("[VRF] DE-AUTO START_GATE_RETURN code=AUTO_CLEAR_REQUIRED squad=" .. tostring(self.SelectedSquadId))
@@ -1259,7 +1292,7 @@ script AutoExplorationUILogic extends Logic
 			self.StartRequestInFlight = false
 			self.AutoAckInFlight = false
 			self.SettlementHandoffInFlight = false
-			if payload.job.state == "NONE" and (recovery.operation == "AcknowledgeAuto" or recovery.operation == "CancelAuto") then
+			if recovery.confirmed and payload.job.state == "NONE" and (recovery.operation == "AcknowledgeAuto" or recovery.operation == "CancelAuto") then
 				operation = recovery.operation
 			end
 		end
@@ -1360,6 +1393,13 @@ script AutoExplorationUILogic extends Logic
 			return
 		end
 		self:Render()
+		end)
+		if not delivered and owner.visit==(self._T.autoVisit or 0)
+			and _UIScreenStateLogic.CurrentScreen==responseScreen then
+			-- Restore only this visit's presentation; a newer request retains its own owner.
+			if responseScreen=="AUTO" then self.ScreenRoot.Enable=true end
+			_AutoRequestRecoveryLogic:DeliveryFailed(self._T.autoResilience,owner,envelope.ok==true,self:RecoveryPorts())
+		end
 	end
 
 
@@ -1375,16 +1415,16 @@ script AutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
-		-- Invalidates ordinary request ownership without disconnecting persistent buttons.
+		-- Retire display ownership while preserving the original transaction across navigation.
+		if self._T.autoResilience~=nil then _AutoRequestRecoveryLogic:Leave(self._T.autoResilience) end
 		self:ClearTimer()
-		self._T.leagueCancel = nil
 		self._T.autoSubmitPending = false
 		self._T.finalSettlementJobId = nil
 		self._T.finalSettlementGeneration = nil
 		self._T.finalSettlementOnLeagueStage = false
 		self._T.autoVisit = (self._T.autoVisit or 0) + 1
 		self._T.autoRequests = {}
-		self._T.autoRecovery = nil
+		self._T.autoRecovery = self._T.autoResilience~=nil and self._T.autoResilience.intent or nil
 		self._T.autoRecoveryElapsed = 0
 		self._T.autoRecoveryBudget = {}
 		self._T.autoRecoveryPaused = false

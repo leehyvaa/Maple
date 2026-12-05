@@ -54,6 +54,7 @@ class TransientMemoryLifecycleTests(unittest.TestCase):
                 GetUserDataStorage=function() return native end}
             _DialogCatalogLogic = {EnsureLoaded=function() return true end,
                 DialogFirstById={TEST={scriptId='s1',dialogId='TEST'},INTRO={scriptId='i1',dialogId='INTRO'}}}
+            _OperationalFlagLogic={IsFeatureEnabled=function(_,name)return name=='DIALOG_ENABLED' end}
             dialog.BuildClientNode=function(_,node) return node end
             dialog.MarkIntroPresented=function() return true end
             _OperatorAccountReadAdapterLogic = {
@@ -126,6 +127,7 @@ class TransientMemoryLifecycleTests(unittest.TestCase):
             assert(count(dialog.SessionsByUserId)==0)
             dialog:StartForUser('u','TEST') dialog:OnEndPlay()
             assert(count(dialog.SessionsByUserId)==0)
+            assert(storageCalls==0)
         ''')
 
     def test_late_intro_save_cannot_recreate_cancelled_conversation(self):

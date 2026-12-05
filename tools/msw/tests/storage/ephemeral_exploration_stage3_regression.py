@@ -246,10 +246,10 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
                 for _, k in ipairs(keys) do table.insert(stage3_uow_saved, k) end return true end }
         function stage3_uow_work()
             local a = {PayloadJson='new-a', RestorePayload=function(self, v) self.PayloadJson=v end}
-            local b = {PayloadJson='new-b', RestorePayload=function(self, v) self.PayloadJson=v end}
+            local b = {PayloadJson='{"characters":[],"dataVersion":2}', RestorePayload=function(self, v) self.PayloadJson=v end}
             return {ok=true, manager=stage3_uow_manager, owner={}, entries={
                 {target=a, domainKey='ActiveRun', payloadJson='old-a'},
-                {target=b, domainKey='Characters', payloadJson='old-b'}}}
+                {target=b, domainKey='Characters', payloadJson='{"characters":[],"dataVersion":1}'}}}
         end
         ''')
         partial = uow.Commit(uow, self.lua.eval("stage3_uow_work()"),
@@ -792,8 +792,9 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         function stage3_owner_takeover:GetComponent(name)
             if name=='script.PlayerRunStateComponent' then return stage3_run_state_real end
             if name=='script.CharacterDataComponent' then return stage3_characters end
+            if name=='script.PendingJobComponent' then return stage3_pending_takeover end
             if name=='script.PlayerLeagueComponent' then return nil end
-            if name=='script.PlayerDBManagerComponent' then return {BlockUnsafeSaves=function() end} end
+            if name=='script.PlayerDBManagerComponent' then return {RequestReady=true,IsLoading=false,BlockUnsafeSaves=function() end} end
             return nil
         end
         _LeagueApplicationSupportLogic = {PreserveClaimedRunBeforeDispatch=function() return {ok=true} end}
@@ -1105,8 +1106,8 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.assertEqual(run_state.GetData(run_state)["state"], "NONE")
         self.assertIn("auto:fail-commit", pending.PayloadJson)
 
-    def test_takeover_native_transact_failure_restores_and_locks_coordinator(self):
-        # T-F2: UoW Commit fails due to native DB transact failure detected by real SaveCoordinator
+    def test_takeover_explicit_quota_rejection_restores_and_keeps_ready(self):
+        # T-F2: Native quota rejection confirms no key landed; restore RAM without an uncertainty barrier.
         run_state = self._run_state()
         none = self.lua.table_from({
             "schemaVersion": 1, "dataVersion": 1, "ownerProfileCode": "profile", "version": 3,
@@ -1229,6 +1230,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         stage3_tf2_coord.SavedGeneration = 0
 
         _PersistenceDomainRegistryLogic = {
+            DecodePayloads = function(_, values) return {ok=true,values=values} end,
             PendingJobsKey = 'PendingJobs', ActiveRunKey = 'ActiveRun', CharactersKey = 'Characters',
             InventoryKey = 'Inventory', ResourcesKey = 'Resources', LeagueKey = 'League', PlayerCoreKey = 'PlayerCore',
             QuestProgressKey = 'QuestProgress', AchievementProgressKey = 'AchievementProgress', GameplayFactOutboxKey = 'GameplayFactOutbox',
@@ -1279,9 +1281,9 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
                                        pending, data, job, session, "take-tf2")
         self.assertFalse(result["ok"])
         self.assertEqual(result["code"], "SAVE_FAILED")
-        self.assertEqual(self.lua.globals().stage3_tf2_blocked_reason, "ATOMIC_COMMIT_UNCERTAIN")
-        self.assertFalse(self.lua.globals().stage3_tf2_manager.LoadSucceeded)
-        self.assertFalse(self.lua.globals().stage3_tf2_manager.RequestReady)
+        self.assertEqual(self.lua.globals().stage3_tf2_blocked_reason, "")
+        self.assertTrue(self.lua.globals().stage3_tf2_manager.LoadSucceeded)
+        self.assertTrue(self.lua.globals().stage3_tf2_manager.RequestReady)
 
         # Verify full restoration: pending still has runtime, run_state is still NONE
         retained = pending.GetEphemeralAutoRuntime(pending, "auto:db-err")
@@ -1320,6 +1322,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
             GetUserDataStorage = function() return stage3_tf3_storage end
         }
         _PersistenceDomainRegistryLogic = {
+            DecodePayloads = function(_, values) return {ok=true,values=values} end,
             GetDescriptor = function(_, k) return {maxBytes = 50000, warnBytes = 30000} end,
             CollectPayloadsResult = function(_, entity, keys)
                 local values = {}
@@ -1534,12 +1537,19 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         _PersistenceUnitOfWorkLogic = {
             Begin = function(self, owner, participants) return {ok = true, participants = participants} end,
             Rollback = function() end,
-            Commit = function(self, uow, opt) return {ok = false, code = 'DB_ERROR'} end
+            Commit = function(self, uow, opt)
+                stage3_real_commit_reason = opt.reason
+                return {ok = false, code = 'DB_ERROR'}
+            end
         }
         _ExplorationSettlementServiceLogic = {ClaimManual = function() return {ok = true} end}
         ''')
-        bootstrap.RecoverEphemeralExplorationOnLogin(bootstrap, self.lua.globals().stage3_real_owner)
-        self.assertEqual(self.lua.globals().stage3_real_fail_code, "EPHEMERAL_LOGIN_CLEANUP_SAVE_FAILED")
+        result = bootstrap.RecoverEphemeralExplorationOnLogin(bootstrap, self.lua.globals().stage3_real_owner)
+        # 01953d0ef: a failed cleanup save is deferred to the account recovery tick; this owner has no
+        # save coordinator, so the deferral cannot be recorded and the load must fail closed.
+        self.assertEqual(self.lua.globals().stage3_real_commit_reason, "EPHEMERAL_LOGIN_ABANDON")
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.lua.globals().stage3_real_fail_code, "EPHEMERAL_LOGIN_PROTECTION_FAILED")
         self.assertFalse(self.lua.globals().stage3_real_manager.LoadSucceeded)
 
     def test_periodic_and_checkpoint_autosave_never_leaks_ephemeral_runtime(self):
@@ -1608,12 +1618,13 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         _LiveOpsJournalStorageLogic = {
             Balances = function() return {} end,
             Prepare = function() return {ok = true, changeCount = 0} end,
-            Write = function(self, entity, values, journal, reason)
+            WriteValuesBatch = function(self, entity, values, reason, group)
                 local code, keys = stage3_leak_storage:BatchSetAndWait(values)
                 return {code = code, keys = keys}
             end
         }
         stage3_leak_manager = {
+            _T = {},
             LoadComplete = true, LoadSucceeded = true, RequestReady = true,
             MarkDomainsDirty = function() end,
             IsAnyDomainDirty = function() return true end,

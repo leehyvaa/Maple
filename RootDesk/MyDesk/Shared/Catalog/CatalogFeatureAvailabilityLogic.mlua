@@ -1,0 +1,111 @@
+@Logic
+script CatalogFeatureAvailabilityLogic extends Logic
+
+	method table FeaturesForOwner(string ownerName)
+		-- Validation ownership maps to game capabilities, never to account reset or connection ownership.
+		if ownerName=="SkillCatalogLogic" or ownerName=="SkillCompatibilityCatalogLogic"
+			or ownerName=="SkillDefinitionCatalogLogic" or ownerName=="UniqueSkillEvolutionCatalogLogic" then
+			return {"CHARACTER","EXPLORATION","ITEMS"}
+		end
+		local groups={
+			BOOTSTRAP="PersistenceCodecAliasCatalogLogic PersistenceDomainRegistryLogic PersistenceRuntimePolicyCatalogLogic",
+			ALLIANCE="AllianceCatalogLogic",
+			CHAMPIONS="ChampionsLeagueCatalogLogic",
+			CHARACTER="CharacterGenerationCatalogLogic CharacterLifecycleCatalogLogic CharacterProgressionRepositoryLogic CharacterRelationshipCatalogLogic CharacterTemplateCatalogLogic PersonalityCatalogLogic StarterAppearanceCatalogLogic SkillGrowthRuleCatalogLogic SkillInheritanceCatalogLogic SkillSourceCatalogLogic UniqueSkillEvolutionCatalogLogic",
+			EXPLORATION="CombatDefinitionRepositoryLogic CombatRuntimeCatalogLogic CombatSpatialCatalogLogic CombatSkillCatalogLogic MonsterSkillCatalogLogic SkillCatalogLogic SkillCompatibilityCatalogLogic SkillDefinitionCatalogLogic AutoExplorationPolicyCatalogLogic ContentBuildCatalogLogic DungeonContentRepositoryLogic ExplorationRuleCatalogLogic MutationCatalogLogic SnapshotMatchCatalogLogic TreasureChestRewardCatalogLogic MasterDataRepositoryLogic",
+			DIALOG="DialogCatalogLogic",
+			ECONOMY="ResourceLedgerCatalogLogic ResourceEconomyCatalogLogic SkillEconomyCatalogLogic CalendarRuleCatalogLogic",
+			ITEMS="EquipmentCatalogLogic InventoryOperationCatalogLogic ItemUseCatalogLogic WeaponSourceCatalogLogic GrowthItemCatalogLogic TacticalGearCatalogLogic",
+			LEAGUE="LeagueCatalogLogic LeagueEmblemCatalogLogic",
+			MAIL="MailCatalogLogic",MARKET="MarketCatalogLogic",OBJECTIVES="ObjectiveCatalogLogic",
+			OPERATIONS="OperatorCatalogLogic",SHOP="MonetizationCatalogLogic",SHARED="SharedStoragePolicyCatalogLogic",
+			SQUADS="SquadRuleCatalogLogic",SUPPORT="SupportPolicyCatalogLogic",
+			PRESENTATION="SystemTextCatalogLogic PresentationEffectCatalogLogic ExpeditionPresentationRuleCatalogLogic ManualExplorationPresentationCatalogLogic FacilityPresentationRuleCatalogLogic PartyStatusHudPresentationCatalogLogic PresentationAssetCatalogLogic PresentationAssetVariantCatalogLogic ScreenShakeCatalogLogic UIMotionPresetCatalogLogic UIPresentationRuleCatalogLogic UIPresentationFeatureCatalogLogic UIScreenFocusPolicyCatalogLogic"
+		}
+		for feature,names in pairs(groups) do
+			for name in string.gmatch(names,"%S+") do if name==ownerName then return {feature} end end
+		end
+		if ownerName=="GrowthPolicyRulesLogic" then return {"CHARACTER"} end
+		if ownerName=="BasisPointConvention" then return {"EXPLORATION","ECONOMY","CHAMPIONS"} end
+		return {"GAMEPLAY"}
+	end
+
+	method table FeaturesForDataSet(string dataSetName)
+		-- A manifest error carries the actual source table; unknown sources retain a conservative game-action barrier.
+		if dataSetName=="SkillSourcePresentationFallbackData" or dataSetName=="SkillSourceVisualData"
+			or dataSetName=="SkillSourceAnimationData" then return {"PRESENTATION"} end
+		if string.match(dataSetName or "","^Skill") or string.match(dataSetName or "","^UniqueSkill") then
+			return {"CHARACTER","EXPLORATION","ITEMS","ECONOMY"}
+		end
+		local patterns={
+			{"^Champions","CHAMPIONS"},{"^League","LEAGUE"},{"^Market","MARKET"},{"^TransferMarket","MARKET"},
+			{"^Alliance","ALLIANCE"},{"^Mail","MAIL"},{"^Operator","OPERATIONS"},{"^Operations","OPERATIONS"},
+			{"^Support","SUPPORT"},{"^Shop","SHOP"},{"^Monetization","SHOP"},{"^Paid","SHOP"},{"^Convenience","SHOP"},
+			{"^Quest","OBJECTIVES"},{"^Achievement","OBJECTIVES"},{"^Objective","OBJECTIVES"},{"^Dialog","DIALOG"},
+			{"^Character","CHARACTER"},{"^Personality","CHARACTER"},{"^StarterAppearance","CHARACTER"},
+			{"^Resource","ECONOMY"},{"^Calendar","ECONOMY"},{"^SkillEconomy","ECONOMY"},
+			{"^Equipment","ITEMS"},{"^Item","ITEMS"},{"^TacticalGear","ITEMS"},{"^Inventory","ITEMS"},{"^Weapon","ITEMS"},{"^GrowthItem","ITEMS"},
+			{"^Squad","SQUADS"},{"^SharedStorage","SHARED"},
+			{"^Persistence","BOOTSTRAP"},{"^RequestRateLimit","BOOTSTRAP"},
+			{"^Audio","PRESENTATION"},{"^BGM","PRESENTATION"},{"^UI","PRESENTATION"},{"^Locale","PRESENTATION"},
+			{"^Localized","PRESENTATION"},{"^Presentation","PRESENTATION"},{"^ContentLocale","PRESENTATION"},
+			{"^Monster","EXPLORATION"},{"^Combat","EXPLORATION"},{"^Dungeon","EXPLORATION"},{"^Exploration","EXPLORATION"},
+			{"^Auto","EXPLORATION"},{"^Event","EXPLORATION"},{"^Trap","EXPLORATION"},{"^Skill","EXPLORATION"}
+		}
+		for _,row in ipairs(patterns) do if string.match(dataSetName or "",row[1]) then return {row[2]} end end
+		return {"GAMEPLAY"}
+	end
+
+	method table RequestFeatures(string operation, string logicName)
+		-- These existing transport owners partition features; mixed bridges have explicit request exceptions.
+		local safe={RequestLoad=true,RequestScreenData=true,RequestObservedResult=true,RequestStartupSmokeAfterLoad=true,
+			RequestSetAudioSettings=true,RequestSetDisplaySettings=true,RequestSummary=true,
+			RequestObserveAutoExploration=true,RequestObserveLiveAuto=true,RequestObserveManualClaim=true}
+		if safe[operation] then return {} end
+		if operation=="RequestPurchaseEnergy" then return {"SHOP","ECONOMY"} end
+		if operation=="RequestGetShop" or operation=="RequestPurchaseShopProduct" or operation=="RequestGetConvenience" then
+			return {"SHOP","ITEMS","ECONOMY"}
+		end
+		if logicName=="GameRequestBridgeFeatureLogic" then
+			if string.find(operation,"Operator",1,true) then return {"OPERATIONS","SHARED"} end
+			if string.find(operation,"GeneralMail",1,true) then return {"MAIL","ITEMS","ECONOMY","SHARED"} end
+			if string.find(operation,"Dialog",1,true) then return {"DIALOG"} end
+			if operation=="RequestGetLiveOps" then return {"OPERATIONS","SHARED"} end
+			return {"OBJECTIVES","ITEMS","ECONOMY"}
+		end
+		local byBridge={
+			GameRequestBridgeCharacterLogic={"CHARACTER","ITEMS","ECONOMY","SQUADS"},
+			GameRequestBridgeExplorationLogic={"EXPLORATION","CHARACTER","ITEMS","ECONOMY","SQUADS"},
+			GameRequestBridgeFacilityLogic={"CHARACTER","ITEMS","ECONOMY","SQUADS"},
+			GameRequestBridgeMarketLogic={"MARKET","CHARACTER","ITEMS","ECONOMY","SHARED"},
+			GameRequestBridgeEndgameLogic={"EXPLORATION","SHARED"},
+			GameRequestBridgeAllianceLogic={"ALLIANCE","ECONOMY","SHARED"},
+			GameRequestBridgeSeasonLogic={"CHAMPIONS","EXPLORATION","CHARACTER","ITEMS","ECONOMY","SQUADS","SHARED"},
+			GameRequestBridgeTutorialLogic={"ECONOMY"},
+			GameRequestBridgeLeagueLogic={"LEAGUE","EXPLORATION","CHARACTER","ITEMS","ECONOMY","SQUADS","SHARED"},
+			GameRequestBridgeProfileLogic={"ECONOMY"},
+			GameRequestBridgeSupportInquiryLogic={"SUPPORT","SHARED"},
+			GameRequestBridgeSessionLogic={"EXPLORATION"},
+			-- Workshop crafting spends wallet materials and grants tactical gear items.
+			GameRequestBridgeWorkshopLogic={"ITEMS","ECONOMY"},
+			-- Mana refinery moves resonator items and pays meso for finished stones.
+			GameRequestBridgeRefineryLogic={"ITEMS","ECONOMY"},
+			-- Infinite tower battles snapshot the squad, run exploration combat and grant floor rewards.
+			GameRequestBridgeInfiniteTowerLogic={"EXPLORATION","CHARACTER","ITEMS","ECONOMY","SQUADS"}
+		}
+		return byBridge[logicName]
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Allows(table blocked, string operation)
+		-- Validation failures affect only their capabilities; account shell and original-result observations remain usable.
+		if next(blocked or {})==nil then return true end
+		local logicName=_PersistenceRuntimePolicyCatalogLogic:GetRequestBridgeLogicName(operation or "")
+		local features=self:RequestFeatures(operation or "",logicName)
+		if features==nil then return false end
+		if #features==0 then return true end
+		if blocked.BOOTSTRAP or blocked.GAMEPLAY then return false end
+		for _,feature in ipairs(features) do if blocked[feature] then return false end end
+		return true
+	end
+end

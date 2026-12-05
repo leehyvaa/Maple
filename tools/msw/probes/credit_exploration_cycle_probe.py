@@ -96,6 +96,8 @@ def prepare_current_cycle(*, corpus=None, directive: str = 'FAST'):
         'RivalSquadGenerationLogic', 'SnapshotMatchingPolicyLogic',
         'ExplorationFrozenLayoutSupportLogic', 'PlayerRunStateClientProjectionSupportLogic',
         'ManualExplorationProjectionPolicyLogic', 'ExplorationResultCodecLogic',
+        # e26a75a43: StartAutoExploration publishes the committed RAM runtime through this owner.
+        'AutoRuntimeRecoveryLogic',
     ):
         g['_' + name] = case.h.load_class(name)
     _install_stage3_storage_observers(case)

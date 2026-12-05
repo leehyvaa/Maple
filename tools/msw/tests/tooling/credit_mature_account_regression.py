@@ -145,7 +145,7 @@ class MaturePhysicalAccountRegression(unittest.TestCase):
             local plan=built.plan
             local result=_ManualExplorationActivityDomainLogic:ApplyRivalPlunderPlan(run,winner,loser,plan)
             assert(result.ok and not result.duplicate)
-            assert(winner.supply==plan.supplyAmount and loser.supply==80-plan.supplyAmount)
+            assert(plan.supplyAmount==0 and winner.supply==plan.winnerSupplyGain and loser.supply==80-plan.loserSupplyLoss)
             assert(winner.recoveredResources.low_mana_stone+loser.recoveredResources.low_mana_stone==40)
             assert(policy:IsRivalPlunderApplied(run,battleKey))
             local saved=_HttpService:JSONEncode(run)
@@ -153,7 +153,7 @@ class MaturePhysicalAccountRegression(unittest.TestCase):
             assert(repeated.ok and repeated.duplicate)
             assert(_HttpService:JSONEncode(run)==saved)
             local altered=_AsyncSnapshotLogic:CopyValue(plan)
-            altered.supplyAmount=altered.supplyAmount+1
+            altered.winnerSupplyGain=altered.winnerSupplyGain+1
             assert(not policy:ValidateRivalPlunderRetry(run,altered).ok)
         ''')
 
@@ -194,8 +194,14 @@ class MaturePhysicalAccountRegression(unittest.TestCase):
         self.assertTrue(result['executed'])
         self.assertGreaterEqual(len(result['actions']), 3)
         self.assertTrue(any(row['operation'] == 'ResolveLevelUp' for row in result['actions']))
-        self.assertTrue(any(row['operation'] in {'ResolveSkillChoice', 'RejectSkillChoice'}
-                            for row in result['actions']))
+        # 13f36c47d: new level-ups open a skill choice only through an assigned instructor's
+        # inheritable skill. This account's roster has none, so every offer resolves directly.
+        self.assertTrue(case.lua.eval('''(function()
+            for _,row in ipairs(owner:GetComponent('script.CharacterDataComponent'):GetData().characters) do
+                if (row.instructorId or '')~='' then return false end
+            end
+            return true end)()'''))
+        self.assertEqual({'ResolveLevelUp'}, {row['operation'] for row in result['actions']})
         self.assertEqual(probe.full_flow.summarize_storage_events(result['_events']), result['storage'])
         characters = g.owner.GetComponent(g.owner, 'script.CharacterDataComponent')
         pending = g.owner.GetComponent(g.owner, 'script.PendingJobComponent')

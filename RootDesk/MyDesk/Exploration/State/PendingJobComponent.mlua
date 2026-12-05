@@ -10,12 +10,15 @@ script PendingJobComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
 		-- Loads validated persisted data into the owning component cache.
-		self:RestorePayload(payloadJson or "")
+		self.PayloadJson = payloadJson or ""
+		self.CachedJson, self.CachedData = "", nil
+		if self._T ~= nil then self._T.loadIsolationView = nil end
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
 		-- Returns data for the current caller, decoding only when the payload actually changed.
+		if self._T ~= nil and self._T.loadIsolation then return nil end
 		local payloadJson = self.PayloadJson
 		local resolved = _PersistencePayloadCacheLogic:Resolve("PendingJobs", payloadJson,
 			self.CachedJson, self.CachedData)
@@ -133,7 +136,11 @@ script PendingJobComponent extends Component
 			local legacy = data.jobs.AUTO
 			local squadId = legacy.snapshot ~= nil and legacy.snapshot.squadId
 				or _SquadRuleCatalogLogic:BuildRegularSquadId(1)
-			data.jobs[self:AutoJobKey(squadId)] = legacy
+			local targetKey = self:AutoJobKey(squadId)
+			if data.jobs[targetKey] ~= nil then
+				return { ok = false, changed = false, code = "SQUAD_ID_MIGRATION_CONFLICT" }
+			end
+			data.jobs[targetKey] = legacy
 			data.jobs.AUTO = nil
 			changed = true
 		end
@@ -249,14 +256,9 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table EnqueueMarketRelease(string listingId, string clientActionId)
-		-- Delegates durable market-release outbox writes to the dedicated leaf.
-		return _PendingJobMarketOutboxLogic:SupportEnqueueMarketRelease(self:BuildSupportHandle(), listingId, clientActionId)
-	end
-
-	@ExecSpace("ServerOnly")
 	method table GetMarketReleaseOutbox()
 		-- Delegates market-release outbox reads to the dedicated leaf.
+		-- 2026-10-21: nothing enqueues any more; only rows saved by the former market release remain to be acked.
 		return _PendingJobMarketOutboxLogic:SupportGetMarketReleaseOutbox(self:BuildSupportHandle())
 	end
 
@@ -675,6 +677,7 @@ script PendingJobComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void RestorePayload(string payloadJson)
 		-- Restores exact persisted bytes and invalidates every decoded reference, even for identical bytes.
+		if self._T ~= nil and self._T.loadIsolation then error("PERSISTENCE_DOMAIN_UNAVAILABLE") end
 		self.PayloadJson = payloadJson or ""
 		self.CachedJson = ""
 		self.CachedData = nil
@@ -710,6 +713,7 @@ script PendingJobComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table CreateWorkingCopy()
 		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
+		if self._T ~= nil and self._T.loadIsolation then return nil end
 		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
 		return _HttpService:JSONDecode(self.PayloadJson)
 	end
@@ -719,4 +723,25 @@ script PendingJobComponent extends Component
 		-- Release only this entity's auto-run observation.
 		_ExplorationEquipmentReservationDomainLogic:Detach(self.Entity.Id, "AUTO")
 	end
+	@ExecSpace("ServerOnly")
+	method table GetIsolatedReadView()
+		-- Display only. A command cannot obtain this table through CreateWorkingCopy or save it.
+		if _ResiliencePolicyLogic == nil or not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_ITEM_ISOLATION_ENABLED") then return nil end
+		if self._T.loadIsolationView == nil then
+			self._T.loadIsolationView = _PersistenceIsolatedReadViewLogic:Build("PendingJobs", self.PayloadJson, nil)
+			local view=self._T.loadIsolationView
+			local metrics=view~=nil and view.isolationMetrics or nil
+			if metrics~=nil then
+				view.isolationMetrics=nil
+				pcall(function()
+					_ResilienceReportLogic:RecordRuleEvaluation("PERSIST.ITEM.READ_VIEW",metrics.evaluatedCount)
+					if metrics.isolatedCount>0 then _ResilienceReportLogic:Record(self.Entity,{eventType="ITEM_ISOLATED",
+						ruleId="PERSIST.ITEM.READ_VIEW",domain="PendingJobs",code="INVALID_ITEM_HIDDEN",action="HIDE_READ_VIEW",
+						itemPath=metrics.itemPath,evaluatedCount=metrics.evaluatedCount,isolatedCount=metrics.isolatedCount}) end
+				end)
+			end
+		end
+		return self._T.loadIsolationView
+	end
+
 end

@@ -5,7 +5,7 @@
 
 ## 1. 정적 데이터 권위
 
-사람이 수정하는 라이브 던전 정본은 `master/live_dungeon_catalog.json`이다. `generate_content_datasets.cjs`가 이 정본으로 `DungeonCatalogData`와 `DungeonHiddenBossPoolData`를 만든다. 지원 등급은 LOWER·INTERMEDIATE·UPPER·HIGHEST이고, 그 밖 등급은 거절한다. 같은 등급·테마의 추가 던전은 코드의 던전 목록을 수정하지 않는다. A/B 봉인 이벤트는 폐기했다. 런타임 `session-role-shuffle-v3-altar` 배치는 EVENT 1개를 ALTAR로 교체하므로 노드·통로 총수는 유지되고 EVENT 수만 1 감소한다. 현재 신규 런의 `session-role-shuffle-v4-random` 배치는 제단 배치 뒤 MONSTER·ELITE·EVENT·FARMING(봉인 상자 자리 제외) 좌석을 모두 `RANDOM`으로 접고, 원래 역할·조우·자원 종류를 노드의 `randomOrigin`에 보관한다. 랜덤 노드 도착 시 발동 역할은 이 원래 역할 개수 비율로 추첨한다(부록 10 "랜덤 노드"). 동결 레이아웃 검증과 조우 참조 수집은 `randomOrigin.encounterId`도 포함한다. 버전 문자열이 없는 기존 런·스냅샷은 저장된 배치를 그대로 쓴다. 진행 중 탐험의 기본 정책은 `LAYOUT_FROZEN_UNRESOLVED_LIVE_V1`이다. 출발 때 확정된 배치·결과는 저장값을 쓰고, 아직 고르지 않은 다음 후보는 현재 검증된 카탈로그를 조회한다. 정의가 없으면 다른 던전이나 기본 몬스터로 대체하지 않는다. 비어 있지 않은 미지원 `patchPolicyId`는 `nodeLayoutVersion` 유무와 무관하게 `PlayerRunStateComponent:MigrateToCurrent`가 `RestorePayload` 전에 `UNSUPPORTED_PATCH_POLICY`로 거절한다. nil이 아닌 비문자열 `patchPolicyId`도 같은 코드로 거절한다. 읽기 허용은 nil, 빈 값, `LEGACY_UNKNOWN`, `LAYOUT_FROZEN_UNRESOLVED_LIVE_V1`뿐이다. `nodeLayoutVersion`이 없고 정책이 비었거나 `LEGACY_UNKNOWN`인 구형 run의 기존 이관과 `layoutRecoveryRequired`는 유지한다.
+사람이 수정하는 라이브 던전 정본은 `master/live_dungeon_catalog.json`이다. `generate_content_datasets.cjs`가 이 정본으로 `DungeonCatalogData`와 `DungeonHiddenBossPoolData`를 만든다. 지원 등급은 LOWER·INTERMEDIATE·UPPER·HIGHEST이고, 그 밖 등급은 거절한다. 같은 등급·테마의 추가 던전은 코드의 던전 목록을 수정하지 않는다. A/B 봉인 이벤트는 폐기했다. 런타임 `session-role-shuffle-v3-altar` 배치는 EVENT 1개를 ALTAR로 교체하므로 노드·통로 총수는 유지되고 EVENT 수만 1 감소한다. 2026-10-11~10-19 런의 `session-role-shuffle-v4-random` 배치는 제단 배치 뒤 MONSTER·ELITE·EVENT·FARMING(봉인 상자 자리 제외) 좌석을 모두 `RANDOM`으로 접었다. 현재 신규 런의 `session-role-shuffle-v5-half-random` 배치는 그 좌석 수의 절반(내림)을 MONSTER·ELITE·FARMING 명시 좌석으로 남기고 나머지(EVENT 전부 포함)를 `RANDOM`으로 접으며, 원래 역할·조우·자원 종류를 노드의 `randomOrigin`에 보관한다. 랜덤 노드 도착 시 발동 역할은 이 원래 역할 개수 비율로 추첨한다(부록 10 "랜덤 노드"). 동결 레이아웃 검증과 조우 참조 수집은 `randomOrigin.encounterId`도 포함한다. 버전 문자열이 없는 기존 런·스냅샷은 저장된 배치를 그대로 쓴다. 진행 중 탐험의 기본 정책은 `LAYOUT_FROZEN_UNRESOLVED_LIVE_V1`이다. 출발 때 확정된 배치·결과는 저장값을 쓰고, 아직 고르지 않은 다음 후보는 현재 검증된 카탈로그를 조회한다. 정의가 없으면 다른 던전이나 기본 몬스터로 대체하지 않는다. 비어 있지 않은 미지원 `patchPolicyId`는 `nodeLayoutVersion` 유무와 무관하게 `PlayerRunStateComponent:MigrateToCurrent`가 `RestorePayload` 전에 `UNSUPPORTED_PATCH_POLICY`로 거절한다. nil이 아닌 비문자열 `patchPolicyId`도 같은 코드로 거절한다. 읽기 허용은 nil, 빈 값, `LEGACY_UNKNOWN`, `LAYOUT_FROZEN_UNRESOLVED_LIVE_V1`뿐이다. `nodeLayoutVersion`이 없고 정책이 비었거나 `LEGACY_UNKNOWN`인 구형 run의 기존 이관과 `layoutRecoveryRequired`는 유지한다.
 
 던전 데이터는 같은 basename의 `.userdataset + .csv` 파일 쌍으로 관리한다.
 
@@ -27,7 +27,7 @@
 
 ## 2. 던전 카탈로그
 
-현재 카탈로그는 4등급과 5테마 조합의 활성 던전 20개를 사용한다. 기존 숲·용암·설원에 고대 유적·협곡이 추가되었으며, 모든 테마는 같은 규모별 그래프 계약을 공유한다.
+출정 목록은 2026-10-24부터 통합 던전 15개(3등급×5테마, `DUN_NLOW_/NMID_/NUP_<테마>`)다. 통합 던전은 같은 테마의 두 등급 원본을 바깥·안쪽으로 묶고 73노드 원형 그래프 `GRAPH_73_MERGED`(총 8소대: 선발대 5·후발대 3)를 공유한다(상세 `Docs/plan/Dungeon_Merge_Waves_20261024.md`). 아래 4등급×5테마 20개 원본 던전은 카탈로그에 남아(`dispatchable=false`) 통합 던전의 콘텐츠 원본, 진행 중 판, 리그·변이 기준으로 쓰인다.
 
 | 등급 | 테마 | 노드 수 | 총 탐험 소대 |
 |---|---|---:|---:|
@@ -50,6 +50,8 @@ DungeonCatalogData의 필수 열:
 | durationMs | integer | 자동 탐험 기본 시간 |
 | environmentSummary | string 또는 locale key | 테마 설명 |
 | enabled | boolean | 신규 출전 허용 여부 |
+| outerSourceDungeonId / innerSourceDungeonId | string | 통합 던전의 바깥·안쪽 원본. 원본 던전은 빈 값 |
+| dispatchable | boolean | 출정 목록·해금 사슬 포함 여부. 빈 값은 true, 원본 20행은 false |
 
 ## 3. 노드 그래프
 

@@ -129,7 +129,8 @@ script RetiredCareerArchiveStorageLogic extends Logic
 				_DiagnosticLogLogic:TrackStorageReadPages(observation, itemPages)
 			end)
 			if code ~= 0 or itemPages == nil then return { ok = false, code = "RETIRED_ARCHIVE_READ_" .. tostring(code) } end
-			return _MasterDataValueLogic:ReadStoragePages(itemPages)
+			-- Keep page byte accounting attached to this native request.
+			return _MasterDataValueLogic:ReadStoragePages(itemPages, observation)
 		end)
 		cache.retiredCareerArchiveLoading = false
 		if not read then return { ok = false, code = "RETIRED_ARCHIVE_READ_EXCEPTION" } end

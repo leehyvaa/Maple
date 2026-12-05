@@ -16,6 +16,8 @@ from ui_request_ownership_regression import load_authored_handler
 class MarketRequestStateRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('UIRequestWaitLogic')
+        self.h.load_class('UIScreenCoordinatorLogic', {'InstallResilienceWaitPorts'})
         self.h.load_class('UIScreenRequestSessionLogic')
         self.h.load_class('TransferMarketUILogic')
         load_authored_handler(self.h, 'TransferMarketUILogic', 'OnTransferMarketRequestResult')
@@ -25,6 +27,8 @@ class MarketRequestStateRegression(unittest.TestCase):
             ui = _TransferMarketUILogic
             _UtilLogic.ElapsedSeconds = 100
             _UIScreenRequestSessionLogic.OperationsPolicy = {UI_REQUEST_TIMEOUT_SECONDS=12}
+            _ResiliencePolicyLogic={IsClientWaitRecoveryEnabled=function()return true end}
+            _UIScreenCoordinatorLogic:InstallResilienceWaitPorts()
             _PresentationCopyCatalogLogic = {Text=function(_,key)return 'translated:'..key end,
                 FormatLegacy=function(_,text)return text end}
             _ClientDisplaySettingsLogic = {StatLabel=function(_,key)return key end,
@@ -225,18 +229,107 @@ class MarketRequestStateRegression(unittest.TestCase):
         self.lua.execute('''
             ui:PlaceBid()
             local old=bids[1].id
-            ui:OnUpdate(13)
+            _UIRequestWaitLogic:Advance(2)
+            assert(ui.StatusText.Text=='translated:ui.support.loading')
+            _UIRequestWaitLogic:Advance(8);_UIRequestWaitLogic:Advance(2)
             assert(#queries==2 and #bids==1 and not ui.BidButton.Enable)
+            _UIRequestWaitLogic:Advance(10);_UIRequestWaitLogic:Advance(100)
+            assert(#queries==2 and #bids==1 and ui._T.marketPendingIntent.requestId==old)
+            ui:ObserveMarketBusinessConfirmation(old,'RequestPlaceTransferBid','ALLIANCE_FINANCIAL')
+            ui:PlaceBid();assert(#bids==1)
+            ui:ObserveMarketBusinessConfirmation(old,'RequestPlaceTransferBid','MARKET_BIDS')
+            _UIRequestWaitLogic:Advance(2);assert(#queries==3 and #bids==1)
+            reply('QueryTransferMarket',queries[3],snapshot('A'))
+            ui:SelectRow(1);ui:PlaceBid();assert(#bids==2)
+        ''')
+
+    def install_proof_port(self):
+        load_authored_handler(self.h, 'TransferMarketUILogic', 'OnMarketObserved')
+        self.lua.execute('''
+            proofs={}
+            _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,b,op,id,q)
+                table.insert(proofs,{operation=op,id=id,query=q})end}
+            function proven(row,ok,code)ui:OnMarketObserved({Operation=row.operation,RequestId=row.id,
+                QueryId=row.query,Known=true,Ok=ok,Code=code or 'OK'})end
+        ''')
+
+    def test_dropped_bid_asks_final_result_and_known_answer_unlocks_bidding(self):
+        # A bid dropped before admission gets no reply; the market must not stay locked for the session.
+        self.install_proof_port()
+        self.lua.execute('''
+            ui:PlaceBid();local old=bids[1].id
+            _UIRequestWaitLogic:Advance(10)
+            assert(#proofs==1 and proofs[1].id==old and proofs[1].operation=='PlaceTransferBid')
+            _UIRequestWaitLogic:Advance(2);reply('QueryTransferMarket',queries[2],snapshot('A'))
+            ui:SelectRow(1);ui:PlaceBid();assert(#bids==1,'unknown bid must keep the lock')
+            ui:OnMarketObserved({Operation='PlaceTransferBid',RequestId=old,QueryId='other',Known=true,Ok=false})
+            assert(ui._T.marketPendingIntent~=nil)
+            proven(proofs[1],false,'REQUEST_NOT_STARTED')
+            assert(ui._T.marketPendingIntent==nil)
+            _UIRequestWaitLogic:Advance(2);reply('QueryTransferMarket',queries[#queries],snapshot('A'))
+            ui:SelectRow(1);ui:PlaceBid();assert(#bids==2)
+        ''')
+
+    def test_bid_closed_before_deadline_is_queried_on_reentry_and_reply_settles_while_closed(self):
+        self.install_proof_port()
+        self.lua.execute('''
+            ui:PlaceBid();local old=bids[1].id
+            ui:ResetMarketRequests(false);ui.ScreenRoot.Enable=false
+            _UIRequestWaitLogic:Advance(30);assert(#proofs==0)
+            ui.ScreenRoot.Enable=true;ui:ResetMarketRequests(true)
+            assert(#proofs==1 and proofs[1].id==old)
+            ui:ResetMarketRequests(false);ui:ResetMarketRequests(true);assert(#proofs==1,'re-entry query is rate limited')
+            ui:ResetMarketRequests(false);ui.ScreenRoot.Enable=false
+            reply('PlaceTransferBid',old,snapshot('A'),false,'AUCTION_CLOSED')
+            assert(ui._T.marketPendingIntent==nil)
+        ''')
+
+    def test_uncertain_bid_reply_keeps_lock_and_queries_once(self):
+        self.install_proof_port()
+        self.lua.execute('''
+            ui:PlaceBid();local old=bids[1].id
+            reply('PlaceTransferBid',old,snapshot('A'),false,'MARKET_BID_PENDING')
+            assert(ui._T.marketPendingIntent~=nil and #proofs==1)
+            proven(proofs[1],true);assert(ui._T.marketPendingIntent==nil)
+        ''')
+
+    def test_bid_save_failure_is_uncertain_because_the_debit_may_have_committed(self):
+        self.install_proof_port()
+        self.lua.execute('''
+            ui:PlaceBid();local old=bids[1].id
+            reply('PlaceTransferBid',old,snapshot('A'),false,'MARKET_BID_SAVE_FAILED')
+            assert(ui._T.marketPendingIntent~=nil and #proofs==1)
+        ''')
+
+    def test_late_bid_result_refreshes_current_page_without_applying_old_payload(self):
+        self.lua.execute('''
+            ui:PlaceBid();local old=bids[1].id
+            _UIRequestWaitLogic:Advance(10);_UIRequestWaitLogic:Advance(2)
+            local oldRead=queries[2]
             reply('PlaceTransferBid',old,snapshot('LATE'))
             assert(ui.Listings[1].listingId=='A')
-            ui:OnUpdate(13);ui:OnUpdate(13);ui:OnUpdate(100)
-            assert(#queries==3 and #bids==1,'unbounded recovery traffic or bid replay')
-            ui:PlaceBid();assert(#bids==1)
-            ui:Refresh()
-            assert(#queries==4,'explicit retry remained locked')
-            reply('QueryTransferMarket',queries[4],snapshot('A'))
-            assert(ui.StatusText.Text=='translated:ui.market.030','recovery kept an obsolete timeout notice')
-            ui:SelectRow(1);ui:PlaceBid();assert(#bids==2)
+            reply('QueryTransferMarket',oldRead,snapshot('STALE'));assert(ui.Listings[1].listingId=='A')
+            _UIRequestWaitLogic:Advance(2);assert(#queries==3 and #bids==1)
+        ''')
+
+    def test_business_proof_while_closed_does_not_reopen_or_read(self):
+        self.lua.execute('''
+            ui:PlaceBid();local id=bids[1].id;ui:ResetMarketRequests(false);ui.ScreenRoot.Enable=false
+            ui:ObserveMarketBusinessConfirmation(id,'RequestPlaceTransferBid','MARKET_BIDS')
+            _UIRequestWaitLogic:Advance(30)
+            assert(ui._T.marketPendingIntent==nil and #queries==1 and not ui.ScreenRoot.Enable)
+        ''')
+
+    def test_off_keeps_market_deadline_and_pauses_only_new_confirmed_read(self):
+        self.lua.execute('''
+            local enabled=false
+            _ResiliencePolicyLogic.IsClientWaitRecoveryEnabled=function()return enabled end
+            ui:PlaceBid();local id=bids[1].id;_UIRequestWaitLogic:Advance(10)
+            assert(ui.LatestMutationRequestId=='' and #queries==1 and #bids==1)
+            ui:ObserveMarketBusinessConfirmation(id,'RequestPlaceTransferBid','MARKET_BIDS')
+            assert(#queries==1)
+            enabled=true;ui:OnUpdate(.1);_UIRequestWaitLogic:Advance(2);ui:OnUpdate(.1)
+            assert(#queries==2 and #bids==1)
         ''')
 
     def test_refresh_preserves_identity_and_typed_bid_across_reordering(self):
@@ -311,6 +404,7 @@ class MarketRequestStateRegression(unittest.TestCase):
             ui:Refresh()
             reply('PlaceTransferBid',old,snapshot('OLD'))
             assert(ui.Listings[1].listingId=='A')
+            _UIRequestWaitLogic:Advance(2)
             reply('QueryTransferMarket',queries[#queries],snapshot('B'))
             assert(ui.SelectedIndex==0)
         ''')

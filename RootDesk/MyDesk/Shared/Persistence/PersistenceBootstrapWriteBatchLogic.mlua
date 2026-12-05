@@ -1,5 +1,23 @@
 @Logic
 script PersistenceBootstrapWriteBatchLogic extends Logic
+	property table MakerFaultPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterMakerFaultPort(table port)
+		-- The persistence root installs the Maker-only native-absence observer; absent means no fixture observation.
+		self.MakerFaultPort = port
+	end
+
+	@ExecSpace("ServerOnly")
+	method table WriteFrozen(table context, table values, string operation)
+		-- One native account transaction; the orchestration layer owns its immutable values and barrier.
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("BOOTSTRAP_WRITE","TransactSetAndWait",values,0,operation,1) end)
+		local ran,code,keys=pcall(function() return context.storage:TransactSetAndWait(values) end)
+		if not ran then code,keys=-1,{} end
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+		return {code=code,keys=keys,nativeCompleted=ran}
+	end
 
 	-- C-1. Login used to spend up to five separate TransactSetAndWait calls: legacy-owner copy,
 	-- first-login or expansion bootstrap, domain schema migration, codec rewrite, and the
@@ -67,6 +85,32 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table AddQuarantineCopies(table physical, table logicalKeys, table layout, table originals, string copyId)
+		-- Preserve the exact physical source in the SAME transaction as a non-economic field repair.
+		local seen, copies = {}, {}
+		for _, logicalKey in ipairs(logicalKeys or {}) do
+			local anchor = _PersistenceAccountLayoutLogic:Anchor(logicalKey)
+			local source = layout.bundles[anchor] == true and anchor or logicalKey
+			if not seen[source] then
+				local raw = originals[source]
+				local copyKey = "quarantine:presentation:" .. copyId .. ":" .. source
+				if type(raw) ~= "string" or raw == "" or #raw > 300000 or copyId == ""
+					or #copyKey > 100 or physical.values[copyKey] ~= nil then
+					return { ok = false, code = "QUARANTINE_SOURCE_INVALID", failureDomain = logicalKey }
+				end
+				seen[source] = true
+				table.insert(copies, { key = copyKey, source = source, raw = raw })
+			end
+		end
+		if #physical.keys + #copies > 20 then return { ok = false, code = "QUARANTINE_KEY_LIMIT" } end
+		for _, copy in ipairs(copies) do
+			physical.values[copy.key] = copy.raw
+			table.insert(physical.keys, copy.key)
+		end
+		return { ok = true, copies = copies }
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer CountPresentPayloads(table payloads, table keys)
 		local count = 0
 		for _, key in ipairs(keys or {}) do
@@ -123,15 +167,22 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 		if errorCode ~= 0 or pages == nil then
 			return { ok = false, code = prefix .. "BATCH_GET_" .. tostring(errorCode) }
 		end
-		local pageRead = _MasterDataValueLogic:ReadStoragePages(pages)
+		-- Keep page byte accounting attached to this native request.
+		local pageRead = _MasterDataValueLogic:ReadStoragePages(pages, storageObservation)
 		if not pageRead.ok then
 			return { ok = false, code = prefix .. "BATCH_GET_PAGE_" .. tostring(pageRead.code) }
 		end
+		local faultPort = self.MakerFaultPort
+		if faultPort ~= nil and Environment:IsMakerPlay() and not Environment:IsPublishedPlay() then
+			pcall(function() faultPort.observeNativeAbsence(storageContext.owner,pageRead,fromLegacyOwner) end)
+		end
 		local physical = pageRead.values
-		local expanded = _PersistenceAccountLayoutLogic:Expand(physical, keys)
+		local expanded = _PersistenceAccountLayoutLogic:ExpandForBootstrap(storageContext.owner, physical, keys)
 		if not expanded.ok then return expanded end
 		local checked = self:ValidateLoadedPayloads(pageRead, expanded, keys)
-		if not checked.ok then return checked end
+		if not checked.ok then
+			if not _PersistenceDomainRegistryLogic:IsolateForLoad(storageContext.owner, checked.key or "", checked.code) then return checked end
+		end
 		return { ok = true, payloads = expanded.values,
 			foundCount = self:CountPresentPayloads(expanded.values, keys),
 			physicalValues = physical, physicalRoots = expanded.roots, layout = expanded.state }
@@ -142,7 +193,16 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 		-- Selects an authoritative account; copying an old owner is separate from the shared read boundary.
 		local loaded = self:ReadStoredAccount(storageContext, keys, false)
 		if not loaded.ok then return loaded end
-		if loaded.foundCount == 0 and storageContext.legacyStorage ~= nil then
+		-- Preserve the completed canonical read before selecting a legacy source. Recovery compares
+		-- the actual destination preimage, never legacy bytes that have not been written there yet.
+		local canonicalBefore, canonicalAbsent = {}, {}
+		for _, key in ipairs(keys) do
+			local raw = loaded.physicalValues[key]
+			if raw == nil then canonicalAbsent[key] = true else canonicalBefore[key] = raw end
+		end
+		storageContext.canonicalBefore = canonicalBefore
+		storageContext.canonicalAbsent = canonicalAbsent
+		if loaded.foundCount == 0 and #(loaded.physicalRoots or {}) == 0 and storageContext.legacyStorage ~= nil then
 			local legacy = self:ReadStoredAccount(storageContext, keys, true)
 			if not legacy.ok then return legacy end
 			if legacy.foundCount > 0 then
@@ -165,7 +225,8 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 		end
 		storageContext.layout = loaded.layout
 		return { ok = true, payloads = loaded.payloads, foundCount = loaded.foundCount,
-			physicalValues = loaded.physicalValues, physicalRoots = loaded.physicalRoots }
+			physicalValues = loaded.physicalValues, physicalRoots = loaded.physicalRoots,
+			canonicalBefore = canonicalBefore, canonicalAbsent = canonicalAbsent }
 	end
 
 	@ExecSpace("ServerOnly")

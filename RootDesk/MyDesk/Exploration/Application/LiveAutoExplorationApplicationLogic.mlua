@@ -128,7 +128,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		-- Advances one scheduler action with the same deterministic rules and watchdog as batch simulation.
 		local run = session.run
 		local player = run.parties[run.playerPartyId]
-		if run.state == "TIMEOUT" or player.state ~= "ACTIVE" then session.finished = true; return { ok = true } end
+		if run.state == "TIMEOUT" or (player.state ~= "ACTIVE" and not _ExplorationRunQueryLogic:IsAwaitingWaveEntry(player)) then
+			session.finished = true; return { ok = true } end
 		local maxSteps = _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_MAX_STEPS")
 		-- Batch auto treats the step budget as a terminal simulation boundary. Older live checkpoints
 		-- may already be parked exactly at that boundary; finish them without another simulation step.
@@ -175,6 +176,11 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			local carried = _ManualProgressionCargoSupportLogic:MaterializeAutomaticRewards(run, run.parties[run.playerPartyId])
 			if not carried.ok then return carried end
 		end
+		-- Same step boundary death drop and cap as a manual command (node loot runs only).
+		local died = _DungeonEquipmentDomainLogic:DropDeadParties(run)
+		if not died.ok then return died end
+		local capped = _NodeLootDomainLogic:EnforceAllBags(run)
+		if not capped.ok then return capped end
 		session.steps += 1
 		session.noProgressRepeat = (step.shouldContinue ~= true or step.progressChanged == true) and 0 or (session.noProgressRepeat or 0) + 1
 		if session.noProgressRepeat >= _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_NO_PROGRESS_REPEAT_LIMIT") then
@@ -182,7 +188,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		end
 		player = run.parties[run.playerPartyId]
 		session.finished = session.steps >= maxSteps or not step.shouldContinue
-			or run.state == "TIMEOUT" or player.state ~= "ACTIVE"
+			or run.state == "TIMEOUT" or (player.state ~= "ACTIVE" and not _ExplorationRunQueryLogic:IsAwaitingWaveEntry(player))
 		-- Joining the boss on arrival is not a paced player action (2026-10-16): the same batch runs the fight
 		-- on to its replay instead of waiting another step interval and round trip first.
 		local joinedBoss = step.command == "ARRIVAL_WINDOW" and player.bossEngaged == true
@@ -201,7 +207,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string JournalKind(table run, table step, string nodeBefore, integer battleCountBefore)
 		-- The journal names what the player saw, never an internal scheduler step (2026-10-16): a battle by its
-		-- outcome, every WAIT as the 야영하기 camp it is, and "" for steps with nothing to name.
+		-- outcome, an old WAIT as the 야영하기 camp it was, and "" for steps with nothing to name.
 		local command = step.command or ""
 		for index = #(run.autoBattleReplays or {}), battleCountBefore + 1, -1 do
 			local row = run.autoBattleReplays[index]
@@ -283,7 +289,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		if player == nil or player.deferredNodeFunction ~= true or player.deferredNodeReason ~= "ARRIVAL_WINDOW" then
 			return false
 		end
-		local bossNodeId = _ExplorationRunQueryLogic:GetBossNodeId(run)
+		local bossNodeId = _ExplorationRunQueryLogic:GetMainBossNodeId(run)
 		return bossNodeId ~= "" and player.nodeId == bossNodeId
 			and (player.deferredNodeId == "" or player.deferredNodeId == player.nodeId)
 	end
@@ -371,21 +377,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			if runtime == nil then
 				if headerJob.state == "SETTLEMENT" and type(headerJob.result) == "table"
 					and headerJob.result.status == "COMPLETE" then
-					local completedRun = {
-						runId = headerJob.jobId, state = "CLAIMED", version = headerJob.version or expectedVersion,
-						dungeonId = headerJob.dungeonId or "", dungeonName = headerJob.dungeonName or "",
-						dungeonGrade = headerJob.dungeonGrade or "", dungeonTheme = headerJob.dungeonTheme or "",
-						squadId = headerJob.snapshot ~= nil and (headerJob.snapshot.squadId or "") or "",
-						memberIds = headerJob.snapshot ~= nil and (headerJob.snapshot.memberIds or {}) or {},
-						rewardMode = headerJob.rewardMode or "STANDARD", pendingBattleId = "",
-						winner = "PENDING", combat = { status = "COMPLETE" }, resultReport = headerJob.result.report or {}
-					}
-					completedRun = owner:GetComponent("script.PlayerRunStateComponent"):BuildClientRun(completedRun)
-					local complete = _ExplorationResultCodecLogic:Result({ ok = true, code = "OK", run = completedRun,
-						version = headerJob.version or expectedVersion, liveAuto = true, takeoverRequested = false,
-						autoFinished = true })
-					complete.updateActiveVersion = false
-					return complete
+					return self:CompletedResponse(owner,headerJob)
 				end
 				return _ExplorationResultCodecLogic:Failure("EPHEMERAL_RUN_NOT_AVAILABLE", "", headerJob.version or expectedVersion)
 			end
@@ -434,10 +426,9 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		end
 			if job.takeoverRequested and self:PendingBattle(session) == nil and not session.finished then
 				local takeover = self:TakeOver(owner, pending, data, job, session, clientActionId)
-				if not takeover.ok then
+				if not takeover.ok and takeover.runtimePending~=true then
 					-- AUTO_TAKEOVER reserves the transition in RAM before the atomic submit.
-					-- A rejected/uncertain submit must not leave that pre-submit reservation
-					-- armed on the old auto runtime; the durable UoW has already rolled back.
+					-- Only an unsubmitted/explicitly rejected transition may undo the RAM reservation.
 					job.takeoverRequested = false
 				end
 				return takeover
@@ -498,10 +489,66 @@ script LiveAutoExplorationApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table Observe(Entity owner, string squadId, string jobId)
+		-- Bounded recovery reads only loaded authority; projection receives detached RAM copies.
+		local pending=owner:GetComponent("script.PendingJobComponent")
+		local data=pending~=nil and pending:GetData() or nil
+		if data==nil then return _ExplorationResultCodecLogic:Failure("LOAD_NOT_READY","",0) end
+		local job=pending:GetAutoJobFromData(data,squadId)
+		local runState=owner:GetComponent("script.PlayerRunStateComponent")
+		if job==nil or job.jobId~=jobId then
+			local active=runState~=nil and runState:GetAuthoritativeRunData(jobId) or nil
+			local run=active~=nil and active.run or nil
+			if run~=nil and run.runId==jobId and run.squadId==squadId and run.transferredFromAuto==true
+				and run.ownerProfileCode==owner.PlayerComponent.ProfileCode then
+				return _ExplorationResultCodecLogic:Result(runState:Success(_MasterDataValueLogic:CopyValue(run),active.version,false))
+			end
+			return _ExplorationResultCodecLogic:Failure("JOB_NOT_FOUND","",0)
+		end
+		if job.liveAuto~=true or not _PendingJobSupportLogic:SupportIsEphemeralAutoHeader(job) then
+			return _ExplorationResultCodecLogic:Failure("EPHEMERAL_RUN_NOT_AVAILABLE","",job.version or 0)
+		end
+		if job.state=="SETTLEMENT" and type(job.result)=="table" and job.result.status=="COMPLETE" then
+			return self:CompletedResponse(owner,_MasterDataValueLogic:CopyValue(job))
+		end
+		local runtime=_PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending:BuildSupportHandle(),jobId)
+		if runtime==nil or runtime.job==nil or runtime.session==nil then
+			return _ExplorationResultCodecLogic:Failure("EPHEMERAL_RUN_NOT_AVAILABLE","",job.version or 0)
+		end
+		return self:Response(owner,_MasterDataValueLogic:CopyValue(runtime.job),_MasterDataValueLogic:CopyValue(runtime.session))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CompletedResponse(Entity owner, table job)
+		-- The committed settlement header is a display source, never a new reward calculation.
+		local completedRun = {
+			runId = job.jobId, state = "CLAIMED", version = job.version or 0,
+			dungeonId = job.dungeonId or "", dungeonName = job.dungeonName or "",
+			dungeonGrade = job.dungeonGrade or "", dungeonTheme = job.dungeonTheme or "",
+			squadId = job.snapshot ~= nil and (job.snapshot.squadId or "") or "",
+			memberIds = job.snapshot ~= nil and (job.snapshot.memberIds or {}) or {},
+			rewardMode = job.rewardMode or "STANDARD", pendingBattleId = "",
+			winner = "PENDING", combat = { status = "COMPLETE" }, resultReport = job.result.report or {}
+		}
+		completedRun = owner:GetComponent("script.PlayerRunStateComponent"):BuildClientRun(completedRun)
+		local complete = _ExplorationResultCodecLogic:Result({ ok = true, code = "OK", run = completedRun,
+			version = job.version or 0, liveAuto = true, takeoverRequested = false,
+			autoFinished = true })
+		complete.updateActiveVersion = false
+		return complete
+	end
+
+	@ExecSpace("ServerOnly")
 	method table TakeOverEphemeral(Entity owner, PendingJobComponent pending, table data, table job, table session,
 			string clientActionId)
 		-- Draft the manual runtime from current RAM, publish only its small header atomically, then switch RAM ownership.
+		---@type PlayerRunStateComponent
 		local runState = owner:GetComponent("script.PlayerRunStateComponent")
+		if runState~=nil and runState._T.takeoverRecovery~=nil and not runState._T.takeoverRecovery.done then
+			local blocked=_ExplorationResultCodecLogic:Failure("TAKEOVER_RECOVERY_PENDING","",job.version)
+			blocked.runtimePending=true
+			return blocked
+		end
 		---@type CharacterDataComponent
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local persistedActive = runState ~= nil and runState:CreateWorkingCopy() or nil
@@ -517,6 +564,59 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		if draftJob == nil or draftSession == nil then
 			return _ExplorationResultCodecLogic:Failure("EPHEMERAL_RUNTIME_INVALID", "", job.version)
 		end
+		local beginning=self:BeginTakeoverWork(owner,pending,runState,characters,draftJob)
+		if not beginning.ok then return _ExplorationResultCodecLogic:Failure(beginning.code,"",job.version) end
+		local work=beginning.work
+		if not characters:SetRunLock(draftJob.snapshot.memberIds, draftJob.jobId) then
+			_PersistenceUnitOfWorkLogic:Rollback(work)
+			return _ExplorationResultCodecLogic:Failure("CHARACTER_LOCK_FAILED", "", job.version)
+		end
+		local built=self:BuildManualTakeoverDraft(owner,persistedActive,draftJob,draftSession,beginning,clientActionId)
+		if not built.ok then _PersistenceUnitOfWorkLogic:Rollback(work)
+			return _ExplorationResultCodecLogic:Failure(built.code,"",job.version) end
+		local active=built.active
+		local prepared = runState:PrepareEphemeralRuntime(active, "MANUAL", "LIVE_AUTO", clientActionId,
+			active.run.headerRevision)
+		if not prepared.ok then _PersistenceUnitOfWorkLogic:Rollback(work)
+			return _ExplorationResultCodecLogic:Failure(prepared.code, "", job.version) end
+		if runtime.equipmentReservation ~= nil
+			and not runState:AttachEphemeralEquipmentReservation(prepared.runId, prepared.token,
+				runtime.equipmentReservation) then
+			runState:DiscardEphemeralRuntimeDraft(prepared.runId, prepared.token)
+			_PersistenceUnitOfWorkLogic:Rollback(work)
+			return _ExplorationResultCodecLogic:Failure("EQUIPMENT_RESERVATION_INVALID", "", job.version)
+		end
+		data.jobs[pending:AutoJobKey(draftJob.snapshot.squadId)] = nil
+		data.dataVersion += 1
+		pending:ReplaceData(data)
+		runState:RestorePayload(prepared.headerJson)
+		local staged=_EphemeralTakeoverRecoveryLogic:Stage(owner,prepared,runtime,clientActionId)
+		if not staged.ok then
+			runState:DiscardEphemeralRuntimeDraft(prepared.runId,prepared.token)
+			_PersistenceUnitOfWorkLogic:Rollback(work)
+			return _ExplorationResultCodecLogic:Failure(staged.code,"",job.version)
+		end
+		work.runtimeContinuation=staged.metadata
+		local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "AUTO_TAKEOVER", forceSave = false })
+		if not committed.ok then
+			local unresolved=work.runtimeSubmissionState=="SUBMITTED" or work.runtimeSubmissionState=="CONFIRMED"
+			if not unresolved then _EphemeralTakeoverRecoveryLogic:DiscardUnsubmitted(owner,staged.metadata) end
+			local failed=_ExplorationResultCodecLogic:Failure("SAVE_FAILED","",job.version)
+			failed.runtimePending=unresolved
+			return failed
+		end
+		if not _EphemeralTakeoverRecoveryLogic:Finalize(owner,staged.metadata).ok then
+			owner:GetComponent("script.PlayerDBManagerComponent"):BlockUnsafeSaves("EPHEMERAL_TAKEOVER_RUNTIME_PUBLISH_FAILED")
+			return _ExplorationResultCodecLogic:Failure("RUNTIME_PUBLISH_FAILED", "", active.version)
+		end
+		log("DE-EPHEMERAL TAKEOVER_COMMITTED run=" .. job.jobId .. " version=" .. tostring(active.version))
+		return _ExplorationResultCodecLogic:Result(runState:Success(active.run, active.version, true))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BeginTakeoverWork(Entity owner, PendingJobComponent pending, PlayerRunStateComponent runState,
+			CharacterDataComponent characters, table draftJob)
+		-- Capture the exact participants and validate a league transition before changing any account payload.
 		local participants = {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
 			{ target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey },
@@ -529,24 +629,27 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			if match == nil or match.active ~= true or match.progressMode ~= "AUTO"
 				or match.squadId ~= draftJob.snapshot.squadId or match.dungeonId ~= draftJob.dungeonId
 				or (match.clientActionId or "") == "" or #(match.memberIds or {}) ~= #draftJob.snapshot.memberIds then
-				return _ExplorationResultCodecLogic:Failure("LEAGUE_MATCH_RUN_MISMATCH", "", job.version)
+				return {ok=false,code="LEAGUE_MATCH_RUN_MISMATCH"}
 			end
 			for index, memberId in ipairs(draftJob.snapshot.memberIds) do
 				if match.memberIds[index] ~= memberId then
-					return _ExplorationResultCodecLogic:Failure("LEAGUE_MATCH_RUN_MISMATCH", "", job.version)
+					return {ok=false,code="LEAGUE_MATCH_RUN_MISMATCH"}
 				end
 			end
 			table.insert(participants, { target = league, domainKey = _PersistenceDomainRegistryLogic.LeagueKey })
 		end
 		local work = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
-		if not work.ok then return _ExplorationResultCodecLogic:Failure(work.code, "", job.version) end
+		if not work.ok then return work end
 		local preserved = _LeagueApplicationSupportLogic:PreserveClaimedRunBeforeDispatch(owner)
 		if not preserved.ok then _PersistenceUnitOfWorkLogic:Rollback(work)
-			return _ExplorationResultCodecLogic:Failure(preserved.code, "", job.version) end
-		if not characters:SetRunLock(draftJob.snapshot.memberIds, draftJob.jobId) then
-			_PersistenceUnitOfWorkLogic:Rollback(work)
-			return _ExplorationResultCodecLogic:Failure("CHARACTER_LOCK_FAILED", "", job.version)
-		end
+			return preserved end
+		return {ok=true,work=work,league=league,leagueData=leagueData,match=match,leagueTakeover=leagueTakeover}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildManualTakeoverDraft(Entity owner, table persistedActive, table draftJob, table draftSession,
+			table beginning, string clientActionId)
+		-- Build the one frozen manual draft without mutating the original automatic runtime.
 		-- Presentation extensions must not grow the later manual terminal draft or its storage credits.
 		if draftSession.run.liveNodePresentation ~= nil then
 			draftSession.run.liveNodePresentation.gatheringPhases = nil
@@ -567,9 +670,9 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		active.run.transferOperationId = clientActionId
 		active.run.headerRevision = (draftJob.headerRevision or 1) + 1
 		local carried = self:MaterializeTakeoverProgression(active.run, draftJob)
-		if not carried.ok then _PersistenceUnitOfWorkLogic:Rollback(work)
-			return _ExplorationResultCodecLogic:Failure(carried.code, "", job.version) end
-		if leagueTakeover then
+		if not carried.ok then return carried end
+		if beginning.leagueTakeover then
+			local match,leagueData,league=beginning.match,beginning.leagueData,beginning.league
 			match.progressMode = "MANUAL"
 			active.run.startActionId = match.clientActionId .. "-run"
 			leagueData.dataVersion = (leagueData.dataVersion or 0) + 1
@@ -578,31 +681,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		active.state = active.run.state
 		active.lastActionId = clientActionId
 		active.lastActionKind = "AUTO_TAKEOVER"
-		local prepared = runState:PrepareEphemeralRuntime(active, "MANUAL", "LIVE_AUTO", clientActionId,
-			active.run.headerRevision)
-		if not prepared.ok then _PersistenceUnitOfWorkLogic:Rollback(work)
-			return _ExplorationResultCodecLogic:Failure(prepared.code, "", job.version) end
-		if runtime.equipmentReservation ~= nil
-			and not runState:AttachEphemeralEquipmentReservation(prepared.runId, prepared.token,
-				runtime.equipmentReservation) then
-			runState:DiscardEphemeralRuntimeDraft(prepared.runId, prepared.token)
-			_PersistenceUnitOfWorkLogic:Rollback(work)
-			return _ExplorationResultCodecLogic:Failure("EQUIPMENT_RESERVATION_INVALID", "", job.version)
-		end
-		data.jobs[pending:AutoJobKey(draftJob.snapshot.squadId)] = nil
-		data.dataVersion += 1
-		pending:ReplaceData(data)
-		runState:RestorePayload(prepared.headerJson)
-		local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "AUTO_TAKEOVER", forceSave = false })
-		if not committed.ok then runState:DiscardEphemeralRuntimeDraft(prepared.runId, prepared.token)
-			return _ExplorationResultCodecLogic:Failure("SAVE_FAILED", "", job.version) end
-		if not runState:PublishEphemeralRuntime(prepared.runId, prepared.token) then
-			owner:GetComponent("script.PlayerDBManagerComponent"):BlockUnsafeSaves("EPHEMERAL_TAKEOVER_RUNTIME_PUBLISH_FAILED")
-			return _ExplorationResultCodecLogic:Failure("RUNTIME_PUBLISH_FAILED", "", active.version)
-		end
-			_PendingJobSupportLogic:SupportRemoveEphemeralAutoRuntime(pending:BuildSupportHandle(), job.jobId)
-		log("DE-EPHEMERAL TAKEOVER_COMMITTED run=" .. job.jobId .. " version=" .. tostring(active.version))
-		return _ExplorationResultCodecLogic:Result(runState:Success(active.run, active.version, true))
+		return {ok=true,active=active}
 	end
 
 	@ExecSpace("ServerOnly")

@@ -68,6 +68,7 @@ script RewardAcquireOverlayLogic extends Logic
 		end)
 		if not built or type(cards) ~= "table" then
 			log_warning("DE-REWARD-FX BUILD_FAILED source=" .. tostring(sourceKey) .. " errorType=" .. type(cards))
+			pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.REWARD_FX.BUILD") end)
 			return false
 		end
 		if #cards == 0 then
@@ -136,14 +137,20 @@ script RewardAcquireOverlayLogic extends Logic
 		-- Presentation errors release the overlay without changing granted rewards or other queued displays.
 		if self.Active == nil and #(self.Queue or {}) == 0 then return end
 		local advanced, presentationError = pcall(function() self:AdvancePresentation(delta) end)
-		if not advanced then self:AbortPresentation(self._T.presentationPhase or "UPDATE", type(presentationError)) end
+		if not advanced then
+			pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.REWARD_FX.FRAME") end)
+			self:AbortPresentation(self._T.presentationPhase or "UPDATE", type(presentationError))
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnDimClicked()
 		-- A failed skip or close cannot leave the dim layer covering every game screen.
 		local clicked, presentationError = pcall(function() self:ApplyDimClick() end)
-		if not clicked then self:AbortPresentation("INPUT", type(presentationError)) end
+		if not clicked then
+			pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.REWARD_FX.INPUT") end)
+			self:AbortPresentation("INPUT", type(presentationError))
+		end
 	end
 
 	@ExecSpace("ClientOnly")

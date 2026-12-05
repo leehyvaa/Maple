@@ -23,12 +23,16 @@ def verify_shared_layout():
     ''')
     for name, methods in {
         'ManualExplorationMapPresenterLogic': {'ApplyTerrainTheme', 'ApplyTerrainCamera', 'RefreshTerrainLayout'},
+        'ManualExplorationUILogic': {'RefreshMapLayout', 'PlaceEscapeUnderPartyRail'},
+        'ManualExplorationLandmarkPresenterLogic': {'RefreshLayout', 'UpdateEdges'},
         'UISafeContentLayoutLogic': {'RegisterSafeContentPort', 'PrepareCurrent', 'Layout', 'ResizeTree'},
         'UILargeScreenLayoutLogic': {'RegisterLayoutPort', 'GetLayoutScreen', 'PrepareCurrentLayout', 'ApplyViewportChange'},
         'UIScreenShellPortsLogic': {'RegisterLayoutPorts'},
     }.items():
         h.load_class(name, methods)
     h.lua.execute('''
+        -- This fixture contains terrain only; other map controls are exercised in manual_map_layout_regression.
+        _ManualExplorationUILogic.EscapeButton=nil
         local entities={}
         function entity(name,w,h,parent)
             local path=(parent and parent.Path or '/ui')..'/'..name

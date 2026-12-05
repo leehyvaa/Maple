@@ -21,6 +21,7 @@ script OperatorDiscordConnectionLogic extends Logic
 		if webhook == "" and configured then webhook = existing.webhook end
 		if not _SupportDiscordStorageLogic:ValidWebhook(webhook) then return {ok=false, code="CONNECTION_TOKEN_REQUIRED"} end
 		-- A GET proves that the incoming webhook exists without posting a message or exposing its token.
+		if _LiveOpsHttpBudgetLogic ~= nil and not _LiveOpsHttpBudgetLogic:TryAcquire("EXISTING") then return {ok=false,code="HTTP_BUDGET_DEFERRED"} end
 		local ok, info = pcall(function() return _HttpService:JSONDecode(_HttpService:GetAndWait(webhook)) end)
 		local webhookId = string.match(webhook, "^https://discord%.com/api/webhooks/(%d+)/")
 		if not ok or type(info) ~= "table" or info.type ~= 1 or info.id ~= webhookId

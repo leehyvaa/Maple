@@ -20,7 +20,8 @@ class SettlementMissingRewardRegression(unittest.TestCase):
         source = ROOT / 'RootDesk/MyDesk/Settlement/SettlementLogic.mlua'
         for name, params, body in method_bodies(source.read_text(encoding='utf-8-sig')):
             if name in {'BuildRewardCargo', 'BuildProgressionDropItems', 'BuildRecoveredWallet', 'EnsureSettlement', 'ResumeAll',
-                        'BuildLostLootRows', 'IsCarriedItemRun', 'AttachLostLootRows'}:
+                        'BuildLostLootRows', 'IsCarriedItemRun', 'AttachLostLootRows',
+                        'UsesTopSlotFailureCargo'}:  # 497ed87bc top-slot failure bag gate
                 names = [p.strip().split()[-1] for p in params.split(',') if p.strip()]
                 obj[name] = self.lua.eval('function(self' + (', ' + ', '.join(names) if names else '') + ')\n'
                     + lower_continue(lower_compound_assignments(body)) + '\nend')
@@ -61,6 +62,9 @@ class SettlementMissingRewardRegression(unittest.TestCase):
             _ManaStoneSettlementPolicyLogic={BuildConversionReceipt=function()return {totalMeso=0}end,
                 RemoveConvertedManaStones=function(_,wallet)return wallet end}
             _DungeonExperienceLogic={BuildSettlementReceipt=function()return {granted=0}end}
+            -- Parties without memberEquipment (pre node-loot runs) freeze no worn-equipment receipt.
+            _DungeonEquipmentDomainLogic={BuildSettlementReceipt=function(_,party)
+                assert(party==nil or party.memberEquipment==nil);return nil end}
             authoredProgression=_SettlementLogic.BuildProgressionDropItems
             _SettlementLogic.BuildProgressionDropItems=function()return {}end
             _SettlementLogic.ComputeCargoExperience=function()return 0 end

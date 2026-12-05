@@ -1,45 +1,61 @@
 @Logic
 script LiveAutoExplorationHandoffLogic extends Logic
 
+	property table LiveAutoPort = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterLiveAutoPort(table port)
+		-- The UI composition root installs the live-auto screen actions so presenters below never reach that screen.
+		self.LiveAutoPort = port
+	end
+
 	@ExecSpace("ClientOnly")
 	method void Configure(table selection)
-		_LiveAutoExplorationUILogic:Configure(selection or {})
+		local port = self.LiveAutoPort
+		if port ~= nil then port.configure(selection or {}) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean HasLiveJob()
-		return (_LiveAutoExplorationUILogic.JobId or "") ~= ""
+		local port = self.LiveAutoPort
+		return port ~= nil and port.hasLiveJob() == true
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean IsPresentationHeld()
 		-- 탐험 포기 confirmation / end request of a live run freezes shared map motion too.
-		return _LiveAutoExplorationUILogic:IsPresentationHeld()
+		local port = self.LiveAutoPort
+		return port ~= nil and port.isPresentationHeld() == true
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ShowWatchedChoice(ButtonComponent button, boolean available)
-		_LiveAutoExplorationUILogic:ShowWatchedChoice(button, available)
+		local port = self.LiveAutoPort
+		if port ~= nil then port.showWatchedChoice(button, available) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void WatchInput(ButtonComponent button)
-		_LiveAutoExplorationUILogic:WatchInput(button)
+		local port = self.LiveAutoPort
+		if port ~= nil then port.watchInput(button) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Send(string sessionKey, string command, string battleId)
-		_LiveAutoExplorationUILogic:Send(sessionKey, command, battleId)
+		local port = self.LiveAutoPort
+		if port ~= nil then port.send(sessionKey, command, battleId) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Resume(string sessionKey)
-		_LiveAutoExplorationUILogic:Resume(sessionKey)
+		local port = self.LiveAutoPort
+		if port ~= nil then port.resume(sessionKey) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean HandleResult(string sessionKey, string operation, table resultEnvelope)
-		return _LiveAutoExplorationUILogic:HandleResult(sessionKey, operation, resultEnvelope)
+		local port = self.LiveAutoPort
+		return port ~= nil and port.handleResult(sessionKey, operation, resultEnvelope) == true
 	end
 
 end

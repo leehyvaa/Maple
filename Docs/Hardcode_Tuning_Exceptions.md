@@ -2,7 +2,7 @@
 
 ## 현재 상태 (2026-09-29, H0~H5 완료)
 
-[하드코딩 정리 계획](plan/DungeonExplorers_Hardcode_Tuning_Cleanup_Plan_20260927.md)에서 밸런스·운영·콘텐츠 수치를 데이터로 이관했다. 정식 선택 `TUNING_CANDIDATE_REGRESSION`은 **actual=0 / limit=0, PASS_NEW**다. 기준선은 올리지 않고 143에서 0으로 내렸다. 신규 파일 및 기존 파일별 후보 증가도 별도 경고한다.
+[하드코딩 정리 계획](../Archive/DungeonExplorers_Hardcode_Tuning_Cleanup_Plan_20260927.md)에서 밸런스·운영·콘텐츠 수치를 데이터로 이관했다. 정식 선택 `TUNING_CANDIDATE_REGRESSION`은 **actual=0 / limit=0, PASS_NEW**다. 기준선은 올리지 않고 143에서 0으로 내렸다. 신규 파일 및 기존 파일별 후보 증가도 별도 경고한다.
 
 최종 inventory는 697파일, 튜닝 후보 0, 개별 원문 예외 955건이다. 표현 1,308·플랫폼 448·형식 163·공학 한계 107을 별도로 보고한다. 코드에 남긴 수치 2,981건의 원장 대조는 미대조 0·위반 0이다. 이는 모든 숫자를 없앴다는 의미가 아니라 아래 사용자 결정과 J1~J5 계약을 보존한 결과다.
 
@@ -158,6 +158,9 @@ H2 전 선택 실측은 3479 / 기준선143, FAIL_OPEN이었다.
 `UIPresentationRuleCatalogLogic:RequiredRuleIds()`에 등록했다. 이 값은 플레이어가 팁을 읽는
 속도이므로 아래 이관 기준 세 조건을 모두 만족한다 — 결정론 salt도 파싱 상한도 아니고, 대응 Rule
 CSV와 getter가 같은 변경에 포함됐다.
+
+> 현재 상태: 이후 구 전환 presenter(`UITransitionOverlaySupportLogic:AdvanceTips`)와 함께 이 행도
+> 제거됐다. 지금의 `IllustratedLoadingLogic`은 시작 시 팁 하나를 골라 회전하지 않으므로 대응 리터럴·규칙이 없다.
 
 리터럴은 UI 모션 모듈화 이전 `UITransitionLogic`에 있던 것이 새 클래스로 그대로 따라온
 것이었다. 카탈로그가 fail-closed 화이트리스트라서 행과 `RequiredRuleIds()` 등록 중 하나만

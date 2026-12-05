@@ -160,8 +160,8 @@ script SkillDefinitionCatalogLogic extends Logic
 		if self.IsReady then
 			return true
 		end
-		local dataSet = _DataService:GetTable("SkillCatalogData")
-		local aliasData = _DataService:GetTable("SkillAliasData")
+		local dataSet = _GameDataRepositoryLogic:GetTable("SkillCatalogData")
+		local aliasData = _GameDataRepositoryLogic:GetTable("SkillAliasData")
 		if dataSet == nil or dataSet:GetRowCount() < 1
 			or aliasData == nil or aliasData:GetRowCount() < 1 then
 			return _ValidationResultLogic:FailFalse("DE-DATA SKILL_DEFINITION_DATASET_MISSING", "SkillCatalogData", 0, "")
@@ -373,6 +373,35 @@ script SkillDefinitionCatalogLogic extends Logic
 		local source = _SkillSourceCatalogLogic:GetFirstJobUnique(canonical)
 		if source ~= nil then return source end
 		return canonical ~= "" and _SkillCatalogCodecLogic:CopyValue(self.UniqueSkills[canonical]) or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetOwnedSkill(string skillId)
+		-- Existing slots read current definitions only; saved unknown IDs are never assigned invented effects.
+		return self:GetSkill(skillId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string CanonicalOwnedSkillId(string skillId)
+		-- Resolve only the current explicit compatibility mapping, without changing stored bytes.
+		return self:CanonicalSkillId(skillId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetOwnedUniqueSkill(string skillId)
+		-- A current stage definition may represent an existing unique skill; no historical effect fallback exists.
+		local current=self:GetUniqueSkill(skillId)
+		if current~=nil then return current end
+		return _UniqueSkillEvolutionCatalogLogic:GetOwned(skillId,1)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string CanonicalOwnedUniqueSkillId(string skillId)
+		-- Current aliases may resolve identity; unavailable IDs remain empty for fail-closed admission.
+		local current=self:CanonicalUniqueSkillId(skillId)
+		if current~="" then return current end
+		local unique=self:GetOwnedUniqueSkill(skillId)
+		return unique~=nil and (unique.stageSkillId or unique.id or "") or ""
 	end
 
 	@ExecSpace("ServerOnly")

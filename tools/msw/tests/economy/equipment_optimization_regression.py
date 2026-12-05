@@ -344,10 +344,16 @@ class EquipmentOptimizationRegression(unittest.TestCase):
         self.lua.execute('''
             inventory=_PlayerInventoryComponent
             inventory:Hydrate(_HttpService:JSONEncode(fixture()))
-            characters={PayloadJson='original', FindCharacter=function() return hero end,
-                BumpEquipmentVersion=function(self) self.PayloadJson='changed' end,
+            local originalCharacters=_HttpService:JSONEncode({schemaVersion=2,dataVersion=1,characters={hero}})
+            characters={PayloadJson=originalCharacters, FindCharacter=function() return hero end,
+                BumpEquipmentVersion=function(self)
+                    local draft=_HttpService:JSONDecode(self.PayloadJson)
+                    draft.dataVersion=draft.dataVersion+1
+                    draft.characters[1].equipmentVersion=(draft.characters[1].equipmentVersion or 0)+1
+                    self.PayloadJson=_HttpService:JSONEncode(draft)
+                end,
                 RestorePayload=function(self, value) self.PayloadJson=value end}
-            coordinator={WriteInProgress=false,MarkDomainDirty=function() end}
+            coordinator={_T={},WriteInProgress=false,MarkDomainDirty=function() end}
             manager={LoadComplete=true,LoadSucceeded=true,MarkDomainsDirty=function() end}
             owner={GetComponent=function(_,name)
                 if name=='script.PlayerInventoryComponent' then return inventory end
@@ -365,9 +371,10 @@ class EquipmentOptimizationRegression(unittest.TestCase):
             local original=inventory.PayloadJson
             local result=_SkillEquipmentApplicationLogic:OptimizeEquipment(owner,'hero','blade',7,'one')
             assert(not result.ok and result.code=='SAVE_FAILED')
-            assert(inventory.PayloadJson==original and characters.PayloadJson=='original')
+            assert(inventory.PayloadJson==original and characters.PayloadJson==originalCharacters)
             saveFails=false
-            assert(_SkillEquipmentApplicationLogic:OptimizeEquipment(owner,'hero','blade',7,'one').ok)
+            local retried=_SkillEquipmentApplicationLogic:OptimizeEquipment(owner,'hero','blade',7,'one')
+            assert(retried.ok, tostring(retried.code))
             inventory:Hydrate(saved)
             assert(_SkillEquipmentApplicationLogic:OptimizeEquipment(owner,'hero','blade',7,'one').ok)
             assert(attempts==2 and inventory:GetData().items.blade.optimizedCharacterId=='hero')

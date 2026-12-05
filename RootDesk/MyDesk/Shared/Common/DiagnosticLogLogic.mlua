@@ -258,6 +258,10 @@ script DiagnosticLogLogic extends Logic
 		local count, bytes, extra = 0, 0, 0
 		for _, item in pairs(rows or {}) do
 			local raw = item.Value
+			-- Maker can return a requested-but-missing key as a native row with Value=nil.
+			-- Its minimum Get credit was already counted at request time; full exhaustion
+			-- below counts it as missing without dropping the present values in this page.
+			if raw == nil then continue end
 			if type(raw) ~= "string" then return end
 			count += 1
 			bytes += #raw

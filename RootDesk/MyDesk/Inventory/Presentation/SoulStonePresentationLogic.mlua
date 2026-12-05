@@ -1,0 +1,86 @@
+@Logic
+script SoulStonePresentationLogic extends Logic
+
+	-- Client-side reads of the projected soul stone branches (2026-10-22). Soul stones carry the magic engraving
+	-- sockets, so every screen that used to list engraved equipment reads its stones through this one class.
+
+	@ExecSpace("ClientOnly")
+	method string ColorKey(string color)
+		-- Lower-case color used by copy keys and the equippedSoulStonesByCharacter fields.
+		if color == "RED" then return "red" end
+		if color == "BLUE" then return "blue" end
+		if color == "GREEN" then return "green" end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ColorForSlot(string slot)
+		-- The engraving position a maintenance equipment slot shares with its soul stone.
+		if slot == "WEAPON" then return "RED" end
+		if slot == "ARMOR" then return "BLUE" end
+		if slot == "ACCESSORY" then return "GREEN" end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Find(table inventory, string soulStoneId)
+		-- Returns one projected stone, or nil for header keys and unknown ids.
+		if inventory == nil or type(inventory.soulStones) ~= "table" or (soulStoneId or "") == ""
+			or soulStoneId == "schemaVersion" then return nil end
+		local stone = inventory.soulStones[soulStoneId]
+		return type(stone) == "table" and stone or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method string DisplayName(table stone)
+		-- Color name; the id never reaches the player.
+		if stone == nil then return "" end
+		return _PresentationCopyCatalogLogic:Text("ui.soulstone.name." .. self:ColorKey(stone.color or ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string IconRuid(table stone)
+		-- The server projects the recipe icon per color.
+		return stone ~= nil and (stone.iconRuid or "") or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer EngravedCount(table stone)
+		-- Occupied sockets, used to sort engraved stones first.
+		local count = 0
+		for _, socket in ipairs(stone ~= nil and (stone.engravingSockets or {}) or {}) do
+			if socket.occupied == true then count += 1 end
+		end
+		return count
+	end
+
+	@ExecSpace("ClientOnly")
+	method string EquippedId(table inventory, string characterId, string color)
+		-- The stone a member wears in one color position, or "".
+		local row = inventory ~= nil and (inventory.equippedSoulStonesByCharacter or {})[characterId or ""] or nil
+		if type(row) ~= "table" then return "" end
+		return row[self:ColorKey(color)] or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method table List(table inventory, string color)
+		-- Every stone (or one color) sorted worn first, then by engraved sockets, then by id.
+		local list = {}
+		for soulStoneId, stone in pairs(inventory ~= nil and (inventory.soulStones or {}) or {}) do
+			if soulStoneId ~= "schemaVersion" and type(stone) == "table"
+				and ((color or "") == "" or stone.color == color) then
+				table.insert(list, stone)
+			end
+		end
+		local order = { RED = 1, BLUE = 2, GREEN = 3 }
+		table.sort(list, function(a, b)
+			local aWorn, bWorn = (a.boundCharacterId or "") ~= "", (b.boundCharacterId or "") ~= ""
+			if aWorn ~= bWorn then return aWorn end
+			if (order[a.color] or 9) ~= (order[b.color] or 9) then return (order[a.color] or 9) < (order[b.color] or 9) end
+			local aCount, bCount = self:EngravedCount(a), self:EngravedCount(b)
+			if aCount ~= bCount then return aCount > bCount end
+			return (a.soulStoneId or "") < (b.soulStoneId or "")
+		end)
+		return list
+	end
+end

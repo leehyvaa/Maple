@@ -128,50 +128,48 @@ class ClinicSelectionStability(unittest.TestCase):
             assert(root:GetChildByName('Clinic/SelectPatients').ButtonComponent.Enable)
         ''')
 
-    def test_lost_ack_can_recheck_exact_request_from_clinic_without_opening_picker(self):
+    def test_legacy_retry_callback_never_replays_or_reopens_submitted_picker(self):
         self.h.lua.execute('''
             clicks.cell1();clicks.cell2();v:Confirm()
             local original=requests[1].id
             for i=1,100 do v:OnUpdate(16) end
-            assert(reads==2 and v.Busy and v._T.recoveryRetryReady)
-            local button=root:GetChildByName('Clinic/SelectPatients')
-            assert(button.ButtonComponent.Enable and button.TextGUIRendererComponent.Text=='ui.skillchoice.retry_request')
+            assert(reads==0 and v._T.recoveryRequest.requestId==original)
             v:OpenPicker()
-            assert(#requests==2 and requests[2].id==original and v.Busy)
-            assert(not button.ButtonComponent.Enable and shown.FacilityDialog==false and refreshes==1)
-            v:OpenPicker();assert(#requests==2)
-            v:OnResult(true);assert(#requests==3 and requests[3].characterId=='member2')
+            v:RetryRecoveryRequest()
+            assert(#requests==1 and shown.FacilityDialog==false and refreshes==1)
+            v:OnResult(true);assert(#requests==2 and requests[2].characterId=='member2')
             v:OnResult(true);assert(v._T.batch==nil and not v.Busy)
         ''')
 
-    def test_recovery_receipt_continues_batch_once_and_ignores_old_snapshot(self):
+    def test_unowned_snapshot_receipt_cannot_advance_serial_batch(self):
         self.h.lua.execute('''
             clicks.cell1();clicks.cell2();v:Confirm();v:OnUpdate(16)
             local id=requests[1].id
             local result={lifecycle={jobs={},appliedOps={[id]=true}}}
             v:RecoverSnapshot({clientActionId='read-1'},result)
-            assert(#requests==2 and requests[2].characterId=='member2')
+            assert(#requests==1 and v._T.recoveryRequest.requestId==id)
             v:RecoverSnapshot({clientActionId='read-1'},result)
-            assert(#requests==2 and v.Busy and shown.FacilityDialog==false)
+            assert(#requests==1 and shown.FacilityDialog==false)
+            v:OnResult(true);assert(#requests==2 and requests[2].characterId=='member2')
             v:OnResult(true);assert(not v.Busy and refreshes==1)
         ''')
 
-    def test_unapplied_recovery_snapshot_preserves_batch_and_same_id_retry(self):
+    def test_absent_job_snapshot_preserves_original_request_without_replay(self):
         self.h.lua.execute('''
             clicks.cell1();clicks.cell2();v:Confirm();v:OnUpdate(16)
             v:RecoverSnapshot({clientActionId='read-1'},{lifecycle={jobs={},appliedOps={}}})
-            assert(v.Busy and v._T.recoveryRetryReady and #v._T.batch==1)
-            v:OpenPicker();assert(#requests==2 and requests[1].id==requests[2].id)
+            assert(v._T.recoveryRequest.requestId==requests[1].id and #v._T.batch==1)
+            v:OpenPicker();v:RetryRecoveryRequest();assert(#requests==1)
             assert(shown.FacilityDialog==false and refreshes==1)
         ''')
 
-    def test_leave_clears_hidden_queue_and_invalidates_late_response(self):
+    def test_leave_clears_unsent_queue_but_retains_submitted_request_identity(self):
         self.h.lua.execute('''
             clicks.cell1();clicks.cell2();v:Confirm()
             local id=requests[1].id
             assert(not v:CloseDialog(),'a dismissed picker must not consume an extra Back')
             assert(v._T.batch==nil and not v.Busy)
-            assert(not v:OwnsResult('StartLifecycleJob',{clientActionId=id}))
+            assert(v:OwnsResult('StartLifecycleJob',{clientActionId=id}))
         ''')
 
 

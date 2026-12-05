@@ -7,7 +7,7 @@ script ItemUseCatalogLogic extends Logic
 	method boolean EnsureLoaded()
 		-- Publishes the use catalog only after every row names an implemented flow.
 		if self.ByItemId ~= nil then return true end
-		local data = _DataService:GetTable("ItemUseData")
+		local data = _GameDataRepositoryLogic:GetTable("ItemUseData")
 		if data == nil or data:GetRowCount() < 1 then
 			log_error("DE-ITEM USE_CATALOG_MISSING")
 			return false
@@ -17,14 +17,13 @@ script ItemUseCatalogLogic extends Logic
 			AWAKENING = { CHARACTER = true },
 			ENGRAVING = { EQUIPMENT = true },
 			SKILL_BOOK = { CHARACTER_SKILL_SLOTS = true },
-			FRAGMENT_EXCHANGE = { CHARACTER = true },
 			DIMENSION_FRAGMENT = { ACCOUNT = true },
 			EXPEDITION_RENAME = { ACCOUNT = true },
 			NONE = { ACCOUNT = true },
 		}
 		local allowedSource = {
 			SKILL_SYSTEM_RULE = true, AWAKENING_RULE = true, ENGRAVING_RULE = true,
-			SKILL_BOOK_RULE = true, FRAGMENT_EXCHANGE_RULE = true, DIMENSION_EXCHANGE_RULE = true,
+			SKILL_BOOK_RULE = true, DIMENSION_EXCHANGE_RULE = true,
 			EXPEDITION_PROFILE_RULE = true, NONE = true,
 		}
 		local byId, prefixes, seenPrefix = {}, {}, {}

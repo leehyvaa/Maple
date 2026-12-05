@@ -1,0 +1,237 @@
+@Logic
+script ManualExplorationBossGuardDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms the central boss guard rules are registered before a run's first dungeon tick.
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH BOSS_GUARD_DOMAIN_READY") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CanAct(table run)
+		-- The central boss only guards in shared boss runs, while it is alive, not withdrawn by an invasion and not
+		-- in (or being prepared for) a fight.
+		local environment = run ~= nil and run.environment or nil
+		if environment == nil or run.rules == nil or run.rules.bossCombatMode ~= "SHARED_INCREMENTAL_V1" then return false end
+		if environment.bossDefeated == true or environment.invasionActive == true then return false end
+		if _ExplorationRunQueryLogic:GetBossNodeId(run) == "" then return false end
+		return not _ExplorationRunQueryLogic:IsBossMovementLocked(run, "MAIN")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDistances(table run, string fromNodeId, table allowed)
+		-- Link distance from fromNodeId; with `allowed`, only through open edges onto allowed nodes.
+		local distances = { [fromNodeId] = 0 }
+		local queue, head = { fromNodeId }, 1
+		while head <= #queue do
+			local nodeId = queue[head]
+			head += 1
+			local neighbors = allowed == nil and _ExplorationRunQueryLogic:GetRunNeighbors(run, nodeId)
+				or _ExplorationRunQueryLogic:BuildAvailableMoves(run, nodeId)
+			for _, nextId in ipairs(neighbors) do
+				if distances[nextId] == nil and (allowed == nil or allowed[nextId] == true) then
+					distances[nextId] = distances[nodeId] + 1
+					table.insert(queue, nextId)
+				end
+			end
+		end
+		return distances
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetHomeDistances(table run, string homeNodeId)
+		-- Link distances from the seat, cached per run graph (the frozen topology never changes inside a run).
+		self._T.homeDistances = self._T.homeDistances or {}
+		local cache = self._T.homeDistances
+		local key = tostring(run.runId or "")
+		local entry = cache[key]
+		if entry ~= nil and entry.graph == run.graph and entry.homeNodeId == homeNodeId then return entry.distances end
+		if (self._T.homeDistanceCount or 0) >= 64 then
+			cache = {}
+			self._T.homeDistances = cache
+			self._T.homeDistanceCount = 0
+		end
+		local distances = self:BuildDistances(run, homeNodeId, nil)
+		if entry == nil then self._T.homeDistanceCount = (self._T.homeDistanceCount or 0) + 1 end
+		cache[key] = { graph = run.graph, homeNodeId = homeNodeId, distances = distances }
+		return distances
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasSquadInSight(table run, table homeDistances)
+		-- Cheap per-tick check: any squad on the map within BOSS_GUARD_DETECT_RADIUS links of the seat.
+		local detect = _ExplorationRuleCatalogLogic:GetInteger("BOSS_GUARD_DETECT_RADIUS")
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			local distance = party ~= nil and homeDistances[party.nodeId or ""] or nil
+			if distance ~= nil and distance <= detect and party.state == "ACTIVE" and party.bossEngaged ~= true
+				and party.pendingSharedBoss == nil then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildTerritory(table run, string homeNodeId, table homeDistances)
+		-- Nodes the boss may stand on: its seat and anything within BOSS_GUARD_CHASE_RADIUS of it, except start seats,
+		-- the altar, the chests, mid-boss lairs and nodes eroded or held by another boss.
+		local radius = _ExplorationRuleCatalogLogic:GetInteger("BOSS_GUARD_CHASE_RADIUS")
+		local territory = { [homeNodeId] = true }
+		for nodeId, distance in pairs(homeDistances) do
+			if distance > 0 and distance <= radius then
+				local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+				local nodeType = node ~= nil and (node.nodeType or "") or ""
+				local blocked = node == nil or node.eroded == true or nodeType == "START" or nodeType == "ALTAR"
+					or nodeType == "TREASURE" or nodeType == "MID_BOSS"
+				if not blocked then
+					local environment = run.environment
+					for _, kind in ipairs({ "hiddenBoss", "dimensionalBoss" }) do
+						local boss = environment[kind]
+						if boss ~= nil and boss.active == true and boss.defeated ~= true and boss.nodeId == nodeId then
+							blocked = true
+						end
+					end
+					local midBoss = _MergedMidBossDomainLogic:FindLivingAt(run, nodeId)
+					if midBoss ~= "" then blocked = true end
+				end
+				if not blocked then territory[nodeId] = true end
+			end
+		end
+		return territory
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindTarget(table run, string currentNodeId, table homeDistances, table reach)
+		-- The squad it hunts: any squad on the map within BOSS_GUARD_DETECT_RADIUS of the seat that it can reach
+		-- inside its territory. The one it already hunts keeps its attention; then the closest, then the lowest id.
+		local detect = _ExplorationRuleCatalogLogic:GetInteger("BOSS_GUARD_DETECT_RADIUS")
+		local guard = run.environment.bossGuard or {}
+		local best = nil
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			local homeDistance = party ~= nil and homeDistances[party.nodeId or ""] or nil
+			local steps = party ~= nil and reach[party.nodeId or ""] or nil
+			if party ~= nil and party.state == "ACTIVE" and party.bossEngaged ~= true and party.pendingSharedBoss == nil
+				and homeDistance ~= nil and homeDistance <= detect and steps ~= nil then
+				local better = best == nil
+				if not better and (best.party.partyId == guard.targetPartyId) ~= (partyId == guard.targetPartyId) then
+					better = partyId == guard.targetPartyId
+				elseif not better then
+					better = steps < best.steps or (steps == best.steps and partyId < best.party.partyId)
+				end
+				if better then best = { party = party, steps = steps } end
+			end
+		end
+		return best
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ChooseStep(table run, string fromNodeId, string toNodeId, table territory)
+		-- First hop of a shortest territory path from fromNodeId to toNodeId (lowest node id on ties).
+		local back = self:BuildDistances(run, toNodeId, territory)
+		local best = fromNodeId
+		local bestDistance = back[fromNodeId] or math.huge
+		local moves = _ExplorationRunQueryLogic:BuildAvailableMoves(run, fromNodeId)
+		table.sort(moves)
+		for _, nodeId in ipairs(moves) do
+			local distance = territory[nodeId] == true and back[nodeId] or nil
+			if distance ~= nil and distance < bestDistance then best, bestDistance = nodeId, distance end
+		end
+		return best
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CanMeet(table party)
+		-- Squads the boss collides with: on the map and not already busy with a fight, activity or encounter.
+		return party ~= nil and party.state == "ACTIVE" and party.bossEngaged ~= true and party.pendingSharedBoss == nil
+			and party.pendingNodeBattle == nil
+			and (party.pendingEncounter == nil or party.pendingEncounter.kind == "NONE")
+			and (party.pendingActivity == nil or party.pendingActivity.kind == nil or party.pendingActivity.kind == "NONE")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveCollision(table run, string nodeId)
+		-- Every free squad on the node meets the boss exactly as if it had walked onto the seat: the player gets its
+		-- placement (REPLAY), AI squads join the shared fight, which then freezes the boss.
+		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+		if node == nil then return { ok = true, stopReason = "NONE" } end
+		local stopReason = "NONE"
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			if self:CanMeet(party) and party.nodeId == nodeId then
+				local reason = _ManualExplorationNodeDomainLogic:SupportHandleRoamingMainBoss(run, party, node)
+				if string.sub(reason or "", 1, 8) == "FAILURE:" then
+					return { ok = false, code = string.sub(reason, 9) }
+				end
+				log("[VRF] DE-BOSS-GUARD COLLISION party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId)
+					.. " stop=" .. tostring(reason))
+				if reason == "REPLAY" and party.partyId == run.playerPartyId then
+					stopReason = "REPLAY"
+				elseif reason == "BOSS_SESSION_WAITING" and stopReason ~= "REPLAY" then
+					stopReason = reason
+				end
+			end
+		end
+		return { ok = true, stopReason = stopReason }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AdvanceTick(table run)
+		-- One dungeon tick for the central boss: it fills its gauge at the hidden boss's pace and, when ready, steps
+		-- toward a squad it detects near its seat, or back home when none is left.
+		if not self:CanAct(run) then return { ok = true, stopReason = "NONE" } end
+		local environment = run.environment
+		local homeNodeId = _ExplorationRunQueryLogic:GetBossNodeId(run)
+		local currentNodeId = _ExplorationRunQueryLogic:GetMainBossNodeId(run)
+		local homeDistances = self:GetHomeDistances(run, homeNodeId)
+		if currentNodeId == homeNodeId and not self:HasSquadInSight(run, homeDistances) then
+			-- Nothing near and already home: it waits on its seat without charging its gauge.
+			if environment.bossGuard ~= nil then environment.bossGuard = nil end
+			return { ok = true, stopReason = "NONE" }
+		end
+		environment.bossGuard = environment.bossGuard or { schemaVersion = 1, nodeId = homeNodeId, actionGauge = 0,
+			actionIndex = 0, targetPartyId = "", mode = "GUARD" }
+		local guard = environment.bossGuard
+		local gaugeReady = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
+		guard.actionGauge = math.min(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_MAX"),
+			(guard.actionGauge or 0) + _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DEFAULT_MOBILITY"))
+		if guard.actionGauge < gaugeReady then return { ok = true, stopReason = "NONE" } end
+		guard.actionGauge -= gaugeReady
+		guard.actionIndex = (guard.actionIndex or 0) + 1
+		-- Paths are worked out only when it acts.
+		local territory = self:BuildTerritory(run, homeNodeId, homeDistances)
+		territory[currentNodeId] = true
+		local reach = self:BuildDistances(run, currentNodeId, territory)
+		local target = self:FindTarget(run, currentNodeId, homeDistances, reach)
+		if target == nil and currentNodeId == homeNodeId then
+			-- The squad it saw stands where it cannot go (a start seat): it stays home.
+			environment.bossGuard = nil
+			return { ok = true, stopReason = "NONE" }
+		end
+		local targetNodeId = homeNodeId
+		if target ~= nil then
+			guard.targetPartyId = target.party.partyId
+			guard.mode = "CHASE"
+			targetNodeId = target.party.nodeId
+		else
+			guard.targetPartyId = ""
+			guard.mode = "RETURN"
+		end
+		if targetNodeId == currentNodeId then
+			-- The hunted squad shares its node (it was busy when they met): the fight opens now.
+			return self:ResolveCollision(run, currentNodeId)
+		end
+		local nextNodeId = self:ChooseStep(run, currentNodeId, targetNodeId, territory)
+		if nextNodeId == currentNodeId then return { ok = true, stopReason = "NONE" } end
+		guard.lastNodeId = currentNodeId
+		guard.nodeId = nextNodeId
+		if not Environment:IsPublishedPlay() then log("DE-BOSS-GUARD MOVE from=" .. currentNodeId .. " to=" .. nextNodeId
+			.. " mode=" .. tostring(guard.mode) .. " target=" .. tostring(guard.targetPartyId)
+			.. " tick=" .. tostring(run.elapsedTicks)) end
+		-- Back on its seat with nothing to hunt, the guard state is dropped again: home is the default.
+		if nextNodeId == homeNodeId and target == nil then environment.bossGuard = nil end
+		return self:ResolveCollision(run, nextNodeId)
+	end
+
+end

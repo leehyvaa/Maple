@@ -65,7 +65,7 @@ class BattleAvatarWarmupRegression(unittest.TestCase):
                     appliedThisFrame[name]=true
                     values[key]=value
                 end})
-                local e={Id=name,Name=name,Enable=false,EnabledInHierarchy=false,
+                local e={Id=name,Name=name,Enable=false,EnabledInHierarchy=false,Children={},
                     CostumeManagerComponent=costume,AvatarGUIRendererComponent={},UITransformComponent={}}
                 function e:GetChildByName() return nil end
                 function e:Clone(newName)

@@ -52,7 +52,8 @@ class AllianceShopCommitOutcome(unittest.TestCase):
                     assertReservation('RESERVED',20)
                     assert(failed.retryable and not failed.personalSaveOk and failed.durable)
                     assert(resources.PayloadJson==before)
-                    assert(not manager.RequestReady and not manager.LoadSucceeded)
+                    assert(manager.RequestReady and manager.LoadSucceeded)
+                    assert(not coordinator:CanWriteDomains({'Resources'}))
                     local committed=shopMode:find('COMMITTED',1,true)~=nil
                     local saved=_HttpService:JSONDecode(durable)
                     assert(saved.wallet.expedition_token==(committed and 110 or 100))

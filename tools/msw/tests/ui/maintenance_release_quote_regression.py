@@ -50,7 +50,9 @@ class MaintenanceReleaseQuoteRegression(unittest.TestCase):
         h.load_class("TransferMarketApplicationLogic", {"ValidateReleasePreparationData"})
         h.load_class("PlayerInventorySupportLogic", {"OptimizedItemsFor", "HasPendingEngravingChoice", "PriceOptimizedSale"})
         h.lua.execute("""
-            _EquipmentCatalogLogic = {Get=function(_, id) return {localeKey='equip.' .. id} end}
+            -- a68c9f651: ownership reads use GetOwned, which delegates to Get in production.
+            _EquipmentCatalogLogic = {Get=function(_, id) return {localeKey='equip.' .. id} end,
+                GetOwned=function(self, id) return self:Get(id) end}
             _InventoryOperationCatalogLogic = {GetDismantleReward=function(_, level)
                 return {equipmentLevel=level, rewards={gold=10 * level}} end}
             local squads = {squads={{squadId='squad-01', memberIds={'hero', 'b', 'c'}}},
@@ -81,7 +83,7 @@ class MaintenanceReleaseQuoteRegression(unittest.TestCase):
         h.load_class("PlayerInventorySupportLogic", {"OptimizedItemsFor", "HasPendingEngravingChoice", "PriceOptimizedSale"})
         h.load_class("SquadDataComponent", crud | {"RemoveCharacterFromAllSquads"})
         h.lua.execute("""
-            _EquipmentCatalogLogic = {Get=function() return nil end}
+            _EquipmentCatalogLogic = {Get=function() return nil end, GetOwned=function(self, id) return self:Get(id) end}
             _InventoryOperationCatalogLogic = {GetDismantleReward=function(_, level)
                 return {equipmentLevel=level, rewards={gold=10 * level}} end}
             _SpecialFormationRulesLogic = {RemoveCharacter=function() return {ok=true, changed=false, clearedCount=0} end}
@@ -132,16 +134,16 @@ class MaintenanceReleaseQuoteRegression(unittest.TestCase):
             popup.kids.NoteText = node('NoteText')
             local context = {ReleaseConfirm=popup, ReleaseQuoteText={Text=''}}
             local s = _ExpeditionMaintenanceLifecycleSupportLogic
-            s:RenderReleaseQuote(context, {characterName='Ann', releasePayout=1500, saleGold=0, startPrice=3000,
-                retentionMs=604800000})
+            -- 2026-10-21: the quote no longer carries listing terms; a legacy startPrice is still never shown.
+            s:RenderReleaseQuote(context, {characterName='Ann', releasePayout=1500, saleGold=0, startPrice=3000})
             assert(context.ReleaseQuoteText.Text == 'ui.facility.046(Ann)')
             assert(popup.kids.PayoutRow.Enable and popup.kids.PayoutRow.kids.Amount.TextGUIRendererComponent.Text == '1500')
             assert(popup.kids.PayoutRow.kids.Label.TextGUIRendererComponent.Text == 'ui.maintenance.lifecycle.release_payout_label')
             assert(not popup.kids.SaleRow.Enable, 'no bound gear, no sale row')
             local note = popup.kids.NoteText.TextGUIRendererComponent.Text
-            assert(note == 'ui.maintenance.lifecycle.release_note_items\nui.maintenance.lifecycle.release_note_market(7)', note)
+            assert(note == 'ui.maintenance.lifecycle.release_note_items\nui.maintenance.lifecycle.release_note_market', note)
             assert(not string.find(note .. context.ReleaseQuoteText.Text, '3000', 1, true), 'auction start price is not shown')
-            s:RenderReleaseQuote(context, {characterName='Ann', releasePayout=1500, saleGold=240, retentionMs=604800000})
+            s:RenderReleaseQuote(context, {characterName='Ann', releasePayout=1500, saleGold=240})
             assert(popup.kids.SaleRow.Enable and popup.kids.SaleRow.kids.Amount.TextGUIRendererComponent.Text == '240')
             s:ClearReleaseQuoteDetails(context)
             assert(not popup.kids.PayoutRow.Enable and not popup.kids.SaleRow.Enable

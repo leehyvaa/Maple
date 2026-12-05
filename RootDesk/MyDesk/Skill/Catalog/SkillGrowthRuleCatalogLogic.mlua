@@ -439,12 +439,12 @@ script SkillGrowthRuleCatalogLogic extends Logic
 		if self.IsReady then
 			return true
 		end
-		local systemData = _DataService:GetTable("SkillSystemRuleData")
-		local unlockData = _DataService:GetTable("SkillSlotUnlockData")
-		local tagData = _DataService:GetTable("GrowthStatTagData")
-		local powerData = _DataService:GetTable("SkillPowerScoreData")
-		local gradeRollData = _DataService:GetTable("SkillGradeRollData")
-		local masteryData = _DataService:GetTable("SkillMasteryRuleData")
+		local systemData = _GameDataRepositoryLogic:GetTable("SkillSystemRuleData")
+		local unlockData = _GameDataRepositoryLogic:GetTable("SkillSlotUnlockData")
+		local tagData = _GameDataRepositoryLogic:GetTable("GrowthStatTagData")
+		local powerData = _GameDataRepositoryLogic:GetTable("SkillPowerScoreData")
+		local gradeRollData = _GameDataRepositoryLogic:GetTable("SkillGradeRollData")
+		local masteryData = _GameDataRepositoryLogic:GetTable("SkillMasteryRuleData")
 		if systemData == nil or unlockData == nil or tagData == nil
 			or powerData == nil or gradeRollData == nil or masteryData == nil then
 			return _ValidationResultLogic:FailFalse("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
@@ -522,6 +522,12 @@ script SkillGrowthRuleCatalogLogic extends Logic
 		return _SkillCatalogCodecLogic:CopyValue(self.MasteryLevels[clamped])
 	end
 
+	method table GetOwnedMasteryLevel(integer level)
+		-- Exact current curve rows only; callers reject unavailable saved levels before normalization.
+		if not self:EnsureLoaded() or level<1 or level~=math.floor(level) then return nil end
+		return _SkillCatalogCodecLogic:CopyValue(self.MasteryLevels[level])
+	end
+
 	@ExecSpace("ServerOnly")
 	method table GetMasteryLevels()
 		-- Ordered curve for the client projection that drives the mastery popup preview.
@@ -530,7 +536,7 @@ script SkillGrowthRuleCatalogLogic extends Logic
 		end
 		local ordered = {}
 		for level = 1, self:GetMasteryMaxLevel() do
-			table.insert(ordered, _SkillCatalogCodecLogic:CopyValue(self.MasteryLevels[level]))
+			table.insert(ordered, self:GetOwnedMasteryLevel(level))
 		end
 		return ordered
 	end
@@ -543,9 +549,10 @@ script SkillGrowthRuleCatalogLogic extends Logic
 			return 0
 		end
 		local invested = math.max(0, math.floor(exp or 0))
+		if (level or 1) > self:GetMasteryMaxLevel() then error("DE-SKILL MASTERY_CURVE_UNAVAILABLE") end
 		local reached = math.max(1, math.min(self:GetMasteryMaxLevel(), math.floor(level or 1)))
 		for step = 1, reached - 1 do
-			invested += math.max(0, (self.MasteryLevels[step] or {}).requiredExp or 0)
+			invested += math.max(0, (self:GetOwnedMasteryLevel(step) or {}).requiredExp or 0)
 		end
 		return invested
 	end
@@ -621,6 +628,13 @@ script SkillGrowthRuleCatalogLogic extends Logic
 			return 0
 		end
 		return self.PowerScores[string.upper(sourceKind or "") .. ":" .. string.upper(sourceKey or "")] or 0
+	end
+
+	method integer GetOwnedPowerScore(string sourceKind, string sourceKey)
+		-- No saved runtime score dictionary exists; only the current authored score is usable.
+		if not self:EnsureLoaded() then return 0 end
+		local key=string.upper(sourceKind or "")..":"..string.upper(sourceKey or "")
+		return self.PowerScores[key] or 0
 	end
 
 	@ExecSpace("ServerOnly")

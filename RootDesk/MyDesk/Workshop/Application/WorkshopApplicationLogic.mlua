@@ -1,0 +1,172 @@
+@Logic
+script WorkshopApplicationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that the workshop application-service boundary is registered on the server.
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH WORKSHOP_APPLICATION_READY pattern=ApplicationService") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Result(table domainResult, string payloadJson)
+		-- Converts a workshop result into the stable RPC application envelope.
+		return { ok = domainResult.ok, code = domainResult.code, payloadJson = payloadJson or "", version = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildPayloadJson(Entity owner, string clientActionId)
+		-- Encodes the current workshop projection; clientActionId lets the screen match a craft result.
+		---@type PlayerResourceComponent
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		---@type PlayerInventoryComponent
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local resourceData = resources ~= nil and resources:GetData() or nil
+		local owned = {}
+		for _, entry in ipairs(_TacticalGearCatalogLogic:List()) do
+			owned[entry.gearId] = inventory ~= nil and inventory:GetStackableAmount(entry.gearId) or 0
+		end
+		local blooms = {}
+		for _, bloomId in ipairs({ "mana_bloom_green", "mana_bloom_blue", "mana_bloom_violet" }) do
+			blooms[bloomId] = inventory ~= nil and inventory:GetStackableAmount(bloomId) or 0
+		end
+		local dto = _WorkshopPresentationLogic:BuildWorkshopDto(owned,
+			resourceData ~= nil and (resourceData.wallet or {}) or {}, resourceData ~= nil and (resourceData.gold or 0) or 0, blooms)
+		local inventoryData = inventory ~= nil and inventory:GetData() or nil
+		dto.soulStones = _WorkshopPresentationLogic:BuildSoulStoneRecipeDto(_SoulStoneCatalogLogic:List(),
+			inventoryData ~= nil and inventoryData.soulStones or nil,
+			_SkillGrowthRuleCatalogLogic:GetSystemNumber("SOUL_STONE_CAPACITY"))
+		dto.soulStones.craftMax = math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("SOUL_STONE_CRAFT_MAX_QUANTITY"))
+		dto.clientActionId = clientActionId or ""
+		return _HttpService:JSONEncode(dto)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetWorkshop(Entity owner)
+		-- Reads the workshop screen without touching any save domain.
+		if not _TacticalGearCatalogLogic:EnsureLoaded() then
+			return self:Result({ ok = false, code = "TACTICAL_GEAR_CATALOG_INVALID" }, "")
+		end
+		---@type PlayerResourceComponent
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		---@type PlayerInventoryComponent
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		if resources == nil or resources:GetData() == nil or inventory == nil or inventory:GetData() == nil then
+			return self:Result({ ok = false, code = "LOAD_NOT_READY" }, "")
+		end
+		return self:Result({ ok = true, code = "OK" }, self:BuildPayloadJson(owner, ""))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CraftTacticalGear(Entity owner, string gearId, integer quantity, string clientActionId)
+		-- Spends one recipe x quantity and grants the gear inside one unit of work. Both writes are keyed
+		-- to the client action id, so a retried request after a lost response is a no-op, never a second craft.
+		local entry = _TacticalGearCatalogLogic:Get(gearId)
+		if entry == nil then return self:Result({ ok = false, code = "TACTICAL_GEAR_INVALID" }, "") end
+		---@type PlayerResourceComponent
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		---@type PlayerInventoryComponent
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		if resources == nil or inventory == nil or inventory:GetData() == nil then
+			return self:Result({ ok = false, code = "LOAD_NOT_READY" }, "")
+		end
+		local operationId = "workshop-craft:" .. tostring(clientActionId)
+		local grantReceipt = _ResourceLedgerSupportLogic:BuildOperationId(operationId, "stack:" .. gearId)
+		if ((inventory:GetData().appliedOps or {})[grantReceipt]) == true then
+			log("DE-WORKSHOP CRAFT_REPLAY gear=" .. gearId .. " action=" .. tostring(clientActionId))
+			return self:Result({ ok = true, code = "OK" }, self:BuildPayloadJson(owner, clientActionId))
+		end
+		if not entry.enabled then return self:Result({ ok = false, code = "TACTICAL_GEAR_DISABLED" }, "") end
+		local craftMax = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_GEAR_CRAFT_MAX_QUANTITY")
+		if quantity < 1 or quantity > craftMax then
+			return self:Result({ ok = false, code = "QUANTITY_INVALID" }, "")
+		end
+		if inventory:GetStackableAmount(gearId) + quantity > _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_GEAR_STACK_MAX") then
+			return self:Result({ ok = false, code = "TACTICAL_GEAR_STACK_FULL" }, "")
+		end
+		local cost = _TacticalGearCatalogLogic:BuildCraftCost(gearId, quantity)
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }
+		})
+		if not unitOfWork.ok then return self:Result({ ok = false, code = unitOfWork.code }, "") end
+		local spent = _ResourceLedgerSupportLogic:Spend(resources, inventory, operationId, cost)
+		if not spent.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result({ ok = false, code = spent.code }, "")
+		end
+		-- The cost receipts are per action, not per gear: an action id that already paid for another recipe
+		-- would otherwise skip the charge here and still pass the grant below.
+		if spent.mutated ~= true then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result({ ok = false, code = "ACTION_ID_REUSED" }, "")
+		end
+		local granted = _ResourceLedgerSupportLogic:Grant(resources, inventory, operationId, { [gearId] = quantity })
+		if not granted.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result({ ok = false, code = granted.code }, "")
+		end
+		local result = { ok = true, code = "OK", mutated = true }
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, { reason = "WORKSHOP_CRAFT", forceSave = false })
+		if not committed.ok then
+			log_error("DE-PERSIST MUTATION_ACK_FAILED domain=Inventory")
+			return self:Result({ ok = false, code = "SAVE_FAILED" }, "")
+		end
+		log("DE-WORKSHOP CRAFT_OK gear=" .. gearId .. " quantity=" .. tostring(quantity)
+			.. " owned=" .. tostring(inventory:GetStackableAmount(gearId)))
+		return self:Result(result, self:BuildPayloadJson(owner, clientActionId))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CraftSoulStone(Entity owner, string color, integer quantity, string clientActionId)
+		-- Spends one blank soul stone recipe x quantity and grants the stones in one unit of work. The grant
+		-- receipt derives from the action id, so a retry after a lost response replays instead of crafting twice.
+		local entry = _SoulStoneCatalogLogic:Get(color)
+		if entry == nil then return self:Result({ ok = false, code = "SOUL_STONE_COLOR_INVALID" }, "") end
+		---@type PlayerResourceComponent
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		---@type PlayerInventoryComponent
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		if resources == nil or inventory == nil or inventory:GetData() == nil then
+			return self:Result({ ok = false, code = "LOAD_NOT_READY" }, "")
+		end
+		local operationId = "workshop-soul:" .. tostring(clientActionId)
+		local grantReceipt = operationId .. ":grant"
+		if ((inventory:GetData().appliedOps or {})[grantReceipt]) == true then
+			log("DE-WORKSHOP SOUL_STONE_REPLAY color=" .. color .. " action=" .. tostring(clientActionId))
+			return self:Result({ ok = true, code = "OK" }, self:BuildPayloadJson(owner, clientActionId))
+		end
+		if not entry.enabled then return self:Result({ ok = false, code = "SOUL_STONE_DISABLED" }, "") end
+		local craftMax = math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("SOUL_STONE_CRAFT_MAX_QUANTITY"))
+		local capacity = math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("SOUL_STONE_CAPACITY"))
+		if quantity < 1 or quantity > craftMax then
+			return self:Result({ ok = false, code = "QUANTITY_INVALID" }, "")
+		end
+		local cost = _SoulStoneCatalogLogic:BuildCraftCost(color, quantity)
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }
+		})
+		if not unitOfWork.ok then return self:Result({ ok = false, code = unitOfWork.code }, "") end
+		local spent = _ResourceLedgerSupportLogic:Spend(resources, inventory, operationId, cost)
+		if not spent.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result({ ok = false, code = spent.code }, "")
+		end
+		if spent.mutated ~= true then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result({ ok = false, code = "ACTION_ID_REUSED" }, "")
+		end
+		local granted = inventory:GrantSoulStonesOnce(grantReceipt, color, quantity, capacity)
+		if not granted.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result({ ok = false, code = granted.code }, "")
+		end
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, { reason = "WORKSHOP_SOUL_STONE", forceSave = false })
+		if not committed.ok then
+			log_error("DE-PERSIST MUTATION_ACK_FAILED domain=Inventory")
+			return self:Result({ ok = false, code = "SAVE_FAILED" }, "")
+		end
+		log("DE-WORKSHOP SOUL_STONE_OK color=" .. color .. " quantity=" .. tostring(quantity))
+		return self:Result({ ok = true, code = "OK", mutated = true }, self:BuildPayloadJson(owner, clientActionId))
+	end
+end

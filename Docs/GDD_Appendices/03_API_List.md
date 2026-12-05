@@ -95,7 +95,7 @@ P2-4에서 `GameRequestBridgePriority2Logic` → `GameRequestBridgeFeatureLogic`
 
 실패한 단계가 있으면 뒤 단계의 mutation을 실행하지 않는다. 실제 도메인별 검증 순서는 각 handler가 소유하되, 공통 입력/소유권 경계는 모든 Server RPC에서 먼저 실행한다.
 
-공개 Server RPC와 `RequestRateLimitData`의 functionName/logicName 집합을 `audit_security_hardening.cjs`가 대조한다. 고정 개수보다 실제 선언과 정책의 누락·중복 없는 일치가 계약이다. `RequestExchangeDimensionFragments`는 Character bridge의 정책에 등록되어 있다. Maker 시작 테스트 요청 `RequestStartupSmokeAfterLoad(bridge)`도 Session bridge에서 소유권·요청 경계·계정 직렬화를 거치며, 내부 `GameRequestBridgeMakerTestingSupportLogic.ScheduleStartupSmokeAfterLoad`는 ServerOnly다. `TestingFixtureRunnerLogic`의 동명 메서드는 호환 호출을 위임한다. 시작 검사는 SAFE와 BOSS 각 1회(총 2회)이며 출시 환경에서는 실행하지 않는다. 정책 미등록 요청은 공통 진입부에서 거절한다. 상세 검증 범위는 [차원 침략 작업 기록](../plan/Dimensional_Invasion_20260912.md)을 따른다. RequestPlacement는 GameRequestBridgeExplorationLogic의 Server RPC이며, GameRequestBridgeComponent:ApplyPlacement는 ServerOnly 내부 메서드다.
+공개 Server RPC와 `RequestRateLimitData`의 functionName/logicName 집합을 `audit_security_hardening.cjs`가 대조한다. 고정 개수보다 실제 선언과 정책의 누락·중복 없는 일치가 계약이다. `RequestExchangeDimensionFragments`는 Character bridge의 정책에 등록되어 있다. Maker 시작 테스트 요청 `RequestStartupSmokeAfterLoad(bridge)`도 Session bridge에서 소유권·요청 경계·계정 직렬화를 거치며, 내부 `GameRequestBridgeMakerTestingSupportLogic.ScheduleStartupSmokeAfterLoad`는 ServerOnly다. `TestingFixtureRunnerLogic`의 동명 메서드는 호환 호출을 위임한다. 시작 검사는 SAFE와 BOSS 각 1회(총 2회)이며 출시 환경에서는 실행하지 않는다. 정책 미등록 요청은 공통 진입부에서 거절한다. 상세 검증 범위는 [차원 침략 작업 기록](../../Archive/Dimensional_Invasion_20260912.md)을 따른다. RequestPlacement는 GameRequestBridgeExplorationLogic의 Server RPC이며, GameRequestBridgeComponent:ApplyPlacement는 ServerOnly 내부 메서드다.
 
 기본 예산은 총량 80회/초당 40회 충전과 CSV의 함수별 예산이다. 값은 token bucket 용량/충전율이며 동시 실행 개수나 분당 저장 크레딧을 뜻하지 않는다. native 등록과 서버 로컬 제한을 함께 사용하고 대기열은 계정당 16개로 제한한다.
 
@@ -167,16 +167,24 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - 스카우트, 치료, 승급, 은퇴 작업
 - 치료소 슬롯 지정은 기존 `RequestStartLifecycleJob(bridge, kind, characterId, clientActionId)`을 사용한다. `kind=HEAL_HEAVY:1`처럼 1~5 자리 번호를 전달하며, 접미사 없는 기존 요청은 첫 빈 슬롯을 선택한다. 서버가 부상·대원 점유·비용을 재검사하고 전체 만석은 `CLINIC_FULL`, 지정 슬롯 점유는 `CLINIC_SLOT_OCCUPIED`로 거절한다. 수령·취소는 선택 슬롯의 `jobId`로 기존 `RequestClaimLifecycleJob`·`RequestCancelLifecycleJob`을 호출한다.
 - 각 시설 업그레이드는 `RequestUpgradeLifecycleFacility(bridge, facility, clientActionId)`의 `facility=scout/clinic`을 사용한다. 팝업 비용은 서버 `facilityRules.facilityUpgrades[facility][현재 레벨 문자열]`, 치료 무료 등록·기간은 `clinicRules[레벨 문자열].heavy`, 즉시완료 견적은 작업의 `instantGoldCost`를 표시한다. 서버가 비용·레벨·저장 성공을 확정한다.
+- 제작소(2026-10-22): `GameRequestBridgeWorkshopLogic`의 `RequestGetWorkshop(bridge, requestId)`(읽기, `GetWorkshop`)와 `RequestCraftTacticalGear(bridge, gearId, quantity, clientActionId)`(쓰기, `CraftTacticalGear`)를 사용한다. 응답 payload는 `{schemaVersion=1, gear[{gearId,kind,tier,useContext,effectBp,radius,durationActions,moveCredits,revealTraps,iconRuid,craftable,owned,cost}], wallet{gold,low_ore,high_ore,rare_resource}, stackMax, craftMax, slotCount, clientActionId}`이다. 서버가 `TacticalGearData` 제작법×수량을 `ResourceLedgerSupportLogic:Spend`로 차감하고 같은 UoW에서 `Grant`로 지급한다(operationId `workshop-craft:<clientActionId>`). 같은 clientActionId 재요청은 인벤토리 영수증으로 판정해 다시 차감·지급하지 않고 현재 투영만 돌려준다. 실패 코드는 `GOLD_LOW`·`RESOURCE_LOW_<id>`·`TACTICAL_GEAR_STACK_FULL`·`QUANTITY_INVALID`·`TACTICAL_GEAR_DISABLED`·`TACTICAL_GEAR_INVALID`·`LOAD_NOT_READY`이다.
+- 제작소 마력꽃(2026-10-26): `GetWorkshop`·`CraftTacticalGear` 응답의 `gear[].cost`와 `wallet`에 `mana_bloom_green`·`mana_bloom_blue`·`mana_bloom_violet`가 더해졌다(wallet 값은 인벤토리 보유 수량). 힐링 포션·회복 마법진·정찰 마법진은 광석 대신 이 꽃을 쓰며, 부족하면 `STACKABLE_LOW_<id>`로 거절한다.
+- 마나 정제소(2026-10-26): `GameRequestBridgeRefineryLogic`의 `RequestGetManaRefinery(bridge, requestId)`(읽기, `GetManaRefinery`), `RequestEquipManaResonator(bridge, slotIndex, resonatorId, clientActionId)`(`EquipManaResonator`), `RequestUnequipManaResonator(bridge, slotIndex, clientActionId)`(`UnequipManaResonator`), `RequestSellManaStones(bridge, clientActionId)`(`SellManaStones`), `RequestUpgradeManaRefinery(bridge, clientActionId)`(`UpgradeManaRefinery`)를 사용한다. 처리는 `ManaRefineryApplicationLogic`이 한 UoW(PendingJobs + 장착·해제는 Inventory, 판매는 Resources)로 하고, 같은 clientActionId 재요청은 lifecycle `appliedOps` 영수증으로 판정해 현재 투영만 돌려준다. 업그레이드는 `FacilityJobApplicationLogic:UpgradeLifecycleFacility(owner, "refinery", id)`에 위임한다. 응답 payload는 `{schemaVersion=1, level, slotCount, maxSlots, slotCap, intervalMs, slots[{index,unlocked,resonatorId,stoneId,produced,nextMs}], pending{low_mana_stone,mid_mana_stone,high_mana_stone}, rates, pendingMeso, owned{mana_resonator_*}, gold, wallet{low_ore,high_ore,rare_resource}, points, expeditionLevel, upgrade{maxed,cost,pointCost,requiredLevel}, clientActionId}`이다. 실패 코드는 `MANA_RESONATOR_INVALID`·`MANA_REFINERY_SLOT_LOCKED`·`MANA_REFINERY_SLOT_OCCUPIED`·`MANA_REFINERY_SLOT_EMPTY`·`MANA_REFINERY_EMPTY`·`STACKABLE_LOW_<id>`·`ACTION_ID_REUSED`·`MANA_REFINERY_*_INVALID`/`SCHEMA_UNSUPPORTED`(저장 차단)과 공용 시설 업그레이드 코드(`FACILITY_MAX`·`GOLD_LOW`·`RESOURCE_LOW_<id>`·`FACILITY_POINTS_LOW`·`EXPEDITION_LEVEL_LOW`)다. 요청 한도는 `RequestRateLimitData`(조회 4/1초, 변경 3/0.5초).
+- 노드 전리품·던전 장비 명령(2026-10-22, 기존 `RequestManualCommand`, `nodeLootRuleVersion=1` 런만): `LOOT_TAKE` argument `{nodeId, sourceKey, targetKey}`는 현재 노드의 전리품 한 종류를 가방으로 옮긴다(같은 종류는 합치고, 가방이 차 있으면 `targetKey` 칸과 맞바꾸며 없으면 `BAG_FULL`). `EQUIP_ITEM` `{characterId, sourceKey}`는 가방 장비 한 개를 착용하고 기존 장비를 가방에 넣는다(`EQUIPMENT_LEVEL_TOO_LOW`·`EQUIPMENT_OPTIMIZED_FOR_OTHER`·`BAG_ITEM_STALE`). `UNEQUIP_ITEM` `{characterId, slot}`은 착용 장비를 가방에 넣는다(`EQUIP_SLOT_EMPTY`·`BAG_FULL`). 셋 다 가방 명령과 같은 상태 조건(`BAG_STATE_INVALID`)이며 행동권·틱을 쓰지 않는다. 구버전 런은 `COMMAND_NOT_ALLOWED`. 클라이언트 투영에는 `manual.nodeLoot`(보이는 노드만)·`manual.bagSlotLimit`·플레이어 파티 `memberEquipment`·`lastBagOverflow`·`memberHud.rows[].characterId`가 추가됐다.
+- 전술장비 사용(2026-10-22): 출발 로드아웃은 `RequestStartRun`의 마지막 인자 `tacticalLoadout`(쉼표로 이은 gearId, 빈 문자열=없음)와 자동 탐험 계획 JSON의 `tacticalGearIds`로 보낸다. 서버는 칸 수(`TACTICAL_GEAR_SLOT_COUNT`)·종류 중복·활성·보유를 검사하고 출발 UoW 안에서 1개씩 차감한다(영수증 `tactical-loadout:<clientActionId>`, 실패 코드 `TACTICAL_LOADOUT_TOO_MANY`·`TACTICAL_LOADOUT_KIND_DUPLICATE`·`TACTICAL_GEAR_UNKNOWN`·`TACTICAL_GEAR_DISABLED`·`TACTICAL_GEAR_NOT_OWNED`). 맵 장비(정찰·함정)는 `RequestManualCommand`의 `USE_TACTICAL_GEAR`(argument=칸 번호, 턴·게이지 미소모)를 쓴다. 힐링 포션(2026-10-24)은 수동 `RequestStartRun` loadout에 `healing_potion_<등급>*<개수>` 토큰으로 싣고(칸 수에 안 셈, 등급마다 1~`HEALING_POTION_CARRY_MAX`, 실패 `TACTICAL_BAG_COUNT_INVALID`·`TACTICAL_BAG_ITEM_DUPLICATE`·`TACTICAL_GEAR_COUNT_INVALID`), 사용은 `RequestManualCommand`의 `USE_BAG_POTION`(argument JSON `{sourceKey, characterId}`, 턴·게이지·보급 미소모; 실패 `BAG_STATE_INVALID`·`BAG_ITEM_INVALID`·`BAG_ITEM_STALE`·`BAG_ITEM_NOT_USABLE`·`BAG_POTION_NO_EFFECT`·`MEMBER_HP_UNKNOWN_CHARACTER`)이다. 전투 카드는 `GameRequestBridgeExplorationLogic.RequestUseTacticalGear(bridge, runId, battleId, slotIndex, clientActionId)`로 보내며 `battleId`는 라이브 스트림 id(`live:<runId>:<turn>:<commandIndex>`) 또는 공유 보스 인스턴스 id다. 결과는 `ReceiveSharedBossReplay`의 `tacticalGearResult{ok,code,slotIndex,clientActionId,kind,gearId}`로 돌아오고, 같은 clientActionId 재전송은 영수증(`liveCombat.receipts`·`party.tacticalReceipts`)으로 1회만 적용된다. 실패 코드는 `TACTICAL_GEAR_SLOT_INVALID`·`TACTICAL_SMOKE_NOT_ALLOWED`·`BATTLE_ALREADY_ENDED`·`BATTLE_REPLAY_ID_MISMATCH`·`TACTICAL_GEAR_UNAVAILABLE`이다. 연막 후퇴 이동권이 남은 동안 `MOVE_PARTY`·가방 명령·`ABANDON_RUN` 외 명령은 `TACTICAL_RETREAT_PENDING`으로 거절된다.
 - 성장 선호는 스카우트 화면에서 `RequestSetScoutPreference`로 변경한다. `RequestAcceleratePromotionJob`은 RUNNING 승급에 시간가속기 1장을 소비해 완료 시각을 당기고 PendingJobs·Resources를 한 번에 원자 저장한다(보유 부족 시 무차감 거절). 교관 해제 API는 남아 있으나 치료소에는 해당 버튼이 없다.
-- 승급 성격 선택: `RequestResolvePromotionChoice(characterId, decision, clientActionId)`로 승급 완료 후 추첨된 성격 후보에 대해 기존 성격 유지(`KEEP`) 또는 새 성격 적용(`APPLY`)을 확정한다. 팝업은 `PromotionPersonalityPopup`이 소유한다.
-- 보유 스킬 조회 및 슬롯 변경: `OPEN_CHARACTER_SKILLS` 화면 라우트로 `SkillLoadoutUI`를 열고, 일반 슬롯 스킬석 장착은 `RequestUseSkillStone(characterId, skillId, targetSlot, clientActionId)`을 호출한다. 정비하기 대원 상세의 고유 슬롯 교체(무료)는 `RequestEquipUniqueSkill(characterId, skillId, clientActionId)`을 호출하며, 전투 준비 화면의 고유 슬롯은 조회만 가능하다.
+- 승급 성격 선택 RPC(`RequestCharacterMetaPersonality`)는 2026-10-21에 제거했다. 성격은 생성 시 고정되며 승급은 후보를 만들지 않는다. 구버전 저장의 미결정 후보는 로그인 마이그레이션(`AccountMigrationLogic.CloseUnresolvedPromotionChoices`)이 기존 성격 유지로 종결한다.
+- 보유 스킬 조회 및 슬롯 변경: `OPEN_CHARACTER_SKILLS` 화면 라우트로 `SkillLoadoutUI`를 열고, 일반 슬롯 스킬석 장착은 `RequestUseSkillStone(bridge, characterId, skillId, replaceSlot, expectedInventoryVersion, expectedCharacterVersion, clientActionId)`을 호출한다. 정비하기 대원 상세의 고유 슬롯 교체(무료)는 `RequestEquipUniqueSkill(bridge, characterId, skillId, expectedVersion, clientActionId)`을 호출하며, 전투 준비 화면의 고유 슬롯은 조회만 가능하다.
 - 5번 슬롯의 보유 고유스킬 무료 장착은 `RequestEquipFifthSlotUniqueSkill(bridge, characterId, skillId, expectedVersion, clientActionId)`을 호출한다. 서버는 4차 승급·보유 여부·중복·버전·탐험/시설 작업 잠금을 검증하고 실제 교체만 숙련도를 초기화한다. 기존 환급은 Inventory와 Characters를 함께 저장하며 실패하면 함께 되돌린다.
+- 원요청 결과 조회: `GameRequestBridgeObservedResultLogic.RequestObservedResult(bridge, operation, originalRequestId, queryId)`는 인증·요청 제한을 통과한 자기 요청의 확정 메타데이터만 반환한다. 계정 DB 조회·변경·보상 재생을 실행하지 않는다. 캐시 부재는 `Known=false`이며 완료/실패 추정 근거가 아니다. `PersistenceObservedResultEvent`의 원 operation·requestId·queryId를 함께 검증한다. 저장 확정 알림은 `PersistenceWriteConfirmedEvent`의 endpoint·storage reason까지 검증하며, 공유 업무 완료 알림과 구분한다.
 - Maker 전용 스킬 시연실: `OPEN_SKILL_SHOWCASE` 라우트로 `SkillShowcaseUI`를 연다.
 - 방출 견적과 방출 확정
 - 이름·외형·성격·교관 성향 변경
 - 스킬 선택/교체, 창고(소모품·재료·스킬석) 아이템 사용, 부상 치료
 - 보상 칸 장비 툴팁 기본 성능 조회(2026-10-10, 읽기 전용): `GameRequestBridgeCharacterLogic.RequestGetEquipmentSpecs(bridge, templateIdsCsv, requestId)` → `DispatchTrackedRead` → `operation=GetEquipmentSpecs`. 쉼표로 구분한 장비 템플릿 ID 최대 32개(`[A-Za-z0-9_-]`, 64자 이하)를 받아 `EquipmentCatalogLogic.BuildInventoryItem`의 `slot`·`bonuses`만 `{"specs":{templateId:{slot,bonuses}}}`로 반환한다. 모르는 ID는 응답에서 빠지고 형식 오류·개수 초과는 `INVALID_PAYLOAD`다. 계정 데이터를 읽거나 쓰지 않으며 요청 제한은 `RequestRateLimitData` maxCalls=4/refillPerSecond=1이다. 클라이언트 `EquipmentSpecPresenterLogic`이 자기 요청 ID의 응답만 세션 캐시에 넣는다.
 - 차원 결정 파편 교환: `GameRequestBridgeCharacterLogic.RequestExchangeDimensionFragments(bridge, clientActionId)` → `ResourceExchangeApplicationLogic.ExchangeDimensionFragments(owner, clientActionId)` → `operation=ExchangeDimensionFragments`. 클라이언트는 비용·지급 수량을 제출하지 않는다. 서버가 파편 100개를 차감하고 결정 1개를 지급하며, 부족하면 `DIMENSION_FRAGMENT_INSUFFICIENT`를 반환한다. `Resources` UoW와 `dimension-fragment-exchange:<clientActionId>` 기록으로 중복 적용을 막고 결과 snapshot으로 잔액을 갱신한다. 선택 캐릭터는 필요하지 않다. 재시도는 현재 자원 버전으로 무변경 성공하며 저장 실패 시 두 잔액과 영수증을 함께 복구한다.
+- 영혼석(2026-10-22): `GameRequestBridgeCharacterLogic`의 `RequestEquipSoulStone(bridge, characterId, soulStoneId, expectedVersion, clientActionId)`(다른 대원이 낀 영혼석이면 대상의 같은 색 영혼석과 자리를 바꾼다)와 `RequestUnequipSoulStone(bridge, characterId, color, expectedVersion, clientActionId)`(쓰기, Inventory·Characters). 런에 묶인 대원은 `CHARACTER_RUN_LOCKED`. `GameRequestBridgeWorkshopLogic`의 `RequestCraftSoulStone(bridge, color, quantity, clientActionId)`(쓰기, Inventory·Resources)는 `SoulStoneRecipeData` 비용을 내고 빈 영혼석을 지급하며 같은 actionId 재시도는 다시 지급하지 않는다. 제작소 조회 응답에 `soulStones={recipes, owned, capacity}`가 추가됐다.
+- 마법각인 대상(2026-10-22): 아래 각인 요청의 `itemInstanceId`는 Inventory 영혼석 이전(`soulStoneDataVersion` 1) 뒤부터 영혼석 id다. 장비 id는 `ITEM_NOT_FOUND`. 각인 계승(`RequestInheritEngraving`)은 `ENGRAVING_INHERIT_RETIRED`로 거절한다(이미 끝난 영수증의 재시도는 그대로 성공).
 - 장비 3소켓 마법각인:
   - `RequestPrepareChaosEngraving(characterId, equipmentSlot, targetSocketIndex, clientActionId)`: 혼돈의 마법각인 주문서를 1개 소비하여 지정 소켓에 새로운 옵션·수치 후보를 추첨하고 서버에 임시 보관(Pending)합니다.
   - `RequestResolveChaosEngraving(decision, clientActionId)`: 보관 중인 혼돈 각인 후보에 대해 이전 옵션 유지(`KEEP`) 또는 새 옵션 적용(`APPLY`)을 확정합니다.
@@ -192,12 +200,12 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 ### 5.5 이적시장·우편함
 
 - 시장 명단 조회
-- 캐릭터 방출 등록
+- 캐릭터 방출(시장 등록 없이 로스터에서 제거·보상 지급, 2026-10-21)
 - 입찰과 escrow 처리
 - 마감 정산과 소유권 이전
 - 우편 조회와 읽음 처리
 
-방출자는 고정 방출 보상만 받고 낙찰금은 받지 않는다. 입찰·환불·낙찰은 서버 저장이 확인된 뒤 Client에 표시한다. 입찰은 clientActionId를 계정·매물·금액 지문에 결합하고 서버 발급 operationId로 전역 결정과 대조한다. 저장 응답이 불확실하면 미해결 상태를 유지해 로그인 또는 다음 시장/우편 조회에서 복구한다. 다른 매물·금액으로 같은 ID를 재사용하면 거절한다. 차감 전 용량 초과는 의도 생성 없이 MARKET_STORAGE_CAPACITY로 반환한다. 차감 후 시장 버전이 바뀌면 기존 전역 결정을 우선 대조하고, 결정이 없을 때 과거 CAS가 반영될 수 없음을 확인해 보상한다. 복구되지 않은 방출 예약은 자기 계정의 확정 outbox와 대조해 정리한다.
+방출자는 고정 방출 보상만 받고 낙찰금은 받지 않는다. 입찰·환불·낙찰은 서버 저장이 확인된 뒤 Client에 표시한다. 입찰은 clientActionId를 계정·매물·금액 지문에 결합하고 서버 발급 operationId로 전역 결정과 대조한다. 저장 응답이 불확실하면 미해결 상태를 유지해 로그인 또는 다음 시장/우편 조회에서 복구한다. 다른 매물·금액으로 같은 ID를 재사용하면 거절한다. 차감 전 용량 초과는 의도 생성 없이 MARKET_STORAGE_CAPACITY로 반환한다. 차감 후 시장 버전이 바뀌면 기존 전역 결정을 우선 대조하고, 결정이 없을 때 과거 CAS가 반영될 수 없음을 확인해 보상한다. 방출은 매물을 만들지 않는다(2026-10-21). 이전 빌드가 계정 outbox에 남긴 방출 항목은 게시하지 않고 확인 처리만 한다.
 
 ### 5.6 연맹·시즌
 
@@ -217,15 +225,17 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 ### 5.8 계정 오디오·표시 설정
 
 - `RequestSetAudioSettings(bridge, masterVolume, bgmVolume, sfxVolume, requestId)`: 세 음량을 `Resources.audioSettings`에 원자 저장한다. Client가 최종 믹스 결과를 보내지 않는다.
-- `RequestSetDisplaySettings(bridge, reducedMotion, requestId)`: 감소 모션만 `Resources.displaySettings`에 저장한다. 접근성 값을 `audioSettings`에 섞지 않는다.
-- 두 요청 모두 sender/rate limit/tracked `requestId`를 거치며 실패 시 서버 snapshot으로 화면을 복구한다.
+- `RequestSetDisplaySettings(bridge, reducedMotion, requestId, showBoss, showTreasure, showAltar)`: 감소 모션과 지도 랜드마크 토글(2026-10-20, 뒤 세 인자가 없으면 저장된 토글 유지)을 `Resources.displaySettings`에 저장한다. 접근성 값을 `audioSettings`에 섞지 않는다.
+- 두 요청 모두 sender/rate limit/tracked `requestId`를 거친다. 현재 로컬 설정 효과는 유지하며 미확정 저장은 원요청 확정 증거를 조회한다. 늦은 응답으로 더 새로운 로컬 편집을 되돌리지 않고, 결과 불명인 쓰기를 자동 재전송하지 않는다.
 
 ### 5.9 원정대 리그
 
 - `RequestGetLeague(requestId)`: 현재 리그 순위표 12팀 스냅샷, 진행권 잔액, 보유 상한, 남은 일일 충전 횟수, 경기 가능 여부, 미확인 정산 유무를 조회합니다.
-- `RequestGetLeagueEntry(requestId)`: 출전 대원 3명 선택을 위한 후보 대원 목록과 상대 11팀의 고정 출전 로스터 정보를 조회합니다. 열린 수동 경기와 일치하는 CLAIMED run·COMPLETE settlement cargo가 저장돼 있으면 시즌 처리 전에 리그 결산 대기를 복구하여 기존 정산 화면으로 연결합니다. 보상·진행권·run을 다시 만들지 않으며 HOME의 `RequestGetLeague`에는 이 복구가 없습니다.
+- `RequestGetLeagueEntry(requestId)`: 1:1 시즌에는 배치판 준비 데이터 `duelBattle`(공개 등급은 상대 배치 재생, 카운트다운 3초, 제한 60초, 다이아는 판별 지난 편성 `savedFormations`)을 함께 돌려준다. 개편 전 시즌에는 출전 대원 3명 선택을 위한 후보 대원 목록과 상대 11팀의 고정 출전 로스터 정보를 조회합니다. `rivalRosters`의 다이아 유저 팀은 `liveRoster=true`이며 대원 목록이 비어 있습니다(실제 소대는 판마다 읽음). 열린 수동 경기와 일치하는 CLAIMED run·COMPLETE settlement cargo가 저장돼 있으면 시즌 처리 전에 리그 결산 대기를 복구하여 기존 정산 화면으로 연결합니다. 보상·진행권·run을 다시 만들지 않으며 HOME의 `RequestGetLeague`에는 이 복구가 없습니다.
 - `RequestRechargeLeagueTicket(clientActionId)`: 보유 상한(10장, 충전 후 보유량 기준) 및 일일 충전 한도(3회)를 검증하고 그날 충전 횟수에 따른 차원 결정(1·2·3개)을 지갑에서 원자적으로 차감한 뒤 리그 진행권 5장을 추가 지급합니다.
-- `RequestStartLeagueMatch(rosterJson, autoProgress, clientActionId)`: 출전 대원 3명과 진행 스택(수동/자동)을 검증하고 새 경기일 때만 진행권 1장을 소모하며, `progressMode`를 포함한 `pendingMatch`를 저장합니다. 수동은 후속 `StartRun`으로 ActiveRun을 생성하고, 자동은 ActiveRun 없이 자동 파견 화면 계약을 반환합니다. 이미 열린 경기의 시작 재요청은 `LEAGUE_MATCH_ALREADY_OPEN`으로 거부하며 완료 정산의 복구·확인은 유지합니다.
+- ~~`RequestStartLeagueMatch(rosterJson, autoProgress, clientActionId)`~~ (2026-10-23 제거, `RequestObserveLeagueEntry`도 함께 제거): 아래는 당시 계약 기록이다. 출전 대원 3명과 진행 스택(수동/자동)을 검증하고 새 경기일 때만 진행권 1장을 소모하며, `progressMode`를 포함한 `pendingMatch`를 저장합니다. 수동은 후속 `StartRun`으로 ActiveRun을 생성하고, 자동은 ActiveRun 없이 자동 파견 화면 계약을 반환합니다. 이미 열린 경기의 시작 재요청은 `LEAGUE_MATCH_ALREADY_OPEN`으로 거부하며 완료 정산의 복구·확인은 유지합니다.
+- `RequestStartLeagueDuel(requestJson, clientActionId)` (2026-10-23): 1:1 시즌의 한 판을 치른다. `requestJson={memberIds, cells, expectedEntryVersion}`이며 인원은 시즌 `battleSize`, 칸은 내 진영의 서로 다른 칸이어야 한다. 첫 판에서만 진행권 1장을 쓰고, 경기가 결정되면 같은 라운드의 AI 경기·승점·결산·보상 상자를 League 도메인에 한 번에 반영한다(지연 저장). 응답은 전투 재생(`replay`)과 리그 화면 데이터를 담는다. 같은 action ID 재요청은 진행권·승점을 다시 반영하지 않는다. 다이아에서는 그 판에 쓴 편성을 같은 판 번호의 수비 편성으로 저장한다(바뀐 경우만, 발행은 지연). 다이아 유저 팀은 판마다 공유 저장소의 현재 기록에서 그 판의 편성을 읽으며(서버 캐시 600초), 읽기 실패는 `LEAGUE_RIVAL_READ_FAILED`로 아무것도 쓰지 않는다. 쓸 수 없는 소대는 시즌의 대체 AI가 싸운다.
+- `RequestRegisterLeagueDuelRoster(requestJson, clientActionId)` (2026-10-23): 다이아 1:1 시즌의 수비 편성을 등록·공개한다. `requestJson={formations:[{memberIds[5], cells[5]} x 3판]}`이며 판마다 대원 5명·배치 칸이다. 진행권을 쓰지 않으며 저장·발행·재시도 경계는 기존 다이아 등록과 같다.
 - `RequestPickLeagueRewardChest(settlementId, slotIndex, clientActionId)`: CoreSchema 정수 검증 후 동결 상자 하나를 원자 지급한다. 확정 선택의 재요청은 재지급하지 않는다.
 - `RequestClaimResult(runId, expectedVersion, clientActionId)`: 성공·거절 모두 원래 ID로 응답한다.
 - `RequestAcknowledgeLeagueSettlement(settlementId, clientActionId)`: 같은 settlement의 중복 ACK는 Store/commit 없이 현재 상태를 반환하며 빈 seasonRewards는 안전 JSON 변환을 거친다. 경기 완료 후 2단계 연출(매치 결산 → 12팀 순위 변동)이 끝난 정산 결과를 클라이언트가 확인(ACK)하고, `pendingSettlement`를 해제하며 시즌 종료 라운드일 경우 롤오버를 진행합니다.
@@ -267,6 +277,14 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
   - `RequestListSupportInquiries(requestId)`: 내 접수 문의 목록을 조회한다.
   - `RequestReadSupportInquiry(inquiryId, requestId)`: 특정 문의 상세 및 처리 상태를 조회한다.
 
+### 5.11 무한의탑 (2026-10-23)
+
+모두 `GameRequestBridgeInfiniteTowerLogic`의 서버 요청이며 결과는 `REQUEST_RESULT`(clientActionId 왕복, `payloadJson.data`)로 돌아온다.
+
+- `RequestPrepareInfiniteTower(floor, squadId, requestId)`: 조회. `squadId`는 대원 선택에서 확정한 소대다(빈 값이면 활성 소대). 지금 깨야 할 층인지 확인하고 몬스터 배치만 담은 준비 리플레이를 돌려준다. 저장하지 않는다.
+- `RequestStartInfiniteTower(floor, squadId, cellsJson, clientActionId)`: 변경. 지정 소대와 배치 칸(왼쪽 칸만, 중복 불가)을 검증하고 서버에서 전투를 시뮬레이션한다. 승리면 진행 기록과 층 보상을 한 UoW로 저장(`INFINITE_TOWER_CLEAR`)한다. 응답의 `rewards`는 실제로 지급한 보상만 담는다(진행 초기화 뒤 다시 깬 층은 빈 목록). 패배·시간 초과는 저장하지 않는다. 대표 거절 코드: `TOWER_FLOOR_ALREADY_CLEARED`·`TOWER_FLOOR_NOT_CURRENT`·`TOWER_FLOOR_NOT_OPEN`·`SQUAD_INVALID`.
+- `RequestInfiniteTowerEditor(action LOAD|SAVE, payloadJson, requestId)`: Maker 플레이 전용 층 편집. 공개 플레이는 `EDITOR_MAKER_ONLY`로 거절하며 계정 데이터를 건드리지 않는다.
+
 
 ## 6. 오류와 복구
 
@@ -287,7 +305,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 | code 계열 | Client 처리 |
 |---|---|
 | AUTH / NOT_OWNER | mutation 중단, 소유 snapshot 재조회 |
-| LOAD_NOT_READY | loading 유지 후 bounded 재조회 |
+| LOAD_NOT_READY | loading 유지 후 bounded 재조회(같은 ID 최대 2회·25초). 그 뒤 서버 준비 완료 알림이 오면 아직 계정 스냅샷을 받지 못한 클라이언트만 새 Load 1회를 보낸다 |
 | RATE_LIMITED / 요청 무응답 | 응답이 있으면 실패 안내. 서버 admission·큐 초과는 무응답 종료도 가능하므로 공통 세션의 만료·재조회 복구로 처리 |
 | INVALID_PAYLOAD / INVALID_ACTION | 현재 화면 유지, 서버 상태 재조회 |
 | VERSION_STALE | 최신 version과 가능한 행동으로 다시 렌더링 |

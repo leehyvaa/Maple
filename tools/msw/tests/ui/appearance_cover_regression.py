@@ -80,5 +80,60 @@ class CoveredRouteReadyHold(unittest.TestCase):
         ''')
 
 
+
+class CoveredRouteYieldReentry(unittest.TestCase):
+    """A covered hook that yields (the tower return opens dispatch, which waits a frame) lets the next frame's
+    tick run while the hook is suspended; that tick used to Navigate the already-cleared queued action ('')
+    and logged DE-UI ROUTE_UNKNOWN action= (2026-10-23)."""
+
+    def setUp(self):
+        self.h = create_harness()
+        self.lua = self.h.lua
+        self.h.load_class('IllustratedLoadingLogic', {'BeginCoveredRoute', 'TickCoveredReturn', 'RunCoveredHooks'})
+        self.lua.execute('''
+            l=_IllustratedLoadingLogic
+            l._T={}
+            l.Mode=''
+            l.Generation=0
+            l.Elapsed=0
+            l.FadeElapsed=0
+            l.StartupBlackout={Enable=false}
+            l.StartupBlackoutCanvas={GroupAlpha=0,BlocksRaycasts=false}
+            l.Root={Enable=true}
+            l.RaiseReturnCover=function() end
+            routed={}
+            _UITransitionStatusLogic={SetBusy=function() end,IsRevealHeld=function() return false end,
+                SetCoverSettling=function() end}
+            _ClientDisplaySettingsLogic={IsReducedMotion=function() return false end}
+            _UIScreenStateLogic={Navigate=function(_,action) table.insert(routed,action) end}
+        ''')
+
+    def test_tick_during_a_yielding_hook_does_not_route_again(self):
+        self.lua.execute('''
+            local hookRuns=0
+            assert(l:BeginCoveredRoute('OPEN_DUNGEON_EXPEDITION','',0,0.6,{covered=function()
+                hookRuns=hookRuns+1
+                -- Simulates the next frame running while the hook waits inside the dispatch open.
+                l:TickCoveredReturn(0.016)
+                _UIScreenStateLogic:Navigate('OPEN_DUNGEON_EXPEDITION','{}')
+            end}))
+            l:TickCoveredReturn(0.016)
+            assert(hookRuns==1, 'the covered hook runs once')
+            assert(#routed==1 and routed[1]=='OPEN_DUNGEON_EXPEDITION', 'only the hook routes: '..table.concat(routed,','))
+            assert(l._T.returnPhase=='SETTLE')
+        ''')
+
+    def test_a_queued_navigate_that_yields_routes_once(self):
+        self.lua.execute('''
+            _UIScreenStateLogic.Navigate=function(_,action)
+                table.insert(routed,action)
+                if #routed==1 then l:TickCoveredReturn(0.016) end
+            end
+            assert(l:BeginCoveredRoute('SHOW_BASE','',0,0.6,nil))
+            l:TickCoveredReturn(0.016)
+            assert(#routed==1 and routed[1]=='SHOW_BASE', table.concat(routed,','))
+        ''')
+
+
 if __name__ == '__main__':
     unittest.main()

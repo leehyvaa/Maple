@@ -49,6 +49,14 @@ script EngravingInheritanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void Retire()
+		-- Engraving inheritance ended with soul stones (2026-10-22): the server answers ENGRAVING_INHERIT_RETIRED,
+		-- so the entry button stays hidden and nothing is wired.
+		self:Dispose()
+		if isvalid(self.OpenButton) then self.OpenButton.Entity.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Dispose()
 		-- Removes callbacks when the parent screen closes or changes ownership.
 		self:Close()
@@ -159,7 +167,8 @@ script EngravingInheritanceUILogic extends Logic
 	method void Confirm()
 		-- Requires a second explicit click before submitting the destructive server mutation.
 		local destinationId = self.Candidates[self.CandidateIndex]
-		if destinationId == nil or not _UIScreenRequestSessionLogic:CanRequest(self.RequestSession) then return end
+		if destinationId == nil or not _UIScreenRequestSessionLogic:CanRequest(self.RequestSession)
+			or type(self.RequestSession.canMutate) ~= "function" or not self.RequestSession.canMutate() then return end
 		if not self.ConfirmArmed then
 			-- Bind the destructive confirmation to the inventory being reviewed, not a later snapshot reply.
 			self.ConfirmedInventoryVersion = self.SnapshotProvider().inventory.dataVersion
@@ -171,10 +180,12 @@ script EngravingInheritanceUILogic extends Logic
 		local bridge = player ~= nil and player:GetComponent("script.GameRequestBridgeComponent") or nil
 		if bridge == nil then return end
 		local actionId = "inherit-" .. _UtilLogic:NewGuid()
-		if not _UIScreenRequestSessionLogic:Track(self.RequestSession, "InheritEngraving", actionId) then return end
+		-- Move presentation before arming/sending, so even an immediate reply belongs to the destination view.
+		if self.SelectionHandler ~= nil then self.SelectionHandler(destinationId) end
+		if type(self.RequestSession.trackMutation) ~= "function"
+			or not self.RequestSession.trackMutation("InheritEngraving", actionId, destinationId) then return end
 		_GameRequestBridgeCharacterLogic:RequestInheritEngraving(bridge, self.SourceId, destinationId,
 			self.ConfirmedInventoryVersion, actionId)
-		if self.SelectionHandler ~= nil then self.SelectionHandler(destinationId) end
 		self:Close()
 	end
 

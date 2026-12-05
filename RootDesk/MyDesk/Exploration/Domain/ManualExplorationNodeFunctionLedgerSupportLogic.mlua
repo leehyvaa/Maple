@@ -3,15 +3,14 @@ script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsManualChoiceNodeFunctionKind(string kind)
-		-- Kinds a yes/no choice may hold. REST stays accepted so a choice saved before rest became automatic
-		-- (2026-10-11) can still be answered; new arrivals only open MONSTER/FARMING choices.
+		-- Kinds a yes/no choice may hold.
 		return kind == "MONSTER" or kind == "FARMING" or kind == "REST"
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsArrivalChoiceNodeFunctionKind(string kind)
-		-- Kinds that open the yes/no popup on a player's arrival. REST maintains itself on arrival instead.
-		return kind == "MONSTER" or kind == "FARMING"
+		-- Kinds that open the yes/no popup on a player's arrival. REST asks again since 2026-10-19 (supply once).
+		return kind == "MONSTER" or kind == "FARMING" or kind == "REST"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -20,8 +19,9 @@ script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
 		party.deferredNodeFunction = true
 		party.deferredNodeId = nodeId
 		party.deferredNodeReason = "NODE_FUNCTION_CHOICE"
-		-- Optional marker: old saved choices remain ordinary yes/no choices.
+		-- Optional markers: old saved choices remain ordinary yes/no choices.
 		party.nodeFunctionAmbush = nil
+		party.nodeFunctionEvade = nil
 	end
 
 	@ExecSpace("ServerOnly")
@@ -31,6 +31,7 @@ script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
 		party.deferredNodeId = ""
 		party.deferredNodeReason = ""
 		party.nodeFunctionAmbush = nil
+		party.nodeFunctionEvade = nil
 	end
 
 	@ExecSpace("ServerOnly")
@@ -69,8 +70,8 @@ script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
 	method table GetNodeFunctionStatus(table run, table party, string nodeId)
 		-- Single authoritative node-function availability check shared by HandleNode, command
 		-- validation, the scheduler, AUTO, and the client DTO. Returns scope GLOBAL for
-		-- MONSTER/FARMING (claim + cooldown), PARTY for EVENT (cooldown) and REST (arrival
-		-- completion only), and NONE for BOSS and non-applicable nodes.
+		-- MONSTER/FARMING (claim + cooldown), PARTY for EVENT (cooldown) and REST (one supply per
+		-- squad and node), and NONE for BOSS and non-applicable nodes.
 		local status = { schemaVersion = 2, applicable = false, kind = "NONE", scope = "NONE",
 			available = true, statusCode = "AVAILABLE", readyTick = 0, readyTurn = 0, remainingTicks = 0,
 			busy = false, permanentlyUnavailable = false, siteKind = "NONE" }
@@ -117,12 +118,15 @@ script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
 			if exhausted ~= nil then return exhausted end
 		end
 		if kind == "REST" then
-			-- No reuse delay or per-node quota. Only the already-serviced current arrival is complete.
+			-- One supply per squad per rest node (2026-10-19); another squad's use never spends this squad's.
 			local arrival = party ~= nil and party.restArrival or nil
 			local applied = arrival ~= nil and arrival.nodeId == nodeId and party.nodeId == nodeId
+			local spent = applied or (party ~= nil and party.restSupplyClaimed ~= nil
+				and party.restSupplyClaimed[nodeId] == true)
 			status.restArrivalSequence = applied and (arrival.sequence or 0) or 0
-			status.available = not applied
-			status.statusCode = applied and "NODE_CONSUMED" or "AVAILABLE"
+			status.available = not spent
+			status.permanentlyUnavailable = spent
+			status.statusCode = spent and "NODE_CONSUMED" or "AVAILABLE"
 			return status
 		end
 		if kind == "EVENT" then
@@ -162,6 +166,17 @@ script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
 			status.statusCode = "NODE_FUNCTION_COOLDOWN"
 		end
 		return status
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsArrivalReady(table run, table party, string nodeId, boolean altarOfferingReady)
+		-- The map "!" fact (2026-10-22), shared by the client projection and AUTO: arriving now would fire
+		-- this node's function. A chest needs the key (the status gate checks it); the altar also needs an
+		-- offering in the bag, which the caller reads from the altar domain because this ledger never names it.
+		local status = self:GetNodeFunctionStatus(run, party, nodeId)
+		if status.applicable ~= true or status.available ~= true then return false end
+		if status.kind == "ALTAR" then return altarOfferingReady == true end
+		return true
 	end
 
 

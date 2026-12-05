@@ -48,7 +48,7 @@ selections = {
     "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetMaximumSlotCount", "GetUnlockedSlotCount",
         "GetMaximumPowerScoreLevel", "ParseSkillPowerScoreData"},
     "DeterministicRandomLogic": {"LegacyFacilityJobSeedV1"},
-    "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "IsRetirementRewardKind", "GetPromotionRule", "GetLevelCap",
+    "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "GetLifecycleRule", "IsRetirementRewardKind", "GetPromotionRule", "GetLevelCap",
         "CopyValue"},
     "ResourceLedgerCatalogLogic": None,
     "ResourceLedgerDomainLogic": {"WithGold", "MergeInto", "Classify", "ResolveStore"},
@@ -100,6 +100,8 @@ life.RetirementRewardRules = lua.table_from({row["rewardKind"]: row for row in r
     if row["enabled"] == "true"}, recursive=True)
 for field in ("InjuryOutcomes", "LifecycleRule", "RetirementGrowthRule"):
     life[field] = lua.table()
+life.LifecycleRule = lua.table_from({
+    "promotionPotentialCap": int(rows("CharacterLifecycleRuleData.csv")[0]["promotionPotentialCap"])})
 # Retirement requires the current promotion tier's level cap on the continuous 1~50 scale.
 life.Promotions = lua.table_from({int(r["promotion"]): {"promotion": int(r["promotion"]), "levelCap": int(r["levelCap"])}
     for r in rows("PromotionProgressionData.csv") if r["enabled"] == "true"}, recursive=True)
@@ -107,7 +109,7 @@ life.IsReady = True
 lua.execute("""
 app, pending, resources, inventory, characters = _FacilityJobApplicationLogic, _PendingJobComponent,
     _PlayerResourceComponent, _PlayerInventoryComponent, _CharacterDataComponent
-coordinator = {WriteInProgress = false, MarkDomainDirty = function() end}
+coordinator = {_T = {}, WriteInProgress = false, MarkDomainDirty = function() end}
 manager = {LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end,
     BuildClientSnapshotJson = function() return "{}" end}
 components = {["script.PendingJobComponent"] = pending, ["script.PlayerResourceComponent"] = resources,

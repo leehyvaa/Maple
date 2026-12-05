@@ -18,6 +18,10 @@ class LiveReleaseSafety(unittest.TestCase):
         cls.h.load_class('SkillGrowthRuleCatalogLogic', {'ParseSkillMasteryRuleData'})
         cls.h.load_class('PlayerDBManagerComponent', {'MigrateBootstrapPayloads', 'LoadAndBootstrap', 'LoadBootstrapStoragePayloads'})
         cls.h.load_class('PersistenceRecoveryLogic')
+        cls.h.load_class('PersistenceDomainRegistrySupportLogic')
+        cls.h.load_class('PersistenceBootstrapWriteBatchLogic')
+        cls.h.load_class('PersistenceDomainRegistryLogic', {'IsolateForLoad', 'IsLoadIsolated',
+            'IsOperationUnavailable', 'IsLoginHookUnavailable', 'ReadIsolationState', 'LoadIsolationGroup'})
         cls.h.load_class('SharedStorageLogic', {'ElectInitializer'})
         cls.h.load_class('PaidCrystalReceiptStorageLogic')
         cls.h.load_class('ExplorationCheckpointCodecLogic', {'CollectReferenceKeys'})
@@ -43,9 +47,16 @@ class LiveReleaseSafety(unittest.TestCase):
             _DataStorageService={GetUserDataStorage=function()error('no session storage access')end}
             assert(coordinator:FlushOnLeave() and calls==1)
             assert(not manager.RequestReady and not manager.LoadComplete and not manager.LoadSucceeded)
+            assert(incidents==nil,'a successful leave save reports nothing')
+            incidents={};_PersistenceIncidentLogic={Record=function(_,o,id,operation,native,stage,outcome,detail)
+                table.insert(incidents,{operation=operation,stage=stage,outcome=outcome,code=detail.resolution})end}
             manager.UnsafeSession=true
             coordinator.SaveDirtyAndWait=function()return false end
             assert(not coordinator:FlushOnLeave(),'uncertain saves must not report success')
+            assert(#incidents==1 and incidents[1].stage=='LEAVE' and incidents[1].outcome=='UNRESOLVED'
+                and incidents[1].code=='LEAVE_SAVE_FAILED','a failed last save must reach the incident path')
+            _PersistenceIncidentLogic.Record=function()error('reporter down')end
+            assert(not coordinator:FlushOnLeave(),'a reporter failure cannot change the leave result')
             manager.UnsafeSession=false
             coordinator.SaveDirtyAndWait=function()error('never save failed load defaults')end
             assert(coordinator:FlushOnLeave(),'a failed load has no data to flush')
@@ -114,6 +125,11 @@ class LiveReleaseSafety(unittest.TestCase):
             assert(not backup:Preserve(context,{'Core'}).ok)
             assert(db['recovery:'..backup.ReleaseId]==nil and db.Core==root)
             failCopy=false
+            -- f84baa32f: an uncertain copy write is read back before a same-byte replay; its absence is
+            -- pending (retryable), never success, and the manifest is still not published.
+            local pending=backup:Preserve(context,{'Core'})
+            assert(not pending.ok and pending.code=='BACKUP_COPY_PENDING' and pending.retryable, tostring(pending.code))
+            assert(db['recovery:'..backup.ReleaseId]==nil and db.Core==root and writes==0)
             assert(backup:Preserve(context,{'Core'}).ok)
             local manifest=_HttpService:JSONDecode(db['recovery:'..backup.ReleaseId])
             assert(#manifest.entries==2 and writes==3)
@@ -138,8 +154,13 @@ class LiveReleaseSafety(unittest.TestCase):
             assert(not backup:ReadSnapshot(context,manifest).ok)
             context.requiredRoots={'Core'}
             assert(backup:Preserve(context,{'Core'}).ok and writes==3)
+            -- f84baa32f: one load context resumes its frozen plan; a later login (fresh context) re-reads and
+            -- verifies the retained release manifest instead of overwriting it.
+            local function relogin() return {storage=storage,originalPayloads={Core=root},requiredRoots={'Core'}} end
+            assert(backup:Preserve(relogin(),{'Core'}).ok and writes==3)
             db[manifest.entries[1].backupKey]=nil
-            assert(not backup:Preserve(context,{'Core'}).ok)
+            assert(not backup:Preserve(relogin(),{'Core'}).ok)
+            assert(writes==3,'a damaged retained backup is never replaced')
         ''')
 
     def test_flags_peer_reconcile_and_failed_reads(self):
@@ -148,6 +169,7 @@ class LiveReleaseSafety(unittest.TestCase):
             local function instance()
                 local x = {Values={}, StorageName='flags', StateKey='state', CatalogRevision=0,
                     StorageRevision=0, RefreshGeneration=0, RefreshInProgress=false,
+                    HighestHintRevision=0, CommittedOffRevisions={}, ApplicationEvidence={},
                     LastVerifiedAt=0, AccDelta=0, ReconcileIntervalSeconds=30, MaxVerifiedAgeSeconds=60}
                 return setmetatable(x, {__index=prototype})
             end
@@ -162,7 +184,7 @@ class LiveReleaseSafety(unittest.TestCase):
                 if (db[key] or '')~=expected then return {ok=false, conflict=true} end
                 db[key]=value; return {ok=true}
             end}
-            _LiveOpsOverrideSupportLogic={NotifyRevision=function()end}
+            _LiveOpsOverrideSupportLogic={NotifyFlagRevision=function()end}
             local a,b=instance(),instance()
             a:RefreshCatalog(); b:RefreshCatalog()
             assert(b:IsFeatureEnabled('OBJECTIVES_ENABLED'))
@@ -183,6 +205,7 @@ class LiveReleaseSafety(unittest.TestCase):
             _LiveOpsCatalogLogic.Flags.OBJECTIVES_ENABLED.enabled=true
             -- Existing legacy shutdown is retained on first document creation.
             db={OBJECTIVES_ENABLED='false'}
+            cold=instance() -- separate world: a live reader must reject a backwards storage revision
             cold:RefreshCatalog(); assert(not cold:IsFeatureEnabled('OBJECTIVES_ENABLED'))
         ''')
 
@@ -207,7 +230,8 @@ class LiveReleaseSafety(unittest.TestCase):
                 'RequestPurchaseShopProduct','RequestPrepareChaosEngraving','RequestDismantleEquipment',
                 'RequestClaimObjective','RequestClaimAllGeneralMail'}) do
                 assert(not _OperationalRequestApplicationLogic:IsRequestAllowed(name),name)
-                local bridge={_T={activeOperation=name},ValidateCaller=function()return 'OK' end}
+                local bridge={_T={activeOperation=name},Entity={PlayerComponent={ProfileCode='test'},
+                    GetComponent=function()return nil end},ValidateCaller=function()return 'OK' end}
                 assert(_GameRequestBridgeSupportLogic:AuthorizeMutation(bridge,'user','action')=='FEATURE_DISABLED')
             end
             for _,name in ipairs({'RequestClaimResult','RequestClaimAutoExploration',
@@ -263,9 +287,9 @@ class LiveReleaseSafety(unittest.TestCase):
     def test_missing_existing_domain_never_stages_default(self):
         self.lua.execute('''
             local m=_PlayerDBManagerComponent
-            m.CountPayloads=function(_,p,keys)local n=0; for _,k in ipairs(keys)do
-                if p[k] and p[k]~='' then n=n+1 end end; return n end
-            m.BuildExpansionPayloads=function()error('must not create defaults')end
+            m.Entity={GetComponent=function(_,name)
+                if name=='script.PlayerDBManagerComponent' then return m end
+            end}
             m.StageBootstrapWrites=function()error('must not stage')end
             local result=m:MigrateBootstrapPayloads({batch={}}, {Core='original'},
                 {'Core','Inventory'},{'Core'},'profile')
@@ -276,7 +300,10 @@ class LiveReleaseSafety(unittest.TestCase):
         self.lua.execute('''
             local manager=_PlayerDBManagerComponent
             local coordinator={Closing=true}
-            manager.Entity={GetComponent=function()return coordinator end}
+            manager.Entity={GetComponent=function(_,name)
+                if name=='script.PlayerDBManagerComponent' then return manager end
+                if name=='script.PlayerSaveCoordinatorComponent' then return coordinator end
+            end}
             manager.LoadComplete=false;manager.IsLoading=false;manager.LoadAttempt=0
             manager:LoadAndBootstrap()
             assert(manager.LoadAttempt==0)

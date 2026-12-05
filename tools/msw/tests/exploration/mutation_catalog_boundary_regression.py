@@ -33,6 +33,8 @@ class MutationCatalogBoundaryRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         # Exercise the authored dataset path, not a production fallback created for tests.
+        # f9e6f4e3a: public and server-only mutation tables both read through the real
+        # GameDataRepositoryLogic, which delegates to the native canonical _DataService (authored CSVs here).
         tables = {}
         for name in ("MutationDungeonData", "MutationRotationData", "MutationEncounterPoolData",
                      "MutationDifficultyOptionData", "MutationRuleData"):
@@ -42,9 +44,11 @@ class MutationCatalogBoundaryRegression(unittest.TestCase):
                 "GetRowCount": lambda _, records=rows: len(records),
                 "GetCell": lambda _, index, column, records=rows: records[int(index) - 1][column],
             })
-        self.h.lua.globals()._GameDataRepositoryLogic = self.h.lua.table_from({
-            "GetTable": lambda _, name: tables.get(name),
+        native = self.h.lua.globals()._DataService
+        self.h.lua.globals()._DataService = self.h.lua.table_from({
+            "GetTable": lambda _, name: tables[name] if name in tables else native.GetTable(native, name),
         })
+        self.h.load_class("GameDataRepositoryLogic")
         self.h.load_class("MutationCatalogLogic", only={
             "EnsureLoaded", "EnsurePublicLoaded", "CopyValue", "ResolveEncounterPool",
             "GetMutationDungeons", "GetMutationDungeon",
@@ -144,8 +148,15 @@ class MutationCatalogBoundaryRegression(unittest.TestCase):
         self.assertEqual(self.h.lua.globals().mesoBuff, 40)
 
     def test_public_catalog_without_private_repository_and_changed_points(self):
+        # f9e6f4e3a retired the separate private repository: the public catalog now loads through the
+        # shared native-delegating GameDataRepositoryLogic, so only the server-only tables stay unread here.
         self.h.lua.execute("""
-            _GameDataRepositoryLogic = nil
+            local repository = _GameDataRepositoryLogic
+            local publicOnly = {MutationRotationData=true, MutationDifficultyOptionData=true, MutationRuleData=true}
+            _GameDataRepositoryLogic = {GetTable=function(_, name)
+                assert(publicOnly[name], 'public catalog read a server-only table: ' .. tostring(name))
+                return repository:GetTable(name)
+            end}
             assert(_MutationCatalogLogic:EnsurePublicLoaded())
             local config = {monsterTier='HIGHEST', supplyShortage=true, trapOverload=true,
                 recoveryReduction=true, physicalDef=3, magicRes=3, monsterAtk=3, rivalBuff=true}

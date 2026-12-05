@@ -1,4 +1,6 @@
--- Maker-only recovery regression: synthetic IO ports never write an account or replay a business command.
+-- LEGACY Resolve compatibility fixture (three-read confirmation), not the current C1 Step runner.
+-- Current C1 uses ResilienceMakerFaultFixtureLogic; this file also has a separate real two-key read below.
+-- Synthetic IO ports never write an account or replay a business command.
 assert(Environment:IsMakerPlay() and not Environment:IsPublishedPlay(), 'Maker fixture only')
 local recovery = _PersistenceWriteRecoveryLogic
 local function scenario(label, code, mode)

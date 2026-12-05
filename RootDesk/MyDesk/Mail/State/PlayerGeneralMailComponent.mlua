@@ -15,6 +15,8 @@ script PlayerGeneralMailComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
+		-- Unavailable view only: original PayloadJson remains intact and every writer rejects this domain.
+		if self._T ~= nil and self._T.loadIsolation then return _HttpService:JSONDecode(self:BuildDefaultPayload()) end
 		-- Returns the decoded mailbox with memoized parsing.
 		local payloadJson = self.PayloadJson
 		local resolved = _PersistencePayloadCacheLogic:Resolve("GeneralMail", payloadJson, self.CachedJson, self.CachedData)
@@ -99,6 +101,8 @@ script PlayerGeneralMailComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void Store(table data)
+		-- An unavailable aggregate cannot publish a new authoritative value.
+		if self._T ~= nil and self._T.loadIsolation then return  end
 		-- Commits mailbox state and marks only the mail domain dirty.
 		self:RestorePayload(_HttpService:JSONEncode(data))
 		self.CachedJson = ""
@@ -116,6 +120,8 @@ script PlayerGeneralMailComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void ReplaceData(table data)
+		-- An unavailable aggregate cannot publish a new authoritative value.
+		if self._T ~= nil and self._T.loadIsolation then return  end
 		-- Publishes a completed working copy through the aggregate-owned serialization boundary.
 		self:RestorePayload(_HttpService:JSONEncode(data))
 	end
@@ -158,6 +164,8 @@ script PlayerGeneralMailComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table CreateWorkingCopy()
+		-- An unavailable aggregate cannot publish a new authoritative value.
+		if self._T ~= nil and self._T.loadIsolation then return nil end
 		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
 		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
 		return self:NormalizeData(_HttpService:JSONDecode(self.PayloadJson))

@@ -38,6 +38,13 @@ script PlacementCombatPresenterLogic extends Logic
 	property table InstalledContexts = nil
 	property table BoardEntities = nil
 	property table IntroAppearancePreparation = nil
+	-- Authored board pools hold five monsters; larger rosters (infinite tower floors and their reinforcements)
+	-- clone further EnemySlime/MonsterHP/MonsterCue slots on demand, up to this many.
+	property integer MonsterPoolLimit = 32
+	property integer MonsterPoolSize = 5
+	-- Non-dungeon preparations (infinite tower, league duel) install their own start command; the port whose
+	-- owns() answers true commands the prepared board.
+	property table PreparedStartPorts = nil
 
 	@ExecSpace("ClientOnly")
 	method void Install(string sessionKey, table context)
@@ -117,6 +124,7 @@ script PlacementCombatPresenterLogic extends Logic
 		p.GetPreparing = function() return presenter.Preparing end
 		p.GetStartPending = function() return presenter.StartPending end
 		p.IsReservedCell = function(cell) return presenter:IsReservedCell(cell) end
+		p.TryDropToHand = function(unitIndex, screenPoint) return presenter:TryDropToHand(unitIndex, screenPoint) end
 		p.GetActive = function() return presenter.Active end
 		p.GetDropTemplate = function() return presenter.DropTemplate end
 		p.GetCasterEffectHeightRatio = function() return presenter.CasterEffectHeightRatio end
@@ -208,11 +216,60 @@ script PlacementCombatPresenterLogic extends Logic
 			if isvalid(template) then
 				for index = definition.first, definition.last do
 					local name = definition.prefix .. tostring(index)
-					if not isvalid(surface:GetChildByName(name, false)) then template:Clone(name) end
+					if not isvalid(surface:GetChildByName(name, false)) then self:CloneTemplate(template, name) end
 				end
 				template.Enable = false
 			end
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity CloneTemplate(Entity template, string name)
+		-- Entity:Clone turns every descendant on; the clone's descendants take the template's on/off back so its
+		-- authored-off parts (the skill effects under an avatar) stay off until a replay plays them.
+		local clone = template:Clone(name)
+		if isvalid(clone) then self:CopyDescendantEnable(template, clone) end
+		return clone
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CopyDescendantEnable(Entity source, Entity target)
+		-- Children pair up by name, repeated names in order. The clone can carry children the template lacks (an
+		-- avatar renderer adds its own AvatarRoot), so order alone does not line up.
+		local used = {}
+		for _, from in ipairs(source.Children) do
+			for index, to in ipairs(target.Children) do
+				if not used[index] and isvalid(from) and isvalid(to) and to.Name == from.Name then
+					used[index] = true
+					to.Enable = from.Enable
+					self:CopyDescendantEnable(from, to)
+					break
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnsureMonsterSlot(integer index)
+		-- Clones the missing monster actor, HP and cue slots up to index; clones start hidden, then the layer
+		-- order is restored so the new actor stays below every label.
+		if index <= self.MonsterPoolSize or index > self.MonsterPoolLimit then return end
+		local surface = self:Find("/GridSurface")
+		if not isvalid(surface) then return end
+		for slot = self.MonsterPoolSize + 1, index do
+			for _, definition in ipairs({ { "EnemySlimeTemplate", "EnemySlime" }, { "MonsterHPTemplate", "MonsterHP" },
+				{ "MonsterCueTemplate", "MonsterCue" } }) do
+				local name = definition[2] .. tostring(slot)
+				if not isvalid(surface:GetChildByName(name, false)) then
+					local template = surface:GetChildByName(definition[1], false)
+					local clone = isvalid(template) and self:CloneTemplate(template, name) or nil
+					if isvalid(clone) then clone.Enable = false end
+				end
+			end
+		end
+		self.MonsterPoolSize = index
+		self:ArrangeBoardLayers()
+		log("[VRF] DE-PLACEMENT MONSTER_POOL_GROWN size=" .. tostring(index))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -239,7 +296,7 @@ script PlacementCombatPresenterLogic extends Logic
 				overlay.Enable = show and not self:IsReservedCell(index)
 				if overlay.Enable then
 					local occupant = ctx.GetPlacementCellOccupant(index)
-					local lifted = selected >= 1 and selected <= 3 and occupant == selected
+					local lifted = selected >= 1 and occupant == selected
 					overlay.SpriteGUIRendererComponent.Color = lifted and current or (occupant == 0 and available or occupied)
 				end
 			end
@@ -270,8 +327,16 @@ script PlacementCombatPresenterLogic extends Logic
 		-- Keep the submitted action visible while locking duplicate requests.
 		local button = self:Find("/StartBattleButton")
 		if not isvalid(button) then return end
+		local port = self:OwningPreparedPort()
 		button.Enable = self.Preparing
+		-- A league board starts only with its full side placed (port.canStart).
 		button.ButtonComponent.Enable = not self.StartPending
+			and (port == nil or port.canStart == nil or port.canStart() == true)
+		-- A prepared tower floor or league board can still be left; a sent start always finishes on the server.
+		local retreat = self:Find("/TowerRetreatButton")
+		if isvalid(retreat) then
+			retreat.Enable = self.Preparing and not self.StartPending and port ~= nil
+		end
 			button.TextGUIRendererComponent.Text = self.StartPending and _PresentationCopyCatalogLogic:Text("ui.combat.placement.start_button_pending")
 				or _PresentationCopyCatalogLogic:Text("ui.combat.intro.normal")
 	end
@@ -375,15 +440,18 @@ script PlacementCombatPresenterLogic extends Logic
 			local marker = self:Find("/GridSurface/" .. name)
 			if isvalid(marker) then _UILogic:SetSiblingIndex(marker.UITransformComponent, 1000000) end
 		end
-		for _, name in ipairs({"GuardianAvatar", "ScoutAvatar", "MageAvatar", "PartyAvatar4", "PartyAvatar5",
+		local actors = {"GuardianAvatar", "ScoutAvatar", "MageAvatar", "PartyAvatar4", "PartyAvatar5",
 			"EnemySlime1", "EnemySlime2", "EnemySlime3", "EnemySlime4", "EnemySlime5",
-			"RivalAvatar1", "RivalAvatar2", "RivalAvatar3", "RivalAvatar4", "RivalAvatar5", "RivalAvatar6"}) do
+			"RivalAvatar1", "RivalAvatar2", "RivalAvatar3", "RivalAvatar4", "RivalAvatar5", "RivalAvatar6"}
+		for index = 6, self.MonsterPoolSize do table.insert(actors, "EnemySlime" .. tostring(index)) end
+		for _, name in ipairs(actors) do
 			local actor = self:Find("/GridSurface/" .. name)
 			if isvalid(actor) then _UILogic:SetSiblingIndex(actor.UITransformComponent, 1000000) end
 		end
 		if isvalid(self.DropRoot) then _UILogic:SetSiblingIndex(self.DropRoot.UITransformComponent, 1000000) end
 		for _, prefix in ipairs({"PartyHP", "MonsterHP", "PartyCue", "MonsterCue"}) do
-			for index = 1, 9 do
+			local last = (prefix == "MonsterHP" or prefix == "MonsterCue") and math.max(9, self.MonsterPoolSize) or 9
+			for index = 1, last do
 				local label = self:Find("/GridSurface/" .. prefix .. tostring(index))
 				if isvalid(label) then _UILogic:SetSiblingIndex(label.UITransformComponent, 1000000) end
 			end
@@ -445,6 +513,8 @@ script PlacementCombatPresenterLogic extends Logic
 		self:RefreshPlacementHighlights()
 		local startButton = self:Find("/StartBattleButton")
 		if isvalid(startButton) then startButton.Enable = false end
+		local retreatButton = self:Find("/TowerRetreatButton")
+		if isvalid(retreatButton) then retreatButton.Enable = false end
 		for _, nudge in pairs(self.Nudges or {}) do
 			if isvalid(nudge.entity) then nudge.entity.UITransformComponent.anchoredPosition = nudge.base end
 		end
@@ -486,6 +556,17 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		self._T.sharedBossActorSlots = {}
 		ctx.SetReplayComplete(false)
+		-- Grow the monster pool for the whole roster (late reinforcements included) before any actor spawns, so the
+		-- layer reorder never runs mid-battle over an already placed boss sprite.
+		local monsterSpawns, seenMonsters = 0, {}
+		for _, cue in ipairs(replay.cues or {}) do
+			if cue.type == "SPAWN" and cue.team == "MONSTER" and cue.appearance == nil
+				and cue.unitId ~= nil and not seenMonsters[cue.unitId] then
+				seenMonsters[cue.unitId] = true
+				monsterSpawns += 1
+			end
+		end
+		if monsterSpawns > self.MonsterPoolSize then self:EnsureMonsterSlot(monsterSpawns) end
 		if not keepPreparedScene then
 			self:PrepareBoardGraphics()
 			ctx.BindPlacementBoard()
@@ -501,6 +582,13 @@ script PlacementCombatPresenterLogic extends Logic
 			local party = index <= 3 and ctx.GetPlacementAvatar(index) or self:Find("/GridSurface/PartyAvatar" .. tostring(index))
 			if isvalid(party) then party.Enable = false end
 			for _, name in ipairs({"EnemySlime", "RivalAvatar", "PartyHP", "MonsterHP", "PartyCue", "MonsterCue"}) do
+				local entity = self:Find("/GridSurface/" .. name .. tostring(index))
+				if isvalid(entity) then entity.Enable = false end
+			end
+		end
+		-- Monster slots grown for a larger roster stay pooled but hidden until a spawn claims them.
+		for index = 10, self.MonsterPoolSize do
+			for _, name in ipairs({"EnemySlime", "MonsterHP", "MonsterCue"}) do
 				local entity = self:Find("/GridSurface/" .. name .. tostring(index))
 				if isvalid(entity) then entity.Enable = false end
 			end
@@ -672,10 +760,75 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method integer SetOpponentsHidden(boolean hidden)
+		-- League duel hidden tiers (2026-10-23): the prepared opponent stands on the board out of sight -- actor,
+		-- HP label and bars -- until the countdown reveals it. Returns how many actors changed.
+		if not self.Preparing then return 0 end
+		local count = 0
+		for _, record in pairs(self.Units or {}) do
+			if record.team ~= "PARTY" and record.dead ~= true then
+				record.visualGone = hidden
+				self:Render(record)
+				count += 1
+			end
+		end
+		return count
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterPreparedStartPort(string owner, table port)
+		-- port.owns() says whether the current preparation belongs to the port's owner; port.start(cellsJson, reopen)
+		-- sends it, and the owner calls reopen() when the start is rejected so the board becomes editable again.
+		-- Optional: port.canStart() gates the start button, port.dropToHand(unitIndex, screenPoint) takes a unit off.
+		if self.PreparedStartPorts == nil then self.PreparedStartPorts = {} end
+		self.PreparedStartPorts[owner] = port
+	end
+
+	@ExecSpace("ClientOnly")
+	method table OwningPreparedPort()
+		-- The registered owner of the prepared board, or nil for a dungeon battle.
+		for _, port in pairs(self.PreparedStartPorts or {}) do
+			if port.owns() then return port end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean TryDropToHand(integer unitIndex, Vector2 screenPoint)
+		-- A drag released over the owner's card strip takes that unit off the board (league duel only).
+		if not self.Preparing or self.StartPending then return false end
+		local port = self:OwningPreparedPort()
+		if port == nil or port.dropToHand == nil then return false end
+		return port.dropToHand(unitIndex, screenPoint) == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelPreparedStart()
+		-- A rejected start request returns the board to its editable preparation state.
+		if not self.Preparing then return end
+		self.StartPending = false
+		self:RefreshPlacementHighlights()
+		self:RefreshStartButton()
+	end
+
+	@ExecSpace("ClientOnly")
 	method void StartPreparedBattle()
 		-- Submit final cells atomically with the versioned manual command; lock repeated clicks.
 		if not self.Preparing or self.StartPending or _PlacementCombatDragLogic.Drag ~= nil then return end
 		if _SkillLoadoutViewStateLogic:IsOpen() then return end
+		local port = self:OwningPreparedPort()
+		if port ~= nil then
+			local ownerCtx = self:GetFacadeContext()
+			if ownerCtx == nil or (port.canStart ~= nil and port.canStart() ~= true) then return end
+			_PlacementCombatDragLogic:Reset()
+			self.StartPending = true
+			self:RefreshPlacementHighlights()
+			self:RefreshStartButton()
+			port.start(ownerCtx.GetPlacementCellsJson(), function() self:CancelPreparedStart() end)
+			log("DE-PLACEMENT START_REQUESTED owner=PORT")
+			_FeatureIntroCardLogic:WithdrawTrigger("NODE:PLACEMENT")
+			return
+		end
 		local view = _ManualExplorationMapGraphPresenterLogic:GetContext("default")
 		if view == nil or view.GetRun() == nil or view.GetRequestPhase() ~= "IDLE" then return end
 		local ctx = self:GetFacadeContext()
@@ -957,7 +1110,7 @@ script PlacementCombatPresenterLogic extends Logic
 			and index <= (prefix == "PartyAvatar" and 5 or 6) then
 			local template = self:Find("/GridSurface/" .. prefix .. "Template")
 			if isvalid(template) then
-				entity = template:Clone(prefix .. tostring(index))
+				entity = self:CloneTemplate(template, prefix .. tostring(index))
 				if isvalid(entity) then entity.Enable = false end
 			end
 		end
@@ -1074,6 +1227,7 @@ script PlacementCombatPresenterLogic extends Logic
 			index = self.MonsterCount
 		end
 		local avatar = role.avatar
+		if not party and not avatar and index > self.MonsterPoolSize then self:EnsureMonsterSlot(index) end
 		local entity = self:ResolveActorEntity(sessionKey, role, index, false)
 		if not isvalid(entity) then return end
 		local prefix = party and "Party" or "Monster"
@@ -1179,6 +1333,8 @@ script PlacementCombatPresenterLogic extends Logic
 		_GameAudioPresentationLogic:OnCue(cue,self.Units,
 			(_CombatInspectionPresenterLogic.Records[cue.unitId or ""] or {}).data)
 		if kind == "INSPECTION" or kind == "STACK_PROC" then _CombatInspectionPresenterLogic:Apply(cue) return end
+		-- Tactical gear marker: its heal arrives as ordinary HEAL cues, a smoke as the RETREAT END.
+		if kind == "TACTICAL_GEAR" then return end
 		if kind == "SPAWN" then self:Spawn(sessionKey, cue) if cue.boss == true then _PartyStatusHudSinkLogic:PresentBossSpawn(cue) end return end
 		if kind == "OBSTACLE_ADD" then self:SpawnObstacle(cue) return end
 		if kind == "SKILL_AREA" then _PlacementCombatEffectsPresenterLogic:ShowSkillArea(cue) return end
@@ -1285,9 +1441,34 @@ script PlacementCombatPresenterLogic extends Logic
 			self:BeginDeath(unitId, record, cue.suppressAudio == true)
 			if not record.isSkillObstacle then self:PublishReplayHpCue(sessionKey, unitId, record) end
 		elseif kind == "END" then
+			self:ShowLiveDeathDrops(cue)
 			self:BeginOutro(cue)
 		end
 		_CombatInspectionPresenterLogic:Apply(cue)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowLiveDeathDrops(table cue)
+		-- A live fight decides loot only at its end; monsters that fell earlier scatter it from their corpses now.
+		if type(cue.deathDrops) ~= "table" or cue.suppressAudio == true then return end
+		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+		local shown = 0
+		for _, row in ipairs(cue.deathDrops) do
+			local record = self.Units ~= nil and self.Units[row.unitId or ""] or nil
+			if record ~= nil and record.dead == true and type(row.drops) == "table" then
+				local icons = {}
+				for _, item in ipairs(row.drops) do
+					local ruid = _PlacementCombatEffectsPresenterLogic:ResolveDropIcon(item, catalog)
+					if ruid ~= "" and (item.quantity or 0) > 0 then
+						table.insert(icons, { ruid = ruid, itemId = item.resourceId or item.templateId or "", topGrade = item.topGrade == true })
+					end
+				end
+				self.DropIcons[row.unitId] = icons
+				self:ShowDeathDrops(row.unitId, record, false)
+				shown += #icons
+			end
+		end
+		log("[VRF] DE-LIVE-COMBAT END_DROPS units=" .. tostring(#cue.deathDrops) .. " icons=" .. tostring(shown))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1337,10 +1518,13 @@ script PlacementCombatPresenterLogic extends Logic
 		_ManualCombatOutcomePresenterLogic:ResolveReplayOutcome(cue)
 		local won = cue.winner == "PARTY"
 		local lost = cue.winner == "MONSTER" or cue.winner == "RIVAL"
+		local retreated = cue.winner == "RETREAT"
 			local title = won and _PresentationCopyCatalogLogic:Text(boss and "ui.combat.placement.boss_victory" or "ui.combat.placement.victory")
-				or _PresentationCopyCatalogLogic:Text(lost and "ui.combat.placement.defeat" or "ui.combat.placement.ended")
+				or _PresentationCopyCatalogLogic:Text(lost and "ui.combat.placement.defeat"
+					or (retreated and "ui.combat.tactical.retreat_title" or "ui.combat.placement.ended"))
 			local detail = won and _PresentationCopyCatalogLogic:Text(boss and "ui.combat.placement.boss_victory_detail"
 				or "ui.combat.placement.victory_detail") or ""
+		if retreated then detail = _PresentationCopyCatalogLogic:Text("ui.combat.tactical.retreat_detail") end
 		if cue.reason == "INVASION" then
 			detail = _PresentationCopyCatalogLogic:Text("ui.manual.invasion.boss_withdrawn")
 		end
@@ -1381,7 +1565,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if cue.suppressAudio == true then self:FinishOutro() return end
 		-- A staged boss recap opens right after this outro and owns the fanfare.
 		if won and boss and _BossVictoryOverlayLogic:HasStaged() then return end
-		if cue.reason == "INVASION" then return end
+		if cue.reason == "INVASION" or retreated then return end
 		if not won or _AudioCueLogic.BattleVictorySoundEnabled then
 			_AudioCueLogic:Play(won and "BATTLE_RESULT_VICTORY" or "DEFEAT")
 		end

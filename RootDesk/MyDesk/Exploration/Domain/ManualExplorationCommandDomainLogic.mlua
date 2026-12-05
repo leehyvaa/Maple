@@ -3,10 +3,12 @@ script ManualExplorationCommandDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetCommandAllowList()
-		-- Returns the complete Phase 7 command vocabulary without obsolete SCOUT_NODE.
+		-- Returns the complete command vocabulary without obsolete SCOUT_NODE. WAIT and REMOVE_TRACE were retired
+		-- (2026-10-25): erasing traces is a MOVE_PARTY option. AI squads use this same vocabulary; one that must
+		-- stay put ambushes or scouts like a player would.
 		return { MOVE_PARTY = true, USE_NODE = true, SKIP_NODE = true, REST = true,
-			FULL_REST = true, AMBUSH = true, AMBUSH_DEFEND = true, WAIT = true,
-			REMOVE_TRACE = true, ENCOUNTER_CHOICE = true, EVENT_CHOICE = true, EMERGENCY_ESCAPE = true,
+			FULL_REST = true, AMBUSH = true, AMBUSH_DEFEND = true, RECON = true,
+			ENCOUNTER_CHOICE = true, EVENT_CHOICE = true, EMERGENCY_ESCAPE = true,
 			OPEN_REST_PORTS = true, USE_CENTRAL_GATE = true, CLOSE_DUNGEON = true, RESOLVE_BOSS_TICK = true, ROUT = true,
 			MINIGAME_COMPLETE = true, NODE_FUNCTION_CHOICE = true, ABANDON_RUN = true }
 	end
@@ -63,7 +65,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 				return { ok = false, failure = self:Failure("PORT_REQUIRED", run) }
 			end
 			local portState = _ManualExplorationEnvironmentDomainLogic:GetPortClockState(run)
-			if portState.opened ~= true then
+			if portState.opened ~= true and not _MergedMidBossDomainLogic:IsMidBossPortOpen(run, party.nodeId) then
 				return { ok = false, failure = self:Failure("PORT_NOT_OPEN_YET", run) }
 			end
 			if run.environment.portsUsed[party.nodeId] == true then
@@ -84,6 +86,11 @@ script ManualExplorationCommandDomainLogic extends Logic
 		if command == "USE_CENTRAL_GATE" then
 			if party.nodeId ~= bossNodeId or run.environment.centralGateOpen ~= true then
 				return { ok = false, failure = self:Failure("CENTRAL_GATE_CLOSED", run) }
+			end
+			-- Single-use like a rest port (2026-10-19): centralGateOpen keeps meaning "was opened" (kill or
+			-- invasion withdrawal) and centralGateUsed records that its one squad already went through.
+			if run.environment.centralGateUsed == true then
+				return { ok = false, failure = self:Failure("CENTRAL_GATE_USED", run) }
 			end
 		end
 		if command == "RESOLVE_BOSS_TICK" then
@@ -109,7 +116,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 			end
 		end
 		-- While the yes/no node-function choice popup is open, only NODE_FUNCTION_CHOICE may pass;
-		-- a manipulated client cannot bypass the popup with USE_NODE, MOVE_PARTY, or WAIT. This
+		-- a manipulated client cannot bypass the popup with USE_NODE, MOVE_PARTY, or a tactic. This
 		-- check precedes the USE_NODE availability check so an open popup always wins.
 		if party.deferredNodeFunction == true and party.deferredNodeReason == "NODE_FUNCTION_CHOICE"
 			and command ~= "NODE_FUNCTION_CHOICE" and command ~= "ABANDON_RUN" then
@@ -203,12 +210,14 @@ script ManualExplorationCommandDomainLogic extends Logic
 			stop = self:ApplyMovePartyCommand(run, party, argument, percentCap, bossNodeId)
 		elseif command == "USE_NODE" then
 			party.nodeFunctionAmbush = nil
+			party.nodeFunctionEvade = nil
 			party.deferredNodeFunction = false
 			party.deferredNodeId = ""
 			party.deferredNodeReason = ""
 			stop = _ManualExplorationNodeDomainLogic:HandleNode(run, party)
 		elseif command == "SKIP_NODE" then
 			party.nodeFunctionAmbush = nil
+			party.nodeFunctionEvade = nil
 			party.deferredNodeFunction = false
 			party.deferredNodeId = ""
 			party.deferredNodeReason = ""
@@ -216,6 +225,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		elseif command == "NODE_FUNCTION_CHOICE" then
 			if argument == "USE" then
 				party.nodeFunctionAmbush = nil
+				party.nodeFunctionEvade = nil
 				-- A rolled RANDOM seat keeps its drawn role across the hand-off below; clearing the
 				-- choice defer alone would otherwise end the roll before the handler reads it.
 				_ManualExplorationRandomNodeSupportLogic:HoldRandomNodeRoll(run, party, party.nodeId)
@@ -235,6 +245,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 				-- it, starting the drawn role's cooldown (DeclineRandomNode).
 				_ManualExplorationRandomNodeSupportLogic:DeclineRandomNode(run, party, party.nodeId)
 				party.nodeFunctionAmbush = nil
+				party.nodeFunctionEvade = nil
 				party.deferredNodeFunction = false
 				party.deferredNodeId = ""
 				party.deferredNodeReason = ""
@@ -249,18 +260,20 @@ script ManualExplorationCommandDomainLogic extends Logic
 		elseif command == "AMBUSH" or command == "AMBUSH_DEFEND" then
 			local ambushResult = _ManualExplorationPartyDomainLogic:ApplyAmbush(run, party)
 			if not ambushResult.ok then return ambushResult end
+			-- Ambush and recon each spend a little supply (2026-10-20, recon 2026-10-25).
+			_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, (party.supply or 0)
+				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TACTICAL_ACTION_SUPPLY_COST")))
+		elseif command == "RECON" then
+			-- Recon sharpens the danger skulls and the footprints read from this node until the squad leaves it
+			-- (2026-10-25); the footprints here are read again at once with the sharper sense.
+			party.reconNodeId = party.nodeId
+			_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, (party.supply or 0)
+				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TACTICAL_ACTION_SUPPLY_COST")))
+			_ManualExplorationPartyDomainLogic:ResolveArrivalTraceIntel(run, party, party.nodeId, party.lastNodeId or "")
+			log("[VRF] DE-TACTICAL RECON party=" .. tostring(party.partyId) .. " node=" .. tostring(party.nodeId))
 		elseif command == "FULL_REST" then
 			local restResult = _ManualExplorationPartyDomainLogic:ApplyRest(run, party, "FULL")
 			if not restResult.ok then return restResult end
-		elseif command == "WAIT" then
-			party.trace = math.max(0, party.trace
-				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WAIT_TRACE_REDUCTION"))
-			local waitRecovery = _ManualExplorationPartyDomainLogic:ApplyWaitRecovery(run, party)
-			if not waitRecovery.ok then return { ok = false, code = waitRecovery.code } end
-		elseif command == "REMOVE_TRACE" then
-			_ManualExplorationPartyDomainLogic:EraseOwnTraces(run, party)
-			party.trace = math.max(0, party.trace
-				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_REMOVE_TRACE_IMMEDIATE_REDUCTION"))
 		elseif command == "ENCOUNTER_CHOICE" then
 			return self:SupportExecuteEncounterChoice(run, party, argument)
 		elseif command == "EVENT_CHOICE" then
@@ -297,6 +310,8 @@ script ManualExplorationCommandDomainLogic extends Logic
 		elseif command == "USE_CENTRAL_GATE" then
 			-- A kill or invasion can open the central gate; preserve earned rewards through the existing exit policy.
 			_BossContributionDomainLogic:ForfeitBossContributionOnExit(run, party, "CENTRAL_GATE")
+			-- Single-use like a rest port (2026-10-19): the first squad through closes it for everyone else.
+			run.environment.centralGateUsed = true
 			party.state = "FINISHED_CENTRAL_GATE"
 			party.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_SUCCESS_RETAINED_REWARD_BP")
 			stop = "SETTLEMENT"
@@ -417,6 +432,13 @@ script ManualExplorationCommandDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SupportApplyCommandCore(table run, string partyId, string command, string argument, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion, boolean appendTrace)
 		-- Applies every command through one validation, action and environment boundary.
+		local eraseTrace = false
+		if command == "MOVE_PARTY" then
+			-- "<nodeId>|ERASE_TRACE" moves without leaving footprints (2026-10-25); the rest of the pipeline sees the node.
+			local parsed = self:ParseMoveArgument(argument)
+			argument = parsed.nodeId
+			eraseTrace = parsed.eraseTrace
+		end
 		local validated = self:ValidateApplyCommandPreconditions(run, partyId, command, argument,
 			graphSchemaVersion, runRuleVersion, runRulesVersion)
 		if not validated.ok then
@@ -434,7 +456,10 @@ script ManualExplorationCommandDomainLogic extends Logic
 			and command ~= "ABANDON_RUN" and command ~= "EMERGENCY_ESCAPE"
 			and (not ((isV2Boss or (run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1"))
 				and command == "RESOLVE_BOSS_TICK"))
-		local freeMove = command == "MOVE_PARTY" and (party.freeMoveCredits or 0) > 0
+		-- Smoke retreat moves spend no gauge, so no dungeon time passes and other expeditions stay put.
+		local freeMove = command == "MOVE_PARTY" and ((party.freeMoveCredits or 0) > 0
+			or _TacticalGearCombatDomainLogic:IsRetreatMovePending(party))
+		local retreatMove = command == "MOVE_PARTY" and _TacticalGearCombatDomainLogic:IsRetreatMovePending(party)
 		if consumesTurn and not freeMove then
 			local prepared = _ManualExplorationRunDomainLogic:PrepareActionGauge(run, party)
 			if (prepared ~= nil and prepared.ok ~= true and run.state == "TIMEOUT") or run.state == "TIMEOUT" then
@@ -459,13 +484,22 @@ script ManualExplorationCommandDomainLogic extends Logic
 		_ManualExplorationEnvironmentDomainLogic:UpdateEarthquake(run)
 		-- Escape notification belongs to this command only, never to a stored run or a later load.
 		run.rivalRetreated = nil
+		party.moveEraseTrace = eraseTrace or nil
 		local actionResult = self:ExecuteApplyCommandAction(run, party, command, argument, percentCap, bossNodeId)
+		party.moveEraseTrace = nil
 		local rivalRetreated = run.rivalRetreated == true
 		run.rivalRetreated = nil
 		if not actionResult.ok then
 			return self:Failure(actionResult.code, run)
 		end
 		local stop = actionResult.stop
+		if retreatMove and stop == "NODE_CONGESTED" then
+			-- A full node refuses the smoke step without cost: no turn, theme supply or environment tick.
+			party.commandIndex -= 1
+			run.turn -= 1
+			run.stopReason = stop
+			return { ok = true, code = "OK", run = run, stopReason = stop }
+		end
 		if consumesTurn then
 			if command ~= "REST" and command ~= "FULL_REST" then
 				local themeResult = _ExplorationResourceDeltaDomainLogic:ApplyThemeActionResult(party, _DungeonExplorationRulesLogic:ApplyThemeAction(
@@ -498,7 +532,11 @@ script ManualExplorationCommandDomainLogic extends Logic
 			and party.bossEngaged ~= true and stop == "BOSS_SESSION_WAITING" then
 			stop = "COMBAT_DEFEAT_PUSHBACK"
 		end
-		if appendTrace ~= false then self:AppendTrace(run, partyId, command, argument, stop) end
+		if appendTrace ~= false then
+			local rowsBefore = #run.decisionTrace
+			self:AppendTrace(run, partyId, command, argument, stop)
+			if eraseTrace and #run.decisionTrace > rowsBefore then run.decisionTrace[#run.decisionTrace].eraseTrace = true end
+		end
 		run.stopReason = stop
 		return { ok = true, code = "OK", run = run, stopReason = stop,
 			rivalRetreated = rivalRetreated, rewardSummaryCandidate = actionResult.rewardSummaryCandidate }
@@ -509,6 +547,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		-- Relocates the party and clears the previous node's optional arrival presentation marker.
 		local party = partyIn
 		party.nodeFunctionAmbush = nil
+		party.nodeFunctionEvade = nil
 		party.deferredNodeFunction = false
 		party.deferredNodeId = ""
 		party.deferredNodeReason = ""
@@ -522,6 +561,11 @@ script ManualExplorationCommandDomainLogic extends Logic
 				and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_NODE_CAPACITY_DEFEATED")
 				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_NODE_CAPACITY_ACTIVE"))
 			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NODE_CAPACITY_NORMAL")
+		local retreating = _TacticalGearCombatDomainLogic:IsRetreatMovePending(party)
+		if retreating and _ExplorationRunQueryLogic:CountActivePartiesAtNode(run, destinationNodeId, party.partyId) >= nodeCapacity then
+			-- A smoke retreat picks another neighbour; a full node costs nothing and keeps the move.
+			return "NODE_CONGESTED"
+		end
 		if _ExplorationRunQueryLogic:CountActivePartiesAtNode(run, destinationNodeId, party.partyId) >= nodeCapacity then
 			-- Sequential simulation uses the global gauge ordering as the documented same-tick tie breaker.
 			_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, party.supply
@@ -539,19 +583,39 @@ script ManualExplorationCommandDomainLogic extends Logic
 		local moveCost = _DungeonExplorationRulesLogic:GetMoveSupplyCost(party.snapshots or {},
 			run.dungeonTheme or "",
 			run.environment.unstable == true)
-		if (party.freeMoveCredits or 0) > 0 then
+		if retreating then
+			moveCost = 0
+		elseif (party.freeMoveCredits or 0) > 0 then
 			party.freeMoveCredits -= 1
 			moveCost = 0
 			log("DE-EVENT FREE_MOVE remaining=" .. tostring(party.freeMoveCredits))
 		end
+		if party.moveEraseTrace == true then
+			-- Covering the tracks costs the tactical supply on top of the road and leaves no trace gain (2026-10-25).
+			moveCost += _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TACTICAL_ACTION_SUPPLY_COST")
+			log("[VRF] DE-TACTICAL ERASE_MOVE party=" .. tostring(party.partyId) .. " to=" .. tostring(destinationNodeId))
+		else
+			party.trace = math.min(percentCap, party.trace
+				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MOVE_TRACE_GAIN"))
+		end
 		_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, party.supply - moveCost))
-		party.trace = math.min(percentCap, party.trace
-			+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MOVE_TRACE_GAIN"))
 		party.lastNodeId = party.nodeId
 		party.lastMoveRequestedNodeId = requestedNodeId
 		party.lastMoveActualNodeId = destinationNodeId
 		party.discoveredNodeTypes[destinationNodeId] = _ExplorationRunQueryLogic:GetDiscoveryNodeType(run, destinationNodeId)
 		_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, destinationNodeId, party.lastNodeId)
+		if retreating and _TacticalGearCombatDomainLogic:ConsumeRetreatMove(run, party) then
+			-- A retreat waypoint: like a pushback via-node, nothing on it fires.
+			return "NONE"
+		end
+		-- Entering a rest node restores every member (2026-10-24), before a trap or squad on it can act.
+		local rested = _ManualExplorationPartyDomainLogic:ApplyRestArrivalHeal(run, party)
+		if rested ~= nil and rested.ok == false then return "FAILURE:" .. tostring(rested.code) end
+		-- A tactical trap springs only on a real move onto its node (never a pushback or retreat waypoint).
+		local trapped = _TacticalGearRunDomainLogic:TriggerTrapOnArrival(run, party, destinationNodeId)
+		if trapped ~= nil and trapped.ok == false then
+			log_error("DE-TACTICAL TRAP_APPLY_FAILED code=" .. tostring(trapped.code))
+		end
 		local other = _ExplorationRunQueryLogic:FindOtherPartyAtNode(run, party)
 		if other ~= nil then
 			-- A squad collision always precedes the destination node function. Boss nodes are exempt.
@@ -586,6 +650,17 @@ script ManualExplorationCommandDomainLogic extends Logic
 			return "NONE"
 		end
 		return _ManualExplorationNodeDomainLogic:HandleNode(run, party)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ParseMoveArgument(string argument)
+		-- Splits the optional trace-erasing suffix off a MOVE_PARTY argument; any other suffix is kept as-is.
+		local suffix = "|ERASE_TRACE"
+		local raw = argument or ""
+		if string.len(raw) > string.len(suffix) and string.sub(raw, -string.len(suffix)) == suffix then
+			return { nodeId = string.sub(raw, 1, string.len(raw) - string.len(suffix)), eraseTrace = true }
+		end
+		return { nodeId = raw, eraseTrace = false }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -66,7 +66,8 @@ class ObjectiveClaimCycleRegression(unittest.TestCase):
             progress = _ObjectiveProgressLogic
             quests, achievements = _PlayerQuestProgressComponent, _PlayerAchievementProgressComponent
             resources, inventory = _PlayerResourceComponent, _PlayerInventoryComponent
-            coordinator = { WriteInProgress = false, MarkDomainDirty = function() end }
+            -- _T is the engine per-instance table every component has; the UoW request-unit port writes to it.
+            coordinator = { _T = {}, WriteInProgress = false, MarkDomainDirty = function() end }
             manager = { LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end }
             owner = { GetComponent = function(self, name)
                 if name == "script.PlayerQuestProgressComponent" then return quests end

@@ -187,6 +187,25 @@ class DiscordTests(unittest.TestCase):
             row.outcome='TERMINAL';d:QueueIncident(row);assert(#d._T.incidentPending==1)
         ''')
 
+    def test_leave_save_failure_is_a_direct_alert_with_its_own_title(self):
+        self.lua.execute('''
+            local row=incidentRecord('leave','leave-profile');row.stage='LEAVE';row.outcome='UNRESOLVED'
+            row.operation='USER_LEAVE';row.resolution='LEAVE_SAVE_FAILED';row.originEventType='WRITE_UNCERTAIN'
+            d:QueueIncident(row);assert(#d._T.incidentPending==1)
+            local p=_HttpService:JSONDecode(d:IncidentPayload(row))
+            assert(p.embeds[1].title=='DungeonExplorers 퇴장 저장 실패 알림')
+        ''')
+
+    def test_protected_login_alerts_except_credit_exhaustion(self):
+        self.lua.execute('''
+            local row=incidentRecord('shell','new-profile');row.stage='LOAD';row.outcome='READ_ONLY'
+            row.resolution='BOOTSTRAP_PAYLOAD_INCOMPLETE';d:QueueIncident(row);assert(#d._T.incidentPending==1)
+            local p=_HttpService:JSONDecode(d:IncidentPayload(row))
+            assert(p.embeds[1].title=='DungeonExplorers 로그인 보호 모드 진입 알림')
+            row=incidentRecord('quota','quota-profile');row.stage='LOAD';row.outcome='READ_ONLY'
+            row.resolution='BATCH_GET_1000005';d:QueueIncident(row);assert(#d._T.incidentPending==1)
+        ''')
+
     def test_terminal_kick_and_disconnect_are_one_notification(self):
         self.lua.execute('''
             local row=incidentRecord('fatal');row.stage='TERMINAL';row.outcome='TERMINAL'
@@ -412,6 +431,20 @@ class DiscordTests(unittest.TestCase):
             row.resolution='ATOMIC_COMMIT_UNCERTAIN'
             local body=_HttpService:JSONDecode(d:IncidentPayload(row)).embeds[1]
             assert(not string.find(body.description,'로딩',1,true), 'save failure was mislabeled as login failure')
+        ''')
+
+    def test_write_uncertain_title_is_distinct_from_login_failure(self):
+        self.lua.execute('''
+            local row=incidentRecord();row.outcome='TERMINAL';row.originEventType='WRITE_UNCERTAIN'
+            row.requestKind='PickLeagueRewardChest';row.nativeWriteCode=1000001;row.confirmationReadCode=1000006
+            row.terminalTransitionLocation='Shared/Persistence/PlayerDBManagerComponent.mlua:851'
+            local body=_HttpService:JSONDecode(d:IncidentPayload(row)).embeds[1]
+            assert(string.find(body.title,'저장 결과 미확정',1,true))
+            local requestFound=false
+            for _,field in ipairs(body.fields) do
+              if field.name=='원인 / 요청 종류' then requestFound=string.find(field.value,'PickLeagueRewardChest',1,true)~=nil end
+            end
+            assert(requestFound)
         ''')
 
     def test_late_inquiry_read_cannot_start_delivery_in_next_runtime(self):

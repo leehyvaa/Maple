@@ -130,7 +130,7 @@ test("DataStorage request sites equal the reviewed inventory and never exceed P0
   assert.ok(live.length <= storageFixture.p0.total);
 });
 
-test("DataStorage site scanner ignores strings and comments and records the enclosing method", () => {
+test("DataStorage site scanner ignores strings, comments and HttpService calls and records the enclosing method", () => {
   const { dataStorageSites } = graph;
   const temp = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "de-ds-"));
   const desk = path.join(temp, "RootDesk", "MyDesk");
@@ -138,7 +138,8 @@ test("DataStorage site scanner ignores strings and comments and records the encl
   fs.writeFileSync(path.join(desk, "Probe.mlua"), [
     "@Logic", "script ProbeLogic extends Logic", "\tmethod void Save(table storage)",
     "\t\t-- storage:SetAndWait(\"x\", \"y\")", "\t\tlocal text = \"storage:GetAndWait(k)\"",
-    "\t\tlocal code = storage:BatchSetAndWait(values)", "\tend", "end", ""].join("\n"));
+    "\t\tlocal code = storage:BatchSetAndWait(values)", "\t\tlocal page = _HttpService:GetAndWait(url)",
+    "\tend", "end", ""].join("\n"));
   try {
     assert.deepEqual(dataStorageSites(temp), [{ className: "ProbeLogic", method: "Save", api: "BatchSetAndWait", mode: "AndWait" }]);
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }

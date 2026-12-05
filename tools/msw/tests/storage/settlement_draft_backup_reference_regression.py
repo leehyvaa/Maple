@@ -21,7 +21,10 @@ class SettlementDraftBackupReferenceRegression(unittest.TestCase):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.inputs = {}
         sources = {
-            SOURCE: {"ReadSnapshot", "Preserve", "CollectReferences", "ReadSource", "Fingerprint"},
+            # f84baa32f split Preserve into a frozen, resumable plan (prepare/gather/copy/verify/publish).
+            SOURCE: {"ReadSnapshot", "Preserve", "CollectRootReferences", "CollectReferences", "ReadSource", "Fingerprint",
+                "BackupFailure", "BackupRead", "BackupWrite", "PrepareBackupPlan", "GatherBackupPlan",
+                "ContinueBackupCopies", "VerifyRetainedBackup"},
             "RootDesk/MyDesk/Exploration/State/PlayerRunStateComponent.mlua":
                 {"BuildEphemeralHeader", "IsEphemeralHeader", "PrepareRunClaim"},
             "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua":
@@ -136,6 +139,11 @@ class SettlementDraftBackupReferenceRegression(unittest.TestCase):
                 end}
                 return backup:ReadSnapshot({storage=port},manifest)
             end
+            function newLogin()
+                -- Preserve freezes one plan per bootstrap context (f84baa32f); a later login starts fresh.
+                storageContext={storage=storage,originalPayloads=roots,
+                    recoveryIsolatedDomains=storageContext.recoveryIsolatedDomains}
+            end
             function refreshRoots()
                 roots.ActiveRun=_HttpService:JSONEncode(manualHeader)
                 roots.PendingJobs=_HttpService:JSONEncode({schemaVersion=1,jobs={AUTO=autoHeader}})
@@ -172,6 +180,7 @@ class SettlementDraftBackupReferenceRegression(unittest.TestCase):
             assert(result.ok and result.requiresExternalReconciliation)
             assert(result.values[mk]==mr and result.values[ak]==ar)
             assert(result.values.ActiveRun==roots.ActiveRun)
+            newLogin()
             assert(backup:Preserve(storageContext,{'ActiveRun','PendingJobs'}).retained)
             assert(#writes==5,'retained immutable graph must not be rewritten')
             for i,entry in ipairs(manifest.entries) do
@@ -389,6 +398,92 @@ class SettlementDraftBackupReferenceRegression(unittest.TestCase):
             assert(not result.ok and result.code=='BACKUP_COPY_FAILED')
             assert(#writes==0 and db['recovery:'..backup.ReleaseId]==nil)
             assert(db[mk]~=nil and db[ak]~=nil and storageContext.originalPayloads.ActiveRun==roots.ActiveRun)
+        """)
+
+    def test_row_73_reference_key_limit_stops_before_read_or_copy(self):
+        self.lua.execute("""
+            records()
+            for i=1,512 do context.keys[i]='already-'..tostring(i) end
+            local result=backup:ReadSource(context,'unread-reward-draft')
+            assert(not result.ok and result.code=='BACKUP_KEY_LIMIT')
+            assert(next(reads)==nil and #writes==0 and #context.keys==512)
+            local cycle={};cycle.loop=cycle
+            result=backup:CollectReferences(context,cycle,0)
+            assert(not result.ok and result.code=='BACKUP_DEPTH_LIMIT' and #writes==0)
+        """)
+
+    def test_row_74_existing_invalid_manifest_copy_and_root_are_never_overwritten(self):
+        self.lua.execute("""
+            for _,kind in ipairs({'future','duplicate_root','missing_copy','fingerprint','missing_root'})do
+                local mk,ak=records()
+                assert(backup:Preserve(storageContext,{'ActiveRun','PendingJobs'}).ok)
+                local key='recovery:'..backup.ReleaseId
+                local manifest=_HttpService:JSONDecode(db[key])
+                if kind=='future' then manifest.schemaVersion=2
+                elseif kind=='duplicate_root' then manifest.roots[2]=manifest.roots[1]
+                elseif kind=='missing_copy' then db[manifest.entries[1].backupKey]=nil
+                elseif kind=='fingerprint' then manifest.entries[1].fingerprint=0
+                else
+                    for i,entry in ipairs(manifest.entries)do
+                        if entry.sourceKey=='ActiveRun' then table.remove(manifest.entries,i);break end
+                    end
+                end
+                db[key]=_HttpService:JSONEncode(manifest)
+                local before=_MasterDataValueLogic:CopyValue(db)
+                local count=#writes
+                newLogin()
+                local result=backup:Preserve(storageContext,{'ActiveRun','PendingJobs'})
+                assert(not result.ok and #writes==count,'invalid old backup was overwritten')
+                for stored,raw in pairs(before)do assert(db[stored]==raw)end
+                assert(db[mk]~=nil and db[ak]~=nil and storageContext.originalPayloads.ActiveRun==roots.ActiveRun)
+            end
+        """)
+
+    def test_isolated_mail_is_copied_without_decoding_other_drafts_still_checked(self):
+        self.lua.execute("""
+            mk,ak=records()
+            _PersistenceDomainRegistryLogic.GetStorageKeys=function()
+                return {'ActiveRun','PendingJobs','GeneralMail'} end
+            roots.GeneralMail='malformed mail with original bytes'
+            storageContext.recoveryIsolatedDomains={GeneralMail='DECODE_FAILED'}
+            local result=backup:Preserve(storageContext,{'ActiveRun','PendingJobs','GeneralMail'})
+            assert(result.ok)
+            local manifest=_HttpService:JSONDecode(db['recovery:'..backup.ReleaseId])
+            assert(manifest.opaqueDomains.GeneralMail and manifest.dependencyCompleteness=='UNKNOWN')
+            local restored=backup:ReadSnapshot({storage=storage},manifest)
+            assert(restored.ok and restored.dependencyCompleteness=='UNKNOWN')
+            assert(restored.requiresExternalReconciliation)
+            assert(restored.values.GeneralMail==roots.GeneralMail)
+            assert(restored.values[mk]==db[mk] and restored.values[ak]==db[ak])
+            local count=#writes
+            newLogin()
+            assert(backup:Preserve(storageContext,{'ActiveRun','PendingJobs','GeneralMail'}).retained)
+            assert(#writes==count,'retained raw backup must not write again')
+            assert(roots.GeneralMail=='malformed mail with original bytes')
+        """)
+
+    def test_opaque_root_does_not_waive_valid_roots_missing_reward_draft(self):
+        self.lua.execute("""
+            mk,ak=records()
+            _PersistenceDomainRegistryLogic.GetStorageKeys=function()
+                return {'ActiveRun','PendingJobs','GeneralMail'} end
+            roots.GeneralMail='broken'
+            storageContext.recoveryIsolatedDomains={GeneralMail='DECODE_FAILED'}
+            db[mk]=nil
+            local result=backup:Preserve(storageContext,{'ActiveRun','PendingJobs','GeneralMail'})
+            assert(not result.ok and result.code=='BACKUP_SOURCE_MISSING')
+            assert(#writes==0,'cannot announce a complete readable reward graph')
+        """)
+
+    def test_unisolated_malformed_root_is_not_silently_treated_as_opaque(self):
+        self.lua.execute("""
+            records()
+            _PersistenceDomainRegistryLogic.GetStorageKeys=function()
+                return {'ActiveRun','PendingJobs','GeneralMail'} end
+            roots.GeneralMail='broken'
+            local result=backup:Preserve(storageContext,{'ActiveRun','PendingJobs','GeneralMail'})
+            assert(not result.ok and result.code=='BACKUP_DECODE_FAILED')
+            assert(#writes==0)
         """)
 
 

@@ -105,9 +105,9 @@ class ConsumableUseCatalog(unittest.TestCase):
             characters.CreateWorkingCopy=function(self)return _HttpService:JSONDecode(self.PayloadJson) end
             characters.ReplaceData=function(self,data)self.PayloadJson=_HttpService:JSONEncode(data) end
             characters.RestorePayload=function(self,text)self.PayloadJson=text end
-            local coordinator={WriteInProgress=false}
+            local coordinator={WriteInProgress=false,_T={}}
             saveOk=false;saveCount=0
-            local manager={LoadComplete=true,LoadSucceeded=true,
+            local manager={LoadComplete=true,LoadSucceeded=true,RequestReady=true,_T={},
                 MarkDomainsDirty=function()end,
                 SaveDomainsAtomicAndWait=function()
                     saveCount=saveCount+1
@@ -156,6 +156,7 @@ class ConsumableUseCatalog(unittest.TestCase):
         self.h.load_class("PersistenceUnitOfWorkLogic", only={
             "Begin", "Commit", "ChangedEntries", "Rollback", "CanBufferExploration"})
         self.h.load_class("SkillMasteryUILogic", only={"Confirm", "Close", "SetOpen", "TotalSpend"})
+        self.h.load_class("UIRequestWaitLogic")
         result = self.h.lua.eval("""function()
             _ExpeditionMaintenanceRosterPolicyLogic={StackableCount=function(_, snapshot, itemId)
                 return (snapshot.stackables or {})[itemId] or 0
@@ -185,10 +186,11 @@ class ConsumableUseCatalog(unittest.TestCase):
             characters.ReplaceData=function(self, data) self.PayloadJson=_HttpService:JSONEncode(data) end
             characters.RestorePayload=function(self, text) self.PayloadJson=text end
             saveCount=0
-            local manager={LoadComplete=true, LoadSucceeded=true, MarkDomainsDirty=function() end,
+            local manager={LoadComplete=true, LoadSucceeded=true, RequestReady=true,_T={}, MarkDomainsDirty=function() end,
                 SaveDomainsAtomicAndWait=function() saveCount=saveCount+1 return true end,
                 BuildClientSnapshotJson=function() return "snapshot" end}
-            local coordinator={WriteInProgress=false}
+            -- This catalog/UI fixture ports account scheduling; authored RPC, item debit and UoW still execute.
+            local coordinator={WriteInProgress=false,_T={},RunAccountOperation=function(_,kind,write,invoke)return invoke()end}
             local entity={Id="entity-1", PlayerComponent={UserId="user-1", ProfileCode="profile-1"}, _T={}}
             local bridge={Entity=entity, _T={}, ValidateCaller=function() return "OK" end,
                 SendApplicationResult=function() end, SendLegacyResult=function() end}
@@ -224,7 +226,11 @@ class ConsumableUseCatalog(unittest.TestCase):
             _ExpeditionMaintenanceUILogic={TrackChildSkillMutation=function(_,operation,action,characterId)
                 assert(operation=="UseMasteryItem" and characterId=="c1" and action~="")
                 tracked=tracked+1
+                return {current=function()return true end,read=function()end,release=function()end,failed=function()end}
             end}
+            ui.MutationRequestPort=function(op,id,character,screen)
+                return _ExpeditionMaintenanceUILogic:TrackChildSkillMutation(op,id,character,screen)
+            end
             ui.ItemId="mastery_stone_b"
             ui.CharacterId="c1"
             ui.InventoryVersion=4

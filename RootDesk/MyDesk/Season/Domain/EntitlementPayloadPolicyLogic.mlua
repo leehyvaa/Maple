@@ -1,0 +1,44 @@
+@Logic
+script EntitlementPayloadPolicyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table ValidateStoredConvenience(table convenience)
+		-- Validate present ownership and receipt branches before the legacy missing-field completion touches them.
+		if convenience == nil then return {ok=true} end
+		if type(convenience) ~= "table" or (convenience.schemaVersion ~= nil and convenience.schemaVersion ~= 1) then
+			return {ok=false,code="CONVENIENCE_SCHEMA_INVALID",changed=false}
+		end
+		local pass = convenience.monthlyPass
+		if pass ~= nil then
+			if type(pass) ~= "table" then return {ok=false,code="MONTHLY_PASS_STATE_INVALID",changed=false} end
+			for _, key in ipairs({"expiresAtUtcMs","lastDailyGrantDay"}) do
+				local value = pass[key]
+				local minimum = key == "lastDailyGrantDay" and -1 or 0
+				if value ~= nil and (type(value) ~= "number" or value ~= value or value < minimum
+					or value > 9007199254740991 or math.floor(value) ~= value) then
+					return {ok=false,code="MONTHLY_PASS_STATE_INVALID",changed=false}
+				end
+			end
+		end
+		for _, key in ipairs({"cosmetics","champions"}) do
+			local branch = convenience[key]
+			if branch ~= nil and (type(branch) ~= "table" or (branch.schemaVersion ~= nil and branch.schemaVersion ~= 1)) then
+				return {ok=false,code="CONVENIENCE_OWNERSHIP_INVALID",changed=false}
+			end
+		end
+		local champions = convenience.champions
+		if type(champions) == "table" then
+			for _, key in ipairs({"titles","claims"}) do
+				local branch = champions[key]
+				if branch ~= nil and (type(branch) ~= "table" or (branch.schemaVersion ~= nil and branch.schemaVersion ~= 1)) then
+					return {ok=false,code="CONVENIENCE_RECEIPT_INVALID",changed=false}
+				end
+			end
+			if champions.claimOrder ~= nil and type(champions.claimOrder) ~= "table" then
+				return {ok=false,code="CONVENIENCE_RECEIPT_INVALID",changed=false}
+			end
+		end
+		return {ok=true}
+	end
+
+end

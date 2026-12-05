@@ -39,6 +39,8 @@ class CombatDamageContractRegression(unittest.TestCase):
         # Native catalog lookup supplies metadata; passive behavior is the authored CSV above.
         metadata = h.load_class("SkillDefinitionCatalogLogic", {"HasNormalizedTag"})
         metadata.GetSkill = lambda _, skill_id: h.lua.table_from({"id": skill_id})
+        # Combat passives read existing slot definitions through the owned-skill boundary (a68c9f651).
+        metadata.GetOwnedSkill = metadata.GetSkill
         h.lua.execute("""
             source={id='S',team='MONSTER',alive=true,hp=100,maxHp=100,cell=20,
                 statuses={},mp=0,maxMp=3,attack=100,magic=100,basicSkill={id='BASIC'}}

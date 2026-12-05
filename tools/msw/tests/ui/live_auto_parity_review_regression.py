@@ -106,7 +106,7 @@ class LiveAutoParityReview(unittest.TestCase):
             _UtilLogic.ElapsedSeconds=22;live:Poll('default')
             assert(live.StepPaused and reset==1 and #requests==0)
             _UtilLogic.ElapsedSeconds=24;live:Poll('default')
-            assert(#requests==1 and requests[1].command=='AUTO_LOAD')
+            assert(#requests==0 and #observations==1)
             assert(live.DeferredAcknowledgement=='')
         ''')
 
@@ -125,18 +125,25 @@ class LiveAutoParityReview(unittest.TestCase):
             assert(#routes==1 and routes[1].action=='RESUME_MANUAL' and #requests==0)
             _UIScreenStateLogic.CurrentScreen='MANUAL_DUNGEON';live:Resume('default')
             _UtilLogic.ElapsedSeconds=100;live:Poll('default');assert(#requests==0)
-            live:RequestTakeover('default');_UtilLogic.ElapsedSeconds=101;live:Poll('default')
-            assert(#requests==1 and requests[1].command=='AUTO_LOAD')
+            live:RequestTakeover('default');_UtilLogic.ElapsedSeconds=102;live:Poll('default')
+            assert(#requests==0 and #observations==1)
         ''')
 
     def test_load_failure_exposes_existing_exit_as_well_as_takeover_retry(self):
         # Load the production control renderer; the generic replay fixture stubs it for unrelated tests.
         from mlua_test_harness import create_harness
-        h=create_harness();h.load_class('LiveAutoExplorationUILogic', {'Install','RenderControls','ScheduleRecovery'})
+        h=create_harness();h.load_class('LiveAutoExplorationUILogic', {'Install','RenderControls','ScheduleRecovery','GetContext','RecoveryState','TrackLiveRequest','RecoveryPorts','ReleaseLiveWait'})
+
+        for name in ('UIRequestWaitLogic','LiveAutoRequestRecoveryLogic'):h.load_class(name)
         h.lua.execute('''
             local live=_LiveAutoExplorationUILogic
             live.MapTakeoverButton=nil;live.CombatTakeoverButton=nil;live.JobId='job'
-            local c={CloseButton={Entity={Enable=false}},StatusText={}}
+            _UIScreenStateLogic={CurrentScreen='MANUAL_DUNGEON'}
+            live._T={};local id='';live.CloseNodePresentation=function()end;live.RestoreAutomaticChoiceMarks=function()end
+            _SupplyBlackoutOverlayLogic={CancelEscapeWait=function()end,CancelPredictedBlackout=function()end}
+            local c={CloseButton={Entity={Enable=false}},StatusText={},SetPendingRequestId=function(v)id=v end,
+                GetPendingRequestId=function()return id end,SetRequestPhase=function()end,SetRequestDeadline=function()end,
+                GetLoadingTicket=function()return ''end,GetSessionActive=function()return true end}
             live:Install('default',c)
             _UtilLogic.ElapsedSeconds=10
             _ManualExplorationRequestViewPolicyLogic={FormatAutoRequestError=function(_,code)return code end}
@@ -145,6 +152,39 @@ class LiveAutoParityReview(unittest.TestCase):
             assert(c.CloseButton.Entity.Enable and c.CloseButton.Enable)
             live.StepPaused=false;live:RenderControls();assert(not c.CloseButton.Entity.Enable)
             live.StepPaused=true;live.JobId='';live:RenderControls();assert(not c.CloseButton.Entity.Enable)
+        ''')
+
+    def test_missing_outcome_route_is_requested_once_then_releases_the_wait(self):
+        self.prepare_node_presentation()
+        self.lua.execute('''
+            local c=live:GetContext('default');local result=nodeResult('N01',1)
+            result.nodePresentation=nil
+            result.activityRewardSummary={sourceActionId='job:input:2',sourceKind='RIVAL',outcome='LOSS'}
+            c.DispatchImmediateRewardSummary=function()return true end
+            c.HasPendingCombatOutcome=function()return true end
+            live:ApplyLiveResult('default','COMMAND:AUTO_STEP',result)
+            view.ScreenRoot.Enable=false;_UIScreenStateLogic.CurrentScreen='NODE'
+            _UtilLogic.ElapsedSeconds=12;live:Poll('default');assert(#routes==1)
+            _UtilLogic.ElapsedSeconds=20;live:Poll('default')
+            assert(#routes==1 and live._T.rewardRoute==nil and live.DeferredNodeResult==nil and live.StepPaused)
+            _UtilLogic.ElapsedSeconds=100;live:Poll('default');assert(#routes==1 and #requests==0)
+        ''')
+
+    def test_visible_reward_is_intentional_but_missing_return_has_a_deadline(self):
+        self.prepare_node_presentation()
+        self.lua.execute('''
+            local c=live:GetContext('default');local result=nodeResult('N01',1)
+            result.nodePresentation=nil
+            result.activityRewardSummary={sourceActionId='job:input:2',sourceKind='MINING',outcome='GAIN'}
+            c.DispatchImmediateRewardSummary=function()return true end
+            live:ApplyLiveResult('default','COMMAND:AUTO_STEP',result)
+            _UIScreenStateLogic.CurrentScreen='REWARD_SUMMARY'
+            _UtilLogic.ElapsedSeconds=11;live:Poll('default');assert(live.PresentationPhase=='REWARD')
+            _UtilLogic.ElapsedSeconds=100;live:Poll('default');assert(#routes==0 and live.PresentationPhase=='REWARD')
+            _UIScreenStateLogic.CurrentScreen='NODE';view.ScreenRoot.Enable=false
+            _UtilLogic.ElapsedSeconds=101;live:Poll('default');assert(#routes==0)
+            _UtilLogic.ElapsedSeconds=103;live:Poll('default')
+            assert(#routes==1 and live._T.rewardRoute==nil and #requests==0)
         ''')
 
     def test_trap_then_site_applies_each_phase_resource_state_after_its_action(self):

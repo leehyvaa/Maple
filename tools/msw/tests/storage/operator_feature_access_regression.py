@@ -279,6 +279,7 @@ class OperatorFeatureAccessTests(unittest.TestCase):
 
     def test_default_banner_is_dormant_until_operator_registers_due_notice(self):
         self.lua.execute('''
+            _UtilLogic.ElapsedSeconds=0 -- explicit native monotonic clock for banner spacing
             assert(flags.GM_MESSAGE_ENABLED and messages.WELCOME==nil)
             scheduler:RebuildSchedule(); scheduler:OnUpdate(1)
             assert(#notices==0 and next(scheduler.NextAtById)==nil)
@@ -366,10 +367,12 @@ class OperatorFeatureAccessTests(unittest.TestCase):
     def prepare_console(self):
         sys.path.insert(0, str(ROOT / 'tools/msw/tests/ui'))
         from operator_ui_fixture import bind_handlers
-        self.h.load_class('OperatorCommandConsoleUILogic')
+        for name in ('UIRequestWaitLogic','OperatorReadWaitLogic','OperatorCommandWaitLogic','OperatorCommandConsoleUILogic'):
+            self.h.load_class(name)
         bind_handlers(self.h, 'OperatorCommandConsoleUILogic')
         self.lua.execute('''
             maker=true; published=false
+            _UserService.LocalPlayer=players.operator
             _FeatureClientLogic:ApplySnapshot({},true,true)
             console=_OperatorCommandConsoleUILogic
             console.ScreenRoot={Enable=false}; console.ResultText={Text=''}; console.ReportOutput={Text=''}; console.CommandInput={Text='notice test'}
@@ -425,7 +428,7 @@ class OperatorFeatureAccessTests(unittest.TestCase):
         self.lua.execute('''
             console:OpenAuthorizedConsole(true,{})
             local old=console.AuthorizationRequestId
-            console:OnUpdate(console:GetPolicy().OPS_UI_COMMAND_TIMEOUT_SECONDS+1)
+            _UIRequestWaitLogic:Advance(10)
             assert(console.AuthorizationRequestId=='' and closed==1, 'console authorization stayed pending forever')
             assert(not console.AuthorizationReady)
             console_reply(old,true)
@@ -478,36 +481,22 @@ class OperatorFeatureAccessTests(unittest.TestCase):
         ''')
 
     def test_operator_workspace_authorization_timeout_allows_fresh_entry(self):
-        sys.path.insert(0, str(ROOT / 'tools/msw/tests/ui'))
-        from operator_ui_fixture import bind_handlers
-        self.h.load_class('OperationsAdminUILogic', {'Open', 'Close', 'RefreshSnapshot', 'OnUpdate', 'GetPolicy', 'AuthorizationUnavailable'})
-        bind_handlers(self.h, 'OperationsAdminUILogic')
-        self.lua.execute('''
-            admin=_OperationsAdminUILogic; admin.ScreenRoot={Enable=false}; admin.ConfirmPopup={Enable=false}
-            admin.StatusText={Text=''}; admin.GetBridge=function()return {}end; admin.Copy=function(_,key)return key end
-            home=0; adminQueries=0
-            _OperatorWorkspaceViewSupportLogic={SetOwnRoleState=function()end,SetText=function()end}
-            _OperatorWorkspaceUILogic={Enter=function()end}
-            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
-            _GameRequestBridgeFeatureLogic={RequestGetOperatorCommands=function()adminQueries=adminQueries+1 end}
-            _UIScreenStateLogic={Navigate=function(_,action)assert(action=='OPEN_PRODUCT_HOME'); home=home+1; admin.ScreenRoot.Enable=false end}
-            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,raw)return _HttpService:JSONDecode(raw)end}
-            admin:Open(); local old=admin.AuthorizationRequestId
-            admin:OnUpdate(admin:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS+1)
-            assert(admin.AuthorizationRequestId=='' and home==0 and admin.ScreenRoot.Enable, 'timeout closed the workspace')
-            admin:OnAuthorizationResult({Topic='REQUEST_RESULT',Action='GetOperatorCommands',PayloadJson=_HttpService:JSONEncode({
-                clientActionId=old,ok=true,payloadJson='{}'})})
-            assert(admin.ScreenRoot.Enable, 'late authorization changed the retained page')
-            admin:Open(); local fresh=admin.AuthorizationRequestId
-            assert(fresh~='' and fresh~=old and adminQueries==2)
-            admin.AuthorizationRequestId=''; admin:RefreshSnapshot()
-            admin:OnUpdate(admin:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS+1)
-            assert(admin.AuthorizationRequestId=='' and home==0 and not admin.SnapshotRefresh)
-            admin:Open(); old=admin.AuthorizationRequestId; admin:Close()
-            admin:OnAuthorizationResult({Topic='REQUEST_RESULT',Action='GetOperatorCommands',PayloadJson=_HttpService:JSONEncode({
-                clientActionId=old,ok=true,payloadJson='{}'})})
-            assert(admin.AuthorizationRequestId=='' and home==1 and not admin.ScreenRoot.Enable)
-        ''')
+        # Reuse actual admin/deadline composition instead of a stale selective facade stub.
+        sys.path.insert(0, str(ROOT / 'tools/msw/tests/resilience'))
+        from operator_authorization_wait_regression import OperatorAuthorizationWaitTests
+        actual=OperatorAuthorizationWaitTests();actual.setUp()
+        actual.lua.execute("""
+            enabled=false;v:Open();local old=wire[1]
+            advance(2);advance(8)
+            assert(v.AuthorizationRequestId=='' and v.ScreenRoot.Enable and not v.CanInspectAccount)
+            v:Open();local fresh=wire[2]
+            assert(fresh~=old and #wire==2)
+            authReply(old);assert(not v.CanInspectAccount and v.AuthorizationRequestId==fresh)
+            authReply(fresh);assert(v.CanInspectAccount)
+            v:RefreshSnapshot();advance(2);advance(8)
+            assert(v.AuthorizationRequestId=='' and v.ScreenRoot.Enable and v.CanInspectAccount)
+            v:Close();authReply(wire[3]);assert(not v.CanInspectAccount and navigated==1)
+        """)
 
     def test_banner_hides_after_notice_duration(self):
         self.lua.execute('''

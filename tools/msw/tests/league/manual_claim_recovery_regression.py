@@ -125,8 +125,8 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
             _LeagueProjectionSupportLogic.BuildLeagueView=function(self,data)
                 return {settlement=copy(data.pendingSettlement), currentRound=data.season.currentRound}
             end
-            coordinator={WriteInProgress=false, MarkDomainDirty=function(self,key) dirty[key]=true end}
-            manager={LoadComplete=true, LoadSucceeded=true, RequestReady=true,
+            coordinator={_T={},WriteInProgress=false, MarkDomainDirty=function(self,key) dirty[key]=true end}
+            manager={_T={},LoadComplete=true, LoadSucceeded=true, RequestReady=true,
                 MarkDomainsDirty=function(self,keys) for _,key in ipairs(keys) do dirty[key]=true end end,
                 SaveDomainsAtomicAndWait=function(self,keys,reason)
                     table.insert(writes,{keys=copy(keys),reason=reason})

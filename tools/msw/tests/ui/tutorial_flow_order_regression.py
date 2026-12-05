@@ -18,6 +18,8 @@ class TutorialFlowOrderRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
+        self.h.load_class("UIRequestWaitLogic")
+        self.h.load_class("TutorialRequestRecoveryLogic")
         with (ROOT / "RootDesk/MyDesk/Data/Catalogs/TutorialStepData.csv").open(
                 encoding="utf-8-sig", newline="") as source:
             rows = list(csv.DictReader(source))

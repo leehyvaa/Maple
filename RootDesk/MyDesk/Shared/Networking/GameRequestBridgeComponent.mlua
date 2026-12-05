@@ -50,6 +50,21 @@ script GameRequestBridgeComponent extends Component
 	property string CachedStaticContentJson = ""
 	property string CachedDomainStamp = ""
 	property number SnapshotCacheAge = 0
+	property table ResilienceMetricPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterResilienceMetricPort(table port)
+		-- Server composition supplies memory-only observation capabilities, never storage operations.
+		self.ResilienceMetricPort = port
+	end
+
+	property table RequestQueuePort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterRequestQueuePort(table port)
+		-- Server composition supplies the serialized queue probe so this channel never names the support bridge above it.
+		self.RequestQueuePort = port
+	end
 
 	@HideFromInspector
 	property any LoadPort = nil
@@ -107,6 +122,19 @@ script GameRequestBridgeComponent extends Component
 	method void RequestLoadThroughPort(string requestId)
 		-- Sends one Load RPC through the installed session port.
 		self:RunWhenWired(function()
+			self._T.loadRetries = self._T.loadRetries or {}
+			local pending = self._T.loadRetries[requestId]
+			if pending == nil then
+				local count, oldestId, oldestAge = 0, "", -1
+				for id, entry in pairs(self._T.loadRetries) do
+					count += 1
+					if (entry.elapsed or 0) > oldestAge then oldestId, oldestAge = id, entry.elapsed or 0 end
+				end
+				if count >= 128 then self:CancelLoadRetry(oldestId) end
+				pending = { attempts = 0, elapsed = 0, nextDue = 12, inFlight = true, timerId = 0 }
+				self._T.loadRetries[requestId] = pending
+			end
+			pending.inFlight = true
 			self._T.latestSnapshotLoad = { requestId = requestId, epoch = self._T.snapshotLoadEpoch or 0 }
 			local loadPort = self.LoadPort
 			loadPort(requestId)
@@ -126,6 +154,7 @@ script GameRequestBridgeComponent extends Component
 	method void OnUpdate(number delta)
 		-- Bound freshness even if a timer changes the server while no response is in flight.
 		self.SnapshotCacheAge += math.max(0, delta)
+		self:AdvanceLoadRecovery(delta)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -146,7 +175,8 @@ script GameRequestBridgeComponent extends Component
 			return
 		end
 		log("DE-PH1 LOCALE_OK")
-		self:RequestLoadThroughPort("load-" .. _UtilLogic:NewGuid())
+		self._T.bootstrapReadId = "load-" .. _UtilLogic:NewGuid()
+		self:RequestLoadThroughPort(self._T.bootstrapReadId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -203,14 +233,46 @@ script GameRequestBridgeComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void SendTrackedResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId, string forUserId)
+		-- A mutation reply from a path without an admission record proves the request ran; reads and loads are never queried.
+		pcall(function()
+			local book = self._T.requestAdmissions
+			if (clientActionId or "") ~= "" and operation ~= "Load" and clientActionId ~= (self._T.authorizedReadId or "")
+				and (book == nil or book.values[clientActionId] == nil) then
+				self:NoteRequestAdmission(clientActionId, "OK")
+			end
+		end)
 		pcall(function()
 			local measured=self._T.operationTimings or {}
 			local started=measured[clientActionId]
 			measured[clientActionId]=nil
-			_OperatorAccountInspectionLogic:ObserveOperations(self.Entity,operation,ok,code,started~=nil and math.max(0,(_UtilLogic.ElapsedSeconds-started)*1000) or -1)
+			pcall(function() _OperatorAccountInspectionLogic:ObserveOperations(self.Entity,operation,ok,code,started~=nil and math.max(0,(_UtilLogic.ElapsedSeconds-started)*1000) or -1) end)
+			local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+			local context = manager ~= nil and manager._T.resilienceRequestContext or nil
+			if context ~= nil and not context.responseRecorded then
+				context.responseRecorded, context.responseOperation = true, operation
+				-- Count a client action once across transport retries; keep bounded identifiers only in memory.
+				self._T.resilienceReplyObservations = self._T.resilienceReplyObservations or {}
+				self._T.resilienceReplyOrder = self._T.resilienceReplyOrder or {}
+				local identity = operation .. ":" .. (clientActionId or "")
+				if clientActionId ~= "" and self._T.resilienceReplyObservations[identity] then return end
+				if clientActionId ~= "" then
+					self._T.resilienceReplyObservations[identity] = true
+					table.insert(self._T.resilienceReplyOrder, identity)
+					if #self._T.resilienceReplyOrder > 128 then
+						local oldest = table.remove(self._T.resilienceReplyOrder, 1)
+						self._T.resilienceReplyObservations[oldest] = nil
+					end
+				end
+				context.responseElapsedMs = math.max(0, _UtilLogic.ElapsedSeconds - (started or context.startedAt or _UtilLogic.ElapsedSeconds)) * 1000
+				if context.pendingCommit then
+					context.pendingReported = true
+					if self.ResilienceMetricPort ~= nil then self.ResilienceMetricPort.counter("request_unknown", operation, 1) end
+				elseif self.ResilienceMetricPort ~= nil then self.ResilienceMetricPort.response(operation, context.responseElapsedMs, not ok) end
+			end
 		end)
 		-- Carry the domain version with the same response, avoiding a separate out-of-order RPC.
 		pcall(function() self._T.supportResponses = _OperatorAccountInspectionLogic:CaseObserveResponse(self._T.supportResponses or {},operation,ok,code,currentVersion,clientActionId) end)
+		pcall(function() self:StageObservedResult(operation, ok, code, currentVersion, clientActionId, forUserId) end)
 		self:ReceiveVersionedResult(operation, ok, code, messageKey, payloadJson, currentVersion,
 			clientActionId, self:BuildSnapshotDomainStamp(), forUserId)
 		-- The operator queue reports an exception only if this exact request has not already replied.
@@ -220,10 +282,288 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method void StageObservedResult(string operation, boolean ok, string code, integer version, string requestId, string forUserId)
+		-- Stage metadata only; the account queue publishes proof after the entire authored request completes.
+		if requestId == "" or requestId ~= (self._T.authorizedRequestId or "") or #requestId > 128
+			or #operation > 96 or string.match(operation, "^[%w_]+$") == nil or #code > 128
+			or self.Entity.PlayerComponent == nil or self.Entity.PlayerComponent.UserId ~= forUserId then return end
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		local save = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		local context = manager ~= nil and manager._T.resilienceRequestContext or nil
+		if context == nil or context.pendingCommit then return end
+		-- Every completed reply is a candidate; FinalizeObservedResult publishes only when no effect is still in doubt.
+		self._T.observedResultCandidate = {operation=operation, requestId=requestId, ok=ok, code=code,
+			version=version, context=context, units=save ~= nil and save._T.requestUnits or nil}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void FinalizeObservedResult(boolean completed)
+		-- An emitted optimistic response or a later exception cannot become completion proof.
+		local candidate = self._T.observedResultCandidate
+		self._T.observedResultCandidate = nil
+		if not completed or candidate == nil or candidate.context.pendingCommit then return end
+		for _, unit in ipairs(candidate.units or {}) do
+			-- Success needs every write committed; a failure is final only when none of its writes committed.
+			if candidate.ok and unit.committed ~= true then return end
+			if not candidate.ok and unit.committed == true then return end
+		end
+		-- A refused recovery hold blocks saves instead of registering a recovery; that write may still have landed.
+		if not candidate.ok and candidate.context.writeUncertain then return end
+		if not candidate.ok and self:HasUnresolvedWrite(candidate.requestId) then return end
+		self:PublishObservedCandidate(candidate)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PublishRecoveredRuntimeResult(string requestId, string requestOperation)
+		-- Only a completed capability on this native player's original runtime can publish recovered request proof.
+		local operation=requestOperation=="RequestStartRun" and "StartRun" or ""
+		if operation=="" or requestId=="" or #requestId>128 then return end
+		local runState=self.Entity:GetComponent("script.PlayerRunStateComponent")
+		local record=runState~=nil and runState._T.manualRuntimeRecovery or nil
+		if record==nil or record.owner~=self.Entity or record.done~=true or record.requestId~=requestId
+			or record.requestOperation~=requestOperation then return end
+		self:PublishObservedCandidate({operation=operation,requestId=requestId,ok=true,code="OK",version=record.version or 0})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PublishRecoveredAutoResult(string requestId, string requestOperation)
+		-- Auto runtime completion metadata belongs only to the original authenticated standard/practice dispatch.
+		if requestOperation~="RequestStartAutoExploration" and requestOperation~="RequestStartPracticeAutoExploration" then return end
+		if requestId=="" or #requestId>128 then return end
+		local pending=self.Entity:GetComponent("script.PendingJobComponent")
+		local record=pending~=nil and pending._T.autoRuntimeRecovery or nil
+		if record==nil or record.owner~=self.Entity or record.done~=true or record.requestId~=requestId
+			or record.requestOperation~=requestOperation then return end
+		self:PublishObservedCandidate({operation="StartAuto",requestId=requestId,ok=true,code="OK",version=record.version or 0})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PublishRejectedChampionsResult(string requestId, string requestOperation)
+		-- A retained pre-manifest rejection proves no user command was submitted; it is never a business confirmation.
+		local names={RequestRegisterChampionsRoster="RegisterSeason",RequestJoinChampionsQueue="JoinChampionsQueue",
+			RequestSubmitChampionsRound="SubmitChampionsRound",RequestLeaveChampionsQueue="LeaveChampionsQueue"}
+		local operation=names[requestOperation]
+		local save=self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		local record=save~=nil and save._T.championsLastResult or nil
+		if operation==nil or record==nil or record.owner~=self.Entity or not record.done or not record.rejected
+			or record.requestId~=requestId or record.requestOperation~=requestOperation or record.write~=nil then return end
+		self:PublishObservedCandidate({operation=operation,requestId=requestId,ok=false,code=record.rejectCode or "CHAMPIONS_COMMAND_REJECTED",version=0})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PublishObservedCandidate(table candidate)
+		-- Cache bounded completion metadata without replacing another in-flight request's staged candidate.
+		self:PruneObservedResults()
+		local cache = self._T.observedResults
+		local key = candidate.operation .. ":" .. candidate.requestId
+		local previous = cache.values[key]
+		local upgrade=previous~=nil and previous.code=="CHAMPIONS_SHARED_CONFIRMED" and candidate.ok==true and candidate.code=="OK"
+		if previous ~= nil and previous.ok and not upgrade then return end
+		if previous ~= nil then
+			cache.bytes -= previous.bytes
+			cache.values[key] = nil
+			for i, item in ipairs(cache.order) do if item == key then table.remove(cache.order, i) break end end
+		end
+		-- Worst-case JSON escaping plus scalar/key overhead bounds serialized metadata, not native heap size.
+		local bytes = 6 * (#candidate.operation + #candidate.requestId + #candidate.code) + 256
+		while #cache.order >= 64 or cache.bytes + bytes > 65536 do
+			local oldest = table.remove(cache.order, 1)
+			local removed = cache.values[oldest]
+			cache.values[oldest] = nil
+			if removed ~= nil then cache.bytes -= removed.bytes end
+		end
+		cache.sequence += 1
+		cache.values[key] = {operation=candidate.operation, requestId=candidate.requestId, ok=candidate.ok,
+			code=candidate.code, version=candidate.version, sequence=cache.sequence, at=_UtilLogic.ElapsedSeconds, bytes=bytes}
+		table.insert(cache.order, key)
+		cache.bytes += bytes
+		local observer = (self._T.observedResultWaiters or {})[key]
+		if observer ~= nil then
+			self._T.observedResultWaiters[key] = nil
+			pcall(function() self:ReceiveObservedResult(observer.queryId, candidate.operation, candidate.requestId,
+				true, candidate.ok, candidate.code, candidate.version, cache.sequence, self.Entity.PlayerComponent.UserId) end)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PruneObservedResults()
+		-- This cache has only the current native entity's lifetime; expiration never permits transaction replay.
+		local cache = self._T.observedResults or {values={},order={},bytes=0,sequence=0}
+		self._T.observedResults = cache
+		while #cache.order > 0 do
+			local key = cache.order[1]
+			local row = cache.values[key]
+			if row ~= nil and _UtilLogic.ElapsedSeconds - row.at < 300 then break end
+			table.remove(cache.order, 1)
+			cache.values[key] = nil
+			if row ~= nil then cache.bytes -= row.bytes end
+		end
+		for key, observer in pairs(self._T.observedResultWaiters or {}) do
+			if _UtilLogic.ElapsedSeconds - observer.at >= 300 then self._T.observedResultWaiters[key] = nil end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ObserveResultUntilKnown(string operation, string requestId, string queryId)
+		-- One bounded observer per original identity pushes only a subsequently finalized result, without polling.
+		local proof = self:FindObservedResult(operation, requestId)
+		if proof.known then return proof end
+		local silent = self:ResolveSilentRequest(requestId)
+		if silent ~= nil then return silent end
+		local waiters = self._T.observedResultWaiters or {}
+		self._T.observedResultWaiters = waiters
+		local key = operation .. ":" .. requestId
+		local count, oldestKey, oldestAt = 0, "", math.huge
+		for identity, observer in pairs(waiters) do
+			count += 1
+			if observer.at < oldestAt then oldestKey, oldestAt = identity, observer.at end
+		end
+		if waiters[key] == nil and count >= 16 then waiters[oldestKey] = nil end
+		waiters[key] = {queryId=queryId, at=_UtilLogic.ElapsedSeconds}
+		return proof
+	end
+
+	@ExecSpace("ServerOnly")
+	method void NoteRequestAdmission(string requestId, string code)
+		-- Bounded memory of mutation authorization outcomes; an admitted identity is never reported as not started.
+		local row = self:AdmissionRow(requestId, true)
+		if row == nil then return end
+		if code == "OK" then row.admitted = true else row.code = code end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AdmissionRow(string requestId, boolean create)
+		-- After an admitted row is evicted, absent identities are no longer provably unstarted (lostAdmitted).
+		if requestId == "" or #requestId > 128 then return nil end
+		local book = self._T.requestAdmissions or {values={}, order={}, lostAdmitted=false}
+		self._T.requestAdmissions = book
+		local row = book.values[requestId]
+		if row == nil and create then
+			row = {admitted=false, code="", fenced=false}
+			book.values[requestId] = row
+			table.insert(book.order, requestId)
+			if #book.order > 1024 then
+				local evictedId = table.remove(book.order, 1)
+				local evicted = book.values[evictedId]
+				if evicted ~= nil and evicted.admitted then book.lostAdmitted = true end
+				book.values[evictedId] = nil
+			end
+		end
+		return row
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsRequestFenced(string requestId)
+		-- An identity already answered "not started" must never run later, even if its RPC arrives late.
+		local row = ((self._T.requestAdmissions or {}).values or {})[requestId]
+		return row ~= nil and row.fenced == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasPendingEffect(string requestId)
+		-- Queued work, a running operation or an unresolved write may still finish the original request.
+		-- Without the installed queue probe, queued work cannot be ruled out.
+		local queue = self.RequestQueuePort
+		if queue == nil or queue.hasQueued(self.Entity) then return true end
+		-- Support inquiries serialize in their own queue and record admission only when processed.
+		if self._T.supportRequestQueue ~= nil then return true end
+		local save = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save == nil or save.OperationInProgress then return true end
+		return self:HasUnresolvedWrite(requestId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasUnresolvedWrite(string requestId)
+		-- An unknown account write or shared continuation owned by this request is still allowed to finish.
+		local save = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save == nil then return true end
+		for _, pending in pairs(save._T.pendingWriteRecoveries or {}) do
+			if pending.requestId == requestId then return true end
+		end
+		for _, pending in pairs(save._T.pendingBusinessContinuations or {}) do
+			if type(pending.requests) == "table" and pending.requests[requestId] ~= nil then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveSilentRequest(string requestId)
+		-- A request that never passed admission ran no business code; the answer fences that identity so it stays final.
+		local book = self._T.requestAdmissions or {values={}}
+		local row = book.values[requestId]
+		if row ~= nil and row.admitted then return nil end
+		-- An evicted admitted identity is indistinguishable from an absent one, so absence is no longer proof.
+		if row == nil and book.lostAdmitted == true then return nil end
+		if self:HasPendingEffect(requestId) then return nil end
+		row = self:AdmissionRow(requestId, true)
+		if row == nil then return nil end
+		row.fenced = true
+		local code = row.code ~= "" and row.code or "REQUEST_NOT_STARTED"
+		return {known=true, ok=false, code=code, version=0, sequence=0}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResolveSilentWaiters()
+		-- Push the final non-execution answer to observers that were waiting behind queued work.
+		local waiters = self._T.observedResultWaiters
+		if waiters == nil or self.Entity.PlayerComponent == nil then return end
+		local resolved = {}
+		for key, observer in pairs(waiters) do
+			local operation, requestId = string.match(key, "^([^:]+):(.+)$")
+			local silent = requestId ~= nil and self:ResolveSilentRequest(requestId) or nil
+			if silent ~= nil then table.insert(resolved, {key=key, operation=operation, requestId=requestId, observer=observer, proof=silent}) end
+		end
+		for _, item in ipairs(resolved) do
+			waiters[item.key] = nil
+			pcall(function() self:ReceiveObservedResult(item.observer.queryId, item.operation, item.requestId,
+				true, false, item.proof.code, 0, 0, self.Entity.PlayerComponent.UserId) end)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindObservedResult(string operation, string requestId)
+		-- Return a detached status proof; original version is historical and never a current snapshot version.
+		pcall(function() _PersistenceResiliencePortLogic:FlushConfirmedRequest(self.Entity,operation,requestId) end)
+		self:PruneObservedResults()
+		local row = self._T.observedResults.values[operation .. ":" .. requestId]
+		if row == nil then return {known=false,ok=false,code="UNKNOWN",version=0,sequence=0} end
+		return {known=true,ok=row.ok,code=row.code,version=row.version,sequence=row.sequence}
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveObservedResult(string queryId, string operation, string requestId, boolean known, boolean ok, string code, integer originalVersion, integer observationSequence)
+		-- A separate event carries metadata only: no snapshot applier, reward effect or response counter is replayed.
+		if not isvalid(self.Entity) then return end
+		local event = PersistenceObservedResultEvent()
+		event.QueryId, event.Operation, event.RequestId = queryId, operation, requestId
+		event.Known, event.Ok, event.Code = known, ok, code
+		event.OriginalVersion, event.ObservationSequence = originalVersion, observationSequence
+		self.Entity:SendEvent(event)
+	end
+
+	@ExecSpace("ServerOnly")
 	method void SendLegacyResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string forUserId)
 		-- Legacy feature payloads also participate in the versioned cache contract.
 		self:SendTrackedResult(operation, ok, code, messageKey, payloadJson, currentVersion,
 			self._T.authorizedRequestId or "", forUserId)
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveWriteReconciliation(string requestId, string requestOperation, string storageOperation)
+		-- A confirmed account write is evidence, not a fabricated business result or shared-market completion.
+		if requestId == "" or not isvalid(self.Entity) then return end
+		local event = PersistenceWriteConfirmedEvent()
+		event.RequestId, event.RequestOperation, event.StorageOperation = requestId, requestOperation, storageOperation
+		self.Entity:SendEvent(event)
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveBusinessReconciliation(string requestId, string requestOperation, string storageOperation, string family)
+		-- This proof follows the shared continuation, which is stronger than a personal account write ACK.
+		if requestId=="" or not isvalid(self.Entity) then return end
+		local event=PersistenceBusinessConfirmedEvent()
+		event.RequestId,event.RequestOperation,event.StorageOperation,event.Family=requestId,requestOperation,storageOperation,family
+		self.Entity:SendEvent(event)
 	end
 
 	@ExecSpace("Client")
@@ -297,7 +637,8 @@ script GameRequestBridgeComponent extends Component
 
 	@ExecSpace("ClientOnly")
 	method boolean ScheduleLoadRetry(string requestId, table retryPolicy)
-		-- Each read keeps its own timer and budget: bootstrap and screen loads can overlap.
+		-- Readiness is essential during cold boot: the optional screen-requery flag does not disable it.
+		-- A readiness push normally completes it promptly; 12/24 second reads only cover lost delivery.
 		if retryPolicy == nil or (retryPolicy.maxAttempts or 0) <= 0
 			or (retryPolicy.delayMs or 0) <= 0 or (retryPolicy.millisecondsPerSecond or 0) <= 0
 			or requestId == nil or requestId == "" then
@@ -306,20 +647,57 @@ script GameRequestBridgeComponent extends Component
 		self._T.loadRetries = self._T.loadRetries or {}
 		local retry = self._T.loadRetries[requestId]
 		if retry == nil then
-			retry = { attempts = 0, timerId = 0 }
+			retry = { attempts = 0, elapsed = 0, nextDue = 12, timerId = 0 }
 			self._T.loadRetries[requestId] = retry
 		end
-		-- Duplicate failure deliveries while waiting do not consume another attempt.
-		if retry.timerId > 0 then return true end
-		if retry.attempts >= retryPolicy.maxAttempts then return false end
+		retry.inFlight, retry.awaitingReady = false, true
+		if retry.elapsed >= 25 or retry.attempts >= 2 then return false end
+		if retry.readyHint == true then self:SendLoadRecovery(requestId, retry) end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendLoadRecovery(string requestId, table retry)
+		if (self._T.loadRetries or {})[requestId] ~= retry or retry.elapsed >= 25 or retry.attempts >= 2 then return end
 		retry.attempts += 1
-		retry.timerId = _TimerService:SetTimerOnce(function()
-			if not isvalid(self) then return end
-			if (self._T.loadRetries or {})[requestId] ~= retry then return end
-			retry.timerId = 0
-			self:RequestLoadThroughPort(requestId)
-		end, retryPolicy.delayMs / retryPolicy.millisecondsPerSecond)
-		return retry.timerId > 0
+		retry.inFlight, retry.readyHint = true, false
+		retry.nextDue = math.max(24, retry.elapsed + 12)
+		local sent = pcall(function() self:RequestLoadThroughPort(requestId) end)
+		if not sent then log_warning("DE-RESILIENCE LOAD_RECOVERY_DISPATCH_FAILED") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AdvanceLoadRecovery(number delta)
+		-- Frame-owned deadlines still run when native timer registration/callback delivery fails.
+		local pending = {}
+		for id, retry in pairs(self._T.loadRetries or {}) do table.insert(pending, {id=id,retry=retry}) end
+		for _, entry in ipairs(pending) do
+			local retry = entry.retry
+			retry.elapsed = (retry.elapsed or 0) + math.max(0, delta)
+			if retry.elapsed >= 25 then self:CancelLoadRetry(entry.id)
+			elseif (retry.awaitingReady or entry.id == self._T.bootstrapReadId)
+				and retry.elapsed >= (retry.nextDue or 12) and retry.attempts < 2 then
+				self:SendLoadRecovery(entry.id, retry)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ResumeBootstrapRead()
+		local resumed = false
+		for id, retry in pairs(self._T.loadRetries or {}) do
+			-- A push before NOT_READY delivery is retained; successful loads remove this owner first.
+			retry.readyHint = true
+			if retry.awaitingReady and not retry.inFlight then self:SendLoadRecovery(id, retry) end
+			resumed = true
+		end
+		if not resumed and self._T.bootstrapSnapshotAccepted ~= true then
+			-- A slow first login can outlast the bounded NOT_READY retries; readiness then starts one fresh read.
+			self._T.bootstrapReadId = "load-" .. _UtilLogic:NewGuid()
+			self:RequestLoadThroughPort(self._T.bootstrapReadId)
+			resumed = true
+		end
+		return resumed
 	end
 
 	@ExecSpace("ClientOnly")
@@ -328,6 +706,7 @@ script GameRequestBridgeComponent extends Component
 		local retry = retries[requestId]
 		if retry == nil then return end
 		retries[requestId] = nil
+		if self._T.bootstrapReadId == requestId then self._T.bootstrapReadId = nil end
 		if retry.timerId > 0 then _TimerService:ClearTimer(retry.timerId) end
 	end
 
@@ -383,7 +762,8 @@ script GameRequestBridgeComponent extends Component
 		if not _CoreSchemaLogic:IsOperationId(clientActionId) then
 			return "INVALID_PAYLOAD"
 		end
-		if not _ProjectReadinessLogic:EnsureReady() then
+		if requireLoad and not _ProjectReadinessLogic:EnsureReady()
+			and (_ProjectReadinessLogic.BootstrapReady~=true or not _ProjectReadinessLogic:AllowsOperation(self._T.activeOperation or "")) then
 			return "DATA_RULE_INVALID"
 		end
 		local owner = self.Entity:GetComponent("script.PlayerIdentityComponent")

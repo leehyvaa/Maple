@@ -316,7 +316,8 @@ class ConditionalSkillEffects(unittest.TestCase):
                 encoding='utf-8-sig', newline='') as stream:
             runtime = {r['ruleId']: int(r['integerValue']) for r in csv.DictReader(stream)
                        if r['valueType'] == 'INTEGER'}
-        self.h.load_class('SkillGrowthRuleCatalogLogic', {'GetMasteryLevel'})
+        # Mastery scaling reads the exact owned curve row (a68c9f651); keep the clamped reader for other callers.
+        self.h.load_class('SkillGrowthRuleCatalogLogic', {'GetMasteryLevel', 'GetOwnedMasteryLevel'})
         self.h.load_class('SkillCatalogCodecLogic', {'CopyValue'})
         self.h.load_class('SkillMasteryScalingLogic')
         self.h.lua.globals().mastery_levels = self.h.lua.table_from(levels, recursive=True)

@@ -1,0 +1,198 @@
+@Logic
+script ExpeditionDispatchRequestRecoveryLogic extends Logic
+
+	property table Context = nil
+	property table Intent = nil
+	property table ReadOwner = nil
+	property table Continuation = nil
+	property integer Visit = 0
+
+	@ExecSpace("ClientOnly")
+	method void Install(table context)
+		self.Context=context
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Enter()
+		self.Visit+=1
+		if self.ReadOwner~=nil then _UIRequestWaitLogic:Close(self.ReadOwner); self.ReadOwner=nil end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Track(string operation, string requestId, string scope)
+		local context=self.Context
+		if context==nil then return false end
+		local temp=context.GetTemp()
+		local read=operation=="GetDispatchData"
+		if not read and self.Intent~=nil then return false end
+		local session=temp.dispatchSession or _UIScreenRequestSessionLogic:Begin()
+		if not read and not _UIScreenRequestSessionLogic:CanRequest(session) then return false end
+		if read and self.ReadOwner~=nil then _UIRequestWaitLogic:Close(self.ReadOwner) end
+		session.operation,session.actionId,session.remaining=operation,requestId,10
+		session.recovering=self.Intent~=nil
+		temp.dispatchSession=session
+		local owner={operation=operation,id=requestId,scope=scope,visit=self.Visit,phase=context.GetRequestPhase(),active=true,session=session,
+			runId=operation=="ManualCommand" and context.GetPendingManualEmergencyRunId() or "",claimId=requestId..":claim"}
+		if read then owner.waitReads=temp.dispatchReadCarry or 0; temp.dispatchReadCarry=nil; self.ReadOwner=owner
+		else self.Intent=owner end
+		_UIRequestWaitLogic:Track(owner,operation,requestId,{
+			visual=function() self:ReleaseDisplay(owner) end,
+			expired=function()
+				self:ReleaseDisplay(owner)
+				if read and self.ReadOwner==owner then temp.dispatchReadId=""; session.actionId="" end
+				self:Recover(owner)
+			end})
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseDisplay(table owner)
+		local context=self.Context
+		if context==nil or owner.visit~=self.Visit or not context.GetSessionActive() then return end
+		owner.session.recovering=true
+		context.SetRequestPhase("IDLE")
+		context.ManualEmergencyConfirmRoot.Enable=false
+		context.StatusText.Text=_PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable")
+		if context.GetCurrentStep()=="LOADING" then context.SetStep("DUNGEON") end
+		if context.GetCurrentStep()=="MEMBERS" then context.RefreshMemberSelectionState(false) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Recover(table owner)
+		if owner==nil or owner.completed then return end
+		local context=self.Context
+		if context==nil then return end
+		if owner.operation=="GetDispatchData" then
+			_UIRequestWaitLogic:DeferRead(owner,{current=function() return self.ReadOwner==owner and owner.visit==self.Visit and context.GetSessionActive() end,
+				read=function() context.RequestDispatchSnapshot(owner.scope,owner.waitReads) end})
+		elseif owner.queryId==nil and (owner.waitReads or 0)<1 then
+			_UIRequestWaitLogic:DeferRead(owner,{current=function() return self.Intent==owner end,
+				read=function()
+					local bridge=context.GetBridge()
+					if bridge==nil then return end
+					owner.queryId="dispatch-proof-".._UtilLogic:NewGuid()
+					_GameRequestBridgeObservedResultLogic:RequestObservedResult(bridge,owner.operation,owner.id,owner.queryId)
+				end})
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResolveRead(string requestId)
+		local owner=self.ReadOwner
+		if owner==nil or owner.id~=requestId then return end
+		owner.completed=true; _UIRequestWaitLogic:Resolve(owner,owner.id); _UIRequestWaitLogic:CancelRead(owner)
+		self.ReadOwner=nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Complete(table owner, boolean success)
+		if self.Intent~=owner or owner.completed then return end
+		owner.completed=true; _UIRequestWaitLogic:Resolve(owner,owner.id); _UIRequestWaitLogic:CancelRead(owner)
+		self.Intent=nil
+		if success and owner.operation=="ManualCommand" then self.Continuation=owner end
+		local context=self.Context
+		if context==nil or not context.GetSessionActive() then self.Continuation=nil; return end
+		local temp=context.GetTemp()
+		if temp.dispatchSession==owner.session then temp.dispatchSession=_UIScreenRequestSessionLogic:Begin() end
+		if owner.visit~=self.Visit then
+			self.Continuation=nil
+			if self.ReadOwner==nil then temp.dispatchSession.recovering=false end
+			return
+		end
+		context.SetRequestPhase("IDLE")
+		if self.ReadOwner==nil then
+			if success and owner.operation=="AllianceWarDispatch" then context.SetDispatchPurpose("") end
+			_UIRequestWaitLogic:DeferRead(owner,{current=function() return owner.visit==self.Visit and context.GetSessionActive() and self.Intent==nil end,
+				read=function() context.RequestDispatchSnapshot(owner.scope,2) end})
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Accept(string operation, table envelope)
+		local context=self.Context
+		if context==nil then return false end
+		local owner=operation=="GetDispatchData" and self.ReadOwner or self.Intent
+		if owner==nil or owner.operation~=operation or owner.id~=envelope.clientActionId then return false end
+		if operation=="GetDispatchData" then
+			if owner.visit~=self.Visit or not context.GetSessionActive() then return false end
+			if (context.GetTemp().dispatchReadId or "")~=envelope.clientActionId then return false end
+			context.SetRequestPhase(owner.phase)
+			return true
+		end
+		local unknown={SAVE_FAILED=true,ATOMIC_COMMIT_UNCERTAIN=true,WRITE_UNCONFIRMED=true,
+			REQUEST_EXCEPTION=true,PERSISTENCE_DOMAIN_UNAVAILABLE=true}
+		if not envelope.ok and unknown[envelope.code or ""] then owner.nonblocking=true; self:ReleaseDisplay(owner); self:Recover(owner); return false end
+		if envelope.ok then
+			local payload=_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson,operation)
+			local required={SetSquad="squads",SaveDispatchPreset="dispatchPresets",SetMutationConfig="mutationConfigs"}
+			if type(payload)~="table" or (required[operation]~=nil and type(payload[required[operation]])~="table") then
+				owner.nonblocking=true; self:ReleaseDisplay(owner); self:Recover(owner); return false
+			end
+		end
+		if owner.nonblocking or owner.visit~=self.Visit or not context.GetSessionActive() then self:Complete(owner,envelope.ok==true); return false end
+		owner.completed=true; _UIRequestWaitLogic:Resolve(owner,owner.id); _UIRequestWaitLogic:CancelRead(owner)
+		self.Intent=nil
+		if operation=="ManualCommand" or operation=="ClaimResult" then _UIScreenRequestSessionLogic:Accept(owner.session,operation,owner.id) end
+		if envelope.ok and operation=="ManualCommand" then self.Continuation=owner end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ContinueEmergencyClaim(integer version)
+		local owner=self.Continuation
+		local context=self.Context
+		if owner==nil or owner.visit~=self.Visit or not context.GetSessionActive() or owner.runId=="" then return false end
+		local bridge=context.GetBridge()
+		if bridge==nil then return false end
+		context.SetRequestPhase("COMMAND:CLAIM_MANUAL_EMERGENCY")
+		if not self:Track("ClaimResult",owner.claimId,"DISPATCH_OVERVIEW") then return false end
+		self.Continuation=nil
+		_GameRequestBridgeExplorationLogic:RequestClaimResult(bridge,owner.runId,version,owner.claimId)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean AfterRead(table snapshot)
+		local owner=self.Continuation
+		if owner==nil then return false end
+		local active=snapshot.activeRun
+		local run=active~=nil and active.run or nil
+		if active==nil or active.state=="NONE" or active.state=="CLAIMED" then self.Continuation=nil; return false end
+		if run~=nil and run.runId==owner.runId and active.state=="FINISHED_UNCLAIMED" then
+			return self:ContinueEmergencyClaim(active.version or run.version or 1)
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		if self.ReadOwner~=nil and self.ReadOwner.nonblocking then self:Recover(self.ReadOwner) end
+		if self.Intent~=nil and self.Intent.nonblocking then self:Recover(self.Intent) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnObserved(PersistenceObservedResultEvent event)
+		local owner=self.Intent
+		if owner==nil or event.RequestId~=owner.id or event.Operation~=owner.operation or event.QueryId~=owner.queryId or not event.Known then return end
+		self:Complete(owner,event.Ok)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		local owner=self.Intent
+		if owner==nil or event.RequestId~=owner.id then return end
+		local reasons={SetSquad="SQUAD_UPDATE",SaveDispatchPreset="DISPATCH_PRESET_SAVE",SetMutationConfig="MUTATION_CONFIG",ManualCommand="EPHEMERAL_ABANDON"}
+		local requests={SetSquad="RequestSetSquad",SaveDispatchPreset="RequestSetSquad",SetMutationConfig="RequestSetMutationConfig",ManualCommand="RequestManualCommand"}
+		if reasons[owner.operation]~=event.StorageOperation or requests[owner.operation]~=event.RequestOperation then return end
+		self:Complete(owner,true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		if self.ReadOwner~=nil then _UIRequestWaitLogic:Close(self.ReadOwner) end
+		if self.Intent~=nil then _UIRequestWaitLogic:Close(self.Intent) end
+		self.ReadOwner,self.Intent,self.Context,self.Continuation=nil,nil,nil,nil
+	end
+end

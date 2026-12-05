@@ -72,13 +72,14 @@ class Acceptance(unittest.TestCase):
         h.load_class("UniqueSkillEvolutionCatalogLogic")
         h.load_class("CharacterDomainLogic", only={"PreflightCharacterSkills", "BackfillCharacterSkills", "ResolveDefaultUniqueSkillId"})
         h.lua.execute("""
-            _MonsterSkillCatalogLogic = {EnsureLoaded=function() return true end, Get=function(self,id)
+            _MonsterSkillCatalogLogic = {EnsureLoaded=function() return true end, GetOwned=function(self,id)
                 if string.sub(id or "",1,14)=="skill_monster_" then return {id=id} end
             end}
             _SkillDefinitionCatalogLogic = {EnsureLoaded=function() return true end,
-                CanonicalUniqueSkillId=function() return "" end, CanonicalSkillId=function() return "" end,
-                GetUniqueSkill=function() return nil end}
-            _SkillGrowthRuleCatalogLogic = {GetMaximumPowerScoreLevel=function() return 5 end}
+                CanonicalOwnedUniqueSkillId=function() return "" end, CanonicalOwnedSkillId=function() return "" end,
+                GetOwnedUniqueSkill=function() return nil end}
+            _SkillGrowthRuleCatalogLogic = {GetMaximumPowerScoreLevel=function() return 5 end,
+                GetMasteryMaxLevel=function() return 5 end}
             _SkillSelectionPolicyLogic = {MigratePendingLevelUpSkills=function() return false end}
             _CharacterDomainLogic.MigrateRetiredSlotSkills=function() return false end
             _CharacterDomainLogic.BackfillSlotSkillMastery=function() return false end
@@ -151,10 +152,13 @@ class Acceptance(unittest.TestCase):
         h.load_class("CharacterDomainLogic", only={"PreflightCharacterSkills", "IsSupportedLevelVersion"})
         h.load_class("CharacterDataComponent", only={"MigrateToCurrent", "CreateWorkingCopy", "RestorePayload"})
         h.lua.execute("""
-            _MonsterSkillCatalogLogic = {EnsureLoaded=function() return true end, Get=function() return nil end}
+            _MonsterSkillCatalogLogic = {EnsureLoaded=function() return true end, GetOwned=function() return nil end}
             _SkillDefinitionCatalogLogic = {EnsureLoaded=function() return true end,
-                CanonicalUniqueSkillId=function() return "" end, CanonicalSkillId=function() return "" end,
-                GetUniqueSkill=function() return nil end}
+                CanonicalOwnedUniqueSkillId=function() return "" end, CanonicalOwnedSkillId=function() return "" end,
+                GetOwnedUniqueSkill=function() return nil end}
+            _SkillGrowthRuleCatalogLogic = {GetMaximumPowerScoreLevel=function() return 5 end,
+                GetMasteryMaxLevel=function() return 5 end}
+            _CharacterLifecycleCatalogLogic = {GetLifecycleRule=function() return {promotionPotentialCap=100} end}
             backfillCalls = 0
             _CharacterDomainLogic.BackfillCharacter=function() backfillCalls = backfillCalls + 1 return true end
         """)

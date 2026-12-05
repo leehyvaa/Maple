@@ -236,15 +236,13 @@ class RunHistoryCodecCapacityRegression(unittest.TestCase):
                 self.assertEqual(case["logical"], self.value("history:GetData()"))
         self.assertNotIn("summary", self.value("history:GetData()")["entries"]["old-entry"])
 
-    def test_corrupt_rows_stop_bootstrap_before_hydrate_or_write(self):
+    def test_corrupt_rows_isolate_before_hydrate_without_writes(self):
         self.lua.execute('''
             for index=1,6 do assertReply(claimNext(index),true,'OK') end
             corruptTestLogical=history.PayloadJson
             corruptTestStored=durableStored.RunHistory
         ''')
         self.connect_registry()
-        self.h.classes.pop("PlayerDBManagerComponent", None)
-        self.h.load_class("PlayerDBManagerComponent", {"RunBootstrapMigrationStages"})
         self.lua.execute('''
             assert(_PersistenceDomainRegistryLogic:HydrateLogical(owner,{RunHistory=corruptTestLogical}))
             local cache=history:GetData()
@@ -277,21 +275,27 @@ class RunHistoryCodecCapacityRegression(unittest.TestCase):
                 elseif fault=='fingerprint' then bad.aliasFingerprint=bad.aliasFingerprint+1;expected='PERSIST_CODEC_ALIAS_CATALOG'
                 elseif fault=='future' then bad.schemaVersion=2;expected='PERSIST_CODEC_WRAPPER' end
                 local raw=_HttpService:JSONEncode(bad)
-                local batch={}
-                local result=_PlayerDBManagerComponent:RunBootstrapMigrationStages(
-                    {batch=batch},{RunHistory=raw},{'RunHistory'})
-                assert(not result.ok and result.code=='PAYLOAD_DECODE_RunHistory_'..expected,fault..':'..result.code)
-                assert(next(batch)==nil and history.PayloadJson==before and history:GetData()==cache,fault)
+                -- Each independent malformed source reaches the current decoder before hydration.
+                manager._T.loadIsolatedDomains={};coordinator._T.isolatedDomains={};history._T.loadIsolation=nil
+                local leaf=_PersistenceDomainRegistryLogic:DecodePayloads({RunHistory=raw},{'RunHistory'})
+                assert(not leaf.ok and leaf.code==expected,fault..':'..tostring(leaf.code))
+                local result=_PersistenceDomainRegistryLogic:DecodePayloadsForLoad(owner,{RunHistory=raw},{'RunHistory'})
+                assert(result.ok and result.values.RunHistory==raw,fault)
+                assert(_PersistenceDomainRegistryLogic:IsLoadIsolated(owner,'RunHistory'))
+                assert(not coordinator:CanWriteDomains({'RunHistory','ActiveRun','PendingJobs'}))
+                assert(history:CreateWorkingCopy()==nil and history.PayloadJson==before and history.CachedData==cache,fault)
                 assert(aggregateAttempts==attempts and #deleteAttempts==0)
                 assert(_HttpService:JSONEncode(records)==recordsBefore)
             end
+            manager._T.loadIsolatedDomains={};coordinator._T.isolatedDomains={};history._T.loadIsolation=nil
             local good=_PersistenceDomainRegistryLogic:DecodePayloads({RunHistory=corruptTestStored},{'RunHistory'})
             assert(good.ok and _PersistenceDomainRegistryLogic:HydrateLogical(owner,good.values))
         ''')
         self.assertEqual(self.value("_HttpService:JSONDecode(corruptTestLogical)"), self.value("history:GetData()"))
 
-    def test_failed_encoded_commit_restores_payloads_and_retries_same_claim(self):
+    def test_unknown_encoded_commit_preserves_raw_then_applies_late_original_once(self):
         self.lua.execute('''
+            _ResiliencePolicyLogic.IsEnabled=function()return true end
             for index=1,retentionLimit do assertReply(claimNext(index),true,'OK') end
             freshFinished(21)
             local before=copy(durable);local wireBefore=durableStored.RunHistory
@@ -303,14 +307,25 @@ class RunHistoryCodecCapacityRegression(unittest.TestCase):
                 assert(durable[key]==raw)
                 assert(components[retentionDescriptors[key].componentType].PayloadJson==raw,key)
             end
-            assert(not manager.LoadComplete and not manager.RequestReady)
-            -- Explicit host reload/readiness port after the uncertain native save.
-            restoreDomains();manager.LoadComplete=true;manager.LoadSucceeded=true;manager.RequestReady=true
-            coordinator:Initialize();commitFails=false
-            assertReply(sendClaim(requestId),true,'OK')
+            assert(manager.LoadComplete and manager.RequestReady)
+            local pending=coordinator._T.pendingWriteRecovery;assert(pending~=nil)
+            assert(not coordinator:CanWriteDomains({'RunHistory'}))
+            -- The original native submission finishes late. Do not run Claim again to make it succeed.
+            for key,raw in pairs(pending.values)do
+                if retentionDescriptors[key]~=nil then
+                    durable[key]=key=='RunHistory' and decodeHistory(raw) or raw
+                    if key=='RunHistory' then durableStored.RunHistory=raw end
+                else records['manual-owner'][key]=raw end
+            end
+            commitFails=false;_UtilLogic.ElapsedSeconds=pending.nextCheckAt
+            coordinator:ResumeWriteRecovery(pending.incidentId)
+            assert(coordinator._T.pendingWriteRecovery==nil and manager.RequestReady)
+            assert(coordinator:CanWriteDomains({'RunHistory'}))
             assert(reservationCount(durable.RunHistory)==1 and #deleteAttempts==0)
             local count=aggregateAttempts
-            assertReply(sendClaim(requestId),true,'OK')
+            DateTime.UtcNow.Elapsed=DateTime.UtcNow.Elapsed+10000
+            _GameRequestBridgeExplorationLogic:RequestClaimResult(bridge,view.CurrentRunId,view.CurrentRunVersion,requestId)
+            assert(responses[#responses].ok and responses[#responses].code=='OK')
             assert(aggregateAttempts==count,'completed request committed twice')
             assertReply(claimNext(22),true,'OK')
             assertRetainedReplays()
@@ -328,8 +343,17 @@ class RunHistoryCodecCapacityRegression(unittest.TestCase):
             assert(byteReports[#byteReports].overLimitKey=='RunHistory')
             assert(history.PayloadJson==before and durableStored.RunHistory==wireBefore)
             assert(aggregateAttempts==0 and #deleteAttempts==0)
-            assertReply(sendClaim(requestFrames[#requestFrames].requestId),false,'SAVE_FAILED')
-            assert(aggregateAttempts==0 and history.PayloadJson==before)
+            DateTime.UtcNow.Elapsed=DateTime.UtcNow.Elapsed+10000
+            _GameRequestBridgeExplorationLogic:RequestClaimResult(bridge,view.CurrentRunId,view.CurrentRunVersion,
+                requestFrames[#requestFrames].requestId)
+            -- The byte gate rejects before any native submission, so the outcome is definite:
+            -- the same request fails again instead of being isolated as an unknown write.
+            -- (The former PERSISTENCE_DOMAIN_UNAVAILABLE came from a fixture view exception that
+            -- 9fe7aa052 now contains on the client side.)
+            assert(responses[#responses].ok==false and responses[#responses].code=='SAVE_FAILED')
+            assert(manager.RequestReady and byteReports[#byteReports].overLimitKey=='RunHistory')
+            assert(aggregateAttempts==0 and #deleteAttempts==0 and history.PayloadJson==before)
+            assert(durableStored.RunHistory==wireBefore)
         ''')
 
 

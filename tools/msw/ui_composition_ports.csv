@@ -13,7 +13,6 @@ UIScreenDismissLogic,back.MINIGAME_TEST,MiniGameTestUILogic,Maker-only test scre
 UIScreenDismissLogic,back.MINIGAME_TEST_RUN,MiniGameTestUILogic,Maker-only test practice back (D3)
 UIScreenDismissLogic,fallback.DIALOG,DungeonDialogUILogic,Escape closes the dungeon dialog when no dismiss entry is active
 UIScreenDismissLogic,busy.DUNGEON_EXPEDITION,ExpeditionDispatchUILogic,L Back refused while a dispatch command is in flight
-UIScreenDismissLogic,busy.LEAGUE_ENTRY,LeagueEntryUILogic,L Back refused while a league action is pending
 UIScreenDismissLogic,busy.SHOP,ShopUILogic,L Back refused while a purchase is in flight
 UIScreenDismissLogic,special.CHAOS_DISMISS,MagicEngravingUILogic,Chaos choice popup hides without keep/apply
 UIScreenDismissLogic,special.EVENT_DISMISS,ManualExplorationUILogic|ManualExplorationEventPresentationSupportLogic,Manual event result/root dismissal
@@ -26,7 +25,6 @@ UILargeScreenLayoutLogic,prepare.AUTO_REPLAY,ManualExplorationMapPresenterLogic,
 UILargeScreenLayoutLogic,prepare.MINIGAME_TEST_RUN,ManualExplorationMapPresenterLogic,Re-tile the shared practice map after GraphClip resize
 UISafeContentLayoutLogic,ownsEntityLayout,ManualExplorationMapPresenterLogic|WarehousePresentationLogic,Exclude terrain tile geometry and warehouse-owned content subtrees from common width fitting
 UISafeContentLayoutLogic,dispatchMemberRecycler,ExpeditionDispatchUILogic,Dispatch roster recycler for the safe-content resize
-UISafeContentLayoutLogic,leagueMemberRecycler,LeagueEntryUILogic,League lineup roster recycler (same five-column member grid) for the safe-content resize
 IllustratedLoadingLogic,dispatchMemberRecycler,ExpeditionDispatchUILogic,Dispatch roster recycler for the startup card warmup
 IllustratedLoadingLogic,presentationSnapshotJson,ExpeditionPresentationUILogic,Presentation snapshot JSON for startup avatar/card warmup
 UIScreenHistoryStateLogic,DUNGEON_EXPEDITION,ExpeditionDispatchUILogic,L-history adapter (UIScreenHistoryExpeditionAdaptersLogic)
@@ -36,7 +34,6 @@ UIScreenHistoryStateLogic,APPEARANCE,CharacterDetailUILogic|MaintenanceAppearanc
 UIScreenHistoryStateLogic,PRODUCT_HOME,HeadquartersUILogic|RunHistoryPresenterLogic,L-history adapter (UIScreenHistoryHubAdaptersLogic)
 UIScreenHistoryStateLogic,SHOP,ShopUILogic,L-history adapter (UIScreenHistoryHubAdaptersLogic)
 UIScreenHistoryStateLogic,TRANSFER_MARKET,TransferMarketUILogic,L-history adapter (UIScreenHistoryHubAdaptersLogic)
-UIScreenHistoryStateLogic,LEAGUE_ENTRY,LeagueEntryUILogic,L-history adapter (UIScreenHistoryHubAdaptersLogic)
 UIScreenHistoryStateLogic,LIFECYCLE,FacilityManagementUILogic,L-history adapter (UIScreenHistoryHubAdaptersLogic)
 UIScreenHistoryStateLogic,LEAGUE_MATCH_SETTLEMENT,LeagueMatchSettlementUILogic,L-history adapter (UIScreenHistoryHubAdaptersLogic)
 UIScreenHistoryStateLogic,LEAGUE_STANDINGS_TRANSITION,LeagueStandingsTransitionUILogic,L-history adapter (UIScreenHistoryHubAdaptersLogic)
@@ -57,6 +54,7 @@ DimensionalInvasionDomainLogic,SpawnCollision,ManualExplorationDimensionalBossDo
 DimensionalInvasionDomainLogic,MainBossWithdraw,SharedBossEncounterDomainLogic,Invasion withdraws the main boss through the shared-boss encounter without naming it; wired by ExplorationDomainCompositionLogic
 ManualProgressionCargoSupportLogic,SharedDropClaim,SharedBossEncounterDomainLogic,Cargo reads shared-boss drops rolled once per settled encounter; wired by ExplorationDomainCompositionLogic
 ManualExplorationPartyDomainLogic,ExitForfeit,BossContributionDomainLogic,Party exit forfeits the boss contribution share through the ledger enforcement point; wired by ExplorationDomainCompositionLogic
+MergedMidBossDomainLogic,NpcBattle,AutoExplorationCombatLogic,A roaming merged mid-boss that reaches an AI squad resolves the fight through automatic combat; wired by ExplorationDomainCompositionLogic
 PersistenceHooksLogic,DomainDirty,PlayerSaveCoordinatorComponent,Aggregate Store advances the domain generation; wired by PersistenceCompositionLogic
 PersistenceHooksLogic,FirstLoginPayloads,AccountInitializationLogic,DB manager bootstrap requests first-login defaults; wired by PersistenceCompositionLogic
 PersistenceHooksLogic,ExpansionPayloads,AccountInitializationLogic,DB manager bootstrap requests defaults for absent domains; wired by PersistenceCompositionLogic
@@ -86,6 +84,7 @@ PlacementCombatGridLogic,MoveEffect,MonsterSkillV2EffectLogic,Combat root instal
 LiveOpsJournalStorageLogic,AccountExportRead,AccountExportReadLogic,Persistence root installs allowlisted account snapshot reader
 OperatorAccountResetLogic,Preparation,OperatorAccountResetPreparationLogic,Persistence root installs the pre-disconnect backup start/progress/actor gate so the reset service never names the preparation that calls it back
 PlayerBootstrapLogic,BridgeFoundation,PlayerRequestBridgeBootstrapSupportLogic,Server application root installs bridge-specific foundation and leave release
+PlayerBootstrapLogic,LeaveRelease,ChampionsCommandRecoveryLogic,Persistence composition root installs post-flush release of a departing owner's rejected Champions season-create ticket
 OperatorCommandLogic,OperatorDirectory,OperatorDataExplorerLogic,Server application root installs authenticated directory command adapter
 OperatorCommandLogic,OperatorBulkMail,OperatorBulkMailLogic,Server application root installs authenticated bulk-mail command adapter
 OperatorCommandLogic,OperatorDirectoryInvalidation,OperatorDataExplorerLogic,Server application root installs the authorized directory invalidation capability
@@ -95,3 +94,47 @@ AutoExplorationCombatLogic,ActivityCommand,ManualExplorationCommandDomainLogic,A
 AutoExplorationEncounterLogic,EncounterCommand,ManualExplorationCommandDomainLogic,Automatic encounter choice through shared command validation and environment updates
 ExpeditionPresentationUILogic,ManualRecovery,ManualExplorationUILogic,Get/Begin/Complete narrow manual recovery callbacks; stable table supports either startup order; wired by UIScreenCoordinatorLogic
 RewardSummaryUILogic,SettlementClaim,ExpeditionPresentationUILogic,run-fenced pending claim release; request ID retained for late-reply rejection; wired by UIScreenCoordinatorLogic
+PersistenceDomainRegistryLogic,LoadIsolation,PlayerSaveCoordinatorComponent|PlayerDBManagerComponent,Memory-only domain isolation; wired by PersistenceCompositionLogic
+PersistenceDomainRegistryLogic,LoadIsolationState,PersistenceHooksLogic,Read live isolation flags through PersistenceCompositionLogic
+CatalogResiliencePortLogic,Policy,ResiliencePolicyLogic,Verified flag lookup wired only by PersistenceCompositionLogic
+CatalogResiliencePortLogic,Report,ResilienceReportLogic,Bounded catalog event reporting wired only by PersistenceCompositionLogic
+CatalogResiliencePortLogic,Rule,ResilienceReportLogic,Memory-only rule denominator reporting wired only by PersistenceCompositionLogic
+PersistenceResiliencePortLogic,ResilienceRecovery,GameRequestBridgeComponent|GameRequestBridgeSessionLogic|PlayerDBManagerComponent|EndgameApplicationSupportLogic|TransferMarketApplicationLogic|ResilienceScopedRepairLogic|AccountMaintenanceOverlayLogic|LegacyTerminalMigrationLogic|OperatorRepairPlanLogic|ReleasedOwnedWritePolicyLogic|EphemeralTakeoverRecoveryLogic|ManualRuntimeRecoveryLogic|AutoRuntimeRecoveryLogic|DiamondLeagueRegistrationLogic|ChampionsCommandRecoveryLogic,One-way account recovery and shared business continuation capabilities wired by PersistenceCompositionLogic
+TransferMarketApplicationLogic,MarketSnapshot,NotificationBadgeProjectionLogic,Committed market snapshot badge observer wired and disposed by ServerApplicationCompositionLogic
+ResilienceReportLogic,DiagnosticState,PersistenceResiliencePortLogic,Minimal pre-failure context capability wired by PersistenceCompositionLogic
+PersistenceDomainRegistryLogic,Observation,ResilienceReportLogic,Domain validation observations wired by PersistenceCompositionLogic
+PlayerClientSnapshotProjectorLogic,Observation,ResilienceReportLogic,Projection observations wired by PersistenceCompositionLogic
+PersistenceHooksLogic,AccountOperation,PlayerSaveCoordinatorComponent,Caller-owned account operation serialization wired by PersistenceCompositionLogic
+PersistenceHooksLogic,ResumeWriteRecovery,PlayerSaveCoordinatorComponent,One background recovery step wired by PersistenceCompositionLogic
+PersistenceHooksLogic,SaveArchive,PlayerSaveCoordinatorComponent,Archive writes preserve existing transaction semantics through composition
+UIRequestWaitLogic,Policy,ResiliencePolicyLogic,Verified client-side feature accessor wired by UIScreenCoordinatorLogic
+UIRequestWaitLogic,Report,ResilienceClientMetricBridgeLogic,Client timing metric handoff wired by UIScreenCoordinatorLogic
+ResilienceClientMetricBridgeLogic,Counter,ResilienceReportLogic,Validated memory-only telemetry counters wired by ServerApplicationCompositionLogic
+PersistenceBootstrapPortLogic,Workflow,PlayerBootstrapWorkflowSupportLogic|PlayerBootstrapCommitSupportLogic|PlayerDBManagerComponent|PlayerSaveCoordinatorComponent|LegacyTerminalMigrationLogic|PersistenceHooksLogic|PersistenceRecoverySupportLogic,Explicit typed bootstrap phases and frozen backup or login-settlement callbacks resolved by PersistenceCompositionLogic; augmented reverse edge remains observable
+LiveOpsJournalStorageLogic,AccountObservation,PersistenceHooksLogic|PlayerLeagueComponent,Account observation capabilities wired by PersistenceCompositionLogic; missing capability preserves retention
+GameRequestBridgeComponent,ResilienceMetric,ResilienceReportLogic,Bounded result metrics and sanitized proof exception reporting installed through ServerApplicationCompositionLogic bridge bootstrap
+GameRequestBridgeSupportLogic,ClientAvailability,AccountAvailabilityPresentationLogic|ToastPresenterLogic,Client availability and generic notice capabilities wired only by UIScreenCoordinatorLogic
+OperatorRepairPlanLogic,Application,OperatorTypedRepairLogic,Approved repair submission and confirmed audit capability installed by PersistenceCompositionLogic
+CharacterMetaLogic,ObservedResult,GameRequestBridgeComponent,Server composition stages metadata-only completion before the existing request finalization barrier
+GameRequestBridgeComponent,RequestQueue,GameRequestBridgeSupportLogic,Serialized account queue probe installed through ServerApplicationCompositionLogic bridge bootstrap so the channel never names its support bridge
+PersistenceHooksLogic,RequestWaiters,GameRequestBridgeComponent,Save coordinator releases proof waiters after background work without naming the bridge; wired by PersistenceCompositionLogic
+SharedStorageLogic,MakerFault,ResilienceMakerFaultFixtureLogic|ResiliencePolicyLogic,Maker-only fault flag and reset-inbox read fixture; wired by PersistenceCompositionLogic
+ResilienceReportLogic,MakerFault,ResilienceMakerFaultFixtureLogic,Maker-only fixture report observer; wired by PersistenceCompositionLogic
+LiveOpsJournalStorageLogic,MakerFault,ResilienceMakerFaultFixtureLogic,Maker-only write ACK and confirmation fixture hooks; wired by PersistenceCompositionLogic
+PersistenceBootstrapWriteBatchLogic,MakerFault,ResilienceMakerFaultFixtureLogic,Maker-only native absence fixture observer; wired by PersistenceCompositionLogic
+ExpeditionPresentationSupportLogic,SettlementRecovery,ManualSettlementRequestRecoveryLogic,Original manual settlement claim reconciliation before presentation; wired by UIScreenShellPortsLogic
+ManualExplorationBagUILogic,TacticalBag,TacticalBagUILogic,Tactical gear row render after each carried-bag projection; wired by UIScreenShellPortsLogic
+LiveAutoExplorationHandoffLogic,LiveAuto,LiveAutoExplorationUILogic,Live-auto screen actions for manual presenters; wired by UIScreenShellPortsLogic
+AccountMaintenanceOverlayLogic,SettlementDeferral,LeagueSettlementFlowLogic,Background persistence recovery defers the unconfirmed league settlement flow; wired by UIScreenShellPortsLogic
+ManualExplorationBagUILogic,BagDrop,DungeonEquipmentUILogic,Bag drag released over the dungeon equipment window equips the piece and a bag selection re-renders it; wired by UIScreenShellPortsLogic
+ManualExplorationMapPresenterLogic,LootMark,NodeLootUILogic,Node pouch mark opens the node loot window; wired by UIScreenShellPortsLogic
+PartyStatusHudUILogic,PortraitClick,DungeonEquipmentUILogic,Map portrait tap opens the member dungeon equipment window; wired by UIScreenShellPortsLogic
+ManualExplorationMapGraphPresenterLogic,RequestRecovery,ManualRequestRecoveryLogic,UI composition root lets the map graph presenter enter and track manual request recovery without naming that screen (2026-10-23)
+ManualExplorationMapGraphRequestPresenterLogic,RequestRecovery,ManualRequestRecoveryLogic,UI composition root hands owned late results and delivery failures to manual request recovery (2026-10-23)
+UILargeScreenLayoutLogic,prepare.SHOP,ShopUILogic,Grow the shop panel after Open rendered so the page holds more product rows on tall screens
+ManualExplorationRunDomainLogic,SharedBossDungeonTick,SharedBossEncounterDomainLogic|SharedBossClockSupportLogic,Exploration composition root advances the shared boss map clock from the dungeon tick while manual player combat defers it
+PlacementCombatPresenterLogic,TOWER,InfiniteTowerBattleSessionLogic,Infinite tower owns the shared placement board start button while its floor is prepared; wired by UIScreenShellPortsLogic
+PlacementCombatPresenterLogic,LEAGUE,LeagueDuelSessionLogic,League duel owns the shared placement board start button and the card strip drop while its board is prepared (2026-10-23); wired by UIScreenShellPortsLogic
+ExpeditionCombatSessionOrchestratorLogic,TOWER,InfiniteTowerBattleSessionLogic,Finished tower battle leaves under the black exit cover back to the tower tab; wired by UIScreenShellPortsLogic
+ExpeditionCombatSessionOrchestratorLogic,LEAGUE,LeagueDuelSessionLogic,Finished league duel leaves under the black exit cover to the home or its series settlement (2026-10-23); wired by UIScreenShellPortsLogic
+UIScreenDismissLogic,back.NODE,InfiniteTowerBattleSessionLogic|LeagueDuelSessionLogic,Back on a prepared (unstarted) tower or league duel board retreats to the tower tab or the home; dungeon boards keep the exploration block

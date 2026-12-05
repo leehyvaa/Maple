@@ -155,7 +155,8 @@ script LeagueStandingsTransitionUILogic extends Logic
 		self:ApplyRegularChrome(settlement)
 		self:RenderSeasonRewardStrip(settlement)
 		self.ActiveZones = settlement.standingsTransition
-		_LeagueStandingsTransitionAnimatorLogic:Prepare(self.RowEntities, settlement.transitionRows, settlement.standingsTransition)
+		_LeagueStandingsTransitionAnimatorLogic:Prepare(self.RowEntities, self:BuildRegularRows(settlement),
+			settlement.standingsTransition)
 		self:SetRowBadgesVisible(true)
 		self.ScreenRoot.Enable = true
 		self:PlayAnimationWhenSettled(settlement.standingsTransition)
@@ -251,12 +252,29 @@ script LeagueStandingsTransitionUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyRegularChrome(table settlement)
-		-- Restores the regular standings headings: round subtitle and the points / exploration score columns.
+		-- Restores the regular standings headings: round subtitle and the points / standings metric columns.
 		local tierName = _PresentationCopyCatalogLogic:ContentText("league_tier", settlement.tierId or "", tostring(settlement.tierId or ""))
 		self:SetEntityText("TierSeasonText", tierName .. " · " .. tostring(settlement.roundIndex or 1) .. " "
 			.. _PresentationCopyCatalogLogic:Text("ui.league.032") .. " " .. _PresentationCopyCatalogLogic:Text("ui.league.048"))
 		self:SetEntityText("StandingsPanel/HeaderPoints", _PresentationCopyCatalogLogic:Text("ui.league.031"))
-		self:SetEntityText("StandingsPanel/HeaderPerformance", _PresentationCopyCatalogLogic:Text("ui.league.044"))
+		self:SetEntityText("StandingsPanel/HeaderPerformance",
+			_LeagueZonePresentationLogic:StandingsMetricHeader(settlement.standingsMetric, "ui.league.044"))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildRegularRows(table settlement)
+		-- A duel settlement shows each team's win rate or game difference as a fixed label instead of rolling the
+		-- hidden HP tie-break score (2026-10-24); an exploration settlement keeps its rolling exploration score.
+		local metric = settlement.standingsMetric
+		if metric ~= "WIN_RATE" and metric ~= "ROUND_DIFF" then return settlement.transitionRows end
+		local rows = {}
+		for _, row in ipairs(settlement.transitionRows or {}) do
+			local copy = {}
+			for key, value in pairs(row) do copy[key] = value end
+			copy.performanceLabel = _LeagueZonePresentationLogic:FormatStandingsMetric(metric, row)
+			table.insert(rows, copy)
+		end
+		return rows
 	end
 
 	@ExecSpace("ClientOnly")

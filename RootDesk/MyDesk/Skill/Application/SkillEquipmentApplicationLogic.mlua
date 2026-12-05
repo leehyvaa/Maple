@@ -180,46 +180,28 @@ script SkillEquipmentApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ExchangeSkillFragments(Entity owner, string characterId, string grade, string targetSkillId, integer expectedInventoryVersion, string clientActionId)
-		-- Executes exchange skill fragments and returns a stable operation result.
-		local characters = owner:GetComponent("script.CharacterDataComponent")
+		-- Compatibility endpoint for released clients: no account reads, spending, or saves.
+		return { ok = false, code = "SKILL_FRAGMENT_RETIRED", mutated = false,
+			version = expectedInventoryVersion, payloadJson = "" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsEngravingTargetInRun(Entity owner, string targetId)
+		-- A member in a run keeps the soul stones it entered with: a dungeon equipment swap rebuilds its snapshot
+		-- from the account, so engraving that member's stone would reach the running expedition.
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
-		local characterData = characters:CreateWorkingCopy()
-		local character = self:FindCharacterInData(characterData, characterId)
-		if character == nil then
-			return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND", version = expectedInventoryVersion })
-		end
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
-			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
-		})
-		if not unitOfWork.ok then
-			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
-		end
-		local result = inventory:ExchangeSkillFragments(character,
-			grade,
-			targetSkillId,
-			expectedInventoryVersion,
-			clientActionId)
-		if result.ok and result.mutated then
-			characterData.dataVersion += 1
-			characters:ReplaceData(characterData)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "SKILL_FRAGMENT_EXCHANGE", forceSave = false })
-			if not committed.ok then
-				result.ok = false
-				result.code = "SAVE_FAILED"
-				result.mutated = false
-				result.version = expectedInventoryVersion
-				log_error("DE-GDD09 FRAGMENT_EXCHANGE_SAVE_FAILED character=" .. characterId)
-			else
-				log("DE-GDD09 FRAGMENT_EXCHANGE character=" .. characterId .. " grade=" .. grade .. " skill=" .. targetSkillId)
-			end
-		end
-		return self:Result(owner, result)
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		if inventory == nil or characters == nil or targetId == "" then return false end
+		local ownerId = inventory:FindSoulStoneOwner(targetId)
+		local character = ownerId ~= "" and characters:FindCharacter(ownerId) or nil
+		return character ~= nil and (character.runLockId or "") ~= ""
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ApplyChaosEngraving(Entity owner, string itemInstanceId, integer socketIndex, integer expectedInventoryVersion, string clientActionId)
+		if self:IsEngravingTargetInRun(owner, itemInstanceId) then
+			return { ok = false, code = "CHARACTER_RUN_LOCKED", payloadJson = "", version = expectedInventoryVersion }
+		end
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local itemBefore = inventory:FindItem(itemInstanceId)
@@ -253,6 +235,9 @@ script SkillEquipmentApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ApplyTargetedEngraving(Entity owner, string itemInstanceId, integer socketIndex, string scrollItemId, integer expectedInventoryVersion, string clientActionId)
+		if self:IsEngravingTargetInRun(owner, itemInstanceId) then
+			return { ok = false, code = "CHARACTER_RUN_LOCKED", payloadJson = "", version = expectedInventoryVersion }
+		end
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local itemBefore = inventory:FindItem(itemInstanceId)
@@ -287,10 +272,13 @@ script SkillEquipmentApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ApplyEngravingRefine(Entity owner, string itemInstanceId, integer socketIndex, boolean protectDowngrade, integer expectedInventoryVersion, string clientActionId)
 		-- Commits refinement and its selected total price together; completed actions never spend again.
+		if self:IsEngravingTargetInRun(owner, itemInstanceId) then
+			return { ok = false, code = "CHARACTER_RUN_LOCKED", payloadJson = "", version = expectedInventoryVersion }
+		end
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		local itemBefore = inventory:FindItem(itemInstanceId)
+		local itemBefore = inventory:FindEngravable(itemInstanceId)
 		local boundCharacterId = itemBefore ~= nil and (itemBefore.boundCharacterId or "") or ""
 		local units = {
 			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
@@ -343,6 +331,9 @@ script SkillEquipmentApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table PrepareChaosEngraving(Entity owner, string itemInstanceId, integer socketIndex, integer expectedInventoryVersion, string clientActionId)
+		if self:IsEngravingTargetInRun(owner, itemInstanceId) then
+			return { ok = false, code = "CHARACTER_RUN_LOCKED", payloadJson = "", version = expectedInventoryVersion }
+		end
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }
@@ -375,6 +366,10 @@ script SkillEquipmentApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ResolveChaosEngraving(Entity owner, string token, string choice, integer expectedInventoryVersion, string clientActionId)
+		local pendingInventory = owner:GetComponent("script.PlayerInventoryComponent")
+		if pendingInventory ~= nil and self:IsEngravingTargetInRun(owner, pendingInventory:FindPendingEngravingTargetId()) then
+			return { ok = false, code = "CHARACTER_RUN_LOCKED", payloadJson = "", version = expectedInventoryVersion }
+		end
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
@@ -391,7 +386,7 @@ script SkillEquipmentApplicationLogic extends Logic
 		end
 		if result.mutated then
 			if result.itemMutated == true and (result.itemInstanceId or "") ~= "" then
-				local itemAfter = inventory:FindItem(result.itemInstanceId)
+				local itemAfter = inventory:FindEngravable(result.itemInstanceId)
 				local boundCharacterId = itemAfter ~= nil and (itemAfter.boundCharacterId or "") or ""
 				if boundCharacterId ~= "" then
 					characters:BumpEquipmentVersion(boundCharacterId)
@@ -483,7 +478,7 @@ script SkillEquipmentApplicationLogic extends Logic
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
 		end
 		local previousStats = _SkillCatalogCodecLogic:CopyValue(character.stats)
-		local previousEquipmentContext = _GrowthApplicationLogic:AttachEquipmentContext(owner, character)
+		local previousEquipmentContext = _SkillEquipmentContextSupportLogic:AttachEquipmentContext(owner, character)
 		local result = inventory:UseAwakeningStone(character, tier, expectedInventoryVersion, clientActionId, pendingData.lifecycle)
 		character.equipmentBonuses = previousEquipmentContext
 		if result.ok and result.mutated then
@@ -827,6 +822,72 @@ script SkillEquipmentApplicationLogic extends Logic
 			.. " from=" .. tostring(result.ownerCharacterId or "")
 			.. " to=" .. characterId .. " code=" .. tostring(result.code)
 			.. " version=" .. tostring(result.version))
+		return self:EquipmentResult(owner, result, characterId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EquipSoulStone(Entity owner, string characterId, string soulStoneId, integer expectedVersion, string clientActionId)
+		-- Puts a soul stone on a member (trading places with another wearer) and refreshes both members' stats.
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		if inventory == nil or characters == nil then
+			return { ok = false, code = "DOMAIN_MISSING", payloadJson = "", version = expectedVersion }
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedVersion }
+		end
+		local ownerCharacterId = inventory:FindSoulStoneOwner(soulStoneId)
+		local ownerCharacter = ownerCharacterId ~= "" and characters:FindCharacter(ownerCharacterId) or nil
+		local result = inventory:ApplySoulStoneEquip(characterId, ownerCharacterId, soulStoneId,
+			characters:FindCharacter(characterId), ownerCharacter, expectedVersion, clientActionId)
+		if not result.ok or not result.mutated then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:EquipmentResult(owner, result, characterId)
+		end
+		characters:BumpEquipmentVersion(characterId)
+		if ownerCharacterId ~= "" and ownerCharacterId ~= characterId then characters:BumpEquipmentVersion(ownerCharacterId) end
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, { reason = "EQUIP_SOUL_STONE", forceSave = false })
+		if not committed.ok then
+			result = { ok = false, code = "SAVE_FAILED", mutated = false, version = expectedVersion }
+			log_error("DE-SOUL EQUIP_SAVE_FAILED stone=" .. soulStoneId)
+		end
+		log("DE-SOUL EQUIP stone=" .. soulStoneId .. " to=" .. characterId .. " from=" .. ownerCharacterId
+			.. " code=" .. tostring(result.code))
+		return self:EquipmentResult(owner, result, characterId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UnequipSoulStone(Entity owner, string characterId, string color, integer expectedVersion, string clientActionId)
+		-- Takes one color's soul stone off a member outside a run.
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		if inventory == nil or characters == nil then
+			return { ok = false, code = "DOMAIN_MISSING", payloadJson = "", version = expectedVersion }
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedVersion }
+		end
+		local result = inventory:ApplySoulStoneUnequip(characterId, color, characters:FindCharacter(characterId),
+			expectedVersion, clientActionId)
+		if not result.ok or not result.mutated then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:EquipmentResult(owner, result, characterId)
+		end
+		characters:BumpEquipmentVersion(characterId)
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, { reason = "UNEQUIP_SOUL_STONE", forceSave = false })
+		if not committed.ok then
+			result = { ok = false, code = "SAVE_FAILED", mutated = false, version = expectedVersion }
+			log_error("DE-SOUL UNEQUIP_SAVE_FAILED color=" .. color)
+		end
+		log("DE-SOUL UNEQUIP color=" .. color .. " member=" .. characterId .. " code=" .. tostring(result.code))
 		return self:EquipmentResult(owner, result, characterId)
 	end
 

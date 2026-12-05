@@ -4,7 +4,7 @@ script AutoBattlerAdoptionDataValidatorLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildIdSet(string dataSetName, string column)
 		-- Builds a unique non-empty ID set for one adoption dataset.
-		local dataSet = _DataService:GetTable(dataSetName)
+		local dataSet = _GameDataRepositoryLogic:GetTable(dataSetName)
 		if dataSet == nil then return nil end
 		local ids = {}
 		for row = 1, dataSet:GetRowCount() do
@@ -27,7 +27,7 @@ script AutoBattlerAdoptionDataValidatorLogic extends Logic
 		local topicIds = self:BuildIdSet("HelpTopicData", "topicKey")
 		local localeIds = self:BuildIdSet("ContentLocaleKeys", "localeKey")
 		if topicIds == nil or localeIds == nil then return { ok = false, code = "ID_SET_INVALID" } end
-		local topics = _DataService:GetTable("HelpTopicData")
+		local topics = _GameDataRepositoryLogic:GetTable("HelpTopicData")
 		local enabledTopics = {}
 		local sortOrders = {}
 		for row = 1, topics:GetRowCount() do
@@ -49,13 +49,13 @@ script AutoBattlerAdoptionDataValidatorLogic extends Logic
 				return { ok = false, code = "HELP_RELATED_DISABLED", row = row }
 			end
 		end
-		local bindings = _DataService:GetTable("ContextHelpBindingData")
+		local bindings = _GameDataRepositoryLogic:GetTable("ContextHelpBindingData")
 		local bindingIds = self:BuildIdSet("ContextHelpBindingData", "contextKey")
 		if bindingIds == nil then return { ok = false, code = "HELP_BINDING_DUPLICATE" } end
 		for row = 1, bindings:GetRowCount() do
 			if enabledTopics[bindings:GetCell(row, "topicKey")] ~= true then return { ok = false, code = "HELP_BINDING_INVALID", row = row } end
 		end
-		local cues = _DataService:GetTable("AudioCueData")
+		local cues = _GameDataRepositoryLogic:GetTable("AudioCueData")
 		if self:BuildIdSet("AudioCueData", "cueKey") == nil then return { ok = false, code = "AUDIO_CUE_DUPLICATE" } end
 		for row = 1, cues:GetRowCount() do
 			local volume = tonumber(cues:GetCell(row, "volumeScale")) or 0
@@ -68,7 +68,7 @@ script AutoBattlerAdoptionDataValidatorLogic extends Logic
 				or (cues:GetCell(row, "concurrencyGroup") or "") == ""
 				or volume <= 0 or volume > 1 then return { ok = false, code = "AUDIO_CUE_INVALID", row = row } end
 		end
-		local tips = _DataService:GetTable("LoadingTipData")
+		local tips = _GameDataRepositoryLogic:GetTable("LoadingTipData")
 		if self:BuildIdSet("LoadingTipData", "tipKey") == nil then return { ok = false, code = "LOADING_TIP_DUPLICATE" } end
 		for row = 1, tips:GetRowCount() do
 			if localeIds[tips:GetCell(row, "localeKey")] ~= true or (tips:GetCell(row, "routeTag") or "") == ""
@@ -76,7 +76,7 @@ script AutoBattlerAdoptionDataValidatorLogic extends Logic
 				return { ok = false, code = "LOADING_TIP_INVALID", row = row }
 			end
 		end
-		local advice = _DataService:GetTable("ContextAdviceData")
+		local advice = _GameDataRepositoryLogic:GetTable("ContextAdviceData")
 		if self:BuildIdSet("ContextAdviceData", "adviceKey") == nil then return { ok = false, code = "CONTEXT_ADVICE_DUPLICATE" } end
 		local allowedConditions = { DAMAGE_TAKEN_HIGH = true, SUPPLY_LOW = true }
 		local allowedReturnActions = { OPEN_PRODUCT_HOME = true, OPEN_COMBAT_REPORT = true }

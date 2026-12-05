@@ -95,6 +95,7 @@ label(chip + "/Body/Count", "x1", { pos: [0, -40], rect_size: [110, 34], size: 2
 b.empty("ScreenRoot/Stage/HintGroup", { pos: [0, -478], rect_size: [900, 48] });
 canvas("ScreenRoot/Stage/HintGroup");
 label("ScreenRoot/Stage/HintGroup/Hint", "화면을 터치하면 닫힙니다", { rect_size: [900, 48], size: 26, min: 20, alignment: 4 });
+require("./patch_skill_stone_icons.cjs").applySkillStoneIcons(b);
 
 b.write(FILE, {
   lint: true, strict: true,

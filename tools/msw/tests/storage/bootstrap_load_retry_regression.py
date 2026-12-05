@@ -25,9 +25,11 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
         lua = harness.lua
         harness.load_class("MasterDataValueLogic", {"ReadStoragePages"})
         harness.load_class("PersistenceBootstrapWriteBatchLogic")
+        harness.load_class("PlayerSaveCoordinatorComponent", {"IsolateUnrecoverableWrite"})
         harness.load_class("PlayerDBManagerComponent", {
             "LoadAndBootstrap", "LoadBootstrapStoragePayloads", "GetStorageKeys",
-            "GetLegacyStorageKeys", "FailLoad", "HandleTerminalLoadFailure",
+            "GetLegacyStorageKeys", "FailLoad", "HandleTerminalLoadFailure", "CapturePersistenceFailure", "BlockUnsafeSaves",
+            "EnterProtectedShell", "IsProtectedQuotaRead", "IsProtectedLegacyRead", "IsProtectedResetRead", "ScheduleProtectedReadRetry", "OnUpdate",
         })
         catalogs = ROOT / "RootDesk" / "MyDesk" / "Data" / "Catalogs"
         with (catalogs / "PersistenceDomainData.csv").open(encoding="utf-8-sig", newline="") as src:
@@ -50,6 +52,10 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
             test_reads = {}
             test_timers = {}
             test_catalog_ready = true
+            test_resilience_enabled = false
+            _UtilLogic.ElapsedSeconds = 0
+            _UtilLogic.RandomDouble = function() return 0.5 end
+            _ResiliencePolicyLogic = { IsEnabled=function() return test_resilience_enabled end }
             _ProjectReadinessLogic = { EnsureReady = function() return test_catalog_ready end }
             _PersistenceDomainRegistryLogic.GetStorageKeys = function() return test_keys end
             _PersistenceDomainRegistryLogic.GetLegacyStorageKeys = function() return test_legacy_keys end
@@ -66,7 +72,7 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
                 end
                 table.insert(test_timers, { callback = callback, delay = delay })
                 return test_timer_id
-            end }
+            end, ClearTimer=function() end }
             local function storage(owner)
                 return { BatchGetAndWait = function(self, keys)
                     assert(#keys == #test_keys)
@@ -91,8 +97,12 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
             Environment.IsMakerPlay=function()return false end
 
             -- Session ownership is an explicit port here; exercised by live_release_safety_regression.
+            test_save = {_T={}, Closing=false}
             test_manager.Entity = { PlayerComponent = { ProfileCode = 'stable-profile', UserId = 'legacy-user' },
-                GetComponent = function() return {Closing=false} end }
+                GetComponent = function(_,name)
+                    if name=='script.PlayerSaveCoordinatorComponent' then return test_save end
+                    if name=='script.PlayerDBManagerComponent' then return test_manager end
+                end }
         """)
         lua.globals().test_manager.LoadAttempt = attempt
         return lua
@@ -101,6 +111,37 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
         manager = lua.globals().test_manager
         for field in ("RequestReady", "IsLoading", "LoadComplete", "LoadSucceeded"):
             self.assertFalse(manager[field], field)
+
+    def test_write_failure_preserves_ready_state_and_uses_scoped_barrier(self):
+        lua = self.make_case()
+        lua.execute("""
+            local manager=test_manager
+            local save={_T={},GetStorageKeys=function()return {'League','Resources'}end,
+                IsolateUnrecoverableWrite=_PlayerSaveCoordinatorComponent.IsolateUnrecoverableWrite,
+                PhysicalDomainClosure=function()return {League=true,Resources=true}end}
+            manager.Entity.GetComponent=function(_,name)
+                if name=='script.PlayerSaveCoordinatorComponent' then return save end
+            end
+            manager.LoadComplete=true;manager.LoadSucceeded=true;manager.RequestReady=true
+            manager.IsLoading=false;manager.UnsafeSession=false
+            manager._T.bootstrapMigrationStage='READY'
+            manager._T.persistenceNativeCode=1000001
+            manager._T.persistenceOperation='LEAGUE_REWARD_CHEST'
+            manager._T.resilienceRequestContext={requestKind='USER_MUTATION',requestOperation='PickLeagueRewardChest',
+                requestPhase='STORAGE_STARTED',confirmationReadCode=1000006}
+            manager:BlockUnsafeSaves('ATOMIC_COMMIT_UNCERTAIN')
+            local captured=manager._T.persistenceFailureSnapshot
+            assert(captured.preFailure.LoadComplete and captured.preFailure.RequestReady)
+            assert(manager.LoadComplete and manager.LoadSucceeded and manager.RequestReady)
+            assert(save._T.isolatedDomains.League=='ATOMIC_COMMIT_UNCERTAIN')
+            assert(not manager.UnsafeSession and not manager._T.persistenceTerminal)
+            assert(captured.originEventType=='WRITE_UNCERTAIN')
+            assert(captured.requestOperation=='PickLeagueRewardChest' and captured.requestKind=='USER_MUTATION')
+            assert(captured.nativeWriteCode==1000001 and captured.confirmationReadCode==1000006)
+            assert(captured.terminalTransitionLocation==nil)
+            manager:CapturePersistenceFailure('OTHER','LOAD_FAILED','other')
+            assert(manager._T.persistenceFailureSnapshot==captured and captured.preFailure.RequestReady)
+        """)
 
     def terminal_logs(self, lua):
         return [value for _, value in lua.globals().security_error_logs.items()
@@ -127,7 +168,7 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
                             return {ok=true,payloads=durable,physicalValues=durable,physicalRoots={}} end
                         test_manager.MigrateBootstrapPayloads=function(_,_,payloads)
                             return {ok=true,payloads=payloads,migratedKeyCount=0} end
-                        test_manager.CountPayloads=function() return #test_keys end
+                        _PersistenceDomainRegistryLogic.GetStorageKeys=function() return {'Resources','Characters','PendingJobs','RunHistory'} end
                         test_manager.RunBootstrapMigrationStages=function(_,_,payloads)
                             return {ok=true,payloads=payloads,schemaMigration={changedCount=0}} end
                         test_manager.HydrateDomains=function()
@@ -141,11 +182,11 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
                     assert(ok,'load exception left IsLoading/readiness hanging')
                     assert(not test_manager.IsLoading and not test_manager.RequestReady)
                     assert(not test_manager.LoadComplete and not test_manager.LoadSucceeded)
-                    assert(test_manager.UnsafeSession and #test_timers==0 and writes==0 and kicks==1)
+                    assert(test_manager.UnsafeSession and #test_timers==0 and writes==0 and kicks==0 and test_manager._T.protectedShell)
                     assert(_HttpService:JSONEncode(durable)==before)
                 ''')
-                self.assertEqual(len(self.terminal_logs(lua)), 1)
-                self.assertTrue(self.terminal_logs(lua)[0].endswith('BOOTSTRAP_EXCEPTION'))
+                self.assertEqual(self.terminal_logs(lua), [])
+                self.assertTrue(lua.globals().test_manager._T.protectedShell)
                 self.assertFalse(any('private source payload' in value for _, value
                                      in lua.globals().security_error_logs.items()))
 
@@ -160,7 +201,8 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
             assert(ok,'terminal data failure depended on another validation pass')
             assert(#test_timers==0 and not test_manager.IsLoading and not test_manager.RequestReady)
         ''')
-        self.assertEqual(len(self.terminal_logs(lua)), 1)
+        self.assertEqual(self.terminal_logs(lua), [])
+        self.assertTrue(lua.globals().test_manager._T.protectedShell)
 
     def test_maker_exception_detail_is_bounded_and_published_detail_stays_private(self):
         lua = self.make_case()
@@ -189,7 +231,7 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
                     self.assertEqual(lua.globals().test_timers[1].delay, 2.25)
                     self.assertEqual(self.terminal_logs(lua), [])
 
-    def test_resource_exhaustion_never_retries(self):
+    def test_resource_exhaustion_off_preserves_protected_shell_without_retries(self):
         for owner in ("current", "legacy"):
             for stage in ("initial", "page"):
                 with self.subTest(owner=owner, stage=stage):
@@ -197,8 +239,118 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
                     lua.execute("test_manager:LoadAndBootstrap()")
                     self.assert_failed_state(lua)
                     self.assertEqual(len(lua.globals().test_timers), 0)
-                    self.assertEqual(len(self.terminal_logs(lua)), 1)
-                    self.assertIn("1000005", self.terminal_logs(lua)[0])
+                    self.assertEqual(self.terminal_logs(lua), [])
+                    self.assertTrue(lua.globals().test_manager._T.protectedShell)
+                    self.assertIn("1000005", lua.globals().test_manager._T.protectedShellReason)
+
+    def test_quota_retry_uses_sparse_backoff_and_kill_switch_preserves_barriers(self):
+        lua = self.make_case(code=1000005)
+        lua.execute('''
+            test_resilience_enabled=true
+            test_manager:LoadAndBootstrap()
+            for round,delay in ipairs({67.5,127.5,247.5,307.5})do
+                assert(#test_reads==round and #test_timers==round)
+                assert(test_timers[round].delay==delay)
+                assert(test_manager._T.protectedShell and test_save._T.isolatedDomains.Resources=='PROTECTED_SHELL')
+                _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+delay
+                if round<4 then test_timers[round].callback()end
+            end
+            test_resilience_enabled=false
+            test_timers[4].callback()
+            assert(#test_reads==4 and test_manager.LoadRetryTimerId==0)
+            assert(test_save._T.isolatedDomains.Resources=='PROTECTED_SHELL')
+            test_manager:OnUpdate(1)
+            assert(#test_timers==4 and #test_reads==4)
+            test_resilience_enabled=true
+            test_manager:OnUpdate(1)
+            assert(#test_timers==5 and test_timers[5].delay>=60 and #test_reads==4)
+            assert(not test_manager:IsProtectedQuotaRead('BOOTSTRAP_WRITE_1000005'))
+        ''')
+
+    def test_catalog_activation_resumes_only_once_without_removing_other_barriers(self):
+        lua = self.make_case()
+        lua.execute('''
+            test_catalog_ready=false
+            test_manager:LoadAndBootstrap()
+            assert(#test_reads==0 and #test_timers==0 and test_manager._T.protectedShell)
+            test_save._T.isolatedDomains.Inventory='OTHER_ISOLATION'
+            _ProjectReadinessLogic.IsReady=true
+            test_manager:OnUpdate(1)
+            assert(test_manager._T.protectedShell and #test_reads==0)
+            local resumed=0
+            test_manager.LoadAndBootstrap=function()resumed=resumed+1 end
+            test_resilience_enabled=true
+            test_manager:OnUpdate(1)
+            assert(resumed==1 and not test_manager._T.protectedShell and test_manager._T.notifyProfileRecovered)
+            assert(test_save._T.isolatedDomains.Resources==nil and test_save._T.isolatedDomains.Inventory=='OTHER_ISOLATION')
+        ''')
+
+    def test_late_native_profile_resumes_without_storage_poll_or_invented_identity(self):
+        lua = self.make_case()
+        lua.execute('''
+            test_resilience_enabled=true
+            test_manager.Entity.PlayerComponent.ProfileCode=''
+            test_manager:LoadAndBootstrap()
+            assert(test_manager._T.protectedShellReason=='PLAYER_ID_MISSING')
+            assert(#test_reads==0 and #test_timers==0 and not test_manager.RequestReady)
+            test_save._T.isolatedDomains.Inventory='OTHER_ISOLATION'
+            for i=1,120 do test_manager:OnUpdate(1/60)end
+            assert(#test_reads==0 and #test_timers==0)
+            assert(test_manager.Entity.PlayerComponent.ProfileCode=='')
+            test_manager.Entity.PlayerComponent.ProfileCode='stable-profile'
+            test_manager:OnUpdate(1/60)
+            -- The authored bootstrap resumes once and reaches the injected native read timeout.
+            assert(#test_reads==1 and #test_timers==1 and test_manager.LoadAttempt==2)
+            assert(test_manager.LoadRetryTimerId>0 and not test_manager.RequestReady)
+            assert(test_manager._T.protectedShell==nil and test_manager._T.notifyProfileRecovered)
+            assert(test_save._T.isolatedDomains.Inventory=='OTHER_ISOLATION')
+        ''')
+        self.assertEqual(self.terminal_logs(lua), [])
+
+    def test_late_native_profile_switch_off_and_closing_preserve_the_existing_barrier(self):
+        lua = self.make_case()
+        lua.execute('''
+            test_manager.Entity.PlayerComponent.ProfileCode=''
+            test_manager:LoadAndBootstrap()
+            test_manager.Entity.PlayerComponent.ProfileCode='stable-profile'
+            test_manager:OnUpdate(1)
+            assert(#test_reads==0 and test_manager._T.protectedShell)
+            test_resilience_enabled=true;test_save.Closing=true
+            test_manager:OnUpdate(1)
+            assert(#test_reads==0 and #test_timers==0 and test_manager._T.protectedShell)
+            assert(test_save._T.isolatedDomains.Resources=='PROTECTED_SHELL')
+        ''')
+        self.assertEqual(self.terminal_logs(lua), [])
+
+    def test_terminal_reference_transient_read_auto_resumes_but_data_failure_does_not_poll(self):
+        lua = self.make_case()
+        lua.execute('''
+            test_resilience_enabled=true
+            test_manager:FailLoad('LEGACY_TERMINAL_READ_1000004')
+            assert(test_manager._T.protectedShell and #test_timers==1 and test_timers[1].delay==17.5)
+            local resumed=0
+            test_manager.LoadAndBootstrap=function()resumed=resumed+1 end
+            test_timers[1].callback()
+            assert(resumed==1 and not test_manager._T.protectedShell and test_manager._T.notifyProfileRecovered)
+            test_manager:FailLoad('LEGACY_TERMINAL_AUTO_FROZEN_INPUT_REQUIRED')
+            test_manager:OnUpdate(1)
+            assert(test_manager._T.protectedShell and #test_timers==1 and resumed==1)
+            assert(not test_manager:IsProtectedLegacyRead('LEGACY_TERMINAL_READ_1000002'))
+            assert(not test_manager:IsProtectedLegacyRead('LEGACY_TERMINAL_READ_1000003'))
+        ''')
+
+    def test_initial_migration_off_during_backup_resumes_on_verified_enable(self):
+        lua = self.make_case()
+        lua.execute('''
+            test_manager:FailLoad('LEGACY_TERMINAL_MIGRATION_DISABLED')
+            assert(test_manager._T.protectedShell and not test_manager.RequestReady)
+            local resumed=0
+            test_manager.LoadAndBootstrap=function()resumed=resumed+1 end
+            test_manager:OnUpdate(1);assert(resumed==0 and #test_reads==0)
+            test_resilience_enabled=true
+            test_manager:OnUpdate(1)
+            assert(resumed==1 and not test_manager._T.protectedShell and test_manager._T.notifyProfileRecovered)
+        ''')
 
     def test_attempt_limit_and_disabled_delay_remain_terminal(self):
         for owner in ("current", "legacy"):
@@ -229,7 +381,8 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
                 manager.FailLoad(manager, reason)
                 self.assert_failed_state(lua)
                 self.assertEqual(len(lua.globals().test_timers), 0)
-                self.assertEqual(self.terminal_logs(lua), ["DE-PH3 LOAD_TERMINAL reason=" + reason])
+                self.assertEqual(self.terminal_logs(lua), [])
+                self.assertEqual(lua.globals().test_manager._T.protectedShellReason, reason)
 
     def test_retry_callback_clears_id_and_reenters_authored_bootstrap(self):
         for owner in ("current", "legacy"):
@@ -242,10 +395,10 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
                 self.assertEqual(lua.globals().test_manager.LoadRetryTimerId, 0)
                 self.assertEqual(lua.globals().test_manager.LoadAttempt, 3)
                 self.assertEqual(len(lua.globals().test_timers), 1)
-                self.assertEqual(self.terminal_logs(lua),
-                                 ["DE-PH3 LOAD_TERMINAL reason=CATALOG_NOT_READY"])
+                self.assertEqual(self.terminal_logs(lua), [])
+                self.assertEqual(lua.globals().test_manager._T.protectedShellReason, "CATALOG_NOT_READY")
 
-    def test_catalog_readiness_exception_keeps_retry_and_log_private(self):
+    def test_catalog_readiness_exception_protects_without_reparsing_and_keeps_log_private(self):
         for error_kind in ("string", "object"):
             with self.subTest(error_kind=error_kind):
                 lua = self.make_case()
@@ -260,7 +413,7 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
                     _ProjectReadinessLogic.EnsureReady = function() error(failure) end
                     test_manager:LoadAndBootstrap()
                     assert(not test_manager.IsLoading and not test_manager.RequestReady)
-                    assert(#test_timers == 1 and #test_reads == 0)
+                    assert(#test_timers == 0 and #test_reads == 0 and test_manager._T.protectedShell)
                 """)
                 self.assert_failed_state(lua)
                 logs = list(lua.globals().security_error_logs.values())
@@ -279,7 +432,7 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
         # Reuse the existing CSV-backed codec fixture, never its test bodies.
         lua.execute("""
             _PersistenceRecoveryLogic={Preserve=function() return {ok=true} end}
-            _UtilLogic={NewGuid=function() return 'rewrite-session' end}
+            _UtilLogic={ElapsedSeconds=0,NewGuid=function() return 'rewrite-session' end}
         """)
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from checkpoint_decode_failure_regression import connect_actual_codec
@@ -455,14 +608,14 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
                     local expected=descriptor.schemaVersion
                     -- Unrelated domains have already-current schemas. Their gameplay
                     -- validators/migrations are ports, as in the existing promotion fixture.
-                    rewrite_components[descriptor.componentType]={PayloadJson='',
+                    rewrite_components[descriptor.componentType]={PayloadJson='',_T={},Entity=rewrite_owner,
                         Hydrate=function(self,raw) self.PayloadJson=raw end,
                         GetData=function(self) return _HttpService:JSONDecode(self.PayloadJson) end,
                         CreateWorkingCopy=function(self) return _HttpService:JSONDecode(self.PayloadJson) end,
                         ValidatePayload=function(self) return self:GetData().schemaVersion==expected end,
                         MigrateToCurrent=function() return {ok=true,changed=false} end}
                 end
-                rewrite_history=setmetatable({Entity=rewrite_owner},{__index=_RunHistoryComponent})
+                rewrite_history=setmetatable({Entity=rewrite_owner,_T={}},{__index=_RunHistoryComponent})
                 rewrite_components['script.RunHistoryComponent']=rewrite_history
                 rewrite_components['script.CharacterDataComponent'].ReconcileRunLocks=function()
                     return {changed=false} end
@@ -504,8 +657,11 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
                 assert(rewrite_hooks==#_AccountLoginHookRegistryLogic.RequiredHookIds)
                 -- The 30s exploration checkpoint timer was removed with the legacy writer; only autosave remains.
                 assert(#rewrite_timers==1 and rewrite_timers[1].kind=='autosave')
+                local previousOperation=rewrite_bridge._T.activeOperation
+                rewrite_bridge._T.activeOperation='RequestScreenData'
                 assert(_GameRequestBridgeSupportLogic:AuthorizeRead(rewrite_bridge,'rewrite-user',
                     'rewrite-read-002')=='OK')
+                rewrite_bridge._T.activeOperation=previousOperation
                 assert(_HttpService:JSONDecode(rewrite_durable.RunHistory).storageCodec=='RUN_HISTORY_ROWS_1')
                 assert(not rewrite_coordinator:IsDirty())
             end
@@ -522,6 +678,205 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
         for key, value in lua.globals().rewrite_original.items():
             if key not in {"RunHistory", "PlayerCore"}:
                 self.assertEqual(value, lua.globals().rewrite_durable[key], key)
+
+    def test_postcommit_login_write_budget_alert_does_not_revoke_loaded_account(self):
+        lua = self.make_case()
+        lua.execute('''
+            budget_events={}
+            _ResilienceReportLogic={Record=function(_,owner,event)
+                if event.eventType=='WRITE_BUDGET_EXCEEDED' then
+                    assert(owner==rewrite_owner);table.insert(budget_events,event)
+                end
+            end}
+            local activate=rewrite_manager.SupportFinalizeBootstrapSuccess
+            rewrite_manager.SupportFinalizeBootstrapSuccess=function(self,...)
+                self.LoginBootstrapWriteCalls=2
+                return activate(self,...)
+            end
+            rewrite_manager:LoadAndBootstrap();rewrite_assert_ready()
+            assert(rewrite_kicks==0 and rewrite_writes==1 and rewrite_reads==1)
+            assert(#budget_events==1 and budget_events[1].code=='LOGIN_WRITE_BUDGET_EXCEEDED')
+            assert(budget_events[1].ruleId=='PERSIST.LOGIN.WRITE_BUDGET'
+                and budget_events[1].requestPhase=='POST_COMMIT'
+                and budget_events[1].action=='CONTINUE_CONFIRMED_LOGIN')
+            assert(rewrite_manager._T.protectedShell==nil)
+        ''')
+        self.assert_history_preserved()
+
+    def test_login_budget_observer_and_report_exceptions_cannot_fail_confirmed_login(self):
+        for report_throws in (False, True):
+            with self.subTest(report_throws=report_throws):
+                lua = self.make_case()
+                lua.globals().budget_report_throws = report_throws
+                lua.execute('''
+                    budget_events=0
+                    _PersistenceBootstrapWriteBatchLogic.ReportLoginWriteBudget=function()
+                        error('private diagnostic exception')end
+                    _ResilienceReportLogic={Record=function(_,owner,event)
+                        if event.eventType=='WRITE_BUDGET_EXCEEDED' then
+                            budget_events=budget_events+1
+                            assert(event.code=='LOGIN_WRITE_BUDGET_OBSERVATION_FAILED')
+                            if budget_report_throws then error('private transport exception')end
+                        end
+                    end}
+                    rewrite_manager:LoadAndBootstrap();rewrite_assert_ready()
+                    assert(budget_events==1 and rewrite_writes==1 and rewrite_reads==1 and rewrite_kicks==0)
+                    for _,message in ipairs(rewrite_logs)do assert(not string.find(message,'private',1,true))end
+                ''')
+                self.assert_history_preserved()
+
+    def test_normal_login_budget_has_no_alert_or_additional_storage(self):
+        lua = self.make_case()
+        lua.execute('''
+            budget_events=0
+            _ResilienceReportLogic={Record=function(_,owner,event)
+                if event.eventType=='WRITE_BUDGET_EXCEEDED' then budget_events=budget_events+1 end
+            end}
+            rewrite_manager:LoadAndBootstrap();rewrite_assert_ready()
+            assert(budget_events==0 and rewrite_writes==1 and rewrite_reads==1 and rewrite_kicks==0)
+        ''')
+        self.assert_history_preserved()
+
+    def install_presentation_repair_case(self, bundled=False):
+        lua = self.make_case()
+        self.h.load_class('PlayerResourceMigrationSupportLogic')
+        lua.globals().repair_bundled = bundled
+        lua.execute('''
+            _ResiliencePolicyLogic={IsEnabled=function(_,flag)
+                return flag=='RESILIENCE_REPAIR_AUDIO_V1_ENABLED' or flag=='RESILIENCE_REPAIR_DISPLAY_V1_ENABLED' end}
+            _ResourceLedgerCatalogLogic={GetStore=function()return 'WALLET'end}
+            _ResourceEconomyCatalogLogic={EnsureLoaded=function()return true end,
+                BuildInitialWallet=function()return {schemaVersion=1,ore=0,
+                    low_mana_stone=0,mid_mana_stone=0,high_mana_stone=0}end,
+                GetNumber=function(_,key)return ({ENERGY_MAX=100,ENERGY_RECHARGE_INTERVAL_MS=1000,
+                    ENERGY_COST_PER_EXPEDITION=10})[key]end}
+            _EntitlementStateDomainLogic={EnsureData=function()return {ok=true,changed=false}end}
+            local data={schemaVersion=4,dataVersion=7,gold=77,wallet={schemaVersion=1,ore=123},
+                appliedOps={schemaVersion=1,['old-receipt']=true},
+                financialOps={schemaVersion=1,pending={status='DEBITED',fingerprint='keep'}},unknown={keep=true}}
+            assert(_PlayerResourceMigrationSupportLogic:SupportMigrateToCurrent(data,{}).ok)
+            repair_ledger_normalizations=0
+            local normalize=_PlayerResourceSupportLogic.SupportNormalizeAppliedLedger
+            _PlayerResourceSupportLogic.SupportNormalizeAppliedLedger=function(self,...)
+                repair_ledger_normalizations=repair_ledger_normalizations+1
+                return normalize(self,...)
+            end
+            data.audioSettings={schemaVersion=1,masterVolume='invalid',bgmVolume=0.25,sfxVolume=9,extra='retain'}
+            data.displaySettings='invalid'
+            repair_original_resource=_HttpService:JSONEncode(data)
+            rewrite_durable.Resources=repair_original_resource
+            if repair_bundled then
+                _PersistenceAccountLayoutLogic.EnableBundleMigrations=true
+                local state=_PersistenceAccountLayoutLogic:Expand(rewrite_durable,{'PlayerCore','Resources'}).state
+                local packed=_PersistenceAccountLayoutLogic:Prepare(state,rewrite_durable,{'PlayerCore','Resources'},true)
+                assert(packed.ok);rewrite_durable.PlayerCore=packed.values.PlayerCore
+                _PersistenceAccountLayoutLogic.EnableBundleMigrations=false
+            end
+            repair_source=repair_bundled and 'PlayerCore' or 'Resources'
+            repair_original_physical=rewrite_durable[repair_source]
+            local create=rewrite_new_session
+            rewrite_new_session=function()
+                create()
+                local resource=rewrite_components['script.PlayerResourceComponent']
+                resource.MigrateToCurrent=function(self)
+                    local result=_PlayerResourceMigrationSupportLogic:SupportMigrateToCurrent(self:CreateWorkingCopy(),{})
+                    if result.payloadJson~=nil then self.PayloadJson=result.payloadJson end
+                    return result
+                end
+            end
+            rewrite_new_session()
+            function repair_assert_preserved()
+                local copies=0
+                for key,raw in pairs(rewrite_durable)do
+                    if string.sub(key,1,24)=='quarantine:presentation:' then
+                        copies=copies+1;assert(raw==repair_original_physical,'quarantine must retain exact physical bytes')
+                    end
+                end
+                assert(copies==1,'repair must create one atomic source copy')
+                local data=rewrite_components['script.PlayerResourceComponent']:GetData()
+                assert(data.gold==77 and data.wallet.ore==123 and data.appliedOps['old-receipt'])
+                assert(data.financialOps.pending.fingerprint=='keep' and data.unknown.keep)
+                assert(data.audioSettings.masterVolume==1 and data.audioSettings.bgmVolume==0.25)
+                assert(data.audioSettings.sfxVolume==1 and data.audioSettings.extra=='retain')
+                assert(data.displaySettings.reducedMotion==false)
+                assert(repair_ledger_normalizations==0,'presentation repair must not prune economic receipts')
+            end
+        ''')
+        return lua
+
+    def test_presentation_repair_preserves_source_and_loads_without_kick_on_legacy_and_bundled_accounts(self):
+        for bundled in (False, True):
+            with self.subTest(bundled=bundled):
+                lua = self.install_presentation_repair_case(bundled)
+                lua.execute('''
+                    rewrite_manager:LoadAndBootstrap();rewrite_assert_ready();repair_assert_preserved()
+                    assert(rewrite_kicks==0 and rewrite_writes==1)
+                    assert(#rewrite_last_batch.quarantineKeys==1 and rewrite_last_batch.quarantineKeys[1]=='Resources')
+                    rewrite_hooks=0;rewrite_timers={};rewrite_new_session()
+                    rewrite_manager:LoadAndBootstrap();rewrite_assert_ready();repair_assert_preserved()
+                    assert(rewrite_writes==1 and rewrite_kicks==0,'clean reload must not repair or create another copy')
+                ''')
+
+    def test_presentation_repair_failed_transaction_cannot_overwrite_source_without_copy(self):
+        for persisted in (False, True):
+            with self.subTest(persisted=persisted):
+                lua = self.install_presentation_repair_case()
+                lua.globals().rewrite_persist = persisted
+                lua.execute("rewrite_mode='ERROR';rewrite_manager:LoadAndBootstrap();rewrite_assert_blocked()")
+                lua.execute('''
+                    local sent=rewrite_batches[1]
+                    assert(sent.Resources~=repair_original_resource)
+                    assert(sent['quarantine:presentation:rewrite-session:Resources']==repair_original_resource)
+                    if not rewrite_persist then
+                        assert(rewrite_durable.Resources==repair_original_resource)
+                        assert(rewrite_durable['quarantine:presentation:rewrite-session:Resources']==nil)
+                    end
+                    rewrite_persist=true;rewrite_mode='OK';rewrite_hooks=0;rewrite_timers={};rewrite_new_session()
+                    rewrite_manager:LoadAndBootstrap();rewrite_assert_ready();repair_assert_preserved()
+                ''')
+
+    def test_presentation_repair_flags_off_preserve_source_without_copy_or_repair(self):
+        for enabled_audio in (False, True):
+            with self.subTest(enabled_audio=enabled_audio):
+                lua = self.install_presentation_repair_case()
+                lua.globals().repair_audio_enabled = enabled_audio
+                lua.execute('''
+                    _ResiliencePolicyLogic.IsEnabled=function(_,flag)
+                        return repair_audio_enabled and flag=='RESILIENCE_REPAIR_AUDIO_V1_ENABLED' end
+                    local before=rewrite_durable.Resources
+                    rewrite_manager:LoadAndBootstrap();rewrite_assert_ready()
+                    assert(rewrite_kicks==0 and rewrite_durable.Resources==before)
+                    local reason=repair_audio_enabled and 'MIGRATION_RESOURCE_DISPLAY_REPAIR_DISABLED'
+                        or 'MIGRATION_RESOURCE_AUDIO_REPAIR_DISABLED'
+                    assert(rewrite_manager._T.loadIsolatedDomains.Resources==reason)
+                    for _,values in ipairs(rewrite_batches)do
+                        assert(values.Resources==nil)
+                        for key,_ in pairs(values)do assert(string.sub(key,1,11)~='quarantine:')end
+                    end
+                    assert(repair_ledger_normalizations==0)
+                ''')
+
+    def test_economic_failure_keeps_leaf_reason_and_does_not_apply_presentation_defaults(self):
+        lua = self.install_presentation_repair_case()
+        lua.execute('''
+            local data=_HttpService:JSONDecode(rewrite_durable.Resources)
+            data.paidDimensionCrystal='broken-economic-evidence'
+            rewrite_durable.Resources=_HttpService:JSONEncode(data)
+            local before=rewrite_durable.Resources
+            rewrite_manager:LoadAndBootstrap();rewrite_assert_ready()
+            assert(rewrite_kicks==0 and rewrite_durable.Resources==before)
+            assert(rewrite_manager._T.loadIsolatedDomains.Resources=='MIGRATION_RESOURCE_PAID_CRYSTAL_INVALID')
+            assert(rewrite_coordinator._T.isolatedDomains.Resources~=nil)
+            assert(rewrite_coordinator._T.isolatedDomains.PlayerCore~=nil)
+            assert(rewrite_components['script.PlayerResourceComponent'].PayloadJson==before)
+            assert(repair_ledger_normalizations==0)
+            -- Only the independent, pre-existing history codec upgrade may write.
+            assert(rewrite_writes==1 and #rewrite_last_batch.keys==1 and rewrite_last_batch.keys[1]=='RunHistory')
+            for _,values in ipairs(rewrite_batches) do
+                assert(values.Resources==nil and values.PlayerCore==nil)
+                for key,_ in pairs(values) do assert(string.sub(key,1,11)~='quarantine:') end
+            end
+        ''')
 
     def test_current_codec_upgrade_commits_once_and_clean_reload_skips_write(self):
         lua = self.make_case()
@@ -549,7 +904,8 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
                     lua.globals().rewrite_persist = persisted
                     lua.execute('''
                         rewrite_manager:LoadAndBootstrap();rewrite_assert_blocked()
-                        assert(rewrite_writes==1 and rewrite_reads==1 and rewrite_kicks==1)
+                        assert(rewrite_writes==1 and rewrite_reads==1 and rewrite_kicks==0)
+                        assert(rewrite_manager._T.pendingBootstrapCommit~=nil and rewrite_manager._T.protectedShell)
                         assert(rewrite_last_batch.validated and #rewrite_last_batch.keys==1)
                         assert(rewrite_last_input.RunHistory==rewrite_original.RunHistory)
                         if not rewrite_persist then assert(rewrite_durable.RunHistory==rewrite_original.RunHistory) end
@@ -576,7 +932,8 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
                         assert(rewrite_last_result.code=='BOOTSTRAP_WRITE_0')
                         assert(rewrite_manager.LoginBootstrapWriteCalls==1 and rewrite_writes==1)
                         assert(#rewrite_last_batch.keys==2 and rewrite_last_batch.keys[1]=='RunHistory')
-                        assert(rewrite_last_batch.keys[2]=='PlayerCore' and rewrite_kicks==1)
+                        assert(rewrite_last_batch.keys[2]=='PlayerCore' and rewrite_kicks==0)
+                        assert(rewrite_manager._T.pendingBootstrapCommit~=nil and rewrite_manager._T.protectedShell)
                         if not rewrite_persist then
                             for key,value in pairs(rewrite_original) do assert(rewrite_durable[key]==value,key) end
                         end
@@ -675,19 +1032,19 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
         globals_.rewrite_mode, globals_.rewrite_ack, globals_.rewrite_persist = mode, ack, persisted
         lua.execute('''
             rewrite_manager:LoadAndBootstrap();rewrite_assert_blocked()
-            assert(rewrite_writes==1 and rewrite_reads==2 and rewrite_kicks==1)
+            assert(rewrite_writes==1 and rewrite_reads==2 and rewrite_kicks==0)
+            assert(rewrite_manager._T.pendingBootstrapCommit~=nil and rewrite_manager._T.protectedShell)
             assert(rewrite_read_owners[1]=='rewrite-profile' and rewrite_read_owners[2]=='rewrite-user')
         ''')
         self.assert_legacy_copy_batch()
         self.assert_legacy_source_preserved()
         self.assertEqual(json.loads(globals_.rewrite_logical.RunHistory),
                          json.loads(lua.eval("_HttpService:JSONEncode(rewrite_history:GetData())")))
-        reason = "BOOTSTRAP_EXCEPTION" if mode == "THROW" else (
+        reason = "BOOTSTRAP_WRITE_-1" if mode == "THROW" else (
             "BOOTSTRAP_WRITE_1000004" if mode == "ERROR" else "BOOTSTRAP_WRITE_0")
-        self.assertIn("DE-PH3 LOAD_TERMINAL reason=" + reason, list(globals_.rewrite_logs.values()))
-        if mode != "THROW":
-            self.assertEqual(globals_.rewrite_last_result.code, reason)
-            self.assertEqual(globals_.rewrite_manager.LoginBootstrapWriteCalls, 1)
+        self.assertFalse(any("LOAD_TERMINAL" in entry for entry in globals_.rewrite_logs.values()))
+        self.assertEqual(globals_.rewrite_last_result.code, reason)
+        self.assertEqual(globals_.rewrite_manager.LoginBootstrapWriteCalls, 1)
         committed = dict(globals_.rewrite_durable.items())
         if persisted:
             self.assertEqual(set(committed), set(globals_.rewrite_original.keys()))
@@ -734,12 +1091,12 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
                     end
                     rewrite_manager:LoadAndBootstrap()
                     rewrite_assert_blocked()
-                    assert(rewrite_manager.UnsafeSession and rewrite_kicks == 1)
+                    assert(not rewrite_manager.UnsafeSession and rewrite_kicks == 0)
+                    assert(rewrite_manager._T.protectedShell and rewrite_manager._T.pendingBootstrapCommit.code == -1)
+                    assert(not rewrite_manager._T.pendingBootstrapCommit.nativeCompleted)
                 """)
                 logs = list(lua.globals().rewrite_logs.values())
-                error_type = "table" if error_kind == "object" else "string"
-                self.assertTrue(any("BOOTSTRAP_EXCEPTION errorType=" + error_type
-                                    in entry for entry in logs))
+                self.assertFalse(any("LOAD_TERMINAL" in entry for entry in logs))
                 self.assertFalse(any("private bootstrap payload" in entry for entry in logs))
 
     def test_legacy_copy_requires_ack_for_rewritten_and_unchanged_keys(self):
@@ -760,16 +1117,39 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
                     lua.execute("rewrite_durable=copy(rewrite_original);rewrite_durable.Resources=nil")
                 source = dict(globals_.rewrite_legacy_durable.items())
                 destination = dict(globals_.rewrite_durable.items())
-                lua.execute('''
-                    rewrite_manager:LoadAndBootstrap();rewrite_assert_blocked()
-                    assert(rewrite_writes==0 and rewrite_kicks==1 and rewrite_last_batch==nil)
-                    assert(rewrite_history.PayloadJson=='')
-                ''')
+                if partial_owner == "legacy":
+                    lua.execute('''
+                        rewrite_manager:LoadAndBootstrap();rewrite_assert_blocked()
+                        assert(rewrite_writes==0 and rewrite_kicks==0 and rewrite_last_batch==nil)
+                        assert(rewrite_manager._T.protectedShell and rewrite_manager._T.pendingBootstrapCommit==nil)
+                        assert(rewrite_history.PayloadJson=='')
+                    ''')
+                else:
+                    lua.execute('''
+                        rewrite_manager:LoadAndBootstrap();rewrite_assert_ready()
+                        assert(rewrite_kicks==0 and rewrite_durable.Resources==nil)
+                        assert(rewrite_manager._T.loadIsolatedDomains.Resources=='DOMAIN_MISSING')
+                        assert(rewrite_components['script.PlayerResourceComponent'].PayloadJson=='')
+                        assert(rewrite_coordinator._T.isolatedDomains.Resources~=nil)
+                        assert(rewrite_writes==1 and #rewrite_last_batch.keys==1
+                            and rewrite_last_batch.keys[1]=='RunHistory')
+                        for _,values in ipairs(rewrite_batches) do
+                            assert(values.Resources==nil and values.PlayerCore==nil)
+                        end
+                    ''')
                 self.assertEqual(globals_.rewrite_reads, 2 if partial_owner == "legacy" else 1)
                 self.assertEqual(globals_.rewrite_read_owners[1], "rewrite-profile")
-                reason = "LEGACY_USERID_PROFILE_PARTIAL" if partial_owner == "legacy" else "ACCOUNT_DOMAIN_MISSING_RECOVERY_REQUIRED"
-                self.assertIn("DE-PH3 LOAD_TERMINAL reason=" + reason, list(globals_.rewrite_logs.values()))
-                self.assertEqual(destination, dict(globals_.rewrite_durable.items()))
+                if partial_owner == "legacy":
+                    self.assertTrue(any("LOAD_PROTECTED reason=LEGACY_USERID_PROFILE_PARTIAL" in entry
+                                        for entry in globals_.rewrite_logs.values()))
+                    self.assertEqual(destination, dict(globals_.rewrite_durable.items()))
+                else:
+                    current = dict(globals_.rewrite_durable.items())
+                    self.assertEqual(set(destination), set(current))
+                    self.assertEqual({k:v for k,v in destination.items() if k!='RunHistory'},
+                                     {k:v for k,v in current.items() if k!='RunHistory'})
+                    self.assertEqual(json.loads(globals_.rewrite_logical.RunHistory),
+                                     json.loads(lua.eval('_HttpService:JSONEncode(rewrite_history:GetData())')))
                 self.assert_legacy_source_preserved(source)
 
 

@@ -70,7 +70,7 @@ class SkillChoiceTooltipHover(unittest.TestCase):
         _MonsterSkillCatalogLogic={Get=function(_,id)
             if id=='monster-roll' then return {id=id,name='Roll',kind='ACTIVE',grade='COMMON',description='base'}end
         end}
-        _UniqueSkillEvolutionCatalogLogic={Get=function(_,id,level)
+        _UniqueSkillEvolutionCatalogLogic={GetOwned=function(self,...) return self:Get(...) end,Get=function(_,id,level)
             if id=='legacy-unique' or string.match(id,'^unique_stage_') then
                 local n=tonumber(string.match(id,'_(%d)$')) or level
                 return {stageSkillId='unique_stage_'..n,activationMode=n==1 and 'PASSIVE' or 'ACTIVE'}

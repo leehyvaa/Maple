@@ -12,9 +12,10 @@ from mlua_test_harness import create_harness
 class SubmissionNonblockingTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('UIRequestWaitLogic')
         self.h.load_class('SupportInquiryUILogic', {
             'Submit', 'SendSubmissionPart', 'Request', 'OnSubmissionResult',
-            'OnUpdate', 'ResetSession', 'OnEndPlay', 'LocalSubmissionOwner'})
+            'OnUpdate', 'ResetSession', 'OnEndPlay', 'LocalSubmissionOwner', 'ConsumeSubmissionStatus'})
         self.lua = self.h.lua
         source = (ROOT / 'RootDesk/MyDesk/Support/UI/SupportInquiryUILogic.mlua').read_text(encoding='utf-8')
         body = re.search(r'^\thandler OnResult\(UIPresentationEvent event\)\s*\n(.*?)^\tend\s*$',
@@ -55,6 +56,8 @@ class SubmissionNonblockingTests(unittest.TestCase):
             end,DecodeObject=function(_,raw) return _HttpService:JSONDecode(raw) end}
             _UtcSchedulePolicyLogic={NowUtcMs=function() return 100000 end}
             _UtilLogic.ElapsedSeconds=0
+            waiters=_UIRequestWaitLogic;waiters:OnEndPlay();recoveryEnabled=true
+            waiters:RegisterPolicyPort({enabled=function()return recoveryEnabled end})
             _SupportDiagnosticLogic={Capture=function() return {compact=string.rep('A',18000),rows={}} end}
             view:Control('Form/Body').TextGUIRendererInputComponent.Text='synthetic inquiry'
             view:Control('Form/IncidentTime').TextGUIRendererInputComponent.Text='synthetic incident'
@@ -121,16 +124,17 @@ class SubmissionNonblockingTests(unittest.TestCase):
             assert(#navigations==0)
         ''')
 
-    def test_hidden_timeout_preserves_original_identity_and_retry_content(self):
+    def test_hidden_timeout_preserves_original_identity_without_retry_and_accepts_late_ack(self):
         self.lua.execute('''
             view:Submit();local firstId=view.SubmitRequestId;local raw=view.SubmissionJson;local id=view.SubmissionId
-            hide();_UtilLogic.ElapsedSeconds=40;view:OnUpdate(0.1)
+            hide();_UtilLogic.ElapsedSeconds=10;waiters:Advance(10);view:OnUpdate(0.1)
             assert(view.SubmitRequestId=='' and view.SubmissionJson==raw and view.SubmissionId==id)
-            reply(firstId,{ticketId='late-ticket'})
-            assert(view.SubmissionJson==raw and #navigations==0 and #notices==0)
             view.ScreenRoot.Enable=true;view.ScreenRoot.EnabledInHierarchy=true;_UIScreenStateLogic.CurrentScreen='SUPPORT'
             view:Submit()
-            assert(#sent==2 and view.SubmissionJson==raw and view.SubmissionId==id and sent[2].raw==sent[1].raw)
+            assert(#sent==1 and view.SubmissionJson==raw and view.SubmissionId==id)
+            reply(firstId,{ticketId='late-ticket'})
+            assert(view.SubmissionJson=='' and #navigations==0 and #notices==0)
+            waiters:Advance(10);assert(#sent==1)
         ''')
 
     def test_native_owner_change_and_teardown_drop_private_submission_without_receipt_or_send(self):

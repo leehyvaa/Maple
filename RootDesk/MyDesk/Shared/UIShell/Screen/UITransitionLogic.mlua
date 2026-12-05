@@ -103,7 +103,7 @@ script UITransitionLogic extends Logic
 	method void ReleaseOverlay(boolean preserveOwnerAlpha)
 		-- Clears the fade timer and returns the overlay to rest without claiming a route finished.
 		if self.TimerId > 0 then
-			_TimerService:ClearTimer(self.TimerId)
+			pcall(function() _TimerService:ClearTimer(self.TimerId) end)
 		end
 		self.TimerId = 0
 		local motionRoot = self.LocalMotionRoot
@@ -205,6 +205,7 @@ script UITransitionLogic extends Logic
 		if not ok then
 			log_error("DE-UI TRANSITION_PREPARATION_FAILED action=" .. tostring(action)
 				.. " errorType=" .. type(failure))
+			pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.SHELL.PREPARE") end)
 			self:Recover("PREPARATION_ERROR")
 		end
 	end
@@ -478,6 +479,7 @@ script UITransitionLogic extends Logic
 			if not ok then
 				log_error("DE-UI IMMEDIATE_PRESENTATION_FAILED action=" .. tostring(action)
 					.. " errorType=" .. type(failure))
+				pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.SHELL.IMMEDIATE") end)
 			end
 			self:FinishImmediate(action)
 			return
@@ -500,7 +502,8 @@ script UITransitionLogic extends Logic
 	method table ResolveDungeonCover(string action)
 		-- Returns the black fade timing for dungeon screen swaps, or nil when the route keeps its own motion.
 		local screen = _UIScreenStateLogic.CurrentScreen
-		if action == "START_MANUAL_REPLAY" or action == "START_AUTO_BATTLE_REPLAY" then
+		if action == "START_MANUAL_REPLAY" or action == "START_AUTO_BATTLE_REPLAY" or action == "START_TOWER_REPLAY"
+			or action == "START_LEAGUE_DUEL_REPLAY" then
 			-- A prepared board re-entering NODE for the real replay stays on the same screen.
 			if screen == "NODE" then return nil end
 			return { out = self:Rule("DUNGEON_BATTLE_ENTER_COVER_SECONDS", 0.3),
@@ -570,6 +573,18 @@ script UITransitionLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- A dropped native timer callback must not stop the route's existing deadline clock.
+		if self.State == "IDLE" then return end
+		if _UtilLogic.ElapsedSeconds - self.LastTickSeconds >= 0.25 then self:Tick() end
+		local fade = self.CrossFade
+		if self.State ~= "IDLE" and self.TotalElapsed >= 2 and fade ~= nil and fade.waitGate ~= nil then
+			-- Recover invokes the registered neutral-shell/authorization policy. It never treats a wait as permission.
+			self:Recover("WAIT_PENDING_NONBLOCKING")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Tick()
 		-- A failing presentation port must not strand a repeating clock with both screens input-locked.
 		local generation = self.Generation
@@ -577,6 +592,7 @@ script UITransitionLogic extends Logic
 		if not ok and generation == self.Generation and self.State ~= "IDLE" then
 			log_error("DE-UI TRANSITION_TICK_FAILED action=" .. tostring(self.PendingAction)
 				.. " errorType=" .. type(failure))
+			pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.SHELL.TICK") end)
 			self:Recover("TICK_ERROR")
 		end
 	end
@@ -615,6 +631,7 @@ script UITransitionLogic extends Logic
 		if not ok then
 			log_error("DE-UI TRANSITION_ROUTE_FAILED action=" .. tostring(self.PendingAction)
 				.. " error=" .. tostring(errorText))
+			pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.SHELL.ROUTE") end)
 			self:Recover("ROUTE_ERROR")
 		end
 	end

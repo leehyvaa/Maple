@@ -126,7 +126,7 @@ script PlayerInventorySupportLogic extends Logic
 		for id, item in pairs(data ~= nil and data.items or {}) do
 			if id ~= "schemaVersion" and type(item) == "table" and (item.optimizedCharacterId or "") == characterId
 				and item.locked ~= true and id ~= "starter-package-weapon" then
-				local template = _EquipmentCatalogLogic:Get(item.templateId or "")
+				local template = _EquipmentCatalogLogic:GetOwned(item.templateId or "")
 				table.insert(items, { itemInstanceId = id, templateId = item.templateId or "",
 					localeKey = template ~= nil and (template.localeKey or "") or "",
 					equipmentLevel = item.equipmentLevel or item.itemLevel or 0, slot = item.slot or "" })
@@ -440,6 +440,120 @@ script PlayerInventorySupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildApplySoulStoneEquip(table data, table targetCharacter, table ownerCharacter,
+			string targetCharacterId, string ownerCharacterId, string soulStoneId, integer expectedVersion, string clientActionId)
+		-- Puts a soul stone on a character; a stone worn by another member trades places with the target's stone
+		-- of the same color. Members in a run keep their stones because the run combat snapshot is fixed.
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", version = 0, mutated = false } end
+		if data.lastActionId == clientActionId then
+			return { ok = true, code = "OK", version = data.dataVersion, mutated = false }
+		end
+		if data.dataVersion ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", version = data.dataVersion, mutated = false }
+		end
+		if not _SoulStonePolicyLogic:IsMigrated(data) then return { ok = false, code = "LOAD_NOT_READY", version = data.dataVersion, mutated = false } end
+		local stone = _SoulStonePolicyLogic:FindEngravable(data, soulStoneId)
+		if stone == nil then return { ok = false, code = "ITEM_NOT_FOUND", version = data.dataVersion, mutated = false } end
+		if targetCharacter == nil or (ownerCharacterId ~= "" and ownerCharacter == nil) then
+			return { ok = false, code = "CHARACTER_NOT_FOUND", version = data.dataVersion, mutated = false }
+		end
+		if targetCharacter.retired == true then
+			return { ok = false, code = "CHARACTER_RETIRED", version = data.dataVersion, mutated = false }
+		end
+		if (targetCharacter.runLockId or "") ~= "" or (ownerCharacter ~= nil and (ownerCharacter.runLockId or "") ~= "") then
+			return { ok = false, code = "CHARACTER_RUN_LOCKED", version = data.dataVersion, mutated = false }
+		end
+		local field = _SoulStonePolicyLogic:BindingField(stone.color or "")
+		if field == "" then return { ok = false, code = "SLOT_INVALID", version = data.dataVersion, mutated = false } end
+		if _SoulStonePolicyLogic:FindOwner(data, soulStoneId) ~= ownerCharacterId then
+			return { ok = false, code = "EQUIPMENT_STATE_CONFLICT", version = data.dataVersion, mutated = false }
+		end
+		local bindings = data.equippedSoulStonesByCharacter
+		local targetSlots = bindings[targetCharacterId] or { red = "", blue = "", green = "" }
+		local previousId = targetSlots[field] or ""
+		if previousId == soulStoneId then
+			return { ok = true, code = "OK", version = data.dataVersion, mutated = false, slot = field }
+		end
+		local previous = previousId ~= "" and _SoulStonePolicyLogic:FindEngravable(data, previousId) or nil
+		if ownerCharacterId ~= "" and ownerCharacterId ~= targetCharacterId then
+			bindings[ownerCharacterId][field] = previous ~= nil and previousId or ""
+			if previous ~= nil then previous.boundCharacterId = ownerCharacterId end
+		elseif previous ~= nil then
+			previous.boundCharacterId = ""
+		end
+		targetSlots[field] = soulStoneId
+		bindings[targetCharacterId] = targetSlots
+		stone.boundCharacterId = targetCharacterId
+		data.dataVersion += 1
+		data.lastActionId = clientActionId
+		return { ok = true, code = "OK", version = data.dataVersion, mutated = true, slot = field,
+			previousSoulStoneId = previousId, ownerCharacterId = ownerCharacterId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildApplySoulStoneUnequip(table data, table character, string characterId, string color,
+			integer expectedVersion, string clientActionId)
+		-- Takes one color's soul stone off a character outside a run.
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", version = 0, mutated = false } end
+		if data.lastActionId == clientActionId then
+			return { ok = true, code = "OK", version = data.dataVersion, mutated = false }
+		end
+		if data.dataVersion ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", version = data.dataVersion, mutated = false }
+		end
+		if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND", version = data.dataVersion, mutated = false } end
+		if (character.runLockId or "") ~= "" then
+			return { ok = false, code = "CHARACTER_RUN_LOCKED", version = data.dataVersion, mutated = false }
+		end
+		local field = _SoulStonePolicyLogic:BindingField(color)
+		local bindings = data.equippedSoulStonesByCharacter
+		local slots = type(bindings) == "table" and bindings[characterId] or nil
+		if field == "" then return { ok = false, code = "SLOT_INVALID", version = data.dataVersion, mutated = false } end
+		local previousId = slots ~= nil and (slots[field] or "") or ""
+		if previousId == "" then return { ok = true, code = "OK", version = data.dataVersion, mutated = false, slot = field } end
+		local previous = _SoulStonePolicyLogic:FindEngravable(data, previousId)
+		if previous ~= nil and previous.boundCharacterId == characterId then previous.boundCharacterId = "" end
+		slots[field] = ""
+		data.dataVersion += 1
+		data.lastActionId = clientActionId
+		return { ok = true, code = "OK", version = data.dataVersion, mutated = true, slot = field }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportGrantSoulStonesOnce(table data, string operationId, string color, integer quantity, integer capacity)
+		-- Grants blank soul stones under one receipt; the ids derive from the receipt so a replay finds them.
+		if data == nil or type(data.items) ~= "table" then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		if not _SoulStonePolicyLogic:IsMigrated(data) then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		local receipt = self:ReadStackableReceipt(data, operationId)
+		if not receipt.ok then return receipt end
+		if receipt.completed then return { ok = true, code = "OK", mutated = false } end
+		if _SoulStonePolicyLogic:SlotForColor(color) == "" or quantity < 1 then
+			return { ok = false, code = "SOUL_STONE_COLOR_INVALID", mutated = false }
+		end
+		_SoulStonePolicyLogic:EnsureBranches(data)
+		local owned = 0
+		for stoneId, _ in pairs(data.soulStones) do
+			if stoneId ~= "schemaVersion" then owned += 1 end
+		end
+		if capacity < 1 or owned + quantity > capacity then
+			return { ok = false, code = "SOUL_STONE_CAPACITY_FULL", mutated = false, owned = owned, capacity = capacity }
+		end
+		local granted = {}
+		for index = 1, quantity do
+			local stoneId = "soul-crafted:" .. operationId .. ":" .. tostring(index)
+			if data.soulStones[stoneId] == nil then
+				data.soulStones[stoneId] = _SoulStonePolicyLogic:BuildSoulStone(stoneId, color, "CRAFTED", "")
+			end
+			table.insert(granted, stoneId)
+		end
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		data.appliedOps[operationId] = true
+		data.lastActionId = operationId
+		data.dataVersion = (data.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, soulStoneIds = granted }
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean IsEngravingStat(string stat)
 		-- Returns whether a stat can be authored by magic engraving.
 		return _SkillGrowthRuleCatalogLogic:IsGrowthStat(stat)
@@ -490,8 +604,8 @@ script PlayerInventorySupportLogic extends Logic
 		if socketIndex < 1 or socketIndex > 3 then
 			return { ok = false, code = "SOCKET_INDEX_INVALID", mutated = false, version = data.dataVersion }
 		end
-		local item = data.items[itemInstanceId]
-		if item == nil or item.kind ~= "EQUIPMENT" then
+		local item = self:FindEngravingTarget(data, itemInstanceId)
+		if item == nil then
 			return { ok = false, code = "ITEM_NOT_FOUND", mutated = false, version = data.dataVersion }
 		end
 		if item.locked == true or self:HasPendingEngravingChoice(data, itemInstanceId) then
@@ -555,6 +669,16 @@ script PlayerInventorySupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table FindEngravingTarget(table data, string targetId)
+		-- Soul stones are the engraving target once the equipment sockets have moved (IsMigrated).
+		if data == nil then return nil end
+		if _SoulStonePolicyLogic:IsMigrated(data) then return _SoulStonePolicyLogic:FindEngravable(data, targetId) end
+		local item = data.items ~= nil and data.items[targetId] or nil
+		if item == nil or item.kind ~= "EQUIPMENT" then return nil end
+		return item
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean HasPendingEngravingChoice(table data, string itemInstanceId)
 		-- Treats an unresolved chaos choice as a mutation lock without changing the user's lock flag.
 		local pending = data ~= nil and data.pendingEngravingChoice or nil
@@ -585,8 +709,8 @@ script PlayerInventorySupportLogic extends Logic
 				pendingChoice = data.pendingEngravingChoice
 			}
 		end
-		local item = data.items[itemInstanceId]
-		if item == nil or item.kind ~= "EQUIPMENT" then
+		local item = self:FindEngravingTarget(data, itemInstanceId)
+		if item == nil then
 			return { ok = false, code = "ITEM_NOT_FOUND", mutated = false, version = data.dataVersion }
 		end
 		if item.locked == true then
@@ -672,8 +796,8 @@ script PlayerInventorySupportLogic extends Logic
 		if pending == nil or pending.token ~= token then
 			return { ok = false, code = "CHAOS_CHOICE_NOT_FOUND", mutated = false, version = data.dataVersion }
 		end
-		local item = data.items ~= nil and data.items[pending.itemInstanceId] or nil
-		local orphanCleared = item == nil or item.kind ~= "EQUIPMENT"
+		local item = self:FindEngravingTarget(data, pending.itemInstanceId)
+		local orphanCleared = item == nil
 		local itemMutated = false
 		local socket = nil
 		if orphanCleared then
@@ -787,18 +911,19 @@ script PlayerInventorySupportLogic extends Logic
 			return { ok = false, code = "SKILL_STONE_LOW", mutated = false, version = data.dataVersion }
 		end
 		if _SkillLoadoutPolicyLogic:HasSkill(character, canonical, "") then
-			local fragment = _SkillProjectionDomainLogic:GetFragmentYield(canonical)
+			local masteryReward = _SkillProjectionDomainLogic:GetMasteryStoneYield(canonical)
 			data.stackables[stoneId] -= 1
-			data.stackables[fragment.id] = (data.stackables[fragment.id] or 0) + fragment.amount
+			data.stackables[masteryReward.id] = (data.stackables[masteryReward.id] or 0) + masteryReward.amount
 			data.appliedOps[operationId] = true
 			data.dataVersion += 1
 			data.lastActionId = operationId
 			return { ok = true,
+				-- Released clients recognize this code and these aliases; the item is mastery_stone.
 				code = "DUPLICATE_TO_FRAGMENT",
 				mutated = true,
 				version = data.dataVersion,
-				fragmentId = fragment.id,
-				fragmentAmount = fragment.amount,
+				rewardItemId = masteryReward.id, masteryStoneAmount = masteryReward.amount,
+				fragmentId = masteryReward.id, fragmentAmount = masteryReward.amount,
 				payloadJson = _HttpService:JSONEncode(data) }
 		end
 		local requirement = _SkillLoadoutPolicyLogic:MeetsRequirements(character, canonical, context)
@@ -860,20 +985,19 @@ script PlayerInventorySupportLogic extends Logic
 			elementResistBp = { FIRE = 0, ICE = 0, WIND = 0, EARTH = 0 },
 			rangeMilli = 0, preferredRangeMilli = 0, speedPerTick = 0, attackIntervalMs = 0,
 			weaponType = "", attackType = "", attackElement = "", elementShareBp = 0,
-			weaponTemplateId = "", roleLabel = "", combatSkillId = ""
+			weaponTemplateId = "", armorTemplateId = "", accessoryTemplateId = "", roleLabel = "", combatSkillId = ""
 		}
 		if data == nil or data.items == nil or data.equippedByCharacter == nil then
 			return result
 		end
-		local slots = data.equippedByCharacter[characterId]
-		if slots == nil then
-			return result
-		end
+		-- Soul stones still count for a member with no equipment binding row.
+		local slots = data.equippedByCharacter[characterId] or {}
 		for _, slot in ipairs({ "weapon", "armor", "accessory" }) do
 			local itemId = slots[slot]
 				local item = itemId ~= nil and itemId ~= "" and data.items[itemId] or nil
 				if _InventoryEquipmentBindingPolicyLogic:IsValidEquippedItem(item, characterId) and item.bonuses ~= nil then
 					item = _EquipmentCatalogLogic:ProjectCurrentItem(item)
+					if item == nil then continue end
 					local bonuses = item.bonuses
 				result.attack += bonuses.attack or 0
 				result.magic += bonuses.magic or 0
@@ -910,46 +1034,18 @@ script PlayerInventorySupportLogic extends Logic
 				result.elementResistBp.WIND += elementResists.WIND or elementResists.ELECTRIC or bonuses.windResistBp or bonuses.electricResistBp or 0
 				result.elementResistBp.EARTH += elementResists.EARTH or elementResists.POISON or bonuses.earthResistBp or bonuses.poisonResistBp or 0
 
-				-- Socket Engraving bonuses
-				self:EnsureItemEngravingSockets(item)
-				if item.engravingSockets ~= nil then
-					for _, socket in ipairs(item.engravingSockets) do
-						if socket ~= nil and socket.occupied and socket.optionType ~= "" and socket.tier ~= "" then
-							local opt = socket.optionType
-							local val = socket.value or 0
-							if opt == "PHYSICAL_REDUCTION" then
-								result.physicalReductionBp += val
-							elseif opt == "MAGIC_REDUCTION" then
-								result.magicReductionBp += val
-							elseif opt == "ELEMENT_RESIST_FIRE" then
-								result.elementResistBp.FIRE += val
-							elseif opt == "ELEMENT_RESIST_ICE" then
-								result.elementResistBp.ICE += val
-							elseif opt == "ELEMENT_RESIST_ELECTRIC" then
-								result.elementResistBp.WIND += val
-							elseif opt == "ELEMENT_RESIST_POISON" then
-								result.elementResistBp.EARTH += val
-							elseif opt == "ACCURACY" then
-								result.accuracyBp += val
-							elseif opt == "EVASION" then
-								result.dodgeBp += val
-								result.evasionBp += val
-							elseif opt == "ELEMENT_ATTACK_FIRE" then
-								result.elementAttackFlat.FIRE = (result.elementAttackFlat.FIRE or 0) + val
-							elseif opt == "ELEMENT_ATTACK_ICE" then
-								result.elementAttackFlat.ICE = (result.elementAttackFlat.ICE or 0) + val
-							elseif opt == "ELEMENT_ATTACK_ELECTRIC" then
-								result.elementAttackFlat.WIND = (result.elementAttackFlat.WIND or 0) + val
-							elseif opt == "ELEMENT_ATTACK_POISON" then
-								result.elementAttackFlat.EARTH = (result.elementAttackFlat.EARTH or 0) + val
-							end
-							local socketPower = _SkillEconomyCatalogLogic:ResolveEngravingPower(opt, socket.tier)
-							result.powerScore += socketPower
-							result.engravingPowerScore += socketPower
-						end
-					end
+				-- Socket engravings count here only before the soul stone move.
+				if not _SoulStonePolicyLogic:IsMigrated(data) then
+					self:EnsureItemEngravingSockets(item)
+					_SoulStonePolicyLogic:AccumulateCombatSockets(result, item.engravingSockets)
 				end
 
+				-- Armor and accessory templates draw over the member's costume (2026-10-21).
+				if item.slot == "ARMOR" then
+					result.armorTemplateId = item.templateId or ""
+				elseif item.slot == "ACCESSORY" then
+					result.accessoryTemplateId = item.templateId or ""
+				end
 				if item.slot == "WEAPON" then
 					result.rangeBonusCells = bonuses.rangeBonusCells or 0
 					result.rangeMilli = bonuses.rangeMilli or 0
@@ -966,6 +1062,16 @@ script PlayerInventorySupportLogic extends Logic
 				end
 			end
 		end
+		if _SoulStonePolicyLogic:IsMigrated(data) then
+			-- Worn soul stones; the separate copy lets a dungeon equipment swap rebuild the item part alone.
+			local soulStoneBonuses = _SoulStonePolicyLogic:NewCombatAccumulator()
+			for _, stone in ipairs(_SoulStonePolicyLogic:EquippedSoulStones(data, characterId)) do
+				local sockets = _InventoryEquipmentBindingPolicyLogic:BuildEngravingSocketView(stone)
+				_SoulStonePolicyLogic:AccumulateCombatSockets(result, sockets)
+				_SoulStonePolicyLogic:AccumulateCombatSockets(soulStoneBonuses, sockets)
+			end
+			result.soulStoneBonuses = soulStoneBonuses
+		end
 		return result
 	end
 
@@ -978,11 +1084,15 @@ script PlayerInventorySupportLogic extends Logic
 		if version ~= 1 and version ~= 2 then return "INVENTORY_SCHEMA_UNSUPPORTED" end
 		local growthVersion = data.growthDataVersion
 		if growthVersion ~= nil and (type(growthVersion) ~= "number" or growthVersion < 0
-			or growthVersion > 3 or growthVersion ~= math.floor(growthVersion)) then
+			or growthVersion > 4 or growthVersion ~= math.floor(growthVersion)) then
 			return "INVENTORY_GROWTH_SCHEMA_UNSUPPORTED"
 		end
+		-- growthDataVersion 4 is read only to normalize saves from before 2026-10-23; new saves write 3 + this marker.
+		local soulStoneVersion = data.soulStoneDataVersion
+		if soulStoneVersion ~= nil and soulStoneVersion ~= 1 then return "INVENTORY_SOUL_STONE_SCHEMA_UNSUPPORTED" end
 		for _, key in ipairs({ "items", "equippedByCharacter", "stackables", "appliedOps", "pendingEngravingChoice",
-			"itemUseBindings", "legacyEngravingScrolls", "retiredUnusedMaterials", "dungeonOnlyItemCleanup" }) do
+			"itemUseBindings", "legacyEngravingScrolls", "retiredUnusedMaterials", "dungeonOnlyItemCleanup",
+			"soulStones", "equippedSoulStonesByCharacter", "soulStoneMigration" }) do
 			local branch = data[key]
 			if branch ~= nil then
 				if type(branch) ~= "table" then return "INVENTORY_STATE_INVALID" end
@@ -990,6 +1100,19 @@ script PlayerInventorySupportLogic extends Logic
 				if header ~= nil and header ~= 0 and header ~= 1 then
 					return "INVENTORY_NESTED_SCHEMA_UNSUPPORTED"
 				end
+			end
+		end
+		return self:GetEquipmentReferenceCode(data)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetEquipmentReferenceCode(table data)
+		-- A missing current equipment definition cannot use stored effects or lose bindings during migration.
+		if not _EquipmentCatalogLogic:EnsureLoaded() then return "CATALOG_NOT_READY" end
+		for id,item in pairs(data.items or {})do
+			if id~="schemaVersion" and type(item)=="table" and item.kind=="EQUIPMENT"
+				and _EquipmentCatalogLogic:GetOwned(item.templateId or "")==nil then
+				return "INVENTORY_CONTENT_REFERENCE_UNRESOLVED"
 			end
 		end
 		return "OK"
@@ -1097,6 +1220,24 @@ script PlayerInventorySupportLogic extends Logic
 				schemaTwoChanged = true
 				log("DE-GDD09 INVENTORY_ENGRAVING_3SOCKET_MIGRATION_OK migratedItems=" .. tostring(migratedCount))
 			end
+			if not _SoulStonePolicyLogic:IsMigrated(data) then
+				-- Soul stones (2026-10-22): equipment can drop in dungeons, so its engravings move to permanent stones.
+				local moved = _SoulStonePolicyLogic:MigrateEngravedEquipment(data)
+				if not moved.ok then return moved end
+				data.soulStoneDataVersion = 1
+				schemaTwoChanged = true
+				log("DE-GDD09 INVENTORY_SOUL_STONE_MIGRATION_OK created=" .. tostring(moved.created)
+					.. " cleared=" .. tostring(moved.cleared))
+			end
+			if (data.growthDataVersion or 0) > 3 then
+				-- Saved at growthDataVersion 4 before 2026-10-23: already moved. The separate marker keeps the
+				-- account readable by live 24652947a, which refuses growth versions above 3.
+				data.growthDataVersion = 3
+				data.soulStoneDataVersion = 1
+				schemaTwoChanged = true
+				log("DE-GDD09 INVENTORY_SOUL_STONE_MARKER_NORMALIZED")
+			end
+			if _SoulStonePolicyLogic:EnsureBranches(data) then schemaTwoChanged = true end
 			if self:ArchiveRetiredUnusedMaterials(data) then schemaTwoChanged = true end
 			if schemaTwoChanged then
 				data.dataVersion = (data.dataVersion or 1) + 1
@@ -1104,6 +1245,10 @@ script PlayerInventorySupportLogic extends Logic
 			end
 		end
 		if _InventoryEquipmentBindingPolicyLogic:RepairEquipmentBindings(data) then
+			data.dataVersion = (data.dataVersion or 1) + 1
+			changed = true
+		end
+		if _SoulStonePolicyLogic:RepairBindings(data) then
 			data.dataVersion = (data.dataVersion or 1) + 1
 			changed = true
 		end

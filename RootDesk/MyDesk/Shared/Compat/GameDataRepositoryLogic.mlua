@@ -1,12 +1,9 @@
 @Logic
 script GameDataRepositoryLogic extends Logic
 
-	@ExecSpace("ServerOnly")
 	method any GetTable(string dataSetName)
-		-- Centralizes read-only access to authored project data sets.
-		if dataSetName == nil or dataSetName == "" then
-			return nil
-		end
+		-- Native canonical datasets are authoritative; this boundary keeps no second catalog revision.
+		if dataSetName==nil or dataSetName=="" then return nil end
 		return _DataService:GetTable(dataSetName)
 	end
 

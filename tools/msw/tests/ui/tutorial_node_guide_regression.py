@@ -108,14 +108,20 @@ class TutorialNodeGuideRegression(unittest.TestCase):
         self.lua.execute("""
             local films = _UIPresentationFeatureCatalogLogic:BuildHelpOverlayCatalog()
             assert(films ~= nil, "HelpOverlayData failed catalog validation")
+            -- A LIGHT part is only a cut-out and takes no frame/label slot (HelpOverlayLogic.OpenHelp).
+            local function slots(film)
+                local count = 0
+                for _, callout in ipairs(film.callouts) do if callout.kind ~= "LIGHT" then count = count + 1 end end
+                return count
+            end
             for key, card in pairs(_FeatureIntroCardLogic.Catalog.cardsByKey) do
                 local helpKey = _FeatureIntroCardLogic:HelpKeyOf(key)
                 if #card.pages > 0 then
                     assert(films[helpKey] ~= nil and #films[helpKey].callouts > 0, key .. " -> " .. helpKey)
-                    assert(#films[helpKey].callouts <= 8, helpKey .. " exceeds the 8 callout slots")
+                    assert(slots(films[helpKey]) <= 8, helpKey .. " exceeds the 8 callout slots")
                 end
             end
-            for key, film in pairs(films) do assert(#film.callouts <= 8, key .. " exceeds the 8 callout slots") end
+            for key, film in pairs(films) do assert(slots(film) <= 8, key .. " exceeds the 8 callout slots") end
         """)
 
     def test_grouped_and_tagged_film_parts(self):
@@ -127,13 +133,23 @@ class TutorialNodeGuideRegression(unittest.TestCase):
             local films = _UIPresentationFeatureCatalogLogic:BuildHelpOverlayCatalog()
             local kinds = {}
             for _, callout in ipairs(films["MANUAL_DUNGEON:TACTICAL"].callouts) do table.insert(kinds, callout.kind) end
-            assert(table.concat(kinds, ",") == "FRAME,FRAME,NOTE,NOTE,NOTE", table.concat(kinds, ","))
+            -- 2026-10-20: 보급하기 (only at a rest node whose supply was declined) joins the menu frame with its own note.
+            -- 2026-10-24: 야영하기 was retired, so its frame and note rows are disabled.
+            assert(table.concat(kinds, ",") == "FRAME,NOTE,NOTE,NOTE", table.concat(kinds, ","))
             local tactical = films["MANUAL_DUNGEON:TACTICAL"].callouts
+            assert(string.find(tactical[1].targetPath, "CommandPanel/TacticalSupplyBtn", 1, true), tactical[1].targetPath)
+            assert(string.match(tactical[4].targetPath, "CommandPanel/TacticalSupplyBtn$")
+                and tactical[4].titleKey == "ui.p2.common.help.tactical.supply.title", tactical[4].targetPath)
+            -- The map film lights the landmark toggles its copy mentions (2026-10-20), without using a slot.
+            local lit = nil
+            for _, callout in ipairs(films.MANUAL_DUNGEON.callouts) do
+                if string.match(callout.targetPath, "MapPanel/LandmarkToggles$") then lit = callout end
+            end
+            assert(lit ~= nil and lit.kind == "LIGHT", "the landmark toggles are lit in the map film")
             assert(not string.find(tactical[1].targetPath, "TacticalCampBtn", 1, true), tactical[1].targetPath)
-            assert(not string.find(tactical[1].targetPath, "Action1Button", 1, true), "the camp frame is its own hole")
-            assert(string.match(tactical[2].targetPath, "CommandPanel/Action1Button$"), tactical[2].targetPath)
-            assert(string.find(tactical[3].targetPath, "CommandPanel/Action1Button", 1, true)
-                and tactical[3].titleKey == "ui.p2.common.help.tactical.camp.title", tactical[3].targetPath)
+            for _, callout in ipairs(tactical) do
+                assert(not string.find(callout.targetPath, "Action1Button", 1, true), "no camp callout remains")
+            end
             local tags = 0
             for _, callout in ipairs(films.SCOUT.callouts) do
                 if callout.kind == "TAG" then tags = tags + 1 assert(callout.bodyKey == "") end
@@ -373,6 +389,23 @@ class TutorialRestRigRegression(unittest.TestCase):
             assert(generated.metadata.tutorialRestNodeId == nil)
         """)
 
+    def test_moved_rest_keeps_spacing_from_the_other_rests(self):
+        # S - A - B - Q and A - F - G - P. Moving the first PORT (P) onto B would sit beside Q;
+        # moving Q onto B keeps the two rests four steps apart.
+        self.lua.execute("""
+            _ExplorationRuleCatalogLogic = { GetInteger = function() return 3 end }
+            local graph = { startOrder = { "S" }, nodeOrder = { "S", "A", "B", "F", "G", "P", "Q" },
+                adjacency = { S = { "A" }, A = { "S", "B", "F" }, B = { "A", "Q" }, F = { "A", "G" },
+                    G = { "F", "P" }, P = { "G" }, Q = { "B" } } }
+            local layout = { S = { nodeType = "START" }, A = { nodeType = "MONSTER" }, B = { nodeType = "FARMING" },
+                F = { nodeType = "EVENT" }, G = { nodeType = "MONSTER" }, P = { nodeType = "PORT" }, Q = { nodeType = "PORT" } }
+            local generated = { graph = graph, nodeLayout = layout, metadata = { layoutFingerprint = "old" } }
+            local rest = _DungeonExplorationRulesSupportLogic:PlaceRestNearStart(generated, 2)
+            assert(rest == "B", rest)
+            assert(layout.B.nodeType == "PORT" and layout.P.nodeType == "PORT", "far rest stays")
+            assert(layout.Q.nodeType == "FARMING", "the rest beside the target is the one moved")
+        """)
+
     def test_no_candidate_or_no_rest_returns_empty(self):
         self.lua.execute("""
             local generated = chain()
@@ -488,6 +521,81 @@ class MapGuidanceRuntimeTargetRegression(unittest.TestCase):
             assert(#framedCenters() == 0)
         """)
 
+    def test_shown_frame_follows_a_moving_target_every_frame(self):
+        # 2026-10-21: the 0.1 s pass alone left the frame trailing cards that slide in with the page turn.
+        self.h.load_class("TutorialFlowLogic", {"OnUpdate", "FollowBoundTarget", "TargetParameter", "SetRect"})
+        self.lua.execute("""
+            local flow = _TutorialFlowLogic
+            local step = { stepId = "SELECT_MEMBERS", targetKey = "DISPATCH.MEMBER_LIST" }
+            local target = { EnabledInHierarchy = true, VisibleInHierarchy = true }
+            local placed, full = 0, 0
+            -- The roster is not a button, so it is never bound; the full pass records what it placed.
+            flow._T = { placedTarget = { stepId = "SELECT_MEMBERS", targetKey = "DISPATCH.MEMBER_LIST", entity = target } }
+            flow.Ready, flow.Completed, flow.Skipped, flow.LayoutElapsed = true, false, false, 0
+            flow.TutorialRoot = { Enable = true }
+            flow.TargetEntities = {}
+            flow.CurrentStep = function() return step end
+            -- The cards slide 10 px per frame for the first five frames, then rest.
+            local x = 0
+            flow.MeasureTarget = function(_, key, measured)
+                assert(key == step.targetKey and measured == target)
+                return { minX = x, maxX = x + 100, minY = 0, maxY = 50 }
+            end
+            flow.PlaceGuidance = function(_, placedStep, placedTarget)
+                assert(placedStep == step and placedTarget == target)
+                placed = placed + 1
+                return true
+            end
+            flow.IsPresentationBlocked = function() full = full + 1 return true end
+            flow.Hide = function() end
+            flow.CompletionNoticePending = false
+            isvalid = function(value) return value ~= nil end
+            for _ = 1, 5 do x = x + 10 flow:OnUpdate(1 / 60) end
+            assert(placed == 5 and full == 0, "every frame the target moved re-places the bound frame")
+            -- A resting target is measured but its layout is not redone.
+            flow.LayoutElapsed = 0
+            for _ = 1, 3 do flow:OnUpdate(1 / 60) end
+            assert(placed == 5, tostring(placed))
+            x = x + 0.005
+            flow:OnUpdate(1 / 60)
+            assert(placed == 5, "sub-0.01 jitter is not a move")
+            x = x + 1
+            flow:OnUpdate(1 / 60)
+            assert(placed == 6 and full == 0, tostring(placed))
+            x = x + 1
+            -- A hidden overlay, a confirm step or a film step is never placed between passes.
+            flow.LayoutElapsed = 0
+            flow.TutorialRoot.Enable = false
+            flow:OnUpdate(1 / 60)
+            flow.TutorialRoot.Enable = true
+            step.targetKey = "FILM:SCOUT:RECRUIT_INFO"
+            flow:OnUpdate(1 / 60)
+            step.targetKey = "DISPATCH.MEMBER_LIST"
+            target.VisibleInHierarchy = false
+            flow:OnUpdate(1 / 60)
+            target.VisibleInHierarchy = true
+            -- A placement recorded for another step is never followed into the next one.
+            step.stepId = "CONFIRM_MEMBERS"
+            flow:OnUpdate(1 / 60)
+            step.stepId = "SELECT_MEMBERS"
+            assert(placed == 6, tostring(placed))
+            -- The full pass still owns screen checks.
+            flow.LayoutElapsed = 0.2
+            flow:OnUpdate(0)
+            assert(full == 1)
+            -- Unchanged geometry is not rewritten every frame.
+            local writes = 0
+            local store = {}
+            local transform = setmetatable({}, { __index = store,
+                __newindex = function(_, k, v) writes = writes + 1 store[k] = v end })
+            local bar = { UITransformComponent = transform }
+            flow:SetRect(bar, 10, 20, 30, 5)
+            flow:SetRect(bar, 10, 20, 30, 5)
+            assert(writes == 2 and transform.RectSize.x == 30 and transform.anchoredPosition.y == 20, tostring(writes))
+            flow:SetRect(bar, 11, 20, 30, 5)
+            assert(writes == 3 and transform.anchoredPosition.x == 11)
+        """)
+
     def test_boss_sighting_registers_the_live_boss_node(self):
         self.h.load_class("ManualExplorationMapPresenterLogic", {"RaiseBossSighting", "GetNodeEntity"})
         self.lua.execute("""
@@ -525,28 +633,24 @@ class MapGuidanceRuntimeTargetRegression(unittest.TestCase):
                     kind = sequence ~= nil and 'REST' or 'NONE', restArrivalSequence = sequence or 0,
                     readyTick = 0, remainingTicks = 0 } })
             end
-            assert(not at('S') and at('R',1),'completed arrival opens without a cooldown')
-            assert(at('R',1))
+            -- The manual player has just answered the supply question (2026-10-19), so no notice follows it.
+            assert(not at('S') and not at('R',1),'manual arrival raises no rest notice')
             assert(not presenter:AcknowledgeRestNotice(),'only the open notice acknowledges')
-            presenter.RestNoticeOpen=true
-            presenter:OnUpdate(10)
-            assert(presenter.RestNoticeOpen,'manual notice still requires confirmation')
-            assert(presenter:AcknowledgeRestNotice() and not root.Enable and not open)
-            assert(not at('R',1) and not at('A') and not at('R',1),'old snapshot must not reopen')
-            assert(at('R',2),'same node reentry works even if no intervening render was observed')
-            presenter.RestNoticeOpen=true;presenter:AcknowledgeRestNotice()
-            assert(not at('R2',0) and at('R2',3),'wait for server recovery acknowledgement')
-            presenter.RestNoticeOpen=true;presenter:AcknowledgeRestNotice()
             liveJob,replay=true,true
+            assert(not at('R',1),'a sequence seen while manual does not reopen once a live job starts')
             assert(at('R3',4),'live auto must show rest')
             presenter.RestNoticeOpen=true;root.Enable=true;open=true
             presenter:OnUpdate(2.9);assert(root.Enable and open)
             assert(at('R3',4),'repeated render does not restart the auto-close clock')
             presenter:OnUpdate(0.2)
             assert(not root.Enable and not open and not at('R3',4))
+            assert(at('R3',5),'same node reentry works even if no intervening render was observed')
+            presenter.RestNoticeOpen=true;presenter:AcknowledgeRestNotice()
+            assert(not at('R2',0) and at('R2',6),'wait for server recovery acknowledgement')
+            presenter.RestNoticeOpen=true;presenter:AcknowledgeRestNotice()
             liveJob=false
-            assert(not at('R4',5),'archived replay must not show a live arrival prompt')
-            presenter:OnEndPlay();runId='run-2';replay=false
+            assert(not at('R4',7),'archived replay must not show a live arrival prompt')
+            presenter:OnEndPlay();runId='run-2';replay=false;liveJob=true
             assert(at('R',1),'a new run has its own arrival sequence')
         """)
 
@@ -560,11 +664,12 @@ class MapGuidanceRuntimeTargetRegression(unittest.TestCase):
             assert(notice.body == "ui.manual.node_function_choice_rest")
             assert(notice.kicker == "ui.manual.node_function_choice_kicker_rest")
             assert(notice.illustrationKey == "EVENT.evt_forgotten_camp.ILLUSTRATION")
-            -- A rest choice saved by an older build shows the same single confirm.
-            local legacy = policy:BuildNodeFunctionChoice({ nodeId = "R", deferredNodeFunction = true,
+            -- The rest supply question (2026-10-19) uses the same camp scene with 예/아니오 and the supply copy.
+            local ask = policy:BuildNodeFunctionChoice({ nodeId = "R", deferredNodeFunction = true,
                 deferredNodeReason = "NODE_FUNCTION_CHOICE", deferredNodeId = "R",
                 currentNodeFunction = { applicable = true, kind = "REST" } })
-            assert(legacy.visible and legacy.singleConfirm and legacy.illustrationKey == notice.illustrationKey)
+            assert(ask.visible and not ask.singleConfirm and ask.variant == "REST" and ask.illustrationKey == notice.illustrationKey)
+            assert(ask.body == "ui.manual.node_function_choice_rest_supply")
             local monster = policy:BuildNodeFunctionChoice({ nodeId = "M", deferredNodeFunction = true,
                 deferredNodeReason = "NODE_FUNCTION_CHOICE", deferredNodeId = "M",
                 currentNodeFunction = { applicable = true, kind = "MONSTER" } })

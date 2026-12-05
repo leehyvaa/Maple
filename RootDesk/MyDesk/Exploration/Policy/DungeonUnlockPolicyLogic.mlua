@@ -14,11 +14,13 @@ script DungeonUnlockPolicyLogic extends Logic
 			and string.sub(dungeon.dungeonId, 1, 8) ~= "DUN_MUT_"
 	end
 
-	method table BuildChainOrder(table dungeons)
+	method table BuildChainOrder(table dungeons, boolean dispatchable)
 		-- Linear unlock order across every grade: the dispatch list order (grade, recommended power, dungeon id).
+		-- dispatchable=true is the live dispatch chain; false is the retired classic chain (2026-10-24 merge), kept
+		-- only so stored clears of retired rows still unlock their merged successors.
 		local chain = {}
 		for _, dungeon in ipairs(dungeons or {}) do
-			if self:IsChainDungeon(dungeon) then
+			if self:IsChainDungeon(dungeon) and (dungeon.dispatchable ~= false) == (dispatchable == true) then
 				table.insert(chain, { dungeonId = dungeon.dungeonId,
 					gradeOrder = tonumber(dungeon.gradeOrder) or 0,
 					recommendedPower = tonumber(dungeon.recommendedPower) or 0 })
@@ -62,12 +64,14 @@ script DungeonUnlockPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetServerChainOrder()
-		-- The loaded catalog is static; the order is cached per loaded catalog table.
+		-- The live dispatch chain. The loaded catalog is static; both orders are cached per loaded catalog table.
 		local source = _DungeonCatalogLogic.DungeonOrder
 		if source ~= nil and self._T.chainSource == source and self._T.chainOrder ~= nil then
 			return self._T.chainOrder
 		end
-		local order = self:BuildChainOrder(_DungeonCatalogLogic:GetDungeons())
+		local dungeons = _DungeonCatalogLogic:GetDungeons()
+		local order = self:BuildChainOrder(dungeons, true)
+		self._T.legacyChainOrder = self:BuildChainOrder(dungeons, false)
 		if source ~= nil then
 			self._T.chainSource = source
 			self._T.chainOrder = order
@@ -76,17 +80,66 @@ script DungeonUnlockPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table GetLegacyChainOrder()
+		-- The retired classic chain, built alongside the live one.
+		self:GetServerChainOrder()
+		return self._T.legacyChainOrder or {}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsGatedDungeon(string dungeonId)
+		-- Live or retired chain row: both still record clears, so an in-flight retired run keeps its unlock fact.
+		for _, candidate in ipairs(self:GetServerChainOrder()) do
+			if candidate == dungeonId then return true end
+		end
+		for _, candidate in ipairs(self:GetLegacyChainOrder()) do
+			if candidate == dungeonId then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsEffectivelyCleared(string dungeonId, table bossClears)
+		-- A merged dungeon's boss is its inner source's boss, so a stored clear of that retired row counts too.
+		if self:IsDungeonCleared(dungeonId, bossClears) then return true end
+		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId or "")
+		local inner = dungeon ~= nil and (dungeon.innerSourceDungeonId or "") or ""
+		return inner ~= "" and self:IsDungeonCleared(inner, bossClears)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ComputeServerUnlockedSet(table resourceData)
+		-- Live chain unlocks from its own (effective) clears, plus every merged dungeon whose outer source was open
+		-- in the retired chain, so no player loses content they had already reached. Derived only: the stored
+		-- facts are never rewritten.
+		local order = self:GetServerChainOrder()
+		local clears = self:ReadBossClears(resourceData)
+		local effective = {}
+		for _, dungeonId in ipairs(order) do
+			if self:IsEffectivelyCleared(dungeonId, clears) then effective[dungeonId] = { inherited = true } end
+		end
+		local unlocked = self:ComputeUnlockedSet(order, effective)
+		local legacyUnlocked = self:ComputeUnlockedSet(self:GetLegacyChainOrder(), clears)
+		for _, dungeonId in ipairs(order) do
+			local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
+			local outer = dungeon ~= nil and (dungeon.outerSourceDungeonId or "") or ""
+			if outer ~= "" and legacyUnlocked[outer] == true then unlocked[dungeonId] = true end
+		end
+		return unlocked
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildClientUnlockSnapshot(table resourceData)
 		-- Per-player dispatch projection. Lists locked ids: a client that receives an older payload without
 		-- this field locks nothing locally, while the server start gate stays authoritative.
 		local order = self:GetServerChainOrder()
-		local unlocked = self:ComputeUnlockedSet(order, self:ReadBossClears(resourceData))
+		local unlocked = self:ComputeServerUnlockedSet(resourceData)
 		local clears = self:ReadBossClears(resourceData)
 		local locked = {}
 		local cleared = {}
 		for _, dungeonId in ipairs(order) do
 			if unlocked[dungeonId] ~= true then table.insert(locked, dungeonId) end
-			if type(clears[dungeonId]) == "table" then table.insert(cleared, dungeonId) end
+			if self:IsEffectivelyCleared(dungeonId, clears) then table.insert(cleared, dungeonId) end
 		end
 		return { schemaVersion = 1, lockedDungeonIds = locked, unlockedCount = #order - #locked,
 			clearedDungeonIds = cleared }
@@ -115,7 +168,7 @@ script DungeonUnlockPolicyLogic extends Logic
 		end
 		if not inChain then return { ok = true, code = "NOT_GATED" } end
 		if type(resourceData) ~= "table" then return { ok = false, code = "LOAD_NOT_READY" } end
-		if self:IsDungeonCleared(dungeonId, self:ReadBossClears(resourceData)) then return { ok = true, code = "OK" } end
+		if self:IsEffectivelyCleared(dungeonId, self:ReadBossClears(resourceData)) then return { ok = true, code = "OK" } end
 		log("[VRF] DE-UNLOCK AUTO_CLEAR_REQUIRED dungeon=" .. tostring(dungeonId))
 		return { ok = false, code = "AUTO_CLEAR_REQUIRED" }
 	end
@@ -127,6 +180,12 @@ script DungeonUnlockPolicyLogic extends Logic
 		if squadId ~= nil and squadId ~= "" and squadId == _SquadRuleCatalogLogic:GetLeagueSquadId() then
 			return { ok = true, code = "LEAGUE_EXEMPT" }
 		end
+		-- Retired classic rows (2026-10-24 merge) take no new runs; in-flight ones resume without this gate.
+		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId or "")
+		if dungeon ~= nil and dungeon.dispatchable == false then
+			log("[VRF] DE-UNLOCK START_REJECTED dungeon=" .. tostring(dungeonId) .. " reason=RETIRED")
+			return { ok = false, code = "DUNGEON_RETIRED" }
+		end
 		local order = self:GetServerChainOrder()
 		local inChain = false
 		for _, candidate in ipairs(order) do
@@ -137,7 +196,7 @@ script DungeonUnlockPolicyLogic extends Logic
 		end
 		if not inChain then return { ok = true, code = "NOT_GATED" } end
 		if type(resourceData) ~= "table" then return { ok = false, code = "LOAD_NOT_READY" } end
-		local unlocked = self:ComputeUnlockedSet(order, self:ReadBossClears(resourceData))
+		local unlocked = self:ComputeServerUnlockedSet(resourceData)
 		if unlocked[dungeonId] == true then return { ok = true, code = "OK" } end
 		log("[VRF] DE-UNLOCK START_REJECTED dungeon=" .. tostring(dungeonId))
 		return { ok = false, code = "DUNGEON_LOCKED" }
@@ -187,14 +246,7 @@ script DungeonUnlockPolicyLogic extends Logic
 		end
 		local dungeonId = tostring(run.dungeonId or "")
 		verdict.dungeonId = dungeonId
-		local inChain = false
-		for _, candidate in ipairs(self:GetServerChainOrder()) do
-			if candidate == dungeonId then
-				inChain = true
-				break
-			end
-		end
-		if not inChain then
+		if not self:IsGatedDungeon(dungeonId) then
 			verdict.code = "NOT_GATED"
 			return verdict
 		end

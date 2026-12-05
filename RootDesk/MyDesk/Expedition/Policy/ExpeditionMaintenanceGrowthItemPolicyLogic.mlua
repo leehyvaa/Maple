@@ -24,14 +24,6 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 		return _PresentationCopyCatalogLogic:Text("skill.grade." .. normalized)
 	end
 
-	@ExecSpace("ClientOnly")
-	method integer FragmentBalance(table snapshot, table character, table rule)
-		-- Shared inventory stock. Skill fragments are account items, not per-character pools.
-		if rule == nil or rule.fragmentId == nil or rule.fragmentId == "" then
-			return 0
-		end
-		return _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, rule.fragmentId)
-	end
 
 	@ExecSpace("ClientOnly")
 	method string FindOwnedSkillStone(table snapshot)
@@ -64,18 +56,6 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 		return "slot" .. tostring(replacementIndex)
 	end
 
-	@ExecSpace("ClientOnly")
-	method table FindFragmentExchange(table snapshot, table character)
-		-- Returns fragment exchange for the current caller.
-		local rules = self:GetSkillRuleSnapshot(snapshot)
-		for _, rule in ipairs(rules ~= nil and rules.fragmentExchangeRules or {}) do
-			local count = self:FragmentBalance(snapshot, character, rule)
-			if count >= (rule.cost or 0) and (rule.cost or 0) > 0 and (rule.targetSkillId or "") ~= "" then
-				return { grade = rule.grade, cost = rule.cost, skillId = rule.targetSkillId, count = count }
-			end
-		end
-		return nil
-	end
 
 	@ExecSpace("ClientOnly")
 	method table FindEngravingCandidate(table snapshot, string selectedCharacterId, string selectedItemId)
@@ -221,30 +201,6 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 		return payload
 	end
 
-	@ExecSpace("ClientOnly")
-	method void AppendGrowthFragmentSlots(table snapshot, table character, table skillRules, table slots, any pushSlot)
-		for _, rule in ipairs(skillRules ~= nil and skillRules.fragmentExchangeRules or {}) do
-			local itemId = rule.fragmentId or ""
-			local count = self:FragmentBalance(snapshot, character, rule)
-			local cost = rule.cost or 0
-			local usable = cost > 0 and (rule.targetSkillId or "") ~= "" and count >= cost
-			local disabledReason = ""
-			if not usable then
-				if cost <= 0 or (rule.targetSkillId or "") == "" then
-					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.051")
-				else
-					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.058")
-						.. " (" .. tostring(count) .. "/" .. tostring(cost) .. ")"
-				end
-			end
-			pushSlot({
-				kind = "FRAGMENT", itemId = itemId,
-				count = count, usable = usable, disabledReason = disabledReason,
-				grade = rule.grade,
-				actionPayload = { grade = rule.grade, skillId = rule.targetSkillId, cost = cost }
-			})
-		end
-	end
 
 	@ExecSpace("ClientOnly")
 	method void AppendGrowthAwakeningSlots(table snapshot, table character, table skillRules, table slots, any pushSlot)
@@ -338,6 +294,39 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void AppendSoulStoneSlots(table snapshot, any pushSlot)
+		-- One tile per soul stone (2026-10-22): the detail lists its sockets and who wears it; "use" opens engraving.
+		local inventory = snapshot.inventory or {}
+		for _, stone in ipairs(_SoulStonePresentationLogic:List(inventory, "")) do
+			local ownerId = stone.boundCharacterId or ""
+			local owner = ownerId ~= "" and _PresentationCopyCatalogLogic:Format("ui.soulstone.worn_by",
+				{ _ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(snapshot, ownerId) })
+				or _PresentationCopyCatalogLogic:Text("ui.soulstone.unequipped")
+			pushSlot({ kind = "SOUL_STONE", itemId = stone.soulStoneId, color = stone.color, count = 1, hideCount = true,
+				usable = true, disabledReason = "", name = _SoulStonePresentationLogic:DisplayName(stone),
+				iconRuid = _SoulStonePresentationLogic:IconRuid(stone), engravedCount = _SoulStonePresentationLogic:EngravedCount(stone),
+				ownedCountText = owner, detail = self:SoulStoneDetailText(stone), actionPayload = {} })
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string SoulStoneDetailText(table stone)
+		-- Engraving position, then one line per occupied socket, in the engraving screen's own wording.
+		local lines = { _PresentationCopyCatalogLogic:Text("ui.soulstone.slot." .. string.lower(stone.color or "")) }
+		local engraved = 0
+		for _, socket in ipairs(stone.engravingSockets or {}) do
+			if socket.occupied == true then
+				engraved += 1
+				local formatted = _MagicEngravingPresenterLogic:FormatSocketLine(socket)
+				table.insert(lines, formatted.optionText .. "  " .. formatted.detail)
+			end
+		end
+		if engraved == 0 then table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.soulstone.no_engraving")) end
+		table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.soulstone.engraving_hint"))
+		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void DecorateGrowthSlots(table catalog, table slots)
 		-- Stamps the catalog bundle (name / icon / description) onto every owned slot and
 		-- Orders by the displayed grade (low to high), then the authored order and item ID.
@@ -393,7 +382,7 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 				if count > 0 then
 					local use = _ItemUseCatalogLogic:Resolve(itemId)
 					local useKind = use ~= nil and use.useKind or "NONE"
-					local needsCharacter = useKind == "MASTERY" or useKind == "AWAKENING" or useKind == "FRAGMENT_EXCHANGE"
+					local needsCharacter = useKind == "MASTERY" or useKind == "AWAKENING"
 						or useKind == "SKILL_BOOK"
 					local missingCharacter = needsCharacter and not hasCharacter
 					pushSlot({
@@ -417,7 +406,6 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 		local storageCategory = (selectedStorageCategory ~= nil and selectedStorageCategory ~= "") and selectedStorageCategory or "CONSUMABLE"
 		local skillRules = self:GetSkillRuleSnapshot(snapshot)
 		local skillId = self:FindOwnedSkillStone(snapshot)
-		local exchange = character ~= nil and self:FindFragmentExchange(snapshot, character) or nil
 		local engraving = self:FindEngravingCandidate(snapshot, selectedCharacterId, selectedItemId)
 		local awakening = character ~= nil and self:FindAwakeningTier(snapshot, character) or ""
 		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
@@ -441,7 +429,6 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 				usable = false, disabledReason = _PresentationCopyCatalogLogic:Text("ui.profile.026"),
 				actionPayload = {} })
 			if character ~= nil then
-				self:AppendGrowthFragmentSlots(snapshot, character, skillRules, slots, pushSlot)
 				self:AppendGrowthAwakeningSlots(snapshot, character, skillRules, slots, pushSlot)
 			end
 			self:AppendGrowthEngravingSlots(snapshot, selectedCharacterId, selectedItemId, skillRules, slots, pushSlot)
@@ -453,8 +440,11 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			if character ~= nil then
 				self:AppendGrowthSkillStoneSlots(snapshot, character, skillRules, slots, pushSlot)
 			end
+		elseif storageCategory == "SOUL_STONE" then
+			self:AppendSoulStoneSlots(snapshot, pushSlot)
 		end
-		self:DecorateGrowthSlots(catalog, slots)
+		-- Soul stones carry their own name, icon and socket text; they are not growth catalog rows.
+		if storageCategory ~= "SOUL_STONE" then self:DecorateGrowthSlots(catalog, slots) end
 		for _, slot in ipairs(slots) do
 			if _PaidRandomConsumablePolicyLogic:IsPaid(slot.itemId) then
 				slot.ownedCountText = _RandomConsumablePresentationLogic:CountsText(snapshot, slot.itemId)
@@ -493,11 +483,6 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			skillStoneEnabled = skillId ~= "",
 			skillStoneText = skillId ~= "" and (_PresentationCopyCatalogLogic:Text("ui.maintenance.055") .. skillId)
 				or _PresentationCopyCatalogLogic:Text("ui.maintenance.056"),
-			fragmentEnabled = exchange ~= nil,
-			fragmentText = exchange ~= nil and (self:GradeLabel(exchange.grade)
-				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.057")
-				.. tostring(exchange.count) .. "/" .. tostring(exchange.cost))
-				or _PresentationCopyCatalogLogic:Text("ui.maintenance.058"),
 			engravingEnabled = engraving ~= nil,
 			engravingText = engravingSummaryText,
 			awakeningEnabled = awakening ~= "",

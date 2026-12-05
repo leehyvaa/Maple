@@ -20,6 +20,8 @@ def journal_harness():
     h.lua.execute("""
         -- No lost-battle pushback walk is pending in these fixtures (2026-10-13).
         _ManualCombatOutcomePresenterLogic={GetRetreatCameraNodeId=function() return '' end}
+        -- No danger skulls are read in these fixtures (2026-10-24).
+        _ExplorationDangerSensePolicyLogic={BuildAdjacentDangerReads=function() return {tier='NONE', reads={}} end}
         function Vector2(x,y) return {x=x,y=y,__type='Vector2'} end
         function Vector3(x,y,z) return {x=x,y=y,z=z,__type='Vector3'} end
         function Color(r,g,b,a) return {r=r,g=g,b=b,a=a} end
@@ -92,6 +94,9 @@ def footprint_harness():
         _ExplorationRunQueryLogic={
             IsSharedBossNode=function() return false end, -- This fixture only authors EMPTY nodes.
             GetBestSense=function(self,party) return party.sense end,
+            -- 2026-10-25: rival comparisons and danger skulls read their own sense helpers.
+            GetRivalSense=function(self,party) return party.sense end,
+            GetReconSense=function(self,party) return party.sense end,
             GetNodeForRun=function(self,run,id) return {nodeId=id,nodeType='EMPTY'} end,
             -- Fixed-seat fixture: no RANDOM seats, so discovery records the seat's own type.
             IsRandomNode=function() return false end,
@@ -285,6 +290,7 @@ def resume_harness():
             SetNodeButtonsEnabled=function(self,manual,moves,enabled) observed.nodeInput=enabled end}
         _ManualExplorationFogPresenterLogic={IsShowing=function() return true end,Sync=function() end}
         _ManualExplorationBrawlPresenterLogic={Sync=function() end,Hide=function() end,Release=function() end,ApplyCamera=function() end}
+        _ManualExplorationLandmarkPresenterLogic={Sync=function() end,Hide=function() end,Release=function() end,ApplyCamera=function() end}
         _ExplorationResourceDeltaPresenterLogic={Observe=function(self,id,party)
             assert(id=='resume-run' and party.partyId=='P01') end,ObserveClock=function() end}
         _ManualExplorationProjectionPolicyLogic={SupportRefreshInventory=function(self,view)
@@ -524,9 +530,22 @@ class JournalResumeRegression(unittest.TestCase):
     def test_core_map_errors_are_not_swallowed_by_journal_boundary(self):
         h = resume_harness()
         h.lua.execute('''
-            _ManualExplorationMapPresenterLogic.RenderNodes=function() error('injected core map failure') end
+            _ManualExplorationMapPresenterLogic.RenderNodes=function()
+                observed.coreRaised=(observed.coreRaised or 0)+1
+                error('injected core map failure')
+            end
+            -- c57a148fc: the owned-result boundary now hands consumer exceptions to request recovery.
+            -- The journal boundary must still not swallow them as a journal failure and finish loading.
+            local deliveryFailed={}
+            local originalDeliveryFailed=_ManualRequestRecoveryLogic.DeliveryFailed
+            _ManualRequestRecoveryLogic.DeliveryFailed=function(self,c,owner,acknowledged)
+                table.insert(deliveryFailed,acknowledged)
+                return originalDeliveryFailed(self,c,owner,acknowledged)
+            end
             local ok,err=pcall(deliverResume)
-            assert(not ok and string.find(err,'injected core map failure',1,true))
+            _ManualRequestRecoveryLogic.DeliveryFailed=originalDeliveryFailed
+            assert(ok,tostring(err))
+            assert(observed.coreRaised==1 and #deliveryFailed==1 and deliveryFailed[1]==true)
             assert(observed.loading==0 and observed.pending==0 and #security_error_logs==0)
         ''')
 
@@ -999,6 +1018,7 @@ class FootprintContractRegression(unittest.TestCase):
             projection.BuildClientVisitedNodeSet=function() return {N1=true,N2=true} end
             projection.BuildClientVisibleNodeSet=function() return {N1=true,N2=true,N3=true} end
             _ExplorationRunQueryLogic.GetNodeForRun=function(_,manual,id) return manual.graph.nodeLayout[id] end
+            _ManualExplorationNodeFunctionLedgerSupportLogic={IsArrivalReady=function() return false end}
             local graph=projection:BuildClientGraphProjection(run,viewer).graph
             run.graph=_HttpService:JSONDecode(_HttpService:JSONEncode(graph))
             assert(run.graph.nodeLayout.schemaVersion==1 and #run.graph.nodeOrder==3)
@@ -1039,7 +1059,7 @@ class FootprintContractRegression(unittest.TestCase):
             assert(p.MarkerSerial==previous+1 and not names[nextMarker.Name],'reset never reuses a pending-destroy name')
         ''')
 
-    def test_own_trail_masks_rival_art_but_keeps_both_descriptions_and_erases(self):
+    def test_own_trail_masks_rival_art_but_keeps_both_descriptions(self):
         h = footprint_harness()
         h.lua.execute('''
             local p=setupPresenter(); local run,viewer=scenario()
@@ -1057,9 +1077,7 @@ class FootprintContractRegression(unittest.TestCase):
             assert(string.find(text,'trace.own',1,true) and string.find(text,'trace.recent',1,true))
             assert(edge.entity.UITransformComponent.UIRotation.z==-90,
                 'grey trail must follow our direction, not the first rival observation')
-            _ManualExplorationPartyDomainLogic:EraseOwnTraces(run,viewer)
-            assert(#_ExplorationJournalDomainLogic:ProjectOwnFootprints(run,viewer)==0)
-            assert(#run.traces.N1==1 and run.traces.N1[1].partyId=='P02')
+            -- In-place erasing was retired (2026-10-25); a trace-erasing move simply never stamps (see below).
         ''')
 
     def test_empty_initial_and_final_lists_do_not_encode_empty_tables(self):
@@ -1093,6 +1111,36 @@ class FootprintContractRegression(unittest.TestCase):
             _ManualExplorationCommandDomainLogic:ApplyMovePartyCommand(run,mover,'N3',100,'BOSS')
             assert(#run.traces.N2==2 and #run.traces.N3==1)
             assert(run.traces.N2[2].fromNodeId=='N2' and run.traces.N2[2].toNodeId=='N3')
+        ''')
+
+    def test_trace_erasing_move_leaves_no_passage_costs_supply_and_keeps_old_traces(self):
+        # 2026-10-25: erasing traces is a move option. That move stamps neither end, adds no trace meter, costs
+        # the tactical supply on top of the road, and leaves footprints made earlier where they were.
+        h = footprint_harness()
+        h.lua.execute('''
+            local run,viewer,mover=scenario()
+            run.traces={N9={rawTrace('P01',7,12,'N8','N9')}}
+            local supply,trace=mover.supply,mover.trace
+            local extra=_ExplorationRuleCatalogLogic:GetInteger('MANUAL_TACTICAL_ACTION_SUPPLY_COST')
+            mover.moveEraseTrace=true
+            assert(_ManualExplorationCommandDomainLogic:ApplyMovePartyCommand(run,mover,'N2',100,'BOSS')~='NODE_CONGESTED')
+            mover.moveEraseTrace=nil
+            assert(mover.nodeId=='N2' and run.traces.N1==nil and run.traces.N2==nil,'no footprint at either end')
+            assert(#run.traces.N9==1,'earlier footprints stay')
+            assert(mover.trace==trace,'no trace meter gain')
+            local road=supply-mover.supply
+            assert(road>=extra,'erasing costs the tactical supply on top of the road: '..tostring(road))
+            assert(#projected(run,viewer)==0 and viewer.explorationJournal==nil,'the waiter sees nothing new')
+            _ManualExplorationCommandDomainLogic:ApplyMovePartyCommand(run,mover,'N3',100,'BOSS')
+            assert(#run.traces.N2==1 and #run.traces.N3==1,'the next ordinary move stamps again')
+            assert(supply-road-mover.supply==road-extra,'an ordinary move costs only the road')
+        ''')
+        h.load_class('ManualExplorationCommandDomainLogic', {'ParseMoveArgument'})
+        h.lua.execute('''
+            local d=_ManualExplorationCommandDomainLogic
+            local a=d:ParseMoveArgument('N2|ERASE_TRACE'); assert(a.nodeId=='N2' and a.eraseTrace==true)
+            local b=d:ParseMoveArgument('N2'); assert(b.nodeId=='N2' and b.eraseTrace==false)
+            local c=d:ParseMoveArgument('|ERASE_TRACE'); assert(c.nodeId=='|ERASE_TRACE' and c.eraseTrace==false)
         ''')
 
     def test_automatic_moves_also_stamp_the_same_passage(self):

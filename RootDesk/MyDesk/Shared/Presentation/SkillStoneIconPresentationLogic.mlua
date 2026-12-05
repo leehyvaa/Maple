@@ -4,6 +4,7 @@ script SkillStoneIconPresentationLogic extends Logic
 	property number IconOffsetX = -0.01
 	property number IconOffsetY = 0.01
 	property table LoggedGrades = {}
+	property table MissingInsetPaths = {}
 
 	@ExecSpace("ClientOnly")
 	method void Clear(Entity icon)
@@ -36,6 +37,11 @@ script SkillStoneIconPresentationLogic extends Logic
 		renderer.LocalScale = Vector2(1, 1)
 		local inset = icon:GetChildByName("SkillStoneSkillIcon", false)
 		local image = isvalid(inset) and inset:GetChildByName("Image", false) or nil
+		if not isvalid(image) and not self.MissingInsetPaths[icon.Path] then
+			-- An icon without the authored inset shows only the stone's shell (patch_skill_stone_icons.cjs TARGETS).
+			self.MissingInsetPaths[icon.Path] = true
+			log_warning("DE-SKILL-STONE INSET_MISSING icon=" .. icon.Path .. " item=" .. itemId)
+		end
 		if not isvalid(image) or (visual.iconRuid or "") == "" then return true end
 		local size = icon.UITransformComponent.RectSize
 		local side = math.max(1, math.min(size.x, size.y) * self.IconScale)

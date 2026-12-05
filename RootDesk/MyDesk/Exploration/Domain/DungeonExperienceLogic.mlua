@@ -68,6 +68,16 @@ script DungeonExperienceLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string GetCombatGrade(table run, string nodeId, string encounterKind)
+		-- Merged runs earn the XP of the source the activity read (band source; boss, hidden and dimensional the
+		-- inner one). Every other run keeps the run grade.
+		local session = run.manual or (run.autoSimulation ~= nil and run.autoSimulation.run) or run
+		local source = _MergedDungeonPolicyLogic:ResolveCombatSource(session, nodeId or "", encounterKind or "")
+		if source == nil then return self:GetGrade(run) end
+		return _ResourceEconomyCatalogLogic:NormalizeSettlementGrade(source.grade or "LOW")
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer Accumulate(table run, table party, string source, string activityKey, integer amount)
 		-- Records each authoritative activity once; never changes a character level inside a dungeon.
 		if party == nil or activityKey == "" or (source ~= "mining" and source ~= "monster" and source ~= "boss") then return 0 end
@@ -92,7 +102,7 @@ script DungeonExperienceLogic extends Logic
 	method integer RecordMining(table run, table party, table activity, integer verifiedScore)
 		-- Only completed ore mining earns XP. Loot quantities, luck and equipment do not enter this formula.
 		if activity.siteKind ~= "ORE" or _ResourceEconomyCatalogLogic == nil then return 0 end
-		local rule = _ResourceEconomyCatalogLogic:GetSettlementGrade(self:GetGrade(run))
+		local rule = _ResourceEconomyCatalogLogic:GetSettlementGrade(self:GetCombatGrade(run, activity.nodeId or "", "MINING"))
 		if rule == nil then return 0 end
 		local key = "mining:" .. tostring(activity.nodeId) .. ":" .. tostring(activity.stage or 1)
 		local minimum = rule.miningExpMin
@@ -108,7 +118,8 @@ script DungeonExperienceLogic extends Logic
 	method integer RecordMonsterBattle(table run, table party, table battle, table pending)
 		-- Counts actual defeated normal/elite identities, including kills before a lost battle; bosses settle separately.
 		if run == nil or pending == nil or (pending.battleKey or "") == "" then return 0 end
-		local grade = self:GetGrade(run)
+		local grade = self:GetCombatGrade(run, pending.nodeId or (party ~= nil and party.nodeId) or "",
+			pending.encounterKind or "")
 		local total = 0
 		for _, monsterId in ipairs(battle.defeatedMonsterIds or {}) do
 			local monster = _DungeonContentRepositoryLogic:GetMonsterDefinition(monsterId)
@@ -123,7 +134,7 @@ script DungeonExperienceLogic extends Logic
 	method integer RecordBoss(table run, table party, string tier, integer contributionBp)
 		-- Freezes a defeated boss's XP once, before exit; main, hidden and dimensional rewards can all accumulate.
 		if party == nil or _ResourceEconomyCatalogLogic == nil then return 0 end
-		local rule = _ResourceEconomyCatalogLogic:GetSettlementGrade(self:GetGrade(run))
+		local rule = _ResourceEconomyCatalogLogic:GetSettlementGrade(self:GetCombatGrade(run, "", "BOSS"))
 		if rule == nil then return 0 end
 		local field = tier == "DIMENSIONAL" and "bossExpDimensional" or (tier == "HIDDEN" and "bossExpHidden"
 			or (tier == "EMPOWERED" and "bossExpEmpowered" or "bossExpStandard"))

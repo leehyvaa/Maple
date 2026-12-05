@@ -116,7 +116,9 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 			MONSTER_ENTRY_RISK_PERCENT = 4,
 			CURRENT_RISK_SUPPLY = 3,
 			CURRENT_RISK_HP = 2,
-			ENCOUNTER_POWER_BAND = 4
+			ENCOUNTER_POWER_BAND = 4,
+			-- Danger-sense skulls (0~3) a squad reads next door, as route entry risk (2026-10-24).
+			DANGER_SKULL_ENTRY_RISK = 4
 		}
 	end
 
@@ -408,10 +410,10 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 			and self.Scores ~= nil and self.Directives ~= nil then
 			return true
 		end
-		local scalarData = _DataService:GetTable("AutoExplorationScalarRuleData")
-		local bandData = _DataService:GetTable("AutoExplorationBandRuleData")
-		local scoreData = _DataService:GetTable("AutoExplorationScoreRuleData")
-		local directiveData = _DataService:GetTable("AutoDirectiveData")
+		local scalarData = _GameDataRepositoryLogic:GetTable("AutoExplorationScalarRuleData")
+		local bandData = _GameDataRepositoryLogic:GetTable("AutoExplorationBandRuleData")
+		local scoreData = _GameDataRepositoryLogic:GetTable("AutoExplorationScoreRuleData")
+		local directiveData = _GameDataRepositoryLogic:GetTable("AutoDirectiveData")
 		if scalarData == nil or bandData == nil or scoreData == nil or directiveData == nil then
 			return self:FailLoad("DATASET_MISSING")
 		end

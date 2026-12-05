@@ -17,6 +17,7 @@ class LeagueTokenRewards(unittest.TestCase):
             cls.harness.load_class(name)
         cls.harness.load_class("LeagueApplicationSupportLogic", {"Deliver"})
         cls.harness.load_class("LeagueApplicationLogic", {"Failure", "RechargeTicket", "PickRewardChest", "EnsureSeason"})
+        cls.harness.load_class("LeagueSeasonDomainLogic", {"IsDuelSeason"})
 
     def setUp(self):
         existing.LeagueTransactionReview.setUp(self)
@@ -147,6 +148,8 @@ class LeagueTokenRewards(unittest.TestCase):
             catalogs.LeagueSeasonRewardData=original
             local playoffResumed=_LeagueApplicationLogic:EnsureSeason(owner,domains,playoff,now)
             assert(playoffResumed.ok and playoff.seasonRewards.outbox['S2:SEASON']~=nil)
+            -- 2026-10-23 revamp: an open pre-revamp playoff restarts as a duel season right after its reward is queued.
+            assert(nextSeasons==2 and playoff.legacySeasonArchive.season.phase=='PLAYOFF')
         ''')
 
     def test_one_selected_chest_survives_reload_without_duplicate_grant(self):

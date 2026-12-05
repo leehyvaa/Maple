@@ -45,7 +45,9 @@ class LeagueWelcomeFilm(unittest.TestCase):
         self.h.load_class("FeatureIntroCardLogic", {
             "PendingCardKeys", "PendingCardKey", "RaiseTrigger", "HelpKeyOf", "HasNextPage", "IsCardUnseen",
             "CardStatus", "MarkOpened", "FinishCard", "WithdrawCard", "SkipForSession", "ApplyTutorialState",
-            "OnUpdate", "PersistSeen", "SendNextSeen", "ConfirmSeen"})
+            "OnUpdate", "PersistSeen", "SendNextSeen", "ConfirmSeen", "SeenResponse", "SeenProof", "OnEndPlay"})
+        self.h.load_class("UIRequestWaitLogic")
+        self.h.load_class("AutoRequestRecoveryLogic", {"Uncertain"})
         self.load_snapshot_handler()
         self.h.load_class("ExpeditionProgressionDomainLogic", {"IsLeagueUnlocked", "LeagueUnlockLevel"})
         self.h.load_class("HeadquartersLeaguePresenterLogic", {
@@ -63,6 +65,8 @@ class LeagueWelcomeFilm(unittest.TestCase):
             _OnboardingPresentationGateLogic = {}
             _UIScreenStateLogic = { CurrentScreen = "PRODUCT_HOME",
                 Navigate = function(_, action) table.insert(routes, action) end }
+            -- Entry is the duel popup over HOME (2026-10-23); recorded as one route so the counts stay comparable.
+            _LeagueDuelSessionLogic = { OpenFromHome = function() table.insert(routes, "DUEL_POPUP") end }
             _PresentationCopyCatalogLogic = { Text = function(_, key) return key end }
             _UtilLogic = { NewGuid = function() return "guid-" .. tostring(#saves + 1) end }
             bridge = { InvalidateSnapshotCache = function() end }
@@ -70,6 +74,9 @@ class LeagueWelcomeFilm(unittest.TestCase):
                 assert(name == "script.GameRequestBridgeComponent") return bridge end }
             _GameRequestBridgeTutorialLogic = { RequestMarkIntroCardSeen = function(_, _, cardKey, requestId)
                 table.insert(saves, cardKey .. "@" .. requestId) end }
+            queries={};waits=_UIRequestWaitLogic;waits:RegisterPolicyPort({enabled=function()return true end})
+            _GameRequestBridgeObservedResultLogic={RequestObservedResult=function(_,b,op,id,q)
+                table.insert(queries,{op=op,id=id,q=q})end}
 
             cards = _FeatureIntroCardLogic
             cards.Catalog = _UIPresentationFeatureCatalogLogic:BuildIntroCardCatalog()
@@ -96,6 +103,7 @@ class LeagueWelcomeFilm(unittest.TestCase):
             function filmTap() cards:FinishCard(cards.OpenCardKey, true) end
             function press() p:OpenLeagueEntry("default") end
             function tick(seconds) p:UpdateLeagueWelcome(seconds or 0.1) end
+            function seenTick(seconds) waits:Advance(seconds);cards:OnUpdate(seconds) end
         """)
 
     def load_snapshot_handler(self):
@@ -185,14 +193,14 @@ class LeagueWelcomeFilm(unittest.TestCase):
             assert(cards:CardStatus("LEAGUE_WELCOME") == "SEEN" and #saves == 1, "one tap reads the whole film")
             assert(string.find(saves[1], "LEAGUE_WELCOME@", 1, true) == 1)
             tick()
-            assert(#routes == 1 and routes[1] == "OPEN_LEAGUE_ENTRY" and not context.ScreenRoot.Enable)
+            assert(#routes == 1 and routes[1] == "DUEL_POPUP" and context.ScreenRoot.Enable, "the popup opens over HOME")
             assert(logged("DE-LEAGUE WELCOME_DONE status=SEEN") == 1)
             tick(); tick(10)
             assert(#routes == 1, "the continuation navigates once")
             -- Back on HOME, the next press goes straight through.
             context.ScreenRoot.Enable = true
             press()
-            assert(#routes == 2 and routes[2] == "OPEN_LEAGUE_ENTRY" and cards:PendingCardKey() == "")
+            assert(#routes == 2 and routes[2] == "DUEL_POPUP" and cards:PendingCardKey() == "")
             assert(#saves == 1 and logged("DE-LEAGUE WELCOME_QUEUED") == 1)
         """)
 
@@ -206,8 +214,7 @@ class LeagueWelcomeFilm(unittest.TestCase):
             _UIPresentationEventBusLogic.DecodePresentationEnvelope = function()
                 return { ok = false, code = "SAVE_FAILED", clientActionId = cards.LatestRequestId } end
             cards:OnSnapshotResult({ Topic = "REQUEST_RESULT", Action = "TutorialIntroCard", PayloadJson = "{}" })
-            assert(logged("W:DE-INTRO SAVE_FAILED") == 1)
-            assert(cards.SeenCards.LEAGUE_WELCOME == true and cards.LatestRequestId == "")
+            assert(cards.SeenCards.LEAGUE_WELCOME == true and cards.LatestRequestId ~= "")
             context.ScreenRoot.Enable = true
             press()
             assert(#routes == 2 and not p.WelcomeWaiting)
@@ -220,17 +227,17 @@ class LeagueWelcomeFilm(unittest.TestCase):
             assert(#routes == 3 and #saves == 1)
         """)
 
-    def test_a_dropped_or_refused_seen_save_is_sent_again_until_confirmed(self):
-        # 2026-10-12: the request queue drops saves past its rate limit with no reply, so a read card returned at the
-        # next login. The save is now re-sent (paced, one in flight) until the server reports the card seen.
+    def test_unknown_seen_save_is_observed_and_only_admission_rejection_retries(self):
+        # Silence does not prove that storage did not commit. Read metadata for the original ID;
+        # only explicit admission rejection permits a bounded repeat of that same ID.
         self.lua.execute("""
             press()
             filmOpen() filmTap()
             assert(#saves == 1 and cards.UnconfirmedSeen.LEAGUE_WELCOME == true)
-            cards:OnUpdate(1)
+            seenTick(1)
             assert(#saves == 1, "one save in flight at a time")
-            cards:OnUpdate(8)
-            assert(#saves == 2 and logged("W:DE-INTRO SAVE_NO_REPLY") == 1, "no reply in 8s means it was dropped")
+            seenTick(1);seenTick(2)
+            assert(#saves == 1 and #queries == 1, "silence must query the original outcome, not repeat the write")
             -- The server confirms: the card leaves the resend set and nothing more is sent.
             _UIPresentationEventBusLogic.DecodePresentationEnvelope = function()
                 return { ok = true, code = "OK", clientActionId = cards.LatestRequestId, payloadJson = "{}" } end
@@ -238,19 +245,23 @@ class LeagueWelcomeFilm(unittest.TestCase):
                 return { tutorialState = { seenCards = { LEAGUE_WELCOME = true } } } end
             cards:OnSnapshotResult({ Topic = "REQUEST_RESULT", Action = "TutorialIntroCard", PayloadJson = "{}" })
             assert(cards.UnconfirmedSeen.LEAGUE_WELCOME == nil and cards.LatestRequestId == "")
-            cards:OnUpdate(10); cards:OnUpdate(10)
-            assert(#saves == 2)
+            seenTick(10); seenTick(10)
+            assert(#saves == 1)
             -- A card the server keeps refusing is retried a bounded number of times.
             cards:PersistSeen("DUNGEON_BASICS")
             _UIPresentationEventBusLogic.DecodePresentationEnvelope = function()
-                return { ok = false, code = "SAVE_FAILED", clientActionId = cards.LatestRequestId } end
-            for _ = 1, 10 do
+                return { ok = false, code = "RATE_LIMITED", clientActionId = cards.LatestRequestId } end
+            local original=cards.LatestRequestId
+            for _ = 1, 3 do
                 cards:OnSnapshotResult({ Topic = "REQUEST_RESULT", Action = "TutorialIntroCard", PayloadJson = "{}" })
-                cards:OnUpdate(3)
+                seenTick(2)
             end
             local refused = 0
             for _, entry in ipairs(saves) do if string.find(entry, "DUNGEON_BASICS@", 1, true) == 1 then refused = refused + 1 end end
-            assert(refused == 5, "retries stop after 5 sends: " .. refused)
+            assert(refused == 3, "explicit rejection stops after 3 total sends: " .. refused)
+            for _,entry in ipairs(saves) do
+                if string.find(entry,"DUNGEON_BASICS@",1,true)==1 then assert(entry=="DUNGEON_BASICS@"..original)end
+            end
         """)
 
     def test_blocked_or_unknown_presses_keep_the_existing_behavior(self):
@@ -263,8 +274,9 @@ class LeagueWelcomeFilm(unittest.TestCase):
             league.matchAvailable = false
             press()
             assert(toasts[#toasts] == "ui.league.010" and not p.WelcomeWaiting)
-            -- Locked by level: the lock toast, no film.
+            -- Locked by level: the lock toast, no film. Production opens at Lv.1 (2026-10-23), so the gate is raised here.
             league.matchAvailable, league.ticket.balance = true, 5
+            _ExpeditionProgressionDomainLogic.LeagueUnlockLevel = function() return 2 end
             p.ExpeditionLevel = 1
             press()
             assert(#routes == 0 and not p.WelcomeWaiting)

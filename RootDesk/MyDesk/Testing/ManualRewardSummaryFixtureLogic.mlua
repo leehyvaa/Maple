@@ -296,6 +296,8 @@ script ManualRewardSummaryFixtureLogic extends Logic
 		local plan = built.plan
 		if expected.supplyAmount ~= nil and plan.supplyAmount ~= expected.supplyAmount then return false end
 		if expected.itemUnits ~= nil and plan.itemUnits ~= expected.itemUnits then return false end
+		if expected.winnerSupplyGain ~= nil and plan.winnerSupplyGain ~= expected.winnerSupplyGain then return false end
+		if expected.loserSupplyLoss ~= nil and plan.loserSupplyLoss ~= expected.loserSupplyLoss then return false end
 		if expected.progressionItemUnits ~= nil and (plan.progressionItemUnits or 0) ~= expected.progressionItemUnits then return false end
 		if expected.resources ~= nil then
 			for resourceId, quantity in pairs(expected.resources) do
@@ -320,7 +322,9 @@ script ManualRewardSummaryFixtureLogic extends Logic
 					afterProgressionItems += row.quantity or 0
 				end
 			end
-			if winner.supply + loser.supply ~= beforeSupply or afterItems ~= beforeItems
+			-- Fixed win/loss supply (2026-10-20 policy) changes the pair's total by exactly gain - loss.
+			local expectedSupply = beforeSupply + (plan.winnerSupplyGain or 0) - (plan.loserSupplyLoss or 0)
+			if winner.supply + loser.supply ~= expectedSupply or afterItems ~= beforeItems
 				or afterProgressionItems ~= beforeProgressionItems or winner.supply > winner.maxSupply then return false end
 		end
 		return true

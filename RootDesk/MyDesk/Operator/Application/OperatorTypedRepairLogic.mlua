@@ -1,0 +1,315 @@
+@Logic
+script OperatorTypedRepairLogic extends Logic
+
+	property table Previews = {}
+	property table Approvals = {}
+	property table PendingAudit = {}
+	property table Deferred = {}
+	property integer AuditTimerId = 0
+
+	@ExecSpace("ServerOnly")
+	method table Authorize(string userId, boolean writing)
+		-- Repair requires a current SECURITY_ADMIN role; inherited ALL is not a new repair grant.
+		local access=_OperatorAuthorizationLogic:ResolveCapability(userId,"ACCOUNT_REPAIR")
+		if not access.ok then return {ok=false,code="OPERATOR_FORBIDDEN"} end
+		if type(access.entry.roles)~="table" or access.entry.roles.SECURITY_ADMIN~=true then return {ok=false,code="OPERATOR_FORBIDDEN"} end
+		if writing and not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_OPERATOR_REPAIR_ENABLED") then return {ok=false,code="FEATURE_DISABLED"} end
+		return _OperatorActorIdentitySupportLogic:ResolveActor(userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Target(string profileCode)
+		-- Only the platform's current local entity is used; there is no offline writer or account ownership registry.
+		if not _OperatorProfileCodeLogic:IsValid(profileCode) then return {ok=false,code="ARGUMENT_INVALID"} end
+		local owner=_OperatorOperationLogic:FindOwner(profileCode)
+		if not isvalid(owner) then return {ok=false,code="TARGET_NOT_LOCAL"} end
+		local manager=owner:GetComponent("script.PlayerDBManagerComponent")
+		local save=owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if manager==nil or save==nil or not manager.RequestReady then return {ok=false,code="PROFILE_NOT_LOADED"} end
+		return {ok=true,owner=owner,manager=manager,save=save}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Diagnostic(table target)
+		-- Expose classification and domain names, never original payloads, frozen values or economic amounts.
+		local domains={}
+		for key,reason in pairs(target.manager._T.loadIsolatedDomains or {}) do table.insert(domains,{domain=key,code=reason}) end
+		table.sort(domains,function(a,b)return a.domain<b.domain end)
+		local needsRepair, pendingCount=false,0
+		for _,pending in pairs(target.save._T.pendingWriteRecoveries or {}) do
+			pendingCount=pendingCount+1; needsRepair=needsRepair or pending.requiresRepair==true
+		end
+		return {ok=true,code=needsRepair and "REPAIR_EVIDENCE_REQUIRED" or "OK",isolatedDomains=domains,
+			requiresRepair=needsRepair,pendingCount=pendingCount,automaticEconomicCorrection=false}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Project(table preview)
+		-- This summary is safe for the typed form; originals remain on the server and in atomic quarantine copies.
+		local plan=preview.plan
+		local bytes,credits,originalBytes=0,0,0
+		for _,raw in pairs(plan.physical.values) do bytes=bytes+#raw; credits=credits+2*math.max(1,math.ceil(#raw/4000)) end
+		for _,raw in pairs(plan.before) do originalBytes=originalBytes+#raw end
+		return {ok=true,code="OK",previewId=preview.id,operationId=plan.metadata.operationId,
+			targetProfileCode=plan.metadata.targetProfileCode,recipeId=plan.metadata.recipeId,
+			expiresAtUtcMs=preview.expires,domainKeys=plan.domainKeys,originalBytes=originalBytes,
+			writeKeyCount=#plan.physical.keys,writeBytes=bytes,estimatedSetCredits=credits,
+			effectState="PREVIEW",auditState="NOT_STARTED",creditUnitBytes=4000,creditEstimateOnly=true}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Preview(string userId, table request)
+		-- Preview is non-reserving and validates the same exact source that must still exist at commit.
+		local actor=self:Authorize(userId,true); if not actor.ok then return actor end
+		local target=self:Target(request.targetProfileCode or ""); if not target.ok then return target end
+		local core=target.owner:GetComponent("script.PlayerCoreDataComponent")
+		local decoded,data=pcall(function()return _HttpService:JSONDecode(core.PayloadJson)end)
+		if not decoded or type(data)~="table" or type(data.resetEpoch)~="number" or data.resetEpoch<0
+			or data.resetEpoch~=math.floor(data.resetEpoch) then return {ok=false,code="REPAIR_EPOCH_UNAVAILABLE"} end
+		local resetEpoch=data.resetEpoch
+		local reason=_OperatorAccountFieldCatalogLogic:SanitizeText(request.reason or "",500)
+		if #reason<5 then return {ok=false,code="REASON_REQUIRED"} end
+		local built=_OperatorRepairPlanLogic:BuildInner(target.owner,request.recipeId or "")
+		if not built.ok then return built end
+		-- Draft reads can yield; recheck authority and feature availability after them.
+		actor=self:Authorize(userId,true); if not actor.ok then return actor end
+		local now=_UtcSchedulePolicyLogic:NowUtcMs()
+		local metadata={operationId=_UtilLogic:NewGuid(),actorUserId=userId,actorProfileCode=actor.profileCode,
+			targetProfileCode=request.targetProfileCode,recipeId=request.recipeId,reason=reason,
+			caseId=_OperatorAccountFieldCatalogLogic:SanitizeText(request.caseId or "",80),atUtcMs=now,resetEpoch=resetEpoch}
+		metadata.domainKeys=_MasterDataValueLogic:CopyValue(built.plan.domainKeys or {built.plan.domainKey})
+		metadata.originalCopyKeys={}
+		for key,_ in pairs(built.plan.absentBefore) do
+			if string.sub(key,1,11)=="quarantine:" then table.insert(metadata.originalCopyKeys,key) end
+		end
+		table.sort(metadata.originalCopyKeys)
+		local wrapped=_OperatorRepairPlanLogic:Wrap(built.plan,metadata); if not wrapped.ok then return wrapped end
+		if not _OperatorRepairPlanLogic:ValidateInner(target.owner,built.plan,true) then return {ok=false,code="PREVIEW_STALE"} end
+		local count=0
+		for key,row in pairs(self.Previews) do
+			if row.expires<=now then self.Previews[key]=nil else count=count+1 end
+		end
+		if count>=32 then return {ok=false,code="PREVIEW_CAPACITY_EXCEEDED"} end
+		local id=_UtilLogic:NewGuid()
+		local preview={id=id,actorUserId=userId,expires=now+_OperatorAccountFieldCatalogLogic:PreviewTtlMs(),plan=wrapped.plan}
+		preview.owner=target.owner
+		self.Previews[id]=preview
+		return self:Project(preview)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CanSubmit(table metadata)
+		-- This grant exists only between the final authority read and synchronous coordinator admission.
+		local approved=self.Approvals[metadata.operationId]
+		return approved~=nil and _LegacyTerminalMigrationLogic:SameTable(approved,metadata)
+			and _ResiliencePolicyLogic:IsEnabled("RESILIENCE_OPERATOR_REPAIR_ENABLED")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodeAudit(table loaded)
+		-- Every durable audit read is validated before using its account or operation references.
+		if not loaded.ok then return loaded end
+		if loaded.missing then return {ok=false,code="OPERATION_NOT_FOUND"} end
+		local ran,data=pcall(function()return _HttpService:JSONDecode(loaded.value)end)
+		if not ran or type(data)~="table" or data.kind~="DE_OPERATOR_AUDIT" or data.schemaVersion~=1 then return {ok=false,code="AUDIT_CORRUPT"} end
+		return {ok=true,data=data}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RejectUnsubmitted(string userId, table request, table result)
+		-- Only a still-owned preview with no submitted effect proves that a new review can safely start.
+		local preview=self.Previews[request.previewId or ""]
+		if preview~=nil and preview.actorUserId==userId and preview.effectStarted~=true then
+			result.operationId=preview.plan.metadata.operationId;result.recipeId=preview.plan.metadata.recipeId
+			result.targetProfileCode=preview.plan.metadata.targetProfileCode;result.effectState="NOT_STARTED"
+			if preview.bound==true and preview.rejectionRecorded~=true then
+				self:RecordNotStarted(preview.plan.metadata,result.code or "REPAIR_NOT_STARTED")
+				preview.rejectionRecorded=true
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Commit(string userId, table request)
+		-- Durable intent and client-action binding precede the target effect; retries never invent a second operation.
+		local actor=self:Authorize(userId,true); if not actor.ok then return self:RejectUnsubmitted(userId,request,actor) end
+		local actionId=request.clientActionId or ""
+		if not _OperatorAccountFieldCatalogLogic:IsOperationId(actionId) then return self:RejectUnsubmitted(userId,request,{ok=false,code="ARGUMENT_INVALID"}) end
+		local bindKey=_OperatorAccountAuditStorageLogic:EventKey("","BIND",actionId)
+		local bound=_OperatorAccountAuditStorageLogic:ReadKey(actor.profileCode,bindKey)
+		if not bound.ok then return self:RejectUnsubmitted(userId,request,bound) end
+		if not bound.missing then
+			local decoded=self:DecodeAudit(bound)
+			if not decoded.ok or decoded.data.action~="TYPED_REPAIR" or decoded.data.previewId~=request.previewId then return self:RejectUnsubmitted(userId,request,{ok=false,code="PREVIEW_STALE"}) end
+			return self:Status(userId,{operationId=decoded.data.operationId})
+		end
+		local preview=self.Previews[request.previewId or ""]
+		if preview==nil or preview.actorUserId~=userId or preview.expires<=_UtcSchedulePolicyLogic:NowUtcMs() then return self:RejectUnsubmitted(userId,request,{ok=false,code="PREVIEW_STALE"}) end
+		local plan=preview.plan
+		local target=self:Target(plan.metadata.targetProfileCode); if not target.ok then return self:RejectUnsubmitted(userId,request,target) end
+		if target.owner~=preview.owner then return self:RejectUnsubmitted(userId,request,{ok=false,code="PREVIEW_STALE"}) end
+		if not _OperatorRepairPlanLogic:ValidateInner(target.owner,plan.inner,true) then return self:RejectUnsubmitted(userId,request,{ok=false,code="PREVIEW_STALE"}) end
+		local intent={phase="INTENT",action="TYPED_REPAIR",operationId=plan.metadata.operationId,
+			actor={profileCode=actor.profileCode,userId=userId},target={profileCode=plan.metadata.targetProfileCode},
+			reason={text=plan.metadata.reason,caseId=plan.metadata.caseId},repair=_MasterDataValueLogic:CopyValue(plan.metadata),
+			receiptKey=plan.receiptKey,atUtcMs=plan.metadata.atUtcMs}
+		local saved=_OperatorAccountAuditStorageLogic:Append(actor.profileCode,
+			_OperatorAccountAuditStorageLogic:EventKey(plan.metadata.operationId,"INTENT",""),intent)
+		if not saved.ok then return self:RejectUnsubmitted(userId,request,saved) end
+		local binding=_OperatorAccountAuditStorageLogic:Append(actor.profileCode,bindKey,{phase="BIND",action="TYPED_REPAIR",
+			operationId=plan.metadata.operationId,previewId=preview.id,clientActionId=actionId})
+		if not binding.ok then return self:RejectUnsubmitted(userId,request,binding) end
+		preview.bound=true
+		actor=self:Authorize(userId,true); if not actor.ok then return self:RejectUnsubmitted(userId,request,actor) end
+		target=self:Target(plan.metadata.targetProfileCode); if not target.ok then return self:RejectUnsubmitted(userId,request,target) end
+		if target.owner~=preview.owner then return self:RejectUnsubmitted(userId,request,{ok=false,code="PREVIEW_STALE"}) end
+		if target.owner.PlayerComponent.UserId==userId then
+			-- The actor RPC owns the same account operation until return; schedule once without bypassing that guard.
+			local operationId=plan.metadata.operationId
+			local deferred={owner=target.owner,plan=_MasterDataValueLogic:CopyValue(plan)}
+			self.Deferred[operationId]=deferred
+			deferred.timerId=_TimerService:SetTimerOnce(function()self:SubmitDeferred(operationId)end,1)
+			self.Previews[preview.id]=nil
+			return {ok=true,code="ACCEPTED",effectState="PENDING",auditState="INTENT_COMMITTED",operationId=operationId,
+				recipeId=plan.metadata.recipeId,targetProfileCode=plan.metadata.targetProfileCode}
+		end
+		self.Approvals[plan.metadata.operationId]=_MasterDataValueLogic:CopyValue(plan.metadata)
+		preview.effectStarted=true
+		local ran,result=pcall(function()return target.save:SubmitScopedRepair(plan)end)
+		self.Approvals[plan.metadata.operationId]=nil
+		if ran and (result.code=="REPAIR_BUSY" or result.code=="REPAIR_PLAN_INVALID") then
+			preview.effectStarted=false
+			local rejected=self:RejectUnsubmitted(userId,request,result)
+			self.Previews[preview.id]=nil
+			return rejected
+		end
+		self.Previews[preview.id]=nil
+		if not ran then return {ok=false,code="OPERATION_OUTCOME_UNKNOWN",operationId=plan.metadata.operationId,effectState="UNCONFIRMED",auditState="INTENT_COMMITTED"} end
+		return {ok=result.ok,code=result.code,operationId=plan.metadata.operationId,
+			recipeId=plan.metadata.recipeId,targetProfileCode=plan.metadata.targetProfileCode,
+			effectState=(result.ok or result.code=="CONFIRMED") and "CONFIRMED" or "UNCONFIRMED",auditState="INTENT_COMMITTED"}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordNotStarted(table metadata, string code)
+		-- This durable result is written only when the one accepted callback never submitted a native effect.
+		pcall(function() _OperatorAccountAuditStorageLogic:Append(metadata.actorProfileCode,
+			_OperatorAccountAuditStorageLogic:EventKey(metadata.operationId,"RESULT","REPAIR"),
+			{phase="RESULT",action="TYPED_REPAIR",operationId=metadata.operationId,effectState="NOT_STARTED",code=code,
+			actor={profileCode=metadata.actorProfileCode},target={profileCode=metadata.targetProfileCode},
+			recipeId=metadata.recipeId,atUtcMs=metadata.atUtcMs}) end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SubmitDeferred(string operationId)
+		-- One self-target callback rechecks native identity, current authority, flags, epoch, exact source and idle admission.
+		local deferred=self.Deferred[operationId]
+		if deferred==nil then return end
+		self.Deferred[operationId]=nil
+		local plan=deferred.plan
+		local authorized,actor=pcall(function()return self:Authorize(plan.metadata.actorUserId,true)end)
+		if not authorized or type(actor)~="table" then self:RecordNotStarted(plan.metadata,"OPERATOR_AUTH_UNAVAILABLE");return end
+		if not actor.ok then self:RecordNotStarted(plan.metadata,actor.code);return end
+		local target=self:Target(plan.metadata.targetProfileCode)
+		if not target.ok or target.owner~=deferred.owner or actor.profileCode~=plan.metadata.actorProfileCode then
+			self:RecordNotStarted(plan.metadata,"PREVIEW_STALE");return
+		end
+		self.Approvals[operationId]=_MasterDataValueLogic:CopyValue(plan.metadata)
+		local ran,result=pcall(function()return target.save:SubmitScopedRepair(plan)end)
+		self.Approvals[operationId]=nil
+		if ran and (result.code=="REPAIR_BUSY" or result.code=="REPAIR_PLAN_INVALID") then
+			self:RecordNotStarted(plan.metadata,result.code)
+		end
+		-- Unknown native exceptions retain the coordinator descriptor; absence alone never proves non-application.
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReconcileAudit(table metadata)
+		-- A target receipt proves the atomic effect even after a server restart or a missing acknowledgement.
+		local receipt=_OperatorOperationReceiptLogic:Read(metadata.targetProfileCode,
+			_OperatorOperationReceiptLogic:Key(metadata.operationId,"REPAIR"))
+		if not receipt.ok then return receipt end
+		if receipt.missing then
+			if self.Deferred[metadata.operationId]~=nil then return {ok=true,code="ACCEPTED",effectState="PENDING",auditState="INTENT_COMMITTED"} end
+			local prior=self:DecodeAudit(_OperatorAccountAuditStorageLogic:ReadKey(metadata.actorProfileCode,
+				_OperatorAccountAuditStorageLogic:EventKey(metadata.operationId,"RESULT","REPAIR")))
+			if prior.ok and prior.data.phase=="RESULT" and prior.data.action=="TYPED_REPAIR"
+				and prior.data.operationId==metadata.operationId and prior.data.effectState=="NOT_STARTED"
+				and type(prior.data.target)=="table" and prior.data.target.profileCode==metadata.targetProfileCode then
+				return {ok=true,code=prior.data.code,effectState="NOT_STARTED",auditState="COMMITTED"}
+			end
+			return {ok=true,code="UNCONFIRMED",effectState="UNCONFIRMED",auditState="INTENT_COMMITTED"}
+		end
+		local ran,data=pcall(function()return _HttpService:JSONDecode(receipt.value)end)
+		local expected=_OperatorOperationReceiptLogic:Build(metadata.targetProfileCode,metadata.operationId,"REPAIR",_MasterDataValueLogic:CopyValue(metadata))
+		if not ran or type(data)~="table" or not expected.ok or receipt.value~=expected.raw then return {ok=false,code="RECEIPT_CONFLICT",requiresRepair=true} end
+		local result={phase="RESULT",action="TYPED_REPAIR",operationId=metadata.operationId,
+			actor={profileCode=metadata.actorProfileCode},target={profileCode=metadata.targetProfileCode},
+			recipeId=metadata.recipeId,effectState="CONFIRMED",receiptKey=expected.key,atUtcMs=metadata.atUtcMs}
+		local saved=_OperatorAccountAuditStorageLogic:Append(metadata.actorProfileCode,
+			_OperatorAccountAuditStorageLogic:EventKey(metadata.operationId,"RESULT","REPAIR"),result)
+		return {ok=true,code=saved.ok and "CONFIRMED" or "AUDIT_PENDING",effectState="CONFIRMED",
+			auditState=saved.ok and "COMMITTED" or "PENDING",retryAudit=not saved.ok}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Status(string userId, table request)
+		-- Read/status remains available with the repair kill switch OFF; it never repeats the account mutation.
+		local actor=self:Authorize(userId,false); if not actor.ok then return actor end
+		local operationId=request.operationId or ""
+		if operationId=="" then
+			local target=self:Target(request.targetProfileCode or ""); if not target.ok then return target end
+			return self:Diagnostic(target)
+		end
+		if not _OperatorAccountFieldCatalogLogic:IsOperationId(operationId) then return {ok=false,code="ARGUMENT_INVALID"} end
+		local loaded=self:DecodeAudit(_OperatorAccountAuditStorageLogic:ReadKey(actor.profileCode,
+			_OperatorAccountAuditStorageLogic:EventKey(operationId,"INTENT","")))
+		if not loaded.ok then return loaded end
+		local data=loaded.data
+		if data.action~="TYPED_REPAIR" or data.operationId~=operationId or type(data.repair)~="table"
+			or data.repair.actorProfileCode~=actor.profileCode or data.repair.actorUserId~=userId
+			or data.repair.operationId~=operationId then return {ok=false,code="AUDIT_CORRUPT"} end
+		actor=self:Authorize(userId,false); if not actor.ok then return actor end
+		local result=self:ReconcileAudit(data.repair)
+		actor=self:Authorize(userId,false); if not actor.ok then return actor end
+		result.operationId=operationId; result.recipeId=data.repair.recipeId; result.targetProfileCode=data.repair.targetProfileCode
+		local target=self:Target(data.repair.targetProfileCode)
+		if target.ok then
+			local diagnostic=self:Diagnostic(target)
+			result.isolatedDomains=diagnostic.isolatedDomains; result.requiresRepair=diagnostic.requiresRepair or result.requiresRepair
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void QueueConfirmedAudit(table metadata)
+		-- Queue bounded post-confirmation audit work; no audit outage can re-lock a repaired player.
+		if self.PendingAudit[metadata.operationId]~=nil then return end
+		self.PendingAudit[metadata.operationId]={metadata=_MasterDataValueLogic:CopyValue(metadata),attempts=0}
+		if self.AuditTimerId~=0 then return end
+		self.AuditTimerId=_TimerService:SetTimerOnce(function()self.AuditTimerId=0;self:FlushAudit()end,1)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void FlushAudit()
+		-- At most three automatic attempts; durable INTENT plus receipt allows later status reconciliation.
+		local rows=self.PendingAudit; self.PendingAudit={}
+		for id,row in pairs(rows) do
+			local ran,result=pcall(function()return self:ReconcileAudit(row.metadata)end)
+			row.attempts=row.attempts+1
+			if (not ran or not result.ok or result.retryAudit) and row.attempts<3
+				and (not ran or result.requiresRepair~=true) then self.PendingAudit[id]=row end
+		end
+		if next(self.PendingAudit)~=nil then self.AuditTimerId=_TimerService:SetTimerOnce(function()self.AuditTimerId=0;self:FlushAudit()end,60) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Temporary previews grant no durable ownership; receipts and audit originals are left intact.
+		if self.AuditTimerId~=0 then _TimerService:ClearTimer(self.AuditTimerId) end
+		for _,deferred in pairs(self.Deferred) do if deferred.timerId~=nil then _TimerService:ClearTimer(deferred.timerId) end end
+		self.Deferred={}
+		self.AuditTimerId=0; self.Previews={}; self.Approvals={}; self.PendingAudit={}
+	end
+end

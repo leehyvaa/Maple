@@ -346,6 +346,8 @@ class EntryLoadingRegression(unittest.TestCase):
             end
             local busy=true
             _UITransitionStatusLogic={IsIdle=function() return not busy end,IsSwapSettled=function() return not busy end}
+            -- The authored queued read registers its presentation wait before sending.
+            view.TrackMaintenanceWait=_ExpeditionMaintenanceUILogic.TrackMaintenanceWait
             local update=_ExpeditionMaintenanceUILogic.OnUpdate
             support:SupportOpen('default')
             assert(view.ScreenRoot.Enable and requestsStarted==0 and applied==0)
@@ -355,6 +357,7 @@ class EntryLoadingRegression(unittest.TestCase):
             busy=false
             update(view,0.016)
             assert(requestsStarted==1 and applied==0)
+            assert(view._T.waitOwner~=nil, 'queued read must own its presentation wait')
             update(view,0.016)
             assert(applied==1 and view._T.maintenancePendingPayload==nil)
             support:SupportOpen('default')

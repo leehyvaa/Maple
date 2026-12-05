@@ -116,7 +116,7 @@ script TreasureChestDomainLogic extends Logic
 		-- key is not spent here: it is consumed only when the minigame submission resolves, so an
 		-- aborted run never burns the key.
 		local requiredStat = _DungeonExplorationRulesLogic:GetExplorationRequiredStat(
-			run.dungeonGrade or "LOWER", "NORMAL", run.dungeonTheme or "FOREST")
+			_MergedDungeonPolicyLogic:ResolveNodeGradeOrLower(run, node.nodeId), "NORMAL", run.dungeonTheme or "FOREST")
 		local senseValue = _DungeonExplorationRulesLogic:GetMiniGameSenseValue(party.snapshots or {})
 		local percentFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL")
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
@@ -146,7 +146,9 @@ script TreasureChestDomainLogic extends Logic
 		if self:IsChestOpened(run, activity.nodeId) then
 			return { ok = false, code = "NODE_CONSUMED" }
 		end
-		local grade = _ExplorationRuleCatalogLogic:NormalizeGrade(run.dungeonGrade or "LOWER")
+		-- Merged runs pay the chest's band source grade (the inner chest the higher one, the outer chest the lower).
+		local chestGrade = _MergedDungeonPolicyLogic:ResolveNodeGradeOrLower(run, activity.nodeId)
+		local grade = _ExplorationRuleCatalogLogic:NormalizeGrade(chestGrade)
 		local reward = _TreasureChestRewardCatalogLogic:GetReward(grade)
 		if reward == nil then
 			return { ok = false, code = "TREASURE_CHEST_REWARD_GRADE_MISSING" }
@@ -159,7 +161,9 @@ script TreasureChestDomainLogic extends Logic
 		local payout = self:SupportApplyPayout(run, stagedParty, activity, reward, verifiedScore)
 		-- Manual and automatic callers share this boundary: no key/chest/resource commit before items exist.
 		local carried = _ManualProgressionCargoSupportLogic:MaterializePendingRewards({ runId = run.runId,
-			seed = run.seed, dungeonId = run.dungeonId, dungeonGrade = run.dungeonGrade, manual = run }, stagedParty,
+			seed = run.seed, dungeonId = run.dungeonId,
+			dungeonGrade = _MergedDungeonPolicyLogic:IsMergedDungeon(run.dungeonId or "") and chestGrade or run.dungeonGrade,
+			manual = run }, stagedParty,
 			"treasure-chest:" .. tostring(activity.nodeId) .. ":" .. tostring(party.partyId) .. ":" .. tostring(activity.activityToken))
 		if not carried.ok then return carried end
 		for key, _ in pairs(party) do if stagedParty[key] == nil then party[key] = nil end end
@@ -172,6 +176,7 @@ script TreasureChestDomainLogic extends Logic
 		return { ok = true, code = "OK", grade = grade, resourceScore = payout.resourceScore,
 			itemUnits = payout.itemUnits, rareUnits = payout.rareUnits,
 			supplyReward = payout.supplyReward, skillStoneAwarded = payout.skillStoneAwarded,
+			bonusSkillStoneAwarded = payout.bonusSkillStoneAwarded,
 			equipmentRolls = payout.equipmentRolls }
 	end
 
@@ -194,13 +199,29 @@ script TreasureChestDomainLogic extends Logic
 		bundle[reward.resourceIdPrimary] = primaryUnits
 		bundle[reward.resourceIdSecondary] = (bundle[reward.resourceIdSecondary] or 0) + secondaryUnits
 		bundle.rare_resource = (bundle.rare_resource or 0) + reward.rareResourceCount
+		-- Fragments are a fixed grant, independent of the verified-score resource multiplier.
+		bundle.dimension_crystal_fragment = reward.dimensionCrystalFragmentCount
 		_ManualRewardSummaryDomainLogic:AddRecoveredResources(party, bundle)
 		party.rareResourceCount = (party.rareResourceCount or 0) + reward.rareResourceCount
 		local skillStoneRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
 			"TREASURE_SKILL_STONE:" .. tostring(activity.nodeId) .. ":" .. tostring(party.partyId)) % bpFull
 		local skillStoneAwarded = skillStoneRoll < reward.skillStoneChanceBp
 		if skillStoneAwarded then
-			party.pendingSkillStoneRewards = (party.pendingSkillStoneRewards or 0) + 1
+			-- Reuse the persisted exact-grade promise shared with events. Old chest promises in
+			-- pendingSkillStoneRewards retain their original 92/8 grade roll when loaded or settled.
+			party.pendingEventSkillStoneRewards = (party.pendingEventSkillStoneRewards or 0) + 1
+		end
+		-- A separate roll adds one higher-grade stone; it never replaces the guaranteed base stone.
+		-- HIGHEST has zero bonus chance: LEGENDARY remains the ceiling and ULTIMATE is excluded.
+		local bonusSkillStoneRoll = -1
+		local bonusSkillStoneAwarded = false
+		if reward.bonusSkillStoneChanceBp > 0 and reward.grade ~= "HIGHEST" then
+			bonusSkillStoneRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
+				"TREASURE_BONUS_SKILL_STONE:" .. tostring(activity.nodeId) .. ":" .. tostring(party.partyId)) % bpFull
+			bonusSkillStoneAwarded = bonusSkillStoneRoll < reward.bonusSkillStoneChanceBp
+			if bonusSkillStoneAwarded then
+				party.pendingTreasureBonusSkillStoneRewards = (party.pendingTreasureBonusSkillStoneRewards or 0) + 1
+			end
 		end
 		if reward.equipmentRollCount > 0 then
 			party.pendingEquipmentRewardRolls = (party.pendingEquipmentRewardRolls or 0) + reward.equipmentRollCount
@@ -210,11 +231,14 @@ script TreasureChestDomainLogic extends Logic
 			miniGameScore = clampedScore, bonusBp = bonusBp, resourceScore = resourceScore,
 			primaryUnits = primaryUnits, secondaryUnits = secondaryUnits,
 			rareUnits = reward.rareResourceCount, supplyReward = reward.supplyReward,
+			dimensionCrystalFragmentCount = reward.dimensionCrystalFragmentCount,
 			skillStoneAwarded = skillStoneAwarded, skillStoneRoll = skillStoneRoll,
+			bonusSkillStoneAwarded = bonusSkillStoneAwarded, bonusSkillStoneRoll = bonusSkillStoneRoll,
 			equipmentRolls = reward.equipmentRollCount }
 		return { resourceScore = resourceScore, itemUnits = primaryUnits + secondaryUnits,
 			rareUnits = reward.rareResourceCount, supplyReward = reward.supplyReward,
-			skillStoneAwarded = skillStoneAwarded, equipmentRolls = reward.equipmentRollCount }
+			skillStoneAwarded = skillStoneAwarded, bonusSkillStoneAwarded = bonusSkillStoneAwarded,
+			equipmentRolls = reward.equipmentRollCount }
 	end
 
 end

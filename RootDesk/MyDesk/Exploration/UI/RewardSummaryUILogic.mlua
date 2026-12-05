@@ -503,7 +503,7 @@ script RewardSummaryUILogic extends Logic
 		self.PendingSettlementRunId = payload.runId
 		self.PresentationMode = "SETTLEMENT_PENDING"
 		-- The screen owns a hard deadline even if claim dispatch or its event subscriber never starts.
-		self.PendingSettlementRemaining = 10
+		self.PendingSettlementRemaining = 2
 		self.RewardWindow.UITransformComponent.RectSize = Vector2(760, 840)
 		self.RewardWindow.UITransformComponent.UIScale = Vector3.one
 		self:SetWindowPresentation(false)
@@ -526,42 +526,65 @@ script RewardSummaryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean IsPendingSettlement(string runId)
 		-- Request replies may update only the modern wait/retry surface of this run.
-		return (self.PresentationMode == "SETTLEMENT_PENDING" or self.PresentationMode == "SETTLEMENT_RETRY")
+		return (self.PresentationMode == "SETTLEMENT_PENDING" or (self.PresentationMode == "SETTLEMENT_RECOVERING" or self.PresentationMode == "SETTLEMENT_RETRY"))
 			and self.PendingSettlementRunId == runId and isvalid(self.ScreenRoot) and self.ScreenRoot.Enable
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ShowSettlementFailure(string runId, string code)
-		-- Keep the same receipt screen usable after a rejected claim; retry repeats the existing route.
-		if not self:IsPendingSettlement(runId) then return end
-		self.PresentationMode = "SETTLEMENT_RETRY"
-		self.PendingSettlementRemaining = 0
-		_UITransitionStatusLogic:SetRevealHold("SETTLEMENT_CLAIM", false)
-		self._T.pendingReturnRemaining = 10
-		self._T.releaseSettlementClaim(runId)
-		self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.character.promotion_choice_retry")
-		self.EmptyText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.025") .. "\n" .. (code or "")
-		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.003")
-		self.ConfirmButton.Enable = true
-		if self.SettlementCloseButton ~= nil and isvalid(self.SettlementCloseButton.Entity) then
-			self.SettlementCloseButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.profile.015")
-			self.SettlementCloseButton.Enable = true
-			self.SettlementCloseButton.Entity.Enable = true
+		local failed=false
+		local attempt=function(callback)
+			local ok=pcall(callback)
+			if not ok then failed=true end
+			return ok
 		end
-		self:SetWindowPresentation(true)
+		-- Release the cover and offer a safe exit; this button never resubmits a claim.
+		if self.PresentationMode=="SETTLEMENT_RECOVERING" then return end
+		if not self:IsPendingSettlement(runId) then return end
+		self.PresentationMode = "SETTLEMENT_RECOVERING"
+		self.PendingSettlementRemaining = 0
+		self._T.pendingReturnRemaining = 8
+		-- Arm the finite exit before optional reveal/copy consumers can fail.
+		attempt(function() self.ConfirmButton.Enable = true end)
+		attempt(function()
+			if self.SettlementCloseButton ~= nil and isvalid(self.SettlementCloseButton.Entity) then
+				self.SettlementCloseButton.Enable = true
+				self.SettlementCloseButton.Entity.Enable = true
+			end
+		end)
+		attempt(function() _UITransitionStatusLogic:SetRevealHold("SETTLEMENT_CLAIM", false) end)
+		local copied = attempt(function()
+			self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.support.loading")
+			self.EmptyText.Text = _PresentationCopyCatalogLogic:Text("ui.support.loading")
+			self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.profile.015")
+			if self.SettlementCloseButton ~= nil and isvalid(self.SettlementCloseButton.Entity) then
+				self.SettlementCloseButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.profile.015")
+			end
+		end)
+		attempt(function() self:SetWindowPresentation(true) end)
+		if not copied then log_warning("DE-UI SETTLEMENT_RECOVERY_COPY_FAILED") end
 		log_warning("DE-REWARD SETTLEMENT_RECOVERY run=" .. runId .. " code=" .. tostring(code))
+		if failed then pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.19.RECOVERY_DISPLAY") end) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ClosePendingSettlement()
+		local failed=false
+		local attempt=function(callback)
+			local ok=pcall(callback)
+			if not ok then failed=true end
+			return ok
+		end
 		-- Dismiss only the client wait; the authoritative run and its settlement receipt stay recoverable.
-		if self.PresentationMode ~= "SETTLEMENT_RETRY" or not self:IsPendingSettlement(self.PendingSettlementRunId) then return end
+		if (self.PresentationMode ~= "SETTLEMENT_RECOVERING" and self.PresentationMode ~= "SETTLEMENT_RETRY") or not self:IsPendingSettlement(self.PendingSettlementRunId) then return end
 		local runId = self.PendingSettlementRunId
-		self._T.releaseSettlementClaim(runId)
-		_AudioCueLogic:Play("UI_CLICK_PRIMARY")
+		attempt(function() self._T.releaseSettlementClaim(runId) end)
+		attempt(function() _AudioCueLogic:Play("UI_CLICK_PRIMARY") end)
 		self:ResetSession()
 		log("DE-REWARD SETTLEMENT_DISMISSED run=" .. runId .. " target=OPEN_PRODUCT_HOME")
-		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+		local routed = attempt(function() _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") end)
+		if not routed then log_warning("DE-UI SETTLEMENT_DISMISS_ROUTE_FAILED") end
+		if failed then pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.19.DISMISS") end) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1497,26 +1520,36 @@ script RewardSummaryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void StopSettlementAnimations()
+		local failed=false
+		local attempt=function(callback)
+			local ok=pcall(callback)
+			if not ok then failed=true end
+			return ok
+		end
 		-- Invalidates pending callbacks before canceling their timers and visual owners.
 		self.SettlementGeneration += 1
-		if self.SequenceStepTimerId > 0 then _TimerService:ClearTimer(self.SequenceStepTimerId) end
+		local timerId = self.SequenceStepTimerId
 		self.SequenceStepTimerId = 0
-		_UISequentialItemConsumerLogic:Cancel(self.ScreenRoot)
-		_UIFloatingIconFxLogic:CancelOwner(self.ScreenRoot)
-		_UIRollingNumberTickerLogic:Cancel(self.ScreenRoot, self.SettlementMesoAmount)
-		self:RestoreFadedCells()
-		self:ClearCrumbleChips()
-		self:ReleaseAllCellFx()
-		self:RestoreWindowPose()
+		local timerCleared = attempt(function() if timerId > 0 then _TimerService:ClearTimer(timerId) end end)
+		local sequenceCleared = attempt(function() _UISequentialItemConsumerLogic:Cancel(self.ScreenRoot) end)
+		attempt(function() _UIFloatingIconFxLogic:CancelOwner(self.ScreenRoot) end)
+		attempt(function() _UIRollingNumberTickerLogic:Cancel(self.ScreenRoot, self.SettlementMesoAmount) end)
+		attempt(function() self:RestoreFadedCells() end)
+		attempt(function() self:ClearCrumbleChips() end)
+		attempt(function() self:ReleaseAllCellFx() end)
+		attempt(function() self:RestoreWindowPose() end)
 		self._T.deal = nil
 		self._T.crumble = nil
 		self._T.reflow = nil
 		self._T.leagueVanish = nil
-		for entity, position in pairs(self.SettlementRowOrigins or {}) do
-			if isvalid(entity) then entity.UITransformComponent.anchoredPosition = position end
-		end
+		local rowOrigins = self.SettlementRowOrigins or {}
 		self.SettlementRowOrigins = {}
-		self:LockGridScroll(false)
+		for entity, position in pairs(rowOrigins) do
+			attempt(function() if isvalid(entity) then entity.UITransformComponent.anchoredPosition = position end end)
+		end
+		attempt(function() self:LockGridScroll(false) end)
+		if not timerCleared or not sequenceCleared then log_warning("DE-UI SETTLEMENT_ANIMATION_CLEANUP_FAILED") end
+		if failed then pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.19.CLEANUP") end) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1557,24 +1590,32 @@ script RewardSummaryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CompleteFinalSettlementPresentation()
+		local failed=false
+		local attempt=function(callback)
+			local ok=pcall(callback)
+			if not ok then failed=true end
+			return ok
+		end
 		-- Natural completion and fast-forward converge on one idempotent final state.
 		if not self.SettlementSequenceRunning then return end
 		local endedPhase = tostring(self._T.settlementPhase)
 		self.SettlementSequenceRunning = false
 		self.SettlementRemaining = 0
+		self.ConfirmDebounceRemaining = 0.18
+		attempt(function() self.ConfirmButton.Enable = true end)
 		self:StopSettlementAnimations()
-		if self:IsLeagueScoreMode() then self:RemoveLeagueScoredRows() else self:RemoveConvertedRows() end
-		self:RenderSettlementTotals()
+		attempt(function() if self:IsLeagueScoreMode() then self:RemoveLeagueScoredRows() else self:RemoveConvertedRows() end end)
+		local rendered = attempt(function() self:RenderSettlementTotals() end)
 		-- phase=MESO (exploration) or LEAGUE_SCORE (league) is the natural end; any other phase means skip,
 		-- reduced motion or the safety deadline.
 		log("[VRF] DE-REWARD COMPLETE phase=" .. endedPhase .. " rows=" .. tostring(#(self.CurrentSummary.rows or {})))
 		local payload = self.SettlementPayload or {}
 		self.AccumulatedConvertedMeso = ((payload.cargo or {}).manaSettlement or {}).totalMeso or 0
-		self.ConfirmButton.Enable = true
-			self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.confirm")
-		self.ConfirmDebounceRemaining = 0.18
-		self:SetWindowPresentation(true)
+		attempt(function() self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.confirm") end)
+		attempt(function() self:SetWindowPresentation(true) end)
+		if not rendered then log_warning("DE-UI SETTLEMENT_TOTAL_RENDER_FAILED") end
 		log("DE-REWARD SETTLEMENT_SETTLED gold=" .. tostring(payload.newGold) .. " rows=" .. tostring(#self.CurrentSummary.rows))
+		if failed then pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.19.TOTAL_RENDER") end) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1583,14 +1624,17 @@ script RewardSummaryUILogic extends Logic
 		if self.PresentationMode == "SETTLEMENT_PENDING" and self:IsPendingSettlement(self.PendingSettlementRunId) then
 			self.PendingSettlementRemaining = math.max(0, self.PendingSettlementRemaining - math.max(0, delta))
 			if self.PendingSettlementRemaining <= 0 then self:ShowSettlementFailure(self.PendingSettlementRunId, "REQUEST_TIMEOUT") end
-		elseif self.PresentationMode == "SETTLEMENT_RETRY" and self._T.pendingReturnRemaining ~= nil then
+		elseif (self.PresentationMode == "SETTLEMENT_RECOVERING" or self.PresentationMode == "SETTLEMENT_RETRY") and self._T.pendingReturnRemaining ~= nil then
 			self._T.pendingReturnRemaining = math.max(0, self._T.pendingReturnRemaining - math.max(0, delta))
 			if self._T.pendingReturnRemaining <= 0 then
 				local runId = self.PendingSettlementRunId
-				self._T.releaseSettlementClaim(runId)
+				self._T.pendingReturnRemaining = nil
+				local released=pcall(function() self._T.releaseSettlementClaim(runId) end)
 				self:ResetSession()
 				log_warning("DE-REWARD SETTLEMENT_WAIT_RELEASED run=" .. runId)
-				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+				local routed = pcall(function() _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") end)
+				if not routed then log_warning("DE-UI SETTLEMENT_WAIT_ROUTE_FAILED") end
+				if not released or not routed then pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.19.WAIT_EXIT") end) end
 				return
 			end
 		end
@@ -1622,46 +1666,54 @@ script RewardSummaryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CloseView()
+		local failed=false
+		local attempt=function(callback)
+			local ok=pcall(callback)
+			if not ok then failed=true end
+			return ok
+		end
 		-- Closes visual work and invalidates every pending sequence callback.
-		_UITransitionStatusLogic:SetRevealHold("SETTLEMENT_CLAIM", false)
 		self._T.pendingReturnRemaining = nil
 		self._T.AutomaticConfirmationRemaining = 0
 		self.PendingSettlementRemaining = 0
-		if self.SettlementCloseButton ~= nil and isvalid(self.SettlementCloseButton.Entity) then
-			self.SettlementCloseButton.Enable = false
-			self.SettlementCloseButton.Entity.Enable = false
-		end
 		self.SettlementSequenceRunning = false
+		attempt(function() if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end end)
+		attempt(function() _UITransitionStatusLogic:SetRevealHold("SETTLEMENT_CLAIM", false) end)
+		attempt(function()
+			if self.SettlementCloseButton ~= nil and isvalid(self.SettlementCloseButton.Entity) then
+				self.SettlementCloseButton.Enable = false
+				self.SettlementCloseButton.Entity.Enable = false
+			end
+		end)
 		self:StopSettlementAnimations()
 		self.SettlementRowOrigins = {}
-		self:HideTooltip()
+		attempt(function() self:HideTooltip() end)
 		-- An item opened from this screen does not outlive it.
-		_ItemDetailPopupLogic:Close()
-		_FeatureIntroCardLogic:WithdrawTrigger("REWARD_SUMMARY:PLUNDER")
-		if isvalid(self.SettlementBreakdown) then self.SettlementBreakdown.Entity.Enable = false end
-		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
+		attempt(function() _ItemDetailPopupLogic:Close() end)
+		attempt(function() _FeatureIntroCardLogic:WithdrawTrigger("REWARD_SUMMARY:PLUNDER") end)
+		attempt(function() if isvalid(self.SettlementBreakdown) then self.SettlementBreakdown.Entity.Enable = false end end)
 		-- Settlement receipts reopen at the authored size and dim.
-		self:ApplyReceiptLayout(false, 0)
-		if isvalid(self.RewardRecyclerEntity) and self.RewardRecyclerEntity.RecycleScrollView ~= nil then
-			self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(0, true)
-		end
-		if self.EmptyText ~= nil and isvalid(self.EmptyText.Entity) then self.EmptyText.Entity.Enable = false end
-		if self.CombatReportButton ~= nil and isvalid(self.CombatReportButton.Entity) then
-			self.CombatReportButton.Entity.Enable = false
-		end
-		if isvalid(self.SettlementMesoPanel) then self.SettlementMesoPanel.Enable = false end
+		attempt(function() self:ApplyReceiptLayout(false, 0) end)
+		attempt(function()
+			if isvalid(self.RewardRecyclerEntity) and self.RewardRecyclerEntity.RecycleScrollView ~= nil then
+				self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(0, true)
+			end
+		end)
+		attempt(function() if self.EmptyText ~= nil and isvalid(self.EmptyText.Entity) then self.EmptyText.Entity.Enable = false end end)
+		attempt(function()
+			if self.CombatReportButton ~= nil and isvalid(self.CombatReportButton.Entity) then self.CombatReportButton.Entity.Enable = false end
+		end)
+		attempt(function() if isvalid(self.SettlementMesoPanel) then self.SettlementMesoPanel.Enable = false end end)
 
+		if failed then pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.19.CLOSE") end) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Confirm()
 		-- First input settles the animation; a later input closes the readable final receipt.
 		if self.PresentationMode == "SETTLEMENT_PENDING" then return end
-		if self.PresentationMode == "SETTLEMENT_RETRY" then
-			self.ConfirmButton.Enable = false
-			self.PresentationMode = "SETTLEMENT_PENDING"
-			self:SetWindowPresentation(false)
-			_UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT", self.PendingSettlementPayload)
+		if (self.PresentationMode == "SETTLEMENT_RECOVERING" or self.PresentationMode == "SETTLEMENT_RETRY") then
+			self:ClosePendingSettlement()
 			return
 		end
 		if self.SettlementSequenceRunning then self:CompleteFinalSettlementPresentation() return end
@@ -1684,12 +1736,17 @@ script RewardSummaryUILogic extends Logic
 			self.Confirming = false
 			log("DE-REWARD FINAL_SETTLEMENT_CONFIRMED acquired=" .. tostring(#settled))
 			local continued = type(cb) == "function" and pcall(function() cb() end)
+			local feedback=true
 			if not continued then
 				log_warning("DE-REWARD SETTLEMENT_CONTINUATION_FAILED")
-				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+				feedback=pcall(function() _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") end)
 			end
 			-- Display-only acquisition failure cannot undo the confirmed receipt or its route.
-			if #settled > 0 then pcall(function() _RewardAcquireOverlayLogic:Show(settled, "DUNGEON_SETTLEMENT") end) end
+			if #settled > 0 then
+				local acquired=pcall(function() _RewardAcquireOverlayLogic:Show(settled, "DUNGEON_SETTLEMENT") end)
+				feedback=feedback and acquired
+			end
+			if not continued or not feedback then pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.19.CONTINUATION") end) end
 			return
 		end
 
@@ -1697,7 +1754,8 @@ script RewardSummaryUILogic extends Logic
 		self:CloseView()
 		self.CurrentSummary = nil
 		log("DE-REWARD CONFIRMED")
-		_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
+		local routed=pcall(function() _UIScreenStateLogic:Navigate("RESUME_MANUAL", "") end)
+		if not routed then pcall(function() _UIRequestWaitLogic:RecordRecovery("UI.19.CONTINUATION") end) end
 	end
 
 	@ExecSpace("ClientOnly")

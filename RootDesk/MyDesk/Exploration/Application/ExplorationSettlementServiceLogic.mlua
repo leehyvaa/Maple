@@ -3,13 +3,12 @@ script ExplorationSettlementServiceLogic extends Logic
 
 	property boolean CombineAutoFactsEnabled = true
 
-	property string ManualReplayCheckpointCodec = "MANUAL_REPLAY_CHECKPOINT_1"
-
 	@ExecSpace("ServerOnly")
 	method table AutoEnvelope(table result, string payloadJson)
 		-- Projects the auto-settlement response without exposing its persistence unit of work.
 		return { ok = result.ok, code = result.code, payloadJson = payloadJson or "",
-			version = result.job ~= nil and (result.job.version or 0) or 0 }
+			version = result.job ~= nil and (result.job.version or 0) or 0,
+			nativeCode=result.nativeCode,failureStage=result.failureStage,detailCode=result.detailCode }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -185,7 +184,7 @@ script ExplorationSettlementServiceLogic extends Logic
 		if previous.missing ~= true then return previous end
 		local detail = _ExplorationCheckpointStorageLogic:Save(owner, { schemaVersion = 1, archive = archive })
 		if not detail.ok then return detail end
-		local manifest = { schemaVersion = 1, storageCodec = self.ManualReplayCheckpointCodec,
+		local manifest = { schemaVersion = 1, storageCodec = _PersistenceRecordShapeCodecLogic.ManualReplayCheckpointCodecId,
 			replayKind = "MANUAL", runId = runId, detailCheckpoint = detail.reference }
 		local saved = _SharedEndgameStorageLogic:SaveUserJson(owner, key, manifest)
 		-- A timed-out owner write can still have committed. Retain these chunks on uncertainty;
@@ -196,7 +195,7 @@ script ExplorationSettlementServiceLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ExpandManualReplayArchive(Entity owner, string runId, table archive)
 		-- Old plain/packed values remain unchanged; only the explicitly versioned envelope owns checkpoints.
-		if archive.storageCodec ~= self.ManualReplayCheckpointCodec then return { ok = true, value = archive } end
+		if archive.storageCodec ~= _PersistenceRecordShapeCodecLogic.ManualReplayCheckpointCodecId then return { ok = true, value = archive } end
 		if archive.schemaVersion ~= 1 or archive.replayKind ~= "MANUAL" or archive.runId ~= runId then
 			return { ok = false, code = "MANUAL_REPLAY_MANIFEST_INVALID" }
 		end
@@ -219,7 +218,7 @@ script ExplorationSettlementServiceLogic extends Logic
 			return loaded
 		end
 		local archive = loaded.value
-		if archive.storageCodec == self.ManualReplayCheckpointCodec then
+		if archive.storageCodec == _PersistenceRecordShapeCodecLogic.ManualReplayCheckpointCodecId then
 			if archive.schemaVersion ~= 1 or archive.replayKind ~= "MANUAL" or archive.runId ~= runId
 				or type(archive.detailCheckpoint) ~= "table" then
 				return { ok = false, code = "MANUAL_REPLAY_MANIFEST_INVALID" }
@@ -341,7 +340,11 @@ script ExplorationSettlementServiceLogic extends Logic
 			})
 		if not unitOfWork.ok then return runState:Failure(unitOfWork.code, expectedVersion) end
 		local prepared = runState:PrepareRunClaim(ownerProfileCode, runId, expectedVersion)
-		if not prepared.ok then return runState:Failure(prepared.code, prepared.version or expectedVersion) end
+		if not prepared.ok then
+			local failure=runState:Failure(prepared.code,prepared.version or expectedVersion)
+			failure.nativeCode,failure.failureStage,failure.detailCode=prepared.nativeCode,prepared.failureStage,prepared.detailCode
+			return failure
+		end
 		local data = prepared.data
 		if data.run.pendingBattle ~= nil then return runState:Failure("BATTLE_REPLAY_PENDING", data.version) end
 		local result = nil
@@ -632,7 +635,9 @@ script ExplorationSettlementServiceLogic extends Logic
 						and type(loaded.value.simulation) == "table" then durableDraft = loaded.value end
 					if durableDraft == nil then
 						self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
-						return { ok = false, result = { ok = false, code = "SETTLEMENT_DRAFT_LOAD_FAILED", mutated = false, job = job } }
+						return { ok = false, result = { ok = false, code = "SETTLEMENT_DRAFT_LOAD_FAILED", mutated = false, job = job,
+							nativeCode=loaded.nativeCode,detailCode=loaded.code,
+							failureStage=loaded.failureStage=="USER_JSON_READ" and "SETTLEMENT_DRAFT_READ" or "SETTLEMENT_DRAFT_VALIDATE" } }
 					end
 				end
 				if runtime == nil and durableDraft == nil then

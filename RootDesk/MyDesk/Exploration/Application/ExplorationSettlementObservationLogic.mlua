@@ -1,0 +1,60 @@
+@Logic
+script ExplorationSettlementObservationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Observe(Entity owner, string runId)
+		-- Read a completed receipt from loaded aggregates without invoking claim, migration or archive IO.
+		local runState=owner:GetComponent("script.PlayerRunStateComponent")
+		local resources=owner:GetComponent("script.PlayerResourceComponent")
+		local manager=owner:GetComponent("script.PlayerDBManagerComponent")
+		local data=runState~=nil and runState:GetData() or nil
+		local money=resources~=nil and resources:GetData() or nil
+		local run=data~=nil and data.run or nil
+		if run==nil or money==nil or manager==nil then return {ok=false,code="LOAD_NOT_READY",version=0} end
+		if run.runId~=runId or run.ownerProfileCode~=owner.PlayerComponent.ProfileCode then
+			return {ok=false,code="NOT_OWNER",version=data.version or 0}
+		end
+		local settlement=run.settlement
+		if data.state~="CLAIMED" or run.state~="CLAIMED" or type(settlement)~="table" or settlement.state~="COMPLETE" then
+			return {ok=false,code="PERSISTENCE_RECOVERING",version=data.version or 0}
+		end
+		local cargo=self:ReceiptCargo(owner,runId,settlement)
+		if cargo==nil then return {ok=false,code="SETTLEMENT_RECEIPT_UNAVAILABLE",version=data.version or 0} end
+		local league=owner:GetComponent("script.PlayerLeagueComponent")
+		local leagueData=league~=nil and league:GetData() or nil
+		if run.squadId=="squad-league" and (leagueData==nil or leagueData.lastSettledRunId~=runId) then
+			return {ok=false,code="PERSISTENCE_RECOVERING",version=data.version or 0}
+		end
+		local raw=manager:BuildClientSnapshotJson()
+		local decoded,snapshot=pcall(function()return _HttpService:JSONDecode(raw)end)
+		if not decoded or type(snapshot)~="table" then return {ok=false,code="LOAD_NOT_READY",version=data.version or 0} end
+		local clientRun=runState:BuildClientRun(_MasterDataValueLogic:CopyValue(run))
+		if type(clientRun)~="table" or clientRun.runId~=runId or clientRun.state~="CLAIMED" then
+			return {ok=false,code="SETTLEMENT_RECEIPT_UNAVAILABLE",version=data.version or 0}
+		end
+		local result={ok=true,code="OK",version=data.version,duplicate=true,
+			run=clientRun,cargo=cargo,
+			reportFacts=_MasterDataValueLogic:CopyJsonSafe(settlement.reportFacts),gold=money.gold,snapshot=snapshot}
+		if leagueData~=nil and leagueData.lastSettledRunId==runId and league:HasPendingSettlement(leagueData) then
+			local core=owner:GetComponent("script.PlayerCoreDataComponent")
+			local profile=core~=nil and _ExpeditionProfileDomainLogic:ResolveDisplay(core:GetExpeditionProfile()) or nil
+			result.league=_LeagueProjectionSupportLogic:BuildLeagueView(leagueData,_UtcSchedulePolicyLogic:NowUtcMs(),profile)
+		end
+		return {ok=true,code="OK",version=data.version,payloadJson=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(result))}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReceiptCargo(Entity owner, string runId, table settlement)
+		-- Use the same frozen history totals as duplicate claim; absent history is never zero compensation.
+		if type(settlement.cargo)=="table" then return _MasterDataValueLogic:CopyJsonSafe(settlement.cargo) end
+		local history=owner:GetComponent("script.RunHistoryComponent")
+		local data=history~=nil and history:GetData() or nil
+		local entry=data~=nil and (data.entries or {})[settlement.settlementId or ""] or nil
+		if type(entry)~="table" or entry.runId~=runId or type(entry.summary)~="table" then return nil end
+		local summary=entry.summary
+		if type(summary.gold)~="number" then return nil end
+		return _MasterDataValueLogic:CopyJsonSafe({schemaVersion=1,cargoId="cargo:" .. runId,gold=summary.gold,
+			expPerCharacter=summary.expPerCharacter,retainedBp=summary.retainedBp,explorationScore=summary.explorationScore,
+			items=summary.items,walletRewards=summary.walletRewards,manaSettlement=summary.manaSettlement,mesoBonus=summary.mesoBonus})
+	end
+end

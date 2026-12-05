@@ -18,7 +18,7 @@ def rows(name):
 class PresentationCoverage(unittest.TestCase):
     def test_fallback_lookup_returns_detached_catalog_values(self):
         h = create_harness()
-        h.load_class('SkillSourceCatalogLogic', only={'GetPresentationFallback'})
+        h.load_class('SkillSourceCatalogLogic', only={'GetPresentationFallback', 'EnsurePresentationFallbacks'})
         entry = rows('SkillSourcePresentationFallbackData')[0]
         expected = {
             'ruid': entry['animationRuid'], 'reference': entry['presentationReference'],
@@ -28,6 +28,7 @@ class PresentationCoverage(unittest.TestCase):
         h.lua.execute('''
             local catalog=_SkillSourceCatalogLogic
             catalog.PresentationFallbacks={[fallback_key]=expected_fallback}
+            catalog.PresentationFallbacksChecked=true;catalog.PresentationFallbacksReady=true
             catalog.EnsureLoaded=function() return true end
             local first=catalog:GetPresentationFallback(fallback_key,'')
             local second=catalog:GetPresentationFallback('',fallback_key)
@@ -46,7 +47,7 @@ class PresentationCoverage(unittest.TestCase):
     def test_all_source_rows_resolve_and_passive_kind_is_preserved(self):
         h = create_harness()
         h.load_class('SkillSourceCatalogLogic', only={
-            'GetSourcePresentation', 'GetPresentationFallback', 'GetPresentationAnimations'})
+            'GetSourcePresentation', 'GetPresentationFallback', 'GetPresentationAnimations', 'EnsurePresentationFallbacks'})
         fallbacks = rows('SkillSourcePresentationFallbackData')
         fallback_map = {r['fallbackKey']: {
             'ruid': r['animationRuid'], 'reference': r['presentationReference'],
@@ -55,6 +56,7 @@ class PresentationCoverage(unittest.TestCase):
         h.lua.execute('''
             c=_SkillSourceCatalogLogic
             c.PresentationFallbacks=fallbacks
+            c.PresentationFallbacksChecked=true;c.PresentationFallbacksReady=true
             c.EnsureLoaded=function() return true end
             c.Get=function() return source end
             c.GetAnimations=function()

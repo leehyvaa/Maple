@@ -50,6 +50,10 @@ CLI 가져오기의 `--world`와 `--environment`는 각각 독립적인 선택 �
 
 ## 기록과 비용
 
+입력 형식 수집(B1)은 기존 health 봉투의 `resilienceShapes`를 사용한다. `storage_shapes.py`와 정본 `../fixtures/resilience/storage_shape_contract.json`이 추가 의존 파일이다. 저장소 전체가 아닌 단독 수집 폴더에 배포할 때는 JSON을 `storage_shapes.py` 옆 `storage_shape_contract.json`으로 함께 둔다. 구 reader의 새 봉투 거절을 막기 위해 collector부터 갱신한 뒤 게임의 `RESILIENCE_SHAPE_CAPTURE_ENABLED`를 켠다. 이 작업에서는 원격 collector를 배포하거나 운영 설정을 변경하지 않았다.
+
+collector는 허용 경로·타입·schema·배열 구간·codec/bundle만 검증하고 world/environment/build/domain/hash로 중복 제거한다. 값·문자열 내용·동적 map key/ID·계정 식별자는 받지 않는다. 동일 sample 재전송은 관측 수를 늘리지 않으며 관측 수를 고유 계정 수로 해석하지 않는다. `--storage-shapes --world <월드> --environment MAKER|PUBLISHED --shape-build <build>`는 로컬 SQLite의 최대4,096형식을 값 없는 `[{shapeHash,shape}]`로 출력하고 종료하며 HTTP/Discord를 실행하지 않는다. 정상 저장 형식과13영역 전체 부재 입력은 다른 합성 recipe이고 partial/혼합 ABSENT는 자동 합성하지 않는다. 배포 순서·명령·현재 검증 한계는 [기존 Release_Runbook B1/B2](../../../Docs/Operations/Release_Runbook.md#b1b2-형식-반출과-합성-코퍼스)를 따른다.
+
 - `opsjournal:<GUID>`: 기존 원자 업무 저장과 같은 `TransactSetByInfoAndWait`에 추가되는 불변 이력. 저장된 Resources.gold/wallet와 Inventory.stackables의 전체 숫자 경로 순증감, 도메인·원인·계정·UTC를 기록한다. 한 거래 내부의 상쇄된 개별 행동, 개별 장비 계보, 플랫폼 결제 승인 내역은 아니다. 지급 영수증은 기존 조회로 대조한다. 기존 13개 계정 도메인과 지급 영수증을 유지한다.
 - 재화 변경이 있는 dirty 저장도 원자 저장으로 승격한다. 검토된 비재화 단일 키 저장은 기존 Batch 경로를 유지한다. 이력 키·바이트에 대한 추가 크레딧과 트랜잭션 과금이 생긴다. 최대 20키 안에 이력을 포함하며 누락 ACK는 기존 저장 차단 규칙을 따른다. 계측은 청구서가 아닌 추정이다.
 - `opsactivity:<UTC day>`: 계정별 활동일을 별도로 저장한다. 최초 접속/게임 요청 및 온라인 날짜 전환을 관측하며 같은 날에는 반복 저장하지 않는다. 이미 존재하는 표시는 재접속 시 읽어서 확인한다. 새 계정의 실제 생성 시각만 가입 코호트에 사용한다. 저장 실패·도입 전 활동은 복원하지 않는다.
@@ -162,6 +166,8 @@ python tools/msw/liveops/verify_analytics.py --suite core
 다운로드 중단 후 같은 명령은 저장한 작업 ID로 재개한다. `analytics.fetch.json`과 `.part.identity.json`에는 범위·파일 ID·hash만 보존하고 토큰은 기록하지 않는다. 파일 ID/hash가 다른 임시 파일은 이어 붙이지 않으며, Range 요청을 무시한 전체 응답은 처음부터 쓴다. 자동 redirect는 자격 증명 전송 전에 거절한다. ZIP의 실제 파일 목록과 manifest를 양방향 대조하고 hash·패키지 검증 및 요청한 world_id/environment/export_profile의 정확한 일치까지 확인한 뒤에만 `analytics.zip`을 교체한다. 선택 불일치는 FETCH_SELECTION_MISMATCH로 실패하고 불일치 임시 part/identity/fetch 상태만 지워 다음 수동 실행에서 새 작업을 요청한다. 기존 정상 ZIP·SQLite는 보존한다. 실패한 새 다운로드가 기존 정상 ZIP을 덮어쓰지 않는다.
 
 ## 검증
+
+`python tools/msw/tests/resilience/report_transport_contract_regression.py`는 작성된 게임 reporter/캐시 전송을 loopback HTTP `/ingest`와 실제 임시 SQLite collector에 연결한다. collector 503/429, event·window 큐 상한, 휘발 producer 재시작, 영속 collector 재시작과 중복 ACK, DiscordWorker의 가짜429→SENT, event 형식 전체·fingerprint·counter를 확인한다. HTTP 목적지는 해당 테스트의127.0.0.1 포트로만 제한하고 Discord에는 가짜 transport만 주입한다. 게임 native 저장 접근은 횟수까지0을 검사해 내부 pcall이 DB fallback 시도를 숨겨도 실패한다. 보고3개 flag의 OFF/ON은 해당 채널만 중지하며 COUNTERS OFF 때 미전송 heartbeat와 오래된 counter/gauge도 폐기한다. 전체 기능의 C_FLAG_CROSS·Maker·원격 수신 리허설을 이 검사로 대체하지 않는다.
 
 `python tools/msw/liveops/test_collector.py`, `python tools/msw/tests/storage/liveops_durable_regression.py`, `node --test tools/msw/liveops/analysis.test.cjs`. 수집기 테스트는 임시 SQLite·로컬 HTTP·가짜 Discord 응답만 사용하며 실제 메시지를 보내지 않는다. 게시 HTTPS → 실제 Discord 경로는 설정 후 따로 확인해야 한다.
 
