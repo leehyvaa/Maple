@@ -1,5 +1,5 @@
 "use strict";
-// Manual exploration tactical menu (전술행동 → 매복·흔적 제거): two authored buttons in one row
+// Manual exploration tactical menu (전술행동 → 매복·정찰, 2026-10-25): two authored buttons in one row
 // above Action2Button, each with an icon on the left. ManualExplorationUILogic.EnsureTacticalMenu
 // binds them by name (it no longer clones Action2Button); the dungeon skin paints them through
 // generate_dungeon_ui_skin.cjs bindings (BTN_SECONDARY / TEXT_ON_SECONDARY). Idempotent.
@@ -22,12 +22,12 @@ const GAP_ABOVE_CAPTION = 6;
 const ICON_SIZE = 48;
 const ICON_X = -66;
 const TEXT_PAD_LEFT = 50;
-// Five-glyph labels (흔적지우기) must clear the icon, so the label tops out below the 24 default.
+// Labels must clear the icon, so the label tops out below the 24 default.
 const FONT_MAX = 22;
 // Above everything else in the command panel, like the runtime clones it replaces.
 const DISPLAY_ORDER = 1000;
 const choices = [["TacticalAmbushBtn", "ui.manual.tactical_ambush", "icon-ambush"],
-  ["TacticalTraceBtn", "ui.manual.tactical_trace", "icon-erase-tracks"]];
+  ["TacticalReconBtn", "ui.manual.tactical_recon", "icon-scout"]];
 // Camp icon on the left of Action1Button (300 wide): clears a centered four-glyph label.
 const CAMP_ICON = `${PANEL}/Action1Button/CampIcon`;
 const CAMP_ICON_X = -112;

@@ -162,7 +162,8 @@
 | `DEFAULT_AMBUSH_BONUS` | +15% |
 | `FOREST_AMBUSH_BONUS` | +30% |
 | `TACTICAL_AMBUSH_HP_HEAL_BP` | 500 bp (5%) |
-| `TACTICAL_AMBUSH_SENSE_FLAT` | 감지 +10 (현재 노드 한정·중첩 불가) |
+| `TACTICAL_AMBUSH_SENSE_FLAT` | 감지 +10 (현재 노드 한정·중첩 불가, 2026-10-25부터 다른 탐험대와의 비교에만) |
+| `TACTICAL_RECON_SENSE_FLAT` | 위험 해골 판정 감지 +10 (정찰한 노드에 있는 동안, 2026-10-25) |
 | `TACTICAL_GEAR_SLOT_COUNT` | 3 (전술장비 휴대 칸, 종류 중복 불가, 2026-10-22) |
 | `TACTICAL_GEAR_STACK_MAX` / `TACTICAL_GEAR_CRAFT_MAX_QUANTITY` | 보유 99 / 1회 제작 10 |
 | `TACTICAL_TRAP_DAMAGE_FLOOR_BP` / `TACTICAL_TRAP_AGI_REDUCTION_BP_PER_POINT` / `TACTICAL_TRAP_HP_FLOOR_BP` | 함정 피해 하한 20% / 평균 민첩 1당 −0.75% / 대원 HP 하한 1% |
@@ -170,7 +171,7 @@
 | `TACTICAL_AUTO_SMOKE_DEAD_MEMBERS` / `TACTICAL_AUTO_SMOKE_ENEMY_HP_BP` | 자동 연막: 2명 이상 쓰러짐 + 적 HP 25% 이상 |
 | `TACTICAL_AUTO_SCOUT_AVG_HP_BP` / `TACTICAL_AUTO_TRAP_MIN_LINKS` | 자동 정찰: 던전 안 평균 HP 50% 이하 / 자동 함정: 연결 3개 이상 갈림길 |
 | 전술장비 등급 효과 (`TacticalGearData`) | 힐 30/40/50%, 연막 직전 노드/무료 이동 1/2회, 정찰 반경 2/2+함정/3, 함정 30/40/50% |
-| `REMOVE_TRACE` | 현재 노드에 연결된 자기 흔적 즉시 삭제 (양 끝 보관 기록, 먼 구간 보존) |
+| `REMOVE_TRACE` | (2026-10-25 폐지) 흔적 지우며 이동으로 대체: 그 이동의 흔적을 남기지 않음 |
 | `TRACE_BASE_TICKS` | 30틱 |
 | `TRACE_MIN_TICKS` | 20틱 (테마 보정 전) |
 | `EXHAUSTED_TRACE_BONUS_TICKS` | +10틱 |
@@ -376,7 +377,9 @@
 | `SUPPLY_DEPLETION_1_COMBAT_MOD` | -10% |
 | `SUPPLY_DEPLETION_2_COMBAT_MOD` | -20% |
 | `SUPPLY_DEPLETION_3_COMBAT_MOD` | -30% |
-| `MANUAL_TACTICAL_ACTION_SUPPLY_COST` | 4 (야영하기·매복하기·흔적 지우기 1회, 2026-10-20) |
+| `MANUAL_TACTICAL_ACTION_SUPPLY_COST` | 4 (매복하기·정찰하기 1회, 흔적 지우며 이동 1회의 추가분. 2026-10-25 `WAIT` 폐지) |
+| `HEALING_POTION_CARRY_MAX` | 5 (수동 탐험 출발 시 힐링 포션 등급마다 반입 상한, 2026-10-24) |
+| `RIVAL_HEALING_POTION_COUNT` | 2 (AI 라이벌이 비리그 탐험 시작 때 받는 던전 등급 힐링 포션 수, 2026-10-24) |
 | `MANUAL_RIVAL_WIN_SUPPLY_GAIN` | 50 (다른 탐험대에 승리, 최대 보급에서 멈춤, 2026-10-20부터 시작한 탐험) |
 | `MANUAL_RIVAL_LOSS_SUPPLY_LOSS` | 20 (다른 탐험대에 패배, 0에서 멈춤, 2026-10-20부터 시작한 탐험) |
 

@@ -19,7 +19,9 @@ script PendingJobSupportLogic extends Logic
 			closureWarningTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TICKS"),
 			closureUnstableTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TICKS"),
 			bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"),
-			portOpenTick = _ExplorationRuleCatalogLogic:GetPortOpenTick(dungeon.grade),
+			portOpenTick = _MergedDungeonPolicyLogic:IsMergedDungeon(dungeon.dungeonId)
+				and _MergedDungeonPolicyLogic:GetPortOpenTick(dungeon)
+				or _ExplorationRuleCatalogLogic:GetPortOpenTick(dungeon.grade),
 			weeklySeed = weeklySeed, weeklyMutation = _AsyncSnapshotLogic:CopyValue(weeklyMutation) }
 		local frozenRivals = _AsyncSnapshotLogic:CopyValue(matchedRivals)
 		frozenRivals.schemaVersion = 2
@@ -184,8 +186,11 @@ script PendingJobSupportLogic extends Logic
 				{ schemaVersion = 1, strategyId = directive })
 		end
 		if normalizedPlan ~= nil then normalizedPlan.mutationDifficulty = frozenMutationConfig end
+		-- Merged dungeons: the advance/rear choice rides in the plan JSON like the tactical gear.
+		local expeditionWave = _MergedDungeonPolicyLogic:NormalizeWave(type(strategyPlan) == "table"
+			and type(strategyPlan.expeditionWave) == "string" and strategyPlan.expeditionWave or "")
 		local rivalBuild = self:SupportBuildAutoExplorationRivals(ownerEntity, active, snapshots, dungeon, data,
-			nowUtcMs, rivalSnapshotCandidates, directive, normalizedPlan)
+			nowUtcMs, rivalSnapshotCandidates, directive, normalizedPlan, expeditionWave)
 		if rivalBuild.matchedRivals.ok == false then return { ok = false, code = rivalBuild.matchedRivals.code, mutated = false } end
 		local dungeonConvenience = _CommerceEntitlementLogic:GetDungeonModifiers(resourcesHandle:CreateWorkingCopy(), nowUtcMs, false)
 		for _, snapshot in ipairs(snapshots) do
@@ -199,7 +204,8 @@ script PendingJobSupportLogic extends Logic
 			code = dungeonLayout.code or "NODE_LAYOUT_INVALID", mutated = false } end
 		dungeonLayout.weeklySeed = weeklySeed
 		dungeonLayout.weeklyMutation = _AsyncSnapshotLogic:CopyValue(weeklyMutation)
-		local frozenCollapseTick = _ExplorationRuleCatalogLogic:GetCollapseTick(dungeon.grade)
+		local frozenCollapseTick = _MergedDungeonPolicyLogic:IsMergedDungeon(dungeon.dungeonId)
+			and _MergedDungeonPolicyLogic:GetCollapseTick(dungeon) or _ExplorationRuleCatalogLogic:GetCollapseTick(dungeon.grade)
 		if weeklyMutation.closureAccelerated == true then
 			frozenCollapseTick = math.max(_AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_MIN_TICK"),
 				frozenCollapseTick - _AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_ACCELERATION_TICKS"))
@@ -209,6 +215,8 @@ script PendingJobSupportLogic extends Logic
 		local loadout = _TacticalGearRunDomainLogic:ParseLoadout(type(strategyPlan) == "table"
 			and type(strategyPlan.tacticalGearIds) == "string" and strategyPlan.tacticalGearIds or "")
 		if not loadout.ok then return { ok = false, code = loadout.code, mutated = false } end
+		-- Healing potions are a manual bag item (2026-10-24); an automatic run never charges or carries them.
+		loadout = _TacticalGearRunDomainLogic:WithoutBagItems(loadout)
 		local energyOperationId = ""
 		if rewardMode == "STANDARD" then
 			energyOperationId = "auto-energy:" .. clientActionId
@@ -230,7 +238,15 @@ script PendingJobSupportLogic extends Logic
 			rivalBuild.publicOwnerId)
 		if rivalBuild.matchedRivals.matchingRule == "LEAGUE_LOADOUT_V3" then frozenSnapshot.partyCount = 1 + #rivalBuild.matchedRivals.parties end
 		frozenSnapshot.strategyPlan = normalizedPlan
+		if _MergedDungeonPolicyLogic:IsMergedDungeon(dungeon.dungeonId)
+			and rivalBuild.matchedRivals.matchingRule ~= "LEAGUE_LOADOUT_V3" then
+			frozenSnapshot.expeditionWave = expeditionWave
+		end
 		frozenSnapshot.tacticalGear = _TacticalGearRunDomainLogic:BuildPartyGear(loadout, gearCharge.operationId)
+		if active.squadId ~= _SquadRuleCatalogLogic:GetLeagueSquadId() then
+			-- Frozen so a replayed snapshot rebuilds the same rival bags; older snapshots carry no potions.
+			frozenSnapshot.rivalStartPotionRule = 1
+		end
 		if frozenMutationConfig ~= nil then
 			frozenSnapshot.environmentSnapshot.mutationDifficulty = _AsyncSnapshotLogic:CopyValue(frozenMutationConfig)
 			frozenSnapshot.mutationDifficulty = _AsyncSnapshotLogic:CopyValue(frozenMutationConfig)
@@ -320,7 +336,8 @@ script PendingJobSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportBuildAutoExplorationRivals(Entity ownerEntity, table active, table snapshots, table dungeon,
-			table data, integer nowUtcMs, table rivalSnapshotCandidates, string directive, table normalizedPlan)
+			table data, integer nowUtcMs, table rivalSnapshotCandidates, string directive, table normalizedPlan,
+			string expeditionWave)
 		-- Freezes the acting squad's published strategy so later matches treat this account as its own AI.
 		local jobSeed = _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_JOB_SEED_OFFSET")
 			+ (nowUtcMs % _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_JOB_SEED_MODULUS"))
@@ -357,13 +374,25 @@ script PendingJobSupportLogic extends Logic
 			local league = ownerEntity:GetComponent("script.PlayerLeagueComponent")
 			if league ~= nil then leagueData = league:GetData() or {} end
 		end
-		local matchedRivals = _LeagueRivalRosterLogic:ResolveEntryRunMatch(leagueData, publicOwnerId, active.squadId,
+		local leagueMatch = _LeagueRivalRosterLogic:ResolveEntryRunMatch(leagueData, publicOwnerId, active.squadId,
 			{ dungeonId = dungeon ~= nil and dungeon.dungeonId or "", progressMode = "AUTO", memberIds = selectedMemberIds })
-			or _AsyncSnapshotLogic:BuildDungeonAnchoredMatch(eligibleRivals, generatedRivals,
-			nowUtcMs, rivalCount,
-			math.min(_SnapshotMatchCatalogLogic:GetRuleInteger("USER_LIMIT_MAX"), rivalCount), selectedPower,
-			dungeon ~= nil and dungeon.recommendedPower or 0,
+		-- Merged dungeons match the player's wave from the DB at that wave's power and generate the other wave.
+		local merged = leagueMatch == nil and dungeon ~= nil and _MergedDungeonPolicyLogic:IsMergedDungeon(dungeon.dungeonId)
+		local wave = _MergedDungeonPolicyLogic:NormalizeWave(expeditionWave or "")
+		local sameWaveRivals = merged and (_MergedDungeonPolicyLogic:GetWavePartyCount(dungeon, wave) - 1) or rivalCount
+		local matchedRivals = leagueMatch or _AsyncSnapshotLogic:BuildDungeonAnchoredMatch(eligibleRivals, generatedRivals,
+			nowUtcMs, sameWaveRivals,
+			math.min(_SnapshotMatchCatalogLogic:GetRuleInteger("USER_LIMIT_MAX"), sameWaveRivals), selectedPower,
+			merged and _MergedDungeonPolicyLogic:GetWaveRecommendedPower(dungeon, wave)
+				or (dungeon ~= nil and dungeon.recommendedPower or 0),
 			{ reference = snapshots, ownerId = publicOwnerId, seed = jobSeed })
+		if merged then
+			local otherWave = wave == "REAR" and "ADVANCE" or "REAR"
+			matchedRivals = _DungeonRivalMatchingLogic:AppendOtherWave(matchedRivals, { nowUtcMs = nowUtcMs,
+				rivalCount = rivalCount - sameWaveRivals, playerPower = selectedPower,
+				recommendedPower = _MergedDungeonPolicyLogic:GetWaveRecommendedPower(dungeon, otherWave),
+				reference = snapshots, ownerId = publicOwnerId, seed = jobSeed, wave = otherWave })
+		end
 		return { jobSeed = jobSeed, publicOwnerId = publicOwnerId, publicSnapshot = publicSnapshot,
 			matchedRivals = matchedRivals, eligibleRivalCount = #eligibleRivals }
 	end

@@ -28,6 +28,8 @@ class LiveAutoBagUIRegression(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.h = create_harness()
+        # Danger skulls (2026-10-24) are covered by exploration_danger_sense_regression.py.
+        cls.h.lua.execute("_ExplorationDangerSensePolicyLogic = {BuildAdjacentDangerReads = function() return {tier = 'NONE', reads = {}} end, BuildSenseReadout = function() return nil end}")
         cls.lua = cls.h.lua
         # Load the production context constructor before any narrower composition selection.
         context_source = (ROOT / "RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua").read_text(encoding="utf-8-sig")

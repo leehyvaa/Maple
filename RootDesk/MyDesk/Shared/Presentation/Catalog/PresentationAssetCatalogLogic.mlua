@@ -394,8 +394,10 @@ script PresentationAssetCatalogLogic extends Logic
 				return _PresentationAssetVariantCatalogLogic:Resolve(entry.assetKey, entry.ruid)
 			end
 		end
-		-- Higher grades share the registered artwork of their theme; an exact row always wins.
-		if category == "DUNGEON" and (slot == "SELECT_BACKGROUND" or slot == "MAP_BACKDROP" or slot == "COMBAT_BACKDROP") then
+		-- Higher grades share the registered artwork of their theme; an exact row always wins. Merged dungeons
+		-- (DUN_NLOW_* etc., 2026-10-24) have no rows of their own and take the theme's repeat backdrop too.
+		if category == "DUNGEON" and (slot == "SELECT_BACKGROUND" or slot == "MAP_BACKDROP" or slot == "COMBAT_BACKDROP"
+				or slot == "MAP_REPEAT_BACKDROP") then
 			local suffix = string.match(string.upper(ownerId or ""), "^DUN_[A-Z]+_(.+)$") or ""
 			if suffix == "CANYON" then suffix = "UNDERWATER" end
 			if suffix == "VOLCANO" then suffix = "LAVA" end

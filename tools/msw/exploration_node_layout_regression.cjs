@@ -55,7 +55,9 @@ marker(support, "node.hiddenBossAnchor ~= true", "FIXED_HIDDEN_BOSS_ANCHOR");
 marker(support, "nodeId ~= \"N59\"", "FIXED_CENTER_APPROACH");
 marker(support, "node.nodeType == \"MONSTER\" or node.nodeType == \"ELITE\"", "MOVABLE_ROLE_ALLOWLIST");
 // The single authored chest role must travel with the session shuffle so its node differs per run.
-marker(support, "or node.nodeType == \"TREASURE\")", "MOVABLE_TREASURE_ROLE");
+// Classic runs move their one chest with the role pool; merged runs (2026-10-24) place two chests by ring.
+marker(support, "or (node.nodeType == \"TREASURE\" and not merged))", "MOVABLE_TREASURE_ROLE");
+marker(support, "PlaceMergedRingRoles", "MERGED_RING_ROLES");
 marker(rules, "DUNGEON_RUNTIME_REST_MIN_GRAPH_DISTANCE,3,", "PORT_DISTANCE_RULE");
 marker(manual, "BuildSessionNodeLayout", "MANUAL_SHARED_GENERATOR");
 marker(manual, "BuildEnvironmentDeclarationForLayout", "FROZEN_ENVIRONMENT");

@@ -63,6 +63,22 @@ class InjuryHealCapRegression(unittest.TestCase):
             assert(p.memberHpBp.n==9000 and p.memberHpBp.l==8000 and p.memberHpBp.h==3000)
         ''')
 
+    def test_potion_heals_one_member_revives_and_keeps_the_ceiling(self):
+        # Healing potion (2026-10-24): one chosen member, 0 HP stands up, injury ceilings still hold.
+        self.lua.execute('''
+            local hp=_ExplorationPartyHpDomainLogic
+            local p=party({n=0,l=6000,h=6000})
+            local r=hp:ApplyMemberHealBp(p,'n',5000)
+            assert(r.ok and r.beforeBp==0 and r.afterBp==5000 and p.memberHpBp.n==5000)
+            assert(p.memberHpBp.l==6000 and p.memberHpBp.h==6000)
+            r=hp:ApplyMemberHealBp(p,'l',10000)
+            assert(r.ok and r.afterBp==8000 and p.memberHpBp.l==8000)
+            r=hp:ApplyMemberHealBp(p,'h',10000)
+            assert(r.ok and r.beforeBp==6000 and r.afterBp==6000 and p.memberHpBp.h==6000)
+            assert(hp:ApplyMemberHealBp(p,'x',5000).code=='MEMBER_HP_UNKNOWN_CHARACTER')
+            assert(hp:ApplyMemberHealBp(p,'n',0).code=='MEMBER_HP_DELTA_INVALID')
+        ''')
+
     def test_combat_snapshots_carry_the_ceiling_only_for_injured_members(self):
         self.lua.execute('''
             _ExplorationResourceDeltaDomainLogic={BuildEventCombatStatuses=function() return {} end,

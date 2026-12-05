@@ -1,4 +1,4 @@
-"""2026-10-20 supply rules: camping (WAIT), ambush and erasing traces each cost 4 supply, and a rival battle
+"""2026-10-20 supply rules: waiting (WAIT, no heal since 2026-10-24), ambush and erasing traces each cost 4 supply, and a rival battle
 gives the winner +50 and takes 20 from the loser instead of moving the loser's whole supply."""
 import csv
 import sys
@@ -39,40 +39,71 @@ class TacticalSupplyCostRegression(unittest.TestCase):
         for key in ('MANUAL_TACTICAL_ACTION_SUPPLY_COST', 'MANUAL_RIVAL_WIN_SUPPLY_GAIN', 'MANUAL_RIVAL_LOSS_SUPPLY_LOSS'):
             self.assertIn('"' + key + '"', loader)
 
-    def test_camp_ambush_and_erase_trace_spend_supply(self):
-        self.h.load_class('ManualExplorationCommandDomainLogic', {'ExecuteApplyCommandAction'})
+    def test_ambush_and_recon_spend_supply_and_no_free_pass_exists(self):
+        # 2026-10-25: the tactical actions are AMBUSH and RECON; WAIT, REMOVE_TRACE and any free IDLE pass are gone,
+        # so AI squads use exactly the player's vocabulary. Recon re-reads the node's footprints at once.
+        self.h.load_class('ManualExplorationCommandDomainLogic', {'ExecuteApplyCommandAction', 'GetCommandAllowList'})
         self.lua.execute('''
             _DimensionalInvasionDomainLogic={IsEroded=function() return false end,ApplyFailureLoss=function() end}
+            local rescans={}
             _ManualExplorationPartyDomainLogic={ApplyAmbush=function() return {ok=true} end,
-                ApplyWaitRecovery=function() return {ok=true} end,EraseOwnTraces=function() end}
+                ResolveArrivalTraceIntel=function(_,run,party,nodeId) table.insert(rescans,nodeId) end}
             _ExplorationResourceDeltaDomainLogic={SetSupply=function(_,p,v) assert(v>=0) p.supply=v end}
-            for _,command in ipairs({'WAIT','AMBUSH','AMBUSH_DEFEND','REMOVE_TRACE'}) do
+            local domain=_ManualExplorationCommandDomainLogic
+            for _,command in ipairs({'AMBUSH','AMBUSH_DEFEND','RECON'}) do
                 for _,case in ipairs({{30,26},{3,0}}) do
                     local party={partyId='p',nodeId='N1',supply=case[1],trace=10}
-                    local result=_ManualExplorationCommandDomainLogic:ExecuteApplyCommandAction(
-                        {environment={},turn=1},party,command,'',100,'B')
+                    local result=domain:ExecuteApplyCommandAction({environment={},turn=1},party,command,'',100,'B')
                     assert(result==nil or result.ok~=false,command)
                     assert(party.supply==case[2],command..' supply='..tostring(party.supply))
+                    assert(party.trace==10,command..' leaves the trace meter alone')
+                    assert((command=='RECON')==(party.reconNodeId=='N1'),command..' recon stance')
                 end
             end
+            assert(#rescans==2 and rescans[1]=='N1','recon re-reads the footprints where it stands')
+            local allowed=domain:GetCommandAllowList()
+            assert(allowed.RECON and allowed.AMBUSH,'new vocabulary')
+            assert(allowed.WAIT==nil and allowed.REMOVE_TRACE==nil and allowed.IDLE==nil,'no wait, erase or free pass')
         ''')
 
-    def test_auto_camp_stops_before_the_retreat_reserve(self):
-        self.h.load_class('AutoExplorationDecisionLogic', {'GetCampRecoveryDecision'})
+    def test_auto_camping_is_retired(self):
+        # 2026-10-24: no squad heals by waiting, so no strategy camps in place.
+        src = (ROOT / 'RootDesk/MyDesk/Exploration/Auto/Policy/AutoExplorationDecisionLogic.mlua').read_text(encoding='utf-8')
+        self.assertNotIn('GetCampRecoveryDecision', src)
+        self.assertNotIn('CAMP_RECOVER', src)
+
+    def test_squad_with_no_open_road_holds_with_ambush_or_recon(self):
+        # 2026-10-25: AI squads share the player's vocabulary; staying put is an ambush near a fresh rival lead,
+        # otherwise a recon, and both spend supply.
+        self.h.load_class('AutoExplorationTacticsLogic', {'HoldPositionCommand', 'GetMemory', 'SelectLocalLead'})
         self.lua.execute('''
-            _AutoExplorationPolicyCatalogLogic.NormalizeStrategyPlan=function(_,plan) return plan end
-            _AutoExplorationPathfindingLogic={GetRemainingClosureTicks=function() return 100000 end}
-            Environment={IsPublishedPlay=function() return true end}
-            local function camp(supply)
-                local party={partyId='p',nodeId='N1',supply=supply,averageMemberHpPercent=30,
-                    strategyPlan={strategyId='TREASURE'},autoStrategyState={},pendingEncounter={kind='NONE'}}
-                return _AutoExplorationDecisionLogic:GetCampRecoveryDecision({pendingBattleId=''},party)
-            end
-            local reserve=autoRules.SUPPLY_RETREAT_MARGIN+rules.MANUAL_TACTICAL_ACTION_SUPPLY_COST
-            local ok=camp(reserve)
-            assert(ok~=nil and ok.camp==true,'a squad that can pay still camps')
-            assert(camp(reserve-1)==nil,'camping must not eat the retreat reserve')
+            local lead=nil
+            _AutoExplorationPolicyCatalogLogic.NormalizeStrategyPlan=function(_,raw) return raw end
+            _AutoExplorationPathfindingLogic={GetAvailableNeighbors=function() return {'N2'} end}
+            _RivalEncounterPolicyLogic={GetObservedTraceEvidence=function() return lead end,
+                MatchesAnyPartyToken=function() return false end}
+            _ExplorationRunQueryLogic={AreAllied=function() return false end,
+                IsAmbushing=function(_,p) return p.ambushNodeId==p.nodeId end}
+            local run={parties={R={partyId='R'}}}
+            local function party() return {partyId='P',nodeId='N1',strategyPlan={strategyId='PARTY_HUNT'},
+                autoStrategyState={schemaVersion=1},rivalIntelByPartyId={R={trace={}}}} end
+            local tactics=_AutoExplorationTacticsLogic
+            local p=party()
+            local quiet=tactics:HoldPositionCommand(run,p,'NO_OPEN_MOVE')
+            assert(quiet.command=='RECON' and quiet.reason=='NO_OPEN_MOVE_HOLD_RECON',quiet.command)
+            lead={nodeId='N2',sourceKey='T1',recent=true,partyId='R'}
+            assert(tactics:HoldPositionCommand(run,p,'X').command=='AMBUSH','a fresh rival lead nearby ambushes')
+            p.ambushNodeId='N1'
+            assert(tactics:HoldPositionCommand(run,p,'X').command=='RECON','an ambush already standing scouts instead')
+            local legacy=party(); legacy.strategyPlan=nil
+            assert(tactics:HoldPositionCommand(run,legacy,'X').command=='RECON','directive-only squads scout')
         ''')
+
+    def test_auto_failed_obstacle_is_not_held_in_place(self):
+        # No waiting in place (2026-10-25): a deferred node is let go and no IDLE pass exists.
+        src = (ROOT / 'RootDesk/MyDesk/Exploration/Auto/Domain/AutoExplorationSimulationLogic.mlua').read_text(encoding='utf-8')
+        self.assertIn('"AUTO_NODE_COOLDOWN_LEAVE"', src)
+        self.assertNotIn('"IDLE"', src.replace('bossSession.status or "IDLE"', ''))
 
     def test_incomplete_fixed_supply_pair_fails_before_planning_and_preserves_saved_state(self):
         self.h.load_class('ManualExplorationRivalPlunderPolicyLogic')

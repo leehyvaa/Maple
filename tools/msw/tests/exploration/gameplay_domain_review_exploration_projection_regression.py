@@ -14,6 +14,8 @@ from mlua_test_harness import create_harness
 class GameplayDomainReviewExplorationProjectionRegression(unittest.TestCase):
     def test_live_hidden_boss_projects_percent_not_boolean(self):
         h = create_harness()
+        # Danger skulls (2026-10-24) are covered by exploration_danger_sense_regression.py.
+        h.lua.execute("_ExplorationDangerSensePolicyLogic = {BuildAdjacentDangerReads = function() return {tier = 'NONE', reads = {}} end}")
         h.load_class("PlayerRunStateClientProjectionSupportLogic", {"ProjectClientEnvironment", "IsBossEngagedForProjection", "CopyClientSafe"})
         h.lua.execute("""
             _ExplorationRuleCatalogLogic = {GetInteger=function(self, key)
@@ -45,6 +47,8 @@ class ResourceSiteFogProjectionRegression(unittest.TestCase):
 
     def setUp(self):
         self.h = create_harness()
+        # Danger skulls (2026-10-24) are covered by exploration_danger_sense_regression.py.
+        self.h.lua.execute("_ExplorationDangerSensePolicyLogic = {BuildAdjacentDangerReads = function() return {tier = 'NONE', reads = {}} end}")
         self.h.load_class("ExplorationRunQueryLogic", {"GetNodeForRun", "IsRandomNode", "GetRandomNodeReveal", "GetBossNodeId"})
         self.h.load_class("PlayerRunStateClientProjectionSupportLogic", {"ProjectClientManual"})
         self.h.load_class("PlayerRunStateComponent", {"BuildClientRun"})

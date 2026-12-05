@@ -194,7 +194,7 @@ class LiveAutoPacingTests(unittest.TestCase):
                 return id=='AUTO_MAX_STEPS' and 1000 or 64 end}
             _ExplorationJournalDomainLogic={CommandKind=function()return 'WAIT' end,RecordOutcome=function()end,
                 RecordChangedOutcome=function()end}
-            _ExplorationRunQueryLogic={GetBossNodeId=function()return 'B01' end,GetNodeForRun=function()return nil end}
+            _ExplorationRunQueryLogic={GetBossNodeId=function()return 'B01' end,GetMainBossNodeId=function() return 'B01' end,GetNodeForRun=function()return nil end}
             local player={nodeId='B01',state='ACTIVE',pendingEncounter={kind='NONE'},pendingActivity={kind='NONE'},
                 deferredNodeFunction=true,deferredNodeReason='ARRIVAL_WINDOW',deferredNodeId='B01'}
             runtime.session.run={playerPartyId='P01',state='ACTIVE',parties={P01=player}}
@@ -239,7 +239,7 @@ class LiveAutoPacingTests(unittest.TestCase):
                 return id=='AUTO_MAX_STEPS' and 1000 or 64 end}
             _ExplorationJournalDomainLogic={CommandKind=function()return 'WAIT' end,RecordOutcome=function()end,
                 RecordChangedOutcome=function()end}
-            _ExplorationRunQueryLogic={GetBossNodeId=function()return 'B01' end,GetNodeForRun=function()return nil end}
+            _ExplorationRunQueryLogic={GetBossNodeId=function()return 'B01' end,GetMainBossNodeId=function() return 'B01' end,GetNodeForRun=function()return nil end}
             local player={nodeId='B01',state='ACTIVE',pendingEncounter={kind='NONE'},pendingActivity={kind='NONE'},
                 deferredNodeFunction=true,deferredNodeReason='ARRIVAL_WINDOW',deferredNodeId='B01'}
             local encounter={bossKind='MAIN',state='ACTIVE',combatSerial=1,

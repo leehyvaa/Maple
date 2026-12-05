@@ -770,7 +770,7 @@ CharacterProgressionRepositoryLogic.LoadLifecycleFacilityCatalog는 시설·작�
 - 던전 안에서 부상은 HP 회복 상한에만 영향을 줍니다. 최대 HP·공격력·마법력·전투력 수치는 낮추지 않습니다(이전 경상 -10% 능력치 감소는 2026-10-17 폐지, `CharacterLifecycleRuleData.lightInjuryPowerBp=10000`).
 - 부상은 기동력에 직접 페널티를 주지 않습니다.
 - HP 회복을 받아도 부상 상태와 부상 페널티는 유지됩니다.
-- 던전 안에서 부상 대원은 최대 HP의 일정 비율까지만 회복합니다(경상 80%, 중상 50%). 휴식·야영·매복·이벤트 회복과 전투 중 회복 스킬·지속 회복에 모두 적용하며, 이미 그 이상인 HP를 깎지는 않습니다. 부상까지 치료하는 생명의 샘 완전 회복만 예외입니다. 수치는 `ExplorationNumericRuleData`의 `MANUAL_INJURY_LIGHT_HEAL_CAP_BP`·`MANUAL_INJURY_HEAVY_HEAL_CAP_BP`입니다.
+- 던전 안에서 부상 대원은 최대 HP의 일정 비율까지만 회복합니다(경상 80%, 중상 50%). 휴식 진입·휴식 보급·매복·이벤트·힐링 포션 회복과 전투 중 회복 스킬·지속 회복에 모두 적용하며(야영은 2026-10-24 폐지), 이미 그 이상인 HP를 깎지는 않습니다. 부상까지 치료하는 생명의 샘 완전 회복만 예외입니다. 수치는 `ExplorationNumericRuleData`의 `MANUAL_INJURY_LIGHT_HEAL_CAP_BP`·`MANUAL_INJURY_HEAVY_HEAL_CAP_BP`입니다.
 
 | 부상 단계 | 탐험 참여 여부 | 효과 및 페널티 | 회복 방법 |
 |-----------|----------------|----------------|-----------|

@@ -3,7 +3,7 @@
 Actual authored methods: strategy tick/finish, weighted pathfinding and edge index,
 auto simulation step/stop, move/relocation, encounter preparation and score/action
 selection. The encounter graph, scalar rules, and scores come from current CSVs.
-The earthquake test uses a five-node graph with actual finish, closure/restore,
+The earthquake test uses a five-node graph with actual finish, pre-zone closure/restore,
 and NPC objective-reuse methods; its idle pending fields stay nil.
 
 Ports isolate scheduler admission, one selected strategy leaf, native catalog/JSON,
@@ -34,15 +34,16 @@ graph=dict(graphId='GRAPH_39_LOWER',nodeOrder=nodes,adjacency=adj,edgeOrder=edge
 def build_harness():
     h=create_harness(); lua=h.lua
     h.load_class('AutoExplorationPathIndexDomainLogic')
-    P=h.load_class('AutoExplorationPathfindingLogic',{'GetNodeIds','EnsureSearchCounts','AddSearchCount','GetRemainingClosureTicks','GetMoveTicks','GetClosureTimeFactor10','GetEntryRiskCost','GetKnownNodeType','GetIndexedEdgeCost','IsIndexedEdgeOpen','ResolveSearchEdgeIndex','SupportRunDijkstraSearch','SupportRunDijkstraSearchLegacy','IsLegalTraversal','DijkstraWeightedForParty','ReadRouteMetricsFromTable','GetBossProximity','GetDiscoveredBossNodeId','GetBossNodeId','IsBossSlotAvailable','HasHeavyInjury','GetBossRecommendedPower','ChooseVacantRetreatNeighbor','GetAvailableNeighbors'})
+    P=h.load_class('AutoExplorationPathfindingLogic',{'GetNodeIds','EnsureSearchCounts','AddSearchCount','GetRemainingClosureTicks','GetMoveTicks','GetClosureTimeFactor10','GetEntryRiskCost','GetKnownNodeType','GetIndexedEdgeCost','IsIndexedEdgeOpen','ResolveSearchEdgeIndex','SupportRunDijkstraSearch','SupportRunDijkstraSearchLegacy','IsLegalTraversal','DijkstraWeightedForParty','ReadRouteMetricsFromTable','GetBossProximity','GetDiscoveredBossNodeId','GetBossNodeId','IsBossSlotAvailable','HasHeavyInjury','GetBossRecommendedPower','ChooseVacantRetreatNeighbor','GetAvailableNeighbors','ApplyBoldnessToRisk'})
+    h.load_class('DeterministicRandomLogic')
     h.load_class('AutoExplorationRouteTableSupportLogic',{'BuildPartyRouteTable','BuildMoveTowardChoice'})
     h.load_class('AutoExplorationPriorityQueueShadowLogic',{'BuildRoute'})
-    h.load_class('ExplorationRunQueryLogic',{'GetDiscoveryNodeType','BuildRunEdgeIndex','GetRunNeighbors','IsEdgeClosed','GetNodeForRun','GetEncounterForRun','GetObstacleDefinition','PartyPower','GetBestSense','CountActivePartiesAtNode','HasBlockingPartyAtNode','FindOtherPartyAtNode','GetBossNodeId','AreAdjacentForRun'})
+    h.load_class('ExplorationRunQueryLogic',{'GetDiscoveryNodeType','BuildRunEdgeIndex','GetRunNeighbors','IsEdgeClosed','GetNodeForRun','GetEncounterForRun','GetObstacleDefinition','PartyPower','GetBestSense','IsAmbushing','GetRivalSense','GetReconSense','CountActivePartiesAtNode','HasBlockingPartyAtNode','FindOtherPartyAtNode','GetBossNodeId','AreAdjacentForRun'})
     h.load_class('AutoExplorationDecisionLogic',{'TrackInterruptedHop','EnsureAutoStrategyState','TickStrategyPlan','BtVisit','FinishBtTick','ClearDecisionCaches','BuildEncounterSituation','GetNodeEvaluationKind'})
     h.load_class('AutoExplorationTacticsLogic')
     h.load_class('AutoExplorationSimulationLogic',{'SimulateFrozenSnapshotStep','ResolveAutoStop'})
     h.load_class('AutoExplorationEncounterLogic',{'ResolveActingDirective','ResolveAutoEncounter','ChooseEncounterActionDetail','BuildCooperationResponseContext'})
-    h.load_class('RivalEncounterPolicyLogic',{'GetDefeatRecoveryHpPercent','IsDefeatRecoveryRequired','GetEncounterDirectiveScores','AddScores','ChooseEncounterActionDetail','SupportScoreEncounterActions','SupportSelectEncounterActionFromScores','BuildCooperationResponseContext'})
+    h.load_class('RivalEncounterPolicyLogic',{'GetDefeatRecoveryHpPercent','IsDefeatRecoveryRequired','GetEncounterDirectiveScores','AddScores','ChooseEncounterActionDetail','SupportScoreEncounterActions','SupportSelectEncounterActionFromScores','BuildCooperationResponseContext','GetAiBoldness','GetBoldnessShift','IsRecklessAiSquad'})
     h.load_class('ManualExplorationCommandDomainLogic',{'ApplyMovePartyCommand'})
     h.load_class('ManualExplorationPartyDomainLogic',{'AfterPartyRelocated','ResolveDepartureTrace'})
     h.load_class('ManualExplorationEncounterDomainLogic',{'PrepareSquadEncounter'})
@@ -72,6 +73,9 @@ def build_harness():
     _RivalEncounterPolicyLogic.GetKnownRivalNodeId=function()return '' end
     _RivalEncounterPolicyLogic.EstimateLegalWin=function()return {known=false} end
     _DimensionalInvasionDomainLogic={IsEroded=function()return false end}
+    -- Danger-sense skulls are off in these route fixtures (type-based entry risk);
+    -- ai_sense_temperament_regression.py runs the authored skull read and temperament.
+    _ExplorationDangerSensePolicyLogic={ReadNodeSkulls=function()return -1 end}
     _ManualExplorationEnvironmentDomainLogic={ResolveMoveDestination=function(_,r,p,n)return n end}
     _ExplorationResourceDeltaDomainLogic={ApplyThemeActionResult=function(self,p,r) if type(r)=='table' and r.supplyAfter~=nil then self:SetSupply(p,r.supplyAfter) end return r end,SetSupply=function(_,p,v)p.supply=v end}
     _AutoExplorationPartyIdentityLogic={TreatAsPlayerParty=function(_,r,p)return p.partyId==r.playerPartyId end}
@@ -230,8 +234,7 @@ class AutoDecisionCacheRegression(unittest.TestCase):
             'AutoExplorationPathfindingLogic': {'DijkstraFirstStepForRun',
                 'ResolveSearchEdgeIndex', 'IsIndexedEdgeOpen', 'IsLegalTraversal',
                 'GetNodeIds', 'HasHeavyInjury'},
-            'ManualExplorationEnvironmentDomainLogic': {'IsEarthquakeActive',
-                'SupportCollectEarthquakeEdgeCandidates', 'TriggerEarthquake', 'UpdateEarthquake'},
+            'ManualExplorationEnvironmentDomainLogic': {'IsEarthquakeActive', 'UpdateEarthquake'},
             'ManualExplorationSimulationDomainLogic': {'SupportTryReuseNpcStrategyObjective',
                 'SupportResolveNpcMoveStep', 'SupportClearNpcStrategyObjective'},
         }.items():
@@ -254,6 +257,13 @@ class AutoDecisionCacheRegression(unittest.TestCase):
                 exhaustionCount=0,snapshots={},autoStrategyState={btVisits=1}}
             return r,npc
         end
+        -- Quakes became collapsing node zones (2026-10-24); a temporary B-E close is the shape a pre-zone
+        -- save still carries, and what this test needs to change one edge under a cached index.
+        function closeBE(r)
+            r.environment.earthquakeState={schemaVersion=3,cycle=1,activeEdgeId='BE',restoreTick=11,
+                overrides={schemaVersion=1,BE=true},restoreTicks={schemaVersion=1,BE=11}}
+            return true
+        end
         """)
         for reopens in (False, True):
             with self.subTest(change='restore' if reopens else 'close'):
@@ -263,7 +273,7 @@ class AutoDecisionCacheRegression(unittest.TestCase):
                 local query=_ExplorationRunQueryLogic
                 local environment=_ManualExplorationEnvironmentDomainLogic
                 local simulation=_ManualExplorationSimulationDomainLogic
-                if quakeReopens then assert(environment:TriggerEarthquake(r)) end
+                if quakeReopens then assert(closeBE(r)) end
                 r.cachedEdgeIndex=query:BuildRunEdgeIndex(r)
                 local before=_AutoExplorationPathfindingLogic:DijkstraFirstStepForRun(r,'A','E')
                 assert(before.ok and before.nextNodeId==(quakeReopens and 'C' or 'B'),
@@ -278,7 +288,7 @@ class AutoDecisionCacheRegression(unittest.TestCase):
                     environment:UpdateEarthquake(r)
                     assert(not query:IsEdgeClosed(r,'B','E'))
                 else
-                    assert(environment:TriggerEarthquake(r))
+                    assert(closeBE(r))
                     assert(query:IsEdgeClosed(r,'B','E'))
                 end
                 -- A-B remains a legal first edge even when the later B-E edge closes.

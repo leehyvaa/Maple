@@ -104,7 +104,7 @@ class MonsterArrivalAmbushTests(unittest.TestCase):
                 assert(not rejected.ok and rejected.code=='NODE_FUNCTION_CHOICE_INVALID')
                 assert(forced.parties.P==p and p.nodeFunctionAmbush and p.supply==50 and forced.turn==5)
             end
-            for _,cmd in ipairs({'USE_NODE','SKIP_NODE','WAIT','MOVE_PARTY'}) do
+            for _,cmd in ipairs({'USE_NODE','SKIP_NODE','RECON','MOVE_PARTY'}) do
                 local rejected=_ManualExplorationCommandDomainLogic:ApplyCommand(forced,'P',cmd,'N2',1,'','')
                 assert(not rejected.ok and rejected.code=='NODE_FUNCTION_CHOICE_REQUIRED')
                 assert(forced.parties.P==p and p.nodeFunctionAmbush)
@@ -187,6 +187,7 @@ class MonsterAmbushProjectionTests(unittest.TestCase):
             _ExplorationPartyHpDomainLogic={BuildOrderedMemberHpSummary=function()return {
                 ok=true,averageMemberHpPercent=38,members={{characterId='hero',hpPercent=38}}}end}
             _TreasureChestDomainLogic={HasKey=function()return false end}
+            _ExplorationDangerSensePolicyLogic={BuildSenseReadout=function()return nil end}
             local support=_PlayerRunStateClientProjectionSupportLogic
             support.BuildPlayerMemberHud=function()return {{characterId='hero'}}end
             support.ProjectClientEncounter=function()return nil end
@@ -223,7 +224,8 @@ class MonsterAmbushPopupTests(unittest.TestCase):
         self.h = create_harness()
         self.h.load_class('ManualExplorationMapViewPolicyLogic', {'BuildNodeFunctionChoice'})
         self.h.load_class('ManualExplorationNodeFunctionChoicePresenterLogic', {
-            'RenderNodeFunctionChoice', 'AcknowledgeRestNotice', 'ConfirmAmbushWithoutNotice'})
+            'RenderNodeFunctionChoice', 'AcknowledgeRestNotice', 'ConfirmAmbushWithoutNotice',
+            'RetryDeferredAmbush', 'OnUpdate'})
         self.h.load_class('ManualExplorationUILogic', {'ChooseNodeFunctionChoice', 'SetRunInteractionEnabled'})
         self.locale = install_native_localization(self.h)
         self.h.lua.execute('''
@@ -314,6 +316,34 @@ class MonsterAmbushPopupTests(unittest.TestCase):
             _LiveAutoExplorationHandoffLogic.HasLiveJob=function()return true end
             _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
             assert(root.Enable and #timers==0)
+        ''')
+
+    def test_ambush_deferred_by_the_move_request_confirms_without_another_tap(self):
+        # 2026-10-25 live report: the move's last render runs while its request is still owned, and no render
+        # follows the release, so the ambush waited for the next node tap (rejected, then the fight started).
+        self.h.lua.execute('''
+            _UIScreenStateLogic={CurrentScreen='MANUAL_DUNGEON'}
+            party.nodeFunctionAmbush=true;startsRequest=true
+            manual.presentationObservationNodeId='N0';view.RequestPhase='COMMAND:MOVE_PARTY'
+            _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
+            -- The walk ends and presents the result before the request is released.
+            manual.presentationObservationNodeId=nil
+            _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
+            _ManualExplorationNodeFunctionChoicePresenterLogic:OnUpdate(0.016)
+            assert(#timers==0 and sent==0, 'nothing is sent while the move still owns the request')
+            view.RequestPhase='IDLE'
+            _ManualExplorationNodeFunctionChoicePresenterLogic:OnUpdate(0.016)
+            assert(#timers==1 and not root.Enable, 'the idle frame schedules the confirm itself')
+            flushTimers()
+            assert(sent==1 and lastCommand=='NODE_FUNCTION_CHOICE' and lastChoice=='USE')
+            _ManualExplorationNodeFunctionChoicePresenterLogic:OnUpdate(0.016)
+            assert(#timers==0 and sent==1, 'the retry fires once')
+            -- A retry left from another node or version is dropped instead of answering for it.
+            view.RequestPhase='COMMAND:MOVE_PARTY';currentRun={runId='run-ambush',version=8}
+            _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
+            party.nodeId='N2';view.RequestPhase='IDLE'
+            _ManualExplorationNodeFunctionChoicePresenterLogic:OnUpdate(0.016)
+            assert(#timers==0 and sent==1)
         ''')
 
     def test_confirm_timer_that_finds_no_party_shows_the_notice_instead_of_hiding_it(self):

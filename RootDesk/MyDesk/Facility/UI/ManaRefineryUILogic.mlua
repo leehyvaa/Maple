@@ -1,0 +1,594 @@
+@Logic
+script ManaRefineryUILogic extends Logic
+
+	property Entity ScreenRoot = "2c9508a8-4e75-47f9-9f93-bab90d4b30f9"
+
+	property table Bindings = {}
+
+	property table Dto = nil
+
+	property number DtoReceivedAt = 0
+
+	property string PendingId = ""
+
+	property string PendingOperation = ""
+
+	property number PendingSince = 0
+
+	property integer PickerSlot = 0
+
+	property string PickerResonator = ""
+
+	property number BeltOffset = 0
+
+	property number LastRefreshAt = 0
+
+	property table ResonatorOrder = { "mana_resonator_low", "mana_resonator_mid", "mana_resonator_high" }
+
+	property table StoneOrder = { "low_mana_stone", "mid_mana_stone", "high_mana_stone" }
+
+	property table StoneAssetKeys = { low_mana_stone = "UI.REWARD_ITEM.LOW_MANA_STONE",
+		mid_mana_stone = "UI.REWARD_ITEM.MID_MANA_STONE", high_mana_stone = "UI.REWARD_ITEM.HIGH_MANA_STONE" }
+
+	-- Upgrade quote tiles in authored order (UpCost1..5); facility points read the lifecycle balance.
+	property table UpgradeCostItems = { "gold", "low_ore", "high_ore", "rare_resource", "facilityPoints" }
+
+	@ExecSpace("ClientOnly")
+	method Entity Control(string path)
+		-- Resolves one control below the refinery window by its authored path.
+		return _EntityService:GetEntityByPath("/ui/ManaRefineryUI/ScreenRoot/Window/" .. path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetText(string path, string text)
+		-- Writes plain runtime text; a missing control only skips presentation.
+		local entity = self:Control(path)
+		if isvalid(entity) then entity.TextGUIRendererComponent.Text = text or "" end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetEnable(string path, boolean enabled)
+		-- Shows or hides one control; a missing control only skips presentation.
+		local entity = self:Control(path)
+		if isvalid(entity) then entity.Enable = enabled end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Wire(string path, any callback)
+		-- Connects one button and remembers the connection for OnEndPlay.
+		local entity = self:Control(path)
+		if not isvalid(entity) then
+			log_warning("DE-REFINERY CONTROL_MISSING path=" .. path)
+			return
+		end
+		local connection = entity:ConnectEvent(ButtonClickEvent, callback)
+		table.insert(self.Bindings, { entity = entity, connection = connection })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Wires close, the ten slot buttons, sell, upgrade and the picker once per session.
+		self:Wire("Close", function() self:Close() end)
+		for index = 1, 10 do
+			local slotIndex = index
+			self:Wire("SlotPanel/Slot" .. tostring(index) .. "/Add", function() self:OpenPicker(slotIndex) end)
+			self:Wire("SlotPanel/Slot" .. tostring(index) .. "/Unequip", function() self:Unequip(slotIndex) end)
+		end
+		self:Wire("BeltPanel/Sell", function() self:Sell() end)
+		self:Wire("SlotPanel/Upgrade", function() self:Upgrade() end)
+		for index, resonatorId in ipairs(self.ResonatorOrder) do
+			self:Wire("Picker/Panel/Card" .. tostring(index), function() self:PickResonator(resonatorId) end)
+		end
+		self:Wire("Picker/Panel/Equip", function() self:Equip() end)
+		self:Wire("Picker/Panel/Cancel", function() self:ClosePicker() end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Disconnects every refinery button at session end.
+		for _, binding in ipairs(self.Bindings or {}) do
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
+		end
+		self.Bindings = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Drops any unanswered request owner and the picker when the shell moves to another screen.
+		self.PendingId, self.PendingOperation, self.PendingSince = "", "", 0
+		self:ClosePicker()
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		-- Returns the local player's request bridge.
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then return nil end
+		return player:GetComponent("script.GameRequestBridgeComponent")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsOpen()
+		-- True while the refinery screen is the visible modal.
+		return isvalid(self.ScreenRoot) and self.ScreenRoot.Enable
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		-- Shows the refinery and asks the server for the slots; the last projection renders meanwhile.
+		self.ScreenRoot.Enable = true
+		self:ResetSession()
+		self:RenderLabels()
+		self:SetText("Status", _PresentationCopyCatalogLogic:Text("ui.facility.refinery.loading"))
+		self:Render()
+		self:RequestRefresh()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestRefresh()
+		-- Reads the refinery again; production is counted on the server clock, never on this client.
+		local bridge = self:GetBridge()
+		if bridge == nil or self:IsBusy() then return end
+		local requestId = "refinery-get-" .. _UtilLogic:NewGuid()
+		self.PendingId, self.PendingOperation, self.PendingSince = requestId, "GetManaRefinery", _UtilLogic.ElapsedSeconds
+		self.LastRefreshAt = _UtilLogic.ElapsedSeconds
+		_GameRequestBridgeRefineryLogic:RequestGetManaRefinery(bridge, requestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderLabels()
+		-- Fixed captions; written at runtime, so a language change must write them again.
+		self:SetText("Title", _PresentationCopyCatalogLogic:Text("ui.facility.refinery.title"))
+		self:SetText("Hint", _PresentationCopyCatalogLogic:Text("ui.facility.refinery.hint"))
+		self:SetText("BeltPanel/BeltTitle", _PresentationCopyCatalogLogic:Text("ui.facility.refinery.belt_title"))
+		self:SetText("BeltPanel/Sell", _PresentationCopyCatalogLogic:Text("ui.facility.refinery.sell"))
+		self:SetText("SlotPanel/Upgrade", _PresentationCopyCatalogLogic:Text("ui.facility.refinery.upgrade"))
+		self:SetText("Picker/Panel/Title", _PresentationCopyCatalogLogic:Text("ui.facility.refinery.picker_title"))
+		self:SetText("Picker/Panel/None", _PresentationCopyCatalogLogic:Text("ui.facility.refinery.picker_none"))
+		self:SetText("Picker/Panel/Equip", _PresentationCopyCatalogLogic:Text("ui.facility.refinery.equip"))
+		self:SetText("Picker/Panel/Cancel", _PresentationCopyCatalogLogic:Text("ui.facility.refinery.close"))
+		for index = 1, 10 do
+			local path = "SlotPanel/Slot" .. tostring(index)
+			self:SetText(path .. "/Unequip", _PresentationCopyCatalogLogic:Text("ui.facility.refinery.unequip"))
+			self:SetText(path .. "/EmptyLabel", _PresentationCopyCatalogLogic:Text("ui.facility.refinery.empty"))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Returns to the product home through the shell, the same path as the header back button.
+		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsBusy()
+		-- A request owner older than the request wait limit no longer blocks a retry.
+		return self.PendingId ~= ""
+			and _UtilLogic.ElapsedSeconds - self.PendingSince < _UIPresentationRuleCatalogLogic:GetNumber("WORKSHOP_REQUEST_TIMEOUT_SECONDS")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Amount(number amount)
+		-- Groups thousands so meso values stay legible (30000 -> 30,000).
+		local formatted = tostring(math.floor(amount or 0))
+		while true do
+			local replaced, count = string.gsub(formatted, "^(-?%d+)(%d%d%d)", "%1,%2")
+			formatted = replaced
+			if count == 0 then break end
+		end
+		return formatted
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Clock(number milliseconds)
+		-- Formats the time to the next stone as m:ss (or h:mm:ss past an hour).
+		local seconds = math.max(0, math.ceil((milliseconds or 0) / 1000))
+		local hours, minutes, rest = seconds // 3600, (seconds % 3600) // 60, seconds % 60
+		if hours > 0 then return string.format("%d:%02d:%02d", hours, minutes, rest) end
+		return string.format("%d:%02d", minutes, rest)
+	end
+
+	@ExecSpace("ClientOnly")
+	method number SinceReceived()
+		-- Seconds since the last projection arrived; the timers count down locally from it.
+		return math.max(0, _UtilLogic.ElapsedSeconds - self.DtoReceivedAt)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Begin(string operation, string actionId)
+		-- Takes the request owner for one mutation and shows that it is in flight.
+		self.PendingId, self.PendingOperation, self.PendingSince = actionId, operation, _UtilLogic.ElapsedSeconds
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResonatorName(string resonatorId)
+		-- Resonator display name from its growth item row.
+		return _GrowthItemCatalogLogic:ItemName(_GrowthItemCatalogLogic:GetSnapshot(), resonatorId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenPicker(integer slotIndex)
+		-- Opens the owned-resonator grid for one open, empty slot.
+		if self.Dto == nil or self:IsBusy() then return end
+		local slot = (self.Dto.slots or {})[slotIndex]
+		if slot == nil or slot.unlocked ~= true or (slot.resonatorId or "") ~= "" then return end
+		self.PickerSlot = slotIndex
+		self.PickerResonator = ""
+		for _, resonatorId in ipairs(self.ResonatorOrder) do
+			if self.PickerResonator == "" and ((self.Dto.owned or {})[resonatorId] or 0) > 0 then self.PickerResonator = resonatorId end
+		end
+		self:SetEnable("Picker", true)
+		self:RenderPicker()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClosePicker()
+		-- Hides the picker without changing any slot.
+		self.PickerSlot = 0
+		self.PickerResonator = ""
+		self:SetEnable("Picker", false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PickResonator(string resonatorId)
+		-- Selects one owned resonator card in the picker.
+		if self.Dto == nil or ((self.Dto.owned or {})[resonatorId] or 0) < 1 then return end
+		self.PickerResonator = resonatorId
+		self:RenderPicker()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderPicker()
+		-- Paints the three resonator cards with their owned counts and the selection ring.
+		if self.Dto == nil then return end
+		local snapshot = _GrowthItemCatalogLogic:GetSnapshot()
+		local anyOwned = false
+		for index, resonatorId in ipairs(self.ResonatorOrder) do
+			local path = "Picker/Panel/Card" .. tostring(index)
+			local owned = (self.Dto.owned or {})[resonatorId] or 0
+			anyOwned = anyOwned or owned > 0
+			local icon = self:Control(path .. "/Icon")
+			if isvalid(icon) then
+				icon.SpriteGUIRendererComponent.ImageRUID = _GrowthItemCatalogLogic:ItemIconRuid(snapshot, resonatorId)
+				icon.SpriteGUIRendererComponent.Color = owned > 0 and Color(1, 1, 1, 1) or Color(0.45, 0.45, 0.5, 0.6)
+			end
+			self:SetText(path .. "/Name", _GrowthItemCatalogLogic:ItemName(snapshot, resonatorId))
+			self:SetText(path .. "/Owned", _PresentationCopyCatalogLogic:Format("ui.facility.workshop.owned", { owned }))
+			self:SetEnable(path .. "/SelectedRing", resonatorId == self.PickerResonator)
+		end
+		self:SetEnable("Picker/Panel/None", not anyOwned)
+		local equip = self:Control("Picker/Panel/Equip")
+		if isvalid(equip) then
+			local ready = self.PickerResonator ~= "" and not self:IsBusy()
+			equip.SpriteGUIRendererComponent.Color = ready and Color(1, 1, 1, 1) or Color(0.62, 0.66, 0.72, 1)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Equip()
+		-- Sends one resonator placement with a fresh action id; the server spends the item in the same write.
+		if self.PickerSlot < 1 or self.PickerResonator == "" or self:IsBusy() then return end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		local actionId = "refinery-equip-" .. _UtilLogic:NewGuid()
+		self._T.request = { name = self:ResonatorName(self.PickerResonator) }
+		local slotIndex, resonatorId = self.PickerSlot, self.PickerResonator
+		self:ClosePicker()
+		self:Begin("EquipManaResonator", actionId)
+		_GameRequestBridgeRefineryLogic:RequestEquipManaResonator(bridge, slotIndex, resonatorId, actionId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Unequip(integer slotIndex)
+		-- Returns one slot's resonator to the inventory; its finished stones stay in the refinery.
+		if self.Dto == nil or self:IsBusy() then return end
+		local slot = (self.Dto.slots or {})[slotIndex]
+		if slot == nil or (slot.resonatorId or "") == "" then return end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		local actionId = "refinery-unequip-" .. _UtilLogic:NewGuid()
+		self._T.request = { name = self:ResonatorName(slot.resonatorId) }
+		self:Begin("UnequipManaResonator", actionId)
+		_GameRequestBridgeRefineryLogic:RequestUnequipManaResonator(bridge, slotIndex, actionId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Sell()
+		-- Sells every finished stone at once; the server counts the stones on its own clock.
+		if self.Dto == nil or self:IsBusy() then return end
+		if (self.Dto.pendingMeso or 0) <= 0 then
+			self:SetText("Status", _PresentationCopyCatalogLogic:Text("ui.facility.refinery.sell_empty"))
+			return
+		end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		local actionId = "refinery-sell-" .. _UtilLogic:NewGuid()
+		self._T.request = { gold = self.Dto.gold or 0 }
+		self:Begin("SellManaStones", actionId)
+		_GameRequestBridgeRefineryLogic:RequestSellManaStones(bridge, actionId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Upgrade()
+		-- Requests the next refinery level through the shared facility upgrade rules.
+		if self.Dto == nil or self:IsBusy() or (self.Dto.upgrade or {}).maxed ~= false then return end
+		if self:UpgradeShortfall() then
+			self:SetText("Status", _PresentationCopyCatalogLogic:Text("ui.facility.refinery.lack"))
+			return
+		end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		local actionId = "refinery-upgrade-" .. _UtilLogic:NewGuid()
+		self._T.request = {}
+		self:Begin("UpgradeManaRefinery", actionId)
+		_GameRequestBridgeRefineryLogic:RequestUpgradeManaRefinery(bridge, actionId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method number OwnedFor(string itemId)
+		-- Current balance of one upgrade cost item from the last projection.
+		if itemId == "gold" then return self.Dto.gold or 0 end
+		if itemId == "facilityPoints" then return self.Dto.points or 0 end
+		return (self.Dto.wallet or {})[itemId] or 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method number NeedFor(string itemId)
+		-- Next level's price for one upgrade cost item.
+		local upgrade = self.Dto.upgrade or {}
+		if itemId == "facilityPoints" then return upgrade.pointCost or 0 end
+		return (upgrade.cost or {})[itemId] or 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean UpgradeShortfall()
+		-- True while any cost or the expedition level gate is not met.
+		local upgrade = self.Dto.upgrade or {}
+		if (upgrade.requiredLevel or 0) > (self.Dto.expeditionLevel or 1) then return true end
+		for _, itemId in ipairs(self.UpgradeCostItems) do
+			if self:OwnedFor(itemId) < self:NeedFor(itemId) then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSlots(table snapshot)
+		-- Paints the ten slots: locked shade, + for an open empty slot, or the resonator with stones and timer.
+		local since = self:SinceReceived() * 1000
+		for index = 1, 10 do
+			local path = "SlotPanel/Slot" .. tostring(index)
+			local slot = (self.Dto.slots or {})[index] or { unlocked = false, resonatorId = "" }
+			local occupied = (slot.resonatorId or "") ~= ""
+			self:SetEnable(path .. "/LockShade", slot.unlocked ~= true)
+			self:SetText(path .. "/LockShade/UnlockLevel", _PresentationCopyCatalogLogic:Format("ui.facility.refinery.unlock_at", { index }))
+			self:SetEnable(path .. "/Add", slot.unlocked == true and not occupied)
+			self:SetEnable(path .. "/EmptyLabel", slot.unlocked == true and not occupied)
+			self:SetEnable(path .. "/Icon", occupied)
+			self:SetEnable(path .. "/Stored", occupied)
+			self:SetEnable(path .. "/Timer", occupied)
+			self:SetEnable(path .. "/Unequip", occupied)
+			if occupied then
+				local icon = self:Control(path .. "/Icon")
+				if isvalid(icon) then icon.SpriteGUIRendererComponent.ImageRUID = _GrowthItemCatalogLogic:ItemIconRuid(snapshot, slot.resonatorId) end
+				self:SetText(path .. "/Stored", tostring(slot.produced or 0) .. "/" .. tostring(self.Dto.slotCap or 0))
+				local full = (slot.produced or 0) >= (self.Dto.slotCap or 0)
+				self:SetText(path .. "/Timer", full and _PresentationCopyCatalogLogic:Text("ui.facility.refinery.full")
+					or _PresentationCopyCatalogLogic:Format("ui.facility.refinery.next", { self:Clock((slot.nextMs or 0) - since) }))
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderPiles()
+		-- Fills each stone heap by its finished count (one icon per two stones, up to six) and the sale value.
+		for tier, stoneId in ipairs(self.StoneOrder) do
+			local count = (self.Dto.pending or {})[stoneId] or 0
+			local shown = math.min(6, math.ceil(count / 2))
+			local ruid = _PresentationAssetCatalogLogic:GetRuid(self.StoneAssetKeys[stoneId])
+			for index = 1, 6 do
+				local icon = self:Control("BeltPanel/Pile" .. tostring(tier) .. "/Stone" .. tostring(index))
+				if isvalid(icon) then
+					icon.Enable = index <= shown
+					if ruid ~= nil and ruid ~= "" then icon.SpriteGUIRendererComponent.ImageRUID = ruid end
+				end
+			end
+			self:SetText("BeltPanel/Pile" .. tostring(tier) .. "/Count", "x" .. tostring(count))
+		end
+		local meso = self.Dto.pendingMeso or 0
+		self:SetText("BeltPanel/SellValue", meso > 0
+			and _PresentationCopyCatalogLogic:Format("ui.facility.refinery.sell_value", { self:Amount(meso) })
+			or _PresentationCopyCatalogLogic:Text("ui.facility.refinery.belt_empty"))
+		local sell = self:Control("BeltPanel/Sell")
+		if isvalid(sell) then
+			sell.SpriteGUIRendererComponent.Color = meso > 0 and not self:IsBusy() and Color(1, 1, 1, 1) or Color(0.62, 0.66, 0.72, 1)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderUpgrade()
+		-- Shows the next level quote: only the cost tiles the level charges, each red while short.
+		local upgrade = self.Dto.upgrade or {}
+		local maxed = upgrade.maxed ~= false
+		local title = _PresentationCopyCatalogLogic:Text("ui.facility.refinery.upgrade_max")
+		if not maxed then
+			title = _PresentationCopyCatalogLogic:Format("ui.facility.refinery.upgrade_cost", { "Lv." .. tostring((self.Dto.level or 1) + 1) })
+			if (upgrade.requiredLevel or 0) > (self.Dto.expeditionLevel or 1) then
+				title = title .. " · " .. _PresentationCopyCatalogLogic:Format("ui.facility.refinery.upgrade_need_level", { upgrade.requiredLevel })
+			end
+		end
+		self:SetText("SlotPanel/UpgradeTitle", title)
+		local used = {}
+		for index, itemId in ipairs(self.UpgradeCostItems) do
+			local path = "SlotPanel/UpCost" .. tostring(index)
+			local tile = self:Control(path)
+			local need = maxed and 0 or self:NeedFor(itemId)
+			if isvalid(tile) then
+				tile.Enable = need > 0
+				if need > 0 then
+					table.insert(used, tile)
+					local amount = self:Control(path .. "/Amount")
+					amount.TextGUIRendererComponent.Text = self:Amount(need)
+					amount.TextGUIRendererComponent.FontColor = self:OwnedFor(itemId) >= need and Color(0.17, 0.27, 0.40, 1)
+						or Color(0.80, 0.22, 0.20, 1)
+				end
+			end
+		end
+		-- Packs the shown tiles from the left so a meso-only level has no gaps.
+		for index, tile in ipairs(used) do
+			tile.UITransformComponent.anchoredPosition = Vector2(-300 + (index - 1) * 120, tile.UITransformComponent.anchoredPosition.y)
+		end
+		self:SetEnable("SlotPanel/Upgrade", not maxed)
+		local button = self:Control("SlotPanel/Upgrade")
+		if isvalid(button) and not maxed then
+			button.SpriteGUIRendererComponent.Color = not self:IsBusy() and not self:UpgradeShortfall() and Color(1, 1, 1, 1)
+				or Color(0.62, 0.66, 0.72, 1)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Draws the whole refinery from the last server projection; nothing here is authoritative.
+		self:SetEnable("SlotPanel", self.Dto ~= nil)
+		self:SetEnable("BeltPanel", self.Dto ~= nil)
+		if self.Dto == nil then return end
+		self:SetText("MesoChip/Amount", self:Amount(self.Dto.gold or 0))
+		self:SetText("SlotPanel/Level", _PresentationCopyCatalogLogic:Format("ui.facility.refinery.level",
+			{ self.Dto.level or 1, self.Dto.slotCount or 1, self.Dto.maxSlots or #(self.Dto.slots or {}) }))
+		self:RenderSlots(_GrowthItemCatalogLogic:GetSnapshot())
+		self:RenderPiles()
+		self:RenderUpgrade()
+		if self.PickerSlot > 0 then self:RenderPicker() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean AnyRunning()
+		-- True while at least one resonator is still producing (equipped and below the slot cap).
+		if self.Dto == nil then return false end
+		for _, slot in ipairs(self.Dto.slots or {}) do
+			if (slot.resonatorId or "") ~= "" and (slot.produced or 0) < (self.Dto.slotCap or 0) then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AnimateBelt(number delta)
+		-- Scrolls the belt stripes and carries one stone per running resonator tier across the track.
+		local running = self:AnyRunning()
+		if running then self.BeltOffset = (self.BeltOffset + delta * 90) % 64 end
+		for index = 1, 11 do
+			local stripe = self:Control("BeltPanel/Belt/Track/Stripe" .. tostring(index))
+			if isvalid(stripe) then
+				stripe.UITransformComponent.anchoredPosition = Vector2(-352 + (index - 1) * 64 + self.BeltOffset, 0)
+			end
+		end
+		local tiers = {}
+		for _, slot in ipairs(self.Dto ~= nil and self.Dto.slots or {}) do
+			if (slot.stoneId or "") ~= "" and (slot.produced or 0) < (self.Dto.slotCap or 0) then tiers[slot.stoneId] = true end
+		end
+		for index, stoneId in ipairs(self.StoneOrder) do
+			local rider = self:Control("BeltPanel/Belt/Track/Rider" .. tostring(index))
+			if isvalid(rider) then
+				rider.Enable = tiers[stoneId] == true
+				if rider.Enable then
+					local x = ((_UtilLogic.ElapsedSeconds * 90 + (index - 1) * 226) % 680) - 340
+					rider.UITransformComponent.anchoredPosition = Vector2(x, 2)
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- While open: moves the belt, ticks the slot timers once a second and re-reads when a stone is due.
+		if not self:IsOpen() or self.Dto == nil then return end
+		self:AnimateBelt(delta)
+		local second = math.floor(_UtilLogic.ElapsedSeconds)
+		if second == self._T.lastTickSecond then return end
+		self._T.lastTickSecond = second
+		self:RenderSlots(_GrowthItemCatalogLogic:GetSnapshot())
+		local since = self:SinceReceived() * 1000
+		for _, slot in ipairs(self.Dto.slots or {}) do
+			-- A due stone is fetched from the server; at most one read every five seconds.
+			if (slot.resonatorId or "") ~= "" and (slot.nextMs or 0) > 0 and since >= slot.nextMs
+				and _UtilLogic.ElapsedSeconds - self.LastRefreshAt >= 5 then
+				self:RequestRefresh()
+				return
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FailureText(string code)
+		-- Maps refinery rejections to player copy; anything unexpected keeps the generic retry line.
+		if code == "MANA_REFINERY_EMPTY" then return _PresentationCopyCatalogLogic:Text("ui.facility.refinery.sell_empty") end
+		if code == "GOLD_LOW" or code == "FACILITY_POINTS_LOW" or code == "EXPEDITION_LEVEL_LOW"
+			or string.sub(code, 1, 13) == "RESOURCE_LOW_" or string.sub(code, 1, 14) == "STACKABLE_LOW_" then
+			return _PresentationCopyCatalogLogic:Text("ui.facility.refinery.lack")
+		end
+		return _PresentationCopyCatalogLogic:Text("ui.facility.refinery.failed")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string DoneText(string operation, table payload)
+		-- Result line for one completed mutation.
+		local request = self._T.request or {}
+		if operation == "EquipManaResonator" then
+			return _PresentationCopyCatalogLogic:Format("ui.facility.refinery.equipped", { request.name or "" })
+		elseif operation == "UnequipManaResonator" then
+			return _PresentationCopyCatalogLogic:Format("ui.facility.refinery.unequipped", { request.name or "" })
+		elseif operation == "SellManaStones" then
+			return _PresentationCopyCatalogLogic:Format("ui.facility.refinery.sold",
+				{ self:Amount(math.max(0, (payload.gold or 0) - (request.gold or 0))) })
+		elseif operation == "UpgradeManaRefinery" then
+			return _PresentationCopyCatalogLogic:Format("ui.facility.refinery.upgraded", { payload.level or 1 })
+		end
+		return _PresentationCopyCatalogLogic:Text("ui.facility.refinery.hint")
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Repaints the open refinery's captions and quotes after a runtime language change.
+		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED" then return end
+		if self:IsOpen() then
+			self:RenderLabels()
+			self:Render()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnRefineryResult(UIPresentationEvent event)
+		-- Accepts only the refinery request this screen still owns, then renders the returned projection.
+		if event.Action ~= "GetManaRefinery" and event.Action ~= "EquipManaResonator" and event.Action ~= "UnequipManaResonator"
+			and event.Action ~= "SellManaStones" and event.Action ~= "UpgradeManaRefinery" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or self.PendingId == "" or tostring(envelope.clientActionId or "") ~= self.PendingId then return end
+		local operation = self.PendingOperation
+		self.PendingId, self.PendingOperation, self.PendingSince = "", "", 0
+		if envelope.ok ~= true then
+			log("DE-REFINERY RESULT_REJECTED operation=" .. operation .. " code=" .. tostring(envelope.code))
+			self:SetText("Status", self:FailureText(tostring(envelope.code)))
+			self._T.request = nil
+			self:Render()
+			return
+		end
+		local decoded, payload = pcall(function() return _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation) end)
+		if not decoded or payload == nil or payload.slots == nil then
+			self:SetText("Status", _PresentationCopyCatalogLogic:Text("ui.facility.refinery.failed"))
+			return
+		end
+		self.Dto = payload
+		self.DtoReceivedAt = _UtilLogic.ElapsedSeconds
+		if operation ~= "GetManaRefinery" then
+			self:SetText("Status", self:DoneText(operation, payload))
+		elseif self._T.request == nil then
+			self:SetText("Status", "")
+		end
+		self._T.request = nil
+		self:Render()
+		log("[VRF] REFINERY_RENDER operation=" .. operation .. " level=" .. tostring(payload.level)
+			.. " slots=" .. tostring(payload.slotCount) .. " meso=" .. tostring(payload.pendingMeso))
+	end
+end

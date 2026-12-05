@@ -1,0 +1,381 @@
+@Logic
+script MergedMidBossDomainLogic extends Logic
+
+	property any NpcBattlePort = nil
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms the merged mid-boss rules are registered before a merged run meets one.
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH MERGED_MID_BOSS_DOMAIN_READY") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterNpcBattlePort(any callback)
+		-- Plugged by ExplorationDomainCompositionLogic: resolves an AI squad's fight once a roaming mid-boss reaches it.
+		self.NpcBattlePort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetState(table run, string nodeId)
+		-- One no-regeneration HP pool per mid-boss seat, kept as the remaining ratio of a fresh spec. The seat id is
+		-- the key; nodeId is where the mid-boss stands now (absent until it first moves, which means the seat).
+		run.environment.midBosses = run.environment.midBosses or { schemaVersion = 1 }
+		local state = run.environment.midBosses[nodeId]
+		if state == nil then
+			state = { remainingBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"), defeated = false }
+			run.environment.midBosses[nodeId] = state
+		end
+		return state
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetSeatId(table pending, string fallbackNodeId)
+		-- The mid-boss a pending fight belongs to; fights opened before mid-bosses roamed were always on the seat.
+		if pending ~= nil and (pending.midBossSeatId or "") ~= "" then return pending.midBossSeatId end
+		if pending ~= nil and (pending.nodeId or "") ~= "" then return pending.nodeId end
+		return fallbackNodeId or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ListSeats(table run)
+		-- Every mid-boss seat of a merged run, sorted: seats still typed MID_BOSS plus any seat that already has a
+		-- state (a seat killed on the spot turned into a port). Only merged layouts carry MID_BOSS seats (the
+		-- catalog validator rejects them elsewhere), so classic runs come back empty.
+		local seats = {}
+		if run == nil then return seats end
+		local seen = {}
+		-- The layout's seats are scanned once per frozen layout (every tick asks); a seat that later turns into a
+		-- port keeps its state key below.
+		self._T.layoutSeats = self._T.layoutSeats or {}
+		local key = tostring(run.runId or "")
+		local cached = self._T.layoutSeats[key]
+		if cached == nil or cached.layout ~= run.frozenNodeLayout then
+			if (self._T.layoutSeatCount or 0) >= 64 then
+				self._T.layoutSeats = {}
+				self._T.layoutSeatCount = 0
+			end
+			if cached == nil then self._T.layoutSeatCount = (self._T.layoutSeatCount or 0) + 1 end
+			cached = { layout = run.frozenNodeLayout, seats = {} }
+			for nodeId, node in pairs(run.frozenNodeLayout or {}) do
+				if type(node) == "table" and node.nodeType == "MID_BOSS" then table.insert(cached.seats, nodeId) end
+			end
+			self._T.layoutSeats[key] = cached
+		end
+		for _, nodeId in ipairs(cached.seats) do seen[nodeId] = true end
+		local states = run.environment ~= nil and run.environment.midBosses or nil
+		for nodeId, state in pairs(states or {}) do
+			if nodeId ~= "schemaVersion" and type(state) == "table" then seen[nodeId] = true end
+		end
+		for nodeId, _ in pairs(seen) do table.insert(seats, nodeId) end
+		table.sort(seats)
+		return seats
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetNodeId(table run, string seatId)
+		-- Where a mid-boss stands now.
+		local states = run.environment ~= nil and run.environment.midBosses or nil
+		local state = states ~= nil and states[seatId] or nil
+		if state ~= nil and (state.nodeId or "") ~= "" then return state.nodeId end
+		return seatId
+	end
+
+	@ExecSpace("ServerOnly")
+	method string FindLivingAt(table run, string nodeId)
+		-- Seat id of the living mid-boss standing on nodeId, else "".
+		if run == nil or run.environment == nil or (nodeId or "") == "" then return "" end
+		local states = run.environment.midBosses
+		for _, seatId in ipairs(self:ListSeats(run)) do
+			local state = states ~= nil and states[seatId] or nil
+			if (state == nil or state.defeated ~= true) and self:GetNodeId(run, seatId) == nodeId then return seatId end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsEngaged(table run, string seatId)
+		-- A mid-boss holds still while any squad has a fight against it pending.
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			local pending = party ~= nil and party.pendingNodeBattle or nil
+			if pending ~= nil and pending.encounterKind == "MID_BOSS" and self:GetSeatId(pending, "") == seatId then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method string Engage(table run, table party, string seatId, string nodeId)
+		-- Opens the fight on the node where the squad met the mid-boss. The lair's supply and trace costs come with
+		-- the fight, wherever it happens.
+		local state = self:GetState(run, seatId)
+		local seat = run.frozenNodeLayout ~= nil and run.frozenNodeLayout[seatId] or nil
+		local encounter = _ExplorationRunQueryLogic:GetEncounterForRun(run, seat ~= nil and seat.encounterId or "E_MID_BOSS")
+		if encounter ~= nil then
+			_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, math.min(party.maxSupply
+				or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE"), (party.supply or 0) + (encounter.supplyDelta or 0))))
+			party.trace = math.max(0, math.min(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP"),
+				(party.trace or 0) + (encounter.traceDelta or 0)))
+		end
+		party.pendingNodeBattle = { nodeId = nodeId, midBossSeatId = seatId, encounterKind = "MID_BOSS",
+			repeatRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL") }
+		party.pendingNodeBattle.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(
+			run, party, party.pendingNodeBattle)
+		log("[VRF] DE-MIDBOSS ENGAGED party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId)
+			.. " seat=" .. tostring(seatId) .. " remainingBp=" .. tostring(state.remainingBp))
+		return "REPLAY"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string HandleArrival(table run, table party, table node)
+		-- Arrival on a lair seat: its living mid-boss fights the squad if it is home; an empty lair (the mid-boss is
+		-- patrolling) or a slain one has nothing left to do.
+		local seatId = self:FindLivingAt(run, node.nodeId)
+		if seatId == "" then return "NODE_CONSUMED" end
+		return self:Engage(run, party, seatId, node.nodeId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string HandleRoamingArrival(table run, table party, table node)
+		-- A squad that steps onto a node where a patrolling mid-boss stands fights it before the node's own function.
+		-- Returns "" when no mid-boss is there; the lair seat keeps its own handler (HandleArrival).
+		local seatId = self:FindLivingAt(run, node.nodeId)
+		if seatId == "" or seatId == node.nodeId then return "" end
+		return self:Engage(run, party, seatId, node.nodeId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSeatDistances(table run, string seatId)
+		-- Link distance from the seat to every node of the run graph.
+		local distances = { [seatId] = 0 }
+		local queue, head = { seatId }, 1
+		while head <= #queue do
+			local nodeId = queue[head]
+			head += 1
+			for _, nextId in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, nodeId)) do
+				if distances[nextId] == nil then
+					distances[nextId] = distances[nodeId] + 1
+					table.insert(queue, nextId)
+				end
+			end
+		end
+		return distances
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CanEnter(table run, string seatId, string nodeId, table distances)
+		-- A mid-boss stays on its leash (MERGED_MID_BOSS_CHASE_RADIUS from its seat) and keeps off the landmarks a
+		-- port must never replace: start seats, the boss, the altar, the chests, the other lair, eroded and boss nodes.
+		local distance = distances[nodeId]
+		if distance == nil or distance > _ExplorationRuleCatalogLogic:GetInteger("MERGED_MID_BOSS_CHASE_RADIUS") then
+			return false
+		end
+		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+		if node == nil or node.eroded == true then return false end
+		local nodeType = node.nodeType or ""
+		if nodeType == "START" or nodeType == "BOSS" or nodeType == "BOSS_GATE" or nodeType == "ALTAR"
+			or nodeType == "TREASURE" or (nodeType == "MID_BOSS" and nodeId ~= seatId) then
+			return false
+		end
+		if _ExplorationRunQueryLogic:IsSharedBossNode(run, nodeId) then return false end
+		local other = self:FindLivingAt(run, nodeId)
+		return other == "" or other == seatId
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CanMeet(table party)
+		-- Squads a mid-boss collides with: on the map and not already busy with a fight, activity or encounter.
+		return party ~= nil and party.state == "ACTIVE" and party.bossEngaged ~= true and party.pendingSharedBoss == nil
+			and party.pendingNodeBattle == nil
+			and (party.pendingEncounter == nil or party.pendingEncounter.kind == "NONE")
+			and (party.pendingActivity == nil or party.pendingActivity.kind == nil or party.pendingActivity.kind == "NONE")
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ChooseNextNode(table run, string seatId, table state, table distances)
+		-- Pursuit first: a squad on a connected node inside the leash. Otherwise it walks back once it is beyond
+		-- MERGED_MID_BOSS_PATROL_RADIUS of its seat, and patrols at random inside that radius.
+		local currentNodeId = state.nodeId or seatId
+		local moves = {}
+		for _, nodeId in ipairs(_ExplorationRunQueryLogic:BuildAvailableMoves(run, currentNodeId)) do
+			if self:CanEnter(run, seatId, nodeId, distances) then table.insert(moves, nodeId) end
+		end
+		table.sort(moves)
+		-- The squad it was already chasing keeps its attention; otherwise the lowest squad id is picked.
+		local target = nil
+		for _, nodeId in ipairs(moves) do
+			for _, partyId in ipairs(run.partyOrder or {}) do
+				local party = run.parties[partyId]
+				if party ~= nil and party.state == "ACTIVE" and party.bossEngaged ~= true and party.nodeId == nodeId then
+					local keep = target ~= nil and target.partyId == state.targetPartyId
+					if target == nil or partyId == state.targetPartyId or (not keep and partyId < target.partyId) then
+						target = party
+					end
+				end
+			end
+		end
+		if target ~= nil then
+			state.targetPartyId = target.partyId
+			state.mode = "CHASE"
+			return target.nodeId
+		end
+		state.targetPartyId = ""
+		local patrolRadius = _ExplorationRuleCatalogLogic:GetInteger("MERGED_MID_BOSS_PATROL_RADIUS")
+		local here = distances[currentNodeId] or 0
+		if here > patrolRadius then
+			state.mode = "RETURN"
+			local best = currentNodeId
+			for _, nodeId in ipairs(moves) do
+				if distances[nodeId] < (distances[best] or here) then best = nodeId end
+			end
+			return best
+		end
+		state.mode = "PATROL"
+		local patrol = {}
+		for _, nodeId in ipairs(moves) do
+			if distances[nodeId] <= patrolRadius then table.insert(patrol, nodeId) end
+		end
+		if #patrol == 0 then return currentNodeId end
+		local roll = _DeterministicRandomLogic:HashV1(run.seed or 1, "MERGED_MID_BOSS_PATROL:" .. seatId .. ":"
+			.. currentNodeId .. ":" .. tostring(state.actionIndex or 0))
+		return patrol[roll % #patrol + 1]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveCollision(table run, string seatId, string nodeId)
+		-- Every free squad on the node meets the mid-boss in squad order. The player's fight stops the clock for its
+		-- replay; AI squads fight on the spot until the mid-boss falls.
+		local state = self:GetState(run, seatId)
+		local stopReason = "NONE"
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			if self:CanMeet(party) and party.nodeId == nodeId then
+				self:Engage(run, party, seatId, nodeId)
+				if party.partyId == run.playerPartyId then
+					log("[VRF] DE-MIDBOSS COLLISION_PLAYER party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId))
+					return { ok = true, stopReason = "REPLAY" }
+				end
+				local battle = self.NpcBattlePort
+				local combat = battle ~= nil and battle(run, party) or "MID_BOSS_BATTLE_PORT_MISSING"
+				if combat ~= "NONE" and combat ~= "SETTLEMENT" and combat ~= "BOSS_SESSION_WAITING"
+					and combat ~= "COMBAT_DEFEAT_PUSHBACK" then
+					log_error("DE-NPC MID_BOSS_NODE_BATTLE_FAILED party=" .. tostring(party.partyId)
+						.. " code=" .. tostring(combat))
+					return { ok = false, code = combat or "MID_BOSS_COMBAT_FAILED" }
+				end
+				log("[VRF] DE-MIDBOSS COLLISION_NPC party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId)
+					.. " stop=" .. tostring(combat) .. " defeated=" .. tostring(state.defeated == true))
+				if state.defeated == true then break end
+			end
+		end
+		return { ok = true, stopReason = stopReason }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AdvanceTick(table run)
+		-- One dungeon tick for the merged mid-bosses: each living one that is not in a fight fills its gauge at the
+		-- hidden boss's pace (HIDDEN_BOSS_DEFAULT_MOBILITY) and steps one node when it is ready.
+		local seats = self:ListSeats(run)
+		if #seats == 0 then return { ok = true, stopReason = "NONE" } end
+		local gaugeReady = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
+		local gaugeMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_MAX")
+		local mobility = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DEFAULT_MOBILITY")
+		local stopReason = "NONE"
+		for _, seatId in ipairs(seats) do
+			local state = self:GetState(run, seatId)
+			if state.defeated ~= true and not self:IsEngaged(run, seatId) then
+				state.actionGauge = math.min(gaugeMax, (state.actionGauge or 0) + mobility)
+				if state.actionGauge >= gaugeReady then
+					state.actionGauge -= gaugeReady
+					state.actionIndex = (state.actionIndex or 0) + 1
+					local currentNodeId = state.nodeId or seatId
+					local targetNodeId = self:ChooseNextNode(run, seatId, state, self:BuildSeatDistances(run, seatId))
+					if targetNodeId ~= currentNodeId then
+						state.lastNodeId = currentNodeId
+						state.nodeId = targetNodeId
+						if not Environment:IsPublishedPlay() then log("DE-MIDBOSS MOVE seat=" .. seatId .. " from=" .. currentNodeId
+							.. " to=" .. targetNodeId .. " mode=" .. tostring(state.mode) .. " tick=" .. tostring(run.elapsedTicks)) end
+						local collision = self:ResolveCollision(run, seatId, targetNodeId)
+						if collision.ok ~= true then return collision end
+						if collision.stopReason == "REPLAY" then stopReason = "REPLAY" end
+					end
+				end
+			end
+		end
+		return { ok = true, stopReason = stopReason }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyPersistentHpToEncounter(table run, table encounter, string nodeId)
+		-- Enters the fight at whatever HP the previous challenger left the mid-boss at. nodeId is the seat.
+		if run == nil or encounter == nil or type(encounter.monsters) ~= "table" then return end
+		local state = self:GetState(run, nodeId)
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		if (state.remainingBp or bpFull) >= bpFull then return end
+		local entryMinHp = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_MIN_SHARED_HP"))
+		for _, spec in ipairs(encounter.monsters) do
+			if spec.boss == true then
+				local specMax = math.max(1, spec.maxHp or 1)
+				spec.maxHp = specMax
+				spec.hp = math.max(entryMinHp, math.min(specMax, math.floor(specMax * state.remainingBp / bpFull)))
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OpenPortAt(table run, string nodeId)
+		-- The kill node becomes a one-use port that works at once, regardless of the rest-port clock.
+		local node = run.frozenNodeLayout ~= nil and run.frozenNodeLayout[nodeId] or nil
+		if node ~= nil then
+			node.nodeType = "PORT"
+			node.encounterId = "E_PORT"
+			node.restDistance = 1
+			node.midBossPort = true
+			node.randomOrigin = nil
+		end
+		if run.frozenEncounterLayout ~= nil and run.frozenEncounterLayout.E_PORT == nil then
+			run.frozenEncounterLayout.E_PORT = _DungeonCatalogLogic:GetEncounter("E_PORT")
+		end
+		run.environment.midBossPorts = run.environment.midBossPorts or { schemaVersion = 1 }
+		run.environment.midBossPorts[nodeId] = true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResolveBattle(table run, table party, boolean won)
+		-- Persists the battle's damage (HP only ever drops) and, on the kill, opens a port on the node it fell on.
+		local pending = party ~= nil and party.pendingNodeBattle or nil
+		if pending == nil or pending.encounterKind ~= "MID_BOSS" then return end
+		local seatId = self:GetSeatId(pending, party.nodeId)
+		local state = self:GetState(run, seatId)
+		if state.defeated == true then return end
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local replay = party.lastCombatReplay or pending.replay
+		if replay ~= nil and (replay.bossMaxHpTotal or 0) > 0 then
+			local remainingBp = math.floor(math.max(0, replay.bossHpRemaining or 0) * bpFull / replay.bossMaxHpTotal)
+			state.remainingBp = math.max(0, math.min(state.remainingBp or bpFull, remainingBp))
+		end
+		if won ~= true then
+			log("[VRF] DE-MIDBOSS SURVIVED node=" .. tostring(pending.nodeId) .. " seat=" .. tostring(seatId)
+				.. " party=" .. tostring(party.partyId) .. " remainingBp=" .. tostring(state.remainingBp))
+			return
+		end
+		local killNodeId = (pending.nodeId or "") ~= "" and pending.nodeId or seatId
+		state.defeated = true
+		state.remainingBp = 0
+		state.nodeId = killNodeId
+		state.defeatedByPartyId = party.partyId
+		state.defeatedTick = run.elapsedTicks or 0
+		self:OpenPortAt(run, killNodeId)
+		log("[VRF] DE-MIDBOSS DEFEATED node=" .. tostring(killNodeId) .. " seat=" .. tostring(seatId)
+			.. " party=" .. tostring(party.partyId) .. " tick=" .. tostring(run.elapsedTicks or 0) .. " port=OPEN")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsMidBossPortOpen(table run, string nodeId)
+		-- A slain mid-boss's port is open from the kill on, until one squad uses it.
+		local ports = run ~= nil and run.environment ~= nil and run.environment.midBossPorts or nil
+		return ports ~= nil and ports[nodeId or ""] == true
+	end
+
+end

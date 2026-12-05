@@ -25,8 +25,12 @@ script WorkshopApplicationLogic extends Logic
 		for _, entry in ipairs(_TacticalGearCatalogLogic:List()) do
 			owned[entry.gearId] = inventory ~= nil and inventory:GetStackableAmount(entry.gearId) or 0
 		end
+		local blooms = {}
+		for _, bloomId in ipairs({ "mana_bloom_green", "mana_bloom_blue", "mana_bloom_violet" }) do
+			blooms[bloomId] = inventory ~= nil and inventory:GetStackableAmount(bloomId) or 0
+		end
 		local dto = _WorkshopPresentationLogic:BuildWorkshopDto(owned,
-			resourceData ~= nil and (resourceData.wallet or {}) or {}, resourceData ~= nil and (resourceData.gold or 0) or 0)
+			resourceData ~= nil and (resourceData.wallet or {}) or {}, resourceData ~= nil and (resourceData.gold or 0) or 0, blooms)
 		local inventoryData = inventory ~= nil and inventory:GetData() or nil
 		dto.soulStones = _WorkshopPresentationLogic:BuildSoulStoneRecipeDto(_SoulStoneCatalogLogic:List(),
 			inventoryData ~= nil and inventoryData.soulStones or nil,

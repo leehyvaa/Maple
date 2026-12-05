@@ -370,12 +370,30 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			dungeon.encounters = {}
 			local seen = {}
 			local gradeOrder = gradeOrders[dungeon.grade] or 1
-			for _, role in ipairs({ "BOSS", "NORMAL", "ELITE" }) do
-				for _, entry in ipairs(_DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeon.dungeonId, role)) do
-					local id = entry.monsterId
-					if not seen[id] and (entry.weight or 0) > 0 then
-						seen[id] = true
-						table.insert(dungeon.encounters, self:BuildDispatchMonsterPreview(id, role, gradeOrder))
+			-- A merged dungeon previews its inner source's boss, then the outer source's boss as the mid-boss, then
+			-- the inner and outer monster pools, each at its own source grade.
+			local sources = _MergedDungeonPolicyLogic:GetSources(dungeon.dungeonId or "")
+			local passes = { { dungeonId = dungeon.dungeonId, gradeOrder = gradeOrder,
+				roles = { "BOSS", "NORMAL", "ELITE" } } }
+			if sources ~= nil then
+				dungeon.lifetimeTicks = _MergedDungeonPolicyLogic:GetCollapseTick(dungeon)
+				local innerOrder = gradeOrders[sources.inner.grade] or gradeOrder
+				local outerOrder = gradeOrders[sources.outer.grade] or gradeOrder
+				passes = {
+					{ dungeonId = sources.inner.dungeonId, gradeOrder = innerOrder, roles = { "BOSS" } },
+					{ dungeonId = sources.outer.dungeonId, gradeOrder = outerOrder, roles = { "BOSS" }, as = "MID_BOSS" },
+					{ dungeonId = sources.inner.dungeonId, gradeOrder = innerOrder, roles = { "NORMAL", "ELITE" } },
+					{ dungeonId = sources.outer.dungeonId, gradeOrder = outerOrder, roles = { "NORMAL", "ELITE" } } }
+			end
+			for _, pass in ipairs(passes) do
+				for _, role in ipairs(pass.roles) do
+					for _, entry in ipairs(_DungeonContentRepositoryLogic:GetDungeonMonsterPool(pass.dungeonId, role)) do
+						local id = entry.monsterId
+						if not seen[id] and (entry.weight or 0) > 0 then
+							seen[id] = true
+							table.insert(dungeon.encounters, self:BuildDispatchMonsterPreview(id, pass.as or role,
+								pass.gradeOrder))
+						end
 					end
 				end
 			end

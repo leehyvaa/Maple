@@ -21,6 +21,8 @@ class ManualCommandResponseRegression(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.h = create_harness()
+        # Danger skulls (2026-10-24) are covered by exploration_danger_sense_regression.py.
+        cls.h.lua.execute("_ExplorationDangerSensePolicyLogic = {BuildAdjacentDangerReads = function() return {tier = 'NONE', reads = {}} end, BuildSenseReadout = function() return nil end}")
         cls.lua = cls.h.lua
         cls.h.load_class("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe"})
         cls.h.load_class("ExplorationResultCodecLogic")

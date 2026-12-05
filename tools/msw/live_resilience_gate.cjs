@@ -344,7 +344,7 @@ function matchedCreditStatus(runtime, context) {
 }
 function validSixContract(definitions) {
   const ids=["DATA_PRESERVATION","ECONOMIC_ONCE","LIVE_INCIDENTS","FAILURE_CONTAINMENT","MAKER_CORE_FLOW","MATCHED_CREDITS"];
-  return definitions?.expectedServerRpcCount === 192 && definitions.criteria?.length === 6
+  return definitions?.expectedServerRpcCount === 197 && definitions.criteria?.length === 6
     && definitions.criteria.every((criterion,i)=>criterion.id === ids[i] && Array.isArray(criterion.tests)
       && (i < 4 ? criterion.tests.length > 0 : criterion.tests.length === 0));
 }

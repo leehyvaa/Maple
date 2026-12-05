@@ -477,14 +477,25 @@ script AutoExplorationPathfindingLogic extends Logic
 			if value == true and node ~= nil and node.nodeType == "PORT" then
 				-- A used port is spent for everyone; it can still be rested at but never exited through.
 				local used = run.environment.portsUsed ~= nil and run.environment.portsUsed[nodeId] == true
-				local usable = portOpened and not used
-				-- A used port this squad already supplied at shelters nothing: no exit and no second supply
-				-- (2026-10-19), so the retreat looks for the next rest instead of circling back to it.
-				local spent = used and party ~= nil and party.restSupplyClaimed ~= nil
+				local usable = (portOpened or _MergedMidBossDomainLogic:IsMidBossPortOpen(run, nodeId)) and not used
+				-- A closed port this squad already supplied at shelters nothing until it opens: AI squads never
+				-- camp on it (2026-10-24) but walk on to the next rest, and come back once it is a usable exit.
+				local spent = party ~= nil and party.restSupplyClaimed ~= nil
 					and party.restSupplyClaimed[nodeId] == true
 				if usable or (includeRestPorts and not spent) then
 					table.insert(result, { nodeId = nodeId, exitKind = "FORMAL_PORT",
 						usable = usable, restOnly = not usable })
+				end
+			end
+		end
+		if includeRestPorts then
+			-- Discovered REST nodes the squad has not supplied at are shelters too (2026-10-24); arrival rests there.
+			for nodeId, nodeType in pairs(discovered) do
+				local node = nodeId ~= "schemaVersion" and nodeType == "REST"
+					and _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId) or nil
+				if node ~= nil and node.nodeType == "REST"
+					and (party.restSupplyClaimed == nil or party.restSupplyClaimed[nodeId] ~= true) then
+					table.insert(result, { nodeId = nodeId, exitKind = "REST_NODE", usable = false, restOnly = true })
 				end
 			end
 		end
@@ -523,12 +534,24 @@ script AutoExplorationPathfindingLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer GetEntryRiskCost(table run, table party, string nodeId)
 		-- Estimates entry danger from discovered type, authored obstacles, and currently observed occupants.
+		-- A fight next door is judged only by the squad's danger-sense skulls, misreads included, and never by
+		-- the hidden encounter tier; the squad's temperament then weighs the risk (2026-10-24).
 		local knownType = self:GetKnownNodeType(party, nodeId)
-		if knownType == "UNKNOWN" then
-			return _AutoExplorationPolicyCatalogLogic:GetInteger("ENTRY_UNKNOWN_RISK")
-		end
 		if knownType == "PORT" or knownType == "REST" or knownType == "START" then
 			return 0
+		end
+		local senseRisk = -1
+		-- Route proxies (closure escape index) carry no visit memory or member HP, so they keep the type estimate.
+		if party.visited ~= nil and (knownType == "UNKNOWN" or knownType == "MONSTER" or knownType == "ELITE"
+			or knownType == "RANDOM") then
+			local skulls = _ExplorationDangerSensePolicyLogic:ReadNodeSkulls(run, party, nodeId)
+			if skulls >= 0 then
+				senseRisk = _AutoExplorationPolicyCatalogLogic:ResolveBand("DANGER_SKULL_ENTRY_RISK", skulls)
+			end
+		end
+		if knownType == "UNKNOWN" then
+			return self:ApplyBoldnessToRisk(run, party, senseRisk >= 0 and senseRisk
+				or _AutoExplorationPolicyCatalogLogic:GetInteger("ENTRY_UNKNOWN_RISK"))
 		end
 		local obstacle = _ExplorationRunQueryLogic:GetObstacleDefinition(run, nodeId)
 		if obstacle ~= nil then
@@ -552,15 +575,23 @@ script AutoExplorationPathfindingLogic extends Logic
 		end
 		-- A RANDOM node may draw a monster on arrival, so it carries the normal monster entry risk.
 		if knownType == "MONSTER" or knownType == "ELITE" or knownType == "RANDOM" then
-			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
-			local encounter = node ~= nil and _ExplorationRunQueryLogic:GetEncounterForRun(run, node.encounterId or "") or nil
-			local normalRatio = _AutoExplorationPolicyCatalogLogic:GetInteger("ENTRY_NORMAL_POWER_RATIO_PERCENT")
-			local ratio = encounter ~= nil and (encounter.mobTier == "ELITE"
-				and _AutoExplorationPolicyCatalogLogic:GetInteger("ENTRY_ELITE_POWER_RATIO_PERCENT")
-				or normalRatio) or normalRatio
-			return _AutoExplorationPolicyCatalogLogic:ResolveBand("MONSTER_ENTRY_RISK_PERCENT", ratio)
+			if senseRisk >= 0 then
+				return self:ApplyBoldnessToRisk(run, party, senseRisk)
+			end
+			local ratio = _AutoExplorationPolicyCatalogLogic:GetInteger(knownType == "ELITE"
+				and "ENTRY_ELITE_POWER_RATIO_PERCENT" or "ENTRY_NORMAL_POWER_RATIO_PERCENT")
+			return self:ApplyBoldnessToRisk(run, party,
+				_AutoExplorationPolicyCatalogLogic:ResolveBand("MONSTER_ENTRY_RISK_PERCENT", ratio))
 		end
 		return 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ApplyBoldnessToRisk(table run, table party, integer risk)
+		-- A bold AI squad discounts fight risk on its route and a timid one inflates it; neutral for the player.
+		local percentScale = _AutoExplorationPolicyCatalogLogic:GetInteger("PERCENT_SCALE")
+		local shift = _RivalEncounterPolicyLogic:GetBoldnessShift(run, party, "AI_BOLDNESS_RISK_SPAN")
+		return math.max(0, math.floor(risk * (percentScale - shift) / percentScale))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -1006,8 +1037,10 @@ script AutoExplorationPathfindingLogic extends Logic
 		local projectedSupply = (party.supply or 0)
 			- (path.supplyCost or _AutoExplorationPolicyCatalogLogic:GetInteger("PATH_COST_INFINITY"))
 		local basisPointScale = _AutoExplorationPolicyCatalogLogic:GetInteger("BASIS_POINT_SCALE")
+		-- A merged run's boss is the inner source's, so its power reads against that grade.
+		local bossSource = _MergedDungeonPolicyLogic:ResolveInnerSource(run)
 		local powerRatioBp = math.floor(_ExplorationRunQueryLogic:PartyPower(party) * basisPointScale
-			/ math.max(1, self:GetBossRecommendedPower(run.dungeonGrade)))
+			/ math.max(1, self:GetBossRecommendedPower(bossSource ~= nil and bossSource.grade or run.dungeonGrade)))
 		-- Boss HP is now persistent and player-visible from an adjacent node, so a wounded boss is
 		-- legitimate information for the auto AI: a boss left at low HP is worth pushing into.
 		local bossMaxHp = math.max(1, run.environment.bossMaxHp or run.environment.bossHp or 1)

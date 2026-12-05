@@ -58,7 +58,8 @@ function add(category, base, index, entry) {
 }
 
 // Themes: monster element, weakness, dodge bonus, dungeons and mutation weekdays.
-const dungeons = rowsOf("DungeonCatalogData").filter((row) => row.enabled === "true");
+// Only dispatchable rows: the classic rows retired by the 2026-10-24 merge stay in the catalog for saved runs.
+const dungeons = rowsOf("DungeonCatalogData").filter((row) => row.enabled === "true" && row.dispatchable !== "false");
 const mutation = rowsOf("MutationDungeonData").filter((row) => row.enabled === "true");
 const rotation = rowsOf("MutationRotationData");
 rowsOf("ContentThemeData").filter((row) => row.enabled === "true").forEach((row, index) => {

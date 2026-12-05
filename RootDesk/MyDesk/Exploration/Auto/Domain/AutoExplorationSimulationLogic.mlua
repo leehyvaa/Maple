@@ -139,7 +139,8 @@ script AutoExplorationSimulationLogic extends Logic
 			local portOpenTurn = env ~= nil and (env.portOpenTurn or defaultPortOpenTurn) or defaultPortOpenTurn
 			portOpened = (run.turn or 0) >= portOpenTurn
 		end
-		-- Each port exits one squad; a spent port has no emergency fallback.
+		-- Each port exits one squad; a spent port has no emergency fallback. A slain mid-boss's port is open at once.
+		portOpened = portOpened or _MergedMidBossDomainLogic:IsMidBossPortOpen(run, party.nodeId)
 		if not portOpened or used then
 			return ""
 		end
@@ -392,10 +393,20 @@ script AutoExplorationSimulationLogic extends Logic
 			return
 		end
 		self:ApplyFrozenDispatchParties(run)
+		if frozenInput.championshipSharedRound ~= true and type(frozenInput.expeditionWave) == "string" then
+			-- Only merged-dungeon dispatches freeze a wave; older snapshots never carry one. Waves are set before
+			-- the rival potions so each rival carries its own wave's grade.
+			_ManualExplorationRunDomainLogic:ApplyMergedWaves(run, frozenInput.expeditionWave)
+		end
 		local player = run.parties ~= nil and run.parties[run.playerPartyId or ""] or nil
 		if player ~= nil and type(frozenInput.tacticalGear) == "table" then
 			-- The dispatch-charged loadout; the auto rules spend it and it vanishes with the run.
 			player.tacticalGear = _AsyncSnapshotLogic:CopyValue(frozenInput.tacticalGear)
+		end
+		if frozenInput.rivalStartPotionRule == 1 then
+			-- Rival expeditions enter with their grade's healing potions in the bag (2026-10-24).
+			local potions = _TacticalGearRunDomainLogic:GrantRivalStartPotions(run)
+			if not potions.ok then log_error("DE-TACTICAL RIVAL_START_POTIONS_FAILED code=" .. tostring(potions.code)) end
 		end
 		log("DE-AUTO FROZEN_INPUT_APPLIED graph=" .. tostring(run.graph.graphId)
 			.. " week=" .. tostring(run.weeklySeed) .. " mutation="
@@ -604,31 +615,30 @@ script AutoExplorationSimulationLogic extends Logic
 					targetNodeId = party.nodeId,
 					score = _AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_SCORE_CEILING"),
 					topCandidates = {} }
-			elseif deferredStatus.statusCode == "NODE_FUNCTION_BUSY" then
-				_AutoExplorationTraceLogic:AppendAutoTrace(run, partyId, "AUTO_NODE_COOLDOWN_WAIT",
-					party.nodeId, "BUSY", partyDirective)
-				choice = { nodeId = "", command = "WAIT", reason = "NODE_FUNCTION_BUSY",
-					score = _AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_SCORE_CEILING"),
-					topCandidates = {} }
-			elseif party.deferredNodeReason == "NODE_FUNCTION_WAIT" then
-				_AutoExplorationTraceLogic:AppendAutoTrace(run, partyId, "AUTO_NODE_COOLDOWN_WAIT",
-					party.nodeId, "COOLDOWN:" .. tostring(deferredStatus.remainingTicks), partyDirective)
-				choice = { nodeId = "", command = "WAIT", reason = "NODE_FUNCTION_COOLDOWN",
-					score = _AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_SCORE_CEILING"),
-					topCandidates = {} }
 			else
-				choice = { nodeId = "", command = "WAIT", reason = "DEFERRED_NODE_FUNCTION",
-					score = _AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_SCORE_CEILING"),
-					topCandidates = {} }
+				-- Nothing waits in place any more (2026-10-25): a cooling or busy node, or a failed obstacle, is let
+				-- go and the squad goes on to other farming or rest ground; it can come back to the node later.
+				_AutoExplorationTraceLogic:AppendAutoTrace(run, partyId, "AUTO_NODE_COOLDOWN_LEAVE", party.nodeId,
+					tostring(party.deferredNodeReason or "") .. ":" .. tostring(deferredStatus.statusCode or ""), partyDirective)
+				party.deferredNodeFunction = false
+				party.deferredNodeId = ""
+				party.deferredNodeReason = ""
 			end
-		elseif useStrategyPlan == true then
+		end
+		if choice == nil and useStrategyPlan == true then
 			choice = _AutoExplorationDecisionLogic:TickStrategyPlan(run, party)
-		else
+		elseif choice == nil then
 			choice = _AutoExplorationDecisionLogic:ChooseNextNode(run, party, partyDirective)
 		end
 		local chooseDoneAt = _UtilLogic.ElapsedSeconds
+		if (choice.command or "") == "" and (choice.nodeId or "") == "" then
+			-- A decision that names nothing still answers with a player action, never a free pass.
+			local hold = _AutoExplorationTacticsLogic:HoldPositionCommand(run, party, choice.reason or "NO_CHOICE")
+			choice.command = hold.command
+			choice.reason = hold.reason
+		end
 		choice = _AutoExplorationTraceLogic:AttachDecisionContext(run, party, choice)
-		local command = choice.command or (choice.nodeId ~= "" and "MOVE_PARTY" or "WAIT")
+		local command = (choice.command or "") ~= "" and choice.command or "MOVE_PARTY"
 		local argument = choice.argument
 		if argument == nil or argument == "" then
 			if command == "MOVE_PARTY" then
@@ -770,7 +780,8 @@ script AutoExplorationSimulationLogic extends Logic
 		local activeCount = 0
 		for _, partyId in ipairs(run ~= nil and (run.partyOrder or {}) or {}) do
 			local party = run.parties[partyId]
-			if party ~= nil and party.state == "ACTIVE" then
+			-- A rear-wave party waiting for its entry tick still has its whole run ahead of it.
+			if party ~= nil and (party.state == "ACTIVE" or _ExplorationRunQueryLogic:IsAwaitingWaveEntry(party)) then
 				activeCount += 1
 			end
 		end
@@ -1087,7 +1098,7 @@ script AutoExplorationSimulationLogic extends Logic
 			end
 			if untilAllStop ~= true then
 				local player = run.parties[run.playerPartyId]
-				if player == nil or player.state ~= "ACTIVE" then
+				if player == nil or (player.state ~= "ACTIVE" and not _ExplorationRunQueryLogic:IsAwaitingWaveEntry(player)) then
 					stoppedEarly = true
 					break
 				end

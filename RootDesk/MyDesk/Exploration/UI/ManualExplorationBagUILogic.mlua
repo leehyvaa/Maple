@@ -3,6 +3,7 @@ script ManualExplorationBagUILogic extends Logic
 	property table InstalledContexts = nil
 	property table TacticalBagPort = nil
 	property table BagDropPort = nil
+	property table PotionUseHandlers = nil
 
 	@ExecSpace("ClientOnly")
 	method void RegisterTacticalBagPort(table port)
@@ -24,6 +25,112 @@ script ManualExplorationBagUILogic extends Logic
 			self.InstalledContexts = {}
 		end
 		self.InstalledContexts[sessionKey or ""] = context
+		self:WirePotionUse(sessionKey or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WirePotionUse(string sessionKey)
+		-- The bag's 사용하기 button starts a healing potion's member pick (2026-10-24); wired once per world session.
+		local c = self:GetContext(sessionKey)
+		if c == nil or not isvalid(c.InventoryRoot) then return end
+		if self.PotionUseHandlers == nil then self.PotionUseHandlers = {} end
+		if self.PotionUseHandlers[sessionKey] ~= nil then return end
+		local button = c.InventoryRoot:GetChildByName("UsePotionButton", false)
+		if not isvalid(button) then
+			log_warning("DE-BAG POTION_BUTTON_MISSING")
+			return
+		end
+		self.PotionUseHandlers[sessionKey] = { entity = button,
+			connection = button:ConnectEvent(ButtonClickEvent, function() self:TogglePotionUse(sessionKey) end) }
+		button.Enable = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases the potion button connections made at install.
+		for _, binding in pairs(self.PotionUseHandlers or {}) do
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
+		end
+		self.PotionUseHandlers = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SelectedPotionRow(string sessionKey)
+		-- The selected bag row when it is a healing potion, otherwise nil.
+		local c = self:GetContext(sessionKey)
+		if c == nil then return nil end
+		local selected = c.GetSelectedInventoryResourceId()
+		for _, row in ipairs(c.GetInventoryRows() or {}) do
+			if (row.itemKey == selected or row.resourceId == selected) and row.kind == "CONSUMABLE"
+				and string.sub(row.templateId or "", 1, 15) == "healing_potion_" then
+				return row
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshPotionUseButton(string sessionKey)
+		-- Shows 사용하기 only under a selected healing potion, pressable while the bag may change.
+		local c = self:GetContext(sessionKey)
+		local binding = self.PotionUseHandlers ~= nil and self.PotionUseHandlers[sessionKey] or nil
+		if c == nil or binding == nil or not isvalid(binding.entity) then return end
+		local row = self:SelectedPotionRow(sessionKey)
+		local pending = c.GetTemp().PotionUse
+		binding.entity.Enable = row ~= nil
+		if binding.entity.ButtonComponent ~= nil then binding.entity.ButtonComponent.Enable = row ~= nil and self:CanEdit(sessionKey) end
+		local label = binding.entity.TextGUIRendererComponent
+		if label ~= nil then
+			label.Text = _PresentationCopyCatalogLogic:Text(pending ~= nil and row ~= nil and pending.bagKey == row.bagKey
+				and "ui.manual.potion.cancel" or "ui.manual.potion.use")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TogglePotionUse(string sessionKey)
+		-- First press waits for a portrait tap; a second press on the same potion cancels the pick.
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		local row = self:SelectedPotionRow(sessionKey)
+		local pending = c.GetTemp().PotionUse
+		if pending ~= nil then
+			c.GetTemp().PotionUse = nil
+			if row == nil or pending.bagKey == row.bagKey then
+				c.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.potion.cancelled")
+				self:RefreshPotionUseButton(sessionKey)
+				return
+			end
+		end
+		if row == nil or not self:CanEdit(sessionKey) then return end
+		c.GetTemp().PotionUse = { bagKey = row.bagKey, version = c.GetRun().version }
+		c.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.potion.pick_member")
+		self:RefreshPotionUseButton(sessionKey)
+		log("[VRF] DE-BAG POTION_PICK_START key=" .. tostring(row.bagKey))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean TryUsePotionOn(string sessionKey, integer memberIndex)
+		-- A portrait tap while a potion pick waits sends USE_BAG_POTION for that member and consumes the tap.
+		-- A pick made before the run moved on is dropped, and the tap opens the member window as usual.
+		local c = self:GetContext(sessionKey)
+		local pending = c ~= nil and c.GetTemp().PotionUse or nil
+		if pending == nil then return false end
+		c.GetTemp().PotionUse = nil
+		self:RefreshPotionUseButton(sessionKey)
+		if c.GetRun() == nil or c.GetRun().version ~= pending.version or not self:CanEdit(sessionKey) then return false end
+		local party = c.GetPlayerParty()
+		local hudRow = nil
+		for _, row in ipairs(party ~= nil and party.memberHud ~= nil and (party.memberHud.rows or {}) or {}) do
+			if row.memberIndex == memberIndex and (row.characterId or "") ~= "" then hudRow = row; break end
+		end
+		if hudRow == nil then return true end
+		if (hudRow.hpBp or 0) >= (hudRow.healCapBp or 10000) then
+			c.StatusText.Text = _PresentationCopyCatalogLogic:Format("ui.manual.potion.full", { hudRow.displayName or "" })
+			return true
+		end
+		c.SendCommand("USE_BAG_POTION", _HttpService:JSONEncode({ sourceKey = pending.bagKey, characterId = hudRow.characterId }))
+		log("[VRF] DE-BAG POTION_USE_REQUEST key=" .. tostring(pending.bagKey) .. " member=" .. tostring(hudRow.characterId))
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -206,7 +313,10 @@ script ManualExplorationBagUILogic extends Logic
 		c.SetSelectedInventoryResourceId(resourceId or "")
 		local dropPort = self.BagDropPort
 		if dropPort ~= nil and dropPort.selected ~= nil then dropPort.selected() end
-		if c.InventoryDetailText == nil or not isvalid(c.InventoryDetailText.Entity) then return end
+		if c.InventoryDetailText == nil or not isvalid(c.InventoryDetailText.Entity) then
+			self:RefreshPotionUseButton(sessionKey)
+			return
+		end
 		local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(resourceId)
 		local selectedRow = nil
 		for _, row in ipairs(c.GetInventoryRows() or {}) do
@@ -223,7 +333,7 @@ script ManualExplorationBagUILogic extends Logic
 				and (_GrowthItemCatalogLogic:ItemName(catalog, selectedRow.templateId or "") .. " - " .. (selectedRow.displayName or "")
 					.. "\n\n" .. _GrowthItemCatalogLogic:ItemDescription(catalog, selectedRow.templateId or ""))
 				or (selectedRow.displayName or "")
-		elseif selectedRow ~= nil and selectedRow.kind == "GATHERING_MATERIAL" then
+		elseif selectedRow ~= nil and (selectedRow.kind == "GATHERING_MATERIAL" or selectedRow.kind == "CONSUMABLE") then
 			local catalog = c.GetInventoryGrowthCatalog() or _GrowthItemCatalogLogic:GetSnapshot()
 			c.SetInventoryGrowthCatalog(catalog)
 			c.InventoryDetailText.Text = catalog ~= nil
@@ -236,6 +346,7 @@ script ManualExplorationBagUILogic extends Logic
 		else
 			c.InventoryDetailText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.detail_prompt")
 		end
+		self:RefreshPotionUseButton(sessionKey)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -270,6 +381,7 @@ script ManualExplorationBagUILogic extends Logic
 			_ManualExplorationInventoryPresentationLogic:HideKeepSlotTip(c.InventoryItemTemplate.Parent)
 		end
 		c.GetTemp().BagDiscard = nil
+		c.GetTemp().PotionUse = nil
 		c.SetInventoryOpen(false)
 		c.SetInventoryRows({})
 		c.SetInventoryGrowthCatalog(nil)

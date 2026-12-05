@@ -17,12 +17,19 @@ script WorkshopUILogic extends Logic
 
 	property number PendingSince = 0
 
-	property table Kinds = { "HEAL_POTION", "SMOKE_BOMB", "SCOUT_CIRCLE", "TRAP_KIT" }
+	-- Row 5 is the bag healing potion (2026-10-24); it is carried in the exploration bag, not a loadout slot.
+	property table Kinds = { "RECOVERY_CIRCLE", "SMOKE_BOMB", "SCOUT_CIRCLE", "TRAP_KIT", "HEALING_POTION" }
 
-	-- The fifth recipe row crafts blank soul stones (2026-10-22); its three slots are the three colors.
+	-- The last recipe row crafts blank soul stones (2026-10-22); its three slots are the three colors.
 	property table SoulColors = { "RED", "BLUE", "GREEN" }
 
-	property table CostItems = { "gold", "low_ore", "high_ore", "rare_resource" }
+	-- Meso always shows in the first cost slot; the other slots take whichever materials the recipe uses, in
+	-- this order (mana blooms replaced ore in edible gear on 2026-10-26).
+	property table CostItems = { "gold", "low_ore", "high_ore", "rare_resource", "mana_bloom_green", "mana_bloom_blue",
+		"mana_bloom_violet" }
+
+	-- The authored cost tiles under Detail (build_workshop_ui.cjs); slot 1 is meso.
+	property table CostSlots = { "Cost1", "Cost2", "Cost3", "Cost4" }
 
 	@ExecSpace("ClientOnly")
 	method Entity Control(string path)
@@ -51,7 +58,7 @@ script WorkshopUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Wires the twelve recipe slots, the quantity stepper, craft and close once per session.
+		-- Wires the fifteen recipe slots, the quantity stepper, craft and close once per session.
 		self:Wire("Close", function() self:Close() end)
 		for row, kind in ipairs(self.Kinds) do
 			for tier = 1, 3 do
@@ -262,11 +269,21 @@ script WorkshopUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string UseKey(table gear)
+		-- Where the recipe is used: in battle, on the map, or from the exploration bag.
+		if gear.useContext == "COMBAT" then return "ui.facility.workshop.use_combat" end
+		if gear.useContext == "BAG" then return "ui.facility.workshop.use_bag" end
+		return "ui.facility.workshop.use_map"
+	end
+
+	@ExecSpace("ClientOnly")
 	method string EffectText(table gear)
 		-- One-line effect from the recipe numbers so copy never fixes a balance value.
 		if gear.isSoulStone == true then return _PresentationCopyCatalogLogic:Text("ui.soulstone.craft_effect") end
-		if gear.kind == "HEAL_POTION" then
+		if gear.kind == "RECOVERY_CIRCLE" then
 			return _PresentationCopyCatalogLogic:Format("ui.combat.tactical.effect.heal", { math.floor(gear.effectBp / 100) })
+		elseif gear.kind == "HEALING_POTION" then
+			return _PresentationCopyCatalogLogic:Format("ui.facility.workshop.effect.potion", { math.floor(gear.effectBp / 100) })
 		elseif gear.kind == "SMOKE_BOMB" then
 			if (gear.moveCredits or 0) < 1 then return _PresentationCopyCatalogLogic:Text("ui.combat.tactical.effect.smoke_back") end
 			return _PresentationCopyCatalogLogic:Format("ui.combat.tactical.effect.smoke_moves", { gear.moveCredits })
@@ -279,13 +296,12 @@ script WorkshopUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderSlots(table snapshot)
-		-- Paints the 4 x 3 recipe grid: icon, tier, owned count and the selection ring.
+		-- Paints the 5 x 3 recipe grid: icon, tier, owned count and the selection ring.
 		for row, kind in ipairs(self.Kinds) do
 			local rowPath = "GearPanel/Row" .. tostring(row)
 			self:SetText(rowPath .. "/KindName", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.kind." .. kind))
 			local first = self:FindGear(kind, 1)
-			self:SetText(rowPath .. "/KindUse", first ~= nil and _PresentationCopyCatalogLogic:Text(first.useContext == "COMBAT"
-				and "ui.facility.workshop.use_combat" or "ui.facility.workshop.use_map") or "")
+			self:SetText(rowPath .. "/KindUse", first ~= nil and _PresentationCopyCatalogLogic:Text(self:UseKey(first)) or "")
 			for tier = 1, 3 do
 				local path = rowPath .. "/Tier" .. tostring(tier)
 				local gear = self:FindGear(kind, tier)
@@ -333,21 +349,38 @@ script WorkshopUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderCosts(table gear)
 		-- Shows only the materials this recipe uses, centred, each as owned / needed for the quantity.
-		local used = {}
-		for index, itemId in ipairs(self.CostItems) do
-			local slot = self:Control("Detail/Cost" .. tostring(index))
-			local each = gear ~= nil and (gear.cost[itemId] or 0) or 0
-			if isvalid(slot) then
-				slot.Enable = each > 0
-				if each > 0 then
-					table.insert(used, slot)
-					local need, have = each * self.Quantity, self.Dto.wallet[itemId] or 0
-					local amount = self:Control("Detail/Cost" .. tostring(index) .. "/Amount")
-					amount.TextGUIRendererComponent.Text = tostring(have) .. "/" .. tostring(need)
-					amount.TextGUIRendererComponent.FontColor = have >= need and Color(0.17, 0.27, 0.40, 1) or Color(0.80, 0.22, 0.20, 1)
-				end
+		-- Slot 1 keeps its authored meso icon; slots 2..4 take the recipe's materials and their item icons.
+		local items = {}
+		for _, itemId in ipairs(self.CostItems) do
+			if gear ~= nil and (gear.cost[itemId] or 0) > 0 and (itemId == "gold" or #items < #self.CostSlots) then
+				table.insert(items, itemId)
 			end
 		end
+		local snapshot = _GrowthItemCatalogLogic:GetSnapshot()
+		local used = {}
+		local nextSlot = 2
+		for index = 1, #self.CostSlots do
+			local slot = self:Control("Detail/Cost" .. tostring(index))
+			if isvalid(slot) then slot.Enable = false end
+		end
+		for _, itemId in ipairs(items) do
+			local slotIndex = itemId == "gold" and 1 or nextSlot
+			if itemId ~= "gold" then nextSlot += 1 end
+			local slot = self:Control("Detail/Cost" .. tostring(slotIndex))
+			if isvalid(slot) and slotIndex <= #self.CostSlots then
+				slot.Enable = true
+				table.insert(used, slot)
+				if itemId ~= "gold" then
+					local icon = self:Control("Detail/Cost" .. tostring(slotIndex) .. "/Icon")
+					if isvalid(icon) then icon.SpriteGUIRendererComponent.ImageRUID = _GrowthItemCatalogLogic:ItemIconRuid(snapshot, itemId) end
+				end
+				local need, have = gear.cost[itemId] * self.Quantity, self.Dto.wallet[itemId] or 0
+				local amount = self:Control("Detail/Cost" .. tostring(slotIndex) .. "/Amount")
+				amount.TextGUIRendererComponent.Text = tostring(have) .. "/" .. tostring(need)
+				amount.TextGUIRendererComponent.FontColor = have >= need and Color(0.17, 0.27, 0.40, 1) or Color(0.80, 0.22, 0.20, 1)
+			end
+		end
+		table.sort(used, function(a, b) return a.Name < b.Name end)
 		local spacing = 200
 		for index, slot in ipairs(used) do
 			slot.UITransformComponent.anchoredPosition = Vector2((index - (#used + 1) / 2) * spacing, slot.UITransformComponent.anchoredPosition.y)
@@ -374,7 +407,7 @@ script WorkshopUILogic extends Logic
 			self:SetText("Detail/Desc", _PresentationCopyCatalogLogic:Text("ui.soulstone.craft_desc"))
 		else
 			self:SetText("Detail/Meta", _PresentationCopyCatalogLogic:Text("ui.facility.workshop.tier." .. tostring(gear.tier)) .. " · "
-				.. _PresentationCopyCatalogLogic:Text(gear.useContext == "COMBAT" and "ui.facility.workshop.use_combat" or "ui.facility.workshop.use_map")
+				.. _PresentationCopyCatalogLogic:Text(self:UseKey(gear))
 				.. " · " .. _PresentationCopyCatalogLogic:Format("ui.facility.workshop.owned", { gear.owned or 0 }))
 			self:SetText("Detail/Desc", _GrowthItemCatalogLogic:ItemDescription(snapshot, gear.gearId))
 		end

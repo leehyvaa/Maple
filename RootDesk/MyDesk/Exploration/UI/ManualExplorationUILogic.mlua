@@ -183,7 +183,7 @@ script ManualExplorationUILogic extends Logic
 	property integer SpikePathStep = 1
 	property boolean MiniGameDragLogged = false
 	property any ActiveActivity = nil
-	property string SelectedDungeonId = "DUN_LOW_FOREST"
+	property string SelectedDungeonId = "DUN_NLOW_FOREST"
 	property string SelectedDungeonName = ""
 	property string SelectedSquadId = "squad-01"
 	property boolean AutoReplayActive = false
@@ -769,6 +769,7 @@ script ManualExplorationUILogic extends Logic
 				-- A spent port has no exit left; only an unused, opened port escapes.
 				local used = manual.environment.portsUsed ~= nil and manual.environment.portsUsed[party.nodeId] == true
 				local opened = _ManualExplorationMapViewPolicyLogic:IsPortOpened(manual)
+					or _ManualExplorationMapViewPolicyLogic:IsMidBossPortOpen(manual, party.nodeId)
 				if opened and not used then
 					self:SendCommand("OPEN_REST_PORTS", "")
 				end
@@ -1034,6 +1035,7 @@ script ManualExplorationUILogic extends Logic
 			if isvalid(tip) then _UILogic:SetSiblingIndex(tip.UITransformComponent, 1000000) end
 		end
 		if isvalid(self.HeaderClosureText) then self:WireClosureTip(self.HeaderClosureText.Entity.Parent) end
+		self:RefreshEraseTraceToggle()
 		if isvalid(self.EscapeButton) then
 			if self.NodeFunctionChoiceOpen or (isvalid(self.EncounterRoot) and self.EncounterRoot.Enable) then self.EscapeButton.Entity.Enable = false end
 		end
@@ -1342,7 +1344,8 @@ script ManualExplorationUILogic extends Logic
 		return {
 			{ name = "TacticalSupplyBtn", label = "ui.manual.tactical_supply", cmd = "REST" },
 			{ name = "TacticalAmbushBtn", label = "ui.manual.tactical_ambush", cmd = "AMBUSH" },
-			{ name = "TacticalTraceBtn", label = "ui.manual.tactical_trace", cmd = "REMOVE_TRACE" },
+			-- Erasing traces became a move option (2026-10-25); recon took its slot.
+			{ name = "TacticalReconBtn", label = "ui.manual.tactical_recon", cmd = "RECON" },
 		}
 	end
 
@@ -1475,7 +1478,7 @@ script ManualExplorationUILogic extends Logic
 		if not self.Action2ContextEnabled then return end
 		local route = _ManualExplorationMapViewPolicyLogic:ResolveContextCommand(self.Manual, 2)
 		if route.enabled == false then return end
-		if route.command == "WAIT" then
+		if route.command == "TACTICAL_MENU" then
 			self:ToggleTacticalMenu()
 			return
 		end
@@ -1513,11 +1516,59 @@ script ManualExplorationUILogic extends Logic
 			log("DE-MANUAL NODE_CLICK_BLOCKED reason=" .. plan.reason .. " target=" .. tostring(targetNodeId))
 			return
 		end
-		self.PendingMoveFrom = plan.fromNodeId
+		-- The map's 흔적 지우기 check alone decides whether this move covers its tracks (no prompt, 2026-10-25).
+		self:SendMove(plan.fromNodeId, targetNodeId, self:IsEraseTraceAuto())
+	end
+	@ExecSpace("ClientOnly")
+	method void SendMove(string fromNodeId, string targetNodeId, boolean eraseTrace)
+		-- Sends one MOVE_PARTY; the "|ERASE_TRACE" suffix asks the server to move without leaving footprints.
+		self.PendingMoveFrom = fromNodeId
 		self.PendingMoveTo = targetNodeId
 		self:SetNodeButtonsEnabled(false)
 		log("DE-MANUAL NODE_CLICK target=" .. targetNodeId)
-		self:SendCommand("MOVE_PARTY", targetNodeId)
+		log("[VRF] DE-MANUAL MOVE_SEND target=" .. targetNodeId .. " erase=" .. tostring(eraseTrace))
+		self:SendCommand("MOVE_PARTY", eraseTrace and (targetNodeId .. "|ERASE_TRACE") or targetNodeId)
+	end
+	@ExecSpace("ClientOnly")
+	method boolean IsEraseTraceAuto()
+		-- The 흔적 지우기 check is client-side and lasts for this run only.
+		local runId = self.Run ~= nil and (self.Run.runId or "") or ""
+		return runId ~= "" and self._T.EraseTraceAutoRunId == runId
+	end
+	@ExecSpace("ClientOnly")
+	method void SetEraseTraceAuto(boolean enabled)
+		self._T.EraseTraceAutoRunId = enabled and self.Run ~= nil and (self.Run.runId or "") or nil
+		log("[VRF] DE-MANUAL ERASE_TRACE_AUTO on=" .. tostring(enabled == true))
+		self:RefreshEraseTraceToggle()
+	end
+	@ExecSpace("ClientOnly")
+	method void RefreshEraseTraceToggle()
+		-- The "흔적 지우기( )/(v)" button right of the supply bar switches the automatic erase; hidden in replays.
+		local chip = isvalid(self.HeaderSupplyText) and self.HeaderSupplyText.Entity.Parent or nil
+		local header = isvalid(chip) and chip.Parent or nil
+		local toggle = isvalid(header) and header:GetChildByName("EraseTraceToggle", false) or nil
+		if not isvalid(toggle) then return end
+		if self._T.eraseToggleEntity ~= toggle and isvalid(toggle.ButtonComponent) then
+			self._T.eraseToggleEntity = toggle
+			self._T.eraseToggleHandler = toggle:ConnectEvent(ButtonClickEvent, function()
+				if self.AutoReplayActive or _LiveAutoExplorationHandoffLogic:HasLiveJob() then return end
+				self:SetEraseTraceAuto(not self:IsEraseTraceAuto())
+				-- The first press explains the check once per account with the usual help film (seen cards never return).
+				_FeatureIntroCardLogic:RaiseTrigger("MANUAL_DUNGEON:ERASE_TRACE")
+			end)
+		end
+		toggle.Enable = self.Run ~= nil and not self.AutoReplayActive and not _LiveAutoExplorationHandoffLogic:HasLiveJob()
+		if isvalid(toggle.TextGUIRendererComponent) then
+			toggle.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Format("ui.manual.erase_move.toggle",
+				{ self:IsEraseTraceAuto() and "v" or " " })
+		end
+	end
+	@ExecSpace("ClientOnly")
+	method void UnwireEraseTraceControls()
+		-- Releases the toggle button handler at end of life.
+		local toggle = self._T.eraseToggleEntity
+		if isvalid(toggle) and self._T.eraseToggleHandler ~= nil then toggle:DisconnectEvent(ButtonClickEvent, self._T.eraseToggleHandler) end
+		self._T.eraseToggleEntity, self._T.eraseToggleHandler = nil, nil
 	end
 	@ExecSpace("ClientOnly")
 	method void AnimatePartyMarker(string fromNodeId, string toNodeId)
@@ -1656,7 +1707,9 @@ script ManualExplorationUILogic extends Logic
 			and not self.AbandonConfirmOpen and (recovering or not encounterPending)
 		self:SetNodeButtonsEnabled(interactionEnabled and not recovering)
 		if isvalid(self.Action1Button) and isvalid(self.Action1Button.Entity) then
+			-- The camp slot stays hidden since 야영하기 was retired (2026-10-24); replay Next and boss retry still reuse it.
 			self.Action1Button.Entity.Enable = not self.HideCombatContextActions
+				and (self.Action1ContextVisible ~= false or self.AutoReplayActive)
 			self.Action1Button.Enable = interactionEnabled and self.Action1ContextEnabled and self.Action1ContextVisible ~= false
 		end
 		if isvalid(self.Action2Button) and isvalid(self.Action2Button.Entity) then
@@ -1728,6 +1781,7 @@ script ManualExplorationUILogic extends Logic
 			_ManualRewardSummaryHandoffLogic:Reset("MANUAL_END_PLAY")
 			self:UnwireSupplyWarningTip()
 			self:UnwireClosureTip()
+			self:UnwireEraseTraceControls()
 			_ManualExplorationRequestPollSupportLogic:SupportOnEndPlay("default")
 			_ManualExplorationViewRegistryLogic:ClearContext("default")
 			_ManualExplorationMapGraphPresenterLogic:Install("default", nil)
@@ -1856,6 +1910,7 @@ script ManualExplorationUILogic extends Logic
 			self:SetSupplyWarningTip(chip, false)
 		end
 		if isvalid(self.HeaderClosureText) then self:SetClosureTip(self.HeaderClosureText.Entity.Parent, false) end
+		self._T.EraseTraceAutoRunId = nil
 		_ExplorationJournalPresenterLogic:ResetSession()
 		_ExplorationResourceDeltaPresenterLogic:ResetSession()
 		_ManualExplorationBagUILogic:ResetSession("default")

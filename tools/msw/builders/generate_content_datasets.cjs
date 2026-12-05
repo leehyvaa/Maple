@@ -260,6 +260,8 @@ const liveDungeons = loadLiveDungeonCatalog(path.join(ROOT, "master/live_dungeon
 // Supported grades and graphs are validated by the loader; this file does not list dungeon ids.
 const dungeons = liveDungeons.dungeons;
 const legacyOrderedDungeons = liveDungeons.eventPoolOrder;
+// DungeonCatalogData also carries the merged rows (2026-10-24); every per-dungeon pool stays standard-only.
+const catalogDungeonRows = liveDungeons.catalogRows;
 const dungeonMonsterPoolRows = [];
 
 // The dungeon encounter roster is authored, not derived.
@@ -300,8 +302,8 @@ for (const dungeonId of dungeonIdsInOrder) {
   assert(seenPoolDungeonIds.has(dungeonId), `dungeon monster pool missing for ${dungeonId}`);
 }
 
-requireMinimum(manifest, "DungeonCatalogData", dungeons);
-uniqueBy(dungeons, "dungeonId", "dungeon");
+requireMinimum(manifest, "DungeonCatalogData", catalogDungeonRows);
+uniqueBy(catalogDungeonRows, "dungeonId", "dungeon");
 for (const dungeon of dungeons) {
   const pool = dungeonMonsterPoolRows.filter((row) => row.dungeonId === dungeon.dungeonId);
   assert(pool.filter((row) => row.monsterRole === "NORMAL").length >= normalPoolMinRows, `${dungeon.dungeonId} requires the configured minimum NORMAL species`);
@@ -485,7 +487,7 @@ for (const row of [...monsters, ...events, ...choices]) {
 const generatedTables = new Map([
   ["MonsterFullData", monsters],
   ["MonsterEncounterPoolData", monsterEncounterRows],
-  ["DungeonCatalogData", dungeons],
+  ["DungeonCatalogData", catalogDungeonRows],
   ["DungeonMonsterPoolData", dungeonMonsterPoolRows],
   ["DungeonHiddenBossPoolData", hiddenBossRows(legacyOrderedDungeons)],
   ["EventData", events],
@@ -507,7 +509,7 @@ for (const [name, rows] of generatedTables) requireMinimum(manifest, name, rows)
 
 queueCsv("MonsterFullData.csv", ["monsterId", "displayName", "sourceGrade", "sourceGradeOrder", "themeId", "monsterKind", "hp", "attack", "damageType", "attackIntervalMs", "physicalReductionBp", "magicReductionBp", "dodgeBp", "elementDefenseJson", "basicAttackJson", "patternsJson", "dropTableId", "localeKey", "experienceLOW", "experienceMID", "experienceHIGH", "experienceTOP"], monsters);
 queueCsv("MonsterEncounterPoolData.csv", ["poolId", "encounterId", "encounterWeight", "slotOrder", "monsterId", "minCount", "maxCount"], monsterEncounterRows);
-queueCsv("DungeonCatalogData.csv", ["dungeonId", "grade", "gradeOrder", "themeId", "displayName", "recommendedPower", "nodeMapId", "nodeCount", "durationMs", "environmentSummary", "enabled"], dungeons);
+queueCsv("DungeonCatalogData.csv", ["dungeonId", "grade", "gradeOrder", "themeId", "displayName", "recommendedPower", "nodeMapId", "nodeCount", "durationMs", "environmentSummary", "enabled", "outerSourceDungeonId", "innerSourceDungeonId", "dispatchable"], catalogDungeonRows);
 queueCsv("DungeonMonsterPoolData.csv", ["dungeonId", "monsterId", "monsterRole", "weight"], dungeonMonsterPoolRows);
 queueCsv("DungeonHiddenBossPoolData.csv", ["dungeonId", "monsterId", "weight", "mobility"], hiddenBossRows(legacyOrderedDungeons));
 queueCsv("EventData.csv", ["eventId", "displayName", "poolKind", "themeId", "weight", "localeKey", "hiddenBossTriggerId", "notificationLocaleKey", "promptLocaleKey"], events);

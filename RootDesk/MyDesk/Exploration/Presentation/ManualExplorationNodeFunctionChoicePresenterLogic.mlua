@@ -76,8 +76,13 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 			end
 			return attempt.state ~= "FAILED"
 		end
-		-- The walk to the node and any other request finish first; the arrival render after them retries.
-		if walkFrom ~= "" and walkFrom ~= playerParty.nodeId or facadeView.GetRequestPhase() ~= "IDLE" then return true end
+		-- The walk to the node and any other request finish first. The move's last render runs before its request is
+		-- released, so OnUpdate renders this key again once both are done (2026-10-25: the ambush used to wait for the
+		-- next tap, which the server rejected before finally starting the fight).
+		if walkFrom ~= "" and walkFrom ~= playerParty.nodeId or facadeView.GetRequestPhase() ~= "IDLE" then
+			self._T.ambushRetryKey = key
+			return true
+		end
 		attempt = { key = key, state = "SCHEDULED" }
 		self._T.ambushConfirm = attempt
 		local presenter = self
@@ -200,6 +205,8 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- A deferred ambush confirm renders again as soon as the walk and the request it waited for are over.
+		if self._T.ambushRetryKey ~= nil then self:RetryDeferredAmbush() end
 		-- Automatic exploration never waits for the viewer to acknowledge an informational rest notice.
 		if not self.RestNoticeOpen or self.RestNoticeAutoCloseRemaining <= 0 then return end
 		self.RestNoticeAutoCloseRemaining = math.max(0, self.RestNoticeAutoCloseRemaining - delta)
@@ -215,6 +222,27 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 		self._T.restRunId = nil
 		self._T.restSequence = nil
 		self._T.ambushConfirm = nil
+		self._T.ambushRetryKey = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RetryDeferredAmbush()
+		-- Renders the held ambush once the map is idle again; a different run, node or version drops the retry.
+		local view = _ManualExplorationViewRegistryLogic:GetContext("default")
+		local party = view ~= nil and view.GetPlayerParty() or nil
+		local run = view ~= nil and view.GetRun() or nil
+		local manual = view ~= nil and view.GetManual() or nil
+		if party == nil or run == nil or manual == nil or _UIScreenStateLogic.CurrentScreen ~= "MANUAL_DUNGEON"
+			or tostring(run.runId or "") .. "|" .. tostring(party.nodeId or "") .. "|" .. tostring(run.version or "")
+				~= self._T.ambushRetryKey then
+			self._T.ambushRetryKey = nil
+			return
+		end
+		local walkFrom = manual.presentationObservationNodeId or ""
+		if walkFrom ~= "" and walkFrom ~= party.nodeId or view.GetRequestPhase() ~= "IDLE" then return end
+		self._T.ambushRetryKey = nil
+		log("[VRF] DE-MANUAL AMBUSH_AUTO_CONFIRM_RETRY node=" .. tostring(party.nodeId or ""))
+		view.RenderNodeFunctionChoice(party)
 	end
 
 	@ExecSpace("ClientOnly")

@@ -108,8 +108,10 @@ script AutoTreasureHunterStrategyLogic extends Logic
 						reason = "TREASURE_HUNTER_CHEST_REENTER" }
 				end
 			end
-			-- Another squad holds the claim: camp on the prize rather than wandering off.
-			return { status = "RUNNING", command = "WAIT", argument = "", nodeId = party.nodeId,
+			-- Another squad holds the claim: AI squads never camp (2026-10-24), so step off and come back later.
+			local away = _AutoExplorationPathfindingLogic:ChooseRetreatNeighbor(run, chestNodeId, party.lastNodeId or "")
+			if away == chestNodeId then return nil end
+			return { status = "RUNNING", command = "MOVE_PARTY", argument = away, nodeId = away,
 				reason = "TREASURE_HUNTER_CHEST_BUSY" }
 		end
 		return self:MoveToward(run, party, chestNodeId, "TREASURE_HUNTER_CHEST_MOVE")
@@ -169,8 +171,8 @@ script AutoTreasureHunterStrategyLogic extends Logic
 		end
 		if exit.nodeId == party.nodeId then
 			if exit.usable ~= true then
-				return { status = "RUNNING", command = "WAIT", argument = "", nodeId = party.nodeId,
-					reason = "TREASURE_HUNTER_EXIT_WAIT" }
+				-- A closed exit is not waited on (2026-10-24): the tree moves on and returns once it opens.
+				return nil
 			end
 			local command = "OPEN_REST_PORTS"
 			if exit.exitKind == "CENTRAL_GATE" then

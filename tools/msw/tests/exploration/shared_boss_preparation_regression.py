@@ -213,7 +213,7 @@ class SharedBossPreparation(unittest.TestCase):
         h.load_class('CoreSchemaLogic')
         h.load_class('PlayerRunStateSupportLogic',{'SupportStartPreparedCombat'})
         h.lua.execute('''
-            _ExplorationRunQueryLogic={GetBossNodeId=function() return 'N1' end}
+            _ExplorationRunQueryLogic={GetBossNodeId=function() return 'N1' end,GetMainBossNodeId=function() return 'N1' end}
             local d=_SharedBossEncounterDomainLogic
             local r=makeRun();local p=r.parties.P01
             p.snapshots={p.snapshots[1],{characterId='c2',maxHp=100,hp=100},{characterId='c3',maxHp=100,hp=100}}
@@ -258,7 +258,7 @@ class SharedBossPreparation(unittest.TestCase):
     def test_first_entry_and_late_entry_wait_without_authority_mutation(self):
         h = boot()
         h.lua.execute('''
-            _ExplorationRunQueryLogic={GetBossNodeId=function() return 'N1' end}
+            _ExplorationRunQueryLogic={GetBossNodeId=function() return 'N1' end,GetMainBossNodeId=function() return 'N1' end}
             _HeadlessCombatLogic.EmitBattleSpawnCues=function(self,units,cues)
                 for _,u in ipairs(units) do table.insert(cues,{type='SPAWN',unitId=u.id,
                     partyId=u.partyId,team=u.team,cell=u.cell,boss=u.boss,currentHp=u.hp}) end

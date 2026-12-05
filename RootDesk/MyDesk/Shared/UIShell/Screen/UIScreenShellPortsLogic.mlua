@@ -306,9 +306,13 @@ script UIScreenShellPortsLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void InstallPartyStatusHudUILogicPorts()
-		-- A player portrait tap on the map opens that member's dungeon equipment window (2026-10-22).
+		-- A player portrait tap on the map opens that member's dungeon equipment window (2026-10-22), unless a
+		-- healing potion from the bag is waiting for its target (2026-10-24).
 		_PartyStatusHudUILogic:RegisterPortraitClickPort({
-			open = function(memberIndex) _DungeonEquipmentUILogic:Open("default", memberIndex) end
+			open = function(memberIndex)
+				if _ManualExplorationBagUILogic:TryUsePotionOn("default", memberIndex) then return end
+				_DungeonEquipmentUILogic:Open("default", memberIndex)
+			end
 		})
 	end
 

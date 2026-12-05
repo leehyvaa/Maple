@@ -39,8 +39,10 @@ script DungeonEventLogic extends Logic
 		local snapshots = party.snapshots or {}
 		local aggregation = choice.aggregation or "HIGHEST"
 		local effectiveStat = self:GetEffectiveStat(snapshots, choice.stat, aggregation)
+		-- Merged runs check against the grade of the band the squad stands in.
+		local checkGrade = _MergedDungeonPolicyLogic:ResolveNodeGrade(run, party.nodeId or "")
 		local requiredStat = _DungeonExplorationRulesLogic:GetExplorationRequiredStat(
-			run.dungeonGrade or "LOWER", choice.difficulty, run.dungeonTheme or "FOREST")
+			checkGrade ~= "" and checkGrade or "LOWER", choice.difficulty, run.dungeonTheme or "FOREST")
 		if aggregation == "SUM" or aggregation == "TOTAL" then
 			aggregation = "SUM"
 			requiredStat *= math.max(1, #snapshots)
@@ -118,8 +120,7 @@ script DungeonEventLogic extends Logic
 			return false
 		end
 		if eventData.containsEarthquakeOp == true or eventData.id == "evt_dungeon_earthquake" then
-			local earthquakeActive = _ManualExplorationEnvironmentDomainLogic:IsEarthquakeActive(run)
-			if earthquakeActive or #_ManualExplorationEnvironmentDomainLogic:SupportCollectEarthquakeEdgeCandidates(run) < 1 then
+			if not _ManualExplorationEnvironmentDomainLogic:CanTriggerEarthquake(run) then
 				return false
 			end
 		end
@@ -148,7 +149,8 @@ script DungeonEventLogic extends Logic
 		if run.eventHistory.consumed == nil then
 			run.eventHistory.consumed = { schemaVersion = 1 }
 		end
-		local dungeonId = run.dungeonId or ""
+		-- Merged runs draw from the pool of the band's source dungeon.
+		local dungeonId = _MergedDungeonPolicyLogic:ResolveNodeDungeonId(run, nodeId or "")
 		if string.sub(dungeonId, 1, 8) == "DUN_MUT_" then
 			local difficulty = run.environment ~= nil and run.environment.mutationDifficulty or nil
 			if difficulty == nil or difficulty.monsterTier == nil then return nil end

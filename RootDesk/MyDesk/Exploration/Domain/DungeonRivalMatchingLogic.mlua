@@ -79,4 +79,29 @@ script DungeonRivalMatchingLogic extends Logic
 			targetCount = #parties, bandCounts = plan.counts, anchorPower = anchor,
 			playerPower = request.playerPower or 0, matchingRule = "DUNGEON_LOADOUT_V3" }
 	end
+
+	@ExecSpace("ServerOnly")
+	method table AppendOtherWave(table sameMatch, table request)
+		-- Merged dungeons: the player's own wave keeps the DB-backed match; the other wave is generated around its
+		-- own source's recommended power (no second DB query) and appended after it, which is the order the run
+		-- uses to split the waves. Generated ids get the wave suffix so they never collide with the first match.
+		if sameMatch == nil or sameMatch.ok == false or (request.rivalCount or 0) < 1 then return sameMatch end
+		local other = self:BuildMatch({ snapshots = {}, nowUtcMs = request.nowUtcMs, rivalCount = request.rivalCount,
+			playerPower = request.playerPower, recommendedPower = request.recommendedPower,
+			reference = request.reference or {}, ownerId = request.ownerId or "", seed = request.seed or 0 })
+		if other.ok ~= true then return other end
+		for _, party in ipairs(other.parties) do
+			party.snapshotId = tostring(party.snapshotId or "") .. ":" .. tostring(request.wave or "")
+			table.insert(sameMatch.parties, party)
+		end
+		sameMatch.npcCount = (sameMatch.npcCount or 0) + other.npcCount
+		sameMatch.targetCount = #sameMatch.parties
+		local bandCounts = sameMatch.bandCounts or {}
+		for band, count in pairs(other.bandCounts or {}) do bandCounts[band] = (bandCounts[band] or 0) + count end
+		sameMatch.bandCounts = bandCounts
+		sameMatch.otherWaveRivalCount = #other.parties
+		log("DE-MATCH WAVE_APPENDED wave=" .. tostring(request.wave) .. " anchor=" .. tostring(other.anchorPower)
+			.. " rivals=" .. tostring(#other.parties) .. " total=" .. tostring(#sameMatch.parties))
+		return sameMatch
+	end
 end

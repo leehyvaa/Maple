@@ -34,6 +34,11 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property ButtonComponent EditDifficultyButton = "d3d0b9b8-5e40-4d65-8824-b91b00785213"
 
+	-- Merged dungeons (2026-10-24): the advance/rear wave toggle in the dungeon preview.
+	property Entity WaveToggleEntity = "06cb7841-9bda-4280-b617-a8ad51c87d9b"
+	property ButtonComponent WaveAdvanceButton = "167b9d9a-ea57-4324-9730-43fc27ab7e28"
+	property ButtonComponent WaveRearButton = "45ab3187-232f-4e61-9498-654250fed13a"
+
 	property table MutationConfigs = {}
 
 	property ButtonComponent Dungeon1Button = "f5d5a95c-41a9-4ea5-8c28-a31ab2840c31"
@@ -237,6 +242,8 @@ script ExpeditionDispatchUILogic extends Logic
 		c.MutationButton = view.MutationButton
 		c.TowerButton = view.TowerButton
 		c.EditDifficultyButton = view.EditDifficultyButton
+		c.WaveAdvanceButton = view.WaveAdvanceButton
+		c.WaveRearButton = view.WaveRearButton
 		c.Dungeon1Button = view.Dungeon1Button
 		c.Dungeon2Button = view.Dungeon2Button
 		c.Dungeon3Button = view.Dungeon3Button
@@ -379,6 +386,7 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		c.ToggleMember = function(index) view:ToggleMember(index) end
 		c.OpenDifficultyEdit = function() view:OpenDifficultyEdit() end
+		c.SelectWave = function(wave) view:SelectWave(wave) end
 		c.OpenEquipmentChange = function() view:OpenEquipmentChange() end
 		c.ConfirmCurrentStep = function() view:ConfirmCurrentStep() end
 		c.ConfirmManualEmergencyExit = function() view:ConfirmManualEmergencyExit() end
@@ -460,8 +468,11 @@ script ExpeditionDispatchUILogic extends Logic
 			if bucket == nil then
 				log_warning("DE-DISPATCH UNSUPPORTED_GRADE dungeon=" .. tostring(dungeon.dungeonId)
 					.. " grade=" .. tostring(grade))
-			elseif dungeon.enabled == true then
+			elseif dungeon.enabled == true and dungeon.dispatchable ~= false then
+				-- Retired classic rows (2026-10-24 merge) stay in the snapshot for running expeditions and history,
+				-- but take no new dispatch.
 				table.insert(bucket, { dungeonId = dungeon.dungeonId, grade = grade,
+					merged = (dungeon.innerSourceDungeonId or "") ~= "",
 					themeId = dungeon.themeId,
 					dungeonName = _PresentationCopyCatalogLogic:ContentText(
 						"dungeon", dungeon.dungeonId, dungeon.displayName),
@@ -841,6 +852,33 @@ script ExpeditionDispatchUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SelectWave(string wave)
+		-- Records the advance/rear choice for the selected merged dungeon and repaints the toggle.
+		if self.SelectedDungeon == nil or self.SelectedDungeon.merged ~= true then return end
+		_ExpeditionWaveSelectionLogic:Select(self.SelectedDungeon.dungeonId, wave)
+		self:RefreshWaveToggle()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshWaveToggle()
+		-- The toggle shows on the dungeon step for a merged dungeon only, with the chosen wave highlighted.
+		if not isvalid(self.WaveToggleEntity) then return end
+		local dungeon = self.SelectedDungeon
+		local shown = dungeon ~= nil and dungeon.merged == true and self.CurrentStep == "DUNGEON"
+		self.WaveToggleEntity.Enable = shown
+		if not shown then return end
+		local wave = _ExpeditionWaveSelectionLogic:GetWave(dungeon.dungeonId)
+		if isvalid(self.WaveAdvanceButton) then
+			self:SetButtonText(self.WaveAdvanceButton, _PresentationCopyCatalogLogic:Text("ui.dispatch.wave.advance"))
+			self:SetChoiceButtonVisual(self.WaveAdvanceButton, wave ~= "REAR")
+		end
+		if isvalid(self.WaveRearButton) then
+			self:SetButtonText(self.WaveRearButton, _PresentationCopyCatalogLogic:Text("ui.dispatch.wave.rear"))
+			self:SetChoiceButtonVisual(self.WaveRearButton, wave == "REAR")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OpenDifficultyEdit()
 		if self.RequestPhase ~= "IDLE" or not _UIScreenRequestSessionLogic:CanRequest(self._T.dispatchSession) then return end
 		if self.SelectedDungeon == nil or self.SelectedDungeon.grade ~= "MUTATION" then return end
@@ -867,23 +905,35 @@ script ExpeditionDispatchUILogic extends Logic
 		self:SetChoiceButtonVisual(self.IntermediateButton, self.SelectedGrade == "INTERMEDIATE")
 		self:SetChoiceButtonVisual(self.UpperButton, self.SelectedGrade == "UPPER")
 		self:SetChoiceButtonVisual(self.HighestButton, self.SelectedGrade == "HIGHEST")
+		-- The merged dungeons (2026-10-24) retired every HIGHEST row, so that tab shows only while it lists one.
+		self.HighestButton.Entity.Enable = self.CatalogByGrade == nil or #(self.CatalogByGrade.HIGHEST or {}) > 0
 		if isvalid(self.MutationButton) then
 			-- Mutation dungeons are not launch-verified: the grade tab shows only in Maker.
 			self.MutationButton.Entity.Enable = _LaunchFeatureGateLogic:IsMakerOnlyVisible()
 			self:SetChoiceButtonVisual(self.MutationButton, self.SelectedGrade == "MUTATION")
 		end
 		if isvalid(self.TowerButton) then
-			-- The tower tab shows once the server sends its block and moves up into the mutation slot whenever
-			-- the Maker-only mutation tab is hidden, so the grade column never has a gap.
-			local transform = self.TowerButton.Entity.UITransformComponent
-			if self._T.towerTabY == nil then self._T.towerTabY = transform.anchoredPosition.y end
-			local y = self._T.towerTabY
-			if isvalid(self.MutationButton) and not self.MutationButton.Entity.Enable then
-				y = self.MutationButton.Entity.UITransformComponent.anchoredPosition.y
-			end
-			transform.anchoredPosition = Vector2(transform.anchoredPosition.x, y)
+			-- The tower tab shows once the server sends its block.
 			self.TowerButton.Entity.Enable = self.CatalogByGrade ~= nil and #(self.CatalogByGrade.TOWER or {}) > 0
 			self:SetChoiceButtonVisual(self.TowerButton, self.SelectedGrade == "TOWER")
+		end
+		-- Visible tabs fill the authored slots from the top, so a hidden tab never leaves a gap in the column.
+		local column = { self.LowerButton, self.IntermediateButton, self.UpperButton, self.HighestButton,
+			self.MutationButton, self.TowerButton }
+		if self._T.gradeTabSlots == nil then
+			self._T.gradeTabSlots = {}
+			for _, button in ipairs(column) do
+				if isvalid(button) then table.insert(self._T.gradeTabSlots, button.Entity.UITransformComponent.anchoredPosition.y) end
+			end
+		end
+		local slot = 0
+		for _, button in ipairs(column) do
+			if isvalid(button) and button.Entity.Enable then
+				slot += 1
+				local transform = button.Entity.UITransformComponent
+				local y = self._T.gradeTabSlots[slot] or transform.anchoredPosition.y
+				transform.anchoredPosition = Vector2(transform.anchoredPosition.x, y)
+			end
 		end
 	end
 
@@ -957,6 +1007,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if isvalid(self.EditDifficultyButton) then
 			self.EditDifficultyButton.Entity.Enable = isMutation and isOpenToday and self.CurrentStep == "DUNGEON" and requestIdle
 		end
+		self:RefreshWaveToggle()
 		if self.SelectedDungeon == nil then
 			return
 		end
@@ -1414,7 +1465,8 @@ script ExpeditionDispatchUILogic extends Logic
 			dungeonName = self.SelectedDungeon.dungeonName, grade = self.SelectedDungeon.grade,
 			themeId = self.SelectedDungeon.themeId, nodeCount = self.SelectedDungeon.nodeCount,
 			loadingTicket = "manual-entry-" .. _UtilLogic:NewGuid(),
-			tacticalGearIds = _TacticalLoadoutUILogic:ConsumeLoadoutCsv("DISPATCH") }
+			-- A manual start also carries the chosen healing potions into the exploration bag (2026-10-24).
+			tacticalGearIds = _TacticalLoadoutUILogic:ConsumeLoadoutCsv("DISPATCH", true) }
 		if self.SelectedDungeon.grade == "MUTATION" then
 			payload.mutationDifficulty = self:GetMutationConfig(self.SelectedDungeon.dungeonId)
 		end
@@ -1462,7 +1514,7 @@ script ExpeditionDispatchUILogic extends Logic
 			dungeonName = self.SelectedDungeon.dungeonName, grade = self.SelectedDungeon.grade,
 			themeId = self.SelectedDungeon.themeId, nodeCount = self.SelectedDungeon.nodeCount,
 			-- 탐험 시작 dispatches directly while the auto disposition picker is hidden (2026-10-16).
-			startIntent = true, tacticalGearIds = _TacticalLoadoutUILogic:ConsumeLoadoutCsv("DISPATCH") }
+			startIntent = true, tacticalGearIds = _TacticalLoadoutUILogic:ConsumeLoadoutCsv("DISPATCH", false) }
 		if self.SelectedDungeon.grade == "MUTATION" then
 			payload.mutationDifficulty = self:GetMutationConfig(self.SelectedDungeon.dungeonId)
 		end
@@ -1512,6 +1564,7 @@ script ExpeditionDispatchUILogic extends Logic
 			local isMutation = self.SelectedDungeon ~= nil and self.SelectedDungeon.grade == "MUTATION"
 			self.EditDifficultyButton.Entity.Enable = isMutation and step == "DUNGEON"
 		end
+		self:RefreshWaveToggle()
 		self.DetailText.Entity.Enable = false
 		_ExpeditionDispatchRosterViewSupportLogic:HideMonsterDrops()
 		-- Loading status belongs only in the centered footer; the header describes completed steps.

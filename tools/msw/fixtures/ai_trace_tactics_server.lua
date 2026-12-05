@@ -80,21 +80,16 @@ executeCase("sequence", function()
         observe(run, actor, other, "F01", false)
         _ManualExplorationPartyDomainLogic:RecordPartyTraceAt(run, actor, "F01", "F02", "F01", "MOVE")
         _ManualExplorationPartyDomainLogic:RecordPartyTraceAt(run, actor, "F04", "F04", "F05", "MOVE")
+        -- In-place trace erasing was retired (2026-10-25): the squad takes the stance straight away.
         local decision = _AutoExplorationDecisionLogic:TickStrategyPlan(run, actor)
-        check(decision.command == "REMOVE_TRACE", actorId .. " cleanup first " .. tostring(decision.reason))
+        check(decision.command == "AMBUSH", actorId .. " stance first " .. tostring(decision.reason))
         actor = apply(run, actorId, decision)
-        check(not _AutoExplorationTacticsLogic:HasOwnIncidentTraces(run, actor), "incident traces erased")
-        check(#run.traces.F04 == 1, "remote own trace preserved")
-        decision = _AutoExplorationDecisionLogic:TickStrategyPlan(run, actor)
-        check(decision.command == "AMBUSH", actorId .. " stance after cleanup " .. tostring(decision.reason))
-        actor = apply(run, actorId, decision)
+        check(#run.traces.F04 == 1 and #run.traces.F01 >= 1, "own traces stay where they were")
         check(actor.ambushNodeId == "F01", "stance applied")
+        -- AI squads have no WAIT (2026-10-24): once the stance stands the clue is handled and the squad moves on.
         decision = _AutoExplorationDecisionLogic:TickStrategyPlan(run, actor)
-        check(decision.command == "WAIT" and decision.reason == "TRACE_AMBUSH_WAIT", "bounded waiting")
-        local untilTick = actor.autoStrategyState.traceTactics.holdUntilTick
-        run.elapsedTicks = untilTick
-        decision = _AutoExplorationDecisionLogic:TickStrategyPlan(run, actor)
-        check(string.find(decision.reason or "", "TRACE_AMBUSH", 1, true) == nil, "hold ends")
+        check(decision.command ~= "WAIT" and string.find(decision.reason or "", "TRACE_AMBUSH", 1, true) == nil,
+            "no hold after stance " .. tostring(decision.command) .. " " .. tostring(decision.reason))
         check(actor.autoStrategyState.traceTactics.lastHandledKey ~= "", "same clue consumed")
     end
 end)
@@ -163,7 +158,6 @@ executeCase("encounter", function()
     -- Equal senses before stance: a stationary ambusher gets the normal +10, no unconditional surprise.
     for _, snapshot in ipairs(hunter.snapshots) do snapshot.stats.sense = 10 end
     check(_ManualExplorationPartyDomainLogic:ApplyAmbush(run, hunter).ok, "ambush stance")
-    _ManualExplorationPartyDomainLogic:EraseOwnTraces(run, hunter)
     local stop = _ManualExplorationEncounterDomainLogic:PrepareSquadEncounter(run, entrant, hunter, "NODE_DEFERRED")
     check(stop == "RIVAL_REPLAY" and run.pendingRivalBattle.attackerPartyId == hunter.partyId, "normal sensing path starts rival surprise attack")
     check(run.pendingRivalBattle.ambushAgainstPlayer == true, "actual attacker owns surprise")
@@ -188,10 +182,7 @@ executeCase("boss_camp", function()
     local choice = _AutoExplorationDecisionLogic:BtBossVicinityCamp(run, actor, hunt)
     check(choice ~= nil and choice.command == "AMBUSH", "known boss approach prepares stance")
     check(_ManualExplorationPartyDomainLogic:ApplyAmbush(run, actor).ok, "boss approach stance applied")
-    choice = _AutoExplorationDecisionLogic:BtBossVicinityCamp(run, actor, hunt)
-    check(choice.command == "WAIT", "boss approach waits")
-    run.elapsedTicks = actor.autoStrategyState.traceTactics.holdUntilTick
-    check(_AutoExplorationDecisionLogic:BtBossVicinityCamp(run, actor, hunt) == nil, "boss camp ends")
+    check(_AutoExplorationDecisionLogic:BtBossVicinityCamp(run, actor, hunt) == nil, "boss camp ends without waiting")
     check(_AutoExplorationDecisionLogic:BtBossVicinityCamp(run, actor, hunt) == nil, "unchanged boss clue cannot immediately rearm")
     actor.autoStrategyState.traceTactics = nil; run.environment.bossDefeated = true
     check(_AutoExplorationDecisionLogic:BtBossVicinityCamp(run, actor, hunt) == nil, "dead boss does not attract ambush")
@@ -237,7 +228,7 @@ executeCase("dispatch", function()
     observe(run, actor, other, "F01", false)
     _ManualExplorationPartyDomainLogic:RecordPartyTraceAt(run, actor, "F01", "F02", "F01", "MOVE")
     actor.autoStrategyState.currentObjectiveNodeId = "F04"
-    for _, command in ipairs({ "REMOVE_TRACE", "AMBUSH" }) do
+    for _, command in ipairs({ "AMBUSH" }) do
         local result = _ManualExplorationSimulationDomainLogic:SupportAdvanceNpcPartyStep(run, run.parties.P02,
             "P01", run.graphSchemaVersion, run.runRuleVersion, run.runRulesVersion)
         check(result.ok, "NPC dispatch " .. tostring(result.code))
@@ -252,8 +243,8 @@ executeCase("dispatch", function()
         local summary = { playerMoveCount = 0, rivalMoveCount = 0, encounterCount = 0 }
         local result = _AutoExplorationSimulationLogic:SimulateFrozenSnapshotStep(run, summary, "PARTY_HUNT", "")
         check(result.ok, "auto dispatch " .. tostring(result.code))
-        check(run.parties.P01.autoStrategyState.lastCommand == "REMOVE_TRACE", "auto chooses cleanup live=" .. tostring(live))
-        check(not _AutoExplorationTacticsLogic:HasOwnIncidentTraces(run, run.parties.P01), "auto command executes cleanup")
+        check(run.parties.P01.autoStrategyState.lastCommand == "AMBUSH", "auto takes the stance live=" .. tostring(live))
+        check(run.parties.P01.ambushNodeId == "F01", "auto command executes the stance")
     end
 end)
 log("[VRF] AI_TRACE_PASS case=" .. requestedCase .. " checks=" .. tostring(checks) .. " storageWrites=0")

@@ -30,7 +30,8 @@ script NodeLootUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table GetRows(table c, string nodeId)
-		-- Loot rows the server projected for a node (visited nodes and their neighbors only).
+		-- Loot rows the server projected for a node (only the squad's own node carries rows; remembered pouches
+		-- elsewhere have none).
 		local manual = c ~= nil and c.GetManual() or nil
 		local store = manual ~= nil and manual.nodeLoot ~= nil and manual.nodeLoot[nodeId] or nil
 		return type(store) == "table" and (store.rows or {}) or {}

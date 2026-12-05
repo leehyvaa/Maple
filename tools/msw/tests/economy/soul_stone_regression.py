@@ -183,6 +183,36 @@ class SoulStoneRegression(unittest.TestCase):
             assert(support:GetPayloadCompatibilityCode(data) == 'INVENTORY_STATE_INVALID')
         ''')
 
+    def test_new_account_starters_wear_empty_stones_and_released_accounts_get_none(self):
+        # 2026-10-24: only the new-account default carries starter stones; a regrant never duplicates or rebinds.
+        self.h.load_class('InventoryDefaultDataDomainLogic', {'GrantStarterSoulStones'})
+        self.h.lua.execute('''
+            _CharacterProgressionRepositoryLogic = { GetStarterRoster = function()
+                return { { characterId = 'char-a' }, { characterId = 'char-b' }, { characterId = 'char-c' } } end }
+            local data = { soulStones = { schemaVersion = 1 }, equippedSoulStonesByCharacter = { schemaVersion = 1 } }
+            _InventoryDefaultDataDomainLogic:GrantStarterSoulStones(data)
+            local count = 0
+            for id, stone in pairs(data.soulStones) do
+                if id ~= 'schemaVersion' then
+                    count = count + 1
+                    assert(stone.origin == 'STARTER' and not policy:HasOccupiedSocket(stone.engravingSockets), id)
+                end
+            end
+            assert(count == 9, count)
+            for _, stem in ipairs({ 'a', 'b', 'c' }) do
+                local worn = policy:EquippedSoulStones(data, 'char-' .. stem)
+                assert(#worn == 3 and worn[1].color == 'RED' and worn[2].color == 'BLUE' and worn[3].color == 'GREEN', stem)
+                assert(data.equippedSoulStonesByCharacter['char-' .. stem].red == 'soul-starter:' .. stem .. '-red')
+            end
+            data.equippedSoulStonesByCharacter['char-a'].red = ''
+            _InventoryDefaultDataDomainLogic:GrantStarterSoulStones(data)
+            count = 0
+            for id in pairs(data.soulStones) do if id ~= 'schemaVersion' then count = count + 1 end end
+            assert(count == 9 and data.equippedSoulStonesByCharacter['char-a'].red == 'soul-starter:a-red')
+            local live = released(); migrate(live)
+            for id in pairs(live.soulStones) do assert(string.find(id, 'soul-starter:', 1, true) == nil, id) end
+        ''')
+
 
 if __name__ == '__main__':
     unittest.main()

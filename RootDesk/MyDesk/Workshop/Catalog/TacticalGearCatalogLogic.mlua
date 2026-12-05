@@ -24,7 +24,10 @@ script TacticalGearCatalogLogic extends Logic
 		local data = _GameDataRepositoryLogic:GetTable("TacticalGearData")
 		if data == nil or data:GetRowCount() < 1 then return self:FailLoad("TACTICAL_GEAR_DATASET_MISSING") end
 		local rows, order = {}, {}
-		local kinds = { HEAL_POTION = "COMBAT", SMOKE_BOMB = "COMBAT", SCOUT_CIRCLE = "MAP", TRAP_KIT = "MAP" }
+		-- The combat heal was renamed 회복 마법진 (RECOVERY_CIRCLE) on 2026-10-24 with its saved gear ids unchanged;
+		-- HEALING_POTION is the bag item crafted alongside, carried in the exploration bag instead of a loadout slot.
+		local kinds = { RECOVERY_CIRCLE = "COMBAT", SMOKE_BOMB = "COMBAT", SCOUT_CIRCLE = "MAP", TRAP_KIT = "MAP",
+			HEALING_POTION = "BAG" }
 		for row = 1, data:GetRowCount() do
 			local enabled = data:GetCell(row, "enabled")
 			if enabled ~= "true" and enabled ~= "false" then return self:FailLoad("TACTICAL_GEAR_ENABLED_INVALID") end
@@ -45,18 +48,23 @@ script TacticalGearCatalogLogic extends Logic
 					gold = self:ReadRequiredInteger(data, row, "costGold", 0, 100000000),
 					low_ore = self:ReadRequiredInteger(data, row, "costLowOre", 0, 1000000),
 					high_ore = self:ReadRequiredInteger(data, row, "costHighOre", 0, 1000000),
-					rare_resource = self:ReadRequiredInteger(data, row, "costRareResource", 0, 1000000)
+					rare_resource = self:ReadRequiredInteger(data, row, "costRareResource", 0, 1000000),
+					-- Edible gear (potion, recovery and scouting circles) costs mana blooms instead of ore (2026-10-26).
+					mana_bloom_green = self:ReadRequiredInteger(data, row, "costLowBloom", 0, 1000000),
+					mana_bloom_blue = self:ReadRequiredInteger(data, row, "costMidBloom", 0, 1000000),
+					mana_bloom_violet = self:ReadRequiredInteger(data, row, "costHighBloom", 0, 1000000)
 				}
 			}
 			if entry.gearId == "" or rows[entry.gearId] ~= nil or kinds[entry.kind] == nil
 				or kinds[entry.kind] ~= entry.useContext or entry.tier == nil or entry.effectBp == nil
 				or entry.radius == nil or entry.durationActions == nil or entry.moveCredits == nil
 				or entry.sortOrder == nil or entry.cost.gold == nil or entry.cost.low_ore == nil
-				or entry.cost.high_ore == nil or entry.cost.rare_resource == nil
+				or entry.cost.high_ore == nil or entry.cost.rare_resource == nil or entry.cost.mana_bloom_green == nil
+				or entry.cost.mana_bloom_blue == nil or entry.cost.mana_bloom_violet == nil
 				or #entry.iconRuid ~= 32 or string.match(entry.iconRuid, "^[0-9a-f]+$") == nil then
 				return self:FailLoad("TACTICAL_GEAR_ROW_INVALID:" .. tostring(row))
 			end
-			if (entry.kind == "HEAL_POTION" or entry.kind == "TRAP_KIT") and entry.effectBp < 1 then
+			if (entry.kind == "RECOVERY_CIRCLE" or entry.kind == "TRAP_KIT" or entry.kind == "HEALING_POTION") and entry.effectBp < 1 then
 				return self:FailLoad("TACTICAL_GEAR_EFFECT_INVALID:" .. entry.gearId)
 			end
 			if entry.kind == "SCOUT_CIRCLE" and (entry.radius < 1 or entry.durationActions < 1) then

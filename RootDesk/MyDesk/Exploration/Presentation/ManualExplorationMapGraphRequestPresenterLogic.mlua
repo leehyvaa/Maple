@@ -272,6 +272,8 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			if c.GetMutationDifficulty() ~= nil then
 				runContext = "MUTATION:" .. _HttpService:JSONEncode(c.GetMutationDifficulty())
 			end
+			-- A merged dungeon's rear-wave choice rides on the context (2026-10-24).
+			runContext = _ExpeditionWaveSelectionLogic:AppendManualContext(runContext, plan.request.dungeonId or "")
 			bridge.LastRequestContext = "MANUAL" _GameRequestBridgeExplorationLogic:RequestStartRun(bridge,plan.request.version, c.TrackDiagnosticRequest("StartRun", c.GetPendingRequestId(), "DUNGEON", plan.request.dungeonId), runContext, plan.request.dungeonId, plan.request.squadId, c.GetTacticalLoadout())
 		end
 	end

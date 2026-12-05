@@ -81,6 +81,13 @@ const categoryTranslations = {
     "zh-tw": "探險出發",
     "es": "Iniciar exploración"
   },
+  "마나 정제소": {
+    "en": "Mana Refinery",
+    "ja": "マナ精製所",
+    "zh-cn": "魔力精炼所",
+    "zh-tw": "魔力精煉所",
+    "es": "Refinería de maná"
+  },
   "제작소": {
     "en": "Workshop",
     "ja": "工房",

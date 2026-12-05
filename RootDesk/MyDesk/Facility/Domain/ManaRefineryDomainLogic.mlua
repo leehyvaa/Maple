@@ -1,0 +1,154 @@
+@Logic
+script ManaRefineryDomainLogic extends Logic
+
+	-- Mana refinery (2026-10-26). Lives in the lifecycle record as two optional fields that older code keeps
+	-- untouched: facilities.refinery (level, slots = level) and manaRefinery { slots, bank }. A slot holds one
+	-- resonator and counts whole production intervals since sinceMs; stones stop at the slot cap until sold.
+	-- Unequipping moves the slot's finished stones to the bank so nothing made is lost.
+	property table StoneByResonator = { mana_resonator_low = "low_mana_stone", mana_resonator_mid = "mid_mana_stone",
+		mana_resonator_high = "high_mana_stone" }
+
+	property table ResonatorOrder = { "mana_resonator_low", "mana_resonator_mid", "mana_resonator_high" }
+
+	property table StoneOrder = { "low_mana_stone", "mid_mana_stone", "high_mana_stone" }
+
+	method boolean IsResonator(string itemId)
+		-- True for the three resonator ids a slot accepts.
+		return self.StoneByResonator[itemId or ""] ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetRules()
+		-- Authored production interval, per-slot cap and slot ceiling.
+		return { intervalMs = _ExplorationRuleCatalogLogic:GetInteger("MANA_REFINERY_PRODUCTION_INTERVAL_MS"),
+			slotCap = _ExplorationRuleCatalogLogic:GetInteger("MANA_REFINERY_SLOT_CAP_STONES"),
+			maxSlots = _ExplorationRuleCatalogLogic:GetInteger("MANA_REFINERY_MAX_SLOTS") }
+	end
+
+	method string GetValidationCode(table state)
+		-- Rejects a declared future schema or a malformed record; an absent record is a new refinery.
+		if state == nil then return "OK" end
+		if type(state) ~= "table" then return "MANA_REFINERY_STATE_INVALID" end
+		if state.schemaVersion ~= nil and state.schemaVersion ~= 1 then return "MANA_REFINERY_SCHEMA_UNSUPPORTED" end
+		for _, key in ipairs({ "slots", "bank" }) do
+			local record = state[key]
+			if record ~= nil and (type(record) ~= "table" or (record.schemaVersion ~= nil and record.schemaVersion ~= 1)) then
+				return "MANA_REFINERY_STATE_INVALID"
+			end
+		end
+		for key, slot in pairs(state.slots or {}) do
+			if key ~= "schemaVersion" and (type(slot) ~= "table" or not self:IsResonator(slot.resonatorId)
+				or type(slot.sinceMs) ~= "number") then
+				return "MANA_REFINERY_SLOT_INVALID"
+			end
+		end
+		for key, quantity in pairs(state.bank or {}) do
+			if key ~= "schemaVersion" and (type(quantity) ~= "number" or quantity < 0) then
+				return "MANA_REFINERY_BANK_INVALID"
+			end
+		end
+		return "OK"
+	end
+
+	method table EnsureState(table lifecycle)
+		-- Adds the refinery fields to a lifecycle record without touching anything already there.
+		lifecycle.facilities = lifecycle.facilities or {}
+		if lifecycle.facilities.refinery == nil then lifecycle.facilities.refinery = 1 end
+		if lifecycle.manaRefinery == nil then lifecycle.manaRefinery = { schemaVersion = 1 } end
+		local state = lifecycle.manaRefinery
+		state.schemaVersion = 1
+		if state.slots == nil then state.slots = { schemaVersion = 1 } end
+		if state.bank == nil then state.bank = { schemaVersion = 1 } end
+		return state
+	end
+
+	method integer GetLevel(table lifecycle)
+		-- Refinery level; a record written before the refinery existed is level 1.
+		local facilities = lifecycle ~= nil and lifecycle.facilities or nil
+		return math.max(1, math.floor(facilities ~= nil and facilities.refinery or 1))
+	end
+
+	method integer GetSlotCount(table lifecycle, integer maxSlots)
+		-- Level N opens N slots, never past the authored ceiling.
+		return math.min(maxSlots, self:GetLevel(lifecycle))
+	end
+
+	method integer CountProduced(table slot, integer nowMs, table rules)
+		-- Whole intervals since the slot started counting, capped; a clock that ran backwards counts nothing.
+		local elapsed = math.max(0, nowMs - math.floor(slot.sinceMs or nowMs))
+		local made = math.floor(slot.stored or 0) + elapsed // math.max(1, rules.intervalMs)
+		return math.min(rules.slotCap, made)
+	end
+
+	method integer GetNextMs(table slot, integer nowMs, table rules)
+		-- Milliseconds until the slot's next stone; zero once the slot is full.
+		if self:CountProduced(slot, nowMs, rules) >= rules.slotCap then return 0 end
+		local elapsed = math.max(0, nowMs - math.floor(slot.sinceMs or nowMs))
+		return rules.intervalMs - elapsed % math.max(1, rules.intervalMs)
+	end
+
+	method table CountPending(table lifecycle, integer nowMs, table rules)
+		-- Stones waiting to be sold: every slot's finished stones plus the bank, by stone id.
+		local totals = { low_mana_stone = 0, mid_mana_stone = 0, high_mana_stone = 0 }
+		local state = lifecycle.manaRefinery or {}
+		for key, slot in pairs(state.slots or {}) do
+			if key ~= "schemaVersion" then
+				local stoneId = self.StoneByResonator[slot.resonatorId]
+				totals[stoneId] += self:CountProduced(slot, nowMs, rules)
+			end
+		end
+		for _, stoneId in ipairs(self.StoneOrder) do
+			totals[stoneId] += math.max(0, math.floor((state.bank or {})[stoneId] or 0))
+		end
+		return totals
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Equip(table lifecycle, integer slotIndex, string resonatorId, integer nowMs, table rules)
+		-- Places one resonator into an open, empty slot; the caller spends the item in the same unit of work.
+		local state = self:EnsureState(lifecycle)
+		if not self:IsResonator(resonatorId) then return { ok = false, code = "MANA_RESONATOR_INVALID" } end
+		if slotIndex < 1 or slotIndex > self:GetSlotCount(lifecycle, rules.maxSlots) then
+			return { ok = false, code = "MANA_REFINERY_SLOT_LOCKED" }
+		end
+		local key = tostring(slotIndex)
+		if state.slots[key] ~= nil then return { ok = false, code = "MANA_REFINERY_SLOT_OCCUPIED" } end
+		state.slots[key] = { resonatorId = resonatorId, sinceMs = nowMs, stored = 0 }
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Unequip(table lifecycle, integer slotIndex, integer nowMs, table rules)
+		-- Takes the resonator out; its finished stones stay in the refinery bank.
+		local state = self:EnsureState(lifecycle)
+		local key = tostring(slotIndex)
+		local slot = state.slots[key]
+		if slot == nil then return { ok = false, code = "MANA_REFINERY_SLOT_EMPTY" } end
+		local stoneId = self.StoneByResonator[slot.resonatorId]
+		local produced = self:CountProduced(slot, nowMs, rules)
+		state.bank[stoneId] = math.max(0, math.floor(state.bank[stoneId] or 0)) + produced
+		state.slots[key] = nil
+		return { ok = true, code = "OK", resonatorId = slot.resonatorId, banked = produced }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Collect(table lifecycle, integer nowMs, table rules)
+		-- Removes every finished stone. A slot keeps its partial progress; a full slot restarts from now.
+		local state = self:EnsureState(lifecycle)
+		local totals = self:CountPending(lifecycle, nowMs, rules)
+		for key, slot in pairs(state.slots) do
+			if key ~= "schemaVersion" then
+				local produced = self:CountProduced(slot, nowMs, rules)
+				local since = math.floor(slot.sinceMs or nowMs)
+				if produced >= rules.slotCap or nowMs < since then
+					slot.sinceMs = nowMs
+				else
+					slot.sinceMs = since + ((nowMs - since) // math.max(1, rules.intervalMs)) * rules.intervalMs
+				end
+				slot.stored = 0
+			end
+		end
+		state.bank = { schemaVersion = 1 }
+		return totals
+	end
+end

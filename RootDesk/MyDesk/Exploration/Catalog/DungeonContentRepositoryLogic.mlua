@@ -31,6 +31,8 @@ script DungeonContentRepositoryLogic extends Logic
 
 	property table ContentThemeOrder = nil
 
+	property table DungeonContentAliases = nil
+
 	property boolean DungeonContentReady = false
 
 	@ExecSpace("ServerOnly")
@@ -119,6 +121,7 @@ script DungeonContentRepositoryLogic extends Logic
 		self.ContentThemes = result.contentThemes
 		self.ContentThemeAliases = result.contentThemeAliases
 		self.ContentThemeOrder = result.contentThemeOrder
+		self.DungeonContentAliases = result.dungeonContentAliases or {}
 		self.DungeonContentReady = true
 		return true
 	end
@@ -133,15 +136,24 @@ script DungeonContentRepositoryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string ResolveContentDungeonId(string dungeonId)
+		-- Maps a dungeon id to the classic id whose content rows it reads: mutation dungeons to their encounter
+		-- pool, merged dungeons to their inner (higher) source. Classic ids resolve to themselves.
+		local resolvedId = dungeonId or ""
+		if string.sub(resolvedId, 1, 8) == "DUN_MUT_" then
+			return _MutationCatalogLogic:ResolveEncounterPool(resolvedId, "HIGHEST")
+		end
+		local aliases = self.DungeonContentAliases or {}
+		return aliases[resolvedId] or resolvedId
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetDungeonMonsterPool(string dungeonId, string role)
 		-- Returns the cached weighted monster pool for one dungeon and role.
 		if not self:EnsureLoaded() then
 			return {}
 		end
-		local resolvedId = dungeonId
-		if string.sub(resolvedId or "", 1, 8) == "DUN_MUT_" then
-			resolvedId = _MutationCatalogLogic:ResolveEncounterPool(resolvedId, "HIGHEST")
-		end
+		local resolvedId = self:ResolveContentDungeonId(dungeonId)
 		local pool = self.DungeonMonsterPools[resolvedId]
 		if pool == nil then
 			return {}
@@ -153,20 +165,14 @@ script DungeonContentRepositoryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetDungeonHiddenBossPool(string dungeonId)
 		if not self:EnsureLoaded() then return {} end
-		local resolvedId = dungeonId
-		if string.sub(resolvedId or "", 1, 8) == "DUN_MUT_" then
-			resolvedId = _MutationCatalogLogic:ResolveEncounterPool(resolvedId, "HIGHEST")
-		end
+		local resolvedId = self:ResolveContentDungeonId(dungeonId)
 		return _MasterDataValueLogic:CopyValue(self.DungeonHiddenBossPools[resolvedId] or {})
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetDungeonDimensionalBossPool(string dungeonId)
 		if not self:EnsureLoaded() then return {} end
-		local resolvedId = dungeonId
-		if string.sub(resolvedId or "", 1, 8) == "DUN_MUT_" then
-			resolvedId = _MutationCatalogLogic:ResolveEncounterPool(resolvedId, "HIGHEST")
-		end
+		local resolvedId = self:ResolveContentDungeonId(dungeonId)
 		return _MasterDataValueLogic:CopyValue(self.DungeonDimensionalBossPools[resolvedId] or {})
 	end
 
@@ -227,7 +233,7 @@ script DungeonContentRepositoryLogic extends Logic
 		if not self:EnsureLoaded() then
 			return {}
 		end
-		local pool = self.EventPools[dungeonId]
+		local pool = self.EventPools[self:ResolveMergedContentDungeonId(dungeonId)]
 		if pool == nil then
 			return {}
 		end
@@ -240,12 +246,19 @@ script DungeonContentRepositoryLogic extends Logic
 		if not self:EnsureLoaded() then
 			return { commonWeight = 0, themeWeight = 0 }
 		end
-		local pool = self.EventPools[dungeonId]
+		local pool = self.EventPools[self:ResolveMergedContentDungeonId(dungeonId)]
 		if pool == nil then
 			log_error("DE-DATA EVENT_POOL_MISSING dungeon=" .. tostring(dungeonId))
 			return { commonWeight = 0, themeWeight = 0 }
 		end
 		return { commonWeight = pool.commonWeight, themeWeight = pool.themeWeight }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveMergedContentDungeonId(string dungeonId)
+		-- Event pools never resolved mutation ids; only the merged alias applies to them.
+		local aliases = self.DungeonContentAliases or {}
+		return aliases[dungeonId or ""] or (dungeonId or "")
 	end
 
 	@ExecSpace("ServerOnly")

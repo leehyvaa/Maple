@@ -71,6 +71,39 @@ class NodeLootRegression(unittest.TestCase):
             return {str(k): decode(v) for k, v in value.items()}
         return json.dumps(decode(self.lua.globals()[name]), sort_keys=True)
 
+    def test_squad_sees_a_pouch_only_by_standing_on_it_and_remembers_it_until_it_returns(self):
+        # 2026-10-25: an unvisited neighbor's pouch used to show; a remembered pouch now stays drawn (not tappable)
+        # after leaving or after someone else empties it, and is forgotten only on standing there again.
+        self.load('RootDesk/MyDesk/Exploration/State/PlayerRunStateClientProjectionSupportLogic.mlua',
+            '_Projection', {'ProjectClientNodeLoot'})
+        self.lua.execute('''
+            local P=_Projection
+            local function project() return P:ProjectClientNodeLoot(manual, player, {}) end
+            rival.recoveredResources.high_ore=1
+            assert(loot:DropRows(manual,rival,'N2',bag:BuildOrderedBagRows(rival),'ROUTED').ok)
+            assert(loot:EnforceAllBags(manual).ok)
+            assert(player.lootSighted==nil and project().N2==nil, 'a pouch on an unvisited node must stay hidden')
+            player.nodeId='N2'
+            assert(loot:EnforceAllBags(manual).ok)
+            assert(player.lootSighted.N2==true)
+            local here=project().N2
+            assert(here~=nil and here.remembered==nil and #here.rows>0, 'the pouch underfoot carries its rows')
+            player.nodeId='N1'
+            assert(loot:EnforceAllBags(manual).ok)
+            local away=project().N2
+            assert(away~=nil and away.remembered==true and away.rows==nil, 'a left pouch stays as a remembered mark')
+            rival.nodeId='N2'; rival.recoveredResources={}; rival.recoveredItems=bag:CreateRecoveredItems()
+            loot.SlotLimit=function() return 20 end
+            assert(loot:AutoCollect(manual,rival).ok)
+            assert(manual.nodeLoot.N2==nil, 'the rival emptied the node')
+            assert(loot:EnforceAllBags(manual).ok)
+            assert(project().N2.remembered==true, 'an emptied pouch is still remembered until the squad returns')
+            player.nodeId='N2'
+            assert(project().N2==nil, 'standing on the emptied node shows no pouch')
+            assert(loot:EnforceAllBags(manual).ok)
+            assert(player.lootSighted==nil, 'the emptied memory is removed rather than kept as an empty table')
+        ''')
+
     def test_legacy_runs_keep_uncapped_bags(self):
         self.lua.execute('manual.nodeLootRuleVersion=nil;player.recoveredResources.high_ore=1')
         before = self.snapshot('manual')

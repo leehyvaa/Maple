@@ -56,7 +56,7 @@ node tools/msw/gate_report.cjs <saved-report.json> [failure-filter]
 
 ## 보관
 
-현재 배포 게이트는 `node tools/msw/live_resilience_gate.cjs --live-base 24652947a --scope six --summary <프로젝트 밖 JSON 경로>`로 실행한다. 실제 Server RPC192개(2026-10-23 영혼석·전술 장비·무한의탑·리그 1:1 대전·공방 RPC 반영 후)와 사용자 지정 여섯 완료 조건만 판정하며 내부 callback/표시 함수의 전수 증거는 차단 조건이 아니다. `--scan-only`는 실행 없는 조사이며 NOT_RUN을 포함하므로 배포 통과가 아니다. `--snapshot <이미 로컬에 있는 계정 사본>`은 운영 DB 접근 없이 승인된 사본을 읽는 기존 롤백 회귀에 전달된다. 이 게이트는 Maker·네트워크·운영 DB를 호출하지 않는다.
+현재 배포 게이트는 `node tools/msw/live_resilience_gate.cjs --live-base 24652947a --scope six --summary <프로젝트 밖 JSON 경로>`로 실행한다. 실제 Server RPC197개(2026-10-23 영혼석·전술 장비·무한의탑·리그 1:1 대전·공방 RPC, 2026-10-26 마나 정제소 RPC 5개 반영 후)와 사용자 지정 여섯 완료 조건만 판정하며 내부 callback/표시 함수의 전수 증거는 차단 조건이 아니다. `--scan-only`는 실행 없는 조사이며 NOT_RUN을 포함하므로 배포 통과가 아니다. `--snapshot <이미 로컬에 있는 계정 사본>`은 운영 DB 접근 없이 승인된 사본을 읽는 기존 롤백 회귀에 전달된다. 이 게이트는 Maker·네트워크·운영 DB를 호출하지 않는다.
 
 `fixtures/resilience/`의 기존77행·handler·scenario 전수 감사는 `--scope extended`로 보존한다. 현재 six 게이트도 skip·expected failure·빈 assertion을 PASS로 인정하지 않는다. 호스트 결과와 Maker의 실제 핵심 흐름·현재 라이브 왕복·같은 조건 비용을 구분하며, 필수 Maker 결과가 없으면 배포 준비 완료로 판정하지 않는다.
 

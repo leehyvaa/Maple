@@ -21,13 +21,27 @@ script TacticalGearLedgerSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table RefundLoadout(table party, PlayerResourceComponent resources, PlayerInventoryComponent inventory, string runId)
-		-- Returns every carried gear, used or not, when the run is cancelled before its first action.
+		-- Returns every carried gear, used or not, when the run is cancelled before its first action. Carried bag
+		-- potions (2026-10-24) come back as far as they are still in the bag; one used or dropped stays spent.
 		local gear = party ~= nil and party.tacticalGear or nil
-		if type(gear) ~= "table" or type(gear.slots) ~= "table" then return { ok = true, code = "OK", mutated = false } end
 		local amounts = {}
-		for _, slot in ipairs(gear.slots) do
+		for _, slot in ipairs(type(gear) == "table" and type(gear.slots) == "table" and gear.slots or {}) do
 			if type(slot) == "table" and (slot.gearId or "") ~= "" then
 				amounts[slot.gearId] = (amounts[slot.gearId] or 0) + 1
+			end
+		end
+		local carried = party ~= nil and party.carriedBagItems or nil
+		if type(carried) == "table" and type(carried.items) == "table" then
+			local inBag = {}
+			local recovered = type(party.recoveredItems) == "table" and party.recoveredItems.rows or nil
+			for _, item in ipairs(recovered or {}) do
+				if type(item) == "table" and item.kind == "CONSUMABLE" then
+					inBag[item.templateId or ""] = (inBag[item.templateId or ""] or 0) + math.max(0, math.floor(item.quantity or 0))
+				end
+			end
+			for gearId, quantity in pairs(carried.items) do
+				local back = math.min(math.max(0, math.floor(quantity or 0)), inBag[gearId] or 0)
+				if back > 0 then amounts[gearId] = (amounts[gearId] or 0) + back end
 			end
 		end
 		if next(amounts) == nil then return { ok = true, code = "OK", mutated = false } end

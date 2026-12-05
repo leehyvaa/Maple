@@ -16,14 +16,18 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 			return ""
 		end
 		local options = {}
+		local safeOptions = {}
 		for _, nodeId in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, party.nodeId)) do
 			if not _ExplorationRunQueryLogic:IsEdgeClosed(run, party.nodeId, nodeId) then
 				table.insert(options, nodeId)
+				if not self:IsQuakeWarnedNode(run, nodeId) then table.insert(safeOptions, nodeId) end
 			end
 		end
 		if #options == 0 then
 			return ""
 		end
+		-- A collapsing quake zone is walked around whenever another road is open.
+		if #safeOptions > 0 then options = safeOptions end
 		table.sort(options)
 		-- Derive the PNN party-ID field bounds from its persisted serialization shape.
 		local partyIdPrefix = "P"
@@ -38,11 +42,15 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsEarthquakeActive(table run)
-		-- True while any temporary earthquake edge override is still pending restore.
+		-- True while a quake zone is still warning, or while a pre-zone save still holds a temporary edge close.
+		-- Zone closures write permanent edge overrides with no restore tick; those never keep a quake active.
 		-- The closure clock is the dungeon-global elapsed tick, shared by node cooldowns.
 		local state = run ~= nil and run.environment ~= nil and run.environment.earthquakeState or nil
 		if state == nil then
 			return false
+		end
+		if self:IsQuakeZoneWarningActive(run) then
+			return true
 		end
 		local nowTick = math.max(0, math.floor(run ~= nil and run.elapsedTicks or 0))
 		local restoreTicks = state.restoreTicks or {}
@@ -51,13 +59,148 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 				return true
 			end
 		end
-		local overrides = state.overrides or {}
-		for edgeId, closed in pairs(overrides) do
-			if edgeId ~= "schemaVersion" and closed == true then
+		return false
+	end
+
+	method boolean IsQuakeZoneWarningActive(table run)
+		-- A quake zone glows red (and drains HP) from its trigger until its collapse tick is processed.
+		local state = run ~= nil and run.environment ~= nil and run.environment.earthquakeState or nil
+		local zone = state ~= nil and state.zone or nil
+		return zone ~= nil and zone.status == "WARNING"
+	end
+
+	method boolean IsQuakeWarnedNode(table run, string nodeId)
+		-- True for a node inside the warning quake zone, before it collapses.
+		if not self:IsQuakeZoneWarningActive(run) then return false end
+		local nodes = run.environment.earthquakeState.zone.nodes
+		return nodes ~= nil and nodeId ~= "schemaVersion" and nodes[nodeId] == true
+	end
+
+	method boolean IsQuakeClosedNode(table run, string nodeId)
+		-- True for a node a quake collapsed; nothing may enter or leave it for the rest of the run.
+		local state = run ~= nil and run.environment ~= nil and run.environment.earthquakeState or nil
+		local closed = state ~= nil and state.closedNodes or nil
+		return closed ~= nil and nodeId ~= "schemaVersion" and type(closed[nodeId]) == "number"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CanTriggerEarthquake(table run)
+		-- Event-pool gate: no quake already running, zones left in the per-run cap, and a zone to pick.
+		-- The legacy edge-candidate check stays as the dungeon's "has earthquakes" gate so the pool is unchanged.
+		if run == nil or run.environment == nil or self:IsEarthquakeActive(run) then return false end
+		if #self:SupportCollectEarthquakeEdgeCandidates(run) < 1 then return false end
+		local state = run.environment.earthquakeState
+		if state ~= nil and (state.zoneCount or 0) >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_ZONE_MAX_COUNT") then
+			return false
+		end
+		return #self:SupportCollectQuakeZoneNodes(run, (state ~= nil and state.cycle or 0) + 1) > 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportIsQuakeZoneExempt(table run, string nodeId)
+		-- The central boss seat, the altar and wherever a boss stands are never swallowed: a collapse must not
+		-- wall off the run's goal or strand a boss out of reach. Starts and rest ports in the fan go down with it
+		-- (the outer ring is mostly start and port leaves; sparing them would leave the zone a sliver).
+		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+		if node == nil then return true end
+		local kind = node.nodeType or ""
+		if kind == "BOSS" or kind == "BOSS_GATE" or kind == "ALTAR" then return true end
+		local graph = run.graph or {}
+		if nodeId == (graph.bossNodeId or "") or nodeId == (graph.hiddenBossNodeId or "")
+			or nodeId == (graph.dimensionalBossNodeId or "") then
+			return true
+		end
+		local env = run.environment or {}
+		if (env.hiddenBoss ~= nil and env.hiddenBoss.nodeId == nodeId)
+			or (env.dimensionalBoss ~= nil and env.dimensionalBoss.active == true and env.dimensionalBoss.nodeId == nodeId) then
+			return true
+		end
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			if party ~= nil and party.state == "ACTIVE" and party.bossEngaged == true and party.nodeId == nodeId then
 				return true
 			end
 		end
 		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportIsOpenGraphConnected(table run, table removed)
+		-- True when every node outside `removed` still reaches every other one over the authored links.
+		local remaining = {}
+		local count = 0
+		for _, nodeId in ipairs(run.graph ~= nil and (run.graph.nodeOrder or {}) or {}) do
+			if removed[nodeId] ~= true then
+				table.insert(remaining, nodeId)
+				count += 1
+			end
+		end
+		if count <= 1 then return true end
+		local seen = { [remaining[1]] = true }
+		local queue = { remaining[1] }
+		local head = 1
+		local reached = 1
+		while head <= #queue do
+			local nodeId = queue[head]
+			head += 1
+			for _, neighborId in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, nodeId)) do
+				if removed[neighborId] ~= true and seen[neighborId] ~= true then
+					seen[neighborId] = true
+					reached += 1
+					table.insert(queue, neighborId)
+				end
+			end
+		end
+		return reached == count
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportCollectQuakeZoneNodes(table run, integer cycle)
+		-- A seeded fan (MANUAL_EARTHQUAKE_ZONE_ARC_DEGREES wide, about a quarter of the map) from the map
+		-- centre. Outer nodes join first; a node joins only if the rest of the map stays one connected piece.
+		local result = {}
+		local ids = run.graph ~= nil and (run.graph.nodeOrder or {}) or {}
+		if #ids < 2 or run.frozenNodeLayout == nil then return result end
+		local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
+		for _, nodeId in ipairs(ids) do
+			local node = run.frozenNodeLayout[nodeId] or {}
+			minX = math.min(minX, node.x or 0); maxX = math.max(maxX, node.x or 0)
+			minY = math.min(minY, node.y or 0); maxY = math.max(maxY, node.y or 0)
+		end
+		local centerX, centerY = (minX + maxX) / 2, (minY + maxY) / 2
+		local arc = math.max(1, math.min(360, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_ZONE_ARC_DEGREES")))
+		local startAngle = _DeterministicRandomLogic:HashV1(run.seed or 0, "EARTHQUAKE_ZONE:" .. tostring(cycle)
+			.. ":" .. tostring(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_SEED_WEIGHT"))) % 360
+		local removed = {}
+		for nodeId, tick in pairs((run.environment.earthquakeState or {}).closedNodes or {}) do
+			if nodeId ~= "schemaVersion" and type(tick) == "number" then removed[nodeId] = true end
+		end
+		local candidates = {}
+		for _, nodeId in ipairs(ids) do
+			local node = run.frozenNodeLayout[nodeId] or {}
+			local dx, dy = (node.x or 0) - centerX, (node.y or 0) - centerY
+			local distance = dx * dx + dy * dy
+			if distance > 0 and removed[nodeId] ~= true and not self:SupportIsQuakeZoneExempt(run, nodeId) then
+				local angle = math.deg(math.atan(dy, dx)) % 360
+				if (angle - startAngle) % 360 < arc then
+					table.insert(candidates, { nodeId = nodeId, distance = distance })
+				end
+			end
+		end
+		table.sort(candidates, function(a, b)
+			if a.distance ~= b.distance then return a.distance > b.distance end
+			return a.nodeId < b.nodeId
+		end)
+		for _, candidate in ipairs(candidates) do
+			removed[candidate.nodeId] = true
+			if self:SupportIsOpenGraphConnected(run, removed) then
+				table.insert(result, candidate.nodeId)
+			else
+				removed[candidate.nodeId] = nil
+			end
+		end
+		table.sort(result)
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -88,9 +231,9 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean TriggerEarthquake(table runIn)
 		local run = runIn
-		-- Event-driven temporary close-only quake. While active, SelectEvent excludes this event.
-		-- Closure duration runs on the dungeon-global elapsed-tick clock (same clock as node
-		-- cooldowns), so rival parties consuming turns cannot shorten the window unpredictably.
+		-- Zone quake (2026-10-24): a fan of nodes turns red, drains the HP of squads standing in it, and
+		-- collapses for good after MANUAL_EARTHQUAKE_ZONE_WARNING_TICKS. While it warns, SelectEvent excludes
+		-- this event. The clock is the dungeon-global elapsed tick shared by node cooldowns.
 		if run == nil or run.environment == nil then
 			return false
 		end
@@ -107,58 +250,192 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 		end
 		state.overrides = state.overrides or { schemaVersion = 1 }
 		state.restoreTicks = state.restoreTicks or { schemaVersion = 1 }
-		local candidates = self:SupportCollectEarthquakeEdgeCandidates(run)
-		if #candidates == 0 then
-			log("DE-GDD10 EARTHQUAKE_SKIPPED reason=NO_CLOSEABLE_EDGES turn=" .. tostring(run.turn))
+		if (state.zoneCount or 0) >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_ZONE_MAX_COUNT") then
+			log("DE-GDD10 EARTHQUAKE_SKIPPED reason=ZONE_CAP turn=" .. tostring(run.turn))
 			return false
 		end
-		table.sort(candidates)
-		local closeCount = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_CLOSE_COUNT"))
-		closeCount = math.min(closeCount, #candidates)
-		local durationTicks = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_DURATION_TICKS"))
-		local declaration = run.environment.gimmicks ~= nil and run.environment.gimmicks.earthquake or nil
-		if declaration ~= nil and declaration.durationTicks ~= nil then
-			durationTicks = math.max(1, math.floor(declaration.durationTicks))
+		local cycle = (state.cycle or 0) + 1
+		local zoneNodeIds = self:SupportCollectQuakeZoneNodes(run, cycle)
+		if #zoneNodeIds == 0 then
+			log("DE-GDD10 EARTHQUAKE_SKIPPED reason=NO_ZONE_NODES turn=" .. tostring(run.turn))
+			return false
 		end
 		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
-		state.cycle = (state.cycle or 0) + 1
+		local warningTicks = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_ZONE_WARNING_TICKS"))
+		local nodes = { schemaVersion = 1 }
+		for _, nodeId in ipairs(zoneNodeIds) do nodes[nodeId] = true end
+		state.cycle = cycle
+		state.zoneVersion = 1
+		state.zoneCount = (state.zoneCount or 0) + 1
+		state.closedNodes = state.closedNodes or { schemaVersion = 1 }
+		state.zone = { schemaVersion = 1, cycle = cycle, status = "WARNING", nodes = nodes,
+			startTick = nowTick, closeTick = nowTick + warningTicks, drainMarks = { schemaVersion = 1 } }
 		state.lastActivationTurn = run.turn
 		state.lastActivationTick = nowTick
-		local closedIds = {}
-		local remaining = {}
-		for _, edgeId in ipairs(candidates) do
-			table.insert(remaining, edgeId)
-		end
-		local seedWeight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_SEED_WEIGHT")
-		for pickIndex = 1, closeCount do
-			if #remaining == 0 then
-				break
-			end
-			local pickSlot = ((run.seed + state.cycle * seedWeight + pickIndex * 31) % #remaining) + 1
-			local pick = remaining[pickSlot]
-			table.remove(remaining, pickSlot)
-			state.overrides[pick] = true
-			state.restoreTicks[pick] = nowTick + durationTicks
-			table.insert(closedIds, pick)
-		end
-		if #closedIds == 0 then
-			return false
-		end
-		state.activeEdgeId = closedIds[1]
-		state.restoreTick = state.restoreTicks[closedIds[1]] or (nowTick + durationTicks)
+		-- Older readers log these two fields; the zone keeps no single edge.
+		state.activeEdgeId = ""
+		state.restoreTick = nowTick + warningTicks
+		-- Squads already standing in the zone start their drain clock now.
+		self:SupportAccrueQuakeDrain(run, nowTick)
 		log("DE-GDD10 EARTHQUAKE_TRIGGERED turn=" .. tostring(run.turn)
 			.. " tick=" .. tostring(nowTick)
-			.. " cycle=" .. tostring(state.cycle)
-			.. " edges=" .. table.concat(closedIds, ",")
-			.. " durationTicks=" .. tostring(durationTicks)
-			.. " restoreTick=" .. tostring(nowTick + durationTicks))
+			.. " cycle=" .. tostring(cycle)
+			.. " zone=" .. table.concat(zoneNodeIds, ",")
+			.. " closeTick=" .. tostring(nowTick + warningTicks))
 		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportAccrueQuakeDrain(table run, integer nowTick)
+		-- Every full drain interval a squad has stood inside the warning zone takes one HP step off each
+		-- member. Marks start when the squad is first seen inside and drop once it walks out.
+		local zone = run.environment.earthquakeState.zone
+		local untilTick = math.min(nowTick, zone.closeTick or nowTick)
+		local interval = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_ZONE_DRAIN_INTERVAL_TICKS"))
+		local drainBp = math.max(0, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_ZONE_DRAIN_BP"))
+		zone.drainMarks = zone.drainMarks or { schemaVersion = 1 }
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			local inside = party ~= nil and party.state == "ACTIVE" and party.bossEngaged ~= true
+				and zone.nodes[party.nodeId or ""] == true
+			local mark = zone.drainMarks[partyId]
+			if not inside then
+				zone.drainMarks[partyId] = nil
+			elseif mark == nil then
+				zone.drainMarks[partyId] = { sinceTick = untilTick, drained = 0 }
+			else
+				local due = math.floor(math.max(0, untilTick - (mark.sinceTick or untilTick)) / interval)
+				local steps = due - (mark.drained or 0)
+				if steps > 0 and drainBp > 0 then
+					local result = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, 0 - drainBp * steps)
+					if result.ok ~= true then
+						log_error("DE-GDD10 EARTHQUAKE_DRAIN_FAILED party=" .. tostring(partyId) .. " code=" .. tostring(result.code))
+					else
+						if not Environment:IsPublishedPlay() then
+							log("[VRF] DE-QUAKE DRAIN party=" .. tostring(partyId) .. " node=" .. tostring(party.nodeId)
+								.. " steps=" .. tostring(steps) .. " avgAfterBp=" .. tostring(result.averageAfterBp)
+								.. " tick=" .. tostring(untilTick))
+						end
+					end
+				end
+				if steps > 0 then mark.drained = due end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportCloseQuakeZone(table run, integer nowTick)
+		-- The warning zone collapses: its nodes and every link touching them close for the rest of the run.
+		-- The links are written as permanent edge overrides so every reader (moves, routes, the client map and
+		-- builds that predate zones) sees the same closure.
+		local state = run.environment.earthquakeState
+		local zone = state.zone
+		self:SupportAccrueQuakeDrain(run, zone.closeTick or nowTick)
+		state.closedNodes = state.closedNodes or { schemaVersion = 1 }
+		local closedIds = {}
+		for nodeId, inZone in pairs(zone.nodes or {}) do
+			-- A boss that walked in during the warning keeps its node open so it stays reachable.
+			if nodeId ~= "schemaVersion" and inZone == true and not self:SupportIsQuakeZoneExempt(run, nodeId) then
+				state.closedNodes[nodeId] = nowTick
+				table.insert(closedIds, nodeId)
+			end
+		end
+		table.sort(closedIds)
+		for _, edge in ipairs(run.graph ~= nil and (run.graph.edgeOrder or {}) or {}) do
+			if self:IsQuakeClosedNode(run, edge.fromNodeId or "") or self:IsQuakeClosedNode(run, edge.toNodeId or "") then
+				state.overrides[edge.edgeId] = true
+				state.restoreTicks[edge.edgeId] = nil
+			end
+		end
+		zone.status = "CLOSED"
+		zone.closedTick = nowTick
+		zone.drainMarks = nil
+		state.restoreTick = 0
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			if party ~= nil and party.state == "ACTIVE" then
+				party.pendingWorldNotificationLocaleKey = "event.earthquake.zone_collapsed"
+				party.pendingWorldNotificationTurn = run.turn or 0
+			end
+		end
+		log("DE-GDD10 EARTHQUAKE_ZONE_CLOSED cycle=" .. tostring(zone.cycle) .. " tick=" .. tostring(nowTick)
+			.. " nodes=" .. table.concat(closedIds, ","))
+	end
+
+	@ExecSpace("ServerOnly")
+	method string FindQuakeExitStep(table run, string fromNodeId, boolean leaveWarning)
+		-- First hop of the shortest walk to the nearest node a squad may stay on. leaveWarning (a squad walking
+		-- out of the red zone) follows open links only and also leaves the zone; without it closed links are
+		-- crossed on purpose, which is how a squad caught by the collapse gets out. Ties go to the lower id.
+		local function safe(nodeId)
+			return not self:IsQuakeClosedNode(run, nodeId) and not (leaveWarning and self:IsQuakeWarnedNode(run, nodeId))
+		end
+		local firstHop = { [fromNodeId] = "" }
+		local queue = { fromNodeId }
+		local head = 1
+		while head <= #queue do
+			local nodeId = queue[head]
+			head += 1
+			local neighbors = _ExplorationRunQueryLogic:GetRunNeighbors(run, nodeId)
+			local sorted = {}
+			for _, neighborId in ipairs(neighbors) do table.insert(sorted, neighborId) end
+			table.sort(sorted)
+			for _, neighborId in ipairs(sorted) do
+				if firstHop[neighborId] == nil
+					and not (leaveWarning and _ExplorationRunQueryLogic:IsEdgeClosed(run, nodeId, neighborId)) then
+					firstHop[neighborId] = nodeId == fromNodeId and neighborId or firstHop[nodeId]
+					if safe(neighborId) then return firstHop[neighborId] end
+					table.insert(queue, neighborId)
+				end
+			end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportEvictFromClosedNodes(table run)
+		-- Squads still standing on a collapsed node are thrown to the nearest open node, as soon as no fight
+		-- or squad meeting holds them there. Nothing on the landing node fires, like a pushback.
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			local busy = party == nil or party.state ~= "ACTIVE" or party.bossEngaged == true
+				or party.pendingNodeBattle ~= nil or party.pendingSharedBoss ~= nil
+				or (party.pendingEncounter ~= nil and (party.pendingEncounter.kind or "NONE") ~= "NONE")
+			if not busy and self:IsQuakeClosedNode(run, party.nodeId or "") then
+				local previousNodeId = party.nodeId
+				local landing = previousNodeId
+				-- Walk the whole way out through the collapse in one throw.
+				local guard = #(run.graph ~= nil and (run.graph.nodeOrder or {}) or {})
+				while self:IsQuakeClosedNode(run, landing) and guard > 0 do
+					local step = self:FindQuakeExitStep(run, landing, false)
+					if step == "" then break end
+					landing = step
+					guard -= 1
+				end
+				if landing ~= previousNodeId and not self:IsQuakeClosedNode(run, landing) then
+					party.discoveredNodeTypes = party.discoveredNodeTypes or { schemaVersion = 1 }
+					party.discoveredNodeTypes[landing] = _ExplorationRunQueryLogic:GetDiscoveryNodeType(run, landing)
+					_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, landing, previousNodeId)
+					-- A retreat walks back to lastNodeId; it must not lead into the collapse.
+					party.lastNodeId = landing
+					party.pendingWorldNotificationLocaleKey = "event.earthquake.zone_evicted"
+					party.pendingWorldNotificationTurn = run.turn or 0
+					if party.partyId == run.playerPartyId then
+						local node = _ExplorationRunQueryLogic:GetNodeForRun(run, landing)
+						run.currentNodeType = node ~= nil and (node.nodeType or "") or ""
+					end
+					log("DE-GDD10 EARTHQUAKE_EVICTED party=" .. tostring(partyId) .. " from=" .. tostring(previousNodeId)
+						.. " to=" .. tostring(landing) .. " tick=" .. tostring(run.elapsedTicks or 0))
+				end
+			end
+		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method void UpdateEarthquake(table runIn)
 		local run = runIn
-		-- Expires temporary earthquake edge overrides after their dungeon-tick duration.
+		-- Expires pre-zone temporary edge overrides, runs the warning zone's drain and collapse, then
+		-- evicts squads left on collapsed nodes.
 		local state = run.environment ~= nil and run.environment.earthquakeState or nil
 		if state == nil then
 			return
@@ -178,6 +455,16 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 			table.sort(restored)
 			log("DE-GDD10 EARTHQUAKE_RESTORED edges=" .. table.concat(restored, ",")
 				.. " tick=" .. tostring(nowTick))
+		end
+		if self:IsQuakeZoneWarningActive(run) then
+			if nowTick >= (state.zone.closeTick or 0) then
+				self:SupportCloseQuakeZone(run, nowTick)
+			else
+				self:SupportAccrueQuakeDrain(run, nowTick)
+			end
+		end
+		if state.closedNodes ~= nil then
+			self:SupportEvictFromClosedNodes(run)
 		end
 		if not self:IsEarthquakeActive(run) then
 			state.activeEdgeId = ""

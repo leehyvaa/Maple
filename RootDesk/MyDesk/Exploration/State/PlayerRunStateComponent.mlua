@@ -872,7 +872,8 @@ script PlayerRunStateComponent extends Component
 			manualStartRequest.requestedRewardMode or "STANDARD",
 			manualStartRequest.rivalSnapshotCandidates or {},
 			manualStartRequest.mutationDifficulty,
-			manualStartRequest.tacticalLoadout or "")
+			manualStartRequest.tacticalLoadout or "",
+			manualStartRequest.expeditionWave or "")
 		if result.mutated == true and result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)
 		end
@@ -1051,7 +1052,7 @@ script PlayerRunStateComponent extends Component
 		if party.pendingActivity ~= nil and party.pendingActivity.kind == "EVENT" then
 			return { "EVENT_CHOICE" }
 		end
-		local options = { "WAIT" }
+		local options = { "AMBUSH", "RECON" }
 		for _, nodeId in ipairs(_ManualExplorationLogic:GetRunNeighbors(manual, party.nodeId)) do
 			table.insert(options, "MOVE:" .. nodeId)
 		end

@@ -59,6 +59,15 @@ script FacilityStatePolicyLogic extends Logic
 				and value < math.huge and (not exactInteger or _CoreSchemaLogic:IsRequestInteger(value)))
 		end
 		if not isCount(state.nextSequence, true) then return "LIFECYCLE_STATE_INVALID" end
+		-- Mana refinery (2026-10-26): optional level and record; ManaRefineryDomainLogic checks the rows before a write.
+		if type(state.facilities) == "table" and not isCount(state.facilities.refinery, true) then return "LIFECYCLE_STATE_INVALID" end
+		local refinery = state.manaRefinery
+		if refinery ~= nil then
+			local code = headerCode(refinery)
+			if code == "OK" then code = headerCode(refinery.slots) end
+			if code == "OK" then code = headerCode(refinery.bank) end
+			if code ~= "OK" then return code end
+		end
 		for _, spec in ipairs({ { key = "retirementContributions", count = "totalPoints" },
 			{ key = "retirementRewardTotals", count = "instructorClaims" } }) do
 			local record = state[spec.key]
@@ -93,7 +102,7 @@ script FacilityStatePolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table CreateState()
 		-- Executes the preserved CreateState contract inside this bounded service.
-		return { schemaVersion = self.CurrentSchemaVersion, facilities = { scout = 1, clinic = 1, academy = 1 },
+		return { schemaVersion = self.CurrentSchemaVersion, facilities = { scout = 1, clinic = 1, academy = 1, refinery = 1 },
 			jobs = { schemaVersion = 1 }, appliedOps = { schemaVersion = 1 },
 			appliedOpOrder = { "__ORDER_SENTINEL__" }, instructors = { schemaVersion = 1 },
 			assignments = { schemaVersion = 1 }, retired = { schemaVersion = 1 },
@@ -221,6 +230,8 @@ script FacilityStatePolicyLogic extends Logic
 		state.facilities.scout = state.facilities.scout or 1
 		state.facilities.clinic = state.facilities.clinic or 1
 		state.facilities.academy = state.facilities.academy or 1
+		-- Mana refinery level (2026-10-26); older records start at level 1.
+		state.facilities.refinery = state.facilities.refinery or 1
 		state.jobs = state.jobs or { schemaVersion = 1 }
 		state.appliedOps = state.appliedOps or { schemaVersion = 1 }
 		self:NormalizeState_AppliedOps(state)

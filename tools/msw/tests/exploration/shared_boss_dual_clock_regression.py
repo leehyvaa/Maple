@@ -66,7 +66,7 @@ class SharedBossDualClockTests(unittest.TestCase):
                 for i=1,3 do c:OnUpdate(60) end
                 assertJsonSame(_HttpService:JSONEncode(frameData(c,id,ephemeral)),before)
                 for action=1,2 do
-                    assert(c:ApplyManualCommand('fixture-owner',id,'WAIT','',6+action,'wait-'..action,{}).ok)
+                    assert(c:ApplyManualCommand('fixture-owner',id,'RECON','',6+action,'wait-'..action,{}).ok)
                     local current=frameData(c,id,ephemeral);local r=current.run.manual
                     assert(r.elapsedTicks==10*action and r.parties.P01.actionGauge==100 and r.stopReason=='USER_CHOICE')
                     assertDualTicks(r,200*action,200*action)
@@ -74,7 +74,7 @@ class SharedBossDualClockTests(unittest.TestCase):
                     before=_HttpService:JSONEncode(current)
                     for i=1,3 do c:OnUpdate(60) end
                     assertJsonSame(_HttpService:JSONEncode(frameData(c,id,ephemeral)),before)
-                    assert(c:ApplyManualCommand('fixture-owner',id,'WAIT','',6+action,'wait-'..action,{}).mutated==false)
+                    assert(c:ApplyManualCommand('fixture-owner',id,'RECON','',6+action,'wait-'..action,{}).mutated==false)
                     assertJsonSame(_HttpService:JSONEncode(frameData(c,id,ephemeral)),before)
                 end
             end
@@ -86,7 +86,7 @@ class SharedBossDualClockTests(unittest.TestCase):
                 local data=dualBossData(5511);local r=data.run.manual;local enc=dualEnc(r,dying)
                 enc.hp=1;enc.bossUnit.hp=1
                 local c=installFrameData(data,false);local id=data.run.runId
-                local result=c:ApplyManualCommand('fixture-owner',id,'WAIT','',7,'kill',{})
+                local result=c:ApplyManualCommand('fixture-owner',id,'RECON','',7,'kill',{})
                 assert(result.ok,tostring(result.code))
                 r=c:GetData().run.manual;enc=dualEnc(r,dying)
                 local other=dualEnc(r,dying=='MAIN' and 'HIDDEN' or 'MAIN')
@@ -236,7 +236,7 @@ class SharedBossDualClockTests(unittest.TestCase):
             local c=installFrameData(data,false);c:OnUpdate(600)
             r=c:GetData().run.manual;assertDualTicks(r,7,7)
             assert(r.clock.subTickMs==350 and r.clock.combatDebtMs==0)
-            assert(c:ApplyManualCommand('fixture-owner',data.run.runId,'WAIT','',7,'reload-step',{}).ok)
+            assert(c:ApplyManualCommand('fixture-owner',data.run.runId,'RECON','',7,'reload-step',{}).ok)
             r=c:GetData().run.manual;assertDualTicks(r,200,200)
             assert(r.elapsedTicks==10 and r.clock.subTickMs==0 and r.processedCombatDefeatKeys.old.applied)
             assert(r.parties.P01.carriedItems[1].instanceId=='old-equipment')

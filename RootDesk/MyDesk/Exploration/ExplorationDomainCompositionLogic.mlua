@@ -15,6 +15,7 @@ script ExplorationDomainCompositionLogic extends Logic
 		self:InstallManualExplorationPartyDomainLogicPorts()
 		self:InstallAutoExplorationCombatLogicPorts()
 		self:InstallAutoExplorationEncounterLogicPorts()
+		self:InstallMergedMidBossDomainLogicPorts()
 		log("DE-EXPLORATION PORTS_WIRED")
 	end
 
@@ -78,6 +79,14 @@ script ExplorationDomainCompositionLogic extends Logic
 		-- The shared-boss encounter withdraws the main boss; it reaches combat defeat, which reaches this invasion again.
 		_DimensionalInvasionDomainLogic:RegisterMainBossWithdrawPort(function(run)
 			return _SharedBossEncounterDomainLogic:WithdrawMainBossForInvasion(run)
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallMergedMidBossDomainLogicPorts()
+		-- A roaming mid-boss that reaches an AI squad fights it with the automatic combat the squad uses on arrival.
+		_MergedMidBossDomainLogic:RegisterNpcBattlePort(function(run, party)
+			return _AutoExplorationCombatLogic:ResolveAutoMonsterBattle(run, party, run.dungeonId or "", { combatCount = 0 })
 		end)
 	end
 

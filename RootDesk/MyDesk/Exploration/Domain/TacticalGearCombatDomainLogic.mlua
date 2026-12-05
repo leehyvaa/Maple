@@ -83,7 +83,7 @@ script TacticalGearCombatDomainLogic extends Logic
 			runtime.cues = runtime.cues or {}
 			_HeadlessCombatResultLogic:PushCue(runtime.cues, { type = "TACTICAL_GEAR", tick = tick, gearId = entry.gearId,
 				kind = entry.kind, tier = entry.tier, slotIndex = command.slotIndex, partyId = command.partyId })
-			if entry.kind == "HEAL_POTION" then
+			if entry.kind == "RECOVERY_CIRCLE" then
 				return self:ApplyHeal(runtime, tick, entry, ownerPartyId)
 			end
 			-- Smoke: the fight ends at this tick with the new RETREAT outcome; nothing after it is simulated.
@@ -146,7 +146,7 @@ script TacticalGearCombatDomainLogic extends Logic
 		if not found.ok then return found end
 		local tick = (encounter.runtime.currentTick or 0) + 1
 		local detail = ""
-		if found.entry.kind == "HEAL_POTION" then
+		if found.entry.kind == "RECOVERY_CIRCLE" then
 			local command = { tick = tick, slotIndex = slotIndex, gearId = found.entry.gearId, partyId = party.partyId }
 			local applied = self:ApplyToRuntime(encounter.runtime, command, found.entry, party.partyId)
 			if not applied.ok then return applied end

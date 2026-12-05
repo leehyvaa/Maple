@@ -24,7 +24,9 @@ script ManaStoneGradeUpDropPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table RollForDefeatedMonster(table run, table party, string battleKey, integer sourceIndex, string monsterId, integer rewardBp, string encounterKind)
+	method table RollForDefeatedMonster(table run, table party, string battleKey, integer sourceIndex, string monsterId, integer rewardBp, string encounterKind,
+			integer dungeonGradeOrderOverride)
+		-- dungeonGradeOrderOverride > 0 is a merged run's source grade for this fight; 0 reads the run's catalog row.
 		if run == nil or monsterId == nil or monsterId == "" then return nil end
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS") or 10000
 		local bpRatio = math.max(0, math.min(basisPoints, rewardBp or basisPoints)) / basisPoints
@@ -32,6 +34,7 @@ script ManaStoneGradeUpDropPolicyLogic extends Logic
 
 		local dungeon = _DungeonCatalogLogic:GetDungeon(run.dungeonId)
 		local dungeonGradeOrder = (dungeon ~= nil and dungeon.gradeOrder ~= nil) and dungeon.gradeOrder or 1
+		if (dungeonGradeOrderOverride or 0) > 0 then dungeonGradeOrder = dungeonGradeOrderOverride end
 		local monsterDef = _DungeonContentRepositoryLogic:GetMonsterDefinition(monsterId)
 		local sourceGradeOrder = (monsterDef ~= nil and monsterDef.sourceGradeOrder ~= nil)
 			and monsterDef.sourceGradeOrder or dungeonGradeOrder

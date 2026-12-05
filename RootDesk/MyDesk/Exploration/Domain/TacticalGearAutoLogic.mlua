@@ -10,7 +10,10 @@ script TacticalGearAutoLogic extends Logic
 		-- The READY carried slot of one kind with its slot index and catalog row, or nil.
 		local gear = party ~= nil and party.tacticalGear or nil
 		for index, slot in ipairs(type(gear) == "table" and gear.slots or {}) do
-			if type(slot) == "table" and slot.kind == kind and slot.state == "READY" then
+			-- Slots carried before the 2026-10-24 rename still say HEAL_POTION for the same recovery circle gear.
+			local slotKind = type(slot) == "table" and slot.kind or ""
+			if slotKind == "HEAL_POTION" then slotKind = "RECOVERY_CIRCLE" end
+			if type(slot) == "table" and slotKind == kind and slot.state == "READY" then
 				local entry = _TacticalGearCatalogLogic:Get(slot.gearId or "")
 				if entry ~= nil then return { slotIndex = index, slot = slot, entry = entry } end
 			end
@@ -22,7 +25,7 @@ script TacticalGearAutoLogic extends Logic
 	method table BuildCombatRules(table run, table party, table pendingBattle)
 		-- encounter.tacticalAutoRules for one precomputed battle of the player's squad; nil without combat gear.
 		if party == nil or party.tacticalGear == nil or not _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then return nil end
-		local heal = self:FindReady(party, "HEAL_POTION")
+		local heal = self:FindReady(party, "RECOVERY_CIRCLE")
 		local smoke = self:FindReady(party, "SMOKE_BOMB")
 		local kind = pendingBattle ~= nil and (pendingBattle.encounterKind or "") or ""
 		-- A solo boss seat keeps its own boss rules; smoke only leaves ordinary fights.
@@ -218,7 +221,7 @@ script TacticalGearAutoLogic extends Logic
 			end
 		end
 		local tick = (encounter.runtime.currentTick or 0) + 1
-		local heal = self:FindReady(party, "HEAL_POTION")
+		local heal = self:FindReady(party, "RECOVERY_CIRCLE")
 		-- The shared round has no per-party damage window; a low average alone triggers the potion.
 		if heal ~= nil and living > 0 and math.floor(livingBp / living) <= _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AUTO_HEAL_AVG_HP_BP") then
 			local applied = _TacticalGearCombatDomainLogic:ApplyToRuntime(encounter.runtime,

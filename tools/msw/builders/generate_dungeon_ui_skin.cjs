@@ -42,7 +42,9 @@ const BINDINGS = [
   [`${MANUAL}/CommandPanel/Action2CooldownText`, null, "TEXT_SUB"],
   // Tactical menu (전술행동) row authored by patch_tactical_menu_ui.cjs.
   [`${MANUAL}/CommandPanel/TacticalAmbushBtn`, "BTN_SECONDARY", "TEXT_ON_SECONDARY"],
-  [`${MANUAL}/CommandPanel/TacticalTraceBtn`, "BTN_SECONDARY", "TEXT_ON_SECONDARY"],
+  [`${MANUAL}/CommandPanel/TacticalReconBtn`, "BTN_SECONDARY", "TEXT_ON_SECONDARY"],
+  // Automatic trace-erasing move toggle right of the supply bar (patch_manual_erase_trace_ui.cjs, 2026-10-25).
+  [`${MANUAL}/HeaderStatus/EraseTraceToggle`, "BTN_SECONDARY", "TEXT_ON_SECONDARY"],
   // 보급하기 and the map landmark toggle panel, authored by patch_manual_map_landmarks_ui.cjs.
   [`${MANUAL}/CommandPanel/TacticalSupplyBtn`, "BTN_SECONDARY", "TEXT_ON_SECONDARY"],
   [`${MANUAL}/MapPanel/LandmarkToggles`, "PANEL"],
@@ -57,6 +59,9 @@ const BINDINGS = [
   // The party HUD reparents the mobility chip into its rail during exploration, so it carries an alternate path (a).
   [`${MANUAL}/HeaderStatus/MobilityChip`, "CHIP", null, null, `${PARTY}/MobilityChip`],
   [`${MANUAL}/HeaderStatus/MobilityChip/Value`, null, "TEXT", null, `${PARTY}/MobilityChip/Value`],
+  // Magnifier sense chip (patch_manual_sense_chip_ui.cjs) rides inside the mobility chip, so it shares the alternate path.
+  [`${MANUAL}/HeaderStatus/MobilityChip/SenseChip`, "CHIP", null, null, `${PARTY}/MobilityChip/SenseChip`],
+  [`${MANUAL}/HeaderStatus/MobilityChip/SenseChip/Value`, null, "TEXT", null, `${PARTY}/MobilityChip/SenseChip/Value`],
   [`${MANUAL}/HeaderStatus/PortStatusBadge`, null, "TEXT_GOLD"],
   // The food gauge Track/Fill keep their authored solid strip: the TRACK/BAR_FOOD pill art tapered at both ends.
   [`${MANUAL}/HeaderStatus/SupplyChip/Value`, null, "TEXT"],

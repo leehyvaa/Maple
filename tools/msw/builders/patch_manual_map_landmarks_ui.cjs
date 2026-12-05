@@ -134,7 +134,7 @@ const panelOrder = placeChild(PANEL, "LandmarkToggles", null);
 // 보급하기: same skin and size as the authored tactical row, one pitch left of 매복.
 const ambush = `${COMMAND}/TacticalAmbushBtn`;
 const ambushT = b.getComponent(ambush, U);
-const trace = b.getComponent(`${COMMAND}/TacticalTraceBtn`, U);
+const trace = b.getComponent(`${COMMAND}/TacticalReconBtn`, U);
 const pitch = trace.anchoredPosition.x - ambushT.anchoredPosition.x;
 const supplyPos = [ambushT.anchoredPosition.x - pitch, ambushT.anchoredPosition.y];
 const size = [ambushT.RectSize.x, ambushT.RectSize.y];
@@ -153,7 +153,7 @@ b.sprite(`${SUPPLY}/Icon`, { pos: [ambushIcon.anchoredPosition.x, 0], rect_size:
   image_ruid: ART.oasis, sprite_type: 0, color: WHITE, raycast: false });
 b.patchComponent(`${SUPPLY}/Icon`, S, { PreserveSprite: 0, RaycastTarget: false });
 // Drawn with the tactical row, above the action buttons and captions.
-placeChild(COMMAND, "TacticalSupplyBtn", "TacticalTraceBtn");
+placeChild(COMMAND, "TacticalSupplyBtn", "TacticalReconBtn");
 
 // Escape card at the map's bottom-left under the portrait rail (2026-10-19); the bottom-right stays open for edge
 // indicators. Authored for 1920x1080 from the rail's map layout (PartyStatusHudUILogic.ApplyExplorationLayout:

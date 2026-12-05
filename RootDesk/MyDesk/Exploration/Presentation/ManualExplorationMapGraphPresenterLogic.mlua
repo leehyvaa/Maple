@@ -104,7 +104,14 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		local environment = manual ~= nil and manual.environment or nil
 		local bossHealth = environment ~= nil and environment.bossHealth or nil
 		local hiddenHealth = environment ~= nil and environment.hiddenBossHealth or nil
+		-- Quake zone (2026-10-24): the warning and collapse repaint node tints, so the cycle and status dirty the
+		-- graph; per-node membership is folded into the node rows below.
+		local quake = environment ~= nil and environment.earthquakeState or nil
+		local quakeZone = quake ~= nil and quake.zone or nil
+		local quakeNodes = quakeZone ~= nil and quakeZone.status == "WARNING" and quakeZone.nodes or nil
+		local quakeClosed = quake ~= nil and quake.closedNodes or nil
 		local parts = { tostring(graph ~= nil and (graph.graphId or "") or ""),
+			tostring(quakeZone ~= nil and (quakeZone.cycle or 0) or 0) .. "/" .. tostring(quakeZone ~= nil and (quakeZone.status or "") or ""),
 			tostring(playerParty ~= nil and (playerParty.nodeId or "") or ""),
 			tostring(manual ~= nil and (manual.presentationObservationNodeId or "") or ""),
 			tostring(playerParty ~= nil and playerParty.revealAdjacentLinkRisk == true),
@@ -153,7 +160,13 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 				.. ":" .. tostring(playerParty ~= nil and playerParty.restSuppliedNodes ~= nil
 					and playerParty.restSuppliedNodes[nodeId] == true)
 				-- Loot dropped or taken on a node shows or hides its pouch mark.
-				.. ":" .. tostring(manual ~= nil and manual.nodeLoot ~= nil and type(manual.nodeLoot[nodeId]) == "table"))
+				.. ":" .. tostring(manual ~= nil and manual.nodeLoot ~= nil and type(manual.nodeLoot[nodeId]) == "table"
+					and (manual.nodeLoot[nodeId].remembered == true and "R" or "L") or "")
+				-- Quake tint and the danger read (which follows squad HP, not only moves) repaint the node.
+				.. ":" .. tostring(quakeNodes ~= nil and quakeNodes[nodeId] == true)
+				.. ":" .. tostring(quakeClosed ~= nil and type(quakeClosed[nodeId]) == "number")
+				.. ":" .. tostring(graph.nodeLayout ~= nil and graph.nodeLayout[nodeId] ~= nil
+					and (tostring(graph.nodeLayout[nodeId].dangerSkulls or 0) .. (graph.nodeLayout[nodeId].dangerTier or "")) or ""))
 		end
 		table.insert(parts, "#")
 		for _, edge in ipairs(graph ~= nil and (graph.edgeOrder or {}) or {}) do

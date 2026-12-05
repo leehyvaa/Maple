@@ -124,6 +124,7 @@ class TacticalGearRegression(unittest.TestCase):
         ''')
 
     def test_live_heal_caps_and_skips_fallen_and_receipt_is_idempotent(self):
+        # The slot keeps the kind saved before the 2026-10-24 rename (HEAL_POTION); it still heals as a recovery circle.
         self.run_lua('''
             _HeadlessCombatLogic = {IsLiveBattleFinished=function(_, rt) return rt.terminal == true end}
             local party = {partyId="P", nodeId="B", commandIndex=2,
@@ -301,12 +302,12 @@ class TacticalGearRegression(unittest.TestCase):
             _PresentationCopyCatalogLogic = {Text=function(_, key) return key end, Format=function(_, key) return key end}
             local l = _TacticalLoadoutUILogic
             l.Dto = {slotCount=3, gear={
-                {gearId="tg_heal_potion_1", kind="HEAL_POTION", tier=1, owned=2},
+                {gearId="tg_heal_potion_1", kind="RECOVERY_CIRCLE", tier=1, owned=2},
                 {gearId="tg_smoke_bomb_1", kind="SMOKE_BOMB", tier=1, owned=1},
                 {gearId="tg_smoke_bomb_2", kind="SMOKE_BOMB", tier=2, owned=1}}}
             l.Slots = {"", "", ""}
             l:Refresh("DISPATCH")
-            l:OpenPicker(1) l:Choose("HEAL_POTION", 1)
+            l:OpenPicker(1) l:Choose("RECOVERY_CIRCLE", 1)
             l:OpenPicker(2) l:Choose("SMOKE_BOMB", 1)
             l:OpenPicker(3) l:Choose("SMOKE_BOMB", 2)
             assert(l:GetLoadoutCsv("DISPATCH") == "tg_heal_potion_1,tg_smoke_bomb_1", l:GetLoadoutCsv("DISPATCH"))
@@ -328,12 +329,12 @@ class TacticalGearRegression(unittest.TestCase):
             _PresentationCopyCatalogLogic = {Text=function(_, key) return key end, Format=function(_, key) return key end}
             local l = _TacticalLoadoutUILogic
             l.Dto = {slotCount=3, gear={
-                {gearId="tg_heal_potion_1", kind="HEAL_POTION", tier=1, owned=2, craftable=true},
+                {gearId="tg_heal_potion_1", kind="RECOVERY_CIRCLE", tier=1, owned=2, craftable=true},
                 {gearId="tg_smoke_bomb_1", kind="SMOKE_BOMB", tier=1, owned=1, craftable=true},
                 {gearId="tg_trap_kit_1", kind="TRAP_KIT", tier=1, owned=3, craftable=false}}}
             l.Slots = {"", "", ""}
             l:Refresh("DISPATCH")
-            l:OpenPicker(1) l:Choose("HEAL_POTION", 1)
+            l:OpenPicker(1) l:Choose("RECOVERY_CIRCLE", 1)
             l:OpenPicker(2) l:Choose("SMOKE_BOMB", 1)
             l:OpenPicker(3) l:Choose("TRAP_KIT", 1)
             assert(l.Slots[3] == "", "disabled gear must not be picked")
@@ -343,6 +344,93 @@ class TacticalGearRegression(unittest.TestCase):
             -- The last smoke bomb left with the run; the potion still has one in stock.
             assert(l:GetLoadoutCsv("DISPATCH") == "tg_heal_potion_1", l:GetLoadoutCsv("DISPATCH"))
             assert(l:FindById("tg_trap_kit_1").owned == 3)
+        ''')
+
+    def test_bag_potions_parse_apart_from_slots_and_drop_for_automatic_runs(self):
+        self.run_lua('''
+            local r = _TacticalGearRunDomainLogic
+            local cap = _ExplorationRuleCatalogLogic:GetInteger("HEALING_POTION_CARRY_MAX")
+            local ok = r:ParseLoadout("tg_heal_potion_1,tg_smoke_bomb_1,tg_scout_circle_1,healing_potion_1*2,healing_potion_3*" .. cap)
+            assert(ok.ok and #ok.slots == 3 and #ok.bagItems == 2, tostring(ok.code))
+            assert(ok.slots[1].kind == "RECOVERY_CIRCLE" and ok.costs.healing_potion_1 == 2 and ok.costs.healing_potion_3 == cap)
+            assert(r:ParseLoadout("healing_potion_1*" .. (cap + 1)).code == "TACTICAL_BAG_COUNT_INVALID")
+            assert(r:ParseLoadout("healing_potion_1*0").code == "TACTICAL_BAG_COUNT_INVALID")
+            assert(r:ParseLoadout("healing_potion_1*1,healing_potion_1*2").code == "TACTICAL_BAG_ITEM_DUPLICATE")
+            assert(r:ParseLoadout("tg_smoke_bomb_1*2").code == "TACTICAL_GEAR_COUNT_INVALID")
+            local auto = r:WithoutBagItems(ok)
+            assert(#auto.bagItems == 0 and #auto.slots == 3 and auto.costs.healing_potion_1 == nil and auto.costs.tg_smoke_bomb_1 == 1)
+            assert(r:BuildPartyGear(r:ParseLoadout("healing_potion_2*1"), "op") == nil)
+        ''')
+
+    def test_bag_potion_heals_the_chosen_member_once_and_never_wastes(self):
+        self.run_lua('''
+            local r = _TacticalGearRunDomainLogic
+            _RequestPayloadCodecLogic = {DecodeRequestJson=function(_, raw) return decoded[raw] end}
+            decoded = {a={sourceKey="I:healing_potion_2", characterId="m1"}, full={sourceKey="I:healing_potion_2", characterId="m2"},
+                circle={sourceKey="I:tg_heal_potion_1", characterId="m1"}}
+            _ManualProgressionCargoSupportLogic = {EnsureRecoveredItems=function() return {ok=true} end,
+                BuildRecoveredItemKey=function(_, item) return item.templateId end}
+            healed = {}
+            _ExplorationPartyHpDomainLogic = {ApplyMemberHealBp=function(_, party, id, bp)
+                table.insert(healed, id .. ":" .. bp)
+                if id == "m2" then return {ok=true, beforeBp=8000, afterBp=8000} end
+                return {ok=true, beforeBp=0, afterBp=bp} end}
+            local party = {partyId="P", state="ACTIVE", recoveredItems={rows={
+                {kind="CONSUMABLE", templateId="healing_potion_2", quantity=2},
+                {kind="CONSUMABLE", templateId="tg_heal_potion_1", quantity=1}}}}
+            local manual = {playerPartyId="P", parties={P=party}}
+            assert(r:ApplyBagPotion(manual, "full").code == "BAG_POTION_NO_EFFECT")
+            assert(party.recoveredItems.rows[1].quantity == 2)
+            assert(r:ApplyBagPotion(manual, "circle").code == "BAG_ITEM_NOT_USABLE")
+            assert(r:ApplyBagPotion(manual, "a").ok and party.recoveredItems.rows[1].quantity == 1)
+            assert(healed[#healed] == "m1:" .. gearCatalog.healing_potion_2.effectBp)
+            assert(r:ApplyBagPotion(manual, "a").ok and #party.recoveredItems.rows == 1)
+            assert(r:ApplyBagPotion(manual, "a").code == "BAG_ITEM_STALE")
+            manual.autoMode = true
+            assert(r:ApplyBagPotion(manual, "a").code == "BAG_STATE_INVALID")
+        ''')
+
+    def test_cancel_refund_returns_only_potions_still_in_the_bag(self):
+        self.run_lua('''
+            granted = nil
+            _ResourceLedgerSupportLogic = {Grant=function(_, res, inv, op, amounts) granted = amounts return {ok=true, mutated=true} end}
+            local party = {partyId="P",
+                tacticalGear={slots={{gearId="tg_smoke_bomb_1", state="USED"}}},
+                carriedBagItems={schemaVersion=1, operationId="op", items={healing_potion_1=3, healing_potion_2=1}},
+                recoveredItems={rows={{kind="CONSUMABLE", templateId="healing_potion_1", quantity=2}}}}
+            local refund = _TacticalGearLedgerSupportLogic:RefundLoadout(party, {}, {}, "run")
+            assert(refund.ok and refund.mutated)
+            assert(granted.tg_smoke_bomb_1 == 1 and granted.healing_potion_1 == 2 and granted.healing_potion_2 == nil)
+        ''')
+
+    def test_potion_picker_counts_ride_only_the_manual_start(self):
+        self.lua.execute('_TacticalLoadoutUILogic = nil')
+        self.h.load_class('TacticalLoadoutUILogic')
+        self.run_lua('''
+            _EntityService = {GetEntityByPath=function() return nil end}
+            _UserService = {LocalPlayer=nil}
+            _PresentationCopyCatalogLogic = {Text=function(_, key) return key end, Format=function(_, key) return key end}
+            local l = _TacticalLoadoutUILogic
+            l.Dto = {slotCount=3, potionCarryMax=5, gear={
+                {gearId="tg_smoke_bomb_1", kind="SMOKE_BOMB", tier=1, owned=1},
+                {gearId="healing_potion_1", kind="HEALING_POTION", tier=1, owned=7},
+                {gearId="healing_potion_2", kind="HEALING_POTION", tier=2, owned=1},
+                {gearId="healing_potion_3", kind="HEALING_POTION", tier=3, owned=0}}}
+            l.Slots = {"", "", ""}
+            l:Refresh("DISPATCH")
+            l:OpenPicker(1) l:Choose("SMOKE_BOMB", 1)
+            for i = 1, 9 do l:StepPotion(1, 1) end
+            l:StepPotion(2, 1) l:StepPotion(2, 1) l:StepPotion(3, 1)
+            assert(l:PotionCount(1) == 5 and l:PotionCount(2) == 1 and l:PotionCount(3) == 0)
+            assert(l:GetLoadoutCsv("DISPATCH", false) == "tg_smoke_bomb_1")
+            assert(l:GetLoadoutCsv("DISPATCH", true) == "tg_smoke_bomb_1,healing_potion_1*5,healing_potion_2*1",
+                l:GetLoadoutCsv("DISPATCH", true))
+            assert(l:ConsumeLoadoutCsv("DISPATCH", true) == "tg_smoke_bomb_1,healing_potion_1*5,healing_potion_2*1")
+            assert(l:FindById("healing_potion_1").owned == 2 and l:FindById("healing_potion_2").owned == 0)
+            assert(l:PotionCount(1) == 0 and l:GetLoadoutCsv("DISPATCH", true) == "")
+            l:StepPotion(1, 1)
+            l:Refresh("LEAGUE")
+            assert(l:PotionCount(1) == 0)
         ''')
 
 if __name__ == '__main__':

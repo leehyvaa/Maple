@@ -3,7 +3,16 @@ script ManualExplorationDimensionalBossDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string ChooseNextNode(table run, table dimensional, string currentNodeId)
-		local nodeIds = run.graph ~= nil and (run.graph.nodeOrder or {}) or {}
+		local nodeIds = {}
+		-- The invader never lands inside a quake-collapsed node, where nobody could reach it. Reads the
+		-- persisted marker inline (same lookup as IsQuakeClosedNode) so this step needs no environment module.
+		local quake = run.environment ~= nil and run.environment.earthquakeState or nil
+		local collapsed = quake ~= nil and quake.closedNodes or {}
+		for _, nodeId in ipairs(run.graph ~= nil and (run.graph.nodeOrder or {}) or {}) do
+			if type(collapsed[nodeId]) ~= "number" then
+				table.insert(nodeIds, nodeId)
+			end
+		end
 		if #nodeIds == 0 then
 			log("DE-DIMENSIONAL-BOSS WAIT node=" .. tostring(currentNodeId) .. " tick=" .. tostring(run.elapsedTicks))
 			return currentNodeId

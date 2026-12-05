@@ -207,7 +207,26 @@ script NodeLootDomainLogic extends Logic
 			if not capped.ok then return capped end
 			total += capped.dropped or 0
 		end
+		self:ObservePlayerLoot(manual)
 		return { ok = true, code = "OK", dropped = total }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ObservePlayerLoot(table manual)
+		-- The player's squad remembers a pouch only where it stood and saw one (2026-10-25). The memory outlives
+		-- leaving the node and someone else emptying it; standing on the node again refreshes or forgets it.
+		-- party.lootSighted is optional ({ [nodeId] = true }, absent when empty): older runs start with no memory.
+		local party = manual.parties ~= nil and manual.parties[manual.playerPartyId or ""] or nil
+		local nodeId = party ~= nil and (party.nodeId or "") or ""
+		if nodeId == "" then return end
+		if #self:StoreRows(manual, nodeId) > 0 then
+			if type(party.lootSighted) ~= "table" then party.lootSighted = {} end
+			party.lootSighted[nodeId] = true
+		elseif type(party.lootSighted) == "table" and party.lootSighted[nodeId] ~= nil then
+			party.lootSighted[nodeId] = nil
+			-- Native JSONEncode rejects a nested empty table, so an emptied memory is removed.
+			if next(party.lootSighted) == nil then party.lootSighted = nil end
+		end
 	end
 
 	@ExecSpace("ServerOnly")

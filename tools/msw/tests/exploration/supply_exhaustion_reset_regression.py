@@ -66,7 +66,7 @@ class SupplyExhaustionResetRegression(unittest.TestCase):
         self.h.load_class("ManualExplorationActivityDomainLogic",
                           {"ResolveEventActivity", "ApplyRivalPlunderPlan"})
         self.h.load_class("ManualExplorationPartyDomainLogic",
-                          {"ApplyWaitRecovery", "ApplyRest", "ApplyExhaustionIfNeeded"})
+                          {"ApplyRestArrivalHeal", "ApplyRest", "ApplyExhaustionIfNeeded"})
         self.h.load_class("AutoExplorationPathfindingLogic",
                           {"HasHeavyInjury", "GetRemainingClosureTicks"})
         self.h.load_class("AutoExplorationDecisionLogic", {"GetForcedSurvivalPrelude"})
@@ -82,6 +82,8 @@ class SupplyExhaustionResetRegression(unittest.TestCase):
         self.lua.globals().choiceJson = choice
         self.lua.globals().autoRulesJson = auto_rules
         self.lua.execute(PORTS)
+        # These squads are never reckless; ai_sense_temperament_regression.py runs the temperament gate.
+        self.lua.execute("_RivalEncounterPolicyLogic = {IsRecklessAiSquad = function() return false end}")
 
     def test_only_actual_zero_to_positive_resets_count_and_penalty(self):
         self.lua.execute(r"""
@@ -105,15 +107,19 @@ class SupplyExhaustionResetRegression(unittest.TestCase):
             end
         """)
 
-    def test_authored_event_recovery_precedes_next_wait_healing(self):
+    def test_authored_event_recovery_precedes_next_rest_arrival_healing(self):
         self.lua.execute(r"""
             local p = makeParty(0, 150)
             local run = makeRun(p)
             local result = _ManualExplorationActivityDomainLogic:ResolveEventActivity(run, p, "CHOICE_1")
             assert(result.ok and p.supply == cartChoice.success[1].value)
             assert(p.exhaustionCount == 0 and p.pendingActivity.kind == "NONE")
-            assert(_ManualExplorationPartyDomainLogic:ApplyWaitRecovery(run, p).ok)
-            assert(lastHpDeltaBp == authoredExplorationRules.MANUAL_WAIT_HEAL_BP)
+            local realGetNode = _ExplorationRunQueryLogic.GetNodeForRun
+            _ExplorationRunQueryLogic.GetNodeForRun = function() return {nodeType = "REST"} end
+            local healed = _ManualExplorationPartyDomainLogic:ApplyRestArrivalHeal(run, p)
+            _ExplorationRunQueryLogic.GetNodeForRun = realGetNode
+            assert(healed.ok and healed.applied)
+            assert(lastHpDeltaBp == authoredExplorationRules.MANUAL_BP_FULL)
             assert(p.exhaustionCount == 0)
         """)
 

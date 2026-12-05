@@ -165,16 +165,16 @@ test("handler flag, rollback and credit evidence cannot pass with empty or unrel
   }
 });
 
-test("six release scope is exactly six criteria and 192 Server RPCs, preserving extended cases", () => {
+test("six release scope is exactly six criteria and 197 Server RPCs, preserving extended cases", () => {
   const root=path.resolve(__dirname,'../../../..');
   const manifest=JSON.parse(fs.readFileSync(path.join(root,'tools/msw/fixtures/resilience/scenarios.json'),'utf8'));
   assert(gate.validSixContract(manifest.sixCriteriaRelease));
   assert.equal(manifest.cases.length,1416);
   assert.equal(manifest.sixCriteriaRelease.criteria[2].tests.length,8);
   assert.equal(manifest.sixCriteriaRelease.criteria[3].tests.length,3);
-  const changed=structuredClone(manifest.sixCriteriaRelease); changed.expectedServerRpcCount=193;
+  const changed=structuredClone(manifest.sixCriteriaRelease); changed.expectedServerRpcCount=198;
   assert.equal(gate.validSixContract(changed),false);
-  changed.expectedServerRpcCount=192; changed.criteria[5].tests=[{file:'invented.py'}];
+  changed.expectedServerRpcCount=197; changed.criteria[5].tests=[{file:'invented.py'}];
   assert.equal(gate.validSixContract(changed),false);
 });
 

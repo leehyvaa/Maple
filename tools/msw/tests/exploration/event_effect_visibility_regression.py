@@ -9,6 +9,8 @@ from native_localization_test_support import install_native_localization
 class EventEffects(unittest.TestCase):
  def setUp(self):
   self.h=create_harness(); self.lua=self.h.lua
+  # Danger skulls (2026-10-24) are covered by exploration_danger_sense_regression.py.
+  self.h.lua.execute("_ExplorationDangerSensePolicyLogic = {BuildAdjacentDangerReads = function() return {tier = 'NONE', reads = {}} end}")
   for name,methods in {
    'DungeonEventLogic': {'RevealEventNode','RevealNearestElitePath','RevealNearby','RevealAll','ApplyCanonicalOperation','SupportApplyCanonicalResourceOp','SupportApplyCanonicalPartyEffectOp','SupportApplyCanonicalRevealOp','SupportApplyCanonicalEncounterOp'},
    'ExplorationResourceDeltaDomainLogic': None,

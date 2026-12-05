@@ -52,7 +52,31 @@ script AutoExplorationPathIndexDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ResolveSearchEdgeIndex(table run)
 		if run ~= nil and run.cachedEdgeIndex ~= nil then return run.cachedEdgeIndex end
-		return _ExplorationRunQueryLogic:BuildRunEdgeIndex(run)
+		local edgeIndex = _ExplorationRunQueryLogic:BuildRunEdgeIndex(run)
+		-- Automatic routes walk around a warning quake zone (2026-10-24).
+		self:MaskQuakeWarningEdges(run, edgeIndex)
+		return edgeIndex
+	end
+
+	@ExecSpace("ServerOnly")
+	method void MaskQuakeWarningEdges(table run, table edgeIndex)
+		-- AI route copy only: links INTO the red quake zone read closed, links out of it stay open, so automatic
+		-- squads walk around a collapsing zone and the ones inside still find the way out. Move authority keeps
+		-- using the unmasked index. Reads the persisted zone inline (same shape IsQuakeZoneWarningActive reads).
+		local quake = run ~= nil and run.environment ~= nil and run.environment.earthquakeState or nil
+		local zone = quake ~= nil and quake.zone or nil
+		if edgeIndex == nil or zone == nil or zone.status ~= "WARNING" then return end
+		local nodes = zone.nodes or {}
+		for fromId, row in pairs(edgeIndex.openByNode or {}) do
+			if fromId ~= "schemaVersion" and type(row) == "table" and nodes[fromId] ~= true then
+				for toId, _ in pairs(row) do
+					if toId ~= "schemaVersion" and nodes[toId] == true then
+						row[toId] = false
+						if edgeIndex.open ~= nil then edgeIndex.open[fromId .. "|" .. toId] = false end
+					end
+				end
+			end
+		end
 	end
 
 end

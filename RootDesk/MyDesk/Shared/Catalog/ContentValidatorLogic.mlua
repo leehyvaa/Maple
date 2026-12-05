@@ -561,6 +561,14 @@ script ContentValidatorLogic extends Logic
 		if monsterIds == nil or dungeonIds == nil or eventIds == nil or choiceIds == nil or trapIds == nil then
 			return { ok = false, code = "DUNGEON_CONTENT_ID_DUPLICATE" }
 		end
+		-- Merged dungeons read their sources' content rows and own none, so they leave the coverage set.
+		local dungeonCatalog = _GameDataRepositoryLogic:GetTable("DungeonCatalogData")
+		for row = 1, dungeonCatalog:GetRowCount() do
+			local innerSourceId = dungeonCatalog:GetCell(row, "innerSourceDungeonId") or ""
+			if innerSourceId ~= "" then
+				dungeonIds[dungeonCatalog:GetCell(row, "dungeonId")] = nil
+			end
+		end
 		local dungeonPools = _GameDataRepositoryLogic:GetTable("DungeonMonsterPoolData")
 		for row = 1, dungeonPools:GetRowCount() do
 			if dungeonIds[dungeonPools:GetCell(row, "dungeonId")] ~= true

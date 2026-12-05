@@ -15,7 +15,10 @@ script TacticalLoadoutUILogic extends Logic
 
 	property string PendingId = ""
 
-	property table Kinds = { "HEAL_POTION", "SMOKE_BOMB", "SCOUT_CIRCLE", "TRAP_KIT" }
+	property table Kinds = { "RECOVERY_CIRCLE", "SMOKE_BOMB", "SCOUT_CIRCLE", "TRAP_KIT" }
+
+	-- Healing potions carried into a manual run's exploration bag, per tier (2026-10-24); the fourth slot opens their picker.
+	property table PotionCounts = {}
 
 	-- The member step authoring the SquadAnalysis/Tactical row and TacticalPicker panel.
 	property table HostRoots = { DISPATCH = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/" }
@@ -52,12 +55,20 @@ script TacticalLoadoutUILogic extends Logic
 		-- Wires each host's slot row and picker grid once per session; a press always acts on the active host.
 		self.Slots = {}
 		for index = 1, self:SlotCount() do self.Slots[index] = "" end
+		self.PotionCounts = { 0, 0, 0 }
 		for _, host in ipairs({ "DISPATCH" }) do
 			self.Host = host
 			for index = 1, self:SlotCount() do
 				self:Wire("SquadAnalysis/Tactical/Slot" .. tostring(index), function() self:OpenPicker(index) end)
 			end
 			self:Wire("TacticalPicker/Close", function() self:ClosePicker() end)
+			self:Wire("SquadAnalysis/Tactical/Slot4", function() self:OpenPotionPicker() end)
+			self:Wire("PotionPicker/Close", function() self:ClosePotionPicker() end)
+			self:Wire("PotionPicker/Clear", function() self:ClearPotions() end)
+			for tier = 1, 3 do
+				self:Wire("PotionPicker/Row" .. tostring(tier) .. "/Minus", function() self:StepPotion(tier, -1) end)
+				self:Wire("PotionPicker/Row" .. tostring(tier) .. "/Plus", function() self:StepPotion(tier, 1) end)
+			end
 			self:Wire("TacticalPicker/Clear", function() self:Choose("", 0) end)
 			for row, kind in ipairs(self.Kinds) do
 				for tier = 1, 3 do
@@ -87,9 +98,11 @@ script TacticalLoadoutUILogic extends Logic
 	method void Refresh(string host)
 		-- Re-reads owned gear when the member step opens.
 		self:ClosePicker()
+		self:ClosePotionPicker()
 		if host ~= self.Host then
 			self.Host = host
 			for index = 1, #self.Slots do self.Slots[index] = "" end
+			self.PotionCounts = { 0, 0, 0 }
 		end
 		self:Render()
 		local player = _UserService.LocalPlayer
@@ -136,6 +149,7 @@ script TacticalLoadoutUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenPicker(integer index)
 		-- Opens the picker for one slot.
+		self:ClosePotionPicker()
 		self.PickerSlot = index
 		local picker = self:Control("TacticalPicker")
 		if isvalid(picker) then picker.Enable = true end
@@ -174,22 +188,30 @@ script TacticalLoadoutUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string GetLoadoutCsv(string host)
+	method string GetLoadoutCsv(string host, boolean includeBag)
 		-- Carried gear ids in slot order for that host's start request; owned stock is re-checked by the server.
+		-- A manual start also lists the bag potions as "gearId*count" (automatic runs carry none).
 		if host ~= self.Host then return "" end
 		local ids = {}
 		for _, gearId in ipairs(self.Slots or {}) do
 			if gearId ~= "" and self:IsCarriable(self:FindById(gearId)) then table.insert(ids, gearId) end
 		end
+		if includeBag then
+			for tier = 1, 3 do
+				local potion = self:FindGear("HEALING_POTION", tier)
+				local count = self:PotionCount(tier)
+				if count > 0 then table.insert(ids, potion.gearId .. "*" .. tostring(count)) end
+			end
+		end
 		return table.concat(ids, ",")
 	end
 
 	@ExecSpace("ClientOnly")
-	method string ConsumeLoadoutCsv(string host)
+	method string ConsumeLoadoutCsv(string host, boolean includeBag)
 		-- Returns the start request's gear and assumes the start charges it: local owned counts drop and
 		-- emptied slots clear, so coming back before the next read never resends gear that is gone.
 		-- A start that fails is corrected by the next owned-gear read.
-		local csv = self:GetLoadoutCsv(host)
+		local csv = self:GetLoadoutCsv(host, includeBag)
 		if csv == "" then return "" end
 		for index, gearId in ipairs(self.Slots) do
 			local gear = gearId ~= "" and self:FindById(gearId) or nil
@@ -198,7 +220,106 @@ script TacticalLoadoutUILogic extends Logic
 				if gear.owned < 1 then self.Slots[index] = "" end
 			end
 		end
+		if includeBag then
+			for tier = 1, 3 do
+				local potion = self:FindGear("HEALING_POTION", tier)
+				local count = self:PotionCount(tier)
+				if count > 0 then potion.owned = math.max(0, (potion.owned or 0) - count) end
+			end
+			self.PotionCounts = { 0, 0, 0 }
+		end
 		return csv
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer PotionCount(integer tier)
+		-- The chosen count of one tier, never above what is owned or the per-run carry cap.
+		local potion = self:FindGear("HEALING_POTION", tier)
+		if not self:IsCarriable(potion) then return 0 end
+		local cap = math.min(potion.owned or 0, self.Dto ~= nil and (self.Dto.potionCarryMax or 0) or 0)
+		return math.max(0, math.min(cap, math.floor((self.PotionCounts or {})[tier] or 0)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenPotionPicker()
+		-- Opens the potion counts over the member list; the tactical gear picker closes first.
+		self:ClosePicker()
+		local picker = self:Control("PotionPicker")
+		if isvalid(picker) then picker.Enable = true end
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClosePotionPicker()
+		-- Hides the potion picker; the chosen counts stay.
+		local picker = self:Control("PotionPicker")
+		if isvalid(picker) then picker.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StepPotion(integer tier, integer delta)
+		-- Moves one tier's count inside zero and its cap.
+		if self.PotionCounts == nil then self.PotionCounts = { 0, 0, 0 } end
+		self.PotionCounts[tier] = math.max(0, self:PotionCount(tier) + delta)
+		self.PotionCounts[tier] = self:PotionCount(tier)
+		log("[VRF] DE-TACTICAL POTION_COUNT tier=" .. tostring(tier) .. " count=" .. tostring(self.PotionCounts[tier]))
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearPotions()
+		-- Carries no potions.
+		self.PotionCounts = { 0, 0, 0 }
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderPotionSlot()
+		-- The fourth slot shows the highest chosen tier's icon and the total count, or a plus sign.
+		local path = "SquadAnalysis/Tactical/Slot4"
+		local total = 0
+		local shown = nil
+		for tier = 1, 3 do
+			local count = self:PotionCount(tier)
+			total += count
+			if count > 0 then shown = self:FindGear("HEALING_POTION", tier) end
+		end
+		local icon = self:Control(path .. "/Icon")
+		if isvalid(icon) then
+			icon.Enable = shown ~= nil
+			if shown ~= nil then icon.SpriteGUIRendererComponent.ImageRUID = shown.iconRuid end
+		end
+		local empty = self:Control(path .. "/Empty")
+		if isvalid(empty) then empty.Enable = shown == nil end
+		self:SetText(path .. "/Tier", total > 0 and ("x" .. tostring(total)) or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderPotionPicker()
+		-- Paints one row per tier: icon, name, effect, owned and the chosen count.
+		local picker = self:Control("PotionPicker")
+		if not isvalid(picker) or not picker.Enable then return end
+		local snapshot = _GrowthItemCatalogLogic:GetSnapshot()
+		for tier = 1, 3 do
+			local rowPath = "PotionPicker/Row" .. tostring(tier)
+			local potion = self:FindGear("HEALING_POTION", tier)
+			local rowEntity = self:Control(rowPath)
+			if isvalid(rowEntity) then rowEntity.Enable = potion ~= nil end
+			if potion ~= nil then
+				local icon = self:Control(rowPath .. "/Icon")
+				icon.SpriteGUIRendererComponent.ImageRUID = potion.iconRuid
+				icon.SpriteGUIRendererComponent.Color = Color(1, 1, 1, self:IsCarriable(potion) and 1 or 0.35)
+				self:SetText(rowPath .. "/Name", _GrowthItemCatalogLogic:ItemName(snapshot, potion.gearId))
+				self:SetText(rowPath .. "/Effect", _PresentationCopyCatalogLogic:Format("ui.facility.workshop.effect.potion",
+					{ math.floor((potion.effectBp or 0) / 100) }))
+				self:SetText(rowPath .. "/Owned", _PresentationCopyCatalogLogic:Format("ui.facility.workshop.owned", { potion.owned or 0 }))
+				self:SetText(rowPath .. "/Count", tostring(self:PotionCount(tier)))
+			end
+		end
+		self:SetText("PotionPicker/Title", _PresentationCopyCatalogLogic:Text("ui.dispatch.potion.picker_title"))
+		self:SetText("PotionPicker/Clear", _PresentationCopyCatalogLogic:Text("ui.dispatch.tactical.clear"))
+		self:SetText("PotionPicker/Note", _PresentationCopyCatalogLogic:Format("ui.dispatch.potion.hint",
+			{ self.Dto ~= nil and (self.Dto.potionCarryMax or 0) or 0 }))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -266,6 +387,8 @@ script TacticalLoadoutUILogic extends Logic
 		-- Draws the loadout from the last projection; nothing here is authoritative.
 		self:RenderSlots()
 		self:RenderPicker()
+		self:RenderPotionSlot()
+		self:RenderPotionPicker()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -287,7 +410,9 @@ script TacticalLoadoutUILogic extends Logic
 			local gear = self:FindById(self.Slots[index] or "")
 			if not self:IsCarriable(gear) or index > self:SlotCount() then self.Slots[index] = "" end
 		end
+		if self.PotionCounts == nil then self.PotionCounts = { 0, 0, 0 } end
+		for tier = 1, 3 do self.PotionCounts[tier] = self:PotionCount(tier) end
 		self:Render()
-		log("[VRF] DE-TACTICAL LOADOUT_READY gear=" .. tostring(#payload.gear) .. " host=" .. self.Host .. " loadout=" .. self:GetLoadoutCsv(self.Host))
+		log("[VRF] DE-TACTICAL LOADOUT_READY gear=" .. tostring(#payload.gear) .. " host=" .. self.Host .. " loadout=" .. self:GetLoadoutCsv(self.Host, true))
 	end
 end

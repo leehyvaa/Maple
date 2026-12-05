@@ -1,0 +1,31 @@
+@Logic
+script ExpeditionWaveSelectionLogic extends Logic
+
+	-- The advance/rear wave the player chose on the dispatch screen for one merged dungeon (2026-10-24).
+	-- Session-only presentation state: the server re-normalizes it and defaults to the advance wave.
+	property string SelectedWave = "ADVANCE"
+	property string WaveDungeonId = ""
+
+	@ExecSpace("ClientOnly")
+	method void Select(string dungeonId, string wave)
+		-- Records the choice for the merged dungeon currently shown on the dispatch screen.
+		self.WaveDungeonId = dungeonId or ""
+		self.SelectedWave = wave == "REAR" and "REAR" or "ADVANCE"
+		log("[VRF] DE-WAVE SELECTED dungeon=" .. tostring(self.WaveDungeonId) .. " wave=" .. self.SelectedWave)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string GetWave(string dungeonId)
+		-- The chosen wave for this dungeon; any other dungeon (or no choice yet) is the advance wave.
+		if (dungeonId or "") ~= "" and dungeonId == self.WaveDungeonId then return self.SelectedWave end
+		return "ADVANCE"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string AppendManualContext(string runContext, string dungeonId)
+		-- A manual start carries the rear choice as a "|WAVE=REAR" suffix; the advance wave sends nothing new.
+		if self:GetWave(dungeonId) == "REAR" then return (runContext or "") .. "|WAVE=REAR" end
+		return runContext or ""
+	end
+
+end

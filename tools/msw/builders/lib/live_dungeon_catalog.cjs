@@ -17,6 +17,11 @@ const SUPPORTED_GRAPHS = new Map([
   ["GRAPH_59_UPPER", 59],
 ]);
 
+// Merged dungeons (2026-10-24) share one ring graph and borrow every content table from their two sources.
+const MERGED_GRAPHS = new Map([
+  ["GRAPH_73_MERGED", 73],
+]);
+
 function themeIndexes(themeRows) {
   const canonical = new Map();
   const aliasToCanonical = new Map();
@@ -59,6 +64,8 @@ function normalizeDungeon(row, index, themes, localeKeys) {
   invariant(graphNodes !== undefined, `${dungeonId} nodeMapId ${row.nodeMapId} is not a supported graph`);
   invariant(row.nodeCount === graphNodes, `${dungeonId} nodeCount does not match ${row.nodeMapId}`);
   invariant(row.enabled === true || row.enabled === false, `${dungeonId} enabled must be boolean`);
+  invariant(row.dispatchable === undefined || row.dispatchable === true || row.dispatchable === false,
+    `${dungeonId} dispatchable must be boolean when present`);
   invariant(typeof row.trapPoolThemeToken === "string" && row.trapPoolThemeToken !== "",
     `${dungeonId} trapPoolThemeToken is required`);
   const tokenCanonical = themes.aliasToCanonical.get(row.trapPoolThemeToken);
@@ -87,8 +94,55 @@ function normalizeDungeon(row, index, themes, localeKeys) {
     nodeCount: row.nodeCount,
     durationMs: row.durationMs,
     enabled: row.enabled,
+    outerSourceDungeonId: "",
+    innerSourceDungeonId: "",
+    dispatchable: row.dispatchable !== false,
     trapPoolThemeToken: row.trapPoolThemeToken,
     hiddenBossPool: bosses,
+  };
+}
+
+function normalizeMergedDungeon(row, index, themes, standardById) {
+  // A merged row only names its sources: the outer (entry) source sets grade and recommended power, the inner
+  // source is one grade higher in the same theme and owns the boss, hidden boss and dimensional invasion.
+  const label = `merged[${index}]`;
+  invariant(row && typeof row === "object", `${label} must be an object`);
+  const dungeonId = row.dungeonId;
+  invariant(typeof dungeonId === "string" && dungeonId !== "", `${label}.dungeonId is required`);
+  invariant(!standardById.has(dungeonId), `${dungeonId} merged id collides with a standard dungeon`);
+  const outer = standardById.get(row.outerSourceDungeonId);
+  const inner = standardById.get(row.innerSourceDungeonId);
+  invariant(outer !== undefined, `${dungeonId} outerSourceDungeonId ${row.outerSourceDungeonId} is not a standard dungeon`);
+  invariant(inner !== undefined, `${dungeonId} innerSourceDungeonId ${row.innerSourceDungeonId} is not a standard dungeon`);
+  invariant(outer.themeId === row.themeId && inner.themeId === row.themeId, `${dungeonId} sources must share its theme`);
+  invariant(inner.gradeOrder === outer.gradeOrder + 1, `${dungeonId} inner source must be one grade above the outer source`);
+  invariant(row.grade === outer.grade && row.gradeOrder === outer.gradeOrder, `${dungeonId} grade must be the outer source's`);
+  invariant(typeof row.displayName === "string" && row.displayName !== "", `${dungeonId} displayName is required`);
+  invariant(typeof row.environmentSummary === "string" && row.environmentSummary !== "",
+    `${dungeonId} environmentSummary is required`);
+  assertPositiveInt(row.recommendedPower, `${dungeonId}.recommendedPower`);
+  assertPositiveInt(row.durationMs, `${dungeonId}.durationMs`);
+  const graphNodes = MERGED_GRAPHS.get(row.nodeMapId);
+  invariant(graphNodes !== undefined, `${dungeonId} nodeMapId ${row.nodeMapId} is not a merged graph`);
+  invariant(row.nodeCount === graphNodes, `${dungeonId} nodeCount does not match ${row.nodeMapId}`);
+  invariant(row.enabled === true || row.enabled === false, `${dungeonId} enabled must be boolean`);
+  invariant(row.dispatchable === undefined || row.dispatchable === true || row.dispatchable === false,
+    `${dungeonId} dispatchable must be boolean when present`);
+  return {
+    dungeonId,
+    grade: row.grade,
+    gradeOrder: row.gradeOrder,
+    themeId: row.themeId,
+    displayName: row.displayName,
+    environmentSummary: row.environmentSummary,
+    recommendedPower: row.recommendedPower,
+    nodeMapId: row.nodeMapId,
+    nodeCount: row.nodeCount,
+    durationMs: row.durationMs,
+    enabled: row.enabled,
+    outerSourceDungeonId: row.outerSourceDungeonId,
+    innerSourceDungeonId: row.innerSourceDungeonId,
+    dispatchable: row.dispatchable !== false,
   };
 }
 
@@ -276,7 +330,16 @@ function loadLiveDungeonCatalog(filePath, options = {}) {
     invariant(byEventPool[index].eventPoolOrder === index + 1, "eventPoolOrder must be a dense 1..N sequence");
   }
   const mutation = normalizeMutationCatalog(raw.mutation, themes, seenId);
-  return { dungeons: byCatalog, eventPoolOrder: byEventPool, mutation };
+  // Merged rows follow the standard rows in DungeonCatalogData; they own no pool, event or trap rows.
+  invariant(raw.merged === undefined || Array.isArray(raw.merged), "merged must be an array when present");
+  const standardById = new Map(dungeons.map((dungeon) => [dungeon.dungeonId, dungeon]));
+  const merged = (raw.merged || []).map((row, index) => {
+    const dungeon = normalizeMergedDungeon(row, index, themes, standardById);
+    invariant(!seenId.has(dungeon.dungeonId), `duplicate dungeonId ${dungeon.dungeonId}`);
+    seenId.add(dungeon.dungeonId);
+    return dungeon;
+  });
+  return { dungeons: byCatalog, eventPoolOrder: byEventPool, merged, catalogRows: [...byCatalog, ...merged], mutation };
 }
 
 function themeEventIncluded(event, dungeon) {
@@ -297,6 +360,9 @@ function catalogRow(dungeon) {
     durationMs: dungeon.durationMs,
     environmentSummary: dungeon.environmentSummary,
     enabled: dungeon.enabled,
+    outerSourceDungeonId: dungeon.outerSourceDungeonId || "",
+    innerSourceDungeonId: dungeon.innerSourceDungeonId || "",
+    dispatchable: dungeon.dispatchable !== false,
   };
 }
 
@@ -335,7 +401,7 @@ function extractLiveDungeonCatalog(dataDir) {
       mobility: Number(row.mobility),
     });
   }
-    const dungeons = catalog.rows.map((row, index) => {
+    const dungeons = catalog.rows.filter((row) => (row.innerSourceDungeonId || "") === "").map((row, index) => {
     const dungeonId = row.dungeonId;
     const themeId = row.themeId;
     // Shipped trap pools use the canonical theme id, except CANYON whose pool token is the
@@ -357,13 +423,31 @@ function extractLiveDungeonCatalog(dataDir) {
       nodeCount: Number(row.nodeCount),
       durationMs: Number(row.durationMs),
       enabled: row.enabled === "true",
+      ...(row.dispatchable === "false" ? { dispatchable: false } : {}),
       trapPoolThemeToken,
       hiddenBossPool: bossesByDungeon.get(dungeonId) || [],
     };
   });
+  const merged = catalog.rows.filter((row) => (row.innerSourceDungeonId || "") !== "").map((row) => ({
+    dungeonId: row.dungeonId,
+    grade: row.grade,
+    gradeOrder: Number(row.gradeOrder),
+    themeId: row.themeId,
+    displayName: row.displayName,
+    environmentSummary: row.environmentSummary,
+    recommendedPower: Number(row.recommendedPower),
+    nodeMapId: row.nodeMapId,
+    nodeCount: Number(row.nodeCount),
+    durationMs: Number(row.durationMs),
+    enabled: row.enabled === "true",
+    outerSourceDungeonId: row.outerSourceDungeonId,
+    innerSourceDungeonId: row.innerSourceDungeonId,
+    ...(row.dispatchable === "false" ? { dispatchable: false } : {}),
+  }));
   return {
     schemaVersion: 1,
     dungeons,
+    merged,
     themeRows: themes.rows,
     localeKeys,
   };
@@ -372,6 +456,7 @@ function extractLiveDungeonCatalog(dataDir) {
 module.exports = {
   SUPPORTED_GRADES,
   SUPPORTED_GRAPHS,
+  MERGED_GRAPHS,
   loadLiveDungeonCatalog,
   extractLiveDungeonCatalog,
   catalogRow,

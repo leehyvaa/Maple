@@ -87,18 +87,39 @@ class ErodedPortEscapeCandidatesRegression(unittest.TestCase):
 
     def test_spent_rest_stop_and_spent_gate_leave_the_shelter_list(self):
         # 2026-10-19: a used port this squad already supplied at gives neither exit nor supply, so the retreat
-        # walks to the next rest; an unused port stays (it opens later) even after the squad supplied there.
+        # walks to the next rest. 2026-10-24: AI squads never camp, so a closed port supplied at leaves the
+        # shelter list too until it opens; then it returns as a usable exit.
         self.lua.execute("""
             player.restSupplyClaimed = { schemaVersion = 1, P1 = true, P2 = true }
             local spent = byId(_AutoExplorationPathfindingLogic:GetKnownEscapeNodes(run, player, true))
-            assert(spent.P1 and spent.P1.restOnly, 'an unused port is a future exit')
+            assert(spent.P1 == nil, 'a closed port already supplied at is not a shelter')
             assert(spent.P2 == nil, 'a used port already supplied at is not a shelter')
+            run.elapsedTicks = 200
+            local opened = byId(_AutoExplorationPathfindingLogic:GetKnownEscapeNodes(run, player, true))
+            assert(opened.P1 and opened.P1.usable, 'the supplied port returns once it opens')
+            run.elapsedTicks = 100
             player.restSupplyClaimed = { schemaVersion = 1, P1 = true }
             assert(byId(_AutoExplorationPathfindingLogic:GetKnownEscapeNodes(run, player, true)).P2 ~= nil,
                 'a used port still supplies a squad that has not rested there')
             -- The single-use central gate leaves the list once a squad went through.
             run.environment.centralGateUsed = true
             assert(byId(_AutoExplorationPathfindingLogic:GetKnownEscapeNodes(run, player, true)).B0 == nil)
+        """)
+
+    def test_discovered_rest_node_is_a_shelter_until_supplied(self):
+        # 2026-10-24: retreats also walk to discovered REST nodes; one this squad supplied at, or an eroded one, is skipped.
+        self.lua.execute("""
+            run.frozenNodeLayout.R1 = { nodeId = 'R1', nodeType = 'REST' }
+            player.discoveredNodeTypes.R1 = 'REST'
+            local rests = byId(_AutoExplorationPathfindingLogic:GetKnownEscapeNodes(run, player, true))
+            assert(rests.R1 and rests.R1.exitKind == 'REST_NODE' and rests.R1.restOnly and not rests.R1.usable)
+            assert(byId(_AutoExplorationPathfindingLogic:GetKnownEscapeNodes(run, player, false)).R1 == nil,
+                'a rest node is never an exit')
+            player.restSupplyClaimed = { schemaVersion = 1, R1 = true }
+            assert(byId(_AutoExplorationPathfindingLogic:GetKnownEscapeNodes(run, player, true)).R1 == nil)
+            player.restSupplyClaimed = nil
+            run.frozenNodeLayout.R1.nodeType = 'MONSTER'
+            assert(byId(_AutoExplorationPathfindingLogic:GetKnownEscapeNodes(run, player, true)).R1 == nil)
         """)
 
     def test_actual_erosion_excludes_stale_port_without_erasing_intel_or_gate(self):

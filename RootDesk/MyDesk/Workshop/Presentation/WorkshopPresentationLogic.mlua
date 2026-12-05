@@ -2,9 +2,9 @@
 script WorkshopPresentationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method table BuildWorkshopDto(table owned, table wallet, integer gold)
+	method table BuildWorkshopDto(table owned, table wallet, integer gold, table blooms)
 		-- Projects the workshop screen: every enabled gear definition with its recipe and owned count,
-		-- plus the ore/meso balances the recipes read. Disabled rows stay listed only while still owned.
+		-- plus the ore/bloom/meso balances the recipes read. Disabled rows stay listed only while still owned.
 		local gear = {}
 		for _, entry in ipairs(_TacticalGearCatalogLogic:List()) do
 			local count = math.floor(owned[entry.gearId] or 0)
@@ -15,18 +15,26 @@ script WorkshopPresentationLogic extends Logic
 					moveCredits = entry.moveCredits, revealTraps = entry.revealTraps, iconRuid = entry.iconRuid,
 					craftable = entry.enabled, owned = count,
 					cost = { gold = entry.cost.gold, low_ore = entry.cost.low_ore,
-						high_ore = entry.cost.high_ore, rare_resource = entry.cost.rare_resource }
+						high_ore = entry.cost.high_ore, rare_resource = entry.cost.rare_resource,
+						mana_bloom_green = entry.cost.mana_bloom_green, mana_bloom_blue = entry.cost.mana_bloom_blue,
+						mana_bloom_violet = entry.cost.mana_bloom_violet }
 				})
 			end
 		end
+		blooms = blooms or {}
 		return {
 			schemaVersion = 1,
 			gear = gear,
 			wallet = { gold = math.floor(gold or 0), low_ore = math.floor(wallet.low_ore or 0),
-				high_ore = math.floor(wallet.high_ore or 0), rare_resource = math.floor(wallet.rare_resource or 0) },
+				high_ore = math.floor(wallet.high_ore or 0), rare_resource = math.floor(wallet.rare_resource or 0),
+				mana_bloom_green = math.floor(blooms.mana_bloom_green or 0),
+				mana_bloom_blue = math.floor(blooms.mana_bloom_blue or 0),
+				mana_bloom_violet = math.floor(blooms.mana_bloom_violet or 0) },
 			stackMax = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_GEAR_STACK_MAX"),
 			craftMax = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_GEAR_CRAFT_MAX_QUANTITY"),
-			slotCount = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_GEAR_SLOT_COUNT")
+			slotCount = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_GEAR_SLOT_COUNT"),
+			-- Healing potions of one tier the dispatch screen may put into the exploration bag (2026-10-24).
+			potionCarryMax = _ExplorationRuleCatalogLogic:GetInteger("HEALING_POTION_CARRY_MAX")
 		}
 	end
 

@@ -165,6 +165,14 @@ if (fs.existsSync(path.join(root,'ui','SupportInquiryUI.ui'))) {
 if (fs.existsSync(path.join(root,'ui','WorkshopUI.ui'))) entries.push({screen:'WORKSHOP',
   owner:'/ui/WorkshopUI/ScreenRoot/Window',target:'/ui/WorkshopUI/ScreenRoot/Window/Close',
   size:'M',dim:'/ui/WorkshopUI/ScreenRoot/Dim'});
+// The mana refinery owns its authored close button (2026-10-26); its resonator picker closes first.
+if (fs.existsSync(path.join(root,'ui','ManaRefineryUI.ui'))) {
+  entries.push({screen:'*',owner:'/ui/ManaRefineryUI/ScreenRoot/Window/Picker',
+    target:'/ui/ManaRefineryUI/ScreenRoot/Window/Picker/Panel/Cancel',size:'S',dim:'/ui/ManaRefineryUI/ScreenRoot/Window/Picker/Shade'});
+  entries.push({screen:'MANA_REFINERY',
+    owner:'/ui/ManaRefineryUI/ScreenRoot/Window',target:'/ui/ManaRefineryUI/ScreenRoot/Window/Close',
+    size:'M',dim:'/ui/ManaRefineryUI/ScreenRoot/Dim'});
+}
 // Skill editing is a child popup: preserve the authored X callback, without adding an outside-dismiss policy.
 entries.unshift({screen:'MANAGEMENT|MEMBER_DETAIL|NODE',owner:'/ui/SkillLoadoutUI/ScreenRoot/Window',
   target:'/ui/SkillLoadoutUI/ScreenRoot/Window/Close',size:'M',dim:''});

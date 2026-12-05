@@ -86,7 +86,7 @@ script AutoExplorationUILogic extends Logic
 
 	property table ReplayCommandLabels = nil
 
-	property string SelectedDungeonId = "DUN_LOW_FOREST"
+	property string SelectedDungeonId = "DUN_NLOW_FOREST"
 
 	property string SelectedDungeonName = ""
 
@@ -783,6 +783,12 @@ script AutoExplorationUILogic extends Logic
 			-- The dispatch loadout travels with the plan; the server re-validates and charges it.
 			local plan = _HttpService:JSONDecode(planJson)
 			plan.tacticalGearIds = self._T.tacticalGearIds
+			planJson = _HttpService:JSONEncode(plan)
+		end
+		if _ExpeditionWaveSelectionLogic:GetWave(self.SelectedDungeonId) == "REAR" then
+			-- A merged dungeon's rear-wave choice travels with the plan (2026-10-24); the server defaults to advance.
+			local plan = _HttpService:JSONDecode(planJson)
+			plan.expeditionWave = "REAR"
 			planJson = _HttpService:JSONEncode(plan)
 		end
 		_GameRequestBridgeExplorationLogic:RequestStartAutoExploration(bridge, self.SelectedSquadId,

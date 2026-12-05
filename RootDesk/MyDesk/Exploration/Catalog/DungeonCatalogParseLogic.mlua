@@ -27,6 +27,9 @@ script DungeonCatalogParseLogic extends Logic
 		if node.nodeType == "BOSS" then
 			return encounter.handlerKind == "BOSS" and encounter.mobTier == "BOSS"
 		end
+		if node.nodeType == "MID_BOSS" then
+			return encounter.handlerKind == "MID_BOSS" and encounter.mobTier == "MID_BOSS"
+		end
 		if node.nodeType == "FARMING" then
 			return encounter.handlerKind == "FARMING"
 		end
@@ -91,10 +94,18 @@ script DungeonCatalogParseLogic extends Logic
 			local durationMs = _DungeonContentRepositoryLogic:ReadRequiredInteger(dungeons, row, "durationMs", 1000, 604800000)
 			local environmentSummary = _DungeonContentRepositoryLogic:ReadRequiredString(dungeons, row, "environmentSummary")
 			local enabled = _DungeonContentRepositoryLogic:ReadRequiredBoolean(dungeons, row, "enabled")
+			-- Merged-dungeon columns (2026-10-24) are optional: an empty source pair is a classic dungeon and an
+			-- empty dispatchable cell keeps the classic "listed for dispatch" meaning.
+			local outerSourceDungeonId = _DungeonContentRepositoryLogic:ReadRequiredString(dungeons, row, "outerSourceDungeonId")
+			local innerSourceDungeonId = _DungeonContentRepositoryLogic:ReadRequiredString(dungeons, row, "innerSourceDungeonId")
+			local rawDispatchable = _DungeonContentRepositoryLogic:ReadRequiredString(dungeons, row, "dispatchable")
+			local dispatchable = rawDispatchable ~= "false"
 			if id == "" or grade == "" or seenDungeonIds[id] or gradeOrder == nil
 				or themeCounts[themeId] == nil or displayName == ""
 				or recommendedPower == nil or nodeMapId == "" or nodeCount == nil or durationMs == nil
-				or environmentSummary == "" or enabled == nil then
+				or environmentSummary == "" or enabled == nil
+				or (rawDispatchable ~= "" and rawDispatchable ~= "true" and rawDispatchable ~= "false")
+				or ((outerSourceDungeonId == "") ~= (innerSourceDungeonId == "")) then
 				return { ok = false, code = "DUNGEON_ROW_INVALID" }
 			end
 			if gradeOrders[grade] ~= nil and gradeOrders[grade] ~= gradeOrder then
@@ -110,7 +121,9 @@ script DungeonCatalogParseLogic extends Logic
 			if enabled then
 				local entry = { dungeonId = id, grade = grade, gradeOrder = gradeOrder, themeId = themeId,
 					displayName = displayName, recommendedPower = recommendedPower, nodeMapId = nodeMapId,
-					nodeCount = nodeCount, durationMs = durationMs, environmentSummary = environmentSummary, enabled = true }
+					nodeCount = nodeCount, durationMs = durationMs, environmentSummary = environmentSummary, enabled = true,
+					outerSourceDungeonId = outerSourceDungeonId, innerSourceDungeonId = innerSourceDungeonId,
+					dispatchable = dispatchable }
 				entry.sizeClass = ""
 				entry.partyCount = 0
 				dungeonsById[id] = entry
@@ -123,6 +136,10 @@ script DungeonCatalogParseLogic extends Logic
 		if not coverage.ok then
 			return coverage
 		end
+		local mergedValidation = self:ValidateMergedDungeonSources(dungeonsById)
+		if mergedValidation.ok ~= true then
+			return mergedValidation
+		end
 		table.sort(dungeonOrder, function(a, b)
 			local left = dungeonsById[a]
 			local right = dungeonsById[b]
@@ -132,6 +149,25 @@ script DungeonCatalogParseLogic extends Logic
 			return left.dungeonId < right.dungeonId
 		end)
 		return { ok = true, DungeonsById = dungeonsById, DungeonOrder = dungeonOrder }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateMergedDungeonSources(table dungeonsById)
+		-- A merged dungeon names two enabled classic sources of its own theme: the outer one at its own grade and
+		-- the inner one exactly one grade above. Sources can never be merged dungeons themselves.
+		for id, entry in pairs(dungeonsById) do
+			if entry.outerSourceDungeonId ~= "" then
+				local outer = dungeonsById[entry.outerSourceDungeonId]
+				local inner = dungeonsById[entry.innerSourceDungeonId]
+				if outer == nil or inner == nil or outer.outerSourceDungeonId ~= "" or inner.outerSourceDungeonId ~= ""
+					or outer.themeId ~= entry.themeId or inner.themeId ~= entry.themeId
+					or outer.gradeOrder ~= entry.gradeOrder or inner.gradeOrder ~= entry.gradeOrder + 1 then
+					log_error("DE-DATA MERGED_DUNGEON_SOURCE_INVALID dungeon=" .. tostring(id))
+					return { ok = false, code = "MERGED_DUNGEON_SOURCE_INVALID" }
+				end
+			end
+		end
+		return { ok = true }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -234,6 +270,9 @@ script DungeonCatalogParseLogic extends Logic
 		end
 		local bossCount = 0
 		local hiddenBossAnchorCount = 0
+		local treasureCount = 0
+		local midBossCount = 0
+		local merged = graph.layoutKind == "MERGED_RING"
 		for _, nodeId in ipairs(graph.nodeOrder or {}) do
 			local node = nodesById[nodeId]
 			if node == nil then
@@ -241,6 +280,16 @@ script DungeonCatalogParseLogic extends Logic
 			end
 			if node.nodeType == "BOSS" then
 				bossCount += 1
+			end
+			if node.nodeType == "TREASURE" then
+				treasureCount += 1
+			end
+			if node.nodeType == "MID_BOSS" then
+				midBossCount += 1
+			end
+			-- A merged ring reads content by depth band, so every member must carry one; classic graphs never do.
+			if merged ~= ((node.depthBand or "") ~= "") then
+				return "GRAPH_DEPTH_BAND_INVALID"
 			end
 			if node.hiddenBossAnchor == true then
 				hiddenBossAnchorCount += 1
@@ -252,6 +301,11 @@ script DungeonCatalogParseLogic extends Logic
 		end
 		if bossCount ~= 1 then
 			return "GRAPH_BOSS_COUNT_INVALID"
+		end
+		-- Classic graphs place one chest and no mid-boss; the merged ring places one chest per half and two
+		-- mid-bosses (the lower source's boss) on opposite sides of the gate ring.
+		if treasureCount ~= (merged and 2 or 1) or midBossCount ~= (merged and 2 or 0) then
+			return "GRAPH_ROLE_COUNT_INVALID"
 		end
 		if hiddenBossAnchorCount ~= 1 or nodesById[graph.hiddenBossNodeId].hiddenBossAnchor ~= true then
 			return "GRAPH_HIDDEN_BOSS_ANCHOR_INVALID"

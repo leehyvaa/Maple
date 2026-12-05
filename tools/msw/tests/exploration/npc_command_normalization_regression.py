@@ -20,11 +20,13 @@ def build_harness():
     h = build_cache_harness()
     methods = {
         'AutoExplorationPathfindingLogic': {
-            'FindNearestEscapeRoute', 'GetKnownEscapeNodes', 'DijkstraFirstStepForRun'},
+            'FindNearestEscapeRoute', 'GetKnownEscapeNodes', 'DijkstraFirstStepForRun',
+            'FindVisitedFrontierRoute', 'IsKnownLiveBossNode'},
         'AutoExplorationDecisionLogic': {
             'GetForcedSurvivalTarget', 'BtForcedSurvival', 'BtMoveToward',
-            'FindShelterRoute', 'GetCampRecoveryDecision', 'BtDefeatRecovery', 'ChooseAltarGoal',
-            'ChooseNextNode', 'BtPartyListOverlays', 'BtFootprintTactics'},
+            'FindShelterRoute', 'BtDefeatRecovery', 'ChooseAltarGoal',
+            'ChooseNextNode', 'BtPartyListOverlays', 'BtFootprintTactics',
+            'BtKeepMoving', 'FindOpenNeighborStep', 'ShelterCommand', 'BtExploreFrontier', 'BtNearestKnownRest'},
         'ExplorationRunQueryLogic': {
             'AreAdjacentForRun', 'IsAvailableMove', 'BuildAvailableMoves',
             'IsPlayerTerminalForSettlement', 'GetDiscoveryNodeType'},
@@ -39,9 +41,9 @@ def build_harness():
         'ManualExplorationSimulationDomainLogic': {
             'SupportAdvanceNpcPartyStep', 'SupportClearNpcStrategyObjective',
             'SupportResolveNpcMoveStep', 'SupportTryReuseNpcStrategyObjective',
-            'SupportNormalizeNpcStrategyDecision', 'SupportResolveNpcStopReason',
+            'SupportNormalizeNpcStrategyDecision', 'SupportNpcKeepMovingCommand', 'SupportResolveNpcStopReason',
             'TryResolveDeferredNodeFunctionIfReady'},
-        'ManualExplorationEnvironmentDomainLogic': {'GetPortClockState'},
+        'ManualExplorationEnvironmentDomainLogic': {'GetPortClockState', 'ResolveMoveDestination'},
         # The graph-only fixture predates carried-item runs. Execute the authored compatibility
         # guard instead of replacing the new shared reward boundary with an unconditional stub.
         'ManualProgressionCargoSupportLogic': {'CreateRecoveredItems', 'MaterializeAutomaticRewards'},
@@ -75,7 +77,8 @@ def build_harness():
     _ManualExplorationPartyDomainLogic.EnsureDiscoveredNodeTypes=function(_,p)
         p.discoveredNodeTypes=p.discoveredNodeTypes or {} end
     _ManualExplorationPartyDomainLogic.ApplyExhaustionIfNeeded=function() end
-    _ManualExplorationPartyDomainLogic.ApplyWaitRecovery=function() return {ok=true} end
+    _ManualExplorationPartyDomainLogic.ApplyRestArrivalHeal=function(_,r,p)
+        p.observedRestArrival=(p.observedRestArrival or 0)+1;return {ok=true,applied=false} end
     _ManualExplorationPartyDomainLogic.ApplyRest=function(_,r,p,kind)
         p.observedRestKind=kind;return {ok=true} end
     _ManualExplorationPartyDomainLogic.ApplyAmbush=function(_,r,p)
@@ -132,7 +135,15 @@ def build_harness():
         r.environment.portClockVersion=2;r.environment.portOpenTick=0
         r.environment.centralGateOpen=kind=='CENTRAL';r.environment.bossDefeated=kind=='CENTRAL'
         if kind=='EMERGENCY' then r.environment.portsUsed[nodeId]=true end
-        if kind=='ROUT' then npc.supply=0;npc.exhaustionCount=3;r.environment.collapseTick=1000 end
+        if kind=='ROUT' or kind=='REST_SEEK' then npc.supply=0;npc.exhaustionCount=3;r.environment.collapseTick=1000 end
+        if kind=='ROUT' then
+            -- Every rest is already supplied at, so no shelter is left (2026-10-24 retreats include REST nodes).
+            npc.restSupplyClaimed={schemaVersion=1}
+            for _,n in ipairs(r.graph.nodeOrder) do
+                local t=r.frozenNodeLayout[n].nodeType
+                if t=='REST' or t=='PORT' then npc.restSupplyClaimed[n]=true end
+            end
+        end
         if kind=='ENCOUNTER' or kind=='HIDE' then r.environment.collapseTick=1000 end
         return r
     end
@@ -178,7 +189,7 @@ class NpcCommandNormalizationRegression(unittest.TestCase):
             ('PORT', 'OPEN_REST_PORTS', 'FINISHED_PORT', 0),
             # 2026-10-17: escape ports are single-use, so a spent port no longer yields EMERGENCY_ESCAPE
             # (rejection and AI exclusion: injury_retire_port_plunder_regression.py).
-            ('ROUT', 'ROUT', 'ROUTED', 1),
+            # 2026-10-25: AI squads never rout on their own (test_exhausted_squad_without_shelter_keeps_moving).
         ):
             for legacy in (False, True):
                 with self.subTest(kind=kind, legacy=legacy):
@@ -194,6 +205,41 @@ class NpcCommandNormalizationRegression(unittest.TestCase):
                     assert(r.parties.R.state==case.state)
                     assert(r.turn==oldTurn+case.turnDelta and r.forfeitCalls==1)
                     """)
+
+    def test_exhausted_squad_walks_to_an_unsupplied_rest_instead_of_routing(self):
+        # 2026-10-24: AI squads never camp; an exhausted squad heads for a rest it has not supplied at.
+        h = build_harness()
+        h.lua.execute("""
+        local r=npcRun('REST_SEEK');local p=r.parties.R
+        p.restSupplyClaimed={schemaVersion=1,[p.nodeId]=true}
+        local shelter=_AutoExplorationDecisionLogic:FindShelterRoute(r,p,true)
+        assert(shelter.ok and shelter.nodeId~=p.nodeId and shelter.exitKind=='REST_NODE', 'no unsupplied rest found')
+        local d=_AutoExplorationDecisionLogic:TickStrategyPlan(r,p)
+        assert(d.command=='MOVE_PARTY' and d.reason=='EXHAUSTION_SURVIVAL_ONLY', tostring(d.command)..' '..tostring(d.reason))
+        assert(_ExplorationRunQueryLogic:IsAvailableMove(r,p.nodeId,d.argument))
+        """)
+
+    def test_exhausted_squad_without_shelter_keeps_moving(self):
+        # 2026-10-25: with every rest already supplied the squad still walks on like a player would; no AI ROUT.
+        h = build_harness()
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                h.lua.globals().legacy = legacy
+                h.lua.execute("""
+                local r=npcRun('ROUT')
+                if legacy then r.parties.R.strategyPlan=nil end
+                local forced=_AutoExplorationDecisionLogic:GetForcedSurvivalTarget(r,r.parties.R)
+                assert(forced.forced==true and forced.rout==true, 'fixture lost its no-shelter state')
+                local before=r.parties.R.nodeId
+                -- The forced step may walk into the player's node, so a squad meeting is a valid outcome here.
+                local result=_ManualExplorationSimulationDomainLogic:SupportAdvanceNpcPartyStep(
+                    r,r.parties.R,'P',8,r.runRuleVersion,r.runRulesVersion)
+                assert(result.ok and #r.decisionTrace==1, 'NPC step failed: '..tostring(result.code))
+                assert(r.selectedCommand=='MOVE_PARTY', 'chose '..tostring(r.selectedCommand))
+                assert(r.decisionTrace[1].command=='MOVE_PARTY')
+                assert(r.parties.R.state=='ACTIVE' and r.parties.R.nodeId~=before)
+                assert(r.parties.P.state=='ACTIVE' and r.state=='ACTIVE')
+                """)
 
     def test_pending_encounter_preserves_each_selected_action(self):
         h = build_harness()
@@ -248,19 +294,25 @@ class NpcCommandNormalizationRegression(unittest.TestCase):
             assert(n.command=='MOVE_PARTY' and n.argument==path.nextNodeId)
             assert(p.autoStrategyState.currentObjectiveNodeId=='N21')
         end
-        for _,command in ipairs({'REST','USE_NODE','WAIT','RESOLVE_BOSS_TICK'}) do
+        -- AI squads have no WAIT (2026-10-24): stand-still choices and unroutable moves keep moving instead.
+        local function movesOn(n)
+            return n.command=='MOVE_PARTY' and _ExplorationRunQueryLogic:IsAvailableMove(r,p.nodeId,n.argument)
+        end
+        for _,command in ipairs({'REST','USE_NODE','','WAIT','RESOLVE_BOSS_TICK'}) do
             p.autoStrategyState={currentObjectiveNodeId='N21'}
             local n=sim:SupportNormalizeNpcStrategyDecision(r,p,{command=command,argument='ignored'})
-            -- Stand-and-use node choices have no player button; they normalize to camping (2026-10-16).
-            local expected=(command=='REST' or command=='USE_NODE') and 'WAIT' or command
-            assert(n.command==expected and n.argument=='')
+            if command=='RESOLVE_BOSS_TICK' then
+                assert(n.command==command and n.argument=='')
+            else
+                assert(movesOn(n), command..' became '..tostring(n.command)..' '..tostring(n.argument))
+            end
             assert(p.autoStrategyState.currentObjectiveNodeId=='')
         end
         for _,d in ipairs({{command='MOVE_PARTY',argument=p.nodeId},
             {command='MOVE_PARTY',argument='MISSING'}, {command='UNKNOWN'}}) do
             p.autoStrategyState={currentObjectiveNodeId='N21'}
             local n=sim:SupportNormalizeNpcStrategyDecision(r,p,d)
-            assert(n.command=='WAIT' and n.argument=='' and p.autoStrategyState.currentObjectiveNodeId=='')
+            assert(movesOn(n) and p.autoStrategyState.currentObjectiveNodeId=='')
         end
         """)
 
@@ -269,7 +321,7 @@ class NpcCommandNormalizationRegression(unittest.TestCase):
         h.lua.execute("""
         local r=npcRun('HIDE');local p=r.parties.R
         for _,command in ipairs({'USE_CENTRAL_GATE','OPEN_REST_PORTS','EMERGENCY_ESCAPE',
-            'ROUT','AMBUSH','REMOVE_TRACE','ENCOUNTER_CHOICE'}) do
+            'ROUT','AMBUSH','ENCOUNTER_CHOICE'}) do
             p.autoStrategyState={currentObjectiveNodeId='N21'}
             local n=_ManualExplorationSimulationDomainLogic:SupportNormalizeNpcStrategyDecision(r,p,
                 {command=command,argument='RETREAT',nodeId='N21',targetNodeId='N21'})

@@ -57,7 +57,7 @@ const moves = [
   [`${COMMAND}/Action1CooldownText`, a1.anchoredPosition.x, a1x],
   [`${COMMAND}/Action2CooldownText`, a2.anchoredPosition.x, a2x],
   // The tactical row (patch_tactical_menu_ui.cjs, 보급하기 from patch_manual_map_landmarks_ui.cjs) is centred on 전술행동.
-  ...["TacticalSupplyBtn", "TacticalAmbushBtn", "TacticalTraceBtn"].map((name) => [`${COMMAND}/${name}`, a2.anchoredPosition.x, a2x]),
+  ...["TacticalSupplyBtn", "TacticalAmbushBtn", "TacticalReconBtn"].map((name) => [`${COMMAND}/${name}`, a2.anchoredPosition.x, a2x]),
 ];
 const campIcon = t(`${COMMAND}/Action1Button/CampIcon`);
 // The camp icon keeps its distance from the button's left edge.

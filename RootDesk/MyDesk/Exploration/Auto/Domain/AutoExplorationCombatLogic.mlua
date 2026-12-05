@@ -227,6 +227,14 @@ script AutoExplorationCombatLogic extends Logic
 				resolvedDungeonId = _MutationDifficultyPolicyLogic:ResolveEncounterDungeonId(resolvedDungeonId, mutationDifficulty.monsterTier)
 				resolvedGradeOrder = _MutationDifficultyPolicyLogic:ResolveEncounterGradeOrder(mutationDifficulty.monsterTier)
 			end
+		-- Merged dungeons read the band's source dungeon (the inner one for bosses, the outer boss as mid-boss).
+		local mergedCombat = _MergedDungeonPolicyLogic:ResolveCombatSource(run, pendingBattle.nodeId or party.nodeId,
+			encounterKind)
+		if mergedCombat ~= nil then
+			resolvedDungeonId = mergedCombat.dungeonId
+			resolvedGradeOrder = mergedCombat.gradeOrder
+			repositoryKind = mergedCombat.repositoryKind
+		end
 		local encounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
 			resolvedDungeonId, repositoryKind, battleSeed,
 			resolvedGradeOrder, resolvedTheme, hiddenMonsterId,
@@ -269,6 +277,9 @@ script AutoExplorationCombatLogic extends Logic
 		-- Same no-regeneration rule as manual exploration: enter at whatever HP the boss was left at.
 		if encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS" or encounterKind == "DIMENSIONAL_BOSS" then
 			_ManualExplorationBossDomainLogic:ApplyPersistentBossHpToEncounter(run, encounter, encounterKind)
+		elseif encounterKind == "MID_BOSS" then
+			_MergedMidBossDomainLogic:ApplyPersistentHpToEncounter(run, encounter,
+				_MergedMidBossDomainLogic:GetSeatId(pendingBattle, party.nodeId))
 		end
 		local snapshotResult = self:BuildContinuousCombatSnapshots(party)
 		if not snapshotResult.ok then
@@ -295,7 +306,7 @@ script AutoExplorationCombatLogic extends Logic
 			return "MEMBER_HP_INVALID"
 		end
 		if battle.winner == "PARTY" then
-			party.lastBattleMonsterDefeated = pendingBattleKind == "MONSTER"
+			party.lastBattleMonsterDefeated = (pendingBattleKind == "MONSTER" or pendingBattleKind == "MID_BOSS")
 				and (battle.monsterDefeated or 0) or 0
 			party.monsterKills = (party.monsterKills or 0) + (battle.monsterDefeated or 0)
 

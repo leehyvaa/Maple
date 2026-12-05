@@ -1,6 +1,7 @@
-"""Authored quake op -> shared authority boundary -> available-move expiry.
+"""Pre-zone quake save -> shared authority boundary -> available-move expiry.
 
-Executes production event dispatch, quake activation/expiry, closure clock, dungeon
+Quakes became collapsing node zones on 2026-10-24 (earthquake_zone_regression.py). Runs saved before that
+still hold temporary edge closes; this keeps their expiry on the shared clock. Executes quake expiry, closure clock, dungeon
 tick, shared clock/rollback, and graph queries. Combat advancement, closure schema,
 altar/effect/invasion services and external boss movement use explicit ports.
 This does not execute Maker, headless battles, NPC commands, persistence, or UI.
@@ -114,9 +115,9 @@ class EarthquakeSharedClockExpiry(unittest.TestCase):
                         closedEdges={E3=true},nodeClaims={A={partyId='P01',token='keep'}},
                         hiddenBoss={active=true,defeated=false,mobility=0,
                             actionGauge=quakeCache.rules.MANUAL_ACTION_GAUGE_READY}}}
-                local op=quakeCache.operation
-                assert(_DungeonEventLogic:SupportApplyCanonicalEncounterOp(
-                    run,party,{},op,{},'fixture',10000,op.op))
+                -- The shape TriggerEarthquake wrote before quake zones: two links closed until tick 180.
+                run.environment.earthquakeState={schemaVersion=3,cycle=1,activeEdgeId='E1',restoreTick=180,
+                    overrides={schemaVersion=1,E1=true,E2=true},restoreTicks={schemaVersion=1,E1=180,E2=180}}
                 local state=run.environment.earthquakeState
                 assert(state.cycle==1 and state.overrides.E1 and state.overrides.E2)
                 assert(state.restoreTicks.E1==180 and state.restoreTicks.E2==180)

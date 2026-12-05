@@ -550,7 +550,17 @@ def create_harness():
     load_class('GameDataRepositoryLogic')
     load_class('MasterDataValueLogic')
     # Both clocks and roaming drivers share the authored, storage-free placement queries.
-    load_class('ExplorationRunQueryLogic', {'GetPlayerPreparationStopReason', 'IsBossMovementLocked'})
+    load_class('ExplorationRunQueryLogic', {'GetPlayerPreparationStopReason', 'IsBossMovementLocked',
+                                            'GetMainBossNodeId'})
+    # Merged dungeons (2026-10-24): the authored policy answers "not merged" for every classic fixture run
+    # (its catalog row names no inner source), so classic paths keep their own grade, power and clocks.
+    load_class('MergedDungeonPolicyLogic')
+    load_class('MergedMidBossDomainLogic')
+    # The central boss guard (2026-10-26) acts only in shared-boss runs with a squad near the boss seat;
+    # released-tree fixtures that predate it simply do not have it.
+    if source_inventory.matches('ManualExplorationBossGuardDomainLogic'):
+        load_class('ManualExplorationBossGuardDomainLogic')
+    load_class('ExpeditionWaveSelectionLogic')
     # Runtime policy merges formula-owned integers; execute that production merge
     # so focused combat/event fixtures see the same catalog as the full power host.
     load_class('CombatDefinitionRepositoryLogic', {'GetCombatInteger'})

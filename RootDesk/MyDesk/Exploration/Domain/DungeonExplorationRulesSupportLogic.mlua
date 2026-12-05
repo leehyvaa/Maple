@@ -564,6 +564,9 @@ script DungeonExplorationRulesSupportLogic extends Logic
 		local nodeLayout = { schemaVersion = 1 }
 		local movableIds, movableBundles, portBundles = {}, {}, {}
 		local roleCounts = { schemaVersion = 1 }
+		-- The merged ring seats its two chests and two mid-bosses itself (PlaceMergedRingRoles), so the chest
+		-- stays out of the free shuffle there.
+		local merged = frozenGraph.layoutKind == "MERGED_RING"
 		for _, nodeId in ipairs(frozenGraph.nodeOrder or {}) do
 			local node = _DungeonCatalogLogic:GetNode(nodeId)
 			if node == nil then return { ok = false, code = "NODE_LAYOUT_NODE_MISSING" } end
@@ -573,7 +576,7 @@ script DungeonExplorationRulesSupportLogic extends Logic
 			-- random node every run, exactly like the MONSTER/FARMING/EVENT roles already do.
 			local movable = (node.nodeType == "MONSTER" or node.nodeType == "ELITE"
 				or node.nodeType == "FARMING" or node.nodeType == "EVENT" or node.nodeType == "PORT"
-				or node.nodeType == "TREASURE")
+				or (node.nodeType == "TREASURE" and not merged))
 				and node.hiddenBossAnchor ~= true and nodeId ~= "N59"
 			if movable then
 				table.insert(movableIds, nodeId)
@@ -595,6 +598,7 @@ script DungeonExplorationRulesSupportLogic extends Logic
 				= movableBundles[swapIndex], movableBundles[index] end
 		for index, nodeId in ipairs(ports.nodeIds) do for key, value in pairs(portBundles[((index - 1) % #portBundles) + 1]) do nodeLayout[nodeId][key] = value end end
 		for index, nodeId in ipairs(remainingIds) do for key, value in pairs(movableBundles[index]) do nodeLayout[nodeId][key] = value end end
+		if merged then self:PlaceMergedRingRoles(frozenGraph, nodeLayout, layoutSeed) end
 		self:PlaceLayoutAltar(frozenGraph, nodeLayout, roleCounts, layoutSeed)
 		self:ConvertLayoutRandomNodes(frozenGraph, nodeLayout, roleCounts,
 			self:SelectExplicitLayoutSeats(frozenGraph, nodeLayout, layoutSeed))
@@ -604,6 +608,74 @@ script DungeonExplorationRulesSupportLogic extends Logic
 			restSpacing = ports }
 		metadata.layoutFingerprint = self:BuildNodeLayoutFingerprint(frozenGraph, nodeLayout, metadata)
 		return { ok = true, code = "OK", graph = frozenGraph, nodeLayout = nodeLayout, metadata = metadata }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SwapLayoutRoles(table nodeLayout, string leftId, string rightId)
+		-- Exchanges the role bundle of two seats; position, band and salt stay with the seat.
+		if leftId == rightId or nodeLayout[leftId] == nil or nodeLayout[rightId] == nil then return end
+		for _, key in ipairs({ "nodeType", "encounterId", "resourceSiteKind", "restDistance", "randomOrigin" }) do
+			nodeLayout[leftId][key], nodeLayout[rightId][key] = nodeLayout[rightId][key], nodeLayout[leftId][key]
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method number GetLayoutSeatAngle(table node)
+		-- Polar angle of an authored seat around the ring centre, in degrees [0, 360).
+		local angle = math.deg(math.atan(node.y or 0, node.x or 0))
+		if angle < 0 then angle += 360 end
+		return angle
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PlaceMergedRingRoles(table graph, table nodeLayout, integer layoutSeed)
+		-- Merged ring (2026-10-24): the two mid-bosses take a seeded opposite pair of the GATE ring with the boss
+		-- between them, and the two chests sit on opposite sides, one in the INNER half and one in the OUTER.
+		-- Only role bundles move; every seat keeps its authored depth band.
+		local gateSeats, innerSeats, outerSeats = {}, {}, {}
+		local midBossSeats, innerChest, outerChest = {}, "", ""
+		for _, nodeId in ipairs(graph.nodeOrder or {}) do
+			local node = nodeLayout[nodeId]
+			if node ~= nil then
+				if node.nodeType == "MID_BOSS" then table.insert(midBossSeats, nodeId) end
+				if node.nodeType == "TREASURE" then
+					if node.depthBand == "INNER" then innerChest = nodeId else outerChest = nodeId end
+				end
+				local free = node.nodeType ~= "START" and node.nodeType ~= "BOSS" and node.hiddenBossAnchor ~= true
+				if free and node.depthBand == "GATE" then table.insert(gateSeats, nodeId) end
+				-- The inner chest stays off the boss's own ring so it is never one step from the centre.
+				if free and node.depthBand == "INNER" and not _DungeonCatalogLogic:AreAdjacent(nodeId, graph.bossNodeId) then
+					table.insert(innerSeats, nodeId)
+				end
+				if free and node.depthBand == "OUTER" then table.insert(outerSeats, nodeId) end
+			end
+		end
+		local byAngle = function(a, b) return self:GetLayoutSeatAngle(nodeLayout[a]) < self:GetLayoutSeatAngle(nodeLayout[b]) end
+		table.sort(gateSeats, byAngle)
+		if #midBossSeats == 2 and #gateSeats >= 2 and #gateSeats % 2 == 0 then
+			local half = #gateSeats // 2
+			local offset = _DeterministicRandomLogic:HashV1(layoutSeed, "MERGED_MID_BOSS") % half
+			local targets = { gateSeats[offset + 1], gateSeats[offset + half + 1] }
+			-- Move whichever mid-boss already sits on a target last so the first swap cannot strand it.
+			if midBossSeats[1] == targets[2] or midBossSeats[2] == targets[1] then
+				midBossSeats[1], midBossSeats[2] = midBossSeats[2], midBossSeats[1]
+			end
+			self:SwapLayoutRoles(nodeLayout, midBossSeats[1], targets[1])
+			self:SwapLayoutRoles(nodeLayout, midBossSeats[2], targets[2])
+		end
+		if innerChest == "" or outerChest == "" or #innerSeats == 0 or #outerSeats == 0 then return end
+		table.sort(innerSeats)
+		local innerTarget = innerSeats[1 + _DeterministicRandomLogic:HashV1(layoutSeed, "MERGED_INNER_CHEST") % #innerSeats]
+		self:SwapLayoutRoles(nodeLayout, innerChest, innerTarget)
+		local opposite = (self:GetLayoutSeatAngle(nodeLayout[innerTarget]) + 180) % 360
+		local outerTarget, bestGap = "", 1000
+		table.sort(outerSeats)
+		for _, nodeId in ipairs(outerSeats) do
+			local gap = math.abs(self:GetLayoutSeatAngle(nodeLayout[nodeId]) - opposite)
+			gap = math.min(gap, 360 - gap)
+			if gap < bestGap then outerTarget, bestGap = nodeId, gap end
+		end
+		self:SwapLayoutRoles(nodeLayout, outerChest, outerTarget)
 	end
 
 	@ExecSpace("ServerOnly")

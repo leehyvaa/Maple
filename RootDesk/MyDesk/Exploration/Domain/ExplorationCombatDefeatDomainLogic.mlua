@@ -681,7 +681,8 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		local pendingKind = playerParty.pendingNodeBattle ~= nil
 			and (playerParty.pendingNodeBattle.encounterKind or "") or ""
 		if replay.winner == "PARTY" then
-			playerParty.lastBattleMonsterDefeated = pendingKind == "MONSTER" and (replay.monsterDefeated or 0) or 0
+			playerParty.lastBattleMonsterDefeated = (pendingKind == "MONSTER" or pendingKind == "MID_BOSS")
+				and (replay.monsterDefeated or 0) or 0
 			playerParty.monsterKills = (playerParty.monsterKills or 0) + (replay.monsterDefeated or 0)
 
 		else playerParty.lastBattleMonsterDefeated = 0 end

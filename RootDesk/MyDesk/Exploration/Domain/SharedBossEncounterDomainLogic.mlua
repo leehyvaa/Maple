@@ -117,9 +117,10 @@ script SharedBossEncounterDomainLogic extends Logic
 		run.environment.bossEncounters = run.environment.bossEncounters or {}
 		local encounter = run.environment.bossEncounters[bossInstanceId]
 		if encounter ~= nil then
-			-- A roaming boss keeps its lifetime HP and receipts when the next round starts elsewhere.
-			if encounter.state == "IDLE" and (encounter.bossKind == "HIDDEN" or encounter.bossKind == "DIMENSIONAL")
-				and actionContext.nodeId ~= nil and actionContext.nodeId ~= "" then
+			-- A roaming boss keeps its lifetime HP and receipts when the next round starts elsewhere; the central
+			-- boss leaves its seat to chase squads near it (2026-10-26).
+			if encounter.state == "IDLE" and (encounter.bossKind == "HIDDEN" or encounter.bossKind == "DIMENSIONAL"
+				or encounter.bossKind == "MAIN") and actionContext.nodeId ~= nil and actionContext.nodeId ~= "" then
 				encounter.nodeId = actionContext.nodeId
 			end
 			return encounter
@@ -318,6 +319,12 @@ script SharedBossEncounterDomainLogic extends Logic
 			end
 		end
 		if gradeOrder == nil or gradeOrder < 1 then gradeOrder = 1 end
+		-- Merged dungeons fight the inner (higher) source's boss, hidden boss and invasion boss.
+		local innerSource = _MergedDungeonPolicyLogic:ResolveInnerSource(run)
+		if innerSource ~= nil then
+			dungeonId = innerSource.dungeonId
+			gradeOrder = innerSource.gradeOrder
+		end
 		local themeId = run ~= nil and (run.dungeonTheme or (run.manual ~= nil and run.manual.dungeonTheme)) or "THEME_FOREST"
 		local encounterKind = encounter.bossKind == "DIMENSIONAL" and "DIMENSIONAL_BOSS"
 			or (encounter.bossKind == "HIDDEN" and "HIDDEN_BOSS" or "BOSS")
@@ -1023,7 +1030,7 @@ script SharedBossEncounterDomainLogic extends Logic
 			if run.environment ~= nil and run.environment.invasionActive == true then
 				return {ok=true,code="BOSS_REMOVED_BY_INVASION",joined=false}
 			end
-			local fixedNode = _ExplorationRunQueryLogic:GetBossNodeId(run)
+			local fixedNode = _ExplorationRunQueryLogic:GetMainBossNodeId(run)
 			if fixedNode ~= "" and party.nodeId ~= fixedNode then return {ok=false,code="BOSS_NODE_MISMATCH"} end
 			actionContext.tier = run.environment ~= nil and (run.environment.bossTier or "STANDARD") or "STANDARD"
 			-- The exploration pool starts as the MANUAL_BOSS_INITIAL_HP placeholder; the first real

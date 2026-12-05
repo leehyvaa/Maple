@@ -16,6 +16,8 @@ from mlua_test_harness import create_harness
 
 def server_harness():
     h = create_harness()
+    # Danger skulls (2026-10-24) are covered by exploration_danger_sense_regression.py.
+    h.lua.execute("_ExplorationDangerSensePolicyLogic = {BuildAdjacentDangerReads = function() return {tier = 'NONE', reads = {}} end}")
     h.load_class('AsyncSnapshotLogic', {'CopyValue'})
     h.load_class('ExplorationRunQueryLogic', {
         'GetNodeForRun', 'IsRandomNode', 'HasRandomNodes', 'GetRandomNodeReveal', 'GetDiscoveryNodeType',

@@ -7,6 +7,8 @@ _ManualExplorationNodeFunctionLedgerSupportLogic={IsArrivalReady=function(manual
     return (manual.elapsedTicks or 0)>=(manual.readyTick or 0)
 end}
 _HiddenBossAltarDomainLogic={OfferingState=function() return {flowerEnabled=false,crystalEnabled=false} end}
+-- Danger skulls have their own regression; graph caching is checked here with no reads.
+_ExplorationDangerSensePolicyLogic={BuildAdjacentDangerReads=function() return {tier='NONE',reads={}} end}
 function projectionInput()
     local run={playerPartyId='P01',elapsedTicks=0,readyTick=0,
         parties={P01={partyId='P01',nodeId='N1',state='ACTIVE',visited={N1=true},discoveredNodeTypes={N2='RANDOM'}},

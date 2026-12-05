@@ -86,6 +86,12 @@ script PlayerRunStateSupportLogic extends Logic
 			-- Map gear is a free action like the bag commands: no dungeon time, supply or NPC turn.
 			return self:SupportBuildManualCommandResult(data, runStateHandle, gearResult, nil, command, clientActionId)
 		end
+		if command == "USE_BAG_POTION" then
+			-- A healing potion from the bag heals one chosen member; a free action like the bag commands (2026-10-24).
+			local potionResult = _TacticalGearRunDomainLogic:ApplyBagPotion(data.run.manual, argument)
+			if not potionResult.ok then return runStateHandle:Failure(potionResult.code, data.version) end
+			return self:SupportBuildManualCommandResult(data, runStateHandle, potionResult, nil, command, clientActionId)
+		end
 		if command == "LOOT_TAKE" or (command == "BAG_DISCARD" and _NodeLootDomainLogic:IsEnabled(data.run.manual)) then
 			-- Node loot is a free action like the bag commands: no dungeon time, supply or NPC turn.
 			local lootResult = _NodeLootDomainLogic:ApplyLootCommand(data.run.manual, command, argument)
@@ -489,7 +495,7 @@ script PlayerRunStateSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportBuildManualRivalMatch(Entity ownerEntity, table snapshots, table dungeon, integer manualSeed,
-			integer nextVersion, table rivalSnapshotCandidates, string squadName, string startActionId)
+			integer nextVersion, table rivalSnapshotCandidates, string squadName, string startActionId, string expeditionWave)
 		-- Builds the rival roster and public snapshot for a manual run start.
 		local selectedPower = 0
 		local selectedMemberIds = {}
@@ -523,11 +529,23 @@ script PlayerRunStateSupportLogic extends Logic
 		local leagueMatch = _LeagueRivalRosterLogic:ResolveEntryRunMatch(leagueData, publicOwnerId, squadName,
 			{ dungeonId = dungeon ~= nil and dungeon.dungeonId or "", progressMode = "MANUAL",
 				memberIds = selectedMemberIds, clientActionId = startActionId })
+		-- Merged dungeons match the player's wave from the DB at that wave's power and generate the other wave.
+		local merged = leagueMatch == nil and dungeon ~= nil and _MergedDungeonPolicyLogic:IsMergedDungeon(dungeon.dungeonId)
+		local wave = _MergedDungeonPolicyLogic:NormalizeWave(expeditionWave or "")
+		local sameWaveRivals = merged and (_MergedDungeonPolicyLogic:GetWavePartyCount(dungeon, wave) - 1) or (partyCount - 1)
 		local matched = leagueMatch or _AsyncSnapshotLogic:BuildDungeonAnchoredMatch(eligibleRivals, generatedRivals,
-			nowUtcMs, partyCount - 1,
+			nowUtcMs, sameWaveRivals,
 			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PUBLIC_RIVAL_LIMIT"), selectedPower,
-			dungeon ~= nil and dungeon.recommendedPower or 0,
+			merged and _MergedDungeonPolicyLogic:GetWaveRecommendedPower(dungeon, wave)
+				or (dungeon ~= nil and dungeon.recommendedPower or 0),
 			{ reference = snapshots, ownerId = publicOwnerId, seed = manualSeed })
+		if merged then
+			local otherWave = wave == "REAR" and "ADVANCE" or "REAR"
+			matched = _DungeonRivalMatchingLogic:AppendOtherWave(matched, { nowUtcMs = nowUtcMs,
+				rivalCount = partyCount - 1 - sameWaveRivals, playerPower = selectedPower,
+				recommendedPower = _MergedDungeonPolicyLogic:GetWaveRecommendedPower(dungeon, otherWave),
+				reference = snapshots, ownerId = publicOwnerId, seed = manualSeed, wave = otherWave })
+		end
 		if leagueMatch ~= nil then partyCount = 1 + #(matched.parties or {}) end
 		for _, matchedParty in ipairs(matched.parties or {}) do
 			if leagueMatch == nil then matchedParty.squadName = nil; matchedParty.displayName = nil end
@@ -591,7 +609,7 @@ script PlayerRunStateSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportStartRun(table dataIn, Entity ownerEntity, table runStateHandle, string ownerProfileCode, integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs, any resources, string requestedRewardMode, table rivalSnapshotCandidates, table mutationDifficulty, string tacticalLoadout)
+	method table SupportStartRun(table dataIn, Entity ownerEntity, table runStateHandle, string ownerProfileCode, integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs, any resources, string requestedRewardMode, table rivalSnapshotCandidates, table mutationDifficulty, string tacticalLoadout, string expeditionWave)
 		local data = dataIn
 		local squadComponentHandle = squadComponent
 		local characterDataRows = characterData
@@ -646,7 +664,7 @@ script PlayerRunStateSupportLogic extends Logic
 		local manualSeed = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_SELECTION_SEED_OFFSET") + nextVersion
 		local runId = _UtilLogic:NewGuid()
 		local rivalMatch = self:SupportBuildManualRivalMatch(ownerEntity, snapshots, dungeon, manualSeed,
-			nextVersion, rivalSnapshotCandidates, activeSquad.squadId, clientActionId)
+			nextVersion, rivalSnapshotCandidates, activeSquad.squadId, clientActionId, expeditionWave or "")
 		if rivalMatch.matched.ok == false then return runStateHandle:Failure(rivalMatch.matched.code, data.version) end
 		local ownedPublic = rivalMatch.ownedPublic
 		local matched = rivalMatch.matched
@@ -697,6 +715,11 @@ script PlayerRunStateSupportLogic extends Logic
 		if configured.ok ~= true then
 			return runStateHandle:Failure(configured.code or "NODE_LAYOUT_INVALID", data.version)
 		end
+		-- Merged dungeons (2026-10-24) split the parties into advance and rear waves; classic runs skip both steps.
+		local mergedRun = manualRun.leagueMatch ~= true and _MergedDungeonPolicyLogic:IsMergedDungeon(dungeon.dungeonId)
+		if mergedRun then
+			_ManualExplorationRunDomainLogic:ApplyMergedWaves(manualRun, expeditionWave or "")
+		end
 		local chargeResult = self:SupportChargeAndLockStartRun(rewardMode, {
 				resources = resources,
 				resourcesHandle = resourcesHandle,
@@ -710,16 +733,33 @@ script PlayerRunStateSupportLogic extends Logic
 		local gearResources = resourcesHandle
 		---@type PlayerInventoryComponent
 		local gearInventory = inventory
+		if rewardMode == "PRACTICE" or manualRun.nodeLootRuleVersion == nil or manualRun.leagueMatch == true then
+			-- Practice and league settlements bring no bag items home, so potions stay in the account uncharged.
+			loadout = _TacticalGearRunDomainLogic:WithoutBagItems(loadout)
+		end
 		local gearCharge = _TacticalGearLedgerSupportLogic:ChargeLoadout(loadout, gearResources, gearInventory, clientActionId)
 		if not gearCharge.ok then return runStateHandle:Failure(gearCharge.code, data.version) end
 		local partyGear = _TacticalGearRunDomainLogic:BuildPartyGear(loadout, gearCharge.operationId)
 		if partyGear ~= nil then manualRun.parties[manualRun.playerPartyId].tacticalGear = partyGear end
+		-- Carried healing potions go into the exploration bag; rivals enter with their grade's potions (2026-10-24).
+		local carriedBag = _TacticalGearRunDomainLogic:StoreCarriedBagItems(manualRun.parties[manualRun.playerPartyId],
+			loadout, gearCharge.operationId)
+		if not carriedBag.ok then return runStateHandle:Failure(carriedBag.code, data.version) end
+		local rivalPotions = _TacticalGearRunDomainLogic:GrantRivalStartPotions(manualRun)
+		if not rivalPotions.ok then return runStateHandle:Failure(rivalPotions.code, data.version) end
 		if gearCharge.mutated then
 			log("DE-TACTICAL LOADOUT_CHARGED run=" .. tostring(runId) .. " gear=" .. tostring(tacticalLoadout))
 		end
 		---@type PlayerResourceComponent
 		local invasionResources = resourcesHandle
 		_ExplorationTestOverrideLogic:ConsumeInvasion(invasionResources, manualRun.environment)
+		-- A rear-wave player enters with the rear wave: the advance wave's head start is played out first.
+		if mergedRun then
+			local waveEntry = _ManualExplorationSimulationDomainLogic:AdvanceUntilRearWaveEntry(manualRun,
+				_ExplorationRunVersionLogic.GraphSchemaVersion, _ExplorationRunVersionLogic.RunRuleVersion,
+				_ExplorationRunVersionLogic.RunRulesVersion)
+			if waveEntry.ok ~= true then return runStateHandle:Failure(waveEntry.code or "WAVE_ENTRY_FAILED", data.version) end
+		end
 		local created = self:SupportCreateManualRunRecord(data, runStateHandle, ownerProfileCode, nextVersion,
 			clientActionId, runId, manualSeed, activeSquad, activeMemberIds, dungeon, manualRun, rewardMode,
 			chargeResult.chargeOperationId)
@@ -867,7 +907,7 @@ script PlayerRunStateSupportLogic extends Logic
 		end
 		-- Carried tactical gear comes back on the same rule as the entry charge (one receipt per run). A caller
 		-- wiring this path must also put the Inventory domain in its unit of work.
-		if party ~= nil and party.tacticalGear ~= nil then
+		if party ~= nil and (party.tacticalGear ~= nil or party.carriedBagItems ~= nil) then
 			---@type PlayerResourceComponent
 			local gearResources = resourcesHandle
 			local owner = gearResources ~= nil and gearResources.Entity or nil
@@ -1431,6 +1471,15 @@ script PlayerRunStateSupportLogic extends Logic
 				effectiveDungeonId = _MutationDifficultyPolicyLogic:ResolveEncounterDungeonId(dungeonId, mutationDifficulty.monsterTier)
 				effectiveGradeOrder = _MutationDifficultyPolicyLogic:ResolveEncounterGradeOrder(mutationDifficulty.monsterTier)
 			end
+			-- Merged dungeons read the band's source dungeon (the inner one for bosses, the outer boss as mid-boss).
+			local mergedCombat = _MergedDungeonPolicyLogic:ResolveCombatSource(data.run.manual,
+				playerParty.pendingNodeBattle ~= nil and (playerParty.pendingNodeBattle.nodeId or playerParty.nodeId)
+					or playerParty.nodeId, encounterKind)
+			if mergedCombat ~= nil then
+				effectiveDungeonId = mergedCombat.dungeonId
+				effectiveGradeOrder = mergedCombat.gradeOrder
+				repositoryKind = mergedCombat.repositoryKind
+			end
 			local combatEncounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
 				effectiveDungeonId, repositoryKind, data.run.seed + data.run.manual.turn,
 				effectiveGradeOrder,
@@ -1448,6 +1497,9 @@ script PlayerRunStateSupportLogic extends Logic
 		if encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS" or encounterKind == "DIMENSIONAL_BOSS" then
 			_ManualExplorationBossDomainLogic:ApplyPersistentBossHpToEncounter(
 				data.run.manual, combatEncounter, encounterKind)
+		elseif encounterKind == "MID_BOSS" then
+			_MergedMidBossDomainLogic:ApplyPersistentHpToEncounter(data.run.manual, combatEncounter,
+				_MergedMidBossDomainLogic:GetSeatId(playerParty.pendingNodeBattle, playerParty.nodeId))
 		end
 			local mutation = data.run.manual.environment.weeklyMutation
 			-- Custom mutation difficulty owns its exact +20/+40/+80% attack scaling below. Keep the

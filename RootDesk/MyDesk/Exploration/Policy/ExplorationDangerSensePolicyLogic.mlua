@@ -1,0 +1,238 @@
+@Logic
+script ExplorationDangerSensePolicyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table BuildAdjacentDangerReads(table run, table party)
+		-- Danger skulls (2026-10-24): 0~3 skulls the squad's sharpest sense reads on every node linked to its
+		-- current node. The true read weighs the node's likely fight against the squad power at its current HP;
+		-- the misread chance follows that sense against the average member sense of this dungeon's recommended
+		-- power (ExplorationMobilityPolicyLogic.GetReferenceStat). Response-only: nothing here is stored.
+		-- Returns { tier, reads = { [nodeId] = skulls } }; reads omits zero-skull nodes.
+		local result = { tier = "NONE", reads = {} }
+		if run == nil or party == nil or (party.nodeId or "") == "" or run.graph == nil or run.graph.adjacency == nil
+			or _ExplorationRuleCatalogLogic:GetInteger("DANGER_SENSE_ENABLED") ~= 1 then
+			return result
+		end
+		local dungeon = _DungeonCatalogLogic:GetDungeon(run.dungeonId or "")
+		local recommendedPower = dungeon ~= nil and (dungeon.recommendedPower or 0) or 0
+		if recommendedPower <= 0 then return result end
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local referenceSense = _ExplorationMobilityPolicyLogic:GetReferenceStat(recommendedPower)
+		local bestSense = _ExplorationRunQueryLogic:GetReconSense(party)
+		local senseRatioBp = math.floor(bestSense * bpFull / math.max(1, referenceSense))
+		result.tier = self:ResolveAccuracyTier(senseRatioBp)
+		local strength = self:GetEffectivePartyPower(party)
+		local reads = {}
+		-- A quake-collapsed node cannot be entered, so it is not read.
+		local quake = run.environment ~= nil and run.environment.earthquakeState or nil
+		local collapsed = quake ~= nil and quake.closedNodes or {}
+		for _, nodeId in ipairs(run.graph.adjacency[party.nodeId] or {}) do
+			if nodeId ~= party.nodeId and type(collapsed[nodeId]) ~= "number" then
+				local read = self:SupportReadNode(run, party, nodeId, recommendedPower, strength, result.tier)
+				if read.skulls > 0 then
+					result.reads[nodeId] = read.skulls
+				end
+				table.insert(reads, nodeId .. ":" .. tostring(read.trueSkulls) .. ">" .. tostring(read.skulls))
+			end
+		end
+		if not Environment:IsPublishedPlay() then
+			log("[VRF] DE-DANGER READ party=" .. tostring(party.partyId) .. " node=" .. tostring(party.nodeId)
+				.. " sense=" .. tostring(bestSense) .. " reference=" .. tostring(math.floor(referenceSense))
+				.. " ratioBp=" .. tostring(senseRatioBp) .. " tier=" .. result.tier
+				.. " strength=" .. tostring(strength) .. " reads=" .. table.concat(reads, ","))
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportReadNode(table run, table party, string nodeId, integer recommendedPower, integer strength,
+		string tier)
+		-- One node's true and shown skulls. Merged runs weigh each node against the recommended power of the
+		-- source its band reads; a node the squad already knows to be harmless is never misread.
+		local nodeSource = _MergedDungeonPolicyLogic:ResolveNodeSource(run, nodeId)
+		local nodePower = nodeSource ~= nil and (nodeSource.recommendedPower or recommendedPower) or recommendedPower
+		local trueSkulls = self:ResolveTrueSkulls(run, party, nodeId, nodePower, strength)
+		local skulls = trueSkulls
+		local knownType = self:GetKnownNodeType(run, party, nodeId)
+		if knownType == "" or knownType == "MONSTER" or knownType == "ELITE" or knownType == "RANDOM" then
+			skulls = self:ApplyMisread(run, party, nodeId, trueSkulls, tier)
+		end
+		return { trueSkulls = trueSkulls, skulls = skulls }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ReadNodeSkulls(table run, table party, string nodeId)
+		-- AI squads judge the danger next door only through this read (2026-10-24): the same skulls, misreads
+		-- included, the map shows a player with that sense. -1 when danger sense is off, the node is not linked
+		-- to the squad's node, or a quake collapsed it. Silent: route searches call it per neighbor.
+		if run == nil or party == nil or (party.nodeId or "") == "" or nodeId == party.nodeId or run.graph == nil
+			or run.graph.adjacency == nil or _ExplorationRuleCatalogLogic:GetInteger("DANGER_SENSE_ENABLED") ~= 1
+			or not _ExplorationRunQueryLogic:AreAdjacentForRun(run, party.nodeId, nodeId) then
+			return -1
+		end
+		local quake = run.environment ~= nil and run.environment.earthquakeState or nil
+		if quake ~= nil and quake.closedNodes ~= nil and type(quake.closedNodes[nodeId]) == "number" then return -1 end
+		local dungeon = _DungeonCatalogLogic:GetDungeon(run.dungeonId or "")
+		local recommendedPower = dungeon ~= nil and (dungeon.recommendedPower or 0) or 0
+		if recommendedPower <= 0 then return -1 end
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local referenceSense = _ExplorationMobilityPolicyLogic:GetReferenceStat(recommendedPower)
+		local senseRatioBp = math.floor(_ExplorationRunQueryLogic:GetReconSense(party) * bpFull / math.max(1, referenceSense))
+		return self:SupportReadNode(run, party, nodeId, recommendedPower, self:GetEffectivePartyPower(party),
+			self:ResolveAccuracyTier(senseRatioBp)).skulls
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSenseReadout(table run, table party)
+		-- HUD sense chip (2026-10-25): the squad's sharpest sense and the chance its skull read on an unknown or
+		-- monster node shows the true count in this dungeon (100% minus the tier's misread chance). nil while
+		-- danger sense is off or the dungeon has no recommended power. Response-only, never stored.
+		-- reconBonus is the recon stance's temporary sense on this node (2026-10-25), already inside the accuracy.
+		if run == nil or party == nil or _ExplorationRuleCatalogLogic:GetInteger("DANGER_SENSE_ENABLED") ~= 1 then
+			return nil
+		end
+		local dungeon = _DungeonCatalogLogic:GetDungeon(run.dungeonId or "")
+		local recommendedPower = dungeon ~= nil and (dungeon.recommendedPower or 0) or 0
+		if recommendedPower <= 0 then return nil end
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local bestSense = _ExplorationRunQueryLogic:GetBestSense(party)
+		local dangerSense = _ExplorationRunQueryLogic:GetReconSense(party)
+		local referenceSense = _ExplorationMobilityPolicyLogic:GetReferenceStat(recommendedPower)
+		local tier = self:ResolveAccuracyTier(math.floor(dangerSense * bpFull / math.max(1, referenceSense)))
+		local correctBp = math.max(0, bpFull - self:GetMisreadChanceBp(tier))
+		return { sense = bestSense, reconBonus = dangerSense - bestSense, tier = tier,
+			accuracyPercent = math.floor(correctBp * _ExplorationRuleCatalogLogic:GetInteger("PERCENT_FULL") / bpFull) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveAccuracyTier(integer senseRatioBp)
+		-- 2x the average sense is all but certain, 1.5x fairly accurate; below the average it is a guess.
+		if senseRatioBp >= _ExplorationRuleCatalogLogic:GetInteger("DANGER_SENSE_CERTAIN_RATIO_BP") then return "CERTAIN" end
+		if senseRatioBp >= _ExplorationRuleCatalogLogic:GetInteger("DANGER_SENSE_CLEAR_RATIO_BP") then return "CLEAR" end
+		if senseRatioBp >= _ExplorationRuleCatalogLogic:GetInteger("DANGER_SENSE_VAGUE_RATIO_BP") then return "VAGUE" end
+		return "POOR"
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetEffectivePartyPower(table party)
+		-- Snapshot power scaled by the average member HP; a hurt squad keeps a floor share of its power.
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local floorBp = _ExplorationRuleCatalogLogic:GetInteger("DANGER_SENSE_HP_FLOOR_BP")
+		local hpSummary = _ExplorationPartyHpDomainLogic:BuildOrderedMemberHpSummary(party)
+		local hpPercent = hpSummary.ok and (hpSummary.averageMemberHpPercent or 0) or 0
+		local percentFull = _ExplorationRuleCatalogLogic:GetInteger("PERCENT_FULL")
+		local hpBp = math.floor(math.max(0, math.min(percentFull, hpPercent)) * bpFull / percentFull)
+		local factorBp = floorBp + math.floor((bpFull - floorBp) * hpBp / bpFull)
+		return math.max(1, math.floor(_ExplorationRunQueryLogic:PartyPower(party) * factorBp / bpFull))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ResolveFightSkulls(integer recommendedPower, integer powerBp, integer strength)
+		-- The fight's estimated power (a share of the recommended squad power) over the squad strength, in bands.
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local threatBp = math.floor(recommendedPower * powerBp / math.max(1, strength))
+		if threatBp >= _ExplorationRuleCatalogLogic:GetInteger("DANGER_SENSE_THREE_SKULL_BP") then return 3 end
+		if threatBp >= _ExplorationRuleCatalogLogic:GetInteger("DANGER_SENSE_TWO_SKULL_BP") then return 2 end
+		if threatBp >= _ExplorationRuleCatalogLogic:GetInteger("DANGER_SENSE_ONE_SKULL_BP") then return 1 end
+		return 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ResolveTrueSkulls(table run, table party, string nodeId, integer recommendedPower, integer strength)
+		-- What arriving there now would really cost: ore, rest and other harmless nodes read 0, a node whose
+		-- function would not fire (cooldown, cleared, consumed) reads 0, a RANDOM seat is unknowable (1~2).
+		local environment = run.environment or {}
+		local hidden = environment.hiddenBoss
+		if type(hidden) == "table" and hidden.active == true and hidden.defeated ~= true and hidden.nodeId == nodeId then
+			return 3
+		end
+		local dimensional = environment.dimensionalBoss
+		if type(dimensional) == "table" and dimensional.active == true and dimensional.defeated ~= true
+			and dimensional.nodeId == nodeId then
+			return 3
+		end
+		-- The central boss reads where it stands now; its seat is empty while it chases a squad (2026-10-26).
+		local mainBossAlive = environment.bossDefeated ~= true and environment.invasionActive ~= true
+		local mainBossNodeId = _ExplorationRunQueryLogic:GetMainBossNodeId(run)
+		if mainBossAlive and mainBossNodeId == nodeId then return 3 end
+		local mainBossAway = mainBossNodeId ~= _ExplorationRunQueryLogic:GetBossNodeId(run)
+		-- A living merged mid-boss reads where it stands now; its lair is empty while it patrols (2026-10-26).
+		if _MergedMidBossDomainLogic:FindLivingAt(run, nodeId) ~= "" then return 3 end
+		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+		if node == nil then return 0 end
+		local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, nodeId)
+		if status.applicable == true and status.available ~= true then return 0 end
+		local normalBp = _ExplorationRuleCatalogLogic:GetInteger("DANGER_SENSE_NORMAL_POWER_BP")
+		if node.eroded ~= true and _ExplorationRunQueryLogic:IsRandomNode(run, nodeId) then
+			local guess = self:ResolveFightSkulls(recommendedPower, normalBp, strength)
+			return math.max(_ExplorationRuleCatalogLogic:GetInteger("DANGER_SENSE_RANDOM_MIN"),
+				math.min(_ExplorationRuleCatalogLogic:GetInteger("DANGER_SENSE_RANDOM_MAX"), guess))
+		end
+		local nodeType = node.nodeType or ""
+		if nodeType == "BOSS" then
+			return (environment.bossDefeated == true or mainBossAway) and 0 or 3
+		end
+		-- An empty lair: its mid-boss is out patrolling or was slain away from home.
+		if nodeType == "MID_BOSS" then
+			return 0
+		end
+		if nodeType == "MONSTER" or nodeType == "ELITE" then
+			local encounter = _ExplorationRunQueryLogic:GetEncounterForRun(run, node.encounterId or "")
+			-- Eroded seats field invading monsters, which fight above the dungeon's normal ones.
+			local elite = nodeType == "ELITE" or node.eroded == true
+				or (encounter ~= nil and encounter.mobTier == "ELITE")
+			return self:ResolveFightSkulls(recommendedPower, elite
+				and _ExplorationRuleCatalogLogic:GetInteger("DANGER_SENSE_ELITE_POWER_BP") or normalBp, strength)
+		end
+		if nodeType == "EVENT" then
+			return _ExplorationRuleCatalogLogic:GetInteger("DANGER_SENSE_EVENT_SKULLS")
+		end
+		return 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetKnownNodeType(table run, table party, string nodeId)
+		-- The type this squad may already know (the same disclosure the map projection grants), else "".
+		local visited = (party.visited ~= nil and party.visited[nodeId] == true)
+			or (party.eventRevealedNodes ~= nil and party.eventRevealedNodes[nodeId] == true)
+		if visited then
+			if _ExplorationRunQueryLogic:IsRandomNode(run, nodeId) then return "RANDOM" end
+			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+			return node ~= nil and (node.nodeType or "") or ""
+		end
+		local discovered = party.discoveredNodeTypes ~= nil and party.discoveredNodeTypes[nodeId] or nil
+		if discovered == "REST" or discovered == "PORT" then return discovered end
+		local scout = _TacticalGearRunDomainLogic:GetActiveScout(party)
+		return scout ~= nil and scout.nodeTypes ~= nil and (scout.nodeTypes[nodeId] or "") or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetMisreadChanceBp(string tier)
+		-- Chance that this accuracy tier shows a wrong skull count.
+		return _ExplorationRuleCatalogLogic:GetInteger("DANGER_SENSE_" .. tier .. "_ERROR_BP")
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ApplyMisread(table run, table party, string nodeId, integer trueSkulls, string tier)
+		-- A seeded roll per (squad, observation node, target node): standing still or coming back never rerolls
+		-- it, so a weak sense cannot be averaged out. A misread is always wrong: it reflects off the 0/3 edges.
+		local chanceBp = self:GetMisreadChanceBp(tier)
+		if chanceBp <= 0 then return trueSkulls end
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local roll = _DeterministicRandomLogic:HashV1(math.floor(run.seed or 0),
+			"DANGER_SENSE:" .. tostring(party.partyId) .. ":" .. tostring(party.nodeId) .. ":" .. nodeId)
+		-- HashV1 alone barely moves between neighbouring keys; two LCG steps spread it.
+		roll = _DeterministicRandomLogic:NextV1(_DeterministicRandomLogic:NextV1(roll, #nodeId), 1)
+		if roll % bpFull >= chanceBp then return trueSkulls end
+		local spread = math.floor(roll / bpFull)
+		local magnitude = 1
+		if tier == "POOR" and spread % bpFull < _ExplorationRuleCatalogLogic:GetInteger("DANGER_SENSE_POOR_WIDE_SHARE_BP") then
+			magnitude = 2
+		end
+		local direction = math.floor(spread / bpFull) % 2 == 0 and 1 or -1
+		local skulls = trueSkulls + direction * magnitude
+		if skulls < 0 or skulls > 3 then skulls = trueSkulls - direction * magnitude end
+		return math.max(0, math.min(3, skulls))
+	end
+
+end

@@ -134,11 +134,12 @@ class TutorialNodeGuideRegression(unittest.TestCase):
             local kinds = {}
             for _, callout in ipairs(films["MANUAL_DUNGEON:TACTICAL"].callouts) do table.insert(kinds, callout.kind) end
             -- 2026-10-20: 보급하기 (only at a rest node whose supply was declined) joins the menu frame with its own note.
-            assert(table.concat(kinds, ",") == "FRAME,FRAME,NOTE,NOTE,NOTE,NOTE", table.concat(kinds, ","))
+            -- 2026-10-24: 야영하기 was retired, so its frame and note rows are disabled.
+            assert(table.concat(kinds, ",") == "FRAME,NOTE,NOTE,NOTE", table.concat(kinds, ","))
             local tactical = films["MANUAL_DUNGEON:TACTICAL"].callouts
             assert(string.find(tactical[1].targetPath, "CommandPanel/TacticalSupplyBtn", 1, true), tactical[1].targetPath)
-            assert(string.match(tactical[6].targetPath, "CommandPanel/TacticalSupplyBtn$")
-                and tactical[6].titleKey == "ui.p2.common.help.tactical.supply.title", tactical[6].targetPath)
+            assert(string.match(tactical[4].targetPath, "CommandPanel/TacticalSupplyBtn$")
+                and tactical[4].titleKey == "ui.p2.common.help.tactical.supply.title", tactical[4].targetPath)
             -- The map film lights the landmark toggles its copy mentions (2026-10-20), without using a slot.
             local lit = nil
             for _, callout in ipairs(films.MANUAL_DUNGEON.callouts) do
@@ -146,10 +147,9 @@ class TutorialNodeGuideRegression(unittest.TestCase):
             end
             assert(lit ~= nil and lit.kind == "LIGHT", "the landmark toggles are lit in the map film")
             assert(not string.find(tactical[1].targetPath, "TacticalCampBtn", 1, true), tactical[1].targetPath)
-            assert(not string.find(tactical[1].targetPath, "Action1Button", 1, true), "the camp frame is its own hole")
-            assert(string.match(tactical[2].targetPath, "CommandPanel/Action1Button$"), tactical[2].targetPath)
-            assert(string.find(tactical[3].targetPath, "CommandPanel/Action1Button", 1, true)
-                and tactical[3].titleKey == "ui.p2.common.help.tactical.camp.title", tactical[3].targetPath)
+            for _, callout in ipairs(tactical) do
+                assert(not string.find(callout.targetPath, "Action1Button", 1, true), "no camp callout remains")
+            end
             local tags = 0
             for _, callout in ipairs(films.SCOUT.callouts) do
                 if callout.kind == "TAG" then tags = tags + 1 assert(callout.bodyKey == "") end

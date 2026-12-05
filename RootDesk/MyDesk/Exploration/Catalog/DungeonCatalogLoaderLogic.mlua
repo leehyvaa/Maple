@@ -261,7 +261,7 @@ script DungeonCatalogLoaderLogic extends Logic
 		local deterministicSalts = {}
 		local validResourceSiteKinds = { NONE = true, ORE = true, SEALED_CHEST = true }
 		local validNodeTypes = { START = true, MONSTER = true, FARMING = true, PORT = true,
-			EVENT = true, ELITE = true, BOSS = true, TREASURE = true }
+			EVENT = true, ELITE = true, BOSS = true, TREASURE = true, MID_BOSS = true }
 		for row = 1, nodesHandle:GetRowCount() do
 			local rowResult = self:SupportIngestNodeDataRow(nodesHandle, row, nodesById, adjacency, startSlots,
 				presentationNodeRows, presentationNodeKeys, deterministicSalts, validNodeTypes, validResourceSiteKinds)
@@ -275,12 +275,12 @@ script DungeonCatalogLoaderLogic extends Logic
 			treasureCount += rowResult.treasureDelta or 0
 			hiddenBossAnchorCount += rowResult.hiddenBossDelta or 0
 		end
-		if startCount < 1 or bossCount ~= 1 or farmingCount < 1 or eventCount < 1 or hiddenBossAnchorCount ~= 1 then
+		-- The node table holds the classic N-graph rows and the merged M-ring rows side by side, so boss, chest and
+		-- hidden-anchor counts are only floors here; ValidateGraphSpec / membership enforce the per-graph counts.
+		if startCount < 1 or bossCount < 1 or farmingCount < 1 or eventCount < 1 or hiddenBossAnchorCount < 1 then
 			return _ValidationResultLogic:Fail("DE-DATA NODE_COVERAGE_INVALID", "", 0, "")
 		end
-		-- Exactly one treasure chest per authored graph: every enabled graph shares the same node
-		-- table, so a single authored TREASURE row is what places one chest in every dungeon.
-		if treasureCount ~= 1 then
+		if treasureCount < 1 then
 			return _ValidationResultLogic:Fail("DE-DATA TREASURE_NODE_COVERAGE_INVALID", "", 0, "")
 		end
 		for slot = 1, startCount do
@@ -317,6 +317,11 @@ script DungeonCatalogLoaderLogic extends Logic
 		local hiddenBossAnchor = _DungeonContentRepositoryLogic:ReadRequiredBoolean(nodesHandle, row, "hiddenBossAnchor")
 		local deterministicSalt = _DungeonContentRepositoryLogic:ReadRequiredInteger(nodesHandle, row, "deterministicSalt",
 			0, 1000000000)
+		-- depthBand is empty on classic rows; merged-ring rows name the content half they read from.
+		local depthBand = _DungeonContentRepositoryLogic:ReadRequiredString(nodesHandle, row, "depthBand")
+		if depthBand ~= "" and depthBand ~= "INNER" and depthBand ~= "GATE" and depthBand ~= "OUTER" then
+			return _ValidationResultLogic:Fail("DE-DATA NODE_DEPTH_BAND_INVALID", "", 0, "")
+		end
 		if id == "" or nodesById[id] ~= nil or validNodeTypes[nodeType] ~= true or x == nil or y == nil
 			or restDistance == nil or startSlot == nil or presentationOrder == nil or presentationKey == ""
 			or string.match(presentationKey, "^[%w_-]+$") == nil
@@ -349,7 +354,7 @@ script DungeonCatalogLoaderLogic extends Logic
 			restDistance = restDistance, startSlot = startSlot, encounterId = encounterId,
 			presentationOrder = presentationOrder, presentationKey = presentationKey,
 			resourceSiteKind = resourceSiteKind, hiddenBossAnchor = hiddenBossAnchor,
-			deterministicSalt = deterministicSalt }
+			deterministicSalt = deterministicSalt, depthBand = depthBand }
 		presentationNodeRows[presentationOrder] = { nodeId = id, presentationOrder = presentationOrder,
 			presentationKey = presentationKey }
 		presentationNodeKeys[presentationKey] = true
@@ -378,14 +383,16 @@ script DungeonCatalogLoaderLogic extends Logic
 				local partyCount = _DungeonContentRepositoryLogic:ReadRequiredInteger(graphData, row, "partyCount", 1, 64)
 				local maxPartyCount = _DungeonContentRepositoryLogic:ReadRequiredInteger(graphData, row, "maxPartyCount", 1, 4096)
 				local graphBossNodeId = _DungeonContentRepositoryLogic:ReadRequiredString(graphData, row, "bossNodeId")
+				local layoutKind = _DungeonContentRepositoryLogic:ReadRequiredString(graphData, row, "layoutKind")
 				if graphId == "" or sortOrder == nil or sizeClass == "" or partyCount == nil or maxPartyCount == nil
 					or maxPartyCount < partyCount or graphBossNodeId == "" or GraphsById[graphId] ~= nil
-					or seenGraphSortOrders[sortOrder] then
+					or seenGraphSortOrders[sortOrder] or (layoutKind ~= "" and layoutKind ~= "MERGED_RING") then
 					return _ValidationResultLogic:Fail("DE-DATA GRAPH_ROW_INVALID", "", 0, "")
 				end
 				seenGraphSortOrders[sortOrder] = true
 				local graph = { schemaVersion = 1, graphId = graphId, sortOrder = sortOrder, sizeClass = sizeClass,
 					partyCount = partyCount, maxPartyCount = maxPartyCount, bossNodeId = graphBossNodeId, hiddenBossNodeId = "",
+					layoutKind = layoutKind,
 					activeNodes = { schemaVersion = 1 }, nodeOrder = {}, startOrder = {}, startSlots = {},
 					adjacency = { schemaVersion = 1 }, edgeOrder = {}, presentationNodes = {}, presentationEdges = {} }
 				for _, presentation in ipairs(presentationNodes) do
@@ -404,10 +411,13 @@ script DungeonCatalogLoaderLogic extends Logic
 		table.sort(GraphOrder, function(a, b) return a.sortOrder < b.sortOrder end)
 		local previousMaxPartyCount = 0
 		for _, graph in ipairs(GraphOrder) do
-			if graph.maxPartyCount <= previousMaxPartyCount then
-				return _ValidationResultLogic:Fail("DE-DATA GRAPH_PARTY_THRESHOLD_INVALID", "", 0, "")
+			-- The merged ring is bound by nodeMapId only and never answers a party-count lookup.
+			if graph.layoutKind ~= "MERGED_RING" then
+				if graph.maxPartyCount <= previousMaxPartyCount then
+					return _ValidationResultLogic:Fail("DE-DATA GRAPH_PARTY_THRESHOLD_INVALID", "", 0, "")
+				end
+				previousMaxPartyCount = graph.maxPartyCount
 			end
-			previousMaxPartyCount = graph.maxPartyCount
 		end
 		return { ok = true, GraphsById = GraphsById, GraphOrder = GraphOrder }
 	end
@@ -456,6 +466,25 @@ script DungeonCatalogLoaderLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SupportFinalizeGraphTopology(table graphOrder, table nodesById, table edgeOrder)
 		for _, graph in ipairs(graphOrder) do
+			-- Classic graphs keep the full classic presentation list they always carried; the merged ring rows
+			-- (depthBand set) only ever appear in the merged graph, so stored classic runs keep their shape.
+			local merged = graph.layoutKind == "MERGED_RING"
+			local keptNodes = {}
+			for _, presentation in ipairs(graph.presentationNodes) do
+				local node = nodesById[presentation.nodeId]
+				if node ~= nil and ((node.depthBand or "") ~= "") == merged then
+					table.insert(keptNodes, presentation)
+				end
+			end
+			graph.presentationNodes = keptNodes
+			local keptEdges = {}
+			for _, presentation in ipairs(graph.presentationEdges) do
+				local fromNode = nodesById[presentation.fromNodeId]
+				if fromNode ~= nil and ((fromNode.depthBand or "") ~= "") == merged then
+					table.insert(keptEdges, presentation)
+				end
+			end
+			graph.presentationEdges = keptEdges
 			table.sort(graph.nodeOrder,
 				function(a, b) return nodesById[a].presentationOrder < nodesById[b].presentationOrder end)
 			if graph.hiddenBossNodeId == "" then

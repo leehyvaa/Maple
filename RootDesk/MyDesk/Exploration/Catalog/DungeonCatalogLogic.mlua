@@ -77,6 +77,9 @@ script DungeonCatalogLogic extends Logic
 		if node.nodeType == "BOSS" then
 			return encounter.handlerKind == "BOSS" and encounter.mobTier == "BOSS"
 		end
+		if node.nodeType == "MID_BOSS" then
+			return encounter.handlerKind == "MID_BOSS" and encounter.mobTier == "MID_BOSS"
+		end
 		if node.nodeType == "FARMING" then
 			return encounter.handlerKind == "FARMING"
 		end
@@ -175,7 +178,9 @@ script DungeonCatalogLogic extends Logic
 			restDistance = node.restDistance, startSlot = node.startSlot, encounterId = node.encounterId,
 			presentationOrder = node.presentationOrder, presentationKey = node.presentationKey,
 			resourceSiteKind = node.resourceSiteKind, hiddenBossAnchor = node.hiddenBossAnchor,
-			deterministicSalt = node.deterministicSalt }
+			deterministicSalt = node.deterministicSalt,
+			-- Only merged-ring rows carry a band; classic DTOs (and the layouts frozen from them) keep their shape.
+			depthBand = (node.depthBand or "") ~= "" and node.depthBand or nil }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -203,34 +208,47 @@ script DungeonCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetNodeIds()
-		-- Presentation order is the canonical authored node order.
+		-- Presentation order is the canonical authored node order (classic rows only; legacy-run fallback).
 		local result = {}
 		for _, row in ipairs(self.PresentationNodes or {}) do
-			table.insert(result, row.nodeId)
+			if self:IsClassicNode(row.nodeId) then
+				table.insert(result, row.nodeId)
+			end
 		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetPresentationNodes()
-		-- Returns presentation nodes for the current caller.
+		-- Legacy-run fallback: the classic presentation list only (merged-ring rows belong to their own graph).
 		local result = {}
 		for _, row in ipairs(self.PresentationNodes or {}) do
-			table.insert(result, { nodeId = row.nodeId, presentationOrder = row.presentationOrder,
-				presentationKey = row.presentationKey })
+			if self:IsClassicNode(row.nodeId) then
+				table.insert(result, { nodeId = row.nodeId, presentationOrder = row.presentationOrder,
+					presentationKey = row.presentationKey })
+			end
 		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetPresentationEdges()
-		-- Returns presentation edges for the current caller.
+		-- Legacy-run fallback: the classic presentation edges only.
 		local result = {}
 		for _, row in ipairs(self.PresentationEdges or {}) do
-			table.insert(result, { edgeId = row.edgeId, fromNodeId = row.fromNodeId, toNodeId = row.toNodeId,
-				presentationOrder = row.presentationOrder, presentationKey = row.presentationKey })
+			if self:IsClassicNode(row.fromNodeId) then
+				table.insert(result, { edgeId = row.edgeId, fromNodeId = row.fromNodeId, toNodeId = row.toNodeId,
+					presentationOrder = row.presentationOrder, presentationKey = row.presentationKey })
+			end
 		end
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsClassicNode(string nodeId)
+		-- Classic N-graph rows carry no depth band; merged-ring rows always do.
+		local node = self.NodesById ~= nil and self.NodesById[nodeId] or nil
+		return node ~= nil and (node.depthBand or "") == ""
 	end
 
 	@ExecSpace("ServerOnly")
@@ -258,7 +276,7 @@ script DungeonCatalogLogic extends Logic
 	method table GetGraphForPartyCount(integer partyCount)
 		-- Resolves the first data-authored graph threshold that can host the party count.
 		for _, graph in ipairs(self.GraphOrder or {}) do
-			if partyCount <= graph.maxPartyCount then
+			if graph.layoutKind ~= "MERGED_RING" and partyCount <= graph.maxPartyCount then
 				return self:CopyOwnedValue(graph)
 			end
 		end

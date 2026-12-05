@@ -129,8 +129,29 @@ const expectedCounts = {
   DungeonEncounterData: 10,
 };
 const data = {};
+// Merged dungeons (2026-10-24) live beside the classic content: their catalog rows, the GRAPH_73_MERGED ring
+// (nodes with a depthBand, its edges and memberships) and the mid-boss encounter are audited in their own
+// section below, so the classic counts and topology stay pinned exactly as before.
+const merged = { DungeonCatalogData: [], DungeonNodeData: [], DungeonEdgeData: [], DungeonGraphData: [],
+  DungeonGraphNodeData: [], DungeonEncounterData: [] };
+const mergedNodeIds = new Set();
+const mergedGraphIds = new Set();
+const isMergedRow = {
+  DungeonCatalogData: (row) => (row.innerSourceDungeonId || "") !== "",
+  DungeonNodeData: (row) => (row.depthBand || "") !== "",
+  DungeonEdgeData: (row) => mergedNodeIds.has(row.fromNodeId) || mergedNodeIds.has(row.toNodeId),
+  DungeonGraphData: (row) => (row.layoutKind || "") !== "",
+  DungeonGraphNodeData: (row) => mergedGraphIds.has(row.graphId),
+  DungeonEncounterData: (row) => row.handlerKind === "MID_BOSS",
+};
 for (const [name, count] of Object.entries(expectedCounts)) {
   data[name] = readCsv(name);
+  if (isMergedRow[name]) {
+    merged[name] = data[name].filter(isMergedRow[name]);
+    data[name] = data[name].filter((row) => !isMergedRow[name](row));
+    if (name === "DungeonNodeData") for (const row of merged[name]) mergedNodeIds.add(row.nodeId);
+    if (name === "DungeonGraphData") for (const row of merged[name]) mergedGraphIds.add(row.graphId);
+  }
   // Authored content grows through the manifest; graph geometry remains pinned below.
   const variable = ["MonsterFullData", "DungeonMonsterPoolData", "MonsterDropData", "EventData", "EventChoiceData", "EventPoolData"].includes(name);
   const entry = manifest.get(name);
@@ -646,9 +667,117 @@ for (const [graphId, variant] of Object.entries(variants)) {
   check(grades.size === 4, "TreasureChestRewardData must cover all four canonical grades");
 }
 
+// Merged dungeons (2026-10-24): one ring graph shared by fifteen rows, each joining a classic outer source
+// with the next-grade classic inner source of the same theme. The classic rows stay (dispatchable=false).
+{
+  const classicById = new Map(dungeons.map((row) => [row.dungeonId, row]));
+  for (const row of dungeons) {
+    check(row.dispatchable === "false", `${row.dungeonId} classic row must be retired (dispatchable=false)`);
+  }
+  const mergedIds = unique(merged.DungeonCatalogData, "dungeonId", "merged dungeon");
+  check(merged.DungeonCatalogData.length === 15, `merged dungeons expected 15, got ${merged.DungeonCatalogData.length}`);
+  const mergedCoverage = new Map();
+  for (const row of merged.DungeonCatalogData) {
+    check(!classicById.has(row.dungeonId), `${row.dungeonId} merged id collides with a classic row`);
+    const outer = classicById.get(row.outerSourceDungeonId);
+    const inner = classicById.get(row.innerSourceDungeonId);
+    check(outer !== undefined && inner !== undefined, `${row.dungeonId} merged sources missing`);
+    if (outer && inner) {
+      check(outer.themeId === row.themeId && inner.themeId === row.themeId, `${row.dungeonId} merged source theme mismatch`);
+      check(Number(inner.gradeOrder) === Number(outer.gradeOrder) + 1, `${row.dungeonId} inner source must be one grade above outer`);
+      check(row.grade === outer.grade && row.gradeOrder === outer.gradeOrder, `${row.dungeonId} grade must be the outer source's`);
+      check(row.recommendedPower === outer.recommendedPower, `${row.dungeonId} recommendedPower must be the outer source's`);
+      check(row.displayName === inner.displayName, `${row.dungeonId} displayName must be the inner source's`);
+    }
+    check(row.nodeMapId === "GRAPH_73_MERGED" && row.nodeCount === "73", `${row.dungeonId} must use GRAPH_73_MERGED (73 nodes)`);
+    check(row.dispatchable === "true" && row.enabled === "true", `${row.dungeonId} must be enabled and dispatchable`);
+    mergedCoverage.set(`${row.themeId}:${row.gradeOrder}`, (mergedCoverage.get(`${row.themeId}:${row.gradeOrder}`) || 0) + 1);
+  }
+  for (const theme of validThemes) for (const order of [1, 2, 3]) {
+    check(mergedCoverage.get(`${theme}:${order}`) === 1, `merged coverage ${theme} grade ${order} must be 1`);
+  }
+  check(mergedIds.size === 15, "merged dungeon ids must be unique");
+
+  check(merged.DungeonEncounterData.length === 1 && merged.DungeonEncounterData[0].encounterId === "E_MID_BOSS",
+    "merged dungeons need exactly one MID_BOSS encounter (E_MID_BOSS)");
+  const mergedEncounterIds = new Set([...encounterIds, ...merged.DungeonEncounterData.map((row) => row.encounterId)]);
+  const mergedNodeById = new Map(merged.DungeonNodeData.map((row) => [row.nodeId, row]));
+  unique(merged.DungeonNodeData, "nodeId", "merged node");
+  const bands = new Set(["INNER", "GATE", "OUTER"]);
+  const roleBands = { START: ["OUTER"], BOSS: ["INNER"], MID_BOSS: ["GATE"] };
+  const startSlotsMerged = new Set();
+  for (const node of merged.DungeonNodeData) {
+    check(!nodeIds.has(node.nodeId), `${node.nodeId} merged node collides with a classic node`);
+    check(bands.has(node.depthBand), `${node.nodeId} invalid depthBand ${node.depthBand}`);
+    strictNumber(node.x, `${node.nodeId}.x`);
+    strictNumber(node.y, `${node.nodeId}.y`);
+    const slot = strictNumber(node.startSlot, `${node.nodeId}.startSlot`, { integer: true, min: 0, max: 64 });
+    if (node.nodeType === "START") { check(slot > 0 && !startSlotsMerged.has(slot), `${node.nodeId} invalid start slot`); startSlotsMerged.add(slot); }
+    else check(slot === 0, `${node.nodeId} non-start node has start slot`);
+    check(node.nodeType !== "TRAP", `${node.nodeId} standalone trap node forbidden`);
+    if (roleBands[node.nodeType]) check(roleBands[node.nodeType].includes(node.depthBand), `${node.nodeId} ${node.nodeType} must sit in ${roleBands[node.nodeType]}`);
+    if (node.nodeType !== "START") check(mergedEncounterIds.has(node.encounterId), `${node.nodeId} missing encounter ${node.encounterId}`);
+    if (node.nodeType === "MID_BOSS") check(node.encounterId === "E_MID_BOSS", `${node.nodeId} mid-boss must use E_MID_BOSS`);
+  }
+  const mergedEdgePairs = new Set();
+  unique(merged.DungeonEdgeData, "edgeId", "merged edge");
+  for (const edge of merged.DungeonEdgeData) {
+    check(!edgeIds.has(edge.edgeId), `${edge.edgeId} merged edge collides with a classic edge`);
+    const fromNode = mergedNodeById.get(edge.fromNodeId);
+    const toNode = mergedNodeById.get(edge.toNodeId);
+    check(fromNode && toNode && edge.fromNodeId !== edge.toNodeId, `${edge.edgeId} merged edge endpoints must be merged nodes`);
+    const pair = [edge.fromNodeId, edge.toNodeId].sort().join(":");
+    check(!mergedEdgePairs.has(pair), `${edge.edgeId} duplicate endpoint pair ${pair}`);
+    mergedEdgePairs.add(pair);
+    strictBoolean(edge.closeable, `${edge.edgeId}.closeable`);
+    if (fromNode && toNode) {
+      // Inner rings are tighter than the classic maps (six seats at r120, twelve at r230).
+      const dist = Math.hypot(Number(fromNode.x) - Number(toNode.x), Number(fromNode.y) - Number(toNode.y));
+      check(dist >= 100 && dist <= 250, `${edge.edgeId} merged distance out of range [100, 250]: ${dist.toFixed(1)}`);
+    }
+  }
+  check(merged.DungeonGraphData.length === 1, "merged dungeons need exactly one ring graph");
+  for (const graph of merged.DungeonGraphData) {
+    check(graph.layoutKind === "MERGED_RING" && graph.partyCount === "8", `${graph.graphId} must be an 8-party MERGED_RING graph`);
+    const members = merged.DungeonGraphNodeData.filter((row) => row.graphId === graph.graphId && row.enabled === "true");
+    const memberIds = members.map((row) => row.nodeId);
+    const starts = members.filter((row) => row.isStart === "true").map((row) => row.nodeId);
+    check(memberIds.length === 73, `${graph.graphId} expected 73 members, got ${memberIds.length}`);
+    check(starts.length === 8, `${graph.graphId} expected 8 starts, got ${starts.length}`);
+    check(memberIds.every((id) => mergedNodeById.has(id)), `${graph.graphId} members must all be banded merged nodes`);
+    const types = memberIds.map((id) => mergedNodeById.get(id)?.nodeType);
+    const countOf = (type) => types.filter((value) => value === type).length;
+    check(countOf("BOSS") === 1 && graph.bossNodeId === memberIds.find((id) => mergedNodeById.get(id)?.nodeType === "BOSS"),
+      `${graph.graphId} must have one BOSS matching bossNodeId`);
+    check(countOf("MID_BOSS") === 2, `${graph.graphId} must have two MID_BOSS seats`);
+    const chests = memberIds.filter((id) => mergedNodeById.get(id)?.nodeType === "TREASURE");
+    check(chests.length === 2 && chests.some((id) => mergedNodeById.get(id).depthBand === "INNER")
+      && chests.some((id) => mergedNodeById.get(id).depthBand === "OUTER"), `${graph.graphId} needs one INNER and one OUTER chest`);
+    check(memberIds.filter((id) => mergedNodeById.get(id)?.hiddenBossAnchor === "true").length >= 1, `${graph.graphId} needs a hidden boss anchor`);
+    const graphEdges = merged.DungeonEdgeData.filter((edge) => memberIds.includes(edge.fromNodeId) && memberIds.includes(edge.toNodeId));
+    const reach = (edgeList) => {
+      const adjacency = Object.fromEntries(memberIds.map((id) => [id, []]));
+      for (const edge of edgeList) { adjacency[edge.fromNodeId].push(edge.toNodeId); adjacency[edge.toNodeId].push(edge.fromNodeId); }
+      return (start) => {
+        const queue = [start]; const seen = new Set(queue);
+        while (queue.length) for (const next of adjacency[queue.shift()] || []) if (!seen.has(next)) { seen.add(next); queue.push(next); }
+        return seen;
+      };
+    };
+    const full = reach(graphEdges);
+    const tailRemoved = new Set(graphEdges.filter((e) => e.closeable === "true").slice(-3).map((e) => e.edgeId));
+    const resilient = reach(graphEdges.filter((e) => !tailRemoved.has(e.edgeId)));
+    for (const start of starts) {
+      check(full(start).size === memberIds.length, `${graph.graphId} ${start} cannot reach every node`);
+      check(resilient(start).has(graph.bossNodeId), `${graph.graphId} ${start} cannot reach ${graph.bossNodeId} after earthquake tail closures`);
+    }
+  }
+}
+
 const output = {
   ok: failures.length === 0,
   counts: Object.fromEntries(Object.entries(data).map(([name, rows]) => [name, rows.length])),
+  mergedCounts: Object.fromEntries(Object.entries(merged).map(([name, rows]) => [name, rows.length])),
   coverage: { grades: Object.fromEntries(gradeCoverage), themes: Object.fromEntries(themeCoverage), graphVariants: Object.keys(variants).length },
   failures,
 };

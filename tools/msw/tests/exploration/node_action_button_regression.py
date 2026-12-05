@@ -182,7 +182,7 @@ class LandmarkProjectionTests(unittest.TestCase):
             adjacency={S={'R1','T1'},R1={'S'},T1={'S'}}
             altarSpent=false
             _ExplorationRunQueryLogic={GetNodeForRun=function(_,r,id) return nodes[id] end,
-                GetBossNodeId=function() return 'B' end,
+                GetBossNodeId=function() return 'B' end,GetMainBossNodeId=function() return 'B' end,
                 GetRunNeighbors=function(_,r,id) return adjacency[id] or {} end}
             _ManualExplorationNodeFunctionLedgerSupportLogic={IsHiddenAltarSpent=function() return altarSpent end}
             function manual(env)
@@ -466,14 +466,13 @@ class ContextActionTests(unittest.TestCase):
                     ALTAR=false,TREASURE=false,MONSTER=choice,FARMING=false}) do
                 local manual=manualAt(nodeType, party or nil)
                 local dto=policy:BuildContextActions(manual,nodeType)
-                assert(dto.first=='ui.manual.tactical_camp' and dto.firstKind=='CAMP', nodeType)
-                assert(dto.firstVisible and dto.firstEnabled and dto.firstCooldownText=='', nodeType)
+                -- Camping left (2026-10-24) and WAIT with it (2026-10-25): slot 1 stays hidden and sends nothing.
+                assert(dto.firstKind=='NONE' and not dto.firstVisible, nodeType)
                 assert(dto.second=='ui.manual.089', nodeType)
-                for slot=1,2 do
-                    local route=policy:ResolveContextCommand(manual,slot)
-                    -- Slot 1 sends WAIT (camp); slot 2's WAIT is the tactical-menu toggle in ContextAction2.
-                    assert(route.command=='WAIT' and route.enabled~=false, nodeType .. slot .. route.command)
-                end
+                assert(policy:ResolveContextCommand(manual,1).enabled==false, nodeType)
+                local route=policy:ResolveContextCommand(manual,2)
+                -- Slot 2 is the client-only tactical-menu route, never a server command.
+                assert(route.command=='TACTICAL_MENU' and route.enabled~=false, nodeType .. route.command)
             end
             local rest=policy:BuildContextActions(manualAt('REST'),'REST')
             assert(rest.portEscapeVisible and rest.portEscapeText=='ui.manual.093' and not rest.portEscapeEnabled)
@@ -490,20 +489,20 @@ class ContextActionTests(unittest.TestCase):
             for _,nodeType in ipairs({'BOSS','BOSS_GATE'}) do
                 local manual=manualAt(nodeType)
                 local dto=policy:BuildContextActions(manual,nodeType)
-                assert(dto.first=='ui.manual.tactical_camp' and dto.firstKind=='CAMP' and dto.second=='ui.manual.089')
+                assert(dto.firstKind=='NONE' and dto.second=='ui.manual.089')
                 -- 2026-10-13: the escape slot carries the port clock on every node, so a closed gate shows it disabled.
                 assert(dto.portEscapeVisible and not dto.portEscapeEnabled and dto.portStatusMode=='CLOCK',
                     'a closed gate shows the disabled port clock card')
-                assert(policy:ResolveContextCommand(manual,1).command=='WAIT')
-                assert(policy:ResolveContextCommand(manual,2).command=='WAIT', 'slot 2 toggles the tactical menu')
+                assert(policy:ResolveContextCommand(manual,1).enabled==false)
+                assert(policy:ResolveContextCommand(manual,2).command=='TACTICAL_MENU', 'slot 2 toggles the tactical menu')
                 manual.environment.centralGateOpen=true
                 dto=policy:BuildContextActions(manual,nodeType)
-                assert(dto.first=='ui.manual.tactical_camp' and dto.firstKind=='CAMP')
+                assert(dto.firstKind=='NONE')
                 assert(dto.portEscapeVisible and dto.portEscapeEnabled and dto.portEscapeText=='ui.manual.096')
                 assert(dto.portStatusMode=='', 'the opened central gate keeps its own label')
                 assert(dto.portEscapeStyle=='PORT_ESCAPE')
-                assert(dto.second=='ui.manual.089' and policy:ResolveContextCommand(manual,2).command=='WAIT')
-                assert(policy:ResolveContextCommand(manual,1).command=='WAIT')
+                assert(dto.second=='ui.manual.089' and policy:ResolveContextCommand(manual,2).command=='TACTICAL_MENU')
+                assert(policy:ResolveContextCommand(manual,1).enabled==false)
                 -- Single-use (2026-10-19): once one squad went through, the gate card stays disabled.
                 manual.environment.centralGateUsed=true
                 dto=policy:BuildContextActions(manual,nodeType)
@@ -522,7 +521,7 @@ class ContextActionTests(unittest.TestCase):
             local manual=manualAt('RANDOM');manual.layoutRecoveryRequired=true
             local dto=policy:BuildContextActions(manual,'RANDOM')
             assert(dto.first=='ui.manual.recovery_blocked' and dto.firstKind=='RECOVERY')
-            assert(policy:ResolveContextCommand(manual,1).command=='WAIT')
+            assert(policy:ResolveContextCommand(manual,1).enabled==false, 'no WAIT left to send')
             assert(policy:ResolveContextCommand(manual,2).command=='CANCEL_RUN')
         ''')
 
@@ -536,7 +535,9 @@ class TacticalMenuSourceTests(unittest.TestCase):
         body = source[start:source.index('end\n', source.index('TACTICAL_MENU_READY', start))]
         self.assertNotIn('TacticalCampBtn', body)
         self.assertIn('"TacticalAmbushBtn"', body)
-        self.assertIn('"TacticalTraceBtn"', body)
+        # 2026-10-25: recon took the erase-traces slot; erasing is a move option now.
+        self.assertIn('{ name = "TacticalReconBtn", label = "ui.manual.tactical_recon", cmd = "RECON" }', body)
+        self.assertNotIn('REMOVE_TRACE', body)
         self.assertIn('{ name = "TacticalSupplyBtn", label = "ui.manual.tactical_supply", cmd = "REST" }', body)
         toggle = source[source.index('method void ToggleTacticalMenu()'):source.index('method void CloseTacticalMenu()')]
         self.assertIn('IsRestSupplyOffered(self.Manual)', toggle)

@@ -135,7 +135,7 @@ class RememberedCombatFormation(unittest.TestCase):
     def test_shared_boss_restores_memory_on_detached_preview_only(self):
         h = boot()
         h.lua.execute('''
-            _ExplorationRunQueryLogic={GetBossNodeId=function() return 'N1' end}
+            _ExplorationRunQueryLogic={GetBossNodeId=function() return 'N1' end,GetMainBossNodeId=function() return 'N1' end}
             _HeadlessCombatLogic.EmitBattleSpawnCues=function(self,units,cues)
                 for _,u in ipairs(units) do table.insert(cues,{type='SPAWN',unitId=u.id,
                     partyId=u.partyId,team=u.team,cell=u.cell,boss=u.boss,currentHp=u.hp}) end end

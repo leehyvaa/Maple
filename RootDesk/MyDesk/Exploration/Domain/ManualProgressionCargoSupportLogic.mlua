@@ -740,6 +740,8 @@ script ManualProgressionCargoSupportLogic extends Logic
 		local runThemeId = self:ResolveRunThemeId(run)
 		for sourceIndex, source in ipairs(party.monsterDropSources or {}) do
 			if battleKey == "" or source.battleKey == battleKey then
+			-- Merged-run sources carry the grade of the content they came from; classic sources read the run row.
+			local sourceGradeOrder = source.dungeonGradeOrder or dungeonGradeOrder
 			local context = source.dropContext == "HIDDEN" and "HIDDEN" or "BASE"
 			local sourceMonster = _DungeonContentRepositoryLogic:GetMonsterDefinition(source.monsterId or "")
 			local sourceIsBoss = context == "HIDDEN" or source.encounterKind == "BOSS" or source.encounterKind == "HIDDEN_BOSS"
@@ -749,7 +751,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 			local tierBossRows = (source.tierRole or "") == ""
 				and (source.encounterKind == "HIDDEN_BOSS" or source.encounterKind == "DIMENSIONAL_BOSS")
 			for entryIndex, entry in ipairs(sourceEntries) do
-				if (entry.minGradeOrder or 1) <= dungeonGradeOrder
+				if (entry.minGradeOrder or 1) <= sourceGradeOrder
 					and (source.skillBooksOnly ~= true or entry.itemKind == "SKILL_STONE")
 					and not (tierBossRows and entry.itemKind == "SKILL_STONE") then
 				local salt = "monster-drop:" .. tostring(source.battleKey or "") .. ":" .. tostring(sourceIndex) .. ":" .. tostring(entry.entryId or entryIndex)
@@ -758,7 +760,9 @@ script ManualProgressionCargoSupportLogic extends Logic
 						chanceBp = _SettlementRewardPolicyLogic:ApplyThemeDropRateBp(chanceBp, runThemeId)
 					end
 					if context == "HIDDEN" then
-						chanceBp = math.floor(chanceBp * hiddenDropChanceBp / basisPoints)
+						local hiddenChanceBp = sourceGradeOrder == dungeonGradeOrder and hiddenDropChanceBp
+							or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_DROP_CHANCE_BP_GRADE_" .. tostring(sourceGradeOrder))
+						chanceBp = math.floor(chanceBp * hiddenChanceBp / basisPoints)
 					end
 					chanceBp = math.min(basisPoints, math.floor(chanceBp
 						* (basisPoints + (source.eventDropBonusBp or 0)) / basisPoints))

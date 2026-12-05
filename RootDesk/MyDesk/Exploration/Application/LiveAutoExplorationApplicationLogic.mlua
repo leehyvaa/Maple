@@ -128,7 +128,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		-- Advances one scheduler action with the same deterministic rules and watchdog as batch simulation.
 		local run = session.run
 		local player = run.parties[run.playerPartyId]
-		if run.state == "TIMEOUT" or player.state ~= "ACTIVE" then session.finished = true; return { ok = true } end
+		if run.state == "TIMEOUT" or (player.state ~= "ACTIVE" and not _ExplorationRunQueryLogic:IsAwaitingWaveEntry(player)) then
+			session.finished = true; return { ok = true } end
 		local maxSteps = _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_MAX_STEPS")
 		-- Batch auto treats the step budget as a terminal simulation boundary. Older live checkpoints
 		-- may already be parked exactly at that boundary; finish them without another simulation step.
@@ -187,7 +188,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		end
 		player = run.parties[run.playerPartyId]
 		session.finished = session.steps >= maxSteps or not step.shouldContinue
-			or run.state == "TIMEOUT" or player.state ~= "ACTIVE"
+			or run.state == "TIMEOUT" or (player.state ~= "ACTIVE" and not _ExplorationRunQueryLogic:IsAwaitingWaveEntry(player))
 		-- Joining the boss on arrival is not a paced player action (2026-10-16): the same batch runs the fight
 		-- on to its replay instead of waiting another step interval and round trip first.
 		local joinedBoss = step.command == "ARRIVAL_WINDOW" and player.bossEngaged == true
@@ -206,7 +207,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string JournalKind(table run, table step, string nodeBefore, integer battleCountBefore)
 		-- The journal names what the player saw, never an internal scheduler step (2026-10-16): a battle by its
-		-- outcome, every WAIT as the 야영하기 camp it is, and "" for steps with nothing to name.
+		-- outcome, an old WAIT as the 야영하기 camp it was, and "" for steps with nothing to name.
 		local command = step.command or ""
 		for index = #(run.autoBattleReplays or {}), battleCountBefore + 1, -1 do
 			local row = run.autoBattleReplays[index]
@@ -288,7 +289,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		if player == nil or player.deferredNodeFunction ~= true or player.deferredNodeReason ~= "ARRIVAL_WINDOW" then
 			return false
 		end
-		local bossNodeId = _ExplorationRunQueryLogic:GetBossNodeId(run)
+		local bossNodeId = _ExplorationRunQueryLogic:GetMainBossNodeId(run)
 		return bossNodeId ~= "" and player.nodeId == bossNodeId
 			and (player.deferredNodeId == "" or player.deferredNodeId == player.nodeId)
 	end

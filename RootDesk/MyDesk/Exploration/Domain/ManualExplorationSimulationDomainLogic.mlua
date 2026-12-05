@@ -21,7 +21,9 @@ script ManualExplorationSimulationDomainLogic extends Logic
 		local limit = math.max(1, math.min(maxAdvanceSteps, maxSteps))
 		for step = 1, limit do
 			local localParty = run.parties[partyId]
-			if localParty == nil or localParty.state ~= "ACTIVE" then
+			-- A rear-wave player still waiting off the map keeps the other parties running.
+			if localParty == nil or (localParty.state ~= "ACTIVE"
+				and not _ExplorationRunQueryLogic:IsAwaitingWaveEntry(localParty)) then
 				run.stopReason = "SETTLEMENT"
 				break
 			end
@@ -131,6 +133,56 @@ script ManualExplorationSimulationDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table AdvanceUntilRearWaveEntry(table run, integer graphSchemaVersion, string runRuleVersion,
+			string runRulesVersion)
+		-- A rear-wave player's run starts once the rear wave enters: the advance wave plays forward on the server
+		-- with the same scheduler as every other turn, so the player takes over the map as it stands at entry.
+		local player = run ~= nil and run.parties ~= nil and run.parties[run.playerPartyId or ""] or nil
+		if run == nil or run.waves == nil or not _ExplorationRunQueryLogic:IsAwaitingWaveEntry(player) then
+			return { ok = true, code = "OK", steps = 0 }
+		end
+		local maxAdvance = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_ADVANCE_MAX_STEPS")
+		-- Every party acts at most once per tick, so entry tick x party count bounds the scheduler steps.
+		-- Schema-2 waves stagger the rear parties (2026-10-25): the run stops when the player's own party enters,
+		-- and rear rivals whose tick comes later enter during play.
+		local lastTick = math.max(run.waves.rearEntryTick or 0, run.waves.lastEntryTick or 0)
+		local limit = math.max(1, lastTick * math.max(1, #(run.partyOrder or {})))
+		local steps = 0
+		-- Scheduler steps may swap in fresh party tables, so the player is re-read rather than held.
+		local function playerWaiting()
+			return _ExplorationRunQueryLogic:IsAwaitingWaveEntry(run.parties[run.playerPartyId or ""])
+		end
+		while steps < limit and playerWaiting() and run.state ~= "TIMEOUT" do
+			steps += 1
+			run.stopReason = "NONE"
+			local actor = self:SelectNextSimulationActor(run, maxAdvance)
+			if actor ~= nil and actor.ok == false then return actor end
+			if actor ~= nil then
+				local result = nil
+				if actor.kind == "DIMENSIONAL_BOSS" then
+					result = self:SupportAdvanceDimensionalBossStep(run, run.playerPartyId, graphSchemaVersion,
+						runRuleVersion, runRulesVersion)
+				elseif actor.kind == "HIDDEN_BOSS" then
+					result = self:SupportAdvanceHiddenBossStep(run, run.playerPartyId, graphSchemaVersion,
+						runRuleVersion, runRulesVersion)
+				elseif actor.party.partyId ~= run.playerPartyId then
+					result = self:SupportAdvanceNpcPartyStep(run, actor.party, run.playerPartyId, graphSchemaVersion,
+						runRuleVersion, runRulesVersion)
+				else
+					break
+				end
+				if result == nil or result.ok ~= true then return result or { ok = false, code = "WAVE_ENTRY_STEP_FAILED" } end
+			end
+		end
+		run.stopReason = "NONE"
+		log("[VRF] DE-WAVE REAR_PRESIMULATED run=" .. tostring(run.runId or "") .. " steps=" .. tostring(steps)
+			.. " tick=" .. tostring(run.elapsedTicks or 0) .. " entered=" .. tostring(run.waves.rearEntered == true)
+			.. " playerNode=" .. tostring((run.parties[run.playerPartyId or ""] or {}).nodeId))
+		if playerWaiting() then return { ok = false, code = "WAVE_ENTRY_INCOMPLETE" } end
+		return { ok = true, code = "OK", steps = steps }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportAdvanceNpcPartyStep(table run, table npc, string partyId, integer graphSchemaVersion,
 			string runRuleVersion, string runRulesVersion)
 		-- A deferred arrival that became ready by the NPC's next turn still resolves (the arrival, not a
@@ -171,7 +223,7 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			end
 		end
 		local isSymmetry = _ExplorationRunVersionLogic:IsRivalSymmetryEnabled(runRuleVersion or run.runRuleVersion or "")
-		local command = "WAIT"
+		local command = ""
 		local argument = ""
 		if isSymmetry or recovering then
 			if npc.bossEngaged == true then
@@ -199,9 +251,6 @@ script ManualExplorationSimulationDomainLogic extends Logic
 						if target ~= "" then
 							command = "MOVE_PARTY"
 							argument = target
-						else
-							command = "WAIT"
-							argument = ""
 						end
 					end
 				end
@@ -211,13 +260,15 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			if npc.bossEngaged == true then
 				command = "RESOLVE_BOSS_TICK"
 				argument = ""
-			elseif target == "" then
-				command = "WAIT"
-				argument = ""
-			else
+			elseif target ~= "" then
 				command = "MOVE_PARTY"
 				argument = target
 			end
+		end
+		if command == "" then
+			-- No open road this turn: the NPC stays the way a player must, by ambushing or scouting (2026-10-25).
+			command = _AutoExplorationTacticsLogic:HoldPositionCommand(run, npc, "NPC_NO_OPEN_MOVE").command
+			argument = ""
 		end
 		local result = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
 			npc.partyId,
@@ -229,18 +280,20 @@ script ManualExplorationSimulationDomainLogic extends Logic
 		if not result.ok and command == "MOVE_PARTY"
 			and (result.code == "EDGE_NOT_ALLOWED" or result.code == "EDGE_CLOSED") then
 			self:SupportClearNpcStrategyObjective(npc)
-			log_warning("DE-NPC MOVE_RECOVER_WAIT party=" .. tostring(npc.partyId)
+			local hold = _AutoExplorationTacticsLogic:HoldPositionCommand(run, npc, "NPC_MOVE_RECOVER").command
+			log_warning("DE-NPC MOVE_RECOVER_HOLD party=" .. tostring(npc.partyId)
 				.. " code=" .. tostring(result.code)
 				.. " from=" .. tostring(npc.nodeId)
-				.. " requested=" .. tostring(argument))
+				.. " requested=" .. tostring(argument)
+				.. " hold=" .. hold)
 			result = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
 				npc.partyId,
-				"WAIT",
+				hold,
 				"",
 				graphSchemaVersion,
 				runRuleVersion,
 				runRulesVersion)
-			command = "WAIT"
+			command = hold
 			argument = ""
 		end
 		if not result.ok then
@@ -295,6 +348,9 @@ script ManualExplorationSimulationDomainLogic extends Logic
 		local blocked = targetNodeId == "" or targetNodeId == npc.nodeId or npc.deferredNodeFunction == true
 			or npc.pendingEncounter ~= nil or npc.pendingActivity ~= nil or npc.pendingNodeBattle ~= nil
 			or npc.lastTraceIntel ~= nil or hasRivalIntel
+			-- A warning quake zone changes which roads are safe; rerun the full tree while it lasts.
+			or (run.environment ~= nil and run.environment.earthquakeState ~= nil
+				and run.environment.earthquakeState.zone ~= nil and run.environment.earthquakeState.zone.status == "WARNING")
 			or npc.lastCombatDefeat ~= nil and _RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(run, npc)
 		if blocked then self:SupportClearNpcStrategyObjective(npc); return { ok = false } end
 		local lastReason = state.lastReason or ""
@@ -312,17 +368,17 @@ script ManualExplorationSimulationDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportNormalizeNpcStrategyDecision(table run, table npc, table decision)
-		-- Preserve strategy actions; only movement needs first-hop translation. A legacy stand-and-use node
-		-- choice has no player button, so it becomes camping (WAIT) (2026-10-16).
-		local command = decision ~= nil and (decision.command or "WAIT") or "WAIT"
+		-- Preserve strategy actions; only movement needs first-hop translation. AI squads never stand still by
+		-- choice (2026-10-24): a stand-and-use node choice (no player button) or an unroutable move keeps moving.
+		local command = decision ~= nil and (decision.command or "") or ""
 		local argument = decision ~= nil and (decision.argument or "") or ""
-		if command == "USE_NODE" or command == "REST" then
-			self:SupportClearNpcStrategyObjective(npc); return { command = "WAIT", argument = "" }
+		if command == "USE_NODE" or command == "REST" or command == "" or command == "WAIT" then
+			self:SupportClearNpcStrategyObjective(npc); return self:SupportNpcKeepMovingCommand(run, npc)
 		end
 		if command == "ENCOUNTER_CHOICE" then
 			self:SupportClearNpcStrategyObjective(npc); return { command = command, argument = argument }
 		end
-		if command == "WAIT" or command == "RESOLVE_BOSS_TICK" or command == "AMBUSH" or command == "REMOVE_TRACE"
+		if command == "RESOLVE_BOSS_TICK" or command == "AMBUSH" or command == "RECON"
 			or command == "USE_CENTRAL_GATE" or command == "OPEN_REST_PORTS"
 			or command == "EMERGENCY_ESCAPE" or command == "ROUT" then
 			self:SupportClearNpcStrategyObjective(npc); return { command = command, argument = "" }
@@ -332,7 +388,20 @@ script ManualExplorationSimulationDomainLogic extends Logic
 		local nextNodeId = self:SupportResolveNpcMoveStep(run, npc, requestedNodeId)
 		if nextNodeId ~= "" then return { command = "MOVE_PARTY", argument = nextNodeId } end
 		self:SupportClearNpcStrategyObjective(npc)
-		return { command = "WAIT", argument = "" }
+		return self:SupportNpcKeepMovingCommand(run, npc)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportNpcKeepMovingCommand(table run, table npc)
+		-- The decision tree's keep-moving leaf as one NPC command; ambush or recon only when no edge is open at all.
+		local onward = _AutoExplorationDecisionLogic:BtKeepMoving(run, npc, npc.strategyPlan, "NPC_KEEP_MOVING")
+		if onward ~= nil and (onward.command == "USE_CENTRAL_GATE" or onward.command == "OPEN_REST_PORTS") then
+			return { command = onward.command, argument = "" }
+		end
+		local nextNodeId = onward ~= nil and onward.command == "MOVE_PARTY"
+			and self:SupportResolveNpcMoveStep(run, npc, onward.argument or "") or ""
+		if nextNodeId ~= "" then return { command = "MOVE_PARTY", argument = nextNodeId } end
+		return { command = _AutoExplorationTacticsLogic:HoldPositionCommand(run, npc, "NPC_NO_OPEN_MOVE").command, argument = "" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -456,7 +525,7 @@ script ManualExplorationSimulationDomainLogic extends Logic
 		end
 		local gaugeReady = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		local guard = 0
-		while guard < maxAdvanceSteps do
+		while guard < maxAdvanceSteps or _ExplorationRunQueryLogic:IsOnlyRearWaveLeft(run) do
 			local bestParty = nil
 			for _, partyId in ipairs(run.partyOrder or {}) do
 				local candidate = run.parties[partyId]
@@ -570,7 +639,7 @@ script ManualExplorationSimulationDomainLogic extends Logic
 		local gaugeMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_MAX")
 		local mobilityDefault = _ExplorationRuleCatalogLogic:GetInteger("MOBILITY_BASE")
 		local guard = 0
-		while guard < maxAdvanceSteps do
+		while guard < maxAdvanceSteps or _ExplorationRunQueryLogic:IsOnlyRearWaveLeft(run) do
 			local best = nil
 			for _, partyId in ipairs(run.partyOrder or {}) do
 				local candidate = run.parties[partyId]

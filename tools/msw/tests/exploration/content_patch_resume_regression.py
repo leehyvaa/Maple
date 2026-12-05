@@ -223,7 +223,9 @@ class ContentPatchResume(unittest.TestCase):
             _DungeonExplorationRulesLogic={HashDeterministic=function(_,seed,salt)
                 return string.sub(salt,1,11)=='EVENT_POOL:' and poolRoll or pickRoll end}
             _ManualExplorationEnvironmentDomainLogic={IsEarthquakeActive=function()return false end,
-                SupportCollectEarthquakeEdgeCandidates=function()return {} end}
+                SupportCollectEarthquakeEdgeCandidates=function()return {} end,
+                CanTriggerEarthquake=function(self,run) return not self:IsEarthquakeActive(run)
+                    and #self:SupportCollectEarthquakeEdgeCandidates(run)>0 end}
             local good={id='good',choices={{nature='GOOD'}}}
             local bad={id='bad',choices={{nature='BAD'}}}
             local blocked={

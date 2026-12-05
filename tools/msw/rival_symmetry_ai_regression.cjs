@@ -53,7 +53,7 @@ marker(manualSim, "TickStrategyPlan(run, npc)", "MANUAL_NPC_GOAL_AI_DISPATCH");
 marker(manualSim, "ChooseNpcNextNode(run, npc)", "MANUAL_NPC_LEGACY_FALLBACK");
 marker(manualSim, "SupportResolveNpcMoveStep", "MANUAL_NPC_MOVE_FIRST_STEP_GUARD");
 marker(manualSim, "DijkstraFirstStepForRun(run, npc.nodeId, requestedNodeId)", "MANUAL_NPC_MULTI_HOP_TRANSLATION");
-marker(manualSim, "MOVE_RECOVER_WAIT", "MANUAL_NPC_EDGE_FAILURE_RECOVERY");
+marker(manualSim, "MOVE_RECOVER_HOLD", "MANUAL_NPC_EDGE_FAILURE_RECOVERY");
 marker(manualSim, "SupportTryReuseNpcStrategyObjective", "MANUAL_NPC_OBJECTIVE_CACHE");
 marker(autoDecision, "currentObjectiveNodeId = choice.targetNodeId", "AUTO_BT_OBJECTIVE_PERSISTENCE");
 assertThat(!manualSim.includes("argument = decision.nodeId"), "MANUAL_NPC_UNSAFE_GOAL_AS_MOVE_REMOVED");

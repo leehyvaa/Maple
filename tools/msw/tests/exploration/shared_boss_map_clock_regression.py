@@ -79,8 +79,8 @@ class SharedBossMapClockTests(unittest.TestCase):
             for _,ephemeral in ipairs({false,true}) do
                 local data=mapBossData(5402,true);local c=installFrameData(data,ephemeral);local id=data.run.runId
                 for action=1,2 do
-                    local result=c:ApplyManualCommand('fixture-owner',id,'WAIT','',6+action,'wait-'..action,{})
-                    assert(result.ok,'WAIT rejected: '..tostring(result.code))
+                    local result=c:ApplyManualCommand('fixture-owner',id,'RECON','',6+action,'wait-'..action,{})
+                    assert(result.ok,'RECON rejected: '..tostring(result.code))
                     local current=frameData(c,id,ephemeral);local r=current.run.manual
                     local enc=r.environment.bossEncounters['boss:MAIN:5402']
                     assert(r.elapsedTicks==10*action,'dungeon ticks '..tostring(r.elapsedTicks))
@@ -90,7 +90,7 @@ class SharedBossMapClockTests(unittest.TestCase):
                     local before=_HttpService:JSONEncode(current)
                     for i=1,3 do c:OnUpdate(60) end
                     assertJsonSame(_HttpService:JSONEncode(frameData(c,id,ephemeral)),before)
-                    local duplicate=c:ApplyManualCommand('fixture-owner',id,'WAIT','',6+action,'wait-'..action,{})
+                    local duplicate=c:ApplyManualCommand('fixture-owner',id,'RECON','',6+action,'wait-'..action,{})
                     assert(duplicate.ok and duplicate.mutated==false)
                     assertJsonSame(_HttpService:JSONEncode(frameData(c,id,ephemeral)),before)
                 end
@@ -123,7 +123,7 @@ class SharedBossMapClockTests(unittest.TestCase):
     def test_npc_kill_finishes_player_refill_and_rewards_only_once(self):
         self.h.lua.execute("""
             local data=mapBossData(5404,false);local c=installFrameData(data,false);local id=data.run.runId
-            local result=c:ApplyManualCommand('fixture-owner',id,'WAIT','',7,'kill-interval',{})
+            local result=c:ApplyManualCommand('fixture-owner',id,'RECON','',7,'kill-interval',{})
             assert(result.ok,tostring(result.code))
             local r=c:GetData().run.manual;local d=_SharedBossEncounterDomainLogic
             local enc=d:GetEncounter(r,d:InstanceId(r,'MAIN'))
@@ -133,7 +133,7 @@ class SharedBossMapClockTests(unittest.TestCase):
             local receipt=_HttpService:JSONEncode(enc.settlementReceipt)
             local before=_HttpService:JSONEncode(c:GetData());c:OnUpdate(60)
             assertJsonSame(_HttpService:JSONEncode(c:GetData()),before)
-            assert(c:ApplyManualCommand('fixture-owner',id,'WAIT','',7,'kill-interval',{}).mutated==false)
+            assert(c:ApplyManualCommand('fixture-owner',id,'RECON','',7,'kill-interval',{}).mutated==false)
             r=c:GetData().run.manual;enc=d:GetEncounter(r,d:InstanceId(r,'MAIN'))
             assertJsonSame(_HttpService:JSONEncode(enc.settlementReceipt),receipt)
         """)
@@ -308,7 +308,7 @@ class SharedBossMapClockTests(unittest.TestCase):
             local before=c:GetData().run.manual
             assert(before.clock.combatDebtMs==0 and before.clock.subTickMs==350 and frameDirty==1)
             assert(before.environment.bossEncounters['boss:MAIN:5408'].runtime.currentTick==7)
-            assert(c:ApplyManualCommand('fixture-owner',data.run.runId,'WAIT','',7,'resume',{}).ok)
+            assert(c:ApplyManualCommand('fixture-owner',data.run.runId,'RECON','',7,'resume',{}).ok)
             local after=c:GetData().run.manual
             assert(after.elapsedTicks==10 and after.clock.subTickMs==0)
             assert(after.environment.bossEncounters['boss:MAIN:5408'].runtime.currentTick==200)
@@ -342,7 +342,7 @@ class SharedBossMapClockTests(unittest.TestCase):
             r.environment.hiddenBoss={active=true,defeated=false,nodeId='F04',hp=10000,maxHp=10000,
                 monsterId='boss_normal_mano',encounterState='ROAM',actionGauge=90,mobility=10}
             local c=installFrameData(data,false)
-            local result=c:ApplyManualCommand('fixture-owner',data.run.runId,'WAIT','',7,'collision',{})
+            local result=c:ApplyManualCommand('fixture-owner',data.run.runId,'RECON','',7,'collision',{})
             assert(result.ok and result.replay and result.replay.preparation)
             r=c:GetData().run.manual
             assert(r.elapsedTicks==1 and r.environment.bossEncounters['boss:MAIN:5410'].runtime.currentTick==20)
@@ -407,7 +407,7 @@ class SharedBossMapClockTests(unittest.TestCase):
             local npc=r.parties.P02;npc.actionGauge=90
             npc.deferredNodeFunction=true;npc.deferredNodeReason='NODE_FUNCTION_WAIT';npc.deferredNodeId='F05'
             local c=installFrameData(data,false)
-            local result=c:ApplyManualCommand('fixture-owner',data.run.runId,'WAIT','',7,'npc-join',{})
+            local result=c:ApplyManualCommand('fixture-owner',data.run.runId,'RECON','',7,'npc-join',{})
             assert(result.ok,tostring(result.code))
             r=c:GetData().run.manual;enc=d:GetEncounter(r,'boss:MAIN:5414');npc=r.parties.P02
             assert(r.elapsedTicks==10 and enc.runtime.currentTick==200 and r.parties.P01.actionGauge==100)

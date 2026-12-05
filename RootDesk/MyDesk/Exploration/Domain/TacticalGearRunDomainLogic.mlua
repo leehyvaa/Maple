@@ -9,24 +9,150 @@ script TacticalGearRunDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ParseLoadout(string loadoutCsv)
 		-- Validates a comma-separated loadout: known ids, distinct kinds, at most the slot count. Empty = no gear.
+		-- A bag item (healing potion, 2026-10-24) is written "gearId*count"; it takes no loadout slot, goes into
+		-- the exploration bag, and up to HEALING_POTION_CARRY_MAX of each tier may be carried.
 		local slotCount = _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_GEAR_SLOT_COUNT")
-		local gearIds, kinds, costs, slots = {}, {}, {}, {}
-		for gearId in string.gmatch(loadoutCsv or "", "[^,]+") do
-			table.insert(gearIds, gearId)
+		local gearIds, kinds, costs, slots, bagItems = {}, {}, {}, {}, {}
+		local tokens = {}
+		for token in string.gmatch(loadoutCsv or "", "[^,]+") do
+			table.insert(tokens, token)
 		end
-		if #gearIds == 0 then return { ok = true, code = "OK", gearIds = gearIds, slots = slots, costs = costs } end
-		if #gearIds > slotCount then return { ok = false, code = "TACTICAL_LOADOUT_TOO_MANY" } end
-		for _, gearId in ipairs(gearIds) do
+		for _, token in ipairs(tokens) do
+			local gearId, countText = string.match(token, "^([^*]+)%*(%d+)$")
+			if gearId == nil then gearId = token end
 			local entry = _TacticalGearCatalogLogic:Get(gearId)
 			if entry == nil then return { ok = false, code = "TACTICAL_GEAR_UNKNOWN" } end
 			if entry.enabled ~= true then return { ok = false, code = "TACTICAL_GEAR_DISABLED" } end
-			if kinds[entry.kind] == true then return { ok = false, code = "TACTICAL_LOADOUT_KIND_DUPLICATE" } end
-			kinds[entry.kind] = true
-			costs[gearId] = 1
-			table.insert(slots, { gearId = gearId, kind = entry.kind, tier = entry.tier,
-				useContext = entry.useContext, state = "READY" })
+			if entry.useContext == "BAG" then
+				local count = math.floor(tonumber(countText or "1") or 0)
+				if count < 1 or count > _ExplorationRuleCatalogLogic:GetInteger("HEALING_POTION_CARRY_MAX") then
+					return { ok = false, code = "TACTICAL_BAG_COUNT_INVALID" }
+				end
+				if costs[gearId] ~= nil then return { ok = false, code = "TACTICAL_BAG_ITEM_DUPLICATE" } end
+				costs[gearId] = count
+				table.insert(gearIds, gearId)
+				table.insert(bagItems, { gearId = gearId, quantity = count })
+			else
+				if countText ~= nil then return { ok = false, code = "TACTICAL_GEAR_COUNT_INVALID" } end
+				if #slots >= slotCount then return { ok = false, code = "TACTICAL_LOADOUT_TOO_MANY" } end
+				if kinds[entry.kind] == true then return { ok = false, code = "TACTICAL_LOADOUT_KIND_DUPLICATE" } end
+				kinds[entry.kind] = true
+				costs[gearId] = 1
+				table.insert(gearIds, gearId)
+				table.insert(slots, { gearId = gearId, kind = entry.kind, tier = entry.tier,
+					useContext = entry.useContext, state = "READY" })
+			end
 		end
-		return { ok = true, code = "OK", gearIds = gearIds, slots = slots, costs = costs }
+		return { ok = true, code = "OK", gearIds = gearIds, slots = slots, costs = costs, bagItems = bagItems }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table WithoutBagItems(table parsed)
+		-- Automatic runs carry no bag potions: drops them from a parsed loadout before anything is charged.
+		if parsed == nil or #(parsed.bagItems or {}) == 0 then return parsed end
+		local gearIds, costs = {}, {}
+		for _, slot in ipairs(parsed.slots or {}) do
+			table.insert(gearIds, slot.gearId)
+			costs[slot.gearId] = 1
+		end
+		return { ok = parsed.ok, code = parsed.code, gearIds = gearIds, slots = parsed.slots, costs = costs, bagItems = {} }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StoreCarriedBagItems(table party, table parsed, string operationId)
+		-- Puts the charged potions into the player's exploration bag and records them for a cancel refund.
+		if party == nil or parsed == nil or #(parsed.bagItems or {}) == 0 then return { ok = true, code = "OK" } end
+		local carried = { schemaVersion = 1, operationId = operationId, items = {} }
+		for _, item in ipairs(parsed.bagItems) do
+			local added = _ManualProgressionCargoSupportLogic:AddRecoveredItem(party,
+				{ kind = "CONSUMABLE", templateId = item.gearId, quantity = item.quantity },
+				"carried-bag:" .. operationId .. ":" .. item.gearId)
+			if not added.ok then return added end
+			carried.items[item.gearId] = item.quantity
+		end
+		party.carriedBagItems = carried
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GrantRivalStartPotions(table run)
+		-- Every rival expedition enters with healing potions of its dungeon's grade (2026-10-24). They sit in its
+		-- bag like any carried item, so a beaten rival drops them. Node loot runs only (league runs keep old bags).
+		if run == nil or run.nodeLootRuleVersion == nil or run.leagueMatch == true then return { ok = true, code = "OK" } end
+		local count = _ExplorationRuleCatalogLogic:GetInteger("RIVAL_HEALING_POTION_COUNT")
+		if count < 1 then return { ok = true, code = "OK" } end
+		local dungeon = _DungeonCatalogLogic:GetDungeon(run.dungeonId or "")
+		local gradeOrder = dungeon ~= nil and math.floor(dungeon.gradeOrder or 1) or 1
+		local gearId = "healing_potion_" .. tostring(math.max(1, math.min(3, gradeOrder)))
+		local entry = _TacticalGearCatalogLogic:Get(gearId)
+		if entry == nil or entry.kind ~= "HEALING_POTION" then return { ok = true, code = "OK" } end
+		-- Merged runs: advance rivals match the inner source and carry its grade's potion.
+		local innerSource = _MergedDungeonPolicyLogic:ResolveInnerSource(run)
+		local advanceGearId = innerSource ~= nil
+			and "healing_potion_" .. tostring(math.max(1, math.min(3, math.floor(innerSource.gradeOrder or 1)))) or gearId
+		if _TacticalGearCatalogLogic:Get(advanceGearId) == nil then advanceGearId = gearId end
+		local granted = 0
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			if party ~= nil and partyId ~= run.playerPartyId then
+				local partyGearId = party.wave == "ADVANCE" and advanceGearId or gearId
+				local added = _ManualProgressionCargoSupportLogic:AddRecoveredItem(party,
+					{ kind = "CONSUMABLE", templateId = partyGearId, quantity = count }, "rival-start-potion:" .. partyId)
+				if not added.ok then return added end
+				granted += 1
+			end
+		end
+		log("DE-TACTICAL RIVAL_START_POTIONS gear=" .. gearId .. " advanceGear=" .. advanceGearId .. " count=" .. tostring(count) .. " parties=" .. tostring(granted))
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyBagPotion(table manual, string argument)
+		-- USE_BAG_POTION {sourceKey, characterId}: one healing potion from the bag heals one chosen member, even one
+		-- at 0 HP, up to the injury ceiling. A free action like the bag commands; a potion that would heal nothing
+		-- is refused so it is never wasted.
+		local party = manual ~= nil and manual.parties[manual.playerPartyId] or nil
+		if party == nil or party.state ~= "ACTIVE" or manual.autoMode == true then
+			return { ok = false, code = "BAG_STATE_INVALID" }
+		end
+		if party.bossEngaged == true or party.pendingNodeBattle ~= nil
+			or (party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD")
+			or (party.pendingActivity ~= nil and party.pendingActivity.kind ~= "NONE") then
+			return { ok = false, code = "BAG_STATE_INVALID" }
+		end
+		local request = _RequestPayloadCodecLogic:DecodeRequestJson(argument)
+		if type(request) ~= "table" or type(request.sourceKey) ~= "string" or type(request.characterId) ~= "string" then
+			return { ok = false, code = "BAG_ITEM_INVALID" }
+		end
+		local normalized = _ManualProgressionCargoSupportLogic:EnsureRecoveredItems(party)
+		if not normalized.ok then return normalized end
+		local target = nil
+		for _, item in ipairs(party.recoveredItems.rows or {}) do
+			if "I:" .. _ManualProgressionCargoSupportLogic:BuildRecoveredItemKey(item) == request.sourceKey then
+				target = item
+				break
+			end
+		end
+		if target == nil or target.kind ~= "CONSUMABLE" or (target.quantity or 0) < 1 then
+			return { ok = false, code = "BAG_ITEM_STALE" }
+		end
+		local entry = _TacticalGearCatalogLogic:Get(target.templateId or "")
+		if entry == nil or entry.kind ~= "HEALING_POTION" then return { ok = false, code = "BAG_ITEM_NOT_USABLE" } end
+		local healed = _ExplorationPartyHpDomainLogic:ApplyMemberHealBp(party, request.characterId, entry.effectBp)
+		if not healed.ok then return healed end
+		if healed.afterBp <= healed.beforeBp then return { ok = false, code = "BAG_POTION_NO_EFFECT" } end
+		target.quantity -= 1
+		if target.quantity < 1 then
+			local kept = {}
+			for _, item in ipairs(party.recoveredItems.rows or {}) do
+				if item ~= target then table.insert(kept, item) end
+			end
+			party.recoveredItems.rows = #kept > 0 and kept or nil
+		end
+		log("[VRF] DE-TACTICAL BAG_POTION_USED gear=" .. tostring(entry.gearId) .. " member=" .. request.characterId
+			.. " beforeBp=" .. tostring(healed.beforeBp) .. " afterBp=" .. tostring(healed.afterBp)
+			.. " left=" .. tostring(math.max(0, target.quantity)))
+		return { ok = true, code = "OK", stopReason = manual.stopReason or "USER_CHOICE" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -269,7 +395,8 @@ script TacticalGearRunDomainLogic extends Logic
 			if type(slot) == "table" then
 				-- Effect numbers ride along so the bag and the battle cards describe the gear without a catalog read.
 				local entry = _TacticalGearCatalogLogic:Get(slot.gearId or "") or {}
-				table.insert(slots, { slotIndex = index, gearId = slot.gearId or "", kind = slot.kind or "",
+				-- The catalog kind wins so slots saved before the 2026-10-24 rename show the recovery circle.
+				table.insert(slots, { slotIndex = index, gearId = slot.gearId or "", kind = entry.kind or slot.kind or "",
 					tier = slot.tier or 1, useContext = slot.useContext or "", state = slot.state or "READY",
 					iconRuid = entry.iconRuid or "", effectBp = entry.effectBp or 0, radius = entry.radius or 0,
 					moveCredits = entry.moveCredits or 0, revealTraps = entry.revealTraps == true })

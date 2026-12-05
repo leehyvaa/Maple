@@ -479,18 +479,44 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		local run = runIn
 		local entrant = entrantIn
 		-- Implements the ResolveNpcSquadCollision responsibility behind the manual exploration facade.
-		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local other = _ExplorationRunQueryLogic:FindOtherPartyAtNode(run, entrant)
 		if other == nil or other.partyId == run.playerPartyId
 			or _AutoExplorationPartyIdentityLogic:IsChampionshipSharedRound(run) then
 			return { ok = true, code = "OK" }
 		end
-		local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
-			"NPC_COLLISION:" .. entrant.partyId .. ":" .. other.partyId) % bpFull
-		local cooperationChanceBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_COOPERATION_BASE_BP")
-		-- A pact holds two squads at most: a cooperation roll with a squad already in another pact (or an expired
-		-- pair) falls through to the neutral step-back instead.
-		if roll < cooperationChanceBp and _RivalEncounterPolicyLogic:CanCooperateWithParty(run, entrant, other) then
+		-- Each squad answers the meeting with its own encounter choice (2026-10-24): legal intel, temperament and the
+		-- AI-vs-AI fight lean, the same score a squad uses when it meets the player. Either ATTACK starts the fight
+		-- (unless the other side's RETREAT gets away), two COOPERATE answers form a pact, anything else sends the
+		-- entrant back a step. The retired fixed split
+		-- (MANUAL_NPC_COOPERATION_BASE_BP / MANUAL_NPC_NEUTRAL_SPLIT_DIVISOR) is no longer read.
+		local facts = { schemaVersion = 1, bossVeryClose = false, nodeEvaluationKind = "UNKNOWN",
+			nodeEvaluationStage = 0, retreatNeighborAvailable = (entrant.lastNodeId or "") ~= "" }
+		local entrantChoice = _RivalEncounterPolicyLogic:ChooseEncounterActionDetail(run, entrant, other,
+			_RivalEncounterPolicyLogic:ResolveActingDirective(run, entrant, ""), facts)
+		local otherChoice = _RivalEncounterPolicyLogic:ChooseEncounterActionDetail(run, other, entrant,
+			_RivalEncounterPolicyLogic:ResolveActingDirective(run, other, ""), facts)
+		local fight = entrantChoice.action == "ATTACK" or otherChoice.action == "ATTACK"
+		-- A squad that answers an attack with RETREAT gets away to the node it came from with a seeded chance.
+		local escaper = nil
+		if fight and (entrantChoice.action == "RETREAT" or otherChoice.action == "RETREAT") then
+			local retreating = entrantChoice.action == "RETREAT" and entrant or other
+			local roll = _DeterministicRandomLogic:MixHashV2(_DeterministicRandomLogic:HashV1(math.floor(run.seed or 0),
+				"NPC_MEETING_ESCAPE:" .. tostring(run.turn or 0) .. ":" .. entrant.partyId .. ":" .. other.partyId))
+				% _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+			if (retreating.lastNodeId or "") ~= ""
+				and roll < _AutoExplorationPolicyCatalogLogic:GetInteger("AI_MEETING_RETREAT_ESCAPE_BP") then
+				fight = false
+				escaper = retreating
+			end
+		end
+		if not Environment:IsPublishedPlay() then
+			log("[VRF] DE-RIVAL NPC_MEETING entrant=" .. tostring(entrant.partyId) .. ":" .. tostring(entrantChoice.action)
+				.. " other=" .. tostring(other.partyId) .. ":" .. tostring(otherChoice.action) .. " fight=" .. tostring(fight)
+				.. " escaped=" .. tostring(escaper ~= nil and escaper.partyId or ""))
+		end
+		-- A pact holds two squads at most: a squad already in another pact (or an expired pair) steps back instead.
+		if not fight and entrantChoice.action == "COOPERATE" and otherChoice.action == "COOPERATE"
+			and _RivalEncounterPolicyLogic:CanCooperateWithParty(run, entrant, other) then
 			if run.environment.cooperationTrace == nil then run.environment.cooperationTrace = {} end
 			local low = entrant.partyId < other.partyId and entrant.partyId or other.partyId
 			local high = entrant.partyId < other.partyId and other.partyId or entrant.partyId
@@ -503,13 +529,13 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				other.allianceId = allianceId
 			end
 			table.insert(run.environment.cooperationTrace, { turn = run.turn, proposerPartyId = entrant.partyId,
-				responderPartyId = other.partyId, chanceBp = cooperationChanceBp, roll = roll,
+				responderPartyId = other.partyId, chanceBp = 0, roll = 0, reason = "AI_CHOICE",
 				accepted = true })
-		elseif roll < cooperationChanceBp + math.floor((bpFull - cooperationChanceBp)
-			/ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_NEUTRAL_SPLIT_DIVISOR")) then
-			local prevNode = entrant.nodeId
-			_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, entrant, entrant.lastNodeId, prevNode)
-			entrant.deferredNodeFunction = false
+		elseif not fight then
+			local stepper = escaper or entrant
+			local prevNode = stepper.nodeId
+			_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, stepper, stepper.lastNodeId, prevNode)
+			stepper.deferredNodeFunction = false
 		else
 			local isSymmetry = _ExplorationRunVersionLogic:IsRivalSymmetryEnabled(run.runRuleVersion or "")
 			if isSymmetry then

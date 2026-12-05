@@ -60,6 +60,13 @@ script ManualExplorationPartyDomainLogic extends Logic
 		-- notice by design (GDD10 one-sided detection).
 		if run == nil or moverParty == nil or departedNodeId == nil or departedNodeId == "" then return end
 		self:RecordPartyTraceAt(run, moverParty, departedNodeId, departedNodeId, moverParty.nodeId or "", "MOVE")
+		self:ResolveDepartureObservers(run, moverParty, departedNodeId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResolveDepartureObservers(table run, table moverParty, string departedNodeId)
+		-- Squads still standing on the departed node re-read the footprints there (none new after an erasing move).
+		if run == nil or moverParty == nil or departedNodeId == nil or departedNodeId == "" then return end
 		for _, observerPartyId in ipairs(run.partyOrder or {}) do
 			local observer = run.parties[observerPartyId]
 			if observer ~= nil and observer.partyId ~= moverParty.partyId and observer.state == "ACTIVE"
@@ -67,32 +74,6 @@ script ManualExplorationPartyDomainLogic extends Logic
 				self:ResolveArrivalTraceIntel(run, observer, departedNodeId, observer.lastNodeId or "")
 			end
 		end
-	end
-
-	@ExecSpace("ServerOnly")
-	method void EraseOwnTraces(table run, table party)
-		-- Use passage endpoints, not the storage bucket, to decide which own footprints are incident.
-		if run == nil or party == nil or (party.nodeId or "") == "" then return end
-		local removed = 0
-		for nodeId, traces in pairs(run.traces or {}) do
-			if type(traces) == "table" then
-				for index = #traces, 1, -1 do
-					local trace = traces[index]
-					local fromId, toId = trace.fromNodeId or "", trace.toNodeId or ""
-					local hasEndpoints = fromId ~= "" or toId ~= ""
-					local incident = hasEndpoints and (fromId == party.nodeId or toId == party.nodeId)
-						or not hasEndpoints and nodeId == party.nodeId
-					if trace.partyId == party.partyId and incident then
-						_ExplorationJournalDomainLogic:SyncTraceLifetime(run, trace, nodeId, run.elapsedTicks or 0)
-						table.remove(traces, index)
-						removed += 1
-					end
-				end
-				-- Preserve unrelated table references and extension metadata; avoid ambiguous empty Lua tables.
-				if next(traces) == nil then run.traces[nodeId] = nil end
-			end
-		end
-		log("[VRF] TRACE_ERASE_LOCAL node=" .. party.nodeId .. " removed=" .. tostring(removed))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -290,8 +271,9 @@ script ManualExplorationPartyDomainLogic extends Logic
 		for _, trace in ipairs(traces) do
 			_ExplorationJournalDomainLogic:EnsureTraceClock(run, trace)
 			if trace.partyId ~= moverParty.partyId and trace.expiresTick > (run.elapsedTicks or 0) then
+				-- Footprints are read with the recon sense: scouting the node re-reads them sharper (2026-10-25).
 				local tier = _DungeonExplorationRulesLogic:GetTraceIntelTierForParty(moverParty.snapshots or {},
-					_ExplorationRunQueryLogic:GetBestSense(moverParty), trace.hiderSense or 0)
+					_ExplorationRunQueryLogic:GetReconSense(moverParty), trace.hiderSense or 0)
 				local roll = _DungeonExplorationRulesLogic:HashDeterministic((run.seed or 0) + (run.turn or 0)
 					* tracePersonalityRollTurnWeight,
 					"CAUTIOUS_TRACE:" .. tostring(moverParty.partyId) .. ":" .. tostring(trace.partyId))
@@ -319,6 +301,10 @@ script ManualExplorationPartyDomainLogic extends Logic
 						local newRank = _DungeonExplorationRulesLogic:GetTraceTierIndex(tier)
 						if newRank > oldRank then
 							isUpgrade = true
+						elseif newRank < oldRank and existingTrace.sourceTraceKey
+							== _ExplorationJournalDomainLogic:GetTraceKey(trace, targetNodeId) then
+							-- Re-reading the same footprint (ambush, recon) never forgets what was already read.
+							tier = existingTrace.tier
 						end
 					end
 
@@ -491,10 +477,16 @@ script ManualExplorationPartyDomainLogic extends Logic
 		if previousNodeId ~= nil and previousNodeId ~= "" and previousNodeId ~= targetNodeId then
 			moverParty.ambushBuff = nil
 			moverParty.ambushNodeId = nil
+			moverParty.reconNodeId = nil
 			moverParty.defensePrepared = nil
 			moverParty.lastNodeId = previousNodeId
-			self:RecordPartyTrace(run, moverParty, "MOVE")
-			self:ResolveDepartureTrace(run, moverParty, previousNodeId)
+			if moverParty.moveEraseTrace == true then
+				-- A trace-erasing move (2026-10-25) leaves neither the arrival nor the departure footprint.
+				self:ResolveDepartureObservers(run, moverParty, previousNodeId)
+			else
+				self:RecordPartyTrace(run, moverParty, "MOVE")
+				self:ResolveDepartureTrace(run, moverParty, previousNodeId)
+			end
 		end
 		if previousNodeId ~= targetNodeId then
 			moverParty.collapseLastRelocationTick = run.elapsedTicks or 0
@@ -542,7 +534,8 @@ script ManualExplorationPartyDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table CreateWaitRecoveryPolicy()
-		-- Freezes WAIT recovery values for deterministic active-run behavior.
+		-- Freezes the retired WAIT recovery values; WAIT no longer heals (2026-10-24), the field stays so stored
+		-- runs and older readers keep validating the same run shape.
 		return { schemaVersion = 1, normalHealBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WAIT_HEAL_BP"),
 			restNodeHealBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_REST_NODE_WAIT_HEAL_BP") }
 	end
@@ -589,20 +582,23 @@ script ManualExplorationPartyDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyWaitRecovery(table run, table party)
-		-- Heals each member once without invoking REST supply, claims, prompts, ambush, or node functions.
-		local frozen = self:EnsureWaitRecoveryPolicy(run)
-		if not frozen.ok then return frozen end
+	method table ApplyRestArrivalHeal(table run, table party)
+		-- Entering a rest node (REST or PORT, not eroded) restores every member to full HP (2026-10-24), on every
+		-- arrival, for every squad. Fallen members stand up again; injury ceilings, the mutation and weekly rest
+		-- reductions and exhaustion still apply. Supply stays the separate once-per-node 보급하기 choice.
 		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
-		local baseBp = node ~= nil and node.nodeType == "REST"
-			and frozen.policy.restNodeHealBp or frozen.policy.normalHealBp
-		local appliedBp = self:ApplyRecoveryAttenuation(run, party, baseBp, "WAIT")
-		local result = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, appliedBp)
-		if result.ok then
-			log("DE-MANUAL WAIT_HEAL nodeType=" .. tostring(node ~= nil and node.nodeType or "UNKNOWN")
-				.. " appliedBp=" .. tostring(appliedBp))
+		if node == nil or node.eroded == true or (node.nodeType ~= "REST" and node.nodeType ~= "PORT") then
+			return { ok = true, code = "OK", applied = false }
 		end
-		return result
+		local appliedBp = self:ApplyRecoveryAttenuation(run, party, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"),
+			"REST_NODE")
+		local result = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, appliedBp)
+		if not result.ok then return result end
+		if not Environment:IsPublishedPlay() then
+			log("[VRF] DE-MANUAL REST_ARRIVAL_HEAL party=" .. tostring(party.partyId) .. " node=" .. tostring(party.nodeId)
+				.. " appliedBp=" .. tostring(appliedBp) .. " avgAfterBp=" .. tostring(result.averageAfterBp))
+		end
+		return { ok = true, code = "OK", applied = true, appliedBp = appliedBp }
 	end
 
 	@ExecSpace("ServerOnly")

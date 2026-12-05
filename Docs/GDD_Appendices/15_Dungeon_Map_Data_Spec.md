@@ -27,7 +27,7 @@
 
 ## 2. 던전 카탈로그
 
-현재 카탈로그는 4등급과 5테마 조합의 활성 던전 20개를 사용한다. 기존 숲·용암·설원에 고대 유적·협곡이 추가되었으며, 모든 테마는 같은 규모별 그래프 계약을 공유한다.
+출정 목록은 2026-10-24부터 통합 던전 15개(3등급×5테마, `DUN_NLOW_/NMID_/NUP_<테마>`)다. 통합 던전은 같은 테마의 두 등급 원본을 바깥·안쪽으로 묶고 73노드 원형 그래프 `GRAPH_73_MERGED`(총 8소대: 선발대 5·후발대 3)를 공유한다(상세 `Docs/plan/Dungeon_Merge_Waves_20261024.md`). 아래 4등급×5테마 20개 원본 던전은 카탈로그에 남아(`dispatchable=false`) 통합 던전의 콘텐츠 원본, 진행 중 판, 리그·변이 기준으로 쓰인다.
 
 | 등급 | 테마 | 노드 수 | 총 탐험 소대 |
 |---|---|---:|---:|
@@ -50,6 +50,8 @@ DungeonCatalogData의 필수 열:
 | durationMs | integer | 자동 탐험 기본 시간 |
 | environmentSummary | string 또는 locale key | 테마 설명 |
 | enabled | boolean | 신규 출전 허용 여부 |
+| outerSourceDungeonId / innerSourceDungeonId | string | 통합 던전의 바깥·안쪽 원본. 원본 던전은 빈 값 |
+| dispatchable | boolean | 출정 목록·해금 사슬 포함 여부. 빈 값은 true, 원본 20행은 false |
 
 ## 3. 노드 그래프
 

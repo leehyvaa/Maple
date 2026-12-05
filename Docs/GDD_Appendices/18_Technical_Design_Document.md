@@ -4,7 +4,7 @@
 > 대상 프로젝트: DungeonExplorers
 > 기준 맵: map/map01.map
 > 최종 갱신: 2026-09-11 (전투 문서 통합·현행 계약 대조)
-> 현재 제품 기준: 20개 던전(4등급×5테마) 선택 → 대원 3명 → 수동/자동 탐험. 던전 규모별 13·18·21노드 그래프를 사용하며, 신규 자동 탐험은 서버 메모리 진행·주기 저장·확정 전투 재생을 거쳐 진행하고 수동 인계를 지원한다. 완료 아카이브의 결정 trace 요약 재생은 별도 경로다. 이전 3노드 요청은 별도 판정이 아니라 실제 `MOVE_PARTY` 검증 경로로 위임한다.
+> 현재 제품 기준: 통합 던전 15개(3등급×5테마, 73노드 원형 그래프, 선발대/후발대 선택. 원본 20개 던전은 콘텐츠 원본으로 유지, 2026-10-24) 선택 → 대원 3명 → 수동/자동 탐험. 원본 던전은 규모별 그래프를 사용하며, 신규 자동 탐험은 서버 메모리 진행·주기 저장·확정 전투 재생을 거쳐 진행하고 수동 인계를 지원한다. 완료 아카이브의 결정 trace 요약 재생은 별도 경로다. 이전 3노드 요청은 별도 판정이 아니라 실제 `MOVE_PARTY` 검증 경로로 위임한다.
 > mLua 작성·리뷰 기준: [부록 19. Dungeon Explorers mLua 코딩 컨벤션](19_mLua_Coding_Convention.md)
 
 ## 0. 문서 목적과 최종 결정
@@ -800,9 +800,9 @@ SETTLING → SETTLEMENT_BLOCKED | COMPLETED
 | MOVE_PARTY | 연결 edge, 행동권, 보급 | 위치·보급·흔적·인텔 |
 | USE_NODE | 현재 node 기능 | node behavior |
 | REST | rest node, 이용 가능 | 회복·보급·port |
-| WAIT | 행동권 | gauge·환경·보급 −4 |
-| AMBUSH | 행동권 | 체력 5 회복·공격/방어 20% 버프·보급 −4 |
-| REMOVE_TRACE | trace 존재 | 은폐 판정·보급 −4 |
+| IDLE | AI 소대만(플레이어 수동 판 거부) | gauge만 (2026-10-25, `WAIT` 폐지) |
+| AMBUSH | 행동권 | 체력 5 회복·다른 탐험대와의 감지 비교 +10·보급 −4 |
+| RECON | 행동권 | 위험 해골 감지 +10(노드 한정)·보급 −4 (2026-10-25, `REMOVE_TRACE` 폐지 → `MOVE_PARTY` `\|ERASE_TRACE`) |
 | ENCOUNTER_CHOICE | pending encounter | 공격·협력·후퇴 |
 | EVENT_CHOICE | pending event | 선택 결과 |
 | EMERGENCY_ESCAPE | 탈출 조건 | 보전율·retire |
@@ -884,7 +884,7 @@ return delta + version
 
 elapsedTicks + 1
 → UpdateDungeonGlobalClocks (폐쇄·보스 세션 시계, 실패 또는 TIMEOUT이면 즉시 반환)
-→ UpdateEarthquake (지진 임시 폐쇄 만료)
+→ UpdateEarthquake (구버전 임시 간선 폐쇄 만료 → 경고 구역 HP 감소·붕괴 → 폐쇄 노드 잔류 소대 밀어내기)
 → HiddenBossAltarDomainLogic.AdvanceSummon (실패 시 즉시 반환)
 → 활동 가능 소대 게이지 충전
 → 소대 기동력·이벤트 효과 만료
@@ -939,7 +939,7 @@ DecisionTrace는 상위 K 후보, forced rule, score breakdown, tie-break 이유
 
 `AutoExplorationDecisionLogic.TickStrategyPlan`은 한 소대의 한 번의 판단 동안 간선 인덱스와 출발 노드 기준 경로 테이블을 공유합니다. `FinishBtTick`은 명령과 진단을 확정한 뒤 `ClearDecisionCaches`로 판단용 캐시를 폐기하며, 이후 조우와 다음 소대의 경로 조회는 현재 위치·상태·통로를 기준으로 계산합니다. 이 캐시 정리 자체는 전략 목표를 삭제하지 않습니다. 다만 수동 탐험 라이벌의 `SupportTryReuseNpcStrategyObjective`는 pending 객체가 있으면 목표를 지우고 전체 전략을 재평가하며, 현재 정상 초기화·명령 적용 뒤의 `{kind="NONE"}`도 차단합니다. 이 조건만 완화하면 미발견 경로·생존 판단을 건너뛸 수 있으므로 목표 재사용 활성화는 별도 보류 사항입니다.
 
-수동 탐험 라이벌의 `SupportAdvanceNpcPartyStep → SupportNormalizeNpcStrategyDecision → ApplyCommand` 경로는 `USE_CENTRAL_GATE`·`OPEN_REST_PORTS`·`EMERGENCY_ESCAPE`·`ROUT`·`AMBUSH`를 그대로 전달하고, `ENCOUNTER_CHOICE`는 선택 인자까지 유지합니다. 이 명령들은 잔류 `nodeId`·`targetNodeId` 때문에 이동이나 대기로 바뀌지 않으며 이전 이동 목표를 지웁니다. `MOVE_PARTY`는 인접 첫걸음으로 변환하고, 플레이어 버튼이 없는 `REST`·`USE_NODE`는 야영(`WAIT`)으로 바꿉니다(2026-10-16). NPC의 종료는 플레이어가 계속 ACTIVE인 탐험 전체를 종료시키지 않습니다. 검증 범위와 재검토 조건은 [NPC 명령 정규화 완료 기록](../../Archive/Operations/20261008/Reviews/2026-09-13/NPC_Command_Normalization_Review_20260913.md)에 있습니다.
+수동 탐험 라이벌의 `SupportAdvanceNpcPartyStep → SupportNormalizeNpcStrategyDecision → ApplyCommand` 경로는 `USE_CENTRAL_GATE`·`OPEN_REST_PORTS`·`EMERGENCY_ESCAPE`·`ROUT`·`AMBUSH`를 그대로 전달하고, `ENCOUNTER_CHOICE`는 선택 인자까지 유지합니다. 이 명령들은 잔류 `nodeId`·`targetNodeId` 때문에 이동이나 대기로 바뀌지 않으며 이전 이동 목표를 지웁니다. `MOVE_PARTY`는 인접 첫걸음으로 변환하고, 플레이어 버튼이 없는 `REST`·`USE_NODE`와 남은 `WAIT`·첫걸음 없는 이동은 계속 이동(`SupportNpcKeepMovingCommand`)으로 바꿉니다(2026-10-24, 열린 통로가 없을 때만 `WAIT`). NPC의 종료는 플레이어가 계속 ACTIVE인 탐험 전체를 종료시키지 않습니다. 검증 범위와 재검토 조건은 [NPC 명령 정규화 완료 기록](../../Archive/Operations/20261008/Reviews/2026-09-13/NPC_Command_Normalization_Review_20260913.md)에 있습니다.
 
 ## 14. 전투
 

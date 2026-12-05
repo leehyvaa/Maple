@@ -103,9 +103,12 @@ script FacilityJobApplicationLogic extends Logic
 		local rivalQuery = { ok = true, code = "SKIPPED_DUPLICATE", snapshots = {} }
 		if preflight.duplicate ~= true and squadId ~= _SquadRuleCatalogLogic:GetLeagueSquadId() then
 			local core = owner:GetComponent("script.PlayerCoreDataComponent")
+			-- Merged dungeons query at the chosen wave's power; classic dungeons keep their own.
+			local requestedWave = strategyPlan ~= nil and type(strategyPlan.expeditionWave) == "string"
+				and strategyPlan.expeditionWave or ""
 			rivalQuery = _SharedEndgameStorageLogic:QueryDungeonSnapshots(nowUtcMs,
 				core ~= nil and core:GetOrCreatePublicOwnerId() or "",
-				(_DungeonCatalogLogic:GetDungeon(dungeonId) or {}).recommendedPower or 0)
+				_MergedDungeonPolicyLogic:GetWaveRecommendedPower(_DungeonCatalogLogic:GetDungeon(dungeonId), requestedWave))
 		end
 		local rivalCandidates = rivalQuery.ok and (rivalQuery.snapshots or {}) or {}
 		local participants = {

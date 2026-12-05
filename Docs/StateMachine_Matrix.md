@@ -25,6 +25,8 @@
 `OPEN_SUPPORT`는 `MODAL/SUPPORT`, `OPEN_SUPPORT_INBOX`는 `MODAL/SUPPORT_INBOX`를 소유하며 하나의 `SupportInquiryUI`에서 작성/운영 패널을 전환한다. 제출은 작성 → 안내 동의 → 게임 기록 자동 첨부 → 전송 → 접수 완료 또는 원 제출의 제한된 상태 확인으로 진행한다. 응답 유실 시 번호·원문·발생 시점·최초 첨부 수집 시각을 유지한다. 제출 요청 상태는 문의함 조회와 분리한다. 전송을 시작할 때 문의 번호·본문과 MSW 네이티브 사용자/프로필 소유권을 고정하며, 화면을 닫아도 같은 계정의 분할 전송은 계속된다. 응답이 불명확해도 문의·조각의 원 ID와 동결 원문을 보존하며 다시 제출하지 않는다. 2초에는 비차단 안내로 전환하고 10초에는 표시 대기를 끝낸다. 동일 native 사용자/프로필의 원 제출·조각 상태만 자동으로 최대 2회 조회하며, 정확한 조각 ACK는 다음 미전송 조각만 이어간다. 저장 결과 불명의 전체 문의는 서버에 남긴 정제 원문 witness와 기존 저장본의 모든 조각·크기·체크섬을 대조한 경우에만 확정한다. 부재·불일치·조회 실패는 성공이나 미제출로 추정하지 않으며 창을 닫고 플레이를 계속할 수 있다. 확정된 간격·일일 한도 거절은 입력을 유지한 채 전송 잠금을 해제한다. 확인된 사용자/프로필 변경 또는 월드 종료 때 개인 전송 상태를 정리한다. 숨겨진 화면의 성공은 현재 화면을 바꾸지 않고 같은 계정의 안전한 `PRODUCT_HOME`에서 완료 카드를 표시한다. 원래 작성 방문에서 2초 이전에 확정된 경우에만 `OPEN_PRODUCT_HOME` 완료 뒤 공통 완료 카드를 표시한다. 완료 팝업은 동결된 제출 분류를 사용해 한 번 추가한다. 조각 업로드 ACK, 실패, 응답 미확인은 완료 팝업을 띄우지 않으며 원본을 유지한다. 화면 종료는 문의함 조회 소유권·조회 내용·커서를 폐기하되 같은 네이티브 계정의 제출 소유권·동결 본문·분할 전송은 유지한다. 문의 루트의 CanvasGroup을 공통 전환기가 관리하며, 닫기 한 번으로 홈 전환과 문의 루트 비활성화를 함께 완료한다. 운영 문의의 계정 조회 전환은 `OPEN_OPERATIONS_ADMIN`에서 서버 권한 확인 후 `ACCOUNT` 조회를 시작한다.
 
 `OPEN_WORKSHOP`은 `MODAL/WORKSHOP`을 소유한다(2026-10-22). 열기 → 로딩(`RequestGetWorkshop`) → 목록 표시 → 장비 선택·수량 조절 → [제작하기] 대기(`PendingId`, `WORKSHOP_REQUEST_TIMEOUT_SECONDS` 초과 시 대기 해제, 응답 없는 제작을 같은 장비·수량으로 다시 누르면 같은 clientActionId를 재사용해 서버가 재생 처리) → 결과 반영으로 진행한다. 응답은 대기 중인 clientActionId와 같을 때만 반영한다. 닫기·ESC·바깥 영역은 `OPEN_PRODUCT_HOME`이며 세션 재설정(`ResetSession`)은 선택·대기 상태만 비우고 서버 보유량을 바꾸지 않는다.
+
+`OPEN_MANA_REFINERY`는 `MODAL/MANA_REFINERY`를 소유한다(2026-10-26, 본부 HOME의 옛 이적시장 버튼). 열기 → 로딩(`RequestGetManaRefinery`) → 칸·벨트 표시 → (열린 빈 칸 + → 공명기 선택 팝업 → [장착하기]) / [해제] / [마나석 판매하기] / [업그레이드] 대기(`PendingId`, `WORKSHOP_REQUEST_TIMEOUT_SECONDS` 초과 시 대기 해제) → 결과 반영으로 진행한다. 응답은 대기 중인 clientActionId와 같을 때만 반영한다. 화면이 열려 있는 동안 칸 타이머는 마지막 투영부터 1초마다 줄고, 다음 마나석 시각이 지나면 5초에 한 번까지 다시 조회한다(생산 판정은 서버). 닫기·ESC는 `OPEN_PRODUCT_HOME`, `ResetSession`은 대기 상태와 선택 팝업만 닫는다. BGM은 본부 곡을 유지한다.
 전투 결과에 `RETREAT`(연막탄, 2026-10-22)가 추가됐다. 패배·부상·약탈·보상 없이 현재 HP를 커밋하고 노드 기능 점유만 푼다(쿨타임 없음). 하급은 직전 노드로 즉시 이동, 중급·상급(또는 직전 노드가 가득 참)은 `party.tacticalRetreat.remainingMoves` 1·2를 주며, 남은 동안 런은 `ACTIVE_WAITING_INPUT`이지만 `MOVE_PARTY`·가방 명령·`ABANDON_RUN`만 허용한다(그 외 `TACTICAL_RETREAT_PENDING`). 후퇴 이동은 게이지를 쓰지 않고 중간 노드 기능을 발동하지 않으며, 인접 노드가 모두 가득 차면 남은 이동권이 사라진다. 공유 보스 연막은 `DetachParty(..., "TACTICAL_RETREAT")` 후 같은 후퇴 규칙을 따른다. 전술장비 칸은 `READY → USED` 한 방향이며 런 종료 시 소멸한다.
 
 문의는 계정당 30초 간격, 한국 시간 자정 기준 하루 10건으로 제한한다. 성공 접수 수와 마지막 접수 시각은 문의 저장소의 계정별 할당량 키에 문의·첨부와 원자 저장하며 재접속에도 유지한다. 중복 재확인은 횟수를 늘리지 않는다. 간격/일일 한도 거절은 원문을 유지하고 입력·동의·발송 잠금을 해제하며 각각 `ui.support.rate_limited`/`ui.support.daily_limited`를 표시한다. 응답 유실은 동일 문의 번호와 동결 원문을 유지한다.
@@ -43,7 +45,7 @@
 |---|---|---|---|---|
 | `READY` | Snapshot contains incomplete `FLOW_MAIN` | `rewardGranted != true` | Acknowledge the onboarding start once for the current `grantGeneration` (no items; starting meso comes from account creation), persist. A failed acknowledgement (e.g. `FEATURE_DISABLED` while the server has not read its operational switches yet) retries after `UIPresentationRuleData.TUTORIAL_GRANT_RETRY_SECONDS` | `STEP_ENTER_EXPEDITION` |
 | `STEP_ENTER_EXPEDITION` | Expedition entry navigation is observed | Expected action matches; DUNGEON_SELECT card closed | Persist next step | `STEP_SELECT_DUNGEON` |
-| `STEP_SELECT_DUNGEON` | Selecting `DUN_LOW_FOREST` emits `DISPATCH_DUNGEON_SELECTED:DUN_LOW_FOREST` | Target `DISPATCH.DUNGEON:DUN_LOW_FOREST` is the listed button of that dungeon (LOWER grade tab) | Persist next step | `STEP_CONFIRM_DUNGEON` |
+| `STEP_SELECT_DUNGEON` | Selecting `DUN_NLOW_FOREST` emits `DISPATCH_DUNGEON_SELECTED:DUN_NLOW_FOREST` | Target `DISPATCH.DUNGEON:DUN_NLOW_FOREST` is the listed button of that dungeon (LOWER grade tab; the first merged dungeon since 2026-10-24) | Persist next step | `STEP_CONFIRM_DUNGEON` |
 | `STEP_CONFIRM_DUNGEON` | Dungeon confirmation emits `DISPATCH_DUNGEON_CONFIRMED` | Dispatch screen is in dungeon phase | Persist next step | `STEP_SELECT_MEMBERS` |
 | `STEP_SELECT_MEMBERS` | Required member count emits `DISPATCH_MEMBERS_READY` | Members are valid and selectable | Persist next step | `STEP_CONFIRM_MEMBERS` |
 | `STEP_CONFIRM_MEMBERS` | `OPEN_MANUAL` navigation is observed | Manual mode route succeeds; the server rigs this guided run so one PORT rest node lies within `ExplorationNumericRuleData.TUTORIAL_REST_MAX_START_HOPS` (2) of the start | Persist next step | `STEP_MOVE_NODE` |
@@ -83,7 +85,7 @@ The three characters created by account bootstrap remain intact. Since 2026-10-1
 | 노드 A | 실제 A → B 이동 성공 | 공통 위치 변경에서 A의 출발 흔적과 B의 도착 흔적을 항상 생성; A의 잔류 파티·B 도착 파티가 각각 감각 해석 | 노드 B 및 발견된 관측 |
 | 노드 A | 이동 차단 또는 A → A | 통과 흔적 추가 없음 | 기존 상태 |
 | 흔적 미관측/관측 | 새 흔적 발견 또는 해석 등급 상승 | 감지 성공부터 실제 통과 방향 공개, 시기·상태는 기존 등급 유지. 관측별 ID 보존·발급 후 노드의 공개 관측을 묶은 로그 1건 저장 | 최신 관측과 과거 기록 |
-| 관측된 흔적 | 현재 노드 연결 구간의 자기 흔적 제거 / 별도 전체 제거 이벤트 / 공용 틱 만료 | 삭제 범위는 이동 구간의 양 끝 중 현재 노드가 포함된 자기 기록으로 제한. 원본 수명에 따른 자연 소멸과 파생 흔적 정보 동기화 유지. 독립 근접 감지와 과거 로그 보존 | 남은 관측만 표시 |
+| 관측된 흔적 | 별도 전체 제거 이벤트 / 공용 틱 만료 (흔적 지우며 이동한 구간은 처음부터 기록 없음, 2026-10-25) | 원본 수명에 따른 자연 소멸과 파생 흔적 정보 동기화 유지. 독립 근접 감지와 과거 로그 보존 | 남은 관측만 표시 |
 | 지도 표시 | 관측 목록 갱신 | 추가 감각 조건 없이 실제 이동 방향으로 회전한 같은 방향 간선 띠 하나를 간선 중심선에 기본 보폭 30으로 표시하고 반투명 받침을 뒤에 배치. 발자국 33×33·받침 24×32 고정, 짧은 구간은 한 개부터 배치하며 방향별 최대 32개. 노드 경계를 뺀 빈 구간을 채우며 공간이 없거나 공개 간선이 없는 흔적은 그림을 생략하고 기록 보존. 기록·툴팁에는 시기·상태 설명만 표시하고 방향은 이미지로 전달. 빈 목록도 기존 표식과 받침을 함께 숨김 | 현재 표식 |
 | 툴팁 표시 | 포인터 이탈 | 0.18초 뒤 숨김 예약, 그 전에 툴팁 진입하면 취소·내부 스크롤 허용 | 표시 유지 또는 숨김 |
 
@@ -92,9 +94,8 @@ The three characters created by account bootstrap remain intact. Since 2026-10-1
 | 현재 상태 | 조건 | 행동 | 다음 판단 |
 |---|---|---|---|
 | 파티 사냥/균형 | 최근 방향 흔적(균형은 소모·부상 확인 시) | 관측 목적지로 한 칸 이동 | 새 관측으로 재평가 |
-| 매복 후보 | 현재 연결 구간에 자기 흔적 존재 | `REMOVE_TRACE` | 제거 적용 후 매복 준비 |
-| 매복 준비 | 자기 흔적 없음·현재 노드 자세 없음 | `AMBUSH` | 실제 자세 적용 확인 |
-| 매복 자세 | 동일 관측·대기 제한 전 | `WAIT` | 6틱 후 같은 관측 종료 |
+| 매복 준비 | 현재 노드 자세 없음 | `AMBUSH` | 실제 자세 적용 확인 |
+| 매복 자세 | 자세 적용됨 | 없음(2026-10-24 대기 폐지, 2026-10-25 `WAIT` 명령 폐지) | 단서 처리 완료, 다음 행동으로 이동 |
 | 대기 중 | 조우·위험·흔적 만료 | 기존 조우/생존/주 전략 | 동일 흔적 반복 준비 금지 |
 | 몬스터 사냥/보물 계열 | 최근 소모·부상 미확인 흔적·공격적 파밍 아님 | 관측 방향에서 한 번 이탈 | 본래 목표 재평가 |
 
@@ -684,7 +685,7 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 
 ## 탐험 기동력 효과 수명 (2026-09-10)
 
-AI 라이벌은 `ACTIVE + lastCombatDefeat.routed != true + 회복 목표 미달 대원 존재`에서 회복 우선 행동으로 전환합니다. 이전 목표와 기능 대기를 취소하고 알려진 적·패배 지점에서 벗어난 뒤 휴식 노드 기능 또는 `WAIT` 회복을 선택합니다. 회복 이동은 도착 기능을 자동 실행하지 않습니다. 각 대원의 HP가 `min(CAMP_TARGET_HP_PERCENT, 해당 대원의 부상 회복 상한)`(현재 정상 95%·경상 80%·중상 50%) 이상이면 원래 전략으로 돌아가며 이후 HP가 다시 낮아지면 같은 패배 기록을 근거로 회복을 다시 우선합니다. 조우 중 유효한 후퇴가 있으면 `RETREAT`, 없으면 기존 조우 점수 판정을 사용합니다. 중상·폐쇄 임박·보급 고갈에 따른 긴급 탈출과 종결 상태가 우선하며 플레이어 소대에는 적용하지 않습니다. 조우 상황 조회(`BuildEncounterSituation` → `GetForcedShelterTarget`)는 패배 회복 행동 선택을 호출하지 않는다. 행동 선택(`GetForcedSurvivalTarget`)만 긴급 생존 판정 이후 패배 회복을 평가하므로 pending SQUAD 조우에서도 순환 호출 없이 종료한다(2026-10-03).
+AI 라이벌은 `ACTIVE + lastCombatDefeat.routed != true + 회복 목표 미달 대원 존재`에서 회복 우선 행동으로 전환합니다. 이전 목표와 기능 대기를 취소하고 알려진 적·패배 지점에서 벗어나 현재 위치가 아닌 휴식/포트 노드로 이동합니다(이미 휴식 노드 위면 한 칸 나갔다 재진입). 휴식 노드 진입이 HP를 회복하며(2026-10-24, `WAIT` 회복은 야영 폐지로 없음), 갈 수 있는 휴식 노드가 없으면 원래 전략으로 넘어갑니다. 회복 이동은 휴식 진입 회복 외의 도착 기능을 자동 실행하지 않습니다. 각 대원의 HP가 `min(CAMP_TARGET_HP_PERCENT, 해당 대원의 부상 회복 상한)`(현재 정상 95%·경상 80%·중상 50%) 이상이면 원래 전략으로 돌아가며 이후 HP가 다시 낮아지면 같은 패배 기록을 근거로 회복을 다시 우선합니다. 조우 중 유효한 후퇴가 있으면 `RETREAT`, 없으면 기존 조우 점수 판정을 사용합니다. 중상·폐쇄 임박·보급 고갈에 따른 긴급 탈출과 종결 상태가 우선하며 플레이어 소대에는 적용하지 않습니다. 조우 상황 조회(`BuildEncounterSituation` → `GetForcedShelterTarget`)는 패배 회복 행동 선택을 호출하지 않는다. 행동 선택(`GetForcedSurvivalTarget`)만 긴급 생존 판정 이후 패배 회복을 평가하므로 pending SQUAD 조우에서도 순환 호출 없이 종료한다(2026-10-03).
 
 `MOBILITY_FLAT` 성공 적용 → 파티별 `mobilityEffects` 활성화 → 현재 기동력 재계산 및 증감 기록. `count > 0`이면 `expiresTick = elapsedTicks + count`로 저장하고 해당 마지막 틱의 행동 게이지 충전 후 제거한다. 동결·전투 중에도 던전 전역 틱이 진행하면 수명은 줄어든다. `count = 0`은 탐험 종료까지 유지하며 다음 Run에는 이월하지 않는다. 효과가 만료되면 남은 효과를 합산하여 재계산하고 실제 기동력 감소만 HUD에 전달한다.
 

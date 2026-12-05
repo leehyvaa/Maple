@@ -29,12 +29,13 @@ script ExplorationRunQueryLogic extends Logic
 		if run == nil then return false end
 		if self:GetPlayerPreparationStopReason(run) ~= "" then return true end
 		local env = run.environment or {}
-		local actor = bossKind == "HIDDEN" and env.hiddenBoss or env.dimensionalBoss
+		-- MAIN is the central boss guarding its seat (2026-10-26); it has no roaming actor state to freeze.
+		local actor = bossKind == "HIDDEN" and env.hiddenBoss or (bossKind ~= "MAIN" and env.dimensionalBoss or nil)
 		if actor ~= nil and (actor.encounterState == "ENGAGED" or actor.movementFrozenByCombat == true) then return true end
 		for _, encounter in pairs(env.bossEncounters or {}) do
 			if encounter.bossKind == bossKind and encounter.state == "ENGAGED" then return true end
 		end
-		local encounterKind = bossKind == "HIDDEN" and "HIDDEN_BOSS" or "DIMENSIONAL_BOSS"
+		local encounterKind = bossKind == "HIDDEN" and "HIDDEN_BOSS" or (bossKind == "MAIN" and "BOSS" or "DIMENSIONAL_BOSS")
 		for _, party in pairs(run.parties or {}) do
 			if type(party) == "table" and party.state == "ACTIVE" then
 				if party.pendingSharedBoss ~= nil and party.pendingSharedBoss.bossKind == bossKind then return true end
@@ -47,20 +48,45 @@ script ExplorationRunQueryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetBestSense(table party)
-		-- Effective exploration sensing; never changes member stats or combat snapshots.
+		-- The squad's sharpest member sense for the environment (fog vision, monster evasion); never changes member
+		-- stats or combat snapshots. Stances add on top only where they apply (GetRivalSense, GetReconSense).
 		local bestSense = 0
 		for _, snapshot in ipairs(_PersonalityPolicyLogic:BuildPartyAdjustedSnapshots(party.snapshots or {})) do
 			local stats = snapshot.stats or {}
 			bestSense = math.max(bestSense, stats.sense or 0)
 		end
-		local nodeId = party.nodeId or ""
-		local ambushing = nodeId ~= "" and (party.ambushNodeId == nodeId
-			or (party.ambushNodeId == nil and party.ambushBuff == true))
-		-- Old saved ambushBuff flags are read as a stance until the next relocation.
-		if ambushing then
-			bestSense += _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AMBUSH_SENSE_FLAT")
-		end
 		return bestSense
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsAmbushing(table party)
+		-- The ambush stance holds on the node it was taken until the squad moves.
+		-- Old saved ambushBuff flags are read as a stance until the next relocation.
+		local nodeId = party ~= nil and (party.nodeId or "") or ""
+		return nodeId ~= "" and (party.ambushNodeId == nodeId or (party.ambushNodeId == nil and party.ambushBuff == true))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetRivalSense(table party)
+		-- Sense in every head-to-head comparison against another expedition (proximity sensing, encounter intel):
+		-- the ambush stance adds TACTICAL_AMBUSH_SENSE_FLAT here and nowhere else (2026-10-25).
+		local sense = self:GetBestSense(party)
+		if self:IsAmbushing(party) then
+			sense += _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AMBUSH_SENSE_FLAT")
+		end
+		return sense
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetReconSense(table party)
+		-- Sense for reading the surroundings from a node (danger skulls on linked nodes, footprints left there): the
+		-- recon stance adds TACTICAL_RECON_SENSE_FLAT while the squad stays on the node it scouted from (2026-10-25).
+		local sense = self:GetBestSense(party)
+		local nodeId = party ~= nil and (party.nodeId or "") or ""
+		if nodeId ~= "" and party.reconNodeId == nodeId then
+			sense += _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_RECON_SENSE_FLAT")
+		end
+		return sense
 	end
 
 	@ExecSpace("ServerOnly")
@@ -161,6 +187,15 @@ script ExplorationRunQueryLogic extends Logic
 		if run ~= nil then return "" end
 		local graph = _DungeonCatalogLogic:GetGraphForPartyCount(1)
 		return graph ~= nil and (graph.bossNodeId or "") or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetMainBossNodeId(table run)
+		-- Where the central boss stands now: it leaves its seat (GetBossNodeId) only to chase a squad near it and
+		-- walks back afterwards (2026-10-26). Runs without a guard state keep it on the seat.
+		local guard = run ~= nil and run.environment ~= nil and run.environment.bossGuard or nil
+		if type(guard) == "table" and (guard.nodeId or "") ~= "" then return guard.nodeId end
+		return self:GetBossNodeId(run)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -296,6 +331,8 @@ script ExplorationRunQueryLogic extends Logic
 		if nodeId == self:GetBossNodeId(run) then return true end
 		if run.rules == nil or run.rules.bossCombatMode ~= "SHARED_INCREMENTAL_V1" then return false end
 		local environment = run.environment or {}
+		if environment.bossDefeated ~= true and environment.invasionActive ~= true
+			and nodeId == self:GetMainBossNodeId(run) then return true end
 		for _, kind in ipairs({ "hiddenBoss", "dimensionalBoss" }) do
 			local boss = environment[kind]
 			if boss ~= nil and boss.active == true and boss.defeated ~= true and boss.nodeId == nodeId then
@@ -434,6 +471,24 @@ script ExplorationRunQueryLogic extends Logic
 			result += snapshot.power or 0
 		end
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsAwaitingWaveEntry(table party)
+		-- A rear-wave party in a merged run waits off the map until the rear entry tick (never terminal).
+		return party ~= nil and party.state == "STANDBY"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsOnlyRearWaveLeft(table run)
+		-- True while the rear wave has not entered and no party is on the map, so the clock must keep running to
+		-- the entry tick instead of treating the dungeon as idle.
+		if run == nil or run.waves == nil or run.waves.rearEntered == true then return false end
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			if party ~= nil and party.state == "ACTIVE" then return false end
+		end
+		return true
 	end
 
 	@ExecSpace("ServerOnly")

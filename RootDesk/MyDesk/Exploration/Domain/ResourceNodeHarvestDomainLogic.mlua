@@ -1,0 +1,116 @@
+@Logic
+script ResourceNodeHarvestDomainLogic extends Logic
+
+	-- 2026-10-26: a resource node stage also yields mana blooms of the node's grade, rarely a mana resonator
+	-- of that grade, and sometimes a skill stone of one of the dungeon's normal monsters. Everything lands in
+	-- the carried bag as item rows (never the resource vocabulary), keyed by the stage's mining key.
+	property table BloomIds = { "mana_bloom_green", "mana_bloom_blue", "mana_bloom_violet" }
+
+	property table BloomRuleColors = { "GREEN", "BLUE", "VIOLET" }
+
+	property table ResonatorIds = { "mana_resonator_low", "mana_resonator_mid", "mana_resonator_high" }
+
+	-- Dungeon grades that author their own bloom shares (RESOURCE_NODE_BLOOM_G<n>_<color>_BP rows).
+	property table BloomGrades = { "G1", "G2", "G3", "G4" }
+
+	@ExecSpace("ServerOnly")
+	method integer ResolveTier(integer gradeOrder)
+		-- Lower, intermediate and upper dungeons map to tiers 1..3; the top grade shares tier 3.
+		return math.max(1, math.min(#self.ResonatorIds, math.floor(gradeOrder or 1)))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer RollUnits(table run, string salt, integer units, integer shareBp, integer bpFull)
+		-- units x share, with the fractional part kept as a deterministic chance of one more bloom.
+		if units <= 0 or shareBp <= 0 then return 0 end
+		local numerator = units * shareBp
+		local quantity = numerator // bpFull
+		local remainder = numerator % bpFull
+		if remainder > 0 and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt, bpFull) < remainder then
+			quantity += 1
+		end
+		return quantity
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildBlooms(table run, integer totalUnits, integer gradeOrder, string miningKey)
+		-- Bloom quantities per color for one gathered stage, from the authored per-grade shares.
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local grade = self.BloomGrades[math.max(1, math.min(#self.BloomGrades, math.floor(gradeOrder or 1)))]
+		local result = {}
+		for index, color in ipairs(self.BloomRuleColors) do
+			local shareBp = _ExplorationRuleCatalogLogic:GetInteger("RESOURCE_NODE_BLOOM_" .. grade .. "_" .. color .. "_BP")
+			local quantity = self:RollUnits(run, tostring(miningKey) .. ":bloom:" .. color, math.max(0, totalUnits or 0), shareBp, bpFull)
+			if quantity > 0 then table.insert(result, { itemId = self.BloomIds[index], quantity = quantity }) end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ListNormalSkillStones(table run, string nodeId, integer gradeOrder)
+		-- Skill stones the node's dungeon normal monsters can drop at this grade, one entry per stone.
+		local dungeonId = _MergedDungeonPolicyLogic:ResolveNodeDungeonId(run, nodeId or "")
+		local seen = {}
+		local stones = {}
+		for _, poolEntry in ipairs(_DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeonId, "NORMAL")) do
+			for _, entry in ipairs(_DungeonContentRepositoryLogic:GetMonsterDropEntries(poolEntry.monsterId or "", "BASE")) do
+				local templateId = entry.itemTemplateId or ""
+				if entry.itemKind == "SKILL_STONE" and templateId ~= "" and (entry.minGradeOrder or 1) <= gradeOrder
+					and seen[templateId] ~= true then
+					seen[templateId] = true
+					table.insert(stones, templateId)
+				end
+			end
+		end
+		table.sort(stones)
+		return stones
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildHarvestItems(table run, string nodeId, integer totalUnits, integer gradeOrder, string miningKey)
+		-- The extra items one gathered stage yields, each with its own idempotent drop key.
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local items = {}
+		for _, bloom in ipairs(self:BuildBlooms(run, totalUnits, gradeOrder, miningKey)) do
+			table.insert(items, { kind = "GATHERING_MATERIAL", templateId = bloom.itemId, quantity = bloom.quantity,
+				displayName = "", dropKey = tostring(miningKey) .. ":bloom:" .. bloom.itemId })
+		end
+		local resonatorChanceBp = _ExplorationRuleCatalogLogic:GetInteger("RESOURCE_NODE_RESONATOR_CHANCE_BP")
+		if _SettlementRewardPolicyLogic:StableRewardRoll(run, tostring(miningKey) .. ":resonator", bpFull) < resonatorChanceBp then
+			local resonatorId = self.ResonatorIds[self:ResolveTier(gradeOrder)]
+			table.insert(items, { kind = "MATERIAL", templateId = resonatorId, quantity = 1, displayName = "",
+				dropKey = tostring(miningKey) .. ":resonator" })
+		end
+		local stoneChanceBp = _ExplorationRuleCatalogLogic:GetInteger("RESOURCE_NODE_SKILL_STONE_CHANCE_BP")
+		if _SettlementRewardPolicyLogic:StableRewardRoll(run, tostring(miningKey) .. ":skill-stone", bpFull) < stoneChanceBp then
+			local stones = self:ListNormalSkillStones(run, nodeId, gradeOrder)
+			if #stones > 0 then
+				local templateId = stones[_SettlementRewardPolicyLogic:StableRewardRoll(run,
+					tostring(miningKey) .. ":skill-stone-pick", #stones) + 1]
+				local skillId, ignoredCount = string.gsub(templateId, "^skill_stone%.", "")
+				table.insert(items, { kind = "SKILL_STONE", templateId = templateId, skillId = skillId, quantity = 1,
+					displayName = "", dropKey = tostring(miningKey) .. ":skill-stone" })
+			end
+		end
+		return items
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyHarvestExtras(table run, table party, string nodeId, integer totalUnits, integer gradeOrder, string miningKey)
+		-- Stores the stage's extra items in the carried bag; a retried stage finds its drop keys and adds nothing.
+		local added = {}
+		for _, item in ipairs(self:BuildHarvestItems(run, nodeId, totalUnits, gradeOrder, miningKey)) do
+			local stored = _ManualProgressionCargoSupportLogic:AddRecoveredItem(party, item, item.dropKey)
+			if not stored.ok then
+				log_error("DE-HARVEST ITEM_REJECTED item=" .. tostring(item.templateId) .. " code=" .. tostring(stored.code))
+				return { ok = false, code = stored.code, added = added }
+			end
+			if stored.duplicate ~= true then table.insert(added, item.templateId .. "x" .. tostring(item.quantity)) end
+		end
+		if #added > 0 then
+			log("DE-HARVEST EXTRAS node=" .. tostring(nodeId) .. " grade=" .. tostring(gradeOrder)
+				.. " items=" .. table.concat(added, ","))
+		end
+		return { ok = true, code = "OK", added = added }
+	end
+end
