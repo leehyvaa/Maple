@@ -136,7 +136,7 @@ flowchart TD
 
 | 도구 | 설명 |
 |---|---|
-| 회귀 테스트 | Python · Node 회귀 테스트 — 전투, 탐험, 정산, 저장 호환, UI 흐름, 출시 게이트 |
+| 회귀 테스트 | Python · Node 회귀 테스트 — 저장 호환·마이그레이션, 재화·영수증 중복 방지, 정산 복구, 출시 게이트 |
 | 밸런스 시뮬레이션 | 반복 전투 기반 전투력 계산과 장기 성장·재화 소모 분석, HTML 리포트 ([tools/msw/balance](tools/msw/balance/README.md)) |
 | UI·데이터 빌더 | UI 화면과 데이터 파일을 스크립트로 생성·검증하는 빌더 |
 | 게임 카탈로그 | 현재 게임 데이터로 이벤트·장비·스킬·상점 카탈로그 HTML 생성 ([GameCatalog](GameCatalog/README.md)) |

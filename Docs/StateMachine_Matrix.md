@@ -1001,7 +1001,7 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 
 라이벌 결과 반영은 아군 `partyStates`와 상대 `rivalStates`의 멤버 HP를 같은 결과 트랜잭션 사본에 적용한 뒤 약탈·패배 부상·회복 하한으로 진행한다. 상대의 잔여 HP를 전투 전 값으로 되돌리지 않는다. `ApplyRivalBattleResult`의 ID·HP 검증이 실패하면 양쪽 HP와 후속 전리품·부상 상태를 게시하지 않는다. 기존 저장 결과에 상대 HP 목록이 없거나 NPC 프록시 결과이면 기존 경로를 유지한다. 플레이어 승리로 상대의 정규 패배가 `routed=true`(강제 리타이어)이면 `SupportApplyRivalReplayOutcome`이 일회성 `applied.rivalRouted`를 만들고 `SupportBuildManualCommandResult`가 응답 선택 필드 `rivalRouted`로만 전달한다(run 저장 없음). 클라이언트는 이를 지도 마커 유령 연출에만 쓴다.
 
-전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12·v13의 인트로와 저장 cue를 재생하고 지원 목록 밖의 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전의 연결을 검사한다.
+전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12·v13의 인트로와 저장 cue를 재생하고 지원 목록 밖의 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다.
 
 자동 탐험 신규 로스터(`schemaVersion=2`)는 출정 매칭 객체를 동결한 뒤 같은 소대·팀 수로 `RUNNING` 세션을 만든다. 구형 dispatch 배열도 원래 구성을 유지한다. 현재 로스터가 잘못되거나 `1 + 라이벌 수`와 동결 시작점 수가 다르면 `RECOVERY_REQUIRED`로 세션 생성을 중단하고 런을 게시하지 않는다. 리그의 수동·자동 입장은 등급과 콘텐츠를 유지하면서 고정 대진 6팀과 정확히 같은 수의 시작점 그래프를 선택한다.
 
@@ -1066,7 +1066,7 @@ SKILL_LOADOUT_POPUP의 최신 조회에서 대원이 사라지거나 snapshot �
 
 몬스터 기본 공격 연출(2026-09-30): `PlacementCombatEffectsPresenterLogic.MonsterPoses`는 전투 칸·서버 좌표를 바꾸지 않고 UI 표시 좌표·크기·회전만 합성한다. 근접은 축소·기울임 준비 → 표적 앞 돌진 → 충돌 확대 → 원위치·원각도 복귀 순서이고 피해 표시는 충돌 시점까지 대기한다. 보스(`SPAWN cue.boss`)는 몸을 기울이지 않고(회전 0) 돌진 거리를 일반 몬스터의 40%로 줄여 큰 몸집의 무게감을 유지한다(2026-10-07). 보스 스프라이트는 생성 시 첫 대원 앞 형제 순서로 옮겨 겹칠 때 대원이 앞에 보이며, 전투 시작 시 `ArrangeBoardLayers`가 순서를 복원한다. 원거리는 0.2초 몸 흔들기와 발사 반동을 주며 서버 PROJECTILE cue 뒤 투사체를 최소 0.25초 표시한다. 재생 속도·일시정지를 따르고 사망·건너뛰기·화면 종료·감소 모션에서 원래 변환을 복원한다.
 
-전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12 모두 인트로와 cue를 재생하고 더 오래된 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전의 연결을 검사한다.
+전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12 모두 인트로와 cue를 재생하고 더 오래된 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다.
 
 ### 전투 테마 렌더러 수명 (2026-09-29)
 

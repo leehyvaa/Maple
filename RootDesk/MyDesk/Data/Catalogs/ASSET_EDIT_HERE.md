@@ -217,7 +217,7 @@ Maker Play 홈의 **배경 시연**에서 5변형×광맥/이벤트 구성을 �
 
 테마 그림은 `Assets/Loading/`의 PNG와 manifest를 참조하고 `LoadingScreenData.csv`의 RUID를 교체한다. 월드 그룹 D3vBO의 리소스를 사용한다. 현재 고유 그림은 3종으로 원본(1672×941)과 PHONE/TABLET 축소본 6장을 보유한다. 축소본은 `SourceAssets/Selected_Loading_Resized/`에 있고 그룹 RUID는 manifest에 기록한다. 로딩 배경은 `phoneRuid`(960×540)·`tabletRuid`(1280×720)·원본 `ruid`(1672×941)를 화면 크기에 따라 3단계로 선택한다. 유효 가로폭은 min(ScreenWidth, ScreenHeight×16/9)이며 첫 선택은 1440px 이하 PHONE, 1440px 초과·1840px 미만 TABLET, 1840px 이상 ORIGINAL이다. 표시 중 0.2초마다 크기를 확인하고 약 0.3초 이상 안정된 뒤 PHONE→TABLET는 1560px 초과, TABLET→PHONE은 1320px 미만에서 교체한다. ORIGINAL 승급은 1880px 이상, ORIGINAL에서 축소본으로 전환은 1760px 미만이다(1320px 미만이면 PHONE으로 직접 전환). 새 이미지를 preload한 뒤 교체하며 실패하면 기존 이미지를 유지하고 2초 후 재시도한다. 세션·크기 변경으로 오래된 응답을 무효화하고 팁·진행률·최소 표시시간은 초기화하지 않는다. 사용자 선택 원본은 SourceAssets/party_10_forest.png, party_08_snow.png, party_10_ruins.png다. FOREST는 포레스트10, SNOW는 스노우8, RUINS는 루인10을 사용하고 LAVA·CANYON은 루인10 RUID를 임시 공유한다. 기존 5개 RUID는 사용 목록에서 제외했다. 배경에 팁·진행바를 굽지 않고 하단 약 18%에 별도 UI로 표시한다. RUID를 바꾸면 카탈로그 생성기의 기본값과 UI 빌더의 기본 숲 RUID도 함께 갱신한다. 로딩바·레이아웃은 `tools/msw/builders/build_illustrated_loading_ui.cjs`로 수정하며 bar preload RUID도 `IllustratedLoadingLogic`과 동기화한다. 생성 프롬프트는 `Assets/Loading/README.md`에 기록했다.
 
-로딩 그림 교체 후 `node --test tools/msw/tests/tooling/loading_artwork_integrity.test.cjs`를 실행한다. manifest·카탈로그·SourceAssets 원본·UIBuilder로 조회한 실제 UI 참조를 비교하며, 원격 RUID 가용성과 Maker에서의 표시 상태는 별도로 확인한다.
+manifest·카탈로그·SourceAssets 원본·UIBuilder로 조회한 실제 UI 참조를 비교하며, 원격 RUID 가용성과 Maker에서의 표시 상태는 별도로 확인한다.
 
 ### 숲 던전 테스트 몬스터 외형 (2026-09-09)
 
@@ -295,7 +295,7 @@ L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사
 
 치료소 슬롯의 +는 텍스트이며, 카드·업그레이드 확인창은 기존 시설 테마를 재사용한다. 구성은 `patch_facility_clinic_ui.cjs`, 미니게임 테스트 화면은 `patch_minigame_test_ui.cjs`에서 관리한다. 하급·중급·상급 광석 창고 아이콘은 `GrowthItemCatalogData.csv.iconImageRuid`와 기존 `PresentationAssetData.csv` 매핑을 사용한다. 제거한 메인 안내 버튼을 UI 재생성 과정에서 다시 노출하지 않는다.
 
-Maker 운영 제목바의 `UI 둘러보기`와 `UITourUI`는 `node tools/msw/builders/generate_ui_tour.cjs`로 관리한다. 기존 스킨·원본 UI를 재사용하며 신규 이미지 업로드는 없다. UI 파일·팝업 경로 변경 후 생성기를 실행하고 `node --test tools/msw/tests/ui/ui_tour.test.cjs`로 목록 누락·운영자 화면 제외·최신 메타데이터를 검사한다. 실제 표시와 입력 제거의 Maker 검증은 등록된 OPEN_UI_TOUR 전환 완료 후 `tools/msw/fixtures/ui_tour_client.lua`를 실행한다.
+Maker 운영 제목바의 `UI 둘러보기`와 `UITourUI`는 `node tools/msw/builders/generate_ui_tour.cjs`로 관리한다. 기존 스킨·원본 UI를 재사용하며 신규 이미지 업로드는 없다. UI 파일·팝업 경로 변경 후 생성기를 실행한다. 실제 표시와 입력 제거의 Maker 검증은 등록된 OPEN_UI_TOUR 전환 완료 후 `tools/msw/fixtures/ui_tour_client.lua`를 실행한다.
 
 UI 둘러보기의 생성기는 전체 RootDesk Component 타입 목록도 갱신하므로 Component 추가 시 함께 실행한다. 기존 UI의 구조·컴포넌트·기본 문구를 바꿀 때도 카탈로그를 재생성하고 최신성 검사를 실행한다. PreviewHost는 UIScale·Scale을 모두 0.78로 유지한다. 실행/저장 후 축척·도구막대와의 경계는 구조 검사와 Maker 픽스처에서 확인한다.
 
@@ -408,7 +408,7 @@ UI.DISPATCH_MEMBER_CARD.AVAILABLE/SELECTED는 탐험하기 대원 카드 전용 
 
 두 충전 버튼의 ColorTint 설정은 ColorMultiplier=1과 알파가 0보다 큰 선택색을 유지한다. 리그 버튼의 누락 필드가 0으로 직렬화돼 아이콘이 사라지던 설정을 공용 UIBuilder 및 원본 레이아웃 빌더에서 보정했다.
 
-공개 아이템 표시 등급: `EquipmentVisualData.equipmentLevel`은 `EquipmentCatalogData.level`과 같아야 합니다. 서버 전용 장비 카탈로그를 클라이언트에서 조회하지 않고 이 공개 외형 값으로 장비 테두리 등급을 계산합니다. `generate_phase10_locale_visual_data.cjs`와 `item_grade_frames.test.cjs`가 두 값의 일치를 검사합니다. 새 아이템 표시 UI는 상점을 제외한 여러 아이템의 그리드일 때만 프로젝트 UIBuilder의 `item_grade_frame_policy.cjs` 대상에 등록하고, 표시 시 `ItemGradePresentationLogic.ApplyItemStripe`로 등급을 지정하며 빈 항목에는 빈 ID를 전달합니다.
+공개 아이템 표시 등급: `EquipmentVisualData.equipmentLevel`은 `EquipmentCatalogData.level`과 같아야 합니다. 서버 전용 장비 카탈로그를 클라이언트에서 조회하지 않고 이 공개 외형 값으로 장비 테두리 등급을 계산합니다. `generate_phase10_locale_visual_data.cjs`가 두 값의 일치를 검사합니다. 새 아이템 표시 UI는 상점을 제외한 여러 아이템의 그리드일 때만 프로젝트 UIBuilder의 `item_grade_frame_policy.cjs` 대상에 등록하고, 표시 시 `ItemGradePresentationLogic.ApplyItemStripe`로 등급을 지정하며 빈 항목에는 빈 ID를 전달합니다.
 
 충전 + 아이콘은 에너지·리그 모두 40×40 기준 크기와 동일한 ColorTint 상태를 사용한다. 비활성 상태도 불투명 흰색이며, 공용 눌림 피드백만 회색이다. 리그 충전 버튼은 ResizeTree의 가로 확장 대상에서 제외하고 균등 배율 (1,1,1)을 사용해 원형을 유지한다.
 

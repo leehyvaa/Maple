@@ -7,11 +7,10 @@
 | 선택 | 용도 |
 |---|---|
 | live | 저장 호환성·영수증·권한·라이브 기능 차단·주요 정산 복구 15개 파일 |
-| storage / economy / exploration / league / lifecycle / ui / combat | 변경한 기능의 회귀 |
+| storage / economy / exploration / league / lifecycle / ui | 변경한 기능의 회귀 |
 | tooling | 생성기·검사 도구를 변경했을 때 |
 | core | test_catalog.json에 등록된 핵심 분류의 넓은 호환 묶음. 일상 필수 실행이 아니다 |
 | all | 전체 호스트 검사를 명시적으로 요청했을 때만 |
-| maker --list | 수동 Maker 자료 목록. 이 실행기는 Maker를 구동하지 않는다 |
 | resilience | 배포 게이트·메모리 장애 포트와 복원력 회귀. 이 그룹 통과만으로 전체 B3 통과를 뜻하지 않는다 |
 
 ~~~powershell
