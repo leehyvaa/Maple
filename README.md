@@ -102,7 +102,7 @@ flowchart LR
 
 상위 흐름이 하위 역할만 호출하도록 계층을 나누고, 화살표 반대 방향의 참조를 금지합니다.
 클래스 이름 접미사(`*UILogic`, `*ApplicationLogic`, `*DomainLogic`, `*PolicyLogic`, `*CatalogLogic`, `*StorageLogic` …)로 역할을 표시하며,
-**956개 클래스의 역할을 등록표로 관리하고 의존 방향과 순환 참조를 자동 검사**합니다.
+**클래스별 역할을 등록표로 관리하고 의존 방향과 순환 참조를 자동 검사**합니다.
 
 ```mermaid
 flowchart TD
@@ -129,29 +129,19 @@ flowchart TD
 
 ### 4. 데이터 주도 설계
 
-몬스터·스킬·장비·던전·이벤트·밸런스 상수·현지화 문구를 **240개 CSV 카탈로그**로 분리했습니다.
+몬스터·스킬·장비·던전·이벤트·밸런스 상수·현지화 문구를 **CSV 카탈로그**로 분리했습니다.
 카탈로그는 로드 시 스키마·참조 무결성·값 범위를 검증하므로, 기획 수치 변경이 코드 수정 없이 반영됩니다.
 
 ### 5. 검증 · 개발 도구
 
 | 도구 | 설명 |
 |---|---|
-| 회귀 테스트 | Python · Node 회귀 테스트 스크립트 820여 개 — 전투, 탐험, 정산, 저장 호환, UI 흐름, 출시 게이트 |
+| 회귀 테스트 | Python · Node 회귀 테스트 — 전투, 탐험, 정산, 저장 호환, UI 흐름, 출시 게이트 |
 | 밸런스 시뮬레이션 | 반복 전투 기반 전투력 계산과 장기 성장·재화 소모 분석, HTML 리포트 ([tools/msw/balance](tools/msw/balance/README.md)) |
-| UI·데이터 빌더 | UI 화면과 데이터 파일을 스크립트로 생성·검증하는 빌더 360여 개 |
+| UI·데이터 빌더 | UI 화면과 데이터 파일을 스크립트로 생성·검증하는 빌더 |
 | 게임 카탈로그 | 현재 게임 데이터로 이벤트·장비·스킬·상점 카탈로그 HTML 생성 ([GameCatalog](GameCatalog/README.md)) |
 | 운영 도구 | 라이브 분석 자료 수집, 문의 내보내기와 알림 ([tools/msw/liveops](tools/msw/liveops/README.md)) |
 | AI 협업 워크플로 | 코딩 에이전트용 프로젝트 규칙(`AGENTS.md`)과 Maker MCP를 이용한 실행 검증 |
-
-## 프로젝트 규모
-
-| 항목 | 수치 |
-|---|---|
-| mLua 스크립트 | 956개 파일 · 약 30만 줄 |
-| UI 화면 | 56개 |
-| 데이터 카탈로그 (CSV) | 240개 |
-| 회귀 테스트 스크립트 | 826개 |
-| 지원 언어 | 6개 |
 
 ## 저장소 구조
 
@@ -220,7 +210,7 @@ MSW_MAKER_MCP_PATH 환경변수를 설정했다면 터미널과 Codex를 다시 
 
 루트 실행기는 GameCatalog.cmd(게임 카탈로그)와 StartAnalytics.cmd(최신 분석 자료 다운로드 후 화면 열기)입니다. 문의 한 건은 인게임 운영자 메뉴에서 발급한 링크로 내려받습니다. 개발자용 일괄 문의 보관 실행기는 tools/msw/liveops/StartSupportExports.cmd에 있습니다. 자세한 사용법은 [운영 도구 안내](tools/msw/liveops/README.md)를 참고하세요.
 
-반복 전투 기반 전투력 계산과 장기 성장·콘텐츠 소모 분석 코드는 [tools/msw/balance](tools/msw/balance/README.md)에 모여 있습니다. 시나리오는 scenarios/, 검사는 tests/, 실행별 자료는 프로젝트 밖 작업 폴더에 둡니다. 성장 계산기의 기본 스냅샷 위치는 C:/DE/simulation-runs/입니다. 최종 HTML 진입점은 [SimulationReports](SimulationReports/README.md)에 분리되어 있으며 상세 결과의 상대 링크를 사용하므로 폴더만 단독으로 옮기지 않습니다.
+반복 전투 기반 전투력 계산과 장기 성장·콘텐츠 소모 분석 코드는 [tools/msw/balance](tools/msw/balance/README.md)에 모여 있습니다. 시나리오는 scenarios/, 검사는 tests/, 실행별 자료는 프로젝트 밖 작업 폴더에 둡니다. 최종 HTML 진입점은 [SimulationReports](SimulationReports/README.md)에 분리되어 있으며 상세 결과의 상대 링크를 사용하므로 폴더만 단독으로 옮기지 않습니다.
 
 ### 검사와 참조 자료
 

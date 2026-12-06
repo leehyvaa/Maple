@@ -71,7 +71,6 @@ $creditProbeDir = Join-Path ([System.IO.Path]::GetTempPath()) ('msw-credit-' + [
 New-Item -ItemType Directory -Path $creditProbeDir | Out-Null
 python -B tools/msw/probes/credit_persistence_representation_probe.py --output "$creditProbeDir/representation.json" --fixture "$creditProbeDir/fixture.json"
 python -B tools/msw/probes/credit_persistence_candidate_probe.py --fixture "$creditProbeDir/fixture.json" --output "$creditProbeDir/candidates.json"
-python -B tools/msw/tests/tooling/persistence_candidate_probe_regression.py
 ```
 
 출력 파일은 새 경로만 허용한다. fixture는 합성 계정의 전체 논리 값이므로 일반 보고에는 크기·해시·판정만 인용한다.
